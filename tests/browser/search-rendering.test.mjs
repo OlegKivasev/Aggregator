@@ -5,10 +5,11 @@ import { createServer } from "node:http";
 import { resolve, sep } from "node:path";
 import { chromium } from "playwright";
 
-// Fictional offers reproduce the reported 308-result article without supplier IO.
-const article = "406-1005050-60";
-const offers = Array.from({ length: 308 }, (_, index) => ({ supplier: "autopiter", article,
-  brand: index === 1 ? "DIRECT" : index === 2 ? "REPLACEMENT" : "TEST",
+// Supplier formats from the reported Mazda search, with enough rows to exercise batching.
+const article = "L309-14-248";
+const offers = Array.from({ length: 308 }, (_, index) => ({ supplier: "autopiter",
+  article: index === 2 ? "l30914248" : index === 3 ? "'L30914248" : index === 5 ? "L309-14-249" : article,
+  brand: index === 3 ? "mA.zda" : [1, 2, 5].includes(index) ? "Mazda" : "TEST",
   title: `Тестовый товар ${index}`, price: 100 + index, quantity: 5, warehouse: `Тестовый склад ${index % 4}`,
   deliveryDate: null, deliveryDateApproximate: false, isReturnable: index % 4 !== 0, link: "https://autopiter.ru/" }));
 const sse = (events) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
@@ -64,11 +65,11 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       if (!url.pathname.startsWith("/api/") || url.pathname === "/api/search") return route.continue();
       if (url.pathname === "/api/search/local-stock") {
         stockCalls.push(route.request().postDataJSON().items);
-        if (ending !== "completed") return route.fulfill({ status: 503, json: {} });
+        if (ending !== "completed") return route.fulfill({ status: 503, json: { code: "stock_unsupported" } });
         await stockResponse;
         return route.fulfill({ json: { available: [
-          { article, brand: "DIRECT", kind: "original" },
-          { article, brand: "REPLACEMENT", kind: "replacement" },
+          { article: "l30914248", brand: "MAZDA", kind: "original" },
+          { article: "L30914249", brand: "MAZDA", kind: "replacement" },
         ] } });
       }
       const data = {
@@ -102,7 +103,8 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       releaseStock();
       await stockTab.waitFor({ state: "visible" });
       const original = page.locator('#results-body [data-local-stock="original"]');
-      assert.match(await original.innerText(), /На нашем складе/);
+      assert.equal(await original.count(), 3, "dash, compact and apostrophe forms receive the same stock result");
+      assert.match(await original.first().innerText(), /На нашем складе/);
       assert.match(await page.locator('#results-body [data-local-stock="replacement"]').innerText(), /Замена на нашем складе/);
       await page.waitForFunction(() => getComputedStyle(document.querySelector('#results-body [data-local-stock="original"]')).backgroundColor === "rgb(225, 245, 232)");
       assert.equal(await page.evaluate(() => window.tableReplacements), before, "stock paints existing rows in place");
@@ -110,21 +112,24 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       assert.equal(await soonTab.isVisible(), false);
       await page.locator('#results-delivery-tabs [data-delivery-window="all"]').press("ArrowRight");
       assert.equal(await stockTab.getAttribute("aria-selected"), "true");
-      assert.equal(await page.locator("#results-body .main-result-row").count(), 2);
+      assert.equal(await page.locator("#results-body .main-result-row").count(), 4);
       await page.locator('#results-delivery-tabs [data-delivery-window="all"]').click();
     }
     activeResponse.end(sse([...offers.slice(154).map((result) => ({ type: "result", result })),
       ...(ending === "completed" ? [{ type: "supplier_status", supplier: "autopiter", status: "completed" }, { type: "search_completed", article }]
         : ending === "fatal_error" ? [{ type: "fatal_error", message: "Search failed" }] : [])]));
     await page.waitForFunction(() => document.querySelectorAll("#results-body .main-result-row").length === 231 && !document.querySelector("#submit-button").disabled);
-    const metrics = await page.evaluate(() => ({ writes: window.searchStateWrites, renders: window.tableReplacements,
-      saved: JSON.parse(localStorage.getItem("autoservice.searchState")).tabs.find((tab) => tab.article === "406-1005050-60").results.length }));
+    const metrics = await page.evaluate((article) => ({ writes: window.searchStateWrites, renders: window.tableReplacements,
+      saved: JSON.parse(localStorage.getItem("autoservice.searchState")).tabs.find((tab) => tab.article === article).results.length }), article);
     t.diagnostic(`308 offers: ${Math.round(performance.now() - started)} ms; ${metrics.renders} table replacements; ${metrics.writes} state writes`);
     assert.equal(metrics.saved, 308);
     if (ending === "completed") {
       assert.equal(stockCalls.length, 1);
       assert.equal(stockCalls[0].length, 3, "308 offers have only three distinct stock keys");
-    } else assert.equal(await stockTab.isVisible(), false);
+    } else {
+      assert.equal(await stockTab.isVisible(), false);
+      await page.locator("#results-stock-status").getByText("Для проверки остатков обновите обработчик 1С").waitFor();
+    }
     assert.ok(metrics.renders < 20, `Expected batched renders, received ${metrics.renders}`);
     assert.ok(metrics.writes < 20, `Expected batched persistence, received ${metrics.writes}`);
     if (ending !== "completed") assert.match(await page.locator("#global-status").textContent(), ending === "fatal_error" ? /Search failed/ : /Соединение/);

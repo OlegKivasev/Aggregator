@@ -3225,6 +3225,7 @@ th[aria-sort="descending"] .analogs-sort span::after {
   background: #e1f5e8;
 }
 .results-table__row[data-local-stock] > td:first-child { box-shadow: inset 3px 0 0 #228451; }
+.stock-lookup-status { color: var(--muted); font-size: 11px; }
 .local-stock-badge {
   display: table;
   margin-top: 4px;

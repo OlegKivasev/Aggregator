@@ -246,7 +246,12 @@ test("pricing resolves one bounded batch through the production worker and retur
       return (await response.json()).request;
     };
     const checkStock = (items) => request("/api/search/local-stock", { method: "POST", ...json({ items }) });
-    const items = [{ article: "Z-2", brand: "Beta" }, { article: " a-1 ", brand: "Alpha" }, { article: "A-1", brand: "ALPHA" }];
+    const items = [
+      { article: "Z-2", brand: "Beta" },
+      { article: " L309-14-248 ", brand: "Mazda" },
+      { article: "'l30914248", brand: "MA.ZDA" },
+      { article: "L30914248", brand: "MAZDA" },
+    ];
     await pollWorker(14, false);
     await pollWorker(15, true);
     assert.equal((await (await checkStock(items)).json()).code, "stock_unsupported");
@@ -254,7 +259,7 @@ test("pricing resolves one bounded batch through the production worker and retur
     assert.equal(await pollWorker(15, false), null);
     const waiting = checkStock(items);
     const job = await pollWorker(15, false, 2);
-    assert.deepEqual(job.options.pricingStock, [{ article: "A-1", brand: "ALPHA" }, { article: "Z-2", brand: "BETA" }]);
+    assert.deepEqual(job.options.pricingStock, [{ article: "L309-14-248", brand: "MAZDA" }, { article: "Z-2", brand: "BETA" }]);
     assert.equal(await pollWorker(15, true), null);
     assert.equal(await pollWorker(14, false), null);
     const send = (pricingStock) => request("/api/integration/1c/nomenclature/stock-results", { method: "POST", ...json({

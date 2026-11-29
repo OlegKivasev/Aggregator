@@ -2315,24 +2315,26 @@ test("analogs show their confirmed warehouse matches and keep supplier delivery 
     const checked = [];
     await page.route("**/api/search/local-stock", (route) => {
       const { items } = route.request().postDataJSON();
-      checked.push(...items.filter((item) => item.article === "A2"));
-      return route.fulfill({ json: { available: items.filter((item) => item.brand === "STOCKED")
-        .map((item) => ({ ...item, kind: "replacement" })) } });
+      checked.push(...items.filter((item) => item.article !== "A1"));
+      return route.fulfill({ json: { available: items.some((item) => item.brand.toUpperCase() === "STOCKED")
+        ? [{ article: "a2", brand: "S.TOCKED", kind: "replacement" }] : [] } });
     });
     await openOfferAnalogs(page, page.locator("#results-body .main-result-row").first());
     const stockTab = page.locator('#analogs-delivery-tabs [data-delivery-window="stock"]');
     await stockTab.waitFor({ state: "visible" });
     const replacement = page.locator('#analogs-results-body [data-local-stock="replacement"]');
-    assert.match(await replacement.innerText(), /Замена на нашем складе/);
-    assert.equal(await replacement.locator('[data-analog-column="quantity"]').innerText(), "3");
+    assert.equal(await replacement.count(), 2);
+    assert.match(await replacement.first().innerText(), /Замена на нашем складе/);
+    assert.deepEqual(await replacement.locator('[data-analog-column="quantity"]').allInnerTexts(), ["3", "5"]);
     await page.waitForFunction(() => getComputedStyle(document.querySelector('#analogs-results-body [data-local-stock="replacement"] [data-analog-column="article"]')).backgroundColor === "rgb(225, 245, 232)");
     await stockTab.click();
-    assert.equal(await page.locator("#analogs-results-body .analogs-result-row").count(), 1);
-    assert.equal(await page.locator("#analogs-count").textContent(), "1");
+    assert.equal(await page.locator("#analogs-results-body .analogs-result-row").count(), 2);
+    assert.equal(await page.locator("#analogs-count").textContent(), "2");
     assert.equal(searchCalls.length, 2, "stock filtering does not restart either supplier search");
     assert.equal(checked.length, 2);
   }, { analogOffers: [
-    offer("armtek", 3, { supplier: "armtek", keyzak: "STOCKED" }, { article: "A2", brand: "STOCKED" }),
+    offer("armtek", 3, { supplier: "armtek", keyzak: "STOCKED" }, { article: "'A-2", brand: "STOCKED" }),
+    offer("armtek", 5, { supplier: "armtek", keyzak: "STOCKED-VARIANT" }, { article: "a2", brand: "stocked" }),
     offer("armtek", 8, { supplier: "armtek", keyzak: "OTHER" }, { article: "A2", brand: "OTHER" }),
   ] });
 });

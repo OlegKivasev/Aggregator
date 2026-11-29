@@ -1,3 +1,4 @@
+import { compactStockText, pricingStockKey } from "../../frontend/pricing-stock-key.js";
 import { NomenclatureError, objectFields } from "./contract.ts";
 
 const batchSize = 64;
@@ -17,8 +18,10 @@ export function parsePricingStockItems(value: unknown): PricingStockItem[] {
     const { article, brand } = objectFields(value, ["article", "brand"]);
     if (typeof article !== "string" || typeof brand !== "string" || /[\u0000-\u001f\u007f-\u009f]/u.test(article + brand)) throw invalid();
     const item = { article: article.trim().toUpperCase(), brand: brand.trim().toUpperCase() };
-    if (!/[A-ZА-ЯЁ0-9]/u.test(item.article) || item.article.length > 100 || item.brand.length > 150) throw invalid();
-    unique.set(JSON.stringify([item.article, item.brand]), item);
+    if (!compactStockText(item.article) || item.article.length > 100 || item.brand.length > 150) throw invalid();
+    const key = pricingStockKey(item.article, item.brand);
+    // Retain a raw representative for the exact lookup of older 1C records.
+    if (!unique.has(key)) unique.set(key, item);
   }
   return [...unique.keys()].sort().map((key) => unique.get(key)!);
 }

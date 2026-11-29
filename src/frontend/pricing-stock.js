@@ -1,7 +1,8 @@
-const batchSize = 64;
-const keyOf = (article, brand) => JSON.stringify([article, brand]);
+import { compactStockText, pricingStockKey } from "./pricing-stock-key.js";
 
-export function createPricingStockLookup(onMatches) {
+const batchSize = 64;
+
+export function createPricingStockLookup(onMatches, onUnavailable) {
   const pending = new Map();
   const checked = new Map();
   let offerKeys = new WeakMap();
@@ -21,6 +22,7 @@ export function createPricingStockLookup(onMatches) {
     const controller = new AbortController();
     request = controller;
     let hasMatches = false;
+    let failureMessage = "Остатки 1С не проверены";
     try {
       const response = await fetch("/api/search/local-stock", {
         method: "POST",
@@ -28,11 +30,15 @@ export function createPricingStockLookup(onMatches) {
         body: JSON.stringify({ items }),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error("Stock lookup unavailable");
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        if (error?.code === "stock_unsupported") failureMessage = "Для проверки остатков обновите обработчик 1С";
+        throw new Error("Stock lookup unavailable");
+      }
       const { available } = await response.json();
       if (request !== controller) return;
       for (const { article, brand, kind } of available) {
-        const key = keyOf(article, brand);
+        const key = pricingStockKey(article, brand);
         if (checked.get(key) !== null || (kind !== "original" && kind !== "replacement")) continue;
         checked.set(key, kind);
         hasMatches = true;
@@ -41,6 +47,7 @@ export function createPricingStockLookup(onMatches) {
       if (request === controller) {
         unavailable = true;
         pending.clear();
+        onUnavailable(failureMessage);
       }
     } finally {
       if (request === controller) {
@@ -59,11 +66,11 @@ export function createPricingStockLookup(onMatches) {
   return {
     add(offer) {
       if (typeof offer?.article !== "string") return;
-      const article = offer.article.trim().toUpperCase();
-      const brand = typeof offer.brand === "string" ? offer.brand.trim().toUpperCase() : "";
-      if (!/[A-ZА-ЯЁ0-9]/iu.test(article) || article.length > 100 || brand.length > 150
+      const article = offer.article.trim();
+      const brand = typeof offer.brand === "string" ? offer.brand.trim() : "";
+      if (!compactStockText(article) || article.length > 100 || brand.length > 150
         || /[\u0000-\u001f\u007f-\u009f]/u.test(article + brand)) return;
-      const key = keyOf(article, brand);
+      const key = pricingStockKey(article, brand);
       offerKeys.set(offer, key);
       if (unavailable || checked.has(key) || pending.has(key)) return;
       pending.set(key, { article, brand });
@@ -80,6 +87,7 @@ export function createPricingStockLookup(onMatches) {
       pending.clear();
       checked.clear();
       offerKeys = new WeakMap();
+      if (unavailable) onUnavailable("");
       unavailable = false;
     },
   };

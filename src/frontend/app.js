@@ -210,17 +210,21 @@ const withSharedMarkupRules = (settings) => sharedMarkupRules ? { ...settings, .
 let tableSearchTerm = "";
 let mainOfferWindow = "all";
 let analogOfferWindow = "all";
+const updateStockStatus = (element) => (message) => {
+  element.textContent = message;
+  element.hidden = !message;
+};
 const mainStockLookup = createPricingStockLookup(() => {
   const visible = getVisibleSupplierOffers(results.filter((result) => result.isAnalog !== true));
   showStockTab(mainDeliveryTabs, visible, mainStockLookup);
   if (mainOfferWindow === "stock") renderResults();
   else paintLocalStock(resultsBody, results, "resultIndex", mainStockLookup);
-});
+}, updateStockStatus(document.querySelector("#results-stock-status")));
 const analogStockLookup = createPricingStockLookup(() => {
   showStockTab(analogDeliveryTabs, getVisibleSupplierOffers(analogSearchResults), analogStockLookup);
   if (analogOfferWindow === "stock") renderAnalogRowsNow();
   else paintLocalStock(analogsResultsBody, analogSearchResults, "analogResultIndex", analogStockLookup);
-});
+}, updateStockStatus(document.querySelector("#analogs-stock-status")));
 let mainSortBeforeSoon = null;
 let analogSortBeforeSoon = null;
 let contextMenuResult = null;
