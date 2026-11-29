@@ -1,6 +1,6 @@
 import { additionalArticleVariants } from "../article-search-variants.ts";
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
-import { ambiguousOrderPosition, type OrderHistoryItem } from "./order-history-contract.ts";
+import { ambiguousOrderPosition, type OrderHistoryItem, type OrderHistoryOrder } from "./order-history-contract.ts";
 import { historyDate } from "./order-history-values.ts";
 
 export interface ReconciliationItem {
@@ -117,6 +117,36 @@ function supplierQuantity(item: OrderHistoryItem) {
   return { confirmed, possible, cancelled, received };
 }
 
+export function* autopiterItemsForReconciliation(order: OrderHistoryOrder): IterableIterator<OrderHistoryItem> {
+  let repeated: Map<string, OrderHistoryItem[]> | undefined;
+  for (const item of order.items) {
+    if (!item[ambiguousOrderPosition] || !item.positionId) {
+      yield item;
+      continue;
+    }
+    repeated ??= new Map();
+    const copies = repeated.get(item.positionId);
+    if (copies) copies.push(item);
+    else repeated.set(item.positionId, [item]);
+  }
+  if (!repeated) return;
+  // Compare only the fields used by reconciliation, within the same invoice and position ID.
+  const key = (item: OrderHistoryItem) => JSON.stringify([
+    compact(item.article), compact(item.brand ?? ""), item.fulfillment, supplierQuantity(item),
+  ]);
+  for (const copies of repeated.values()) {
+    const [first, ...rest] = copies;
+    if (!order.itemsLimited && rest.length) {
+      const firstKey = key(first);
+      if (rest.every((item) => key(item) === firstKey)) {
+        yield { ...first, [ambiguousOrderPosition]: undefined };
+        continue;
+      }
+    }
+    yield* copies;
+  }
+}
+
 function positionHighlight(onec: number, received: number, cancelled: number): ReconciliationRow["highlight"] {
   if (onec <= 0) return undefined;
   if (cancelled > 0) return "cancelled";
@@ -163,14 +193,16 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     group.onec += item.quantity;
   }
 
+  const ambiguousPositionReason = "Поставщик передал противоречивые данные одной позиции. Её количество не учтено.";
   for (const item of supplierItems) {
     const exactArticle = compact(item.article);
     const brand = compact(item.brand ?? "");
-    const quantity = supplierQuantity(item);
+    const ambiguous = item[ambiguousOrderPosition] === true;
+    const quantity = ambiguous ? { confirmed: 0, possible: 0, cancelled: 0, received: 0 } : supplierQuantity(item);
     if (!exactArticle) {
-      supplierWithoutArticle ||= quantity.possible > 0;
-      rows.push({ status: "unverified", article: item.article, brand: item.brand ?? "", title: item.title ?? "",
-        onec: 0, ...quantity, reason: "Поставщик не указал артикул." });
+      supplierWithoutArticle ||= ambiguous || quantity.possible > 0;
+      rows.push({ status: "unverified", article: item.article, brand: item.brand ?? "", title: item.title ?? "", onec: 0, ...quantity,
+        reason: ambiguous ? ambiguousPositionReason : "Поставщик не указал артикул." });
       continue;
     }
     const article = articleKey(item.article, exactArticle);
@@ -179,7 +211,10 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     const group = groupFor(article, exactArticle, alias ?? brand,
       { article: item.article, brand: item.brand ?? "", title: item.title ?? "", quantity: 0 });
     group.hasSupplierItem = true;
-    group.ambiguous ||= item[ambiguousOrderPosition] === true;
+    if (ambiguous) {
+      group.ambiguous = true;
+      continue;
+    }
     group.confirmed += quantity.confirmed;
     group.possible += quantity.possible;
     group.cancelled += quantity.cancelled;
@@ -233,7 +268,10 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     for (const [brand, { label, onec, confirmed, possible, cancelled, received, ambiguous }] of groups) {
       let status: ReconciliationRow["status"];
       let reason: string;
-      if (missingBrand || ambiguous || ambiguousArticles.has(article)) {
+      if (ambiguous) {
+        status = "unverified";
+        reason = ambiguousPositionReason;
+      } else if (missingBrand || ambiguousArticles.has(article)) {
         status = "unverified";
         reason = missingBrand ? "Нужно уточнить бренд у одного из товаров с этим артикулом." : "Неоднозначные данные о позиции.";
       } else if (brandConflicts?.has(brand)) {

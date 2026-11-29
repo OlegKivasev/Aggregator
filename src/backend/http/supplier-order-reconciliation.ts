@@ -5,7 +5,8 @@ import { NomenclatureError } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import type { OrderHistorySupplier } from "../purchasing/order-cancellation-contract.ts";
 import type { OrderFulfillment, OrderHistory, OrderHistoryItem } from "../purchasing/order-history-contract.ts";
-import { compareReconciliation, parseReconciliation, reconciliationArticleKey, reconciliationBodyLimit } from "../purchasing/supplier-order-reconciliation.ts";
+import { autopiterItemsForReconciliation, compareReconciliation, parseReconciliation,
+  reconciliationArticleKey, reconciliationBodyLimit } from "../purchasing/supplier-order-reconciliation.ts";
 import type { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
 import type { AggregatorApplication } from "./create-server.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
@@ -56,7 +57,8 @@ function collectHistory(scope: ReconciliationScope, supplier: OrderHistorySuppli
     if (day < from || day > to) continue;
     incomplete ||= order.itemsLimited === true;
     if (repeated.has(order.number)) { skippedRepeated = true; continue; }
-    for (const item of order.items) {
+    const items = supplier === "autopiter" ? autopiterItemsForReconciliation(order) : order.items;
+    for (const item of items) {
       if (!activeOnly || !finishedStatuses.has(item.fulfillment)
         || scope.localArticles.has(reconciliationArticleKey(item.article))) scope.remote.push(item);
     }
@@ -161,7 +163,9 @@ export async function serveSupplierOrderReconciliation(request: IncomingMessage,
         incompleteReason: scope.warnings[0],
       });
       for (const row of compare) {
-        rows.push({ ...row, supplier: label });
+        const receivedMatch = input.all && row.highlight === "received";
+        if (receivedMatch && row.status === "received") continue;
+        rows.push({ ...row, highlight: receivedMatch ? undefined : row.highlight, supplier: label });
       }
     }
     response.setHeader("Server-Timing", `supplier-order-reconciliation;dur=${(performance.now() - started).toFixed(1)}`);

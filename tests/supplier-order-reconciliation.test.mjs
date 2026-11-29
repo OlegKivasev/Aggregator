@@ -6,13 +6,42 @@ import { test } from "node:test";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { supplierOrderReconciliationPath } from "../src/backend/http/supplier-order-reconciliation.ts";
 import { NomenclatureService } from "../src/backend/nomenclature/nomenclature-service.ts";
-import { compareReconciliation } from "../src/backend/purchasing/supplier-order-reconciliation.ts";
+import { autopiterItemsForReconciliation, compareReconciliation } from "../src/backend/purchasing/supplier-order-reconciliation.ts";
 import { SupplierCounterparties } from "../src/backend/purchasing/supplier-counterparties.ts";
 import { parseArmtekOrderHistory } from "../src/backend/suppliers/armtek/armtek-order.ts";
+import { parseAutopiterInvoiceItems } from "../src/backend/suppliers/autopiter/autopiter-history.ts";
+import { parseSupplierXml } from "../src/backend/suppliers/soap-xml.ts";
 
 const supplierItem = (article, quantity, details = {}) => ({ article, brand: "LADA", title: article, quantity,
   fulfillment: "in_transit", ...details });
 const localItem = (article, quantity, details = {}) => ({ article, brand: "LADA", title: article, quantity, brandAliases: "", ...details });
+
+const diskArticle = "GD0366";
+const diskInOnec = localItem(diskArticle, 2, { brand: "CTR" });
+const autopiterDisk = (label, quantity = 2, id = 20) => `<OrderInformationItemModel><Id>${id}</Id><Number>${diskArticle}</Number>
+  <CatalogName>Ctr</CatalogName><OrderCount>${quantity}</OrderCount><GetCount>0</GetCount>
+  <Status><Id>1309</Id><Name>${label}</Name></Status></OrderInformationItemModel>`;
+const autopiterInvoice = (date, ...items) => parseAutopiterInvoiceItems({ number: "95923577", date, quantity: 2 },
+  parseSupplierXml(`<items>${items.join("")}</items>`).children);
+
+test("Autopiter reconciliation counts equivalent rows per invoice and keeps conflicting data unverified", () => {
+  const day = "2026-11-27";
+  const original = autopiterDisk("Отправлено");
+  const equivalent = autopiterDisk("Отправлено в город");
+  const compare = (order) => compareReconciliation([diskInOnec], [...autopiterItemsForReconciliation(order)], true);
+
+  assert.deepEqual(compare(autopiterInvoice(day, original, equivalent)), []);
+  const [separate] = compare(autopiterInvoice(day, original, autopiterDisk("Отправлено", 2, 21)));
+  assert.deepEqual([separate.status, separate.confirmed, separate.possible], ["extra", 4, 4]);
+
+  const conflict = autopiterInvoice(day, original, autopiterDisk("Отправлено", 3));
+  const truncated = { ...conflict, items: conflict.items.slice(0, 1), itemsLimited: true };
+  for (const order of [conflict, truncated]) {
+    const [question] = compare(order);
+    assert.deepEqual([question.status, question.confirmed, question.possible], ["unverified", 0, 0]);
+    assert.match(question.reason, /противоречивые данные/);
+  }
+});
 
 test("a single POST compares positions from the 1C period with supplier orders by product", async () => {
   const dir = await mkdtemp(join(tmpdir(), "supplier-reconciliation-"));
@@ -38,6 +67,7 @@ test("a single POST compares positions from the 1C period with supplier orders b
     { number: "AUT-99", date: day, items: [supplierItem("11190-2902712-00", 1, { brand: "Лада" }), supplierItem("LOCAL-ONLY", 1, { fulfillment: "cancelled" })] },
     { number: "AUT-02", date: `${day} 15:40:00`, items: [supplierItem("1119-2902712", 1), supplierItem("SP1181", 2), supplierItem("REMOTE-ONLY", 3)] },
     { number: "OTHER-DAY", date: "2026-11-27", items: [supplierItem("LOCAL-ONLY", 50)] },
+    autopiterInvoice(day, autopiterDisk("Отправлено"), autopiterDisk("Отправлено в город")),
   ];
   const server = createAggregatorServer({ publicDir: resolve("src/frontend"), application: {
     streamSearch: async () => {}, listSupplierSessions: () => connected.map((supplier) => ({ supplier, authorized: true })),
@@ -49,7 +79,9 @@ test("a single POST compares positions from the 1C period with supplier orders b
       calls.push({ supplier: "part-kom", archive });
       return { limited: true, orders: [
         { number: "PK-1", date: `${day} 14:52:00`, items: [supplierItem(partKomArticle, 4, { brand: "Тольятти" }),
-          supplierItem("PARTIALLY-RECEIVED", 2, { fulfillment: "delivered" })] },
+          supplierItem("PARTIALLY-RECEIVED", 1, { fulfillment: "delivered" }), supplierItem("PARTIALLY-RECEIVED", 1),
+          supplierItem("FULLY-RECEIVED", 2, { fulfillment: "delivered" }),
+          supplierItem("EXTRA-RECEIVED", 2, { fulfillment: "delivered" })] },
         { number: "PK-2", date: day, items: [supplierItem("COMPLETED", 8, { fulfillment: "delivered" })] },
         { number: "PK-3", date: day, items: [supplierItem("CANCELLED", 8, { fulfillment: "cancelled" })] },
         { number: "PK-4", date: "2026-11-27", items: [supplierItem("OTHER-DAY", 8)] },
@@ -64,7 +96,7 @@ test("a single POST compares positions from the 1C period with supplier orders b
     const token = nomenclature.rotateKey();
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
     const url = `http://127.0.0.1:${server.address().port}${supplierOrderReconciliationPath}`;
-    const firstDocument = [localItem("1119-2902712", 1, { brandAliases: "Лада" }), localItem("LOCAL-ONLY", 2)];
+    const firstDocument = [localItem("1119-2902712", 1, { brandAliases: "Лада" }), localItem("LOCAL-ONLY", 2), diskInOnec];
     const otherDocuments = [localItem("1119-2902712", 1), localItem("SP1181", 2),
       ...Array.from({ length: 500 }, (_, i) => localItem(`zero-${i}`, 0))];
     const body = { counterpartyId, from: day, to: day, items: [...firstDocument, ...otherDocuments] };
@@ -107,7 +139,8 @@ test("a single POST compares positions from the 1C period with supplier orders b
     assert.deepEqual(scopeIds, [partKomId, armtekId, rosskoId]);
     assert.equal(calls.length, 2, "the scope lookup must not contact suppliers");
     const allBody = { from: day, to: day, scopeIds, counterparties: [
-      { id: partKomId, name: "Автоконтракты", items: [localItem(partKomArticle, 4), localItem("PARTIALLY-RECEIVED", 2), localItem("PK-UNCERTAIN", 1)] },
+      { id: partKomId, name: "Автоконтракты", items: [localItem(partKomArticle, 4), localItem("PARTIALLY-RECEIVED", 2),
+        localItem("FULLY-RECEIVED", 2), localItem("EXTRA-RECEIVED", 1), localItem("PK-UNCERTAIN", 1)] },
       { id: armtekId, name: "Армтек", items: [localItem("ACTIVE", 2), localItem(partKomArticle, 1), localItem("SP2111", 2, { brand: "Sangsin" }),
         localItem("A-CANCELLED", 2)] },
       { id: counterpartyId, name: "Автопитер", items: [localItem("OFFLINE", 2)] },
@@ -124,7 +157,7 @@ test("a single POST compares positions from the 1C period with supplier orders b
     assert.deepEqual(calls.slice(2), [{ supplier: "part-kom", archive: false }, { supplier: "armtek", from: day, to: day },
       { supplier: "rossko", period: { from: day, to: day } }]);
     const byArticle = new Map(all.rows.map((row) => [row.article, row]));
-    assert.equal(all.rows.length, 7);
+    assert.equal(all.rows.length, 8);
     assert.deepEqual(all.warnings, ["PartKOM · история достигла предела выдачи."]);
     const [partKomBrandQuestion, armtekShortage] = all.rows.filter((row) => row.article === partKomArticle);
     assert.match(partKomBrandQuestion.supplier, /PartKOM/);
@@ -136,13 +169,16 @@ test("a single POST compares positions from the 1C period with supplier orders b
     assert.equal(byArticle.get("MISSING-IN-1C").status, "extra");
     assert.match(byArticle.get("MISSING-IN-1C").supplier, /Rossko/);
     assert.match(byArticle.get("PK-UNCERTAIN").reason, /PartKOM.*предела/);
-    assert.equal(byArticle.get("PARTIALLY-RECEIVED").highlight, "received");
+    const partial = byArticle.get("PARTIALLY-RECEIVED");
+    assert.deepEqual([partial.status, partial.received, partial.highlight], ["received", 1, undefined]);
+    const extra = byArticle.get("EXTRA-RECEIVED");
+    assert.deepEqual([extra.status, extra.received, extra.highlight], ["extra", 2, undefined]);
     const armtekDisk = byArticle.get("SP2111");
-    assert.deepEqual([armtekDisk.status, armtekDisk.received, armtekDisk.highlight], ["unverified", 2, "received"]);
+    assert.deepEqual([armtekDisk.status, armtekDisk.received, armtekDisk.highlight], ["unverified", 2, undefined]);
     assert.match(armtekDisk.reason, /Sangsin.*HI-Q.*получено 2 шт/);
     assert.equal(byArticle.get("A-CANCELLED").highlight, "cancelled");
     assert.equal(byArticle.get("A-CANCELLED").cancelled, 3);
-    for (const article of ["COMPLETED", "CANCELLED", "MARKET", "WITHOUT-MAPPING", "OFFLINE", "NO-COUNTERPARTY", "OTHER-DAY"]) {
+    for (const article of ["FULLY-RECEIVED", "COMPLETED", "CANCELLED", "MARKET", "WITHOUT-MAPPING", "OFFLINE", "NO-COUNTERPARTY", "OTHER-DAY"]) {
       assert.equal(byArticle.has(article), false, article);
     }
   } finally {
