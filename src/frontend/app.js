@@ -1248,7 +1248,7 @@ const syncOfferTabs = (buttons, items, lookup, selected, select) => {
 
 const localStockAttributes = (kind) => kind ? ` data-local-stock="${kind}"` : "";
 const localStockBadge = (kind) => kind
-  ? `<span class="local-stock-badge">${kind === "original" ? "На нашем складе" : "Замена на нашем складе"}</span>`
+  ? `<span class="local-stock-badge">${kind === "original" ? "На складе" : "Замена на складе"}</span>`
   : "";
 
 const paintLocalStock = (body, offers, index, lookup) => {

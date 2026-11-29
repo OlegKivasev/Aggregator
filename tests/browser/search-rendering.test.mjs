@@ -102,10 +102,11 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       const before = await page.evaluate(() => window.tableReplacements);
       releaseStock();
       await stockTab.waitFor({ state: "visible" });
+      assert.equal(await stockTab.innerText(), "На складе");
       const original = page.locator('#results-body [data-local-stock="original"]');
       assert.equal(await original.count(), 3, "dash, compact and apostrophe forms receive the same stock result");
-      assert.match(await original.first().innerText(), /На нашем складе/);
-      assert.match(await page.locator('#results-body [data-local-stock="replacement"]').innerText(), /Замена на нашем складе/);
+      assert.equal(await original.first().locator(".local-stock-badge").innerText(), "На складе");
+      assert.equal(await page.locator('#results-body [data-local-stock="replacement"] .local-stock-badge').innerText(), "Замена на складе");
       await page.waitForFunction(() => getComputedStyle(document.querySelector('#results-body [data-local-stock="original"]')).backgroundColor === "rgb(225, 245, 232)");
       assert.equal(await page.evaluate(() => window.tableReplacements), before, "stock paints existing rows in place");
       assert.equal(await page.locator("#submit-button").isDisabled(), true, "stock can arrive before the last supplier");
