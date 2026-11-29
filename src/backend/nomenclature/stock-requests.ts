@@ -30,8 +30,11 @@ export const stockWorkerConditions = `AND (query='' OR ?=1)
   AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.productCard.view'), '') NOT IN ('preview','details') OR ?=1)
   AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.productCard.view'), '') <> 'progressive' OR ?=1)
   AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.supplierOrders.view'), '') <> 'counterparties' OR ?=1)
+  AND (options='' OR json_extract(NULLIF(options, ''), '$.pricingStock') IS NULL OR (?=1 AND ?=0))
   AND COALESCE(json_extract(NULLIF(options, ''), '$.productCard.testPlatform'),
     json_extract(NULLIF(options, ''), '$.incomingDetails.testPlatform'), -1) IN (-1, ?)`;
+
+export const stockPriority = "CASE WHEN json_extract(NULLIF(options, ''), '$.pricingStock') IS NULL THEN 0 ELSE 1 END";
 
 const highlightsRequested = (query: string, options?: StockOptions | null): boolean =>
   !!query && options?.inventory === true && options.searchMode === "text";
@@ -88,14 +91,14 @@ export class StockRequests {
     options?: StockOptions, checkWorker?: () => void, onProgress?: (result: ProductCardProgress) => void): Promise<StockPage> {
     if (signal.aborted) throw signal.reason;
     if (this.closed) throw new NomenclatureError(503, "stopping", "Соединение закрывается.");
-    if (this.count >= 100) throw new NomenclatureError(429, "stock_busy", "Слишком много запросов остатков. Повторите позже.");
+    if (this.count >= (options?.pricingStock ? 80 : 100)) throw new NomenclatureError(429, "stock_busy", "Слишком много запросов остатков. Повторите позже.");
     const key = stockOptionsKey(options);
     decodeStockCursor(cursor, query, sort, key);
     this.cleanup();
     let row = this.database.prepare("SELECT * FROM nomenclature_stock_requests WHERE cursor=? AND query=? AND sort_field=? AND sort_direction=? AND options=? AND status IN ('pending','leased')").get(cursor ?? "", query, sort.field, sort.direction, key) as unknown as Row | undefined;
     if (!row) {
       const active = this.database.prepare("SELECT COUNT(*) AS count FROM nomenclature_stock_requests WHERE status IN ('pending','leased')").get()!.count;
-      if (Number(active) >= 20) throw new NomenclatureError(429, "stock_busy", "Очередь остатков занята. Повторите позже.");
+      if (Number(active) >= (options?.pricingStock ? 4 : 20)) throw new NomenclatureError(429, "stock_busy", "Очередь остатков занята. Повторите позже.");
       const id = randomUUID();
       this.database.prepare("INSERT INTO nomenclature_stock_requests (id,cursor,status,created_at,expires_at,query,sort_field,sort_direction,options) VALUES (?,?,'pending',?,?,?,?,?,?)")
         .run(id, cursor ?? "", this.now(), this.now() + ttl, query, sort.field, sort.direction, key);
@@ -181,7 +184,7 @@ export class StockRequests {
     const row = this.database.prepare(`UPDATE nomenclature_stock_requests SET status='leased',lease_id=?,lease_until=? WHERE id=(
       SELECT id FROM nomenclature_stock_requests WHERE expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
       ${stockWorkerConditions}
-      ORDER BY created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, now, now, ...stockWorkerFlags(version, testPlatform)) as unknown as Row | undefined;
+      ORDER BY ${stockPriority},created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, now, now, ...stockWorkerFlags(version, testPlatform)) as unknown as Row | undefined;
     const options = row?.options ? JSON.parse(row.options) as StockOptions : null;
     return row ? { kind: "stock" as const, id: row.id, leaseId: row.lease_id!,
       after: version >= 4 ? decodeStockCursor(row.cursor || null, row.query, { field: row.sort_field, direction: row.sort_direction }, row.options) : row.cursor || null,
@@ -201,7 +204,16 @@ export class StockRequests {
     }
     const purchasing = options?.supplierOrders;
     const supplierOrders = data.supplierOrders;
-    if (options?.productCard || data.productCard) {
+    if (options?.pricingStock || data.pricingStock) {
+      const expected = options?.pricingStock;
+      if (!expected || data.products.length || data.hasMore || data.lastSortValue != null
+        || data.totalCount !== undefined || data.priceTypes !== undefined || data.navigation !== undefined
+        || data.incomingDetails !== undefined || supplierOrders !== undefined || data.productCard !== undefined
+        || (data.status === "completed") !== (data.pricingStock !== undefined)
+        || data.pricingStock?.some(({ index }) => index >= expected.length)) {
+        throw new NomenclatureError(400, "invalid_pricing_stock", "Ответ не соответствует запросу наличия.");
+      }
+    } else if (options?.productCard || data.productCard) {
       const expected = options?.productCard;
       const actual = data.productCard;
       if (!expected || data.products.length || data.hasMore || data.lastSortValue != null
@@ -249,6 +261,7 @@ export class StockRequests {
       ...(data.incomingDetails === undefined ? {} : { incomingDetails: data.incomingDetails }),
       ...(supplierOrders === undefined ? {} : { supplierOrders }),
       ...(data.productCard === undefined ? {} : { productCard: data.productCard }),
+      ...(data.pricingStock === undefined ? {} : { pricingStock: data.pricingStock }),
       ...(data.totalCount === undefined ? {} : { totalCount: data.totalCount }), ...(data.priceTypes === undefined ? {} : { priceTypes: data.priceTypes }) };
     // Keep the timestamp of an accepted result when an identical delivery is retried.
     if (row?.result_json) page.receivedAt = (JSON.parse(row.result_json) as StockPage).receivedAt;
@@ -264,5 +277,6 @@ export class StockRequests {
 }
 
 export const stockWorkerFlags = (version: number, testPlatform: boolean | null): (number | null)[] =>
-  [...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((minimum) => Number(version >= minimum)),
+  [...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((minimum) => Number(version >= minimum)),
+    testPlatform === null ? null : Number(testPlatform),
     testPlatform === null || version < 11 ? null : Number(testPlatform)];

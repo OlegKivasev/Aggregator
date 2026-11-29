@@ -181,8 +181,7 @@ test("PartKOM return preference is rendered and applied only to regular results"
 
   assert.match(html, /id="part-kom-non-returnable"/);
   assert.match(app, /autoservice\.partKomNonReturnable/);
-  assert.match(app, /filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses\([\s\S]*?exactResults\.filter/);
-  assert.match(app, /const getVisibleAnalogResults = \(items\) => filterVisibleAutopiterReturnable\(filterVisibleArmtekReturnable\(filterVisibleForumAutoReturnable\(filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses/);
+  assert.match(app, /filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses\(items\)\)/);
 });
 
 test("Forum-Auto return preference is rendered and applied only to regular results", async () => {
@@ -191,8 +190,7 @@ test("Forum-Auto return preference is rendered and applied only to regular resul
 
   assert.match(html, /id="forum-auto-non-returnable"/);
   assert.match(app, /autoservice\.forumAutoNonReturnable/);
-  assert.match(app, /filterVisibleForumAutoReturnable\(filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses\([\s\S]*?exactResults\.filter/);
-  assert.match(app, /const getVisibleAnalogResults = \(items\) => filterVisibleAutopiterReturnable\(filterVisibleArmtekReturnable\(filterVisibleForumAutoReturnable\(filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses/);
+  assert.match(app, /filterVisibleForumAutoReturnable\(filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses\(items\)\)\)/);
 });
 
 test("Armtek return preference is rendered and applied only to regular results", async () => {
@@ -201,8 +199,7 @@ test("Armtek return preference is rendered and applied only to regular results",
 
   assert.match(html, /id="armtek-non-returnable"/);
   assert.match(app, /autoservice\.armtekNonReturnable/);
-  assert.match(app, /filterVisibleArmtekReturnable\(filterVisibleForumAutoReturnable\(filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses\([\s\S]*?exactResults\.filter/);
-  assert.match(app, /const getVisibleAnalogResults = \(items\) => filterVisibleAutopiterReturnable\(filterVisibleArmtekReturnable\(filterVisibleForumAutoReturnable\(filterVisiblePartKomReturnable\(filterVisibleStpartsWarehouses/);
+  assert.match(app, /filterVisibleArmtekReturnable\(\s*filterVisibleForumAutoReturnable\(/);
 });
 
 test("delivery date sorting moves intervals above dates they finish before", () => {
@@ -343,13 +340,12 @@ test("frontend opens on-demand analog search for a selected result", async () =>
   assert.match(app, /const setAnalogFiltersSidebarOpen = \(open\) =>/);
   assert.match(app, /const setAnalogSearchUiState = \(isSearching\) =>/);
   assert.match(app, /analogsSearchLoading\.hidden = !isSearching;/);
-  assert.match(app, /analogsResults\.hidden = isSearching;/);
+  assert.match(app, /analogsResults\.hidden = isSearching && !analogSearchResults\.length;/);
   assert.match(app, /setAnalogSearchUiState\(true\);/);
   assert.match(app, /setAnalogSearchUiState\(false\);/);
   assert.match(app, /analogSearchCompleted = false;\s+setAnalogSearchUiState\(false\);\s+setAnalogFiltersSidebarOpen\(false\);/s);
   assert.match(app, /analogSearchCompleted = true;\s+setAnalogSearchUiState\(false\);\s+renderAnalogRowsNow\(\);\s+setAnalogFiltersSidebarOpen\(!mobileOfferLayout\.matches\);/s);
-  assert.match(app, /renderAveragePrices\(container, getFilteredAnalogResults\(visibleResults\)\);/);
-  assert.doesNotMatch(app, /renderAveragePrices\(container, getFilteredAnalogResults\(visibleResults\), showPurchasePrices\)/);
+  assert.match(app, /renderAnalogFilterValues\(visibleResults, filteredResults\);/);
   assert.match(app, /analogFiltersToggle\.addEventListener\("click", \(\) => setAnalogFiltersSidebarOpen\(analogFiltersSidebar\.hidden\)\)/);
   assert.match(app, /analogFiltersResize\.releasePointerCapture\(event\.pointerId\);\s+setAnalogFiltersSidebarOpen\(false\);/s);
   assert.match(app, /class="analogs-result-purchase-price"/);
@@ -374,7 +370,7 @@ test("frontend opens on-demand analog search for a selected result", async () =>
   assert.match(app, /analogSearchCompleted \? Number\.POSITIVE_INFINITY/);
   assert.match(app, /analogsCount\.dataset\.tooltip = supplierBreakdown/);
   assert.match(app, /scheduleAnalogRowsRender/);
-  assert.match(app, /const exactResults = items\.filter\(\(result\) => result\.isAnalog !== true\);/);
+  assert.match(app, /const exactResults = results\.filter\(\(result\) => result\.isAnalog !== true\);/);
 });
 
 test("frontend shows purchase price below the retail price and discovers brands after an empty search", async () => {
@@ -402,8 +398,8 @@ test("frontend shows purchase price below the retail price and discovers brands 
   assert.match(app, /input\.type = "checkbox"/);
   assert.match(app, /selectedBrands\.forEach\(\(brand\) =>/);
   assert.match(app, /let analogSearchSources = new Set\(\);/);
-  assert.match(app, /const getVisibleAnalogResults = \(items\) =>/);
-  assert.match(app, /const getMainTableResults = \(items\) =>/);
+  assert.match(app, /getVisibleSupplierOffers\(analogSearchResults\)/);
+  assert.match(app, /getVisibleSupplierOffers\(exactResults\)/);
   assert.match(app, /openArticleAnalogsModal\(tab, submitButton\)/);
   assert.match(app, /if \(!brands\.length\) \{\s+closeArticleAnalogsModal\(\);\s+return;/);
   assert.doesNotMatch(app, /searchParams\.append\("supplier"/);

@@ -7,6 +7,7 @@ import { decodeStockCursor, parseStockSort } from "../nomenclature/stock-sort.ts
 import { inventoryParameters, parseStockOptions, stockOptionsKey } from "../nomenclature/stock-options.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { parseProductCardRequest, parseProductCardResult, type ProductCardRequest, type ProductCardResult } from "../nomenclature/product-card-contract.ts";
+import { parsePricingStockItems } from "../nomenclature/pricing-stock-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { securityHeaders, serveJson, writeSseEvent } from "./responses.ts";
 
@@ -69,7 +70,8 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
   service: NomenclatureService, user: AuthenticatedUser | null, reportError: () => void,
   readCurrentUser?: () => AuthenticatedUser | null): Promise<boolean> {
   const integration = url.pathname.startsWith("/api/integration/1c/nomenclature/");
-  if (!integration && !url.pathname.startsWith("/api/nomenclature/")) return false;
+  const pricing = url.pathname === "/api/search/local-stock";
+  if (!pricing && !integration && !url.pathname.startsWith("/api/nomenclature/")) return false;
   response.setHeader("Cache-Control", "no-store");
   const owner = user?.id ?? "development";
   const admin = user?.isAdmin ?? true; // With enabled auth the composition root already rejected anonymous API requests.
@@ -83,6 +85,30 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
     if (!methods.includes(request.method ?? "")) throw new NomenclatureError(405, "method", "Метод не поддерживается.");
   };
   try {
+    if (pricing) {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const items = parsePricingStockItems(await jsonBody(64 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const page = await service.loadStock(null, controller.signal, "", undefined, {
+          availability: "all", priceType: null, pricingStock: items,
+        });
+        if (response.destroyed) return true;
+        if (readCurrentUser) {
+          const current = readCurrentUser();
+          if (!current || current.id !== owner || !current.isAdmin && !current.permissions.includes("markup")) {
+            throw new NomenclatureError(403, "forbidden", "Нет доступа к проценке.");
+          }
+        }
+        response.setHeader("Server-Timing", `pricing-stock;dur=${(performance.now() - started).toFixed(1)}`);
+        serveJson(response, 200, { available: page.pricingStock?.map(({ index, kind }) => ({ ...items[index], kind })) ?? [] });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
     if (integration) {
       const match = /^\/api\/integration\/1c\/nomenclature\/(requests|results|stock-results|stock-progress|status)$/.exec(url.pathname);
       if (!match) throw new NomenclatureError(404, "not_found", "Маршрут не найден.");
@@ -117,7 +143,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const platform = url.searchParams.get("testPlatform");
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock", "testPlatform"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-4])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-5])$/.test(stock)
           || url.searchParams.getAll("testPlatform").length > 1
           || (Number(stock) >= 11 ? platform !== "true" && platform !== "false" : platform !== null)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");

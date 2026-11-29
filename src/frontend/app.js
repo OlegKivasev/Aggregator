@@ -13,6 +13,7 @@ import {
   renderDeliveryWarehouse,
 } from "./result-formatting.js";
 import { openSearchStream } from "./search-stream.js";
+import { createPricingStockLookup } from "./pricing-stock.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js";
@@ -207,8 +208,19 @@ let sharedMarkupRules;
 let markupRulesLoad;
 const withSharedMarkupRules = (settings) => sharedMarkupRules ? { ...settings, ...sharedMarkupRules } : settings;
 let tableSearchTerm = "";
-let mainDeliverySoon = false;
-let analogDeliverySoon = false;
+let mainOfferWindow = "all";
+let analogOfferWindow = "all";
+const mainStockLookup = createPricingStockLookup(() => {
+  const visible = getVisibleSupplierOffers(results.filter((result) => result.isAnalog !== true));
+  showStockTab(mainDeliveryTabs, visible, mainStockLookup);
+  if (mainOfferWindow === "stock") renderResults();
+  else paintLocalStock(resultsBody, results, "resultIndex", mainStockLookup);
+});
+const analogStockLookup = createPricingStockLookup(() => {
+  showStockTab(analogDeliveryTabs, getVisibleSupplierOffers(analogSearchResults), analogStockLookup);
+  if (analogOfferWindow === "stock") renderAnalogRowsNow();
+  else paintLocalStock(analogsResultsBody, analogSearchResults, "analogResultIndex", analogStockLookup);
+});
 let mainSortBeforeSoon = null;
 let analogSortBeforeSoon = null;
 let contextMenuResult = null;
@@ -409,9 +421,7 @@ const getFilteredResults = (sourceResults, searchTerm, settings, ignoredFilterCo
   });
 };
 
-const renderFilterValues = () => {
-  const visibleExactResults = getVisibleMainExactResults(results);
-
+const renderFilterValues = (visibleExactResults, filteredResults) => {
   mainFilterColumns.forEach((column) => {
     const container = filterValueContainers[column];
     const section = filterSections[column];
@@ -447,7 +457,7 @@ const renderFilterValues = () => {
         createRangeInput("to", "До"),
       );
       if (column === "markupPrice") {
-        renderAveragePrices(container, getMainTableResults(results).filteredResults);
+        renderAveragePrices(container, filteredResults);
       }
       return;
     }
@@ -476,10 +486,6 @@ const getAnalogFilterRange = (column) => analogFilterRangesByColumn.get(column) 
 const hasActiveAnalogFilter = (column) => (rangeFilterColumns.has(column)
   ? Boolean(getAnalogFilterRange(column).from || getAnalogFilterRange(column).to)
   : getSelectedAnalogFilterValues(column).size > 0);
-
-const getVisibleAnalogResults = (items) => filterVisibleAutopiterReturnable(filterVisibleArmtekReturnable(filterVisibleForumAutoReturnable(filterVisiblePartKomReturnable(filterVisibleStpartsWarehouses(
-  items.filter((result) => !analogDeliverySoon || isOfferDueSoon(result)),
-)))));
 
 const getFilteredAnalogResults = (sourceResults, ignoredFilterColumn = null) => {
   const normalizedSearchTerm = analogSearchTerm.trim().toLocaleLowerCase();
@@ -516,8 +522,7 @@ const getFilteredAnalogResults = (sourceResults, ignoredFilterColumn = null) => 
   });
 };
 
-const renderAnalogFilterValues = () => {
-  const visibleResults = getVisibleAnalogResults(analogSearchResults);
+const renderAnalogFilterValues = (visibleResults, filteredResults) => {
   mainFilterColumns.forEach((column) => {
     const container = analogFilterValueContainers[column];
     const section = analogFilterSections[column];
@@ -549,7 +554,7 @@ const renderAnalogFilterValues = () => {
       };
       container.replaceChildren(createRangeInput("from", "От"), createRangeInput("to", "До"));
       if (column === "markupPrice") {
-        renderAveragePrices(container, getFilteredAnalogResults(visibleResults));
+        renderAveragePrices(container, filteredResults);
       }
       return;
     }
@@ -724,8 +729,15 @@ const setSearchUiState = (isSearching) => {
   resultsPanel.setAttribute("aria-busy", String(isSearching));
   searchLoading.hidden = !isSearching;
   resultsEmpty.hidden = isSearching || hasSearched;
-  resultsTable.hidden = isSearching || !hasSearched;
+  resultsBody.inert = isSearching;
+  updateMainResultVisibility(isSearching, hasSearched);
   resultCount.hidden = isSearching || !hasSearched;
+};
+
+const updateMainResultVisibility = (isSearching, hasSearched) => {
+  const hasResults = results.length > 0;
+  resultsTable.hidden = !hasSearched || isSearching && !hasResults;
+  resultsPanel.classList.toggle("has-search-results", hasResults);
 };
 
 const syncActiveTab = () => {
@@ -1150,6 +1162,8 @@ const activateTab = (tabId) => {
   syncActiveTab();
   activeTabId = tab.id;
   results = tab.results;
+  mainStockLookup.reset();
+  results.forEach(mainStockLookup.add);
   markupSettings = withSharedMarkupRules(tab.markupSettings);
   articleInput.value = tab.article;
   updateArticleAlphabetNotice();
@@ -1198,23 +1212,70 @@ const closeTab = (tabId) => {
   saveSearchState();
 };
 
-const getVisibleMainExactResults = (items) => {
-  // Older persisted tabs can still contain automatically fetched analogs.
-  const exactResults = items.filter((result) => result.isAnalog !== true);
-  return filterVisibleAutopiterReturnable(filterVisibleArmtekReturnable(filterVisibleForumAutoReturnable(filterVisiblePartKomReturnable(filterVisibleStpartsWarehouses(
-    exactResults.filter((result) => !mainDeliverySoon || isOfferDueSoon(result)),
-  )))));
+const getVisibleSupplierOffers = (items) => filterVisibleAutopiterReturnable(filterVisibleArmtekReturnable(
+  filterVisibleForumAutoReturnable(filterVisiblePartKomReturnable(filterVisibleStpartsWarehouses(items))),
+));
+
+const filterOfferWindow = (items, selected, lookup) => {
+  if (selected === "soon") return items.filter((result) => isOfferDueSoon(result));
+  if (selected === "stock") return items.filter((result) => lookup.get(result));
+  return items;
 };
 
-const getMainTableResults = (items) => {
-  // Kept separately so the empty-state message considers all exact results.
-  const exactResults = items.filter((result) => result.isAnalog !== true);
-  const visibleExactResults = getVisibleMainExactResults(items);
+const showStockTab = (buttons, items, lookup) => {
+  const stock = buttons.find((button) => button.dataset.deliveryWindow === "stock");
+  if (stock.hidden && items.some((result) => lookup.get(result))) stock.hidden = false;
+};
 
-  return {
-    exactResults,
-    filteredResults: getFilteredResults(visibleExactResults, tableSearchTerm, markupSettings),
-  };
+const syncOfferTabs = (buttons, items, lookup, selected, select) => {
+  const soon = buttons.find((button) => button.dataset.deliveryWindow === "soon");
+  const stock = buttons.find((button) => button.dataset.deliveryWindow === "stock");
+  soon.hidden = !items.some((result) => isOfferDueSoon(result));
+  stock.hidden = !items.some((result) => lookup.get(result));
+  const current = buttons.find((button) => button.dataset.deliveryWindow === selected);
+  if (current.hidden) select("all");
+  const active = current.hidden ? buttons[0] : current;
+  for (const button of buttons) {
+    button.setAttribute("aria-selected", String(button === active));
+    button.tabIndex = button === active ? 0 : -1;
+  }
+  if (current.hidden && document.activeElement === current) active.focus({ preventScroll: true });
+};
+
+const localStockAttributes = (kind) => kind ? ` data-local-stock="${kind}"` : "";
+const localStockBadge = (kind) => kind
+  ? `<span class="local-stock-badge">${kind === "original" ? "На нашем складе" : "Замена на нашем складе"}</span>`
+  : "";
+
+const paintLocalStock = (body, offers, index, lookup) => {
+  for (const row of body.rows) {
+    const kind = lookup.get(offers[row.dataset[index]]);
+    if (!kind || row.dataset.localStock === kind) continue;
+    row.dataset.localStock = kind;
+    row.querySelector('[data-label="Артикул"]').insertAdjacentHTML("beforeend", localStockBadge(kind));
+  }
+};
+
+const selectMainOfferWindow = (selected) => {
+  if (selected === "soon" && mainOfferWindow !== "soon") {
+    mainSortBeforeSoon = { ...sortState };
+    sortState = { key: "deliveryDate", direction: "ascending" };
+  } else if (selected !== "soon" && mainOfferWindow === "soon") {
+    sortState = mainSortBeforeSoon;
+    mainSortBeforeSoon = null;
+  }
+  mainOfferWindow = selected;
+};
+
+const selectAnalogOfferWindow = (selected) => {
+  if (selected === "soon" && analogOfferWindow !== "soon") {
+    analogSortBeforeSoon = { ...analogSortState };
+    analogSortState = { key: "deliveryDate", direction: "ascending" };
+  } else if (selected !== "soon" && analogOfferWindow === "soon") {
+    analogSortState = analogSortBeforeSoon;
+    analogSortBeforeSoon = null;
+  }
+  analogOfferWindow = selected;
 };
 
 const renderOfferLink = (result, text, title = text) => {
@@ -1234,11 +1295,17 @@ const renderResults = () => {
     filterRangesByColumn.delete(column);
   });
 
-  const { exactResults, filteredResults } = getMainTableResults(results);
+  const exactResults = results.filter((result) => result.isAnalog !== true);
+  const visible = getVisibleSupplierOffers(exactResults);
+  syncOfferTabs(mainDeliveryTabs, visible, mainStockLookup, mainOfferWindow, selectMainOfferWindow);
+  const visibleExactResults = filterOfferWindow(visible, mainOfferWindow, mainStockLookup);
+  const filteredResults = getFilteredResults(visibleExactResults, tableSearchTerm, markupSettings);
   const sortedResults = [...filteredResults].sort((left, right) =>
-    compareResults(left, right, sortState, markupSettings, mainDeliverySoon));
+    compareResults(left, right, sortState, markupSettings, mainOfferWindow === "soon"));
+  const resultIndices = new Map(results.map((result, index) => [result, index]));
   const bestPrice = findBestPriceResult(filteredResults, getMarkupPrice);
   const isSearching = Boolean(getActiveTab()?.source);
+  updateMainResultVisibility(isSearching, Boolean(getActiveTab()?.hasSearched));
   updateSortHeaders(sortButtons, sortState);
   syncMobileMainSort(sortState);
   const renderResult = (result, settings) => {
@@ -1247,12 +1314,13 @@ const renderResults = () => {
       ? "-"
       : formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo);
     const isBestPrice = result === bestPrice;
+    const stock = mainStockLookup.get(result);
 
     return `
-      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}" data-result-index="${results.indexOf(result)}" tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-column="supplier" data-label="Поставщик">${escapeHtml(supplierName)}</td>
         <td data-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
-        <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}</td>
+        <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock)}</td>
         <td data-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferLink(result, result.title)}${photoSearchButtonMarkup}</div></td>
         <td data-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>
@@ -1272,7 +1340,7 @@ const renderResults = () => {
     : renderEmptyRow(emptyMessage);
   applyTableColumns();
   updateResultCount(sortedResults);
-  renderFilterValues();
+  renderFilterValues(visibleExactResults, filteredResults);
 };
 
 const setMarkupSettings = (settings) => {
@@ -1351,6 +1419,7 @@ const resetSearchState = () => {
   tableSearchTerm = "";
   tableSearchInput.value = "";
   results = [];
+  mainStockLookup.reset();
   selectedFilterValuesByColumn.clear();
   filterRangesByColumn.clear();
   const tab = getActiveTab();
@@ -2084,7 +2153,8 @@ const showResultContextMenu = (result, clientX, clientY, anchor, canShowAnalogs,
 
 const setAnalogSearchUiState = (isSearching) => {
   analogsSearchLoading.hidden = !isSearching;
-  analogsResults.hidden = isSearching;
+  analogsResults.hidden = isSearching && !analogSearchResults.length;
+  analogsResultsBody.inert = isSearching;
   analogsShowMore.hidden = isSearching;
 };
 
@@ -2107,6 +2177,7 @@ const renderAnalogRowsNow = () => {
 };
 
 const closeAnalogsModal = () => {
+  analogStockLookup.reset();
   analogSearchSources.forEach((source) => source.close());
   analogSearchSources = new Set();
   setAnalogSearchUiState(false);
@@ -2188,14 +2259,17 @@ const applyAnalogTableColumns = () => {
 
 const renderAnalogRows = () => {
   hideWarehouseTooltip();
+  analogsResults.hidden = analogSearchSources.size > 0 && !analogSearchResults.length;
   applyAnalogTableColumns();
   const focusedResultIndex = analogsResultsBody.contains(document.activeElement)
     ? document.activeElement.closest("[data-analog-result-index]")?.dataset.analogResultIndex
     : null;
   const normalizedTerm = analogSearchTerm.trim().toLocaleLowerCase();
-  const visibleResults = getVisibleAnalogResults(analogSearchResults);
+  const visible = getVisibleSupplierOffers(analogSearchResults);
+  syncOfferTabs(analogDeliveryTabs, visible, analogStockLookup, analogOfferWindow, selectAnalogOfferWindow);
+  const visibleResults = filterOfferWindow(visible, analogOfferWindow, analogStockLookup);
   const filteredResults = getFilteredAnalogResults(visibleResults);
-  const rows = [...filteredResults].sort((left, right) => compareResults(left, right, analogSortState, markupSettings, analogDeliverySoon));
+  const rows = [...filteredResults].sort((left, right) => compareResults(left, right, analogSortState, markupSettings, analogOfferWindow === "soon"));
   const bestPrice = findBestPriceResult(filteredResults, getMarkupPrice);
   const hasActiveAnalogFilters = mainFilterColumns.some((column) => hasActiveAnalogFilter(column));
   analogsCount.textContent = normalizedTerm || hasActiveAnalogFilters ? `${rows.length} из ${visibleResults.length}` : String(visibleResults.length);
@@ -2207,7 +2281,7 @@ const renderAnalogRows = () => {
   analogsCount.setAttribute("aria-label", supplierBreakdown ? `По поставщикам:\n${supplierBreakdown}` : "Нет аналогов");
   updateAnalogSortHeaders();
   syncMobileAnalogSort(analogSortState);
-  renderAnalogFilterValues();
+  renderAnalogFilterValues(visibleResults, filteredResults);
 
   if (!rows.length) {
     analogsResultsBody.replaceChildren();
@@ -2216,6 +2290,7 @@ const renderAnalogRows = () => {
   }
 
   const displayedRows = rows.slice(0, analogVisibleLimit);
+  const resultIndices = new Map(analogSearchResults.map((result, index) => [result, index]));
   analogsShowMore.hidden = displayedRows.length >= rows.length;
   analogsShowMore.textContent = analogSearchCompleted
     ? `Показать всё (показано ${displayedRows.length} из ${rows.length})`
@@ -2223,11 +2298,12 @@ const renderAnalogRows = () => {
   analogsResultsBody.innerHTML = displayedRows.map((result) => {
     const deliveryDate = formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo);
     const isBestPrice = result === bestPrice;
+    const stock = analogStockLookup.get(result);
     return `
-      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}" data-analog-result-index="${analogSearchResults.indexOf(result)}" tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-analog-column="supplier" data-label="Поставщик">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}</td>
         <td data-analog-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
-        <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}</td>
+        <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock)}</td>
         <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferLink(result, result.title)}${photoSearchButtonMarkup}</div></td>
         <td data-analog-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-analog-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>
@@ -2277,11 +2353,12 @@ const startAnalogSearchForQuery = ({ article, brands, sourceResult, returnFocus 
   analogReturnResult = sourceResult;
   analogSourceResult = sourceResult;
   analogSearchResults = [];
+  analogStockLookup.reset();
   analogSearchResultKeys = new Set();
   selectedAnalogFilterValuesByColumn.clear();
   analogFilterRangesByColumn.clear();
   analogSearchTerm = "";
-  analogDeliverySoon = false;
+  analogOfferWindow = "all";
   analogSortBeforeSoon = null;
   analogDeliveryTabs.forEach((button) => {
     const selected = button.dataset.deliveryWindow === "all";
@@ -2325,7 +2402,9 @@ const startAnalogSearchForQuery = ({ article, brands, sourceResult, returnFocus 
           return;
         }
         analogSearchResultKeys.add(resultKey);
-        analogSearchResults.push({ ...payload.result, offerId: typeof payload.offerId === "string" ? payload.offerId : "", cartAvailable: payload.cartAvailable !== false });
+        const result = { ...payload.result, offerId: typeof payload.offerId === "string" ? payload.offerId : "", cartAvailable: payload.cartAvailable !== false };
+        analogSearchResults.push(result);
+        analogStockLookup.add(result);
         scheduleAnalogRowsRender();
         return;
       }
@@ -2924,9 +3003,11 @@ const startSearch = (article) => {
     }
 
     if (payload.type === "result") {
-      tab.results.push({ ...payload.result, offerId: typeof payload.offerId === "string" ? payload.offerId : "", cartAvailable: payload.cartAvailable !== false });
+      const result = { ...payload.result, offerId: typeof payload.offerId === "string" ? payload.offerId : "", cartAvailable: payload.cartAvailable !== false };
+      tab.results.push(result);
       if (tab.id === activeTabId) {
         results = tab.results;
+        if (result.isAnalog !== true) mainStockLookup.add(result);
       }
       scheduleResultsRender();
       return;
@@ -2946,9 +3027,12 @@ const startSearch = (article) => {
       showIncompleteSearchWarning(tab);
       renderTabs();
       saveSearchState();
-      const tableResults = getMainTableResults(tab.results);
-      if (tab.id === activeTabId && tab.enabledSuppliers.length && (mainDeliverySoon ? tableResults.exactResults : tableResults.filteredResults).length === 0) {
-        openArticleAnalogsModal(tab, submitButton);
+      if (tab.id === activeTabId && tab.enabledSuppliers.length) {
+        const exact = tab.results.filter((result) => result.isAnalog !== true);
+        const candidates = mainOfferWindow === "all"
+          ? getFilteredResults(getVisibleSupplierOffers(exact), tableSearchTerm, markupSettings)
+          : exact;
+        if (!candidates.length) openArticleAnalogsModal(tab, submitButton);
       }
       return;
     }
@@ -3045,6 +3129,7 @@ if (!searchTabs.length) {
 const restoredTab = getActiveTab();
 if (restoredTab) {
   results = restoredTab.results;
+  results.forEach(mainStockLookup.add);
   markupSettings = restoredTab.markupSettings;
   articleInput.value = restoredTab.article;
   globalStatus.textContent = restoredTab.status;
@@ -3055,29 +3140,31 @@ tableSearchInput.addEventListener("input", () => {
   renderResults();
 });
 for (const [buttons, update] of [
-  [mainDeliveryTabs, (soon) => {
-    if (soon === mainDeliverySoon) return;
-    if (soon) { mainSortBeforeSoon = { ...sortState }; sortState = { key: "deliveryDate", direction: "ascending" }; }
-    else { sortState = mainSortBeforeSoon; mainSortBeforeSoon = null; }
-    mainDeliverySoon = soon; renderResults();
+  [mainDeliveryTabs, (selected) => {
+    if (selected === mainOfferWindow) return;
+    selectMainOfferWindow(selected);
+    renderResults();
   }],
-  [analogDeliveryTabs, (soon) => {
-    if (soon === analogDeliverySoon) return;
-    if (soon) { analogSortBeforeSoon = { ...analogSortState }; analogSortState = { key: "deliveryDate", direction: "ascending" }; }
-    else { analogSortState = analogSortBeforeSoon; analogSortBeforeSoon = null; }
-    analogDeliverySoon = soon; analogVisibleLimit = 200; renderAnalogRowsNow();
+  [analogDeliveryTabs, (selected) => {
+    if (selected === analogOfferWindow) return;
+    selectAnalogOfferWindow(selected);
+    analogVisibleLimit = 200;
+    renderAnalogRowsNow();
   }],
 ]) {
-  buttons.forEach((button, index) => {
+  buttons.forEach((button) => {
     button.addEventListener("click", () => {
-      buttons.forEach((tab) => { tab.setAttribute("aria-selected", String(tab === button)); tab.tabIndex = tab === button ? 0 : -1; });
-      update(button.dataset.deliveryWindow === "soon");
+      if (!button.hidden) update(button.dataset.deliveryWindow);
     });
     button.addEventListener("keydown", (event) => {
-      const next = event.key === "ArrowRight" ? (index + 1) % buttons.length : event.key === "ArrowLeft" ? (index + buttons.length - 1) % buttons.length
-        : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : null;
+      const visible = buttons.filter((tab) => !tab.hidden);
+      const index = visible.indexOf(button);
+      const next = event.key === "ArrowRight" ? (index + 1) % visible.length : event.key === "ArrowLeft" ? (index + visible.length - 1) % visible.length
+        : event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : null;
       if (next === null) return;
-      event.preventDefault(); buttons[next].focus({ preventScroll: true }); buttons[next].click();
+      event.preventDefault();
+      visible[next].focus({ preventScroll: true });
+      visible[next].click();
     });
   });
 }

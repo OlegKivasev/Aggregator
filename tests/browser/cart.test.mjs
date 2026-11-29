@@ -2310,16 +2310,42 @@ test("near-term tabs exclude approximate dates and their facets in both tables w
   }, extraOffers: [approximate(date(13), null, 1), approximate(date(14), null, 2), approximate(date(13), date(14), 3)] });
 });
 
-test("an empty near-term tab stays a filter after refreshing and does not start unrelated analog discovery", async () => {
+test("analogs show their confirmed warehouse matches and keep supplier delivery data", async () => {
   await withCartPage(async (page, { searchCalls }) => {
-    await page.locator('#results-delivery-tabs [data-delivery-window="soon"]').click();
-    assert.equal(await page.locator("#results-body .main-result-row").count(), 0);
+    const checked = [];
+    await page.route("**/api/search/local-stock", (route) => {
+      const { items } = route.request().postDataJSON();
+      checked.push(...items.filter((item) => item.article === "A2"));
+      return route.fulfill({ json: { available: items.filter((item) => item.brand === "STOCKED")
+        .map((item) => ({ ...item, kind: "replacement" })) } });
+    });
+    await openOfferAnalogs(page, page.locator("#results-body .main-result-row").first());
+    const stockTab = page.locator('#analogs-delivery-tabs [data-delivery-window="stock"]');
+    await stockTab.waitFor({ state: "visible" });
+    const replacement = page.locator('#analogs-results-body [data-local-stock="replacement"]');
+    assert.match(await replacement.innerText(), /Замена на нашем складе/);
+    assert.equal(await replacement.locator('[data-analog-column="quantity"]').innerText(), "3");
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#analogs-results-body [data-local-stock="replacement"] [data-analog-column="article"]')).backgroundColor === "rgb(225, 245, 232)");
+    await stockTab.click();
+    assert.equal(await page.locator("#analogs-results-body .analogs-result-row").count(), 1);
+    assert.equal(await page.locator("#analogs-count").textContent(), "1");
+    assert.equal(searchCalls.length, 2, "stock filtering does not restart either supplier search");
+    assert.equal(checked.length, 2);
+  }, { analogOffers: [
+    offer("armtek", 3, { supplier: "armtek", keyzak: "STOCKED" }, { article: "A2", brand: "STOCKED" }),
+    offer("armtek", 8, { supplier: "armtek", keyzak: "OTHER" }, { article: "A2", brand: "OTHER" }),
+  ] });
+});
+
+test("no near-term deliveries hides the filter and leaves all offers visible after refresh", async () => {
+  await withCartPage(async (page, { searchCalls }) => {
+    await page.locator('#results-delivery-tabs [data-delivery-window="soon"]').waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#results-body .main-result-row").count(), 2);
     await page.locator("#submit-button").click();
     await page.waitForFunction(() => document.querySelector("#results-panel").getAttribute("aria-busy") === "false");
     assert.equal(searchCalls.length, 2);
     assert.equal(await page.locator("#article-analogs-modal").isVisible(), false);
-    assert.equal(await page.locator("#results-body .main-result-row").count(), 0);
-    await page.locator('#results-delivery-tabs [data-delivery-window="all"]').click();
+    assert.equal(await page.locator('#results-delivery-tabs [data-delivery-window="soon"]').isVisible(), false);
     assert.equal(await page.locator("#results-body .main-result-row").count(), 2);
   }, { fixedTime: "2026-10-12T12:00:00Z", deliveries: {
     armtek: { deliveryDate: "2026-10-16T09:00:00Z" }, partkom: { deliveryDate: "2026-10-14T09:00:00Z" },
@@ -2329,14 +2355,23 @@ test("an empty near-term tab stays a filter after refreshing and does not start 
 test("near-term tabs include PartKOM only for tomorrow on a weekday in both tables", async () => {
   for (const [today, delivery, included] of [[12, 13, true], [12, 14, false], [16, 17, false], [17, 18, false], [18, 19, true]]) {
     await withCartPage(async (page) => {
-      await page.locator('#results-delivery-tabs [data-delivery-window="soon"]').click();
-      assert.equal(await page.locator("#results-body .main-result-row").count(), Number(included));
-      assert.equal((await page.locator('[data-filter-values="supplier"]').textContent()).includes("PartKOM"), included);
+      const mainSoon = page.locator('#results-delivery-tabs [data-delivery-window="soon"]');
+      assert.equal(await mainSoon.isVisible(), included);
+      if (included) {
+        await mainSoon.click();
+        assert.equal(await page.locator("#results-body .main-result-row").count(), 1);
+        assert.match(await page.locator('[data-filter-values="supplier"]').textContent(), /PartKOM/);
+      }
       await page.locator('#results-delivery-tabs [data-delivery-window="all"]').click();
       await openOfferAnalogs(page, page.locator("#results-body .main-result-row").nth(1));
-      await page.locator('#analogs-delivery-tabs [data-delivery-window="soon"]').click();
-      assert.equal(await page.locator("#analogs-results-body tr").count(), Number(included));
-      assert.equal((await page.locator('[data-analog-filter-values="supplier"]').textContent()).includes("PartKOM"), included);
+      await page.waitForFunction(() => document.querySelectorAll("#analogs-results-body tr").length === 2);
+      const analogSoon = page.locator('#analogs-delivery-tabs [data-delivery-window="soon"]');
+      assert.equal(await analogSoon.isVisible(), included);
+      if (included) {
+        await analogSoon.click();
+        assert.equal(await page.locator("#analogs-results-body tr").count(), 1);
+        assert.match(await page.locator('[data-analog-filter-values="supplier"]').textContent(), /PartKOM/);
+      }
     }, { fixedTime: `2026-10-${today}T12:00:00Z`, deliveries: { partkom: { deliveryDate: `2026-10-${delivery}T09:00:00Z` } } });
   }
 });

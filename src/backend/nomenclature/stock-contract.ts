@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseUuid } from "./contract.ts";
+import { parsePricingStockMatches, type PricingStockMatch } from "./pricing-stock-contract.ts";
 import { parseStockNavigation, type StockNavigation } from "./stock-navigation.ts";
 import { parseIncomingDetails, type IncomingDetails } from "./incoming-contract.ts";
 import { parseSupplierOrdersResult, type SupplierOrdersResult } from "../purchasing/supplier-orders-contract.ts";
@@ -10,7 +11,7 @@ export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
 export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; nameMatches?: string[]; stockDetails?: StockDetails }
-export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult }
+export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[] }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
   products: StockProduct[]; hasMore: boolean;
@@ -20,6 +21,7 @@ export interface StockResult {
   navigation?: StockNavigation;
   incomingDetails?: IncomingDetails;
   supplierOrders?: SupplierOrdersResult;
+  pricingStock?: PricingStockMatch[];
   productCard?: ProductCardResult;
 }
 
@@ -35,7 +37,7 @@ export function parseStockQuery(value: unknown, preserveOrder = false): string {
 }
 
 export function parseStockResult(value: unknown, signed = false): StockResult {
-  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard"]);
+  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard", "pricingStock"]);
   if (!["completed", "error"].includes(data.status as string) || !Array.isArray(data.products)
     || data.products.length > stockPageSize || typeof data.hasMore !== "boolean"
     || data.status === "error" && (data.products.length !== 0 || data.hasMore)
@@ -114,6 +116,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     products, hasMore: data.hasMore, ...(data.navigation === undefined ? {} : { navigation: parseStockNavigation(data.navigation) }), ...(data.lastSortValue === undefined ? {} : { lastSortValue: data.lastSortValue as string | null }),
     ...(data.incomingDetails === undefined ? {} : { incomingDetails: parseIncomingDetails(data.incomingDetails) }),
     ...(data.supplierOrders === undefined ? {} : { supplierOrders: parseSupplierOrdersResult(data.supplierOrders) }),
+    ...(data.pricingStock === undefined ? {} : { pricingStock: parsePricingStockMatches(data.pricingStock) }),
     ...(data.productCard === undefined ? {} : { productCard: parseProductCardResult(data.productCard) }),
     ...(data.totalCount === undefined ? {} : { totalCount: data.totalCount as number }), ...(priceTypes === undefined ? {} : { priceTypes }) };
 }

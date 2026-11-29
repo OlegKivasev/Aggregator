@@ -170,9 +170,10 @@
               </div>
             </div>
 
-            <div class="offer-delivery-tabs" id="results-delivery-tabs" role="tablist" aria-label="Срок доставки предложений">
+            <div class="offer-delivery-tabs" id="results-delivery-tabs" role="tablist" aria-label="Фильтр предложений">
               <button type="button" role="tab" data-delivery-window="all" aria-selected="true" aria-controls="results-table">Все предложения</button>
-              <button type="button" role="tab" data-delivery-window="soon" aria-selected="false" aria-controls="results-table" tabindex="-1">В ближайшие дни</button>
+              <button type="button" role="tab" data-delivery-window="soon" aria-selected="false" aria-controls="results-table" tabindex="-1" hidden>В ближайшие дни</button>
+              <button type="button" role="tab" data-delivery-window="stock" aria-selected="false" aria-controls="results-table" tabindex="-1" hidden>В наличии</button>
             </div>
             <div class="mobile-offer-tools">
               <label class="mobile-offer-sort" for="results-mobile-sort"><span>Сортировка</span><select id="results-mobile-sort"></select></label>
@@ -1251,9 +1252,10 @@
                 </label>
               </div>
             </div>
-            <div class="offer-delivery-tabs" id="analogs-delivery-tabs" role="tablist" aria-label="Срок доставки аналогов">
+            <div class="offer-delivery-tabs" id="analogs-delivery-tabs" role="tablist" aria-label="Фильтр аналогов">
               <button type="button" role="tab" data-delivery-window="all" aria-selected="true" aria-controls="analogs-results">Все предложения</button>
-              <button type="button" role="tab" data-delivery-window="soon" aria-selected="false" aria-controls="analogs-results" tabindex="-1">В ближайшие дни</button>
+              <button type="button" role="tab" data-delivery-window="soon" aria-selected="false" aria-controls="analogs-results" tabindex="-1" hidden>В ближайшие дни</button>
+              <button type="button" role="tab" data-delivery-window="stock" aria-selected="false" aria-controls="analogs-results" tabindex="-1" hidden>В наличии</button>
             </div>
             <div class="mobile-offer-tools">
               <label class="mobile-offer-sort" for="analogs-mobile-sort"><span>Сортировка</span><select id="analogs-mobile-sort"></select></label>

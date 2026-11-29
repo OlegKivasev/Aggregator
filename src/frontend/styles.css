@@ -1945,13 +1945,13 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   border-radius: 14px;
 }
 
-.results-panel.is-searching {
+.results-panel.is-searching:not(.has-search-results) {
   overflow: visible !important;
   background: transparent;
   box-shadow: none !important;
 }
 
-.results-panel.is-searching .results-panel__header {
+.results-panel.is-searching:not(.has-search-results) .results-panel__header {
   display: none !important;
 }
 
@@ -2087,10 +2087,18 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   animation: search-loading-spin 0.75s linear infinite;
 }
 
-.results-panel.is-searching .results-table {
-  pointer-events: none;
-  user-select: none;
+.results-panel.is-searching.has-search-results .search-loading,
+.analogs-search-loading:has(+ .analogs-results:not([hidden])) { justify-content: start; flex: 0 0 auto; }
+.results-panel.is-searching.has-search-results .search-loading__content,
+.analogs-search-loading:has(+ .analogs-results:not([hidden])) .search-loading__content {
+  max-width: none;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
+.results-panel.is-searching.has-search-results .search-loading__content > div > span,
+.analogs-search-loading:has(+ .analogs-results:not([hidden])) .search-loading__content > div > span { display: none; }
 
 .results-panel.is-searching .results-table__row {
   cursor: wait;
@@ -3212,6 +3220,23 @@ th[aria-sort="descending"] .analogs-sort span::after {
   box-shadow: inset 3px 0 0 #22a06b;
 }
 
+.results-table__row[data-local-stock] > td {
+  --bs-table-hover-bg: #cdeed8;
+  background: #e1f5e8;
+}
+.results-table__row[data-local-stock] > td:first-child { box-shadow: inset 3px 0 0 #228451; }
+.local-stock-badge {
+  display: table;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #c8ebd4;
+  color: #185734;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
 .analogs-result-price {
   display: block;
 }
@@ -4060,6 +4085,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
   }
   #results-table .results-table__row.is-best-price,
   #analogs-results .results-table__row.is-best-price { border-left: 3px solid #22a06b; background: #f6fbf8; }
+  #results-table .results-table__row[data-local-stock],
+  #analogs-results .results-table__row[data-local-stock] { border-left: 3px solid #228451; background: #e1f5e8; }
   #results-table .results-table__row > td,
   #analogs-results .results-table__row > td {
     display: block;

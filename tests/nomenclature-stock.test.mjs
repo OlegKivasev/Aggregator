@@ -243,6 +243,38 @@ test("scans and stock pages share FIFO ordering and shutdown releases waiting br
   });
 });
 
+test("interactive stock reads and scans overtake pricing batches and keep spare queue slots", async () => {
+  await fixture(async ({ service, token, advance }) => {
+    assert.equal(service.claimForWorker(token, 15, false), null);
+    const abort = new AbortController();
+    const pricingBatch = (article) => service.loadStock(null, abort.signal, "", undefined, {
+      availability: "all", priceType: null, pricingStock: [{ article, brand: "" }],
+    });
+    const pricing = Array.from({ length: 4 }, (_, index) => rejection(pricingBatch(String(index))));
+    try {
+      await assert.rejects(pricingBatch("overflow"), { code: "stock_busy" });
+      advance(1);
+      const stock = service.loadStock(null, abort.signal);
+      advance(1);
+      const scan = service.create("123", "employee");
+      const claim = () => service.claimForWorker(token, 15, false);
+      const pageJob = claim();
+      assert.equal(pageJob.options, null);
+      service.completeStock(token, result(pageJob, []));
+      await stock;
+      const scanJob = claim();
+      assert.equal(scanJob.id, scan.id);
+      service.complete(token, { requestId: scanJob.id, leaseId: scanJob.leaseId, status: "not_found", products: [] });
+      const batch = claim();
+      assert.ok(batch.options.pricingStock);
+      service.completeStock(token, { ...result(batch, []), pricingStock: [] });
+    } finally {
+      abort.abort();
+      await Promise.allSettled(pricing);
+    }
+  });
+});
+
 test("HTTP delivers stock in one waiting browser request and keeps old worker protocol intact", async () => {
   const directory = await mkdtemp(join(tmpdir(), "nomenclature-stock-http-"));
   const previous = process.env.GARAGE_DB_PATH;

@@ -217,6 +217,10 @@ test("nomenclature routes enforce form access, administrator settings and reques
     const denied = await login("Без доступа");
     assert.equal((await request("/api/nomenclature/connection", { headers: { Cookie: denied } })).status, 403);
     assert.equal((await request("/api/nomenclature/stock", { headers: { Cookie: denied } })).status, 403);
+    const stockItems = { items: [{ article: "123", brand: "Test" }] };
+    const checkStock = (cookie) => request("/api/search/local-stock", { method: "POST", ...json(stockItems, { Cookie: cookie }) });
+    assert.equal((await checkStock(first)).status, 403, "nomenclature does not grant pricing access");
+    assert.equal((await checkStock(denied)).status, 503, "pricing can check availability without full nomenclature access");
     assert.equal((await request("/api/nomenclature/stock", { headers: { Cookie: first } })).status, 503);
     assert.equal((await request("/api/nomenclature/settings", { headers: { Cookie: first } })).status, 403);
     assert.equal((await request("/api/nomenclature/connection", { method: "POST", ...json({}, { Cookie: first }) })).status, 403);
@@ -230,6 +234,40 @@ test("nomenclature routes enforce form access, administrator settings and reques
     assert.equal((await request(`/api/nomenclature/lookups/${lookup.id}`, { method: "DELETE", headers: { Cookie: first } })).status, 200);
     assert.equal((await (await poll(request, token)).json()).request, null);
   }, true);
+});
+
+test("pricing resolves one bounded batch through the production worker and returns only matches", async () => {
+  await withServer(async ({ request }) => {
+    const token = await key(request);
+    const headers = { Authorization: `Bearer ${token}` };
+    const pollWorker = async (version, testPlatform, waitSeconds = 0) => {
+      const response = await request(`/api/integration/1c/nomenclature/requests?waitSeconds=${waitSeconds}&stock=${version}&testPlatform=${testPlatform}`, { headers });
+      assert.equal(response.status, 200);
+      return (await response.json()).request;
+    };
+    const checkStock = (items) => request("/api/search/local-stock", { method: "POST", ...json({ items }) });
+    const items = [{ article: "Z-2", brand: "Beta" }, { article: " a-1 ", brand: "Alpha" }, { article: "A-1", brand: "ALPHA" }];
+    await pollWorker(14, false);
+    await pollWorker(15, true);
+    assert.equal((await (await checkStock(items)).json()).code, "stock_unsupported");
+    assert.equal((await checkStock(Array(65).fill(items[0]))).status, 400);
+    assert.equal(await pollWorker(15, false), null);
+    const waiting = checkStock(items);
+    const job = await pollWorker(15, false, 2);
+    assert.deepEqual(job.options.pricingStock, [{ article: "A-1", brand: "ALPHA" }, { article: "Z-2", brand: "BETA" }]);
+    assert.equal(await pollWorker(15, true), null);
+    assert.equal(await pollWorker(14, false), null);
+    const send = (pricingStock) => request("/api/integration/1c/nomenclature/stock-results", { method: "POST", ...json({
+      requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, pricingStock,
+    }, headers) });
+    assert.equal((await send([{ index: 2, kind: "original" }])).status, 400);
+    assert.equal((await send([{ index: 0, kind: "invalid" }])).status, 400);
+    assert.equal((await send([{ index: 1, kind: "replacement" }])).status, 200);
+    const response = await waiting;
+    assert.match(response.headers.get("server-timing"), /^pricing-stock;dur=/);
+    assert.deepEqual(await response.json(), { available: [{ article: "Z-2", brand: "BETA", kind: "replacement" }] });
+    assert.equal(await pollWorker(15, false), null, "a batch completes in one worker job");
+  });
 });
 
 test("nomenclature validates payloads, matching characteristics and zero or missing prices", async () => {

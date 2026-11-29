@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NomenclatureError, type LookupResult } from "./contract.ts";
-import { StockRequests, stockWorkerConditions, stockWorkerFlags } from "./stock-requests.ts";
+import { StockRequests, stockPriority, stockWorkerConditions, stockWorkerFlags } from "./stock-requests.ts";
 import type { ProductCardProgress } from "./product-card-contract.ts";
 import type { StockResult } from "./stock-contract.ts";
 import { defaultStockSort, type StockSort } from "./stock-sort.ts";
@@ -135,10 +135,13 @@ export class NomenclatureService {
     const purchase = options?.supplierOrders;
     const view = options?.productCard?.view;
     const testPlatform = options?.productCard?.testPlatform ?? options?.incomingDetails?.testPlatform;
-    const required = purchase?.view === "counterparties" ? 14 : view === "progressive" ? 13 : view === "preview" || view === "details" ? 12 : options?.productCard || options?.salesCount || testPlatform !== undefined ? 11
+    const required = options?.pricingStock ? 15 : purchase?.view === "counterparties" ? 14 : view === "progressive" ? 13 : view === "preview" || view === "details" ? 12 : options?.productCard || options?.salesCount || testPlatform !== undefined ? 11
       : purchase?.view === "listPage" ? 10 : purchase ? 9 : options?.incomingDetails ? 8 : options?.inventory ? 7 : options?.searchMode ? 6 : options ? 5 : sort.field !== "id" ? 4 : query.includes(" ") ? 3 : query ? 2 : 1;
     const checkWorker = () => {
-      const version = this.stockVersion(testPlatform);
+      const version = this.stockVersion(options?.pricingStock ? false : testPlatform);
+      if (options?.pricingStock && (version ?? 0) < required) {
+        throw new NomenclatureError(503, "stock_unsupported", "Проверка наличия в проценке пока недоступна.");
+      }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
         const list = purchase?.view === "counterparties" ? "поиск контрагентов для заказов поставщикам"
@@ -240,15 +243,15 @@ export class NomenclatureService {
     this.cleanup();
     const now = this.now();
     if (version > 0) {
-      // Preserve FIFO across scans and stock pages; neither stream can starve the other.
+      // Keep FIFO for interactive reads and use spare worker capacity for pricing.
       const oldest = this.database.prepare(`SELECT kind FROM (
-        SELECT 'lookup' AS kind, id, created_at FROM nomenclature_lookups
+        SELECT 'lookup' AS kind, id, created_at, 0 AS priority FROM nomenclature_lookups
           WHERE source_id=? AND expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
         UNION ALL
-        SELECT 'stock' AS kind, id, created_at FROM nomenclature_stock_requests
+        SELECT 'stock' AS kind, id, created_at, ${stockPriority} AS priority FROM nomenclature_stock_requests
           WHERE expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
           ${stockWorkerConditions}
-        ) ORDER BY created_at,id LIMIT 1`).get(source, now, now, now, now, ...stockWorkerFlags(version, testPlatform));
+        ) ORDER BY priority,created_at,id LIMIT 1`).get(source, now, now, now, now, ...stockWorkerFlags(version, testPlatform));
       if (oldest?.kind === "stock") return this.stock.claim(version, testPlatform);
     }
     const row = this.database.prepare(`UPDATE nomenclature_lookups SET status='leased', lease_id=?, lease_until=? WHERE id=(
