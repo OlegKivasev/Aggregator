@@ -102,6 +102,7 @@ interface ComparisonGroup {
   possible: number;
   cancelled: number;
   received: number;
+  settledReceived: number;
   hasSupplierItem: boolean;
   hasOnecItem: boolean;
   ambiguous: boolean;
@@ -154,7 +155,7 @@ function positionHighlight(onec: number, received: number, cancelled: number): R
 }
 
 export function compareReconciliation(onecItems: LocalReconciliationItem[], supplierItems: OrderHistoryItem[],
-  complete: boolean, { incompleteReason = "Недостаточно данных поставщика." } = {}): ReconciliationRow[] {
+  complete: boolean, { incompleteReason = "Недостаточно данных поставщика.", activeOnly = false } = {}): ReconciliationRow[] {
   const aliases = new Map<string, string | null>();
   for (const item of onecItems) {
     const key = compact(item.brand);
@@ -175,7 +176,8 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     if (!groups) articles.set(article, groups = new Map());
     let group = groups.get(brand);
     if (!group) groups.set(brand, group = { label, exactArticle,
-      onec: 0, confirmed: 0, possible: 0, cancelled: 0, received: 0, hasOnecItem: false, hasSupplierItem: false, ambiguous: false });
+      onec: 0, confirmed: 0, possible: 0, cancelled: 0, received: 0, settledReceived: 0,
+      hasOnecItem: false, hasSupplierItem: false, ambiguous: false });
     else if (group.exactArticle !== exactArticle) group.exactArticle = null;
     return group;
   }
@@ -219,6 +221,9 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     group.possible += quantity.possible;
     group.cancelled += quantity.cancelled;
     group.received += quantity.received;
+    if (activeOnly && (item.fulfillment === "delivered" || item.fulfillment === "partially_cancelled")) {
+      group.settledReceived += quantity.received;
+    }
   }
 
   const epsilon = 1e-8;
@@ -265,7 +270,13 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         }
       }
     }
-    for (const [brand, { label, onec, confirmed, possible, cancelled, received, ambiguous }] of groups) {
+    for (const [brand, group] of groups) {
+      const { label, onec, cancelled, ambiguous, settledReceived } = group;
+      // Settled receipts may cover open 1C quantities, but cannot add an excess to active orders.
+      const historicalSurplus = Math.min(settledReceived, Math.max(0, group.possible - onec));
+      const confirmed = group.confirmed - historicalSurplus;
+      const possible = group.possible - historicalSurplus;
+      const received = group.received - historicalSurplus;
       let status: ReconciliationRow["status"];
       let reason: string;
       if (ambiguous) {

@@ -161,6 +161,7 @@ export async function serveSupplierOrderReconciliation(request: IncomingMessage,
       if (!input.all && !scope.sourcesRead) continue;
       const compare = compareReconciliation(scope.local, scope.remote, scope.warnings.length === 0, {
         incompleteReason: scope.warnings[0],
+        activeOnly: input.all,
       });
       for (const row of compare) {
         const receivedMatch = input.all && row.highlight === "received";

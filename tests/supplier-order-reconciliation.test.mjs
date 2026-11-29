@@ -10,6 +10,7 @@ import { autopiterItemsForReconciliation, compareReconciliation } from "../src/b
 import { SupplierCounterparties } from "../src/backend/purchasing/supplier-counterparties.ts";
 import { parseArmtekOrderHistory } from "../src/backend/suppliers/armtek/armtek-order.ts";
 import { parseAutopiterInvoiceItems } from "../src/backend/suppliers/autopiter/autopiter-history.ts";
+import { parsePartKomOrderHistory } from "../src/backend/suppliers/part-kom/part-kom-order.ts";
 import { parseSupplierXml } from "../src/backend/suppliers/soap-xml.ts";
 
 const supplierItem = (article, quantity, details = {}) => ({ article, brand: "LADA", title: article, quantity,
@@ -52,6 +53,11 @@ test("a single POST compares positions from the 1C period with supplier orders b
   let limited = false;
   const day = "2026-11-28";
   const partKomArticle = "482034581R";
+  const wires = "BLC0042";
+  const { orders: partKomWireOrders } = parsePartKomOrderHistory([
+    { orderNumber: "YAK61921129", orderDate: "2026-11-27 16:54:00", detailNum: wires, maker: "MILES", quantity: 1, storeCount: 1, releaseCount: 0 },
+    { orderNumber: "YAK61398121", orderDate: "2026-11-12 13:56:00", detailNum: wires, maker: "MILES", quantity: 2, storeCount: 0, releaseCount: 2 },
+  ]);
   const connected = ["part-kom", "armtek", "rossko", "forum-auto", "stparts"];
   const { orders: armtekOrders } = parseArmtekOrderHistory({ DATA: [
     { ORDER: "0498323681", ORDER_DATE: "20261128", PIN: "SP2111", BRAND: "HI-Q", KWMENG: "2", KWMENG_R: "2", Issued: "0",
@@ -81,10 +87,11 @@ test("a single POST compares positions from the 1C period with supplier orders b
         { number: "PK-1", date: `${day} 14:52:00`, items: [supplierItem(partKomArticle, 4, { brand: "Тольятти" }),
           supplierItem("PARTIALLY-RECEIVED", 1, { fulfillment: "delivered" }), supplierItem("PARTIALLY-RECEIVED", 1),
           supplierItem("FULLY-RECEIVED", 2, { fulfillment: "delivered" }),
-          supplierItem("EXTRA-RECEIVED", 2, { fulfillment: "delivered" })] },
+          supplierItem("EXTRA-RECEIVED", 3, { fulfillment: "partial", deliveredQuantity: 2 })] },
         { number: "PK-2", date: day, items: [supplierItem("COMPLETED", 8, { fulfillment: "delivered" })] },
         { number: "PK-3", date: day, items: [supplierItem("CANCELLED", 8, { fulfillment: "cancelled" })] },
         { number: "PK-4", date: "2026-11-27", items: [supplierItem("OTHER-DAY", 8)] },
+        ...partKomWireOrders,
       ] };
     },
   } });
@@ -181,6 +188,20 @@ test("a single POST compares positions from the 1C period with supplier orders b
     for (const article of ["FULLY-RECEIVED", "COMPLETED", "CANCELLED", "MARKET", "WITHOUT-MAPPING", "OFFLINE", "NO-COUNTERPARTY", "OTHER-DAY"]) {
       assert.equal(byArticle.has(article), false, article);
     }
+
+    const rollingPeriod = { from: "2026-11-01", to: "2026-12-02" };
+    const wireInOnec = localItem(wires, 1, { brand: "MILES" });
+    const partKomOnly = { ...rollingPeriod, scopeIds: [partKomId],
+      counterparties: [{ id: partKomId, name: "Автоконтракты", items: [wireInOnec] }] };
+    const rollingResponse = await post(partKomOnly, token);
+    assert.equal(rollingResponse.status, 200);
+    const rolling = await rollingResponse.json();
+    assert.equal(rolling.rows.some(({ article }) => article === wires), false);
+    assert.deepEqual(calls.slice(5), [{ supplier: "part-kom", archive: false }]);
+
+    const historical = await post({ ...rollingPeriod, counterpartyId: partKomId, items: [wireInOnec] }, token);
+    const historicalWires = (await historical.json()).rows.find(({ article }) => article === wires);
+    assert.deepEqual([historicalWires.onec, historicalWires.confirmed, historicalWires.received], [1, 3, 2]);
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -190,6 +211,22 @@ test("a single POST compares positions from the 1C period with supplier orders b
     else process.env.GARAGE_DB_PATH = previousPath;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("settled receipts cover missing open quantities without creating a surplus", () => {
+  const article = "BLC0042";
+  const local = [localItem(article, 1)];
+  const settled = supplierItem(article, 2, { fulfillment: "delivered" });
+  const options = { activeOnly: true };
+
+  const [received] = compareReconciliation(local, [settled], true, options);
+  assert.deepEqual([received.status, received.confirmed, received.received, received.highlight], ["received", 1, 1, "received"]);
+  const [extra] = compareReconciliation(local, [settled, supplierItem(article, 2)], true, options);
+  assert.deepEqual([extra.status, extra.confirmed, extra.received], ["extra", 2, 0]);
+  const [unknown] = compareReconciliation(local, [settled, supplierItem(article, 1, { fulfillment: "unknown" })], true, options);
+  assert.deepEqual([unknown.status, unknown.confirmed, unknown.possible, unknown.received], ["unverified", 0, 1, 0]);
+  const [shortage] = compareReconciliation([localItem(article, 3)], [settled], true, options);
+  assert.deepEqual([shortage.status, shortage.confirmed, shortage.received], ["shortage", 2, 2]);
 });
 
 test("different brands for the same exact article stay unverified even when quantities agree", () => {
