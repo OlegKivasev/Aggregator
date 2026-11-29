@@ -16,8 +16,17 @@ const markupTab = document.querySelector("#markup-function-tab");
 const applicabilityTab = document.querySelector("#applicability-function-tab");
 const repairsFunction = document.querySelector("#repairs-function");
 const repairsTab = document.querySelector("#repairs-function-tab");
+const productPricing = {
+  available: () => !markupTab.hidden,
+  open(article) {
+    if (markupTab.hidden) return;
+    setActiveFunction("markup");
+    document.dispatchEvent(new CustomEvent("aggregator-pricing-search", { detail: article }));
+  },
+};
 const repairsUi = bootstrapRepairs({
   onActiveEmpty: () => document.querySelector(".function-tab:not([hidden])")?.click(),
+  productPricing,
 });
 const testRepairsFunction = document.querySelector("#test-repairs-function");
 const testRepairsTab = document.querySelector("#test-repairs-function-tab");
@@ -26,7 +35,7 @@ const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature();
 const purchasingFunction = document.querySelector("#purchasing-function");
 const purchasingTab = document.querySelector("#purchasing-function-tab");
-const supplierOrdersUi = bootstrapSupplierOrders(purchasingFunction);
+const supplierOrdersUi = bootstrapSupplierOrders(purchasingFunction, productPricing);
 const applicabilityTabsList = document.querySelector("#applicability-tabs-list");
 const applicabilityTabs = applicabilityTabsList.closest(".applicability-tabs");
 const tabUngroupDrop = document.querySelector("#applicability-tab-ungroup-drop");

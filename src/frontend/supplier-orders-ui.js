@@ -1,5 +1,6 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
+import { productRowActions } from "./product-row-actions.js";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=product-card-3";
 
 const endpoint = "/api/purchasing/supplier-orders";
@@ -128,7 +129,7 @@ function createNoteEditor() {
   };
 }
 
-export function bootstrapSupplierOrders(section) {
+export function bootstrapSupplierOrders(section, productPricing) {
   const byId = (id) => document.getElementById(id);
   const rows = byId("supplier-orders-rows");
   const status = byId("supplier-orders-status");
@@ -274,17 +275,22 @@ export function bootstrapSupplierOrders(section) {
         price: formatMoney(product.price, order.currency), amount: formatMoney(product.amount, order.currency),
         expectedDate: formatDate(product.expectedDate),
       };
+      const name = document.createDocumentFragment();
+      const actions = productRowActions(product, productPricing?.available() ? productPricing.open : undefined);
+      name.append(element("span", product.name), actions);
       if (product.noteKey) {
-        const name = document.createDocumentFragment();
         const button = element("button", undefined, "supplier-note-button");
-        const label = element("span");
+        const icon = element("img", undefined, "supplier-note-icon");
         const preview = element("span", undefined, "supplier-note-preview");
+        icon.src = "/product-note.png";
+        icon.alt = "";
         button.type = "button";
-        button.append(label, preview);
+        button.append(icon);
         const updateButton = () => {
           const action = product.note ? "Заметка" : "Добавить заметку";
-          label.textContent = action;
+          button.title = action;
           button.setAttribute("aria-label", `${action}: ${product.name}`);
+          button.dataset.hasNote = String(Boolean(product.note));
           preview.textContent = product.note?.text ?? "";
           preview.hidden = !product.note;
         };
@@ -293,9 +299,10 @@ export function bootstrapSupplierOrders(section) {
           stockPopover.close();
           noteEditor.open(order.id, product, updateButton);
         });
-        name.append(element("span", product.name), button);
-        values.name = name;
+        actions.append(button);
+        name.append(preview);
       }
+      values.name = name;
       for (const [key, label] of titles) {
         const node = cell(row, values[key], `supplier-order-${key}`, key === "name" ? "" : label);
         if (key === "stock" && product.stock <= 0) node.classList.add("supplier-order-no-stock");

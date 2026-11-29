@@ -65,22 +65,8 @@
 .supplier-order-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; text-align: right; }
 .supplier-order-footer strong { margin-left: 6px; font-size: 20px; font-variant-numeric: tabular-nums; }
 
-.supplier-note-button {
-  display: block;
-  max-width: 100%;
-  min-height: 32px;
-  margin-top: 4px;
-  padding: 3px 0;
-  border: 0;
-  color: var(--accent);
-  background: transparent;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 650;
-  text-align: left;
-  cursor: pointer;
-}
-.supplier-note-button:hover span:first-child { text-decoration: underline; }
+.supplier-note-icon { width: 16px; height: 16px; object-fit: contain; }
+.supplier-note-button[data-has-note="true"] { border-color: var(--accent); background: #fff0ea; }
 .supplier-note-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -144,7 +130,6 @@
   }
   .supplier-orders-goods-frame .supplier-orders-goods tbody td { padding: 0; border: 0; text-align: left; }
   .supplier-orders-goods .supplier-order-name { grid-column: 1 / -1; width: auto; font-size: 14px; }
-  .supplier-note-button { min-height: 44px; }
   .supplier-orders-goods .supplier-order-receipt { grid-column: 1 / -1; }
   .supplier-orders-goods .supplier-order-receipt .supplier-orders-label { display: inline; margin-right: 8px; }
   .supplier-orders-goods .supplier-orders-label { display: block; }

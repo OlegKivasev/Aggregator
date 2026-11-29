@@ -14,6 +14,8 @@ import {
 } from "./result-formatting.js";
 import { openSearchStream } from "./search-stream.js";
 import { createPricingStockLookup } from "./pricing-stock.js";
+import { compactStockText } from "./pricing-stock-key.js";
+import { googleImageSearchUrl } from "./product-row-actions.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js";
@@ -210,16 +212,42 @@ const withSharedMarkupRules = (settings) => sharedMarkupRules ? { ...settings, .
 let tableSearchTerm = "";
 let mainOfferWindow = "all";
 let analogOfferWindow = "all";
+let mainArticleProbe = null;
+const articleStockBadges = [document.querySelector("#results-stock-match"), document.querySelector("#article-analogs-stock-match")];
+const stockLabel = (kind) => kind === "original" ? "На складе" : "Есть аналог на складе";
+const paintSearchedArticleStock = (kind) => {
+  for (const badge of articleStockBadges) {
+    badge.hidden = !kind;
+    badge.dataset.stockKind = kind ?? "";
+    badge.textContent = kind ? stockLabel(kind) : "";
+  }
+};
 const updateStockStatus = (element) => (message) => {
   element.textContent = message;
   element.hidden = !message;
 };
 const mainStockLookup = createPricingStockLookup(() => {
+  paintSearchedArticleStock(mainStockLookup.get(mainArticleProbe));
   const visible = getVisibleSupplierOffers(results.filter((result) => result.isAnalog !== true));
   showStockTab(mainDeliveryTabs, visible, mainStockLookup);
   if (mainOfferWindow === "stock") renderResults();
   else paintLocalStock(resultsBody, results, "resultIndex", mainStockLookup);
 }, updateStockStatus(document.querySelector("#results-stock-status")));
+
+const resetMainStock = () => {
+  mainArticleProbe = null;
+  paintSearchedArticleStock();
+  mainStockLookup.reset();
+};
+
+const checkSearchedArticleStock = (tab) => {
+  if (mainArticleProbe || !tab.hasSearched || tab.source) return;
+  const key = compactStockText(tab.article);
+  if (!key || tab.results.some((offer) => offer.isAnalog !== true && typeof offer.article === "string" && compactStockText(offer.article) === key)) return;
+  mainArticleProbe = { article: tab.article, brand: "" };
+  mainStockLookup.add(mainArticleProbe);
+};
+
 const analogStockLookup = createPricingStockLookup(() => {
   showStockTab(analogDeliveryTabs, getVisibleSupplierOffers(analogSearchResults), analogStockLookup);
   if (analogOfferWindow === "stock") renderAnalogRowsNow();
@@ -1166,8 +1194,9 @@ const activateTab = (tabId) => {
   syncActiveTab();
   activeTabId = tab.id;
   results = tab.results;
-  mainStockLookup.reset();
+  resetMainStock();
   results.forEach(mainStockLookup.add);
+  checkSearchedArticleStock(tab);
   markupSettings = withSharedMarkupRules(tab.markupSettings);
   articleInput.value = tab.article;
   updateArticleAlphabetNotice();
@@ -1248,7 +1277,7 @@ const syncOfferTabs = (buttons, items, lookup, selected, select) => {
 
 const localStockAttributes = (kind) => kind ? ` data-local-stock="${kind}"` : "";
 const localStockBadge = (kind) => kind
-  ? `<span class="local-stock-badge">${kind === "original" ? "На складе" : "Замена на складе"}</span>`
+  ? `<span class="local-stock-badge" data-stock-kind="${kind}">${stockLabel(kind)}</span>`
   : "";
 
 const paintLocalStock = (body, offers, index, lookup) => {
@@ -1423,7 +1452,7 @@ const resetSearchState = () => {
   tableSearchTerm = "";
   tableSearchInput.value = "";
   results = [];
-  mainStockLookup.reset();
+  resetMainStock();
   selectedFilterValuesByColumn.clear();
   filterRangesByColumn.clear();
   const tab = getActiveTab();
@@ -2556,10 +2585,8 @@ const openImageSearch = (result) => {
   const article = typeof result?.article === "string" ? result.article.trim() : "";
   if (!article) return;
   const brand = typeof result.brand === "string" ? result.brand.trim() : "";
-  const url = new URL("https://www.google.com/search");
-  url.search = new URLSearchParams({ tbm: "isch", q: brand ? `${brand} ${article}` : article }).toString();
   hideResultContextMenu();
-  window.open(url.href, "_blank", "noopener,noreferrer");
+  window.open(googleImageSearchUrl({ article, brand }), "_blank", "noopener,noreferrer");
 };
 
 const registerResultActions = (body, resolveResult, canShowAnalogs) => {
@@ -2623,6 +2650,11 @@ const startSearchForArticle = (value) => {
   activateTab(tab.id);
   form.requestSubmit();
 };
+
+document.addEventListener("aggregator-pricing-search", ({ detail }) => {
+  startSearchForArticle(detail);
+  articleInput.focus({ preventScroll: true });
+});
 
 searchResultButton.addEventListener("click", () => {
   const article = contextMenuResult?.article;
@@ -3028,6 +3060,7 @@ const startSearch = (article) => {
         setSearchUiState(false);
         renderResults();
       }
+      if (tab.id === activeTabId) checkSearchedArticleStock(tab);
       showIncompleteSearchWarning(tab);
       renderTabs();
       saveSearchState();
@@ -3134,6 +3167,7 @@ const restoredTab = getActiveTab();
 if (restoredTab) {
   results = restoredTab.results;
   results.forEach(mainStockLookup.add);
+  checkSearchedArticleStock(restoredTab);
   markupSettings = restoredTab.markupSettings;
   articleInput.value = restoredTab.article;
   globalStatus.textContent = restoredTab.status;

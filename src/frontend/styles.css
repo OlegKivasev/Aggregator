@@ -2612,6 +2612,29 @@ table tbody tr:hover td {
 .photo-search-button:hover { color: var(--accent); border-color: var(--accent); background: #fff0ea; }
 .photo-search-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.product-row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.product-row-actions:empty { display: none; }
+.product-row-actions > :is(a, button) {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 1px solid #c6d0dc;
+  border-radius: 6px;
+  color: var(--muted);
+  background: #fff;
+  cursor: pointer;
+}
+.product-row-actions > :is(a, button):hover { color: var(--accent); border-color: var(--accent); background: #fff0ea; }
+.product-row-actions > :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.product-search-icon { position: relative; width: 11px; height: 11px; border: 2px solid currentColor; border-radius: 50%; margin: 0 3px 3px 0; }
+.product-search-icon::after { position: absolute; content: ""; width: 6px; height: 2px; background: currentColor; left: 6px; top: 7px; transform: rotate(45deg); }
+@media (pointer: coarse), (max-width: 700px) {
+  .product-row-actions > :is(a, button) { width: 44px; height: 44px; }
+}
+
 .main-result-row.is-best-price td {
   background: #f6fbf8;
 }
@@ -3225,6 +3248,11 @@ th[aria-sort="descending"] .analogs-sort span::after {
   background: #e1f5e8;
 }
 .results-table__row[data-local-stock] > td:first-child { box-shadow: inset 3px 0 0 #228451; }
+.results-table__row[data-local-stock="replacement"] > td {
+  --bs-table-hover-bg: #ffebac;
+  background: #fff4d5;
+}
+.results-table__row[data-local-stock="replacement"] > td:first-child { box-shadow: inset 3px 0 0 #ac7717; }
 .stock-lookup-status { color: var(--muted); font-size: 11px; }
 .local-stock-badge {
   display: table;
@@ -3237,6 +3265,10 @@ th[aria-sort="descending"] .analogs-sort span::after {
   font-weight: 700;
   line-height: 1.45;
 }
+
+.local-stock-badge[data-stock-kind="replacement"] { background: #ffe9a9; color: #68460b; }
+.stock-lookup-match { margin-top: 0; }
+.stock-lookup-match[hidden] { display: none; }
 
 .analogs-result-price {
   display: block;
@@ -4088,6 +4120,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
   #analogs-results .results-table__row.is-best-price { border-left: 3px solid #22a06b; background: #f6fbf8; }
   #results-table .results-table__row[data-local-stock],
   #analogs-results .results-table__row[data-local-stock] { border-left: 3px solid #228451; background: #e1f5e8; }
+  #results-table .results-table__row[data-local-stock="replacement"],
+  #analogs-results .results-table__row[data-local-stock="replacement"] { border-left-color: #ac7717; background: #fff4d5; }
   #results-table .results-table__row > td,
   #analogs-results .results-table__row > td {
     display: block;

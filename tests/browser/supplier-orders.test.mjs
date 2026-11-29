@@ -221,6 +221,11 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const productRows = dialog.locator("tbody tr");
     const noteButton = (index) => productRows.nth(index).getByRole("button", { name: /заметка|добавить заметку/i });
     assert.ok((await noteButton(0).boundingBox()).height >= 44);
+    assert.equal(await noteButton(0).textContent(), "");
+    assert.equal(await noteButton(0).locator("img").getAttribute("src"), "/product-note.png");
+    const images = productRows.first().getByRole("link", { name: /найти картинки в google/i });
+    assert.equal(new URL(await images.getAttribute("href")).searchParams.get("q"), product.article);
+    assert.equal(await productRows.first().getByRole("button", { name: /проценить/i }).count(), 0);
     await noteButton(0).click();
     assert.equal(requests.length, beforeNotes + 1, "The card supplies notes without requests per row or per editor");
     const editor = page.getByRole("dialog", { name: "Заметка к товару" });
@@ -248,10 +253,10 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await editor.waitFor({ state: "hidden" });
     assert.equal(requests.length, beforeNotes + 2, "Saving sends one local PUT");
     assert.equal(await claim(10), null, "Saving does not enqueue a job in 1C");
-    assert.equal(await noteButton(0).locator(".supplier-note-preview").textContent(), noteText);
-    assert.equal(await noteButton(0).locator("b").count(), 0, "Note text is displayed without interpreting markup");
-    assert.equal(await noteButton(1).locator(".supplier-note-preview").isVisible(), false);
-    assert.equal(await noteButton(2).locator(".supplier-note-preview").isVisible(), false);
+    assert.equal(await productRows.nth(0).locator(".supplier-note-preview").textContent(), noteText);
+    assert.equal(await productRows.nth(0).locator(".supplier-note-preview b").count(), 0, "Note text is displayed without interpreting markup");
+    assert.equal(await productRows.nth(1).locator(".supplier-note-preview").isVisible(), false);
+    assert.equal(await productRows.nth(2).locator(".supplier-note-preview").isVisible(), false);
 
     const noteUrl = new URL(saved.url()).pathname;
     const putNote = (cookie, text, revision) => request(noteUrl, { method: "PUT", body: JSON.stringify({ text, revision }),
@@ -281,8 +286,21 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await draft.fill("");
     await save.click();
     await editor.waitFor({ state: "hidden" });
-    assert.equal(await noteButton(0).locator(".supplier-note-preview").isVisible(), false);
+    assert.equal(await productRows.nth(0).locator(".supplier-note-preview").isVisible(), false);
     assert.equal(await claim(10), null);
+
+    await page.request.post(origin + "/api/auth/login", { data: { fio: "Администратор", password } });
+    await page.reload();
+    const adminList = await claim(10, 5);
+    assert.equal((await reply(adminList, { view: "list", orders: [other], hasMore: false })).status, 200);
+    await supplier(other.number).click();
+    assert.equal((await reply(await claim(10, 5), card(other, [product]))).status, 200);
+    const pricingRequest = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/search");
+    await dialog.getByRole("button", { name: `Проценить ${product.article}` }).click();
+    assert.equal(new URL((await pricingRequest).url()).searchParams.get("article"), product.article);
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#markup-function-tab").getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator("#article-input").inputValue(), product.article);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

@@ -7,6 +7,7 @@ import { chromium } from "playwright";
 
 // Supplier formats from the reported Mazda search, with enough rows to exercise batching.
 const article = "L309-14-248";
+const oemOnly = "OEM-012345";
 const offers = Array.from({ length: 308 }, (_, index) => ({ supplier: "autopiter",
   article: index === 2 ? "l30914248" : index === 3 ? "'L30914248" : index === 5 ? "L309-14-249" : article,
   brand: index === 3 ? "mA.zda" : [1, 2, 5].includes(index) ? "Mazda" : "TEST",
@@ -19,8 +20,16 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
   const frontend = resolve("src/frontend");
   let activeResponse;
   const server = createServer(async (request, response) => {
-    const path = new URL(request.url, "http://127.0.0.1").pathname;
+    const url = new URL(request.url, "http://127.0.0.1");
+    const path = url.pathname;
     if (path === "/api/search") {
+      if (url.searchParams.get("article") === oemOnly) {
+        response.writeHead(200, { "Content-Type": "text/event-stream" });
+        const found = url.searchParams.get("mode") === "brands" ? [{ type: "brand_candidates", brands: ["Mazda"] }] : [];
+        response.end(sse([{ type: "search_started", article: oemOnly, suppliers: ["autopiter"] }, ...found,
+          { type: "supplier_status", supplier: "autopiter", status: "completed" }, { type: "search_completed", article: oemOnly }]));
+        return;
+      }
       activeResponse = response;
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
       response.write(sse([{ type: "search_started", article, suppliers: ["autopiter"] },
@@ -64,7 +73,11 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       if (url.origin !== origin) return route.abort();
       if (!url.pathname.startsWith("/api/") || url.pathname === "/api/search") return route.continue();
       if (url.pathname === "/api/search/local-stock") {
-        stockCalls.push(route.request().postDataJSON().items);
+        const { items } = route.request().postDataJSON();
+        stockCalls.push(items);
+        if (items.some(({ article }) => article === oemOnly)) {
+          return route.fulfill({ json: { available: [{ article: oemOnly, brand: "", kind: "replacement" }] } });
+        }
         if (ending !== "completed") return route.fulfill({ status: 503, json: { code: "stock_unsupported" } });
         await stockResponse;
         return route.fulfill({ json: { available: [
@@ -106,7 +119,9 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       const original = page.locator('#results-body [data-local-stock="original"]');
       assert.equal(await original.count(), 3, "dash, compact and apostrophe forms receive the same stock result");
       assert.equal(await original.first().locator(".local-stock-badge").innerText(), "На складе");
-      assert.equal(await page.locator('#results-body [data-local-stock="replacement"] .local-stock-badge').innerText(), "Замена на складе");
+      const replacement = page.locator('#results-body [data-local-stock="replacement"]');
+      assert.equal(await replacement.locator(".local-stock-badge").innerText(), "Есть аналог на складе");
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#results-body [data-local-stock="replacement"]')).backgroundColor === "rgb(255, 244, 213)");
       await page.waitForFunction(() => getComputedStyle(document.querySelector('#results-body [data-local-stock="original"]')).backgroundColor === "rgb(225, 245, 232)");
       assert.equal(await page.evaluate(() => window.tableReplacements), before, "stock paints existing rows in place");
       assert.equal(await page.locator("#submit-button").isDisabled(), true, "stock can arrive before the last supplier");
@@ -137,6 +152,17 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
     assert.equal(await page.locator("#results-body .cart-offer-button:enabled").count(), 0);
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll("#results-body .main-result-row").length === 231);
+    if (ending === "completed") {
+      await page.locator("#article-input").fill(oemOnly);
+      await page.locator("#submit-button").click();
+      const modalStock = page.locator("#article-analogs-stock-match");
+      await modalStock.waitFor({ state: "visible" });
+      assert.equal(await modalStock.innerText(), "Есть аналог на складе");
+      assert.equal(await modalStock.getAttribute("data-stock-kind"), "replacement");
+      assert.deepEqual(stockCalls.at(-1), [{ article: oemOnly, brand: "" }], "a search without offers checks the entered OEM once");
+      await page.locator(".article-analogs-modal__close").click();
+      assert.equal(await page.locator("#results-stock-match").innerText(), "Есть аналог на складе");
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close(); activeResponse?.destroy(); server.closeAllConnections();

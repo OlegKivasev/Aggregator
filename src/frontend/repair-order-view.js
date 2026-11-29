@@ -1,6 +1,7 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
 import { productCardButton } from "./product-card.js?v=product-card-3";
+import { productRowActions } from "./product-row-actions.js";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -76,6 +77,7 @@ function lines(columns, rows, title) {
         cell.append(mobile);
       } else {
         cell.scope = "row";
+        cell.setAttribute("aria-label", row.name);
         cell.classList.add("repair-order-line-name");
         if (row.awaitingDelivery === true) cell.title = "Ожидает поставки по заказ-наряду";
       }
@@ -86,7 +88,7 @@ function lines(columns, rows, title) {
   return table;
 }
 
-export function createRepairOrderView() {
+export function createRepairOrderView(productPricing) {
   const dialog = element("dialog", undefined, "repair-order");
   dialog.setAttribute("aria-labelledby", "repair-order-title");
   dialog.innerHTML = `
@@ -241,7 +243,15 @@ export function createRepairOrderView() {
     if (goods) panels[0].replaceChildren(lines([
       ["Наименование", (row) => {
         const url = cardUrl?.({ id: row.productId });
-        return url ? productCardButton(row, url) : row.name;
+        const name = url ? productCardButton(row, url) : row.name;
+        if (data.hideArticles || !row.article) return name;
+        const actions = productRowActions(row, productPricing?.available() ? (article) => {
+          close();
+          productPricing.open(article);
+        } : undefined);
+        const content = document.createDocumentFragment();
+        content.append(name, actions);
+        return content;
       }],
       ...(data.hideArticles ? [] : [["Артикул", (row) => row.article, "repair-order-article", (row) => Boolean(row.article)]]),
       ["Остаток", (row) => stockQuantity(row, row.stock, popover, cardUrl), "repair-order-numeric repair-order-stock"],

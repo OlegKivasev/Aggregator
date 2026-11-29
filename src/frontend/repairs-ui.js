@@ -8,7 +8,7 @@ const orderMetaColumns = [
 ];
 const orderSignals = new Map([["готов к проверке", "review"], ["обратить внимание", "attention"]]);
 
-export function bootstrapRepairs({ onActiveEmpty } = {}) {
+export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
   const views = [false, true].map((testPlatform) => {
     const prefix = testPlatform ? "test-repairs" : "repairs";
     const section = document.querySelector(`#${prefix}-function`);
@@ -30,7 +30,7 @@ export function bootstrapRepairs({ onActiveEmpty } = {}) {
   let liveController;
   let liveRequest;
   let liveGeneration = 0;
-  const orderView = createRepairOrderView();
+  const orderView = createRepairOrderView(productPricing);
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;

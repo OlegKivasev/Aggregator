@@ -116,6 +116,9 @@ test("employee opens a single fresh repair order and its allowed supplier orders
       work: [...details.work, { ...details.work[0], name: "Замена фильтра", hours: 1, multiplier: 2 }],
     }, { ...card, urgentReturnDays: 0 });
     assert.equal(await page.evaluate(() => document.activeElement.id), "repair-order-title");
+    const imageLink = dialog.getByRole("link", { name: `Найти картинки в Google: ${stock.article}` });
+    assert.equal(new URL(await imageLink.getAttribute("href")).searchParams.get("q"), stock.article);
+    assert.equal(await dialog.getByRole("button", { name: /проценить/i }).count(), 0);
     const cash = dialog.getByRole("button", { name: "Наличными", exact: true });
     const bankCard = dialog.getByRole("button", { name: "Картой", exact: true });
     const footerValue = (label) => dialog.locator("footer dl > div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd");
