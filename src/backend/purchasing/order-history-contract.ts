@@ -22,6 +22,8 @@ export interface OrderHistoryItem {
   cancelledQuantity?: number;
   /** Confirmed received quantity, including a position still partly pending. */
   deliveredQuantity?: number;
+  /** Quantity with a confirmed return document. */
+  returnedQuantity?: number;
   expectedDate: string | null;
   guaranteedDate: string | null;
   warehouse: string | null;

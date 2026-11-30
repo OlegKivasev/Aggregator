@@ -76,9 +76,34 @@ export function parseAutopiterInvoices(rows: XmlElement[]): AutopiterInvoice[] {
   return [...invoices.values()].sort((left, right) => right.date.localeCompare(left.date));
 }
 
+function autopiterProductKey(item: OrderHistoryItem): string | null {
+  if (!item.brand || !item.title) return null;
+  return JSON.stringify([item.brand.toLowerCase(), item.title.replace(/\s+/gu, " ").toLowerCase()]);
+}
+
+function removeExcessReturnRows(items: OrderHistoryItem[], invoiceQuantity: number, creditedProducts: Set<string>): OrderHistoryItem[] {
+  const retained = items.filter((item) => {
+    if (item.article || item.fulfillment !== "processing" && item.fulfillment !== "in_transit") return true;
+    const product = autopiterProductKey(item);
+    return product === null || !creditedProducts.has(product);
+  });
+  // The invoice lists the purchased quantity independently of the detail rows.
+  if (retained.length === items.length || retained.reduce((count, item) => count + item.quantity, 0) !== invoiceQuantity) return items;
+
+  const retainedIds = new Set<string>();
+  for (const { positionId } of retained) {
+    if (!positionId) continue;
+    if (retainedIds.has(positionId)) return items;
+    retainedIds.add(positionId);
+  }
+  for (const item of retained) delete item[ambiguousOrderPosition];
+  return retained;
+}
+
 export function parseAutopiterInvoiceItems(invoice: AutopiterInvoice, rows: XmlElement[]): OrderHistoryOrder {
   const positions = new Map<string, { row: XmlElement; item: OrderHistoryItem; fingerprints?: Set<string> }>();
   const items: OrderHistoryItem[] = [];
+  let creditedProducts: Set<string> | undefined;
   for (const row of rows) {
     if (emptyNil(row, "OrderInformationItemModel")) continue;
     if (row.text.trim()) return invalid("item_text", "в элементе позиции (OrderInformationItemModel) обнаружен текст вне полей");
@@ -122,8 +147,13 @@ export function parseAutopiterInvoiceItems(invoice: AutopiterInvoice, rows: XmlE
         item[ambiguousOrderPosition] = true;
       } else positions.set(positionId, { row, item });
     }
+    if (statusId === 128 && article && invoice.quantity > 0) {
+      const product = autopiterProductKey(item);
+      if (product !== null) (creditedProducts ??= new Set()).add(product);
+    }
     items.push(item);
   }
   if (!items.length && invoice.quantity > 0) return invalid("missing_items", "в счёте указано количество товаров, но список позиций пуст");
-  return { number: invoice.number, date: invoice.date, items };
+  return { number: invoice.number, date: invoice.date,
+    items: creditedProducts && items.length > 1 ? removeExcessReturnRows(items, invoice.quantity, creditedProducts) : items };
 }

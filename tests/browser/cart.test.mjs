@@ -4054,7 +4054,14 @@ test("Autopiter history uses shared filters, cancellation notices, all suppliers
       <Name>Фильтр &lt;img src=x onerror=window.autopiterXss=1&gt;</Name><OrderCount>5</OrderCount><GetCount>${received}</GetCount>
       <Price>100</Price><Status><Id>${status}</Id><Name>Статус поставщика</Name></Status><DeliveryDate>2026-11-14T00:00:00</DeliveryDate>
       </OrderInformationItemModel></rows>`).children);
-  const history = { orders: [order("10001", 9, 2), order("10002", 1546, 0), order("10003", 128, 5)], limited: false };
+  const glass = (id, article, price, status, caption) => `<OrderInformationItemModel><Id>${id}</Id>
+    <CatalogName>Xyg</CatalogName>${article ? `<Number>${article}</Number>` : ""}<Name>Стекло лобовое</Name>
+    <OrderCount>1</OrderCount><GetCount>0</GetCount><Price>${price}</Price>
+    <Status><Id>${status}</Id><Name>${caption}</Name></Status></OrderInformationItemModel>`;
+  const returnedGlass = parseAutopiterInvoiceItems({ number: "10003", date: "2026-11-12 12:30:00", quantity: 1 },
+    parseSupplierXml(`<rows>${glass(30, "GLASS-1", 11521.85, 128, "Зачтено клиенту")}
+      ${glass(31, "", 7610, 1309, "Отправлено в г.Москва")}</rows>`).children);
+  const history = { orders: [order("10001", 9, 2), order("10002", 1546, 0), returnedGlass], limited: false };
   const withoutArticle = { ...history.orders[1], number: "10004", items: [{ ...history.orders[1].items[0], article: "", title: "Позиция без номера детали" }] };
   const position = history.orders[1].items[0];
   const repeatedId = { ...history.orders[1], number: "10005", items: [position, { ...position, article: "B2", title: "Другая позиция счёта" }] };
@@ -4072,6 +4079,11 @@ test("Autopiter history uses shared filters, cancellation notices, all suppliers
     assert.ok(calls.some((query) => query.from === "2026-10-14" && query.to === "2026-11-12"));
     assert.equal(await page.locator(".history-item-status .history-status--in_transit").count(), 1);
     assert.equal(await page.locator(".history-item-status .history-status--returned").count(), 1);
+    const returned = page.locator(".history-card").filter({ has: page.locator("h3", { hasText: "10003" }) });
+    assert.equal(await returned.locator("tbody tr").count(), 1);
+    assert.equal(await returned.locator(".history-card__quantity strong").innerText(), "1 / 1");
+    assert.equal(await returned.locator(".history-card__total").innerText(),
+      new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" }).format(11521.85));
     const mixed = page.locator(".history-card").filter({ has: page.locator("h3", { hasText: "10001" }) });
     assert.equal(await mixed.locator("tbody tr").count(), 2);
     assert.match(await mixed.innerText(), /Получен[\s\S]*2|2[\s\S]*Получен/);
@@ -4484,7 +4496,7 @@ test("PartKOM settled partial cancellations split into cancelled and received ro
   }, { fixedTime: "2026-10-17T12:00:00Z", partKomOrderHistory: async () => history });
 });
 
-test("Armtek actual issue overrides stale status and splits settled cancellation without duplicating totals", async () => {
+test("Armtek history shows issued quantities, cancellations and returns without duplicating totals", async () => {
   const base = { PIN: "A1", BRAND: "TEST", NAME: "Тестовая деталь", POSNR: "10", ORDER_DATE: "20261016120000",
     KWMENG: "1", ZZKWMENG: "1", Issued: "1", REJECTED: "0", REJ_MENGE: "0", PRICE: "100.50", CURRENCY: "RUB",
     STATUS: "позиция частично поставлена", DLVRD: "20261017090000", WRNTD: "20261017120000" };
@@ -4496,11 +4508,20 @@ test("Armtek actual issue overrides stale status and splits settled cancellation
     { ...base, ORDER: "SHIPPED", Issued: "0", KWMENG_R: "1", STATUS: "", ORDER_STATUS: "Закрыт" },
   ] });
   history.orders.find(({ number }) => number === "SPLIT").items[0].returnDays = 14;
+  const issuedItem = history.orders.find(({ number }) => number === "ISSUED").items[0];
+  history.orders.push(
+    { number: "FULL-RETURN", date: "2026-10-16", items: [
+      { ...issuedItem, fulfillment: "returned", returnedQuantity: 1, status: "Оформлен возврат 1 из 1 шт." },
+    ] },
+    { number: "PART-RETURN", date: "2026-10-16", items: [
+      { ...issuedItem, fulfillment: "partially_cancelled", quantity: 4, returnedQuantity: 2, deliveredQuantity: 2 },
+    ] },
+  );
   const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
   await withCartPage(async (page) => {
     await page.locator("#history-toggle").click();
     await page.locator("#history-tab-armtek").click();
-    await page.waitForFunction(() => document.querySelectorAll(".history-card").length === 5);
+    await page.waitForFunction(() => document.querySelectorAll(".history-card").length === 7);
     const card = (number) => page.locator(".history-card").filter({ has: page.locator("h3", { hasText: `Заказ № ${number}` }) });
     const issued = card("ISSUED");
     assert.equal(await issued.getAttribute("data-fulfillment"), "delivered");
@@ -4531,7 +4552,12 @@ test("Armtek actual issue overrides stale status and splits settled cancellation
     assert.equal(await card("PENDING").getAttribute("data-fulfillment"), "mixed");
     assert.equal(await card("PENDING").locator("tbody tr").count(), 3);
     assert.equal(await card("SHIPPED").getAttribute("data-fulfillment"), "in_transit");
-    for (const [status, expected] of [["delivered", 4], ["cancelled", 2], ["today", 2], ["active", 2]]) {
+    assert.equal(await card("FULL-RETURN").getAttribute("data-fulfillment"), "returned");
+    assert.match(await card("FULL-RETURN").locator(".history-item-status").innerText(), /Возврат.*Оформлен возврат 1 из 1 шт\./s);
+    assert.deepEqual(await card("PART-RETURN").locator(".history-status-detail").allTextContents(),
+      ["Оформлен возврат 2 шт.", "Получено 2 шт."]);
+    assert.equal(await card("PART-RETURN").locator(".history-card__quantity strong").innerText(), "1 / 4");
+    for (const [status, expected] of [["delivered", 5], ["cancelled", 2], ["today", 2], ["active", 2], ["returned", 2]]) {
       await page.locator(`#history-status-${status}`).click();
       assert.equal(await page.locator(".history-card").count(), expected);
     }

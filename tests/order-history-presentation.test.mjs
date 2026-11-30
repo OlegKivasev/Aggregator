@@ -49,6 +49,14 @@ test("ordinary supplier states stay unchanged in the history projection", () => 
   }
 });
 
+test("partial returns display returned, received and pending quantities separately", () => {
+  assert.deepEqual(summary(historyItemRows({ ...item, quantity: 4, returnedQuantity: 2, deliveredQuantity: 1 })), [
+    { quantity: 2, fulfillment: "returned", status: "Оформлен возврат 2 шт." },
+    { quantity: 1, fulfillment: "delivered", status: "Получено 1 шт." },
+    { quantity: 1, fulfillment: "processing", status: "Ожидается 1 шт." },
+  ]);
+});
+
 test("warehouse states display as transit without changing supplier data or losing quantity details", () => {
   const original = { ...item, fulfillment: "ready", status: "На складе 4 из 10 шт." };
   assert.deepEqual(summary(historyItemRows(original)), [{ quantity: 10, fulfillment: "in_transit", status: "В пути 4 из 10 шт." }]);

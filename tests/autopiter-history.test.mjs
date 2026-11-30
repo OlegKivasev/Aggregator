@@ -122,6 +122,37 @@ test("Autopiter loads each distinct invoice once, bounds concurrent requests and
   t.diagnostic(`12 invoices: 13 read requests, concurrency ${peak}, ${Math.round(performance.now() - started)} ms with 15 ms fictional detail responses`);
 });
 
+test("Autopiter drops an extra unnumbered row only when the credited return accounts for the invoice quantity", async () => {
+  const returned = { OrderCount: "1", Price: "11521.85", status: "128", statusName: "Зачтено клиенту" };
+  const extra = { OrderCount: "1", Price: "7610", Number: undefined, status: "1309", statusName: "Отправлено в г.Москва" };
+  const rows = xmlRows(itemXml(returned) + itemXml({ ...extra, Id: "11" }));
+  const items = (quantity, entries = rows) => parseAutopiterInvoiceItems({ ...invoice, quantity }, entries).items;
+  assert.deepEqual(items(1).map(({ article, quantity, price, fulfillment }) => [article, quantity, price, fulfillment]),
+    [["A1", 1, 11521.85, "returned"]]);
+  assert.equal(items(2).length, 2);
+  assert.equal(items(0).length, 2);
+  const identified = xmlRows(itemXml(returned) + itemXml({ ...extra, Id: "11", Number: "B2" }));
+  assert.equal(items(1, identified).length, 2);
+  const differentProduct = xmlRows(itemXml(returned) + itemXml({ ...extra, Id: "11", Name: "Другая деталь" }));
+  assert.equal(items(1, differentProduct).length, 2);
+  const sameId = xmlRows(itemXml(extra) + itemXml(returned));
+  assert.equal(items(1, sameId).length, 1);
+  assert.equal(items(1, sameId)[0][ambiguousOrderPosition], undefined);
+  assert.equal(items(2, sameId)[0][ambiguousOrderPosition], true);
+
+  const calls = [];
+  const adapter = new AutopiterApiAdapter(async (method, fields) => {
+    calls.push([method, fields.OrderNumber]);
+    return method === "GetInvoiceOrderByDateTime"
+      ? response(method, invoiceXml().replace("<Quantity>5", "<Quantity>1"))
+      : response(method, itemXml(returned) + itemXml({ ...extra, Id: "11" }));
+  });
+  const history = await adapter.orderHistory("2026-11-12", "2026-11-12", signal(), sessions());
+  assert.equal(history.orders.length, 1);
+  assert.deepEqual(history.orders[0].items, items(1));
+  assert.deepEqual(calls, [["GetInvoiceOrderByDateTime", undefined], ["GetFullInvoiceOrder", "10001"]]);
+});
+
 test("Autopiter bounds the returned history and does not fetch remaining invoices after the position limit", async () => {
   let details = 0;
   const adapter = new AutopiterApiAdapter(async (method) => {

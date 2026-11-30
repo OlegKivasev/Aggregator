@@ -74,8 +74,11 @@ function validHistory(value) {
           && item.cancelledQuantity >= 0 && item.cancelledQuantity <= item.quantity)
         && (item.deliveredQuantity === undefined || Number.isFinite(item.deliveredQuantity)
           && item.deliveredQuantity >= 0 && item.deliveredQuantity <= item.quantity)
-        && (item.cancelledQuantity ?? 0) + (item.deliveredQuantity ?? 0) <= item.quantity
+        && (item.returnedQuantity === undefined || Number.isFinite(item.returnedQuantity)
+          && item.returnedQuantity > 0 && item.returnedQuantity <= item.quantity)
+        && (item.cancelledQuantity ?? 0) + (item.deliveredQuantity ?? 0) + (item.returnedQuantity ?? 0) <= item.quantity
         && (item.fulfillmentQuantities === undefined || item.fulfillment === "partially_cancelled"
+          && item.returnedQuantity === undefined
           && item.fulfillmentQuantities && typeof item.fulfillmentQuantities === "object" && !Array.isArray(item.fulfillmentQuantities)
           && Number.isFinite(item.fulfillmentQuantities.delivered) && item.fulfillmentQuantities.delivered > 0
           && Number.isFinite(item.fulfillmentQuantities.cancelled) && item.fulfillmentQuantities.cancelled > 0
@@ -102,12 +105,13 @@ function appendMeta(parent, name, label, value) {
   parent.append(meta);
 }
 
-function fulfillmentBadge(fulfillment, count) {
+function fulfillmentBadge(fulfillment, count, supplier) {
   const [label, symbol] = fulfillmentLabels.get(fulfillment);
   const badge = element("span", `history-status history-status--${fulfillment}`);
   const icon = element("b", "history-status__icon", symbol);
   icon.setAttribute("aria-hidden", "true");
-  badge.append(icon, document.createTextNode(count === undefined ? label : `${label} · ${count}`));
+  const text = supplier === "armtek" && fulfillment === "returned" ? "Возврат" : label;
+  badge.append(icon, document.createTextNode(count === undefined ? text : `${text} · ${count}`));
   return badge;
 }
 
@@ -125,7 +129,7 @@ function renderOrder(order, limited, supplierName, supplier, copyControls) {
   const summary = element("div", "history-card__states");
   summary.setAttribute("aria-label", limited ? "Состояние показанных позиций" : "Состояние позиций заказа");
   for (const [state, count] of [...states].sort(([a], [b]) => fulfillmentPriority.get(a) - fulfillmentPriority.get(b))) {
-    summary.append(fulfillmentBadge(state, states.size > 1 ? count : undefined));
+    summary.append(fulfillmentBadge(state, states.size > 1 ? count : undefined, supplier));
   }
   heading.append(summary);
   header.append(heading);
@@ -173,7 +177,7 @@ function renderOrder(order, limited, supplierName, supplier, copyControls) {
     if (item.warehouse) delivery.append(element("span", "", item.warehouse));
     const status = element("td", "history-item-status");
     status.dataset.label = "Статус";
-    status.append(fulfillmentBadge(item.fulfillment));
+    status.append(fulfillmentBadge(item.fulfillment, undefined, supplier));
     if (item.status) status.append(element("span", "history-status-detail", item.status));
     if (supplier === "armtek") {
       const terms = element("span", "order-return-terms", formatArmtekReturnDays(item.returnDays));
