@@ -66,19 +66,30 @@ function armtekHistoryStatus(row: ArmtekHistoryMovement, quantity: number): Pick
 }
 
 function armtekPosition(value: unknown): string | undefined {
-  const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
-  return typeof text === "string" && /^\d{1,10}$/.test(text) && Number(text) > 0
+  const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : historyText(value, 10);
+  return text && /^\d{1,10}$/.test(text) && Number(text) > 0
     ? text.replace(/^0+/, "") : undefined;
 }
 
-export function parseArmtekOrderHistory(payload: unknown): OrderHistory {
+function armtekReportRows(payload: unknown): Record<string, unknown>[] {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new SupplierIntegrationError("Armtek order history is invalid");
   const data = (payload as { DATA?: unknown }).DATA;
   if (!Array.isArray(data)) throw new SupplierIntegrationError("Armtek order history data is invalid");
+  if (data.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+    throw new SupplierIntegrationError("Armtek order history item is invalid");
+  }
+  return data;
+}
+
+function armtekReturnDocument(row: Record<string, unknown>): boolean {
+  const type = historyText(row.ORDER_TYPE)?.toLowerCase();
+  return type === "возврат" || type === "сторно" || type === "количественная разница";
+}
+
+function parseArmtekHistoryRows(rows: Record<string, unknown>[]): OrderHistory {
   const orders = new Map<string, OrderHistoryOrder>();
-  for (const entry of data) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new SupplierIntegrationError("Armtek order history item is invalid");
-    const row = entry as Record<string, unknown>;
+  for (const row of rows) {
+    if (armtekReturnDocument(row)) continue;
     const number = historyText(row.ORDER, 100);
     const article = historyText(row.PIN, 128);
     const quantity = historyNumber(row.ZZKWMENG ?? row.KWMENG);
@@ -100,13 +111,100 @@ export function parseArmtekOrderHistory(payload: unknown): OrderHistory {
   return finishOrderHistory([...orders.values()]);
 }
 
+export function parseArmtekOrderHistory(payload: unknown): OrderHistory {
+  return parseArmtekHistoryRows(armtekReportRows(payload));
+}
+
+const armtekPartKey = (article: unknown, brand: unknown) =>
+  JSON.stringify([historyText(article)?.toUpperCase(), historyText(brand)?.toUpperCase()]);
+
+function applyArmtekReturn(item: OrderHistoryItem, returned: number) {
+  const { quantity, fulfillment, fulfillmentQuantities } = item;
+  const cancelled = Math.min(quantity - returned,
+    fulfillment === "cancelled" ? quantity : item.cancelledQuantity ?? fulfillmentQuantities?.cancelled ?? 0);
+  const issued = fulfillment === "delivered" ? quantity : item.deliveredQuantity ?? fulfillmentQuantities?.delivered ?? 0;
+  const delivered = Math.min(quantity - returned - cancelled, Math.max(0, issued - returned));
+  item.status = `Оформлен возврат ${returned} из ${quantity} шт.`;
+  item.fulfillment = returned === quantity ? "returned"
+    : returned + cancelled + delivered === quantity ? "partially_cancelled" : "partial";
+  item.returnedQuantity = returned;
+  item.cancelledQuantity = cancelled || undefined;
+  item.deliveredQuantity = delivered || undefined;
+  delete item.fulfillmentQuantities;
+}
+
 export async function listArmtekOrderHistory(credentials: ArmtekCredentials, from: string, to: string, signal: AbortSignal): Promise<OrderHistory> {
   signal.throwIfAborted();
-  const resolved = await resolveArmtekConfig(credentials, signal);
-  const payload = await requestArmtek<unknown>("ws_reports/getOrderPositionsReportByDate2", credentials, { method: "POST", signal,
-    params: new URLSearchParams({ VKORG: resolved.vkorg, KUNNR_RG: resolved.kunnrRg,
-      SCRDATE: from.replaceAll("-", ""), ECRDATE: to.replaceAll("-", ""), TYPEZK_SALE: "1", TYPEZK_RETN: "0", KURR_LOGIN: "1" }) });
-  return parseArmtekOrderHistory(payload);
+  const { vkorg, kunnrRg } = await resolveArmtekConfig(credentials, signal);
+  const reportParams = { VKORG: vkorg, KUNNR_RG: kunnrRg, SCRDATE: from.replaceAll("-", ""), ECRDATE: to.replaceAll("-", ""),
+    TYPEZK_SALE: "1", KURR_LOGIN: "1" };
+  const report = (path: string, includeReturns: "0" | "1") => requestArmtek<unknown>(`ws_reports/${path}`, credentials, {
+    method: "POST", signal, params: new URLSearchParams({ ...reportParams, TYPEZK_RETN: includeReturns }),
+  });
+  const rows = armtekReportRows(await report("getOrderPositionsReportByDate2", "1"));
+  const history = parseArmtekHistoryRows(rows);
+  const returnParts = new Set(rows.filter(armtekReturnDocument).map((row) => armtekPartKey(row.PIN, row.BRAND)));
+  if (!returnParts.size) return history;
+
+  // The positions report has no link to the original sale. It narrows the invoice lookup by part only.
+  const candidates = new Map<string, Map<string, OrderHistoryItem | null>>();
+  for (const order of history.orders) {
+    const number = armtekPosition(order.number);
+    if (!number) continue;
+    const positions = new Map<string, OrderHistoryItem | null>();
+    for (const item of order.items) {
+      if (!item.positionId) continue;
+      positions.set(item.positionId, positions.has(item.positionId) ? null : item);
+    }
+    for (const [position, item] of positions) {
+      if (!item || !returnParts.has(armtekPartKey(item.article, item.brand))) positions.delete(position);
+    }
+    if (positions.size) candidates.set(number, positions);
+  }
+  if (!candidates.size) return history;
+
+  const invoiceNumbers = new Set<string>();
+  for (const row of armtekReportRows(await report("getOrderReportByDate", "0"))) {
+    const number = armtekPosition(row.ORDER);
+    const invoice = historyText(row.INVOICE, 10);
+    if (number && candidates.has(number) && invoice && /^\d{1,10}$/.test(invoice) && Number(invoice) > 0) invoiceNumbers.add(invoice.padStart(10, "0"));
+  }
+  const returnedByItem = new Map<OrderHistoryItem, number>();
+  const invoices = [...invoiceNumbers];
+  // Bound parallel invoice reads and reuse invoices shared by several orders or deliveries.
+  for (let offset = 0; offset < invoices.length; offset += 4) {
+    signal.throwIfAborted();
+    const batch = await Promise.allSettled(invoices.slice(offset, offset + 4).map(async (invoice) => {
+      const response = await requestArmtek<{ ITEMS?: unknown }>("ws_invoice/getInvoice", credentials, { method: "GET", signal,
+        params: new URLSearchParams({ VKORG: vkorg, KUNRG: kunnrRg, INVOICE: invoice, REFLAG: "1" }) });
+      if (!response || !Array.isArray(response.ITEMS)) throw new SupplierIntegrationError("Armtek invoice items are invalid");
+      const seen = new Map<string, { item: OrderHistoryItem; returned: number }>();
+      for (const row of response.ITEMS) {
+        const number = armtekPosition(row?.ORDER);
+        const position = armtekPosition(row?.ORDER_POS);
+        const item = number && position ? candidates.get(number)?.get(position) : null;
+        if (!item || armtekPartKey(item.article, item.brand) !== armtekPartKey(row.PIN, row.BRAND)) continue;
+        const returned = historyNumber(row.RETMG);
+        if (returned === null) throw new SupplierIntegrationError("Armtek invoice returned quantity is invalid");
+        const invoicePosition = armtekPosition(row.POSNR);
+        if (!invoicePosition) throw new SupplierIntegrationError("Armtek invoice return position is invalid");
+        const previous = seen.get(invoicePosition);
+        if (previous) {
+          if (previous.item !== item || previous.returned !== returned) throw new SupplierIntegrationError("Armtek invoice return rows conflict");
+          continue;
+        }
+        seen.set(invoicePosition, { item, returned });
+        if (returned > 0) returnedByItem.set(item, (returnedByItem.get(item) ?? 0) + returned);
+      }
+    }));
+    const failed = batch.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+  for (const [item, returned] of returnedByItem) {
+    if (returned > item.quantity) throw new SupplierIntegrationError("Armtek returned quantity exceeds ordered quantity");
+    applyArmtekReturn(item, returned);
+  }
+  return history;
 }
 
 interface ArmtekOrderAllocation {

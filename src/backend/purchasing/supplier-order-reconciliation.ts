@@ -102,6 +102,7 @@ interface ComparisonGroup {
   possible: number;
   cancelled: number;
   received: number;
+  returned: number;
   settledReceived: number;
   hasSupplierItem: boolean;
   hasOnecItem: boolean;
@@ -111,11 +112,13 @@ interface ComparisonGroup {
 function supplierQuantity(item: OrderHistoryItem) {
   const { quantity, fulfillment, fulfillmentQuantities } = item;
   const cancelled = fulfillment === "cancelled" ? quantity : item.cancelledQuantity ?? fulfillmentQuantities?.cancelled ?? 0;
-  const possible = Math.max(0, quantity - cancelled);
+  const returned = fulfillment === "returned" ? quantity : item.returnedQuantity ?? 0;
+  const excluded = cancelled + returned;
+  const possible = Math.max(0, quantity - excluded);
   const received = fulfillment === "delivered" ? possible : Math.min(possible, item.deliveredQuantity ?? fulfillmentQuantities?.delivered ?? 0);
-  const confirmed = fulfillment === "unknown" || (fulfillment === "partial" && cancelled === 0)
-    || (fulfillment === "partially_cancelled" && cancelled === 0) ? received : possible;
-  return { confirmed, possible, cancelled, received };
+  const confirmed = fulfillment === "unknown" || fulfillment === "partial" && cancelled === 0
+    || fulfillment === "partially_cancelled" && excluded === 0 ? received : possible;
+  return { confirmed, possible, cancelled: excluded, received, returned };
 }
 
 export function* autopiterItemsForReconciliation(order: OrderHistoryOrder): IterableIterator<OrderHistoryItem> {
@@ -176,7 +179,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     if (!groups) articles.set(article, groups = new Map());
     let group = groups.get(brand);
     if (!group) groups.set(brand, group = { label, exactArticle,
-      onec: 0, confirmed: 0, possible: 0, cancelled: 0, received: 0, settledReceived: 0,
+      onec: 0, confirmed: 0, possible: 0, cancelled: 0, received: 0, returned: 0, settledReceived: 0,
       hasOnecItem: false, hasSupplierItem: false, ambiguous: false });
     else if (group.exactArticle !== exactArticle) group.exactArticle = null;
     return group;
@@ -200,7 +203,8 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     const exactArticle = compact(item.article);
     const brand = compact(item.brand ?? "");
     const ambiguous = item[ambiguousOrderPosition] === true;
-    const quantity = ambiguous ? { confirmed: 0, possible: 0, cancelled: 0, received: 0 } : supplierQuantity(item);
+    const { returned, ...quantity } = ambiguous
+      ? { confirmed: 0, possible: 0, cancelled: 0, received: 0, returned: 0 } : supplierQuantity(item);
     if (!exactArticle) {
       supplierWithoutArticle ||= ambiguous || quantity.possible > 0;
       rows.push({ status: "unverified", article: item.article, brand: item.brand ?? "", title: item.title ?? "", onec: 0, ...quantity,
@@ -221,6 +225,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     group.possible += quantity.possible;
     group.cancelled += quantity.cancelled;
     group.received += quantity.received;
+    group.returned += returned;
     if (activeOnly && (item.fulfillment === "delivered" || item.fulfillment === "partially_cancelled")) {
       group.settledReceived += quantity.received;
     }
@@ -271,12 +276,14 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
       }
     }
     for (const [brand, group] of groups) {
-      const { label, onec, cancelled, ambiguous, settledReceived } = group;
+      const { label, onec, cancelled, returned, ambiguous, settledReceived } = group;
       // Settled receipts may cover open 1C quantities, but cannot add an excess to active orders.
       const historicalSurplus = Math.min(settledReceived, Math.max(0, group.possible - onec));
       const confirmed = group.confirmed - historicalSurplus;
       const possible = group.possible - historicalSurplus;
       const received = group.received - historicalSurplus;
+      const returnReason = returned > 0 ? `У поставщика оформлен возврат ${returned} шт.`
+        + (cancelled > returned ? ` Отменено ${cancelled - returned} шт.` : "") : null;
       let status: ReconciliationRow["status"];
       let reason: string;
       if (ambiguous) {
@@ -291,7 +298,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
       } else if (onec - possible > epsilon) {
         status = complete && !supplierWithoutArticle ? "shortage" : "unverified";
         reason = status === "unverified" ? supplierWithoutArticle ? "В истории есть позиции без артикула." : incompleteReason
-          : cancelled > 0 ? "Есть отменённое количество." : "У поставщика меньше, чем указано в 1С.";
+          : returnReason ?? (cancelled > 0 ? "Есть отменённое количество." : "У поставщика меньше, чем указано в 1С.");
       } else if (confirmed - onec > epsilon) {
         status = onecWithoutArticle ? "unverified" : "extra";
         reason = onecWithoutArticle ? "В 1С есть строки без артикула." : "В 1С за период учтено меньше, чем заказано у поставщика.";
@@ -300,7 +307,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         reason = "Статус позиции у поставщика не подтверждает всё количество.";
       } else if (onec > epsilon && cancelled > epsilon) {
         status = "cancelled";
-        reason = `У поставщика отменено ${cancelled} шт.`;
+        reason = returnReason ?? `У поставщика отменено ${cancelled} шт.`;
       } else if (onec > epsilon && received > epsilon) {
         status = "received";
         reason = `У поставщика получено ${received} шт.`;

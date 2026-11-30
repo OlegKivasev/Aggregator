@@ -9,6 +9,7 @@ import { listRosskoOrderHistory, parseRosskoOrderHistory } from "../src/backend/
 import { SupplierSessionManager } from "../src/backend/session/session-manager.ts";
 import { SupplierAuthError, SupplierIntegrationError, SupplierTimeoutError } from "../src/backend/errors.ts";
 import { historyDate } from "../src/backend/purchasing/order-history-values.ts";
+import { compareReconciliation } from "../src/backend/purchasing/supplier-order-reconciliation.ts";
 import { armtekRequestTimeoutMs, rosskoConfig } from "../src/backend/config.ts";
 
 const stateDirectory = mkdtempSync(join(tmpdir(), "aggregator-order-history-"));
@@ -457,6 +458,7 @@ test("Armtek and Rossko histories use fixed read-only methods and honor abort", 
   assert.equal(calls[0].options.body.get("SCRDATE"), "20261001");
   assert.equal(calls[0].options.body.get("ECRDATE"), "20261015");
   assert.equal(calls[0].options.body.get("KUNNR_RG"), "fixture");
+  assert.equal(calls[0].options.body.get("TYPEZK_RETN"), "1");
   await listRosskoOrderHistory({ key1: "fixture<&", key2: "fixture" }, signal);
   assert.equal(calls[1].url, "https://api.rossko.ru/service/v2.1/GetOrders");
   assert.match(calls[1].options.body, /<ros:limit>500<\/ros:limit>/);
@@ -464,6 +466,77 @@ test("Armtek and Rossko histories use fixed read-only methods and honor abort", 
   assert.doesNotMatch(calls[1].options.body, /GetCheckout|createOrder/);
   const aborted = AbortSignal.abort(new Error("fixture abort"));
   await assert.rejects(listRosskoOrderHistory({ key1: "fixture", key2: "fixture" }, aborted), /fixture abort/);
+});
+
+test("Armtek joins returns to exact sale positions and only reads each relevant invoice once", async (t) => {
+  const sale = { ...armtekRow, BRAND: "LADA", ORDER: "0000000123", POSNR: 10, PIN: "21106104011",
+    ORDER_DATE: "20261123", KWMENG: "1", Issued: "1" };
+  const partialSale = { ...sale, POSNR: 30, PIN: "PARTIAL", KWMENG: "4", Issued: "3" };
+  const returnDoc = { ...sale, ORDER: "0000000789", ORDER_DATE: "20261129", ORDER_TYPE: "Возврат",
+    ORDER_STATUS: "В работе", Issued: "0" };
+  const calls = [];
+  const invoiceRow = { ORDER: "123", ORDER_POS: "10", POSNR: "000010", PIN: sale.PIN, BRAND: "lada", RETMG: "1" };
+  let failInvoice = false;
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    const { pathname, searchParams } = new URL(url);
+    const method = pathname.split("/").at(-1);
+    request.signal.throwIfAborted();
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    calls.push(method);
+    if (method === "getOrderPositionsReportByDate2") {
+      assert.equal(request.body.get("TYPEZK_RETN"), "1");
+      return Response.json({ STATUS: 200, RESP: { DATA: [
+        returnDoc, sale, partialSale, { ...sale, POSNR: "20" }, { ...sale, ORDER: "0000000124" },
+        { ...sale, ORDER: "0000000125", PIN: "UNRELATED" },
+        { ...returnDoc, ORDER: "0000000790", PIN: partialSale.PIN, KWMENG: "2" },
+      ] } });
+    }
+    if (method === "getOrderReportByDate") {
+      assert.equal(request.body.get("TYPEZK_RETN"), "0");
+      return Response.json({ STATUS: 200, RESP: { DATA: [
+        { ORDER: sale.ORDER, INVOICE: "0000000456" }, { ORDER: sale.ORDER, INVOICE: "0000000456" },
+        { ORDER: "0000000124", INVOICE: "0000000456" }, { ORDER: "0000000125", INVOICE: "0000000457" },
+      ] } });
+    }
+    assert.equal(method, "getInvoice");
+    assert.equal(request.method, "GET");
+    assert.equal(searchParams.get("INVOICE"), "0000000456");
+    assert.equal(searchParams.get("REFLAG"), "1");
+    if (failInvoice) return Response.json({ STATUS: 500 }, { status: 500 });
+    return Response.json({ STATUS: 200, RESP: { ITEMS: [invoiceRow, invoiceRow,
+      { ...invoiceRow, POSNR: "40", ORDER: "124", RETMG: "0" },
+      { ...invoiceRow, POSNR: "50", ORDER_POS: "30", PIN: partialSale.PIN, RETMG: "1" },
+      { ...invoiceRow, POSNR: "60", ORDER_POS: "30", PIN: partialSale.PIN, RETMG: "1" },
+    ] } });
+  });
+  const load = () => listArmtekOrderHistory({ login: "return-fixture", password: "fixture" },
+    "2026-11-23", "2026-11-30", new AbortController().signal);
+  const history = await load();
+  assert.deepEqual(calls, ["getOrderPositionsReportByDate2", "getOrderReportByDate", "getInvoice"]);
+  assert.deepEqual(history.orders.map(({ number }) => number), [sale.ORDER, "0000000124", "0000000125"]);
+  const [returned, partial, sameArticle] = history.orders[0].items;
+  assert.deepEqual([returned.quantity, returned.fulfillment, returned.returnedQuantity, returned.deliveredQuantity],
+    [1, "returned", 1, undefined]);
+  assert.deepEqual([partial.quantity, partial.fulfillment, partial.returnedQuantity, partial.deliveredQuantity],
+    [4, "partial", 2, 1]);
+  assert.equal(sameArticle.fulfillment, "delivered");
+  assert.equal(history.orders[1].items[0].fulfillment, "delivered");
+  assert.equal(history.orders[2].items[0].fulfillment, "delivered");
+
+  assert.deepEqual(compareReconciliation([], [returned], true, { activeOnly: true }), []);
+  const [difference] = compareReconciliation([{ article: sale.PIN, brand: "LADA", title: "", brandAliases: "", quantity: 1 }],
+    [returned], true, { activeOnly: true });
+  assert.deepEqual([difference.confirmed, difference.possible, difference.received, difference.cancelled, difference.highlight],
+    [0, 0, 0, 1, "cancelled"]);
+  assert.match(difference.reason, /оформлен возврат 1 шт/);
+  const [partialDifference] = compareReconciliation([{ article: partial.article, brand: "LADA", title: "", brandAliases: "", quantity: 2 }],
+    [partial], true, { activeOnly: true });
+  assert.deepEqual([partialDifference.status, partialDifference.confirmed, partialDifference.possible,
+    partialDifference.received, partialDifference.cancelled], ["unverified", 1, 2, 1, 2]);
+
+  failInvoice = true;
+  await assert.rejects(load(), SupplierIntegrationError);
 });
 
 test("history application requires supplier authorization and rejects aborted work", async () => {
