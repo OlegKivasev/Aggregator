@@ -159,13 +159,16 @@ function positionHighlight(onec: number, received: number, cancelled: number): R
 
 export function compareReconciliation(onecItems: LocalReconciliationItem[], supplierItems: OrderHistoryItem[],
   complete: boolean, { incompleteReason = "Недостаточно данных поставщика.", activeOnly = false } = {}): ReconciliationRow[] {
-  const aliases = new Map<string, string | null>();
+  const aliases = new Map<string, Set<string>>();
   for (const item of onecItems) {
     const key = compact(item.brand);
     if (!key) continue;
     for (const name of [item.brand, ...item.brandAliases.split(/[,;\r\n]+/u)]) {
       const alias = compact(name);
-      if (alias) aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== key ? null : key);
+      if (!alias) continue;
+      let targets = aliases.get(alias);
+      if (!targets) aliases.set(alias, targets = new Set());
+      targets.add(key);
     }
   }
 
@@ -212,8 +215,16 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
       continue;
     }
     const article = articleKey(item.article, exactArticle);
-    const alias = aliases.get(brand);
-    if (alias === null) ambiguousArticles.add(article);
+    const targets = aliases.get(brand);
+    let alias: string | undefined;
+    if (targets?.size === 1) {
+      alias = targets.values().next().value;
+    } else if (targets) {
+      const local = articles.get(article);
+      const matches = [...targets].filter((target) => local?.get(target)?.hasOnecItem);
+      if (matches.length === 1) [alias] = matches;
+      else ambiguousArticles.add(article);
+    }
     const group = groupFor(article, exactArticle, alias ?? brand,
       { article: item.article, brand: item.brand ?? "", title: item.title ?? "", quantity: 0 });
     group.hasSupplierItem = true;

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { chromium, webkit } from "playwright";
 import { BarcodeFormat, QRCodeWriter } from "@zxing/library";
 import { scanSvg } from "./nomenclature-camera.mjs";
+import { productCardFixture } from "../fixtures/product-card.mjs";
 import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
 
 // Fictional products and keys are confined to a fresh temporary test database.
@@ -88,6 +89,12 @@ async function withPage(check) {
 test("a real scan shows stock with orders and four months before prices without extra lookups", async () => {
   await withPage(async ({ page, request, key, poll, complete, open }) => {
     let lookupRequests = 0;
+    let cardRequests = 0;
+    await page.route(`**/api/nomenclature/products/${product.id}`, (route) => {
+      cardRequests += 1;
+      return route.fulfill({ json: productCardFixture({ ...product, article: "TEST-123" }) });
+    });
+    const card = page.locator(".product-card");
     page.on("request", (request) => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/nomenclature/lookups") lookupRequests += 1; });
     const token = await key();
     await poll(token);
@@ -108,6 +115,10 @@ test("a real scan shows stock with orders and four months before prices without 
     await page.emulateMedia({ reducedMotion: "no-preference" });
     if (process.env.NOMENCLATURE_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.NOMENCLATURE_SCREENSHOT_DIR, "nomenclature-search-mobile.png"), fullPage: true });
     assert.equal(await complete(token, job, [product]), 200);
+    await card.getByText("Розничная цена", { exact: true }).waitFor();
+    assert.equal(cardRequests, 1);
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
     await page.locator("#nomenclature-product").waitFor();
     assert.equal(await progress.textContent(), "");
     assert.equal(await progress.isVisible(), false);
@@ -146,6 +157,10 @@ test("a real scan shows stock with orders and four months before prices without 
     assert.notEqual(await progress.getAttribute("data-tone"), "loading");
     assert.equal(await page.locator("#nomenclature-product").isVisible(), false);
     await page.locator("#nomenclature-choices button").filter({ hasText: "Красный" }).click();
+    await card.getByText("Розничная цена", { exact: true }).waitFor();
+    assert.equal(cardRequests, 2);
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
     assert.equal(await page.locator("#nomenclature-product-characteristic").textContent(), "Красный");
     assert.deepEqual((await page.locator("[data-nomenclature-price]").allTextContents()).map((value) => value.replace(/\s/g, "")), ["0,00₽", "—", "—"]);
     assert.equal(await page.locator("#nomenclature-stock-with-orders").textContent(), "Нет данных");
@@ -178,6 +193,10 @@ test("a new scan cancels the old request and never displays its late result; ret
     assert.equal(await complete(token, current, [{ ...product, name: "Текущий товар" }]), 200);
     await page.locator("#nomenclature-product").waitFor();
     assert.equal(await page.locator("#nomenclature-product-name").textContent(), "Текущий товар");
+    const card = page.locator(".product-card");
+    await card.waitFor();
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
     const repeated = poll(token, 20);
     await page.locator("#nomenclature-lookup-retry").click();
     const retry = await repeated;

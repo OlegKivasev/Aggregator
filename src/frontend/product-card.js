@@ -452,11 +452,13 @@ function createView() {
   };
 }
 
+export function openProductCard(product, trigger, url = catalogueUrl(product)) {
+  view ??= createView();
+  view.open(product, trigger, url);
+}
+
 export function productCardButton(product, url = catalogueUrl(product), beforeOpen) {
-  const node = button(product.name, () => {
-    view ??= createView();
-    view.open(product, beforeOpen?.() ?? node, url);
-  }, "product-card-link");
+  const node = button(product.name, () => openProductCard(product, beforeOpen?.() ?? node, url), "product-card-link");
   node.setAttribute("aria-haspopup", "dialog");
   return node;
 }

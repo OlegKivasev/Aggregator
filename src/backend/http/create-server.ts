@@ -305,8 +305,12 @@ export function createAggregatorServer({
       () => !auth?.enabled || Boolean(auth.authorize(request, response, "admin")),
       () => reportError({ operation: "supplier-counterparties", category: "internal" }))) return;
     if (url.pathname.startsWith("/api/purchasing/")) {
-      await serveSupplierOrders(request, response, url, nomenclature, supplierOrderNotes,
-        () => !auth?.enabled || Boolean(auth.authorize(request, response, "purchasing")),
+      await serveSupplierOrders(request, response, url, nomenclature, supplierOrderNotes, authenticatedUser?.id ?? "development",
+        () => {
+          if (!auth?.enabled) return true;
+          const current = readCurrentUser?.();
+          return Boolean(current && (current.isAdmin || current.permissions.includes("purchasing")));
+        },
         () => reportError({ operation: "supplier-orders", category: "internal" }));
       return;
     }

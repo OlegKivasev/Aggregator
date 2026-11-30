@@ -1,6 +1,6 @@
 import { getVideoScanRegion } from "./nomenclature-scan-region.js";
-import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=stock-filters-1";
-import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=product-card-3";
+import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=purchasing-product-card-1";
+import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=purchasing-product-card-1";
 
 let decoderModule;
 
@@ -110,6 +110,7 @@ export function bootstrapNomenclature() {
   const stopButton = document.querySelector("#nomenclature-stop");
   const torchButton = document.querySelector("#nomenclature-torch");
   const preview = document.querySelector("#nomenclature-preview");
+  const stage = preview.querySelector(".nomenclature-camera-stage");
   const viewfinder = preview.querySelector(".nomenclature-viewfinder");
   let video = document.querySelector("#nomenclature-video");
   const feedback = document.querySelector("#nomenclature-feedback");
@@ -125,6 +126,35 @@ export function bootstrapNomenclature() {
   let cameraMode = false;
   let torchEnabled = false;
   let torchChanging = false;
+  let orientationSession;
+
+  const leaveScannerFullscreen = () => {
+    if (document.fullscreenElement === stage) void document.exitFullscreen().catch(() => {});
+  };
+  const lockOrientation = async () => {
+    const orientation = window.screen.orientation;
+    if (!window.matchMedia("(pointer: coarse)").matches || typeof orientation?.lock !== "function") return;
+    const session = { lockRequested: false };
+    const type = orientation.type;
+    orientationSession = session;
+    try {
+      if (!document.fullscreenElement && document.fullscreenEnabled && stage.requestFullscreen) {
+        await stage.requestFullscreen();
+      }
+      if (orientationSession !== session) {
+        if (!orientationSession) leaveScannerFullscreen();
+        return;
+      }
+      session.ownsFullscreen = document.fullscreenElement === stage;
+      session.lockRequested = true;
+      await orientation.lock(type);
+    } catch {
+      if (orientationSession === session) {
+        session.lockRequested = false;
+        leaveScannerFullscreen();
+      }
+    }
+  };
 
   const paintTorch = (available) => {
     torchButton.disabled = !available || torchChanging;
@@ -149,6 +179,13 @@ export function bootstrapNomenclature() {
   const stop = () => {
     const returnFocus = cameraMode && active && !section.hidden && !document.hidden;
     generation += 1;
+    if (orientationSession) {
+      if (orientationSession.lockRequested) {
+        try { window.screen.orientation.unlock?.(); } catch { /* The page may already be inactive. */ }
+      }
+      orientationSession = undefined;
+      leaveScannerFullscreen();
+    }
     stopControls(controls);
     controls = undefined;
     stopTracks(stream);
@@ -223,6 +260,7 @@ export function bootstrapNomenclature() {
     cameraVideo.autoplay = true;
     cameraMode = true;
     preview.showModal();
+    void lockOrientation();
     stopButton.focus({ preventScroll: true });
     setFeedback("Запускаем камеру. Разрешите доступ, если браузер его запросит.");
     try {
@@ -290,6 +328,9 @@ export function bootstrapNomenclature() {
     setFeedback("Сканирование остановлено. Можно начать снова.");
   };
 
+  document.addEventListener("fullscreenchange", () => {
+    if (orientationSession?.ownsFullscreen && orientationSession.lockRequested && document.fullscreenElement !== stage) cancel();
+  });
   scanButton.addEventListener("click", () => { void startCamera(); });
   torchButton.addEventListener("click", () => { if (!torchChanging) void changeTorch(!torchEnabled); });
   stopButton.addEventListener("click", cancel);

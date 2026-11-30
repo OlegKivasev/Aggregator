@@ -1,3 +1,5 @@
+import { openProductCard } from "./product-card.js?v=purchasing-product-card-1";
+
 const message = async (response, fallback) => {
   try { const value = await response.json(); return typeof value?.message === "string" ? value.message : fallback; } catch { return fallback; }
 };
@@ -20,6 +22,7 @@ export function bootstrapNomenclatureLookup() {
   const choices = document.querySelector("#nomenclature-choices");
   const card = document.querySelector("#nomenclature-product");
   const title = document.querySelector("#nomenclature-product-name");
+  const scanButton = document.querySelector("#nomenclature-scan");
   const characteristic = document.querySelector("#nomenclature-product-characteristic");
   let state;
   let active = false;
@@ -80,12 +83,13 @@ export function bootstrapNomenclatureLookup() {
     card.hidden = false;
     feedback("");
     card.scrollIntoView({ block: "nearest" });
+    openProductCard(product, scanButton);
   };
   const validateLookup = (lookup, id, barcode) => {
     if (!lookup || typeof lookup.id !== "string" || !/^[a-f0-9-]{36}$/i.test(lookup.id) || (id && lookup.id !== id) || lookup.barcode !== barcode
       || !["pending", "found", "not_found", "error", "expired", "cancelled"].includes(lookup.status) || !Array.isArray(lookup.products)
       || lookup.products.length > 20 || !Number.isFinite(Date.parse(lookup.expiresAt))
-      || lookup.products.some((product) => !product || typeof product.name !== "string" || !product.prices || !validStatistics(product.statistics)
+      || lookup.products.some((product) => !product || typeof product.name !== "string" || typeof product.id !== "string" || !/^[a-f0-9-]{36}$/i.test(product.id) || !product.prices || !validStatistics(product.statistics)
         || !["purchase", "retail", "retailCashless"].every((key) => product.prices[key] === null
           || typeof product.prices[key]?.amount === "number" && Number.isFinite(product.prices[key].amount) && product.prices[key].amount >= 0
             && typeof product.prices[key].currency === "string" && /^[A-Z]{3}$/.test(product.prices[key].currency)))) {

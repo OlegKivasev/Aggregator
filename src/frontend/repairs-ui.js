@@ -1,6 +1,6 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards } from "./repair-search.js?v=repair-statuses-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=senior-mechanic-access-1";
+import { createRepairOrderView } from "./repair-order-view.js?v=purchasing-product-card-1";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],

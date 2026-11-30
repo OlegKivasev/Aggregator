@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=repair-statuses-1" />
+    <link rel="stylesheet" href="/styles.css?v=purchasing-product-card-1" />
     <link rel="stylesheet" href="/product-card.css?v=product-card-2" />
     <link rel="stylesheet" href="/order-notifications.css" />
     <link rel="stylesheet" href="/repair-order.css?v=repair-incoming-mobile-1" />
@@ -653,21 +653,23 @@
     </dialog>
 
     <dialog class="nomenclature-preview" id="nomenclature-preview" aria-labelledby="nomenclature-camera-title" aria-describedby="nomenclature-camera-hint">
-      <video id="nomenclature-video" autoplay muted playsinline aria-label="Камера для сканирования штрихкода"></video>
-      <header class="nomenclature-camera-header">
-        <button type="button" class="nomenclature-camera-back" id="nomenclature-stop" aria-label="Выйти из сканирования" title="Назад" autofocus>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7" /></svg>
-        </button>
-        <h2 id="nomenclature-camera-title">Сканирование</h2>
-        <button type="button" class="nomenclature-camera-back nomenclature-camera-torch" id="nomenclature-torch" aria-label="Фонарик недоступен" title="Фонарик недоступен" aria-pressed="false" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/></svg>
-        </button>
-      </header>
-      <div class="nomenclature-viewfinder" aria-hidden="true"></div>
-      <footer class="nomenclature-camera-footer">
-        <p id="nomenclature-camera-hint">Поместите штрихкод или QR-код<br>целиком в рамку</p>
-        <p id="nomenclature-camera-feedback" role="status" aria-live="polite"></p>
-      </footer>
+      <div class="nomenclature-camera-stage">
+        <video id="nomenclature-video" autoplay muted playsinline aria-label="Камера для сканирования штрихкода"></video>
+        <header class="nomenclature-camera-header">
+          <button type="button" class="nomenclature-camera-back" id="nomenclature-stop" aria-label="Выйти из сканирования" title="Назад" autofocus>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7" /></svg>
+          </button>
+          <h2 id="nomenclature-camera-title">Сканирование</h2>
+          <button type="button" class="nomenclature-camera-back nomenclature-camera-torch" id="nomenclature-torch" aria-label="Фонарик недоступен" title="Фонарик недоступен" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/></svg>
+          </button>
+        </header>
+        <div class="nomenclature-viewfinder" aria-hidden="true"></div>
+        <footer class="nomenclature-camera-footer">
+          <p id="nomenclature-camera-hint">Поместите штрихкод или QR-код<br>целиком в рамку</p>
+          <p id="nomenclature-camera-feedback" role="status" aria-live="polite"></p>
+        </footer>
+      </div>
     </dialog>
 
     <div class="garage-context-menu card border-0 shadow" id="applicability-oem-context-menu" role="menu" hidden>
@@ -1492,7 +1494,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/auth-ui.js?v=repair-statuses-1"></script>
     <script type="module" src="/app.js"></script>
-    <script type="module" src="/applicability.js?v=repair-statuses-1"></script>
+    <script type="module" src="/applicability.js?v=purchasing-product-card-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>

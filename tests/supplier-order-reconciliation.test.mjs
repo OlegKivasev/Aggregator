@@ -247,6 +247,18 @@ test("different brands for the same exact article stay unverified even when quan
   assert.deepEqual(compareReconciliation([localItem(article, 4, { brandAliases: "Тольятти" })], remote, true), []);
 });
 
+test("a shared brand spelling can be resolved against the order line article", () => {
+  const local = [
+    localItem("HQ-123", 2, { brand: "HighQ", brandAliases: "Sansing" }),
+    localItem("S-456", 1, { brand: "Sansing" }),
+  ];
+  const remote = [
+    supplierItem("HQ-123", 2, { brand: "Sansing" }),
+    supplierItem("S-456", 1, { brand: "Sansing" }),
+  ];
+  assert.deepEqual(compareReconciliation(local, remote, true), []);
+});
+
 test("conflicting brands and unconfirmed supplier quantities do not appear as certain discrepancies", () => {
   const local = [localItem("MIX", 1, { brand: "ONE", brandAliases: "ALIAS" }), localItem("MIX", 1, { brand: "TWO", brandAliases: "ALIAS" }),
     localItem("PARTIAL", 3), localItem("CANCELLED", 4), localItem("NO-BRAND", 1)];

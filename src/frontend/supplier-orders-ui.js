@@ -1,7 +1,7 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
 import { productRowActions } from "./product-row-actions.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=product-card-3";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=purchasing-product-card-1";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -140,10 +140,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
   const more = byId("supplier-orders-more");
   const pagination = byId("supplier-orders-pagination");
   const dialog = byId("supplier-order-dialog");
-  const stockPopover = createIncomingPopover(dialog, "supplier-order-stock-popover", productCardButton, (row) => {
+  const permittedCatalogueUrl = (product) => {
     const user = window.aggregatorAuthState?.user;
-    return !user || user.isAdmin || user.permissions?.includes("nomenclature") ? catalogueUrl(row) : null;
-  });
+    return !user || user.isAdmin || user.permissions?.includes("nomenclature") ? catalogueUrl(product) : null;
+  };
+  const stockPopover = createIncomingPopover(dialog, "supplier-order-stock-popover", productCardButton, permittedCatalogueUrl);
   const noteEditor = createNoteEditor();
   const title = byId("supplier-order-title");
   const date = byId("supplier-order-date");
@@ -277,7 +278,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
       };
       const name = document.createDocumentFragment();
       const actions = productRowActions(product, productPricing?.available() ? productPricing.open : undefined);
-      name.append(element("span", product.name), actions);
+      const cardProduct = { id: product.productId, name: product.name };
+      const orderCardUrl = product.productId && product.cardProof
+        ? `${endpoint}/${encodeURIComponent(order.id)}/products/${encodeURIComponent(product.productId)}?grant=${encodeURIComponent(product.cardProof)}` : null;
+      const cardUrl = permittedCatalogueUrl(cardProduct) ?? orderCardUrl;
+      name.append(cardUrl ? productCardButton(cardProduct, cardUrl, () => { stockPopover.close(); })
+        : element("span", product.name), actions);
       if (product.noteKey) {
         const button = element("button", undefined, "supplier-note-button");
         const icon = element("img", undefined, "supplier-note-icon");

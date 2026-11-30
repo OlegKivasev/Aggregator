@@ -219,6 +219,35 @@ test("the camera torch can be toggled off and on, and defaults to on for every n
   });
 });
 
+test("scanner locks the current orientation and releases it on stop and recognition", async () => {
+  await withPage(async ({ page }) => {
+    await page.evaluate(() => {
+      window.scannerOrientationCalls = [];
+      const matchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query) => query === "(pointer: coarse)" ? { matches: true } : matchMedia(query);
+      if (!window.screen.orientation) Object.defineProperty(window.screen, "orientation", { value: {} });
+      Object.defineProperties(window.screen.orientation, {
+        type: { value: "landscape-primary" },
+        lock: { value: async (type) => window.scannerOrientationCalls.push(type) },
+        unlock: { value: () => window.scannerOrientationCalls.push("unlock") },
+      });
+    });
+    await installCamera(page, cameraScene(720, 1280, "outside"));
+    await page.locator("#nomenclature-scan").click();
+    await page.waitForFunction(() => window.scannerOrientationCalls.length === 1);
+    await page.locator("#nomenclature-stop").click();
+    assert.deepEqual(await page.evaluate(() => window.scannerOrientationCalls), ["landscape-primary", "unlock"]);
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await page.locator("#nomenclature-scan").click();
+    await page.waitForFunction(() => window.scannerOrientationCalls.length === 3);
+    await page.evaluate((scene) => window.updateCameraScene(scene), cameraScene(720, 1280));
+    await page.waitForFunction((value) => document.querySelector("#nomenclature-code").value === value, barcode);
+    assert.deepEqual(await page.evaluate(() => window.scannerOrientationCalls),
+      ["landscape-primary", "unlock", "landscape-primary", "unlock"]);
+    await page.waitForFunction(() => !document.fullscreenElement);
+  });
+});
+
 test("an unsupported camera leaves the torch control disabled and continues scanning", async () => {
   await withPage(async ({ page }) => {
     const blank = '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280"><rect width="100%" height="100%" fill="white"/></svg>';

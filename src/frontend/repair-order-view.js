@@ -1,6 +1,6 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
-import { productCardButton } from "./product-card.js?v=product-card-3";
+import { productCardButton } from "./product-card.js?v=purchasing-product-card-1";
 import { productRowActions } from "./product-row-actions.js";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });

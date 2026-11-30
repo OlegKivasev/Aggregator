@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
+import { productCardFixture } from "../fixtures/product-card.mjs";
 import { UserAuthService } from "../../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
 
@@ -42,7 +43,8 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: admin })).json()).token;
     const worker = { Authorization: `Bearer ${token}` };
     const claim = async (version, waitSeconds = 0) => {
-      const response = await request(`${integration}/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: worker });
+      const platform = version >= 11 ? "&testPlatform=false" : "";
+      const response = await request(`${integration}/requests?stock=${version}&waitSeconds=${waitSeconds}${platform}`, { headers: worker });
       assert.equal(response.status, 200);
       return (await response.json()).request;
     };
@@ -119,6 +121,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await supplier(market.number).evaluate((node) => node === document.activeElement), true);
 
+    const productId = randomUUID();
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 760 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -126,7 +129,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
       const job = await claim(9, 5);
       assert.deepEqual(job.options.supplierOrders, { view: "order", id: other.id });
       assert.equal((await reply(job, { view: "order", id: other.id, order: { ...other, contract: "", market: false,
-        products: [{ ...goods, stock: 7, stockDetails: { original: 0, replacements: [{ name: "Радиатор-замена", article: "R7", quantity: 7 }] },
+        products: [{ ...goods, productId, stock: 7, stockDetails: { original: 0, replacements: [{ name: "Радиатор-замена", article: "R7", quantity: 7 }] },
           receipt: "Пришло 1 из 2", price: 971.5, amount: 1943, returnDays: 14, expectedDate: "2026-11-20" }],
       } })).status, 200);
       await dialog.getByText("Пришло 1 из 2", { exact: true }).waitFor();
@@ -144,11 +147,32 @@ test("supplier orders search and sort across pages with one 1C job per action an
       assert.equal(await stockDetails.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
       await stockDetails.getByRole("button", { name: "Закрыть расшифровку остатка" }).click();
       assert.equal(await dialog.isVisible(), true);
+      if (width === 390) {
+        assert.equal(await claim(11), null);
+        const productLink = dialog.getByRole("button", { name: goods.name, exact: true });
+        await productLink.click();
+        const cardJob = await claim(11, 5);
+        assert.deepEqual(cardJob.options.productCard, { view: "card", id: productId });
+        const cardRequest = new URL(requests.at(-1));
+        const proof = cardRequest.searchParams.get("grant");
+        assert.ok(proof);
+        const differentProduct = `${path}/${other.id}/products/${randomUUID()}?grant=${proof}`;
+        assert.equal((await page.request.get(origin + differentProduct)).status(), 404);
+        assert.equal((await page.request.get(`${origin}/api/nomenclature/products/${productId}`)).status(), 403);
+        assert.equal((await post(integration + "/stock-results", { requestId: cardJob.id, leaseId: cardJob.leaseId,
+          status: "completed", products: [], hasMore: false, lastSortValue: null,
+          productCard: { view: "card", id: productId, data: productCardFixture(goods) } }, worker)).status, 200);
+        const card = page.locator(".product-card");
+        await card.getByText("Розничная цена", { exact: true }).waitFor();
+        await page.keyboard.press("Escape");
+        await card.waitFor({ state: "hidden" });
+        assert.equal(await productLink.evaluate((node) => node === document.activeElement), true);
+      }
       if (width < 500) assert.ok((await dialog.getByRole("button", { name: "К списку" }).boundingBox()).height >= 44);
       await dialog.getByRole("button", { name: "К списку" }).click();
       await dialog.waitFor({ state: "hidden" });
     }
-    assert.equal(requests.length, 6, "One HTTP request per read, with no reload when the card closes");
+    assert.equal(requests.length, 7, "Opening a product adds only its card request and closing it does not reload the order");
 
     assert.equal(await claim(10), null);
     const sortableFields = ["date", "number", "supplier", "buyer", "amount"];
