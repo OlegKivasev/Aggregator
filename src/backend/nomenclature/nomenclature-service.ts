@@ -135,7 +135,7 @@ export class NomenclatureService {
     const purchase = options?.supplierOrders;
     const view = options?.productCard?.view;
     const testPlatform = options?.productCard?.testPlatform ?? options?.incomingDetails?.testPlatform;
-    const required = options?.pricingStock ? 15 : purchase?.view === "counterparties" ? 14 : view === "progressive" ? 13 : view === "preview" || view === "details" ? 12 : options?.productCard || options?.salesCount || testPlatform !== undefined ? 11
+    const required = purchase?.view === "users" || purchase?.view === "addProduct" ? 16 : options?.pricingStock ? 15 : purchase?.view === "counterparties" ? 14 : view === "progressive" ? 13 : view === "preview" || view === "details" ? 12 : options?.productCard || options?.salesCount || testPlatform !== undefined ? 11
       : purchase?.view === "listPage" ? 10 : purchase ? 9 : options?.incomingDetails ? 8 : options?.inventory ? 7 : options?.searchMode ? 6 : options ? 5 : sort.field !== "id" ? 4 : query.includes(" ") ? 3 : query ? 2 : 1;
     const checkWorker = () => {
       const version = this.stockVersion(options?.pricingStock ? false : testPlatform);
@@ -144,7 +144,9 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = purchase?.view === "counterparties" ? "поиск контрагентов для заказов поставщикам"
+        const list = purchase?.view === "users" ? "список пользователей 1С"
+          : purchase?.view === "addProduct" ? "добавление товара в заказ поставщику"
+          : purchase?.view === "counterparties" ? "поиск контрагентов для заказов поставщикам"
           : purchase?.view === "listPage" ? "поиск и сортировку заказов поставщикам"
           : purchase ? "заказы поставщикам" : options?.productCard ? "карточку товара"
             : options?.salesCount ? "количество продаж" : options?.incomingDetails ? "расшифровку поставок" : "этот список номенклатуры";

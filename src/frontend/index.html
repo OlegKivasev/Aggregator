@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=purchasing-product-card-1" />
+    <link rel="stylesheet" href="/styles.css?v=supplier-order-add-1" />
     <link rel="stylesheet" href="/product-card.css?v=product-card-2" />
     <link rel="stylesheet" href="/order-notifications.css" />
     <link rel="stylesheet" href="/repair-order.css?v=repair-incoming-mobile-1" />
@@ -636,6 +636,34 @@
       <footer class="repair-order-footer supplier-order-footer" id="supplier-order-footer" hidden>
         <div id="supplier-order-total"><span>Всего</span> <strong></strong></div>
       </footer>
+    </dialog>
+
+    <div class="result-context-menu card border-0 shadow" id="nomenclature-context-menu" role="menu" hidden>
+      <button type="button" id="nomenclature-context-add-order" role="menuitem">Добавить в заказ поставщику 1С</button>
+    </div>
+
+    <dialog class="supplier-note-dialog nomenclature-add-order-dialog" id="nomenclature-add-order-dialog" aria-labelledby="nomenclature-add-order-title" aria-describedby="nomenclature-add-order-product">
+      <form id="nomenclature-add-order-form">
+        <h2 id="nomenclature-add-order-title">Добавить в заказ поставщику 1С</h2>
+        <p id="nomenclature-add-order-product" class="nomenclature-add-order__product"></p>
+        <div class="nomenclature-add-order__controls">
+          <label class="field nomenclature-add-order__qty">
+            <span>Количество</span>
+            <input id="nomenclature-add-order-qty" type="number" min="0.001" max="1000000" step="any" value="1" required>
+          </label>
+          <label class="field nomenclature-add-order__search">
+            <span>Поиск заказа</span>
+            <input id="nomenclature-add-order-search" type="search" maxlength="100" placeholder="Номер, поставщик или покупатель…" autocomplete="off">
+          </label>
+        </div>
+        <div class="nomenclature-add-order__list" id="nomenclature-add-order-list" role="listbox" aria-label="Заказы поставщикам 1С"></div>
+        <button type="button" class="btn btn-light nomenclature-add-order__more" id="nomenclature-add-order-more" hidden>Показать ещё</button>
+        <p id="nomenclature-add-order-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
+        <div class="supplier-note-actions">
+          <button type="button" class="btn btn-light" id="nomenclature-add-order-cancel">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="nomenclature-add-order-submit" disabled>Добавить</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog class="supplier-note-dialog" id="supplier-note-dialog" aria-labelledby="supplier-note-title" aria-describedby="supplier-note-product">
@@ -1492,7 +1520,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=repair-statuses-1"></script>
+    <script type="module" src="/auth-ui.js?v=supplier-order-add-1"></script>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/applicability.js?v=purchasing-product-card-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>

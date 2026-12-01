@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
 import { NomenclatureError, objectFields, parseBarcode, parseLookupResult, parseUuid } from "../nomenclature/contract.ts";
@@ -8,6 +9,7 @@ import { inventoryParameters, parseStockOptions, stockOptionsKey } from "../nome
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { parseProductCardRequest, parseProductCardResult, type ProductCardRequest, type ProductCardResult } from "../nomenclature/product-card-contract.ts";
 import { parsePricingStockItems } from "../nomenclature/pricing-stock-contract.ts";
+import { parseAddProductToSupplierOrderInput, parseSupplierOrdersRequest, supplierListCursor } from "../purchasing/supplier-orders-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { securityHeaders, serveJson, writeSseEvent } from "./responses.ts";
 
@@ -143,7 +145,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const platform = url.searchParams.get("testPlatform");
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock", "testPlatform"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-5])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-6])$/.test(stock)
           || url.searchParams.getAll("testPlatform").length > 1
           || (Number(stock) >= 11 ? platform !== "true" && platform !== "false" : platform !== null)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
@@ -175,6 +177,94 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         }
         return result;
       });
+      return true;
+    }
+    if (url.pathname === "/api/nomenclature/1c-users") {
+      onlyMethod("GET");
+      if (!admin) throw new NomenclatureError(403, "forbidden", "Недостаточно прав.");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      try {
+        const result = await service.loadSupplierOrders({ view: "users" }, controller.signal);
+        if (response.destroyed) return true;
+        if (readCurrentUser) {
+          const current = readCurrentUser();
+          if (!current || !current.isAdmin) throw new NomenclatureError(403, "forbidden", "Недостаточно прав.");
+        }
+        if (result.view !== "users") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует запросу пользователей.");
+        serveJson(response, 200, { users: result.users });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+    if (url.pathname === "/api/nomenclature/supplier-orders") {
+      onlyMethod("GET");
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      try {
+        const read = parseSupplierOrdersRequest("/api/purchasing/supplier-orders", url.searchParams);
+        if (read.view === "order") throw new NomenclatureError(400, "invalid_supplier_orders", "Некорректный запрос списка заказов.");
+        const result = await service.loadSupplierOrders(read, controller.signal);
+        if (response.destroyed) return true;
+        if (readCurrentUser) {
+          const current = readCurrentUser();
+          if (!current || current.id !== owner || !current.isAdmin && !current.permissions.includes("nomenclature")) {
+            throw new NomenclatureError(403, "forbidden", "Доступ к номенклатуре изменился.");
+          }
+        }
+        if (result.view !== "list" && result.view !== "listPage") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует запросу заказов.");
+        }
+        serveJson(response, 200, { orders: result.orders, nextCursor: supplierListCursor(read, result) });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+    if (url.pathname === "/api/nomenclature/supplier-orders/add") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseAddProductToSupplierOrderInput(await jsonBody());
+      const current = readCurrentUser ? readCurrentUser() : user;
+      if (readCurrentUser && (!current || current.id !== owner || !current.isAdmin && !current.permissions.includes("nomenclature"))) {
+        throw new NomenclatureError(403, "forbidden", "Доступ к номенклатуре изменился.");
+      }
+      if (!current) {
+        throw new NomenclatureError(400, "user_required", "Для добавления товара в заказ поставщику требуется авторизация пользователя.");
+      }
+      if (current.isAdmin && !current.oneCUser) {
+        throw new NomenclatureError(400, "onec_user_required", "Для администратора не выбран пользователь 1С. Выберите его в настройках пользователей.");
+      }
+      const userId = current.isAdmin ? current.oneCUser!.id : null;
+      const userName = current.isAdmin ? current.oneCUser!.name : current.fio;
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      try {
+        const result = await service.loadSupplierOrders({
+          view: "addProduct",
+          orderId: input.orderId,
+          productId: input.productId,
+          quantity: input.quantity,
+          userId,
+          userName,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        if (result.view !== "addProduct") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует запросу добавления товара.");
+        if (!result.added) {
+          serveJson(response, 400, { code: "add_failed", message: result.error || "Не удалось добавить товар в заказ поставщику." });
+        } else {
+          serveJson(response, 200, {
+            orderId: result.orderId,
+            productId: result.productId,
+            orderNumber: result.orderNumber,
+            quantity: result.quantity,
+            posted: result.posted,
+            warning: result.warning,
+          });
+        }
+      } finally { response.removeListener("close", abort); }
       return true;
     }
     if (url.pathname === "/api/nomenclature/incoming") {

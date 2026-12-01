@@ -1,4 +1,5 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
+import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=supplier-order-add-1";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=purchasing-product-card-1";
 
@@ -8,6 +9,7 @@ const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
 export function createStockTable(rows, before, after, selectionChanged = () => {}) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
+  const addOrder = createNomenclatureAddOrder();
   const selected = new Set();
   const productsById = new Map();
   let selectionAnchor;
@@ -96,6 +98,19 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     const button = event.target.closest("[data-incoming-side]");
     if (button) incomingPopover.open(button, productsById.get(row.dataset.productId), event);
     else select(row, event);
+  });
+  rows.addEventListener("contextmenu", (event) => {
+    const row = event.target.closest("tr[data-product-id]");
+    if (!row) return;
+    const product = productsById.get(row.dataset.productId);
+    if (!product) return;
+    if (!selected.has(product.id)) {
+      selected.clear();
+      selected.add(product.id);
+      selectionAnchor = product.id;
+      paintSelection();
+    }
+    addOrder.openMenu(product, event);
   });
   rows.addEventListener("keydown", (event) => {
     if (![" ", "Enter"].includes(event.key) || event.target.closest("button")) return;

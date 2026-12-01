@@ -128,7 +128,7 @@ function requiredPermission(url: URL): UserPermission | "admin" | null {
     return "admin";
   }
   if (pathname.startsWith("/api/applicability/")) return "applicability";
-  if (pathname === "/api/nomenclature/settings") return "admin";
+  if (pathname === "/api/nomenclature/settings" || pathname === "/api/nomenclature/1c-users") return "admin";
   if (pathname.startsWith("/api/nomenclature/")) return "nomenclature";
   if (pathname.startsWith("/api/purchasing/")) return "purchasing";
   if (pathname.startsWith("/api/")) return "markup";

@@ -94,6 +94,38 @@ const applyAccess = (user) => {
   (activeTab && !activeTab.hidden ? activeTab : document.querySelector(".function-tab:not([hidden])"))?.click();
 };
 
+let cachedOneCUsers = null;
+let loadingOneCUsers = null;
+
+const loadOneCUsers = async () => {
+  if (cachedOneCUsers) return cachedOneCUsers;
+  if (!loadingOneCUsers) {
+    loadingOneCUsers = (async () => {
+      const response = await fetch("/api/nomenclature/1c-users", { cache: "no-store", signal: AbortSignal.timeout(35_000) });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(payload?.users)) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить пользователей из 1С.");
+      }
+      cachedOneCUsers = payload.users;
+      return cachedOneCUsers;
+    })().finally(() => { loadingOneCUsers = null; });
+  }
+  return loadingOneCUsers;
+};
+
+const fillOneCUserSelect = (select, users, current) => {
+  select.replaceChildren(new Option("Не выбран", ""));
+  let hasCurrent = false;
+  for (const item of users) {
+    if (current && item.id === current.id) hasCurrent = true;
+    select.append(new Option(item.name, item.id));
+  }
+  if (current && !hasCurrent) {
+    select.append(new Option(current.name, current.id));
+  }
+  select.value = current?.id ?? "";
+};
+
 const renderUsers = (users) => {
   if (!usersList) return;
   usersList.replaceChildren();
@@ -115,7 +147,14 @@ const renderUsers = (users) => {
     const positionSummary = document.createElement("span");
     positionSummary.className = "panel__meta";
     positionsUi.updateSummary(positionSummary, user.positionId);
-    info.append(fio, positionSummary, permissions);
+    const oneCSummary = document.createElement("span");
+    oneCSummary.className = "panel__meta";
+    const updateOneCSummary = () => {
+      oneCSummary.textContent = user.isAdmin && user.oneCUser ? `1С: ${user.oneCUser.name}` : "";
+      oneCSummary.hidden = !oneCSummary.textContent;
+    };
+    updateOneCSummary();
+    info.append(fio, positionSummary, oneCSummary, permissions);
     summary.append(info);
     const handle = document.createElement("button");
     handle.type = "button";
@@ -134,6 +173,7 @@ const renderUsers = (users) => {
     form.innerHTML = `
       <label class="field"><span>ФИО</span><input name="fio" type="text" maxlength="256" autocomplete="off" required></label>
       <label class="field"><span>Должность</span><select name="positionId" data-user-position></select></label>
+      ${user.isAdmin ? '<label class="field"><span>Пользователь 1С</span><select name="oneCUserId" data-onec-user-select></select></label><p class="settings-drawer__hint" data-onec-user-hint>От этого пользователя 1С будут добавляться товары в заказы поставщикам.</p>' : ""}
       <label class="field"><span>Новый пароль</span><span class="password-field"><input name="password" type="password" autocomplete="new-password" minlength="3" maxlength="4096"><button class="password-toggle" type="button" aria-label="Показать пароль" aria-pressed="false"><span aria-hidden="true">&#128065;</span></button></span></label>
       <p class="settings-drawer__hint">Оставьте пароль пустым, чтобы сохранить текущий.</p>
       <fieldset class="supplier-options__list"><legend>Доступные формы</legend></fieldset>
@@ -143,6 +183,11 @@ const renderUsers = (users) => {
     fioInput.value = user.fio;
     const positionInput = form.elements.namedItem("positionId");
     positionsUi.fillSelect(positionInput, user.positionId);
+    const oneCUserSelect = user.isAdmin ? form.elements.namedItem("oneCUserId") : null;
+    const oneCUserHint = user.isAdmin ? form.querySelector("[data-onec-user-hint]") : null;
+    if (oneCUserSelect) {
+      fillOneCUserSelect(oneCUserSelect, cachedOneCUsers ?? [], user.oneCUser ?? null);
+    }
     const passwordInput = form.elements.namedItem("password");
     passwordInput.id = `user-edit-password-${usersList.children.length}`;
     const passwordToggle = form.querySelector(".password-toggle");
@@ -152,7 +197,21 @@ const renderUsers = (users) => {
       passwordToggle.setAttribute("aria-label", "Показать пароль");
       passwordToggle.setAttribute("aria-pressed", "false");
     };
-    row.addEventListener("toggle", () => { if (!row.open) hidePassword(); });
+    row.addEventListener("toggle", () => {
+      if (!row.open) { hidePassword(); return; }
+      if (oneCUserSelect && !cachedOneCUsers) {
+        oneCUserSelect.disabled = true;
+        if (oneCUserHint) oneCUserHint.textContent = "Загружаем список пользователей из 1С…";
+        loadOneCUsers().then((list) => {
+          fillOneCUserSelect(oneCUserSelect, list, user.oneCUser ?? null);
+          if (oneCUserHint) oneCUserHint.textContent = "От этого пользователя 1С будут добавляться товары в заказы поставщикам.";
+        }).catch((error) => {
+          if (oneCUserHint) oneCUserHint.textContent = error instanceof Error ? error.message : "Не удалось загрузить пользователей из 1С.";
+        }).finally(() => {
+          oneCUserSelect.disabled = false;
+        });
+      }
+    });
     const fieldset = form.querySelector("fieldset");
     for (const source of permissionInputs) {
       const label = document.createElement("label");
@@ -177,11 +236,20 @@ const renderUsers = (users) => {
       const deleteButton = actions.querySelector(".users-list__delete");
       if (deleteButton) deleteButton.disabled = true;
       try {
+        const body = {
+          id: user.id, fio: fioInput.value, password: passwordInput.value,
+          positionId: positionInput.value || null,
+          permissions: [...fieldset.querySelectorAll("input:checked")].map((input) => input.value),
+        };
+        if (oneCUserSelect) {
+          const selectedOption = oneCUserSelect.selectedOptions[0];
+          body.oneCUser = oneCUserSelect.value && selectedOption
+            ? { id: oneCUserSelect.value, name: selectedOption.textContent }
+            : null;
+        }
         const response = await fetch("/api/users", {
           method: "PATCH", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: user.id, fio: fioInput.value, password: passwordInput.value,
-            positionId: positionInput.value || null,
-            permissions: [...fieldset.querySelectorAll("input:checked")].map((input) => input.value) }),
+          body: JSON.stringify(body),
         });
         if (!response.ok) throw new Error(await messageFor(response, "Не удалось сохранить пользователя."));
         const payload = await response.json();
@@ -190,11 +258,13 @@ const renderUsers = (users) => {
         user.repairVisibility = payload.user.repairVisibility;
         user.showAllOpenRepairs = payload.user.showAllOpenRepairs;
         user.repairSettings = payload.user.repairSettings;
+        user.oneCUser = payload.user.oneCUser;
         fio.textContent = user.fio;
         handle.setAttribute("aria-label", `Переместить пользователя ${user.fio}`);
         fioInput.value = user.fio;
         permissions.textContent = accessLabel(user);
         positionsUi.updateSummary(positionSummary, user.positionId);
+        updateOneCSummary();
         passwordInput.value = "";
         hidePassword();
         if (window.aggregatorAuthState?.user?.id === user.id) applyAccess(user);

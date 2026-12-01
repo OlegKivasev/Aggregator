@@ -43,6 +43,41 @@ export const formatCartLatestDeliveryDate = (items) => {
   return formatDeliveryDate(latest, approximate);
 };
 
+const cartQuantities = new Map();
+
+export const cartOfferKey = (result) => {
+  if (!result || typeof result !== "object") return "";
+  const norm = (value) => String(value ?? "").normalize("NFC").trim().toLocaleLowerCase("ru-RU").replace(/\s+/g, " ");
+  const price = Number.isFinite(result.price) ? Number(result.price).toFixed(2) : "";
+  return [norm(result.supplier), norm(result.brand), norm(result.article), norm(result.warehouse), price].join("\u001f");
+};
+
+export const getCartOfferQuantity = (result) => cartQuantities.get(cartOfferKey(result)) ?? 0;
+
+export const syncCartOfferIndicators = (root = document) => {
+  for (const controls of root.querySelectorAll(".cart-offer-controls[data-cart-key]")) {
+    const qty = cartQuantities.get(controls.dataset.cartKey) ?? 0;
+    const indicator = controls.querySelector(".cart-in-cart-badge");
+    const button = controls.querySelector(".cart-offer-button");
+    if (indicator) {
+      indicator.hidden = qty <= 0;
+      indicator.textContent = qty > 0 ? `В корзине: ${qty}` : "";
+      indicator.title = qty > 0 ? `В корзине: ${qty} шт.` : "";
+    }
+    if (button) button.classList.toggle("is-in-cart", qty > 0);
+  }
+};
+
+const rebuildCartQuantities = (items) => {
+  cartQuantities.clear();
+  for (const item of items) {
+    const key = cartOfferKey(item?.result);
+    if (!key || !Number.isFinite(item.quantity) || item.quantity <= 0) continue;
+    cartQuantities.set(key, (cartQuantities.get(key) ?? 0) + item.quantity);
+  }
+  syncCartOfferIndicators();
+};
+
 export const renderCartOfferControls = (result) => {
   const maximum = maximumQuantity(result);
   const supported = Object.hasOwn(supplierNames, result.supplier);
@@ -50,17 +85,20 @@ export const renderCartOfferControls = (result) => {
   const title = !supported ? "Корзина доступна для PartKOM, Armtek, Forum Auto, Rossko и Автопитера" : maximum < 1
     ? "Нет подтверждённого остатка" : !result.offerId ? "Повторите поиск для добавления в корзину"
       : result.cartAvailable === false ? "Предложение недоступно для заказа" : "Добавить в корзину";
-  return `<td class="cart-add-cell"><div class="cart-offer-controls">
+  const key = cartOfferKey(result);
+  const inCart = cartQuantities.get(key) ?? 0;
+  return `<td class="cart-add-cell"><div class="cart-offer-controls" data-cart-key="${escapeHtml(key)}">
     <button type="button" class="mobile-offer-menu" aria-label="Действия с предложением" aria-haspopup="menu" aria-controls="result-context-menu">⋯</button>
     <input class="cart-quantity" type="number" min="1" max="${Math.max(1, maximum)}" step="1" value="1" inputmode="numeric"
       aria-label="Количество для ${escapeHtml(result.article)}" ${enabled ? "" : "disabled"}>
     <div class="cart-offer-actions">
-      <button type="button" class="cart-offer-button" data-cart-offer-id="${escapeHtml(result.offerId ?? "")}" ${enabled ? "" : "disabled"}
+      <button type="button" class="cart-offer-button${inCart > 0 ? " is-in-cart" : ""}" data-cart-offer-id="${escapeHtml(result.offerId ?? "")}" ${enabled ? "" : "disabled"}
         aria-label="Добавить в корзину" title="${title}">${cartIcon}</button>
       <button type="button" class="garage-offer-button" draggable="${Boolean(result.offerId)}"
         data-garage-offer-id="${escapeHtml(result.offerId ?? "")}" data-garage-offer-quantity="${Number.isFinite(result.quantity) && result.quantity >= 0 ? result.quantity : ""}"
         aria-disabled="${!result.offerId}" aria-label="Добавить в гараж" title="Добавить в гараж"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5.1 9.75 1.25-3.2A2.25 2.25 0 0 1 8.45 5h7.1a2.25 2.25 0 0 1 2.1 1.55l1.25 3.2"/><path d="M4.5 10.25h15a1.5 1.5 0 0 1 1.5 1.5v4.75h-2.25V19H16.5v-2.5h-9V19H5.25v-2.5H3v-4.75a1.5 1.5 0 0 1 1.5-1.5Z"/><circle cx="7.25" cy="13.5" r="1"/><circle cx="16.75" cy="13.5" r="1"/></svg></button>
-    </div></div></td>`;
+    </div>
+    <span class="cart-in-cart-badge"${inCart > 0 ? "" : " hidden"} title="${inCart > 0 ? `В корзине: ${inCart} шт.` : ""}">${inCart > 0 ? `В корзине: ${inCart}` : ""}</span></div></td>`;
 };
 
 const api = async (path, options = {}) => {
@@ -211,6 +249,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
     onChange: () => { status.textContent = ""; render(); }, notify, api });
   const render = () => {
     if (!cart) return;
+    rebuildCartQuantities(cart.items);
     const focusedControl = document.activeElement.closest?.("#cart-items input, #cart-items button");
     const focusedId = focusedControl?.closest("tr")?.dataset.cartItemId;
     const focusedSelector = focusedControl?.matches(".cart-item-select") ? ".cart-item-select"

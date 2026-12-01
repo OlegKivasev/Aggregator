@@ -19,12 +19,14 @@ export interface AuthenticatedUser {
   repairVisibility?: RepairVisibility;
   showAllOpenRepairs?: true;
   repairSettings?: RepairPositionSettings;
+  oneCUser?: { id: string; name: string };
 }
 export interface UserInput {
   fio: string;
   password?: string;
   permissions: UserPermission[];
   positionId?: string | null;
+  oneCUser?: { id: string; name: string } | null;
 }
 
 interface StoredUser extends AuthenticatedUser {
@@ -111,6 +113,22 @@ function sessionTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+function parseOneCUser(value: unknown): { id: string; name: string } | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) throw new RequestBodyError(400, "oneCUser must be an object or null");
+  const entry = value as Record<string, unknown>;
+  if (typeof entry.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entry.id)
+    || entry.id === "00000000-0000-0000-0000-000000000000") {
+    throw new RequestBodyError(400, "oneCUser.id must be a valid UUID");
+  }
+  const name = typeof entry.name === "string" ? normalizeFio(entry.name) : "";
+  if (!name || name.length > 250 || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+    throw new RequestBodyError(400, "oneCUser.name must be a non-empty string");
+  }
+  return { id: entry.id.toLowerCase(), name };
+}
+
 function storedUser(row: Record<string, unknown>): StoredUser {
   if (typeof row.id !== "string" || typeof row.fio !== "string" || typeof row.password_hash !== "string"
     || typeof row.password_salt !== "string" || (row.is_admin !== 0 && row.is_admin !== 1) || typeof row.permissions !== "string") {
@@ -122,6 +140,8 @@ function storedUser(row: Record<string, unknown>): StoredUser {
     || (row.hide_article !== 0 && row.hide_article !== 1) || (row.hide_brand !== 0 && row.hide_brand !== 1))) {
     throw new Error("Invalid stored user position");
   }
+  const oneCUser = typeof row.onec_user_id === "string" && row.onec_user_id && typeof row.onec_user_name === "string" && row.onec_user_name
+    ? { id: row.onec_user_id, name: row.onec_user_name } : undefined;
   return {
     id: row.id,
     fio: row.fio,
@@ -133,6 +153,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
       ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
       ...storedRepairSettings(row.repair_settings),
     } : {}),
+    ...(oneCUser ? { oneCUser } : {}),
     passwordHash: row.password_hash,
     passwordSalt: row.password_salt,
   };
@@ -185,8 +206,11 @@ export class UserAuthService {
       ) STRICT;
     `);
     this.positions = new UserPositionStore(this.database);
+    const userColumns = new Set(this.database.prepare("PRAGMA table_info(aggregator_users)").all().map((column) => column.name));
+    if (!userColumns.has("onec_user_id")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_id TEXT");
+    if (!userColumns.has("onec_user_name")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_name TEXT");
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
-      u.position_id, p.hide_article, p.hide_brand, p.all_open_repairs, p.repair_settings
+      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.repair_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);
@@ -371,6 +395,7 @@ export class UserAuthService {
     return {
       fio: validateFio(value.fio), password: validatePassword(value.password, passwordRequired), permissions: parsePermissions(value.permissions),
       positionId: value.positionId == null ? value.positionId : parsePositionId(value.positionId),
+      oneCUser: parseOneCUser(value.oneCUser),
     };
   }
 
@@ -421,8 +446,13 @@ export class UserAuthService {
     if (input.positionId) this.positions.requireExisting(input.positionId);
     const credentials = input.password ? hashPassword(input.password) : { hash: existing.passwordHash, salt: existing.passwordSalt };
     this.database.prepare(`UPDATE aggregator_users SET fio = ?, fio_key = ?, password_hash = ?, password_salt = ?, permissions = ?,
-      position_id = CASE WHEN ? THEN ? ELSE position_id END WHERE id = ?`)
-      .run(input.fio, fioKey(input.fio), credentials.hash, credentials.salt, JSON.stringify(input.permissions), Number(input.positionId !== undefined), input.positionId ?? null, id);
+      position_id = CASE WHEN ? THEN ? ELSE position_id END,
+      onec_user_id = CASE WHEN ? THEN ? ELSE onec_user_id END,
+      onec_user_name = CASE WHEN ? THEN ? ELSE onec_user_name END WHERE id = ?`)
+      .run(input.fio, fioKey(input.fio), credentials.hash, credentials.salt, JSON.stringify(input.permissions),
+        Number(input.positionId !== undefined), input.positionId ?? null,
+        Number(input.oneCUser !== undefined), input.oneCUser?.id ?? null,
+        Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null, id);
     return publicUser(storedUser(this.findByIdStatement.get(id)!));
   }
 

@@ -14,9 +14,12 @@ export type SupplierOrdersRequest =
   | { view: "list"; after: SupplierOrdersCursor | null }
   | ({ view: "listPage"; after: { id: string; value: SortValue } | null } & ListOptions)
   | { view: "order"; id: string }
-  | { view: "counterparties"; query: string; id: string | null };
+  | { view: "counterparties"; query: string; id: string | null }
+  | { view: "users" }
+  | { view: "addProduct"; orderId: string; productId: string; quantity: number; userId: string | null; userName: string; actionId: string };
 
 export interface SupplierCounterparty { id: string; name: string; taxId: string }
+export interface OneCUser { id: string; name: string }
 
 interface Summary extends SupplierOrdersCursor {
   number: string;
@@ -44,7 +47,20 @@ export type SupplierOrdersResult =
   | { view: "list"; orders: Summary[]; hasMore: boolean }
   | { view: "listPage"; orders: Summary[]; hasMore: boolean; lastValue?: SortValue }
   | { view: "order"; id: string; order: (Summary & { market: boolean; contract: string; products: OrderProduct[] }) | null }
-  | { view: "counterparties"; counterparties: SupplierCounterparty[] };
+  | { view: "counterparties"; counterparties: SupplierCounterparty[] }
+  | { view: "users"; users: OneCUser[] }
+  | { view: "addProduct"; orderId: string; productId: string; added: boolean; posted: boolean; orderNumber: string; quantity: number; warning: string; error: string };
+
+export function parseAddProductToSupplierOrderInput(value: unknown): { orderId: string; productId: string; quantity: number } {
+  const data = objectFields(value, ["orderId", "productId", "quantity"]);
+  const orderId = parseUuid(data.orderId);
+  const productId = parseUuid(data.productId);
+  const quantity = data.quantity;
+  if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1_000_000) {
+    throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректное количество товара.");
+  }
+  return { orderId, productId, quantity };
+}
 
 const invalid = () => new NomenclatureError(400, "invalid_supplier_orders", "Некорректные данные заказа поставщику.");
 
@@ -54,7 +70,7 @@ function dateTime(value: unknown): string {
   return value;
 }
 
-export function parseSupplierOrdersRequest(pathname: string, search: URLSearchParams): Exclude<SupplierOrdersRequest, { view: "counterparties" }> {
+export function parseSupplierOrdersRequest(pathname: string, search: URLSearchParams): Extract<SupplierOrdersRequest, { view: "list" | "listPage" | "order" }> {
   if (pathname === "/api/purchasing/supplier-orders") {
     if ([...search.keys()].some((key) => !["after", "sort", "direction", "q"].includes(key) || search.getAll(key).length > 1)) throw invalid();
     const sort = search.get("sort") ?? "date";
@@ -104,6 +120,11 @@ export function supplierListCursor(read: Extract<SupplierOrdersRequest, { view: 
 
 export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, result: SupplierOrdersResult): void {
   if (read.view !== result.view) throw invalid();
+  if (read.view === "users" && result.view === "users") return;
+  if (read.view === "addProduct" && result.view === "addProduct") {
+    if (read.orderId !== result.orderId || read.productId !== result.productId) throw invalid();
+    return;
+  }
   if (read.view === "counterparties" && result.view === "counterparties") {
     if (read.id !== null && result.counterparties.some(({ id }) => id !== read.id)) throw invalid();
     return;
@@ -112,7 +133,8 @@ export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, resu
     if (read.id !== result.id) throw invalid();
     return;
   }
-  if (read.view === "order" || result.view === "order" || read.view === "counterparties" || result.view === "counterparties") return;
+  if (read.view === "order" || result.view === "order" || read.view === "counterparties" || result.view === "counterparties"
+    || read.view === "users" || result.view === "users" || read.view === "addProduct" || result.view === "addProduct") return;
   const afterId = read.after?.id;
   if (afterId && result.orders.some((order) => order.id === afterId)) throw invalid();
   const previousDate = read.view === "list" ? read.after?.date : undefined;
@@ -158,7 +180,37 @@ function products<T>(value: unknown, parse: (item: unknown) => T): T[] {
 }
 
 export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult {
-  const data = objectFields(value, ["view", "orders", "hasMore", "id", "lastValue", "order", "counterparties"]);
+  const data = objectFields(value, ["view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
+    "users", "orderId", "productId", "added", "posted", "orderNumber", "quantity", "warning", "error"]);
+  if (data.view === "users") {
+    objectFields(value, ["view", "users"]);
+    if (!Array.isArray(data.users) || data.users.length > 200) throw invalid();
+    const users = data.users.map((entry) => {
+      const item = objectFields(entry, ["id", "name"]);
+      const name = text(item.name, 250);
+      if (!name) throw invalid();
+      return { id: parseUuid(item.id), name };
+    });
+    if (new Set(users.map(({ id }) => id)).size !== users.length) throw invalid();
+    return { view: "users", users };
+  }
+  if (data.view === "addProduct") {
+    const item = objectFields(value, ["view", "orderId", "productId", "added", "posted", "orderNumber", "quantity", "warning", "error"]);
+    if (typeof item.added !== "boolean" || typeof item.posted !== "boolean") throw invalid();
+    const qty = number(item.quantity);
+    if (qty < 0 || (item.added && qty <= 0)) throw invalid();
+    return {
+      view: "addProduct",
+      orderId: parseUuid(item.orderId),
+      productId: parseUuid(item.productId),
+      added: item.added,
+      posted: item.posted,
+      orderNumber: text(item.orderNumber, 32),
+      quantity: qty,
+      warning: text(item.warning, 500),
+      error: text(item.error, 500),
+    };
+  }
   if (data.view === "counterparties") {
     objectFields(value, ["view", "counterparties"]);
     if (!Array.isArray(data.counterparties) || data.counterparties.length > 50) throw invalid();

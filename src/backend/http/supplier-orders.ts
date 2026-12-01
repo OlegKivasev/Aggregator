@@ -85,7 +85,9 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
     const result = await service.loadSupplierOrders(read, controller.signal);
     if (response.destroyed) return;
     if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
-    if (result.view === "counterparties") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует запросу заказов.");
+    if (result.view !== "list" && result.view !== "listPage" && result.view !== "order") {
+      throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует запросу заказов.");
+    }
     response.setHeader("Server-Timing", `supplier-orders;dur=${(performance.now() - started).toFixed(1)}`);
     if (read.view !== "order" && result.view !== "order") {
       serveJson(response, 200, { orders: result.orders, nextCursor: supplierListCursor(read, result) });
