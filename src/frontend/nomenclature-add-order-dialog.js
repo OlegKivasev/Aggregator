@@ -33,7 +33,7 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
   const status = document.getElementById("nomenclature-add-order-status");
   const cancelButton = document.getElementById("nomenclature-add-order-cancel");
   const submitButton = document.getElementById("nomenclature-add-order-submit");
-  const toast = createCartToast();
+  const showToast = createCartToast(document.body);
 
   if (!menu || !menuButton || !dialog || !form || !list) {
     return { openMenu() {}, closeMenu() {} };
@@ -264,7 +264,7 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
         ? `Товар добавлен в заказ ${number} (${qtyText} шт.), но сохранён без проведения: ${payload.warning}`
         : `Товар добавлен в заказ поставщику ${number} (${qtyText} шт.).`;
       dialog.close();
-      toast.show(notice, Boolean(payload.warning));
+      showToast(notice, Boolean(payload.warning));
       onAdded?.(addedProduct, payload);
     } catch (error) {
       status.textContent = error?.name === "TimeoutError"

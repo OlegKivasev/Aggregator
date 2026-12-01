@@ -1,5 +1,5 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
-import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=supplier-order-add-1";
+import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=supplier-order-add-2";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=purchasing-product-card-1";
 

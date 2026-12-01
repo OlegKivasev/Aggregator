@@ -4374,22 +4374,16 @@ th[aria-sort="descending"] .analogs-sort span::after {
   .nomenclature-search-menu { right: -48px; max-width: calc(100vw - 36px); }
 }
 
-.cart-offer-controls {
-  flex-wrap: wrap;
-}
-
 .cart-offer-button.is-in-cart {
   border-color: rgba(20, 108, 67, 0.45);
   background-color: rgba(20, 108, 67, 0.06);
 }
 
 .cart-in-cart-badge {
-  flex-basis: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: 2px;
-  padding: 2px 7px;
+  display: block;
+  width: fit-content;
+  margin: 3px 0 0 auto;
+  padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
@@ -4398,6 +4392,10 @@ th[aria-sort="descending"] .analogs-sort span::after {
   background: rgba(20, 108, 67, 0.09);
   border: 1px solid rgba(20, 108, 67, 0.2);
   white-space: nowrap;
+}
+
+.cart-in-cart-badge[hidden] {
+  display: none;
 }
 
 .nomenclature-add-order-dialog {

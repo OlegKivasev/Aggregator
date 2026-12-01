@@ -135,9 +135,11 @@ export class StockRequests {
           const current = this.database.prepare("SELECT * FROM nomenclature_stock_requests WHERE id=?").get(id) as unknown as Row | undefined;
           if (!current || this.now() >= current.expires_at) return finish(new NomenclatureError(504, "stock_timeout", "1С не ответила вовремя. Повторите загрузку остатков."));
           if (current.status === "completed") return finish(undefined, JSON.parse(current.result_json!) as StockPage);
-          if (current.status === "error" && current.result_json && (options?.inventory || options?.productCard)) {
+          if (current.status === "error" && current.result_json && (options?.inventory || options?.productCard || options?.supplierOrders)) {
             return finish(new NomenclatureError(503, "stock_failed",
-              (options.productCard ? "1С вернула ошибку при чтении карточки." : "1С вернула ошибку при расчёте остатков.")
+              (options.productCard ? "1С вернула ошибку при чтении карточки."
+                : options.supplierOrders ? "1С вернула ошибку при обращении к заказам/пользователям."
+                : "1С вернула ошибку при расчёте остатков.")
               + " Код запроса " + id + ". Подробности в журнале регистрации 1С."));
           }
           if (!["pending", "leased"].includes(current.status)) return finish(new NomenclatureError(503, "stock_failed", "Не удалось получить остатки из 1С. Проверьте подключение и обновление расширения."));

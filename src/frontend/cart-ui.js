@@ -55,10 +55,10 @@ export const cartOfferKey = (result) => {
 export const getCartOfferQuantity = (result) => cartQuantities.get(cartOfferKey(result)) ?? 0;
 
 export const syncCartOfferIndicators = (root = document) => {
-  for (const controls of root.querySelectorAll(".cart-offer-controls[data-cart-key]")) {
-    const qty = cartQuantities.get(controls.dataset.cartKey) ?? 0;
-    const indicator = controls.querySelector(".cart-in-cart-badge");
-    const button = controls.querySelector(".cart-offer-button");
+  for (const cell of root.querySelectorAll(".cart-add-cell[data-cart-key]")) {
+    const qty = cartQuantities.get(cell.dataset.cartKey) ?? 0;
+    const indicator = cell.querySelector(".cart-in-cart-badge");
+    const button = cell.querySelector(".cart-offer-button");
     if (indicator) {
       indicator.hidden = qty <= 0;
       indicator.textContent = qty > 0 ? `В корзине: ${qty}` : "";
@@ -87,7 +87,7 @@ export const renderCartOfferControls = (result) => {
       : result.cartAvailable === false ? "Предложение недоступно для заказа" : "Добавить в корзину";
   const key = cartOfferKey(result);
   const inCart = cartQuantities.get(key) ?? 0;
-  return `<td class="cart-add-cell"><div class="cart-offer-controls" data-cart-key="${escapeHtml(key)}">
+  return `<td class="cart-add-cell" data-cart-key="${escapeHtml(key)}"><div class="cart-offer-controls">
     <button type="button" class="mobile-offer-menu" aria-label="Действия с предложением" aria-haspopup="menu" aria-controls="result-context-menu">⋯</button>
     <input class="cart-quantity" type="number" min="1" max="${Math.max(1, maximum)}" step="1" value="1" inputmode="numeric"
       aria-label="Количество для ${escapeHtml(result.article)}" ${enabled ? "" : "disabled"}>
@@ -97,8 +97,7 @@ export const renderCartOfferControls = (result) => {
       <button type="button" class="garage-offer-button" draggable="${Boolean(result.offerId)}"
         data-garage-offer-id="${escapeHtml(result.offerId ?? "")}" data-garage-offer-quantity="${Number.isFinite(result.quantity) && result.quantity >= 0 ? result.quantity : ""}"
         aria-disabled="${!result.offerId}" aria-label="Добавить в гараж" title="Добавить в гараж"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5.1 9.75 1.25-3.2A2.25 2.25 0 0 1 8.45 5h7.1a2.25 2.25 0 0 1 2.1 1.55l1.25 3.2"/><path d="M4.5 10.25h15a1.5 1.5 0 0 1 1.5 1.5v4.75h-2.25V19H16.5v-2.5h-9V19H5.25v-2.5H3v-4.75a1.5 1.5 0 0 1 1.5-1.5Z"/><circle cx="7.25" cy="13.5" r="1"/><circle cx="16.75" cy="13.5" r="1"/></svg></button>
-    </div>
-    <span class="cart-in-cart-badge"${inCart > 0 ? "" : " hidden"} title="${inCart > 0 ? `В корзине: ${inCart} шт.` : ""}">${inCart > 0 ? `В корзине: ${inCart}` : ""}</span></div></td>`;
+    </div></div><span class="cart-in-cart-badge"${inCart > 0 ? "" : " hidden"} title="${inCart > 0 ? `В корзине: ${inCart} шт.` : ""}">${inCart > 0 ? `В корзине: ${inCart}` : ""}</span></td>`;
 };
 
 const api = async (path, options = {}) => {
