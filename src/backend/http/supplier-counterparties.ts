@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
+import type { ImportedSupplierOrders } from "../purchasing/imported-supplier-orders.ts";
 import type { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
 import { supplierIds, type SupplierId } from "../types.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
@@ -10,7 +11,8 @@ const settingsPath = "/api/suppliers/onec-counterparties";
 const streamPath = "/api/order-history/counterparties/events";
 
 export async function serveSupplierCounterparties(request: IncomingMessage, response: ServerResponse, url: URL,
-  store: SupplierCounterparties, nomenclature: NomenclatureService, recheckAdmin: () => boolean, reportError: () => void) {
+  store: SupplierCounterparties, nomenclature: NomenclatureService, recheckAdmin: () => boolean, reportError: () => void,
+  importedOrders?: ImportedSupplierOrders) {
   const search = url.pathname === `${settingsPath}/search`;
   const stream = url.pathname === streamPath;
   if (!search && !stream && url.pathname !== settingsPath) return false;
@@ -23,12 +25,25 @@ export async function serveSupplierCounterparties(request: IncomingMessage, resp
     const write = (ids: Record<string, string>) => {
       if (!response.destroyed && !response.writableEnded && !response.write(`data: ${JSON.stringify(ids)}\n\n`)) response.end();
     };
+    const writeImported = (orderIds: string[]) => {
+      if (!response.destroyed && !response.writableEnded
+        && !response.write(`event: imported\ndata: ${JSON.stringify({ ids: orderIds })}\n\n`)) response.end();
+    };
     const unsubscribe = store.subscribe(write);
     if (!unsubscribe) {
       serveJson(response, 503, { message: "Слишком много открытых окон тестовых заказов." });
       return true;
     }
-    response.once("close", unsubscribe);
+    const unsubscribeImported = importedOrders ? importedOrders.subscribe(writeImported) : null;
+    if (importedOrders && !unsubscribeImported) {
+      unsubscribe();
+      serveJson(response, 503, { message: "Слишком много открытых окон тестовых заказов." });
+      return true;
+    }
+    response.once("close", () => {
+      unsubscribe();
+      unsubscribeImported?.();
+    });
     response.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     write(store.ids());
     return true;

@@ -56,6 +56,8 @@ import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { serveSupplierCounterparties } from "./supplier-counterparties.ts";
 import { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
+import { ImportedSupplierOrders } from "../purchasing/imported-supplier-orders.ts";
+import { serveImportedSupplierOrdersCheck, serveImportedSupplierOrdersIntegration } from "./imported-supplier-orders.ts";
 import { SupplierOrderNotes } from "../purchasing/supplier-order-notes.ts";
 import { serveSupplierOrderReconciliation, supplierOrderReconciliationPath } from "./supplier-order-reconciliation.ts";
 
@@ -267,6 +269,7 @@ export function createAggregatorServer({
   const nomenclature = new NomenclatureService(getGarageDatabasePath());
   const supplierOrderNotes = new SupplierOrderNotes(getGarageDatabasePath());
   const supplierCounterparties = new SupplierCounterparties(getGarageDatabasePath());
+  const importedSupplierOrders = new ImportedSupplierOrders(getGarageDatabasePath());
 
   const server = createServer(async (request, response) => {
     if (!request.url) {
@@ -299,11 +302,15 @@ export function createAggregatorServer({
           ...(error instanceof SupplierIntegrationError && error.diagnosticCode ? { diagnosticCode: error.diagnosticCode } : {}) }));
       return;
     }
+    if (await serveImportedSupplierOrdersIntegration(request, response, url, nomenclature, importedSupplierOrders,
+      () => reportError({ operation: "imported-supplier-orders", category: "internal" }))) return;
     if (await serveNomenclature(request, response, url, nomenclature, authenticatedUser,
       () => reportError({ operation: "nomenclature", category: "internal" }), readCurrentUser)) return;
+    if (await serveImportedSupplierOrdersCheck(request, response, url, importedSupplierOrders,
+      () => reportError({ operation: "imported-supplier-orders", category: "internal" }))) return;
     if (await serveSupplierCounterparties(request, response, url, supplierCounterparties, nomenclature,
       () => !auth?.enabled || Boolean(auth.authorize(request, response, "admin")),
-      () => reportError({ operation: "supplier-counterparties", category: "internal" }))) return;
+      () => reportError({ operation: "supplier-counterparties", category: "internal" }), importedSupplierOrders)) return;
     if (url.pathname.startsWith("/api/purchasing/")) {
       await serveSupplierOrders(request, response, url, nomenclature, supplierOrderNotes, authenticatedUser?.id ?? "development",
         () => {
@@ -910,7 +917,7 @@ export function createAggregatorServer({
     serveJson(response, 405, { message: "Method not allowed" });
   });
   server.once("close", () => {
-    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); auth?.close();
+    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); auth?.close();
   });
   return server;
 }

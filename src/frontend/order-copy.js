@@ -3,10 +3,16 @@ import { latestDeliveryDay, orderCalendarDay } from "./order-date-formatting.js"
 
 const missingCounterparty = "Контрагент не выбран. Выберите контрагента в настройках поставщика.";
 const loadingCounterparties = "Проверяем контрагента 1С…";
+const alreadyImportedMessage = "Уже добавлено в заказ поставщику";
 const listeners = new Set();
+const importedIds = new Set();
 let stream;
 let ids;
 let streamIssue;
+
+function notifyListeners() {
+  for (const update of listeners) update();
+}
 
 function watchCounterparties(listener) {
   if (!stream) {
@@ -16,12 +22,27 @@ function watchCounterparties(listener) {
     stream.onmessage = ({ data }) => {
       ids = JSON.parse(data);
       streamIssue = "";
-      for (const update of listeners) update();
+      notifyListeners();
     };
+    stream.addEventListener("imported", ({ data }) => {
+      try {
+        const parsed = JSON.parse(data);
+        if (Array.isArray(parsed?.ids)) {
+          let changed = false;
+          for (const id of parsed.ids) {
+            if (typeof id === "string" && !importedIds.has(id.toLowerCase())) {
+              importedIds.add(id.toLowerCase());
+              changed = true;
+            }
+          }
+          if (changed) notifyListeners();
+        }
+      } catch { /* Ignore malformed event payloads. */ }
+    });
     stream.onerror = () => {
       ids = {};
       streamIssue = "Не удалось проверить сопоставление с 1С.";
-      for (const update of listeners) update();
+      notifyListeners();
     };
   }
   listeners.add(listener);
@@ -53,48 +74,204 @@ function orderCopyIssue(order, supplier) {
   return "";
 }
 
-async function orderImportText(order, supplier, counterpartyId) {
-  const key = new TextEncoder().encode(JSON.stringify([supplier, order.number]));
+async function computeOrderIdentity(supplier, orderNumber) {
+  const key = new TextEncoder().encode(JSON.stringify([supplier, orderNumber]));
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", key)).slice(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x80;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return { id, hex };
+}
+
+async function orderImportPayload(order, supplier, counterpartyId) {
+  const { id, hex } = await computeOrderIdentity(supplier, order.number);
   const date = orderCalendarDay(order.date);
-  return JSON.stringify({ format: "aggregator.supplier-order", version: 1, testOnly: true, id,
+  return {
+    format: "aggregator.supplier-order", version: 1, testOnly: true, id,
     number: `TEST-${hex.slice(0, 20).toUpperCase()}`, sourceOrderNumber: order.number, supplier, counterpartyId,
     createdAt: date ? `${date}T00:00:00.000Z` : null, currency: "RUB",
-    items: order.items.map((item) => ({ article: item.article, brand: item.brand ?? "", title: item.title ?? "",
+    items: order.items.map((item) => ({
+      article: item.article, brand: item.brand ?? "", title: item.title ?? "",
       quantity: item.quantity, price: item.price ?? null,
       deliveryDate: latestDeliveryDay(item.expectedDate, item.guaranteedDate),
-      returnDays: Number.isInteger(item.returnDays) && item.returnDays >= 0 && item.returnDays <= 9999 ? item.returnDays : null })),
-  });
+      returnDays: Number.isInteger(item.returnDays) && item.returnDays >= 0 && item.returnDays <= 9999 ? item.returnDays : null,
+    })),
+  };
+}
+
+async function orderImportText(order, supplier, counterpartyId) {
+  return JSON.stringify(await orderImportPayload(order, supplier, counterpartyId));
+}
+
+async function bulkOrderImportText(entries) {
+  const payloads = await Promise.all(entries.map(({ order, supplier, counterpartyId }) => orderImportPayload(order, supplier, counterpartyId)));
+  if (payloads.length === 1) return JSON.stringify(payloads[0]);
+  return JSON.stringify({ format: "aggregator.supplier-orders", version: 1, testOnly: true, orders: payloads });
+}
+
+async function copyPromiseText(textPromise) {
+  if (!navigator.clipboard || !crypto.subtle) throw new Error("Clipboard unavailable");
+  if (typeof ClipboardItem === "function" && navigator.clipboard.write) {
+    // Request clipboard access during the click, before the digest finishes.
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": textPromise.then((value) => new Blob([value], { type: "text/plain" })) })]);
+  } else {
+    await navigator.clipboard.writeText(await textPromise);
+  }
 }
 
 export function createOrderCopyControls(dialog) {
   const controls = new Map();
+  const bulkControls = new Set();
   const toastContainer = dialog.querySelector(":scope > .cart-footer") ?? dialog;
   let stopWatching;
   let notify;
   let revision = 0;
-  const update = (button, supplier, issue) => {
+  let pendingCheckScheduled = false;
+  let pendingIdentityPromises = [];
+
+  const updateControl = (entry) => {
+    const { button, note, supplier, issue, orderId } = entry;
+    const isImported = Boolean(orderId && importedIds.has(orderId));
+    if (isImported) {
+      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
+      button.classList.add("cart-copy-order-imported");
+      button.classList.remove("cart-copy-order-unavailable");
+      button.title = alreadyImportedMessage;
+      button.setAttribute("aria-description", alreadyImportedMessage);
+      note.hidden = false;
+      return;
+    }
+    note.hidden = true;
+    button.classList.remove("cart-copy-order-imported");
     const reason = issue || (!ids?.[supplier] ? streamIssue || missingCounterparty : "");
+    button.disabled = false;
     button.setAttribute("aria-disabled", String(Boolean(reason)));
     button.classList.toggle("cart-copy-order-unavailable", Boolean(reason));
     button.title = reason || "Скопировать заказ в 1С";
     if (reason) button.setAttribute("aria-description", reason);
     else button.removeAttribute("aria-description");
   };
+
+  const updateBulkControl = (bulk) => {
+    const { button, note, items } = bulk;
+    const total = items.length;
+    const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId)));
+    if (!remaining.length) {
+      button.textContent = "Скопировать все заказы в 1С";
+      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
+      button.classList.add("cart-copy-order-imported");
+      button.classList.remove("cart-copy-order-unavailable");
+      button.title = alreadyImportedMessage;
+      button.setAttribute("aria-description", alreadyImportedMessage);
+      note.hidden = false;
+      return;
+    }
+    note.hidden = true;
+    button.classList.remove("cart-copy-order-imported");
+    button.textContent = remaining.length === total
+      ? `Скопировать все заказы в 1С (${total})`
+      : `Скопировать оставшиеся заказы в 1С (${remaining.length} из ${total})`;
+    let reason = "";
+    for (const item of remaining) {
+      reason = item.issue || (!ids?.[item.supplier] ? streamIssue || missingCounterparty : "");
+      if (reason) break;
+    }
+    button.disabled = false;
+    button.setAttribute("aria-disabled", String(Boolean(reason)));
+    button.classList.toggle("cart-copy-order-unavailable", Boolean(reason));
+    button.title = reason || "Скопировать все заказы в 1С";
+    if (reason) button.setAttribute("aria-description", reason);
+    else button.removeAttribute("aria-description");
+  };
+
+  const updateAll = () => {
+    for (const entry of controls.values()) updateControl(entry);
+    for (const bulk of bulkControls) updateBulkControl(bulk);
+  };
+
+  const ensureWatching = () => {
+    stopWatching ??= watchCounterparties(updateAll);
+  };
+
+  const scheduleImportedCheck = () => {
+    if (pendingCheckScheduled) return;
+    pendingCheckScheduled = true;
+    const checkRevision = revision;
+    queueMicrotask(async () => {
+      pendingCheckScheduled = false;
+      const promises = pendingIdentityPromises;
+      pendingIdentityPromises = [];
+      await Promise.allSettled(promises);
+      if (checkRevision !== revision) return;
+      const toCheck = new Set();
+      for (const entry of controls.values()) {
+        if (entry.orderId && !importedIds.has(entry.orderId)) toCheck.add(entry.orderId);
+      }
+      for (const bulk of bulkControls) {
+        for (const item of bulk.items) {
+          if (item.orderId && !importedIds.has(item.orderId)) toCheck.add(item.orderId);
+        }
+      }
+      if (!toCheck.size) {
+        updateAll();
+        return;
+      }
+      try {
+        const response = await fetch("/api/order-history/imported-orders/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: [...toCheck].slice(0, 500) }),
+        });
+        if (!response.ok || checkRevision !== revision) return;
+        const payload = await response.json();
+        if (Array.isArray(payload?.importedIds)) {
+          let changed = false;
+          for (const id of payload.importedIds) {
+            if (typeof id === "string" && !importedIds.has(id.toLowerCase())) {
+              importedIds.add(id.toLowerCase());
+              changed = true;
+            }
+          }
+          if (changed && checkRevision === revision) updateAll();
+        }
+      } catch { /* Imported status check is optional if offline. */ }
+    });
+  };
+
+  const registerIdentity = (target, supplier, orderNumber) => {
+    if (!crypto.subtle || !orderNumber?.trim()) return;
+    const currentRevision = revision;
+    const promise = computeOrderIdentity(supplier, orderNumber).then(({ id }) => {
+      if (currentRevision !== revision) return;
+      target.orderId = id;
+    }).catch(() => {});
+    pendingIdentityPromises.push(promise);
+    scheduleImportedCheck();
+  };
+
   dialog.addEventListener("close", () => {
     revision++;
     controls.clear();
+    bulkControls.clear();
+    pendingIdentityPromises = [];
     stopWatching?.();
     stopWatching = undefined;
     notify?.("");
   });
+
   return {
-    clear() { controls.clear(); },
+    clear() {
+      revision++;
+      controls.clear();
+      bulkControls.clear();
+      pendingIdentityPromises = [];
+    },
     add(order, supplier, { shownItemsOnly = false, issue = orderCopyIssue(order, supplier) } = {}) {
+      const wrap = document.createElement("div");
+      wrap.className = "cart-copy-order-wrap";
       const button = document.createElement("button");
       button.type = "button";
       button.className = "btn btn-light cart-copy-order";
@@ -104,27 +281,26 @@ export function createOrderCopyControls(dialog) {
       icon.alt = "";
       icon.width = icon.height = 22;
       button.append(icon);
-      if (!issue) {
-        stopWatching ??= watchCounterparties(() => {
-          for (const [control, id] of controls) update(control, id, "");
-        });
-        controls.set(button, supplier);
-      }
-      update(button, supplier, issue);
+      const note = document.createElement("span");
+      note.className = "cart-copy-order-note";
+      note.textContent = alreadyImportedMessage;
+      note.hidden = true;
+      wrap.append(button, note);
+
+      const entry = { button, note, order, supplier, issue, orderId: null };
+      controls.set(button, entry);
+      if (!issue) ensureWatching();
+      registerIdentity(entry, supplier, order.number);
+      updateControl(entry);
+
       button.addEventListener("click", async () => {
+        if (entry.orderId && importedIds.has(entry.orderId)) return;
         const counterpartyId = ids?.[supplier];
         if (issue || !counterpartyId || button.disabled) return;
         const currentRevision = revision;
         button.disabled = true;
         try {
-          if (!navigator.clipboard || !crypto.subtle) throw new Error("Clipboard unavailable");
-          const text = orderImportText(order, supplier, counterpartyId);
-          if (typeof ClipboardItem === "function" && navigator.clipboard.write) {
-            // Request clipboard access during the click, before the digest finishes.
-            await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((value) => new Blob([value], { type: "text/plain" })) })]);
-          } else {
-            await navigator.clipboard.writeText(await text);
-          }
+          await copyPromiseText(orderImportText(order, supplier, counterpartyId));
           if (currentRevision === revision && dialog.open) {
             notify ??= createCartToast(toastContainer);
             notify(shownItemsOnly ? "Показанные позиции скопированы в буфер обмена." : "Заказ скопирован в буфер обмена.");
@@ -134,9 +310,66 @@ export function createOrderCopyControls(dialog) {
             notify ??= createCartToast(toastContainer);
             notify("Не удалось скопировать заказ. Проверьте доступ к буферу обмена.", true);
           }
-        } finally { button.disabled = false; }
+        } finally {
+          if (currentRevision === revision) updateControl(entry);
+          else button.disabled = false;
+        }
       });
-      return button;
+      return wrap;
+    },
+    addBulk(orderEntries) {
+      const wrap = document.createElement("div");
+      wrap.className = "cart-order-receipt__bulk";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-light cart-copy-order-all";
+      const note = document.createElement("span");
+      note.className = "cart-copy-order-note";
+      note.textContent = alreadyImportedMessage;
+      note.hidden = true;
+      wrap.append(button, note);
+
+      const items = orderEntries.map(({ order, supplier, options = {} }) => {
+        const issue = options.issue ?? orderCopyIssue(order, supplier);
+        const item = { order, supplier, issue, orderId: null };
+        registerIdentity(item, supplier, order.number);
+        return item;
+      });
+      const bulk = { button, note, items };
+      bulkControls.add(bulk);
+      ensureWatching();
+      updateBulkControl(bulk);
+
+      button.addEventListener("click", async () => {
+        const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId)));
+        if (!remaining.length || button.disabled) return;
+        const ready = [];
+        for (const item of remaining) {
+          const counterpartyId = ids?.[item.supplier];
+          if (item.issue || !counterpartyId) return;
+          ready.push({ order: item.order, supplier: item.supplier, counterpartyId });
+        }
+        const currentRevision = revision;
+        button.disabled = true;
+        try {
+          await copyPromiseText(bulkOrderImportText(ready));
+          if (currentRevision === revision && dialog.open) {
+            notify ??= createCartToast(toastContainer);
+            notify(ready.length === 1
+              ? "Заказ скопирован в буфер обмена."
+              : `Заказы (${ready.length} шт.) скопированы в буфер обмена.`);
+          }
+        } catch {
+          if (currentRevision === revision && dialog.open) {
+            notify ??= createCartToast(toastContainer);
+            notify("Не удалось скопировать заказы. Проверьте доступ к буферу обмена.", true);
+          }
+        } finally {
+          if (currentRevision === revision) updateBulkControl(bulk);
+          else button.disabled = false;
+        }
+      });
+      return wrap;
     },
   };
 }

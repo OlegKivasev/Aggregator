@@ -765,13 +765,19 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
         : accepted ? "Часть заказа оформлена. Подтверждённые товары удалены из корзины; остальные оставлены для проверки."
           : uncertain ? "Заказ не подтверждён. Проверьте результат у поставщика перед повторной попыткой."
             : "Заказ не оформлен. Поставщик отклонил выбранные товары.";
+      copyControls.clear();
+      const bulkEntries = [];
       for (const { card, order, supplier } of supplierReceiptCards.values()) {
         const heading = document.createElement("div");
         heading.className = "cart-supplier-receipt__heading";
         const title = card.firstElementChild;
         title.before(heading);
         const options = order.itemsLimited ? { issue: "Поставщик не подтвердил количество по этому номеру заказа." } : undefined;
+        bulkEntries.push({ order, supplier, options });
         heading.append(title, copyControls.add(order, supplier, options));
+      }
+      if (bulkEntries.length > 1) {
+        receipts.unshift(copyControls.addBulk(bulkEntries));
       }
       orderReceipt.replaceChildren(...receipts);
       orderReceipt.hidden = false;
