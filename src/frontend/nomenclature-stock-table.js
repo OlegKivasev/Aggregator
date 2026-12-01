@@ -10,9 +10,46 @@ const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
 export function createStockTable(rows, before, after, selectionChanged = () => {}) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
-  const addOrder = createNomenclatureAddOrder();
   const selected = new Set();
   const productsById = new Map();
+  let rendered = new Map();
+  const fillIncomingCell = (incoming, product) => {
+    const pair = document.createElement("div");
+    pair.className = "nomenclature-incoming-pair";
+    for (const [key, label] of [["original", "Оригинал"], ["replacement", "Замена"]]) {
+      const count = product.incoming[key];
+      const value = document.createElement("span");
+      const rounded = Math.round(count);
+      if (count > 0) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "nomenclature-incoming-button";
+        button.dataset.incomingSide = key;
+        button.textContent = rounded > 999 ? "1k+" : rounded > 0 ? incomingFormat.format(rounded) : "<1";
+        button.title = `${label}: ${numberFormat.format(count)}`;
+        button.setAttribute("aria-label", `${label}, ${numberFormat.format(count)} к поступлению`);
+        button.setAttribute("aria-haspopup", "dialog");
+        button.setAttribute("aria-controls", "nomenclature-incoming-popover");
+        button.setAttribute("aria-expanded", "false");
+        value.append(button);
+      }
+      pair.append(value);
+    }
+    incoming.replaceChildren(pair);
+  };
+  const addOrder = createNomenclatureAddOrder({
+    onAdded(product, payload) {
+      if (!product || !payload?.posted || !Number.isFinite(payload.quantity) || payload.quantity <= 0) return;
+      const current = productsById.get(product.id);
+      if (!current?.incoming) return;
+      current.incoming.original = (Number(current.incoming.original) || 0) + payload.quantity;
+      for (const elements of rendered.values()) {
+        const row = elements.find((item) => item.dataset.productId === product.id);
+        const cell = row?.querySelector("td.nomenclature-incoming");
+        if (cell) { fillIncomingCell(cell, current); break; }
+      }
+    },
+  });
   let selectionAnchor;
   let showPrice = false;
   let showSalesCount = false;
@@ -133,7 +170,6 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   });
   let chunks = [];
   let offsets = [0];
-  let rendered = new Map();
   let range = "";
   let frame;
   let width = 0;
@@ -190,28 +226,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           row.append(quantityCell);
           const incoming = document.createElement("td");
           incoming.className = "nomenclature-incoming nomenclature-incoming-values";
-          const pair = document.createElement("div");
-          pair.className = "nomenclature-incoming-pair";
-          for (const [key, label] of [["original", "Оригинал"], ["replacement", "Замена"]]) {
-            const count = product.incoming[key];
-            const value = document.createElement("span");
-            const rounded = Math.round(count);
-            if (count > 0) {
-              const button = document.createElement("button");
-              button.type = "button";
-              button.className = "nomenclature-incoming-button";
-              button.dataset.incomingSide = key;
-              button.textContent = rounded > 999 ? "1k+" : rounded > 0 ? incomingFormat.format(rounded) : "<1";
-              button.title = `${label}: ${numberFormat.format(count)}`;
-              button.setAttribute("aria-label", `${label}, ${numberFormat.format(count)} к поступлению`);
-              button.setAttribute("aria-haspopup", "dialog");
-              button.setAttribute("aria-controls", "nomenclature-incoming-popover");
-              button.setAttribute("aria-expanded", "false");
-              value.append(button);
-            }
-            pair.append(value);
-          }
-          incoming.append(pair);
+          fillIncomingCell(incoming, product);
           row.append(incoming);
           if (showPrice) { const cell = document.createElement("td"); cell.dataset.stockPrice = ""; cell.textContent = priceText(product.price); row.append(cell); }
           if (showSalesCount) {
