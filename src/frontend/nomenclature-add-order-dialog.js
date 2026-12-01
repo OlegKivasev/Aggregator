@@ -30,6 +30,10 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
   const searchInput = document.getElementById("nomenclature-add-order-search");
   const list = document.getElementById("nomenclature-add-order-list");
   const moreButton = document.getElementById("nomenclature-add-order-more");
+  const extraFields = document.getElementById("nomenclature-add-order-extra");
+  const priceInput = document.getElementById("nomenclature-add-order-price");
+  const returnDaysInput = document.getElementById("nomenclature-add-order-return-days");
+  const dateInput = document.getElementById("nomenclature-add-order-date");
   const status = document.getElementById("nomenclature-add-order-status");
   const cancelButton = document.getElementById("nomenclature-add-order-cancel");
   const submitButton = document.getElementById("nomenclature-add-order-submit");
@@ -80,9 +84,33 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
   window.addEventListener("scroll", closeMenu, { passive: true });
   window.addEventListener("blur", closeMenu);
 
+  const selectedOrder = () => orders.find((order) => order.id === selectedOrderId) ?? null;
+  const requiresExtraFields = () => {
+    const order = selectedOrder();
+    return Boolean(order && order.market !== true);
+  };
+
+  const syncExtraFields = () => {
+    const required = requiresExtraFields();
+    if (extraFields) extraFields.hidden = !required;
+    if (priceInput) priceInput.required = required;
+    if (returnDaysInput) returnDaysInput.required = required;
+    if (dateInput) dateInput.required = required;
+  };
+
   const syncSubmit = () => {
+    syncExtraFields();
     const qty = Number(qtyInput.value);
-    submitButton.disabled = submitting || !selectedOrderId || !Number.isFinite(qty) || qty <= 0;
+    let valid = !submitting && Boolean(selectedOrderId) && Number.isFinite(qty) && qty > 0;
+    if (valid && requiresExtraFields()) {
+      const price = Number(priceInput?.value);
+      const returnDays = Number(returnDaysInput?.value);
+      const expectedDate = dateInput?.value ?? "";
+      valid = Number.isFinite(price) && price > 0
+        && Number.isSafeInteger(returnDays) && returnDays >= 1 && returnDays <= 9999
+        && /^\d{4}-\d{2}-\d{2}$/.test(expectedDate);
+    }
+    submitButton.disabled = !valid;
   };
 
   const renderOrders = () => {
@@ -181,6 +209,9 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
     productLabel.textContent = `${product.name}${article}`;
     qtyInput.value = "1";
     searchInput.value = "";
+    if (priceInput) priceInput.value = "";
+    if (returnDaysInput) returnDaysInput.value = "";
+    if (dateInput) dateInput.value = "";
     status.textContent = "";
     delete status.dataset.tone;
     moreButton.hidden = true;
@@ -208,6 +239,9 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
   });
 
   qtyInput.addEventListener("input", syncSubmit);
+  priceInput?.addEventListener("input", syncSubmit);
+  returnDaysInput?.addEventListener("input", syncSubmit);
+  dateInput?.addEventListener("input", syncSubmit);
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { void loadOrders(false); }, 250);
@@ -238,9 +272,27 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
       status.dataset.tone = "error";
       return;
     }
+    const payloadBody = { orderId: selectedOrderId, productId: dialogProduct.id, quantity };
+    if (requiresExtraFields()) {
+      const price = Number(priceInput?.value);
+      const returnDays = Number(returnDaysInput?.value);
+      const expectedDate = dateInput?.value ?? "";
+      if (!Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(returnDays) || returnDays < 1 || returnDays > 9999
+        || !/^\d{4}-\d{2}-\d{2}$/.test(expectedDate)) {
+        status.textContent = "Для этого поставщика обязательно укажите цену, количество дней на возврат и дату поступления.";
+        status.dataset.tone = "error";
+        return;
+      }
+      payloadBody.price = price;
+      payloadBody.returnDays = returnDays;
+      payloadBody.expectedDate = expectedDate;
+    }
     submitting = true;
     qtyInput.disabled = true;
     searchInput.disabled = true;
+    if (priceInput) priceInput.disabled = true;
+    if (returnDaysInput) returnDaysInput.disabled = true;
+    if (dateInput) dateInput.disabled = true;
     cancelButton.disabled = true;
     moreButton.disabled = true;
     submitButton.disabled = true;
@@ -250,7 +302,7 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
       const response = await fetch("/api/nomenclature/supplier-orders/add", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: selectedOrderId, productId: dialogProduct.id, quantity }),
+        body: JSON.stringify(payloadBody),
         signal: AbortSignal.timeout(35_000),
       });
       const payload = await response.json().catch(() => null);
@@ -275,6 +327,9 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
       submitting = false;
       qtyInput.disabled = false;
       searchInput.disabled = false;
+      if (priceInput) priceInput.disabled = false;
+      if (returnDaysInput) returnDaysInput.disabled = false;
+      if (dateInput) dateInput.disabled = false;
       cancelButton.disabled = false;
       moreButton.disabled = false;
       syncSubmit();

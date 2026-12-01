@@ -4442,7 +4442,23 @@ th[aria-sort="descending"] .analogs-sort span::after {
   margin-bottom: 12px;
 }
 
-.nomenclature-add-order__controls .field {
+.nomenclature-add-order__extra {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.nomenclature-add-order__extra[hidden] {
+  display: none;
+}
+
+.nomenclature-add-order__controls .field,
+.nomenclature-add-order__extra .field {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -4452,7 +4468,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
   color: var(--muted);
 }
 
-.nomenclature-add-order__controls input {
+.nomenclature-add-order__controls input,
+.nomenclature-add-order__extra input {
   width: 100%;
   min-width: 0;
   padding: 8px 10px;
@@ -4464,7 +4481,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
   font-weight: 400;
 }
 
-.nomenclature-add-order__controls input:focus {
+.nomenclature-add-order__controls input:focus,
+.nomenclature-add-order__extra input:focus {
   border-color: var(--accent);
   outline: 2px solid rgba(255, 75, 19, 0.14);
 }
@@ -4538,7 +4556,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 
 @media (max-width: 520px) {
-  .nomenclature-add-order__controls {
+  .nomenclature-add-order__controls,
+  .nomenclature-add-order__extra {
     grid-template-columns: minmax(0, 1fr);
   }
 }

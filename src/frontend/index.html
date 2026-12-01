@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=supplier-order-add-3" />
+    <link rel="stylesheet" href="/styles.css?v=supplier-order-add-4" />
     <link rel="stylesheet" href="/product-card.css?v=product-card-2" />
     <link rel="stylesheet" href="/order-notifications.css" />
     <link rel="stylesheet" href="/repair-order.css?v=repair-incoming-mobile-1" />
@@ -658,6 +658,20 @@
         </div>
         <div class="nomenclature-add-order__list" id="nomenclature-add-order-list" role="listbox" aria-label="Заказы поставщикам 1С"></div>
         <button type="button" class="btn btn-light nomenclature-add-order__more" id="nomenclature-add-order-more" hidden>Показать ещё</button>
+        <div class="nomenclature-add-order__extra" id="nomenclature-add-order-extra" hidden>
+          <label class="field">
+            <span>Цена, ₽</span>
+            <input id="nomenclature-add-order-price" type="number" min="0.01" max="1000000000000" step="0.01" inputmode="decimal" placeholder="0.00">
+          </label>
+          <label class="field">
+            <span>Дней на возврат</span>
+            <input id="nomenclature-add-order-return-days" type="number" min="1" max="9999" step="1" inputmode="numeric" placeholder="14">
+          </label>
+          <label class="field">
+            <span>Дата поступления</span>
+            <input id="nomenclature-add-order-date" type="date">
+          </label>
+        </div>
         <p id="nomenclature-add-order-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
         <div class="supplier-note-actions">
           <button type="button" class="btn btn-light" id="nomenclature-add-order-cancel">Отмена</button>

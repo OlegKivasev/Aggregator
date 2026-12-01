@@ -16,7 +16,7 @@ export type SupplierOrdersRequest =
   | { view: "order"; id: string }
   | { view: "counterparties"; query: string; id: string | null }
   | { view: "users" }
-  | { view: "addProduct"; orderId: string; productId: string; quantity: number; userId: string | null; userName: string; actionId: string };
+  | { view: "addProduct"; orderId: string; productId: string; quantity: number; price?: number | null; returnDays?: number | null; expectedDate?: string | null; userId: string | null; userName: string; actionId: string };
 
 export interface SupplierCounterparty { id: string; name: string; taxId: string }
 export interface OneCUser { id: string; name: string }
@@ -27,6 +27,7 @@ interface Summary extends SupplierOrdersCursor {
   buyer: string;
   amount: number | null;
   currency: string;
+  market?: boolean;
 }
 interface Product {
   name: string;
@@ -51,15 +52,50 @@ export type SupplierOrdersResult =
   | { view: "users"; users: OneCUser[] }
   | { view: "addProduct"; orderId: string; productId: string; added: boolean; posted: boolean; orderNumber: string; quantity: number; warning: string; error: string };
 
-export function parseAddProductToSupplierOrderInput(value: unknown): { orderId: string; productId: string; quantity: number } {
-  const data = objectFields(value, ["orderId", "productId", "quantity"]);
+export function parseAddProductToSupplierOrderInput(value: unknown): {
+  orderId: string;
+  productId: string;
+  quantity: number;
+  price?: number | null;
+  returnDays?: number | null;
+  expectedDate?: string | null;
+} {
+  const data = objectFields(value, ["orderId", "productId", "quantity", "price", "returnDays", "expectedDate"]);
   const orderId = parseUuid(data.orderId);
   const productId = parseUuid(data.productId);
   const quantity = data.quantity;
   if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1_000_000) {
     throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректное количество товара.");
   }
-  return { orderId, productId, quantity };
+  let price: number | null | undefined;
+  if (data.price !== undefined) {
+    if (data.price === null) price = null;
+    else if (typeof data.price !== "number" || !Number.isFinite(data.price) || data.price <= 0 || data.price > 1e12) {
+      throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректную цену товара.");
+    } else price = data.price;
+  }
+  let returnDays: number | null | undefined;
+  if (data.returnDays !== undefined) {
+    if (data.returnDays === null) returnDays = null;
+    else if (typeof data.returnDays !== "number" || !Number.isSafeInteger(data.returnDays) || data.returnDays < 1 || data.returnDays > 9999) {
+      throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректное количество дней на возврат.");
+    } else returnDays = data.returnDays;
+  }
+  let expectedDate: string | null | undefined;
+  if (data.expectedDate !== undefined) {
+    if (data.expectedDate === null) expectedDate = null;
+    else if (typeof data.expectedDate !== "string" || !validCalendarDate(data.expectedDate)) {
+      throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректную дату поступления.");
+    } else expectedDate = data.expectedDate;
+  }
+  return {
+    orderId,
+    productId,
+    quantity,
+    ...(price === undefined ? {} : { price }),
+    ...(returnDays === undefined ? {} : { returnDays }),
+    ...(expectedDate === undefined ? {} : { expectedDate }),
+  };
 }
 
 const invalid = () => new NomenclatureError(400, "invalid_supplier_orders", "Некорректные данные заказа поставщику.");
@@ -162,11 +198,12 @@ function number(value: unknown): number {
 }
 const optionalNumber = (value: unknown) => value === null ? null : number(value);
 
-const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency"];
+const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency", "market"];
 function summary(item: Record<string, unknown>): Summary {
+  if (item.market !== undefined && typeof item.market !== "boolean") throw invalid();
   return { id: parseUuid(item.id), number: text(item.number, 32), date: dateTime(item.date),
     supplier: text(item.supplier, 500), buyer: text(item.buyer, 500), amount: optionalNumber(item.amount),
-    currency: text(item.currency, 3) };
+    currency: text(item.currency, 3), ...(typeof item.market === "boolean" ? { market: item.market } : {}) };
 }
 const productFields = ["name", "article", "quantity"];
 function product(item: Record<string, unknown>): Product {
