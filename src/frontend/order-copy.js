@@ -371,5 +371,42 @@ export function createOrderCopyControls(dialog) {
       });
       return wrap;
     },
+    async copyOrders(orderEntries) {
+      if (!orderEntries.length) return false;
+      ensureWatching();
+      const ready = [];
+      for (const { order, supplier } of orderEntries) {
+        const issue = orderCopyIssue(order, supplier);
+        if (issue) {
+          notify ??= createCartToast(toastContainer);
+          notify(`Заказ ${order.number}: ${issue}`, true);
+          return false;
+        }
+        const counterpartyId = ids?.[supplier];
+        if (!counterpartyId) {
+          notify ??= createCartToast(toastContainer);
+          notify(streamIssue || missingCounterparty, true);
+          return false;
+        }
+        ready.push({ order, supplier, counterpartyId });
+      }
+      const currentRevision = revision;
+      try {
+        await copyPromiseText(bulkOrderImportText(ready));
+        if (currentRevision === revision && dialog.open) {
+          notify ??= createCartToast(toastContainer);
+          notify(ready.length === 1
+            ? "Заказ скопирован в буфер обмена."
+            : `Заказы (${ready.length} шт.) скопированы в буфер обмена.`);
+        }
+        return true;
+      } catch {
+        if (currentRevision === revision && dialog.open) {
+          notify ??= createCartToast(toastContainer);
+          notify("Не удалось скопировать заказы. Проверьте доступ к буферу обмена.", true);
+        }
+        return false;
+      }
+    },
   };
 }

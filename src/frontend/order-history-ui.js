@@ -115,8 +115,12 @@ function fulfillmentBadge(fulfillment, count, supplier) {
   return badge;
 }
 
-function renderOrder(order, limited, supplierName, supplier, copyControls) {
+function renderOrder(order, limited, supplierName, supplier, copyControls, bulkSelection) {
   const card = element("article", "history-card");
+  const orderKey = JSON.stringify([supplier, order.number]);
+  if (bulkSelection?.active && bulkSelection.selectedKeys.has(orderKey)) {
+    card.classList.add("is-bulk-selected");
+  }
   const header = element("header", "history-card__header");
   const heading = element("div", "history-card__identity");
   heading.append(element("small", "", supplierName), element("h3", "", `Заказ № ${order.number}`));
@@ -198,6 +202,19 @@ function renderOrder(order, limited, supplierName, supplier, copyControls) {
   table.append(columns, thead, tbody);
   wrap.append(table);
   const actions = element("footer", "history-card__actions");
+  if (bulkSelection?.active) {
+    const label = element("label", "history-card__select");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = bulkSelection.selectedKeys.has(orderKey);
+    checkbox.setAttribute("aria-label", `Выбрать заказ ${order.number} для массового импорта в 1С`);
+    checkbox.addEventListener("change", () => {
+      bulkSelection.onToggle(orderKey, { order, supplier }, checkbox.checked);
+      card.classList.toggle("is-bulk-selected", checkbox.checked);
+    });
+    label.append(checkbox, document.createTextNode("Выбрать для импорта"));
+    actions.append(label);
+  }
   actions.append(copyControls.add(order, supplier, { shownItemsOnly: supplier === "part-kom" && limited }));
   card.append(wrap, actions);
   return card;
@@ -220,9 +237,18 @@ export function bootstrapOrderHistory() {
         <label>Дата заказа с <input type="date" id="history-from"></label>
         <label>по <input type="date" id="history-to"></label></div>
       <div class="history-actions"><button type="button" id="history-reset" hidden>Сбросить</button>
+        <button type="button" id="history-bulk-import">Массовый импорт 1С</button>
         <button type="button" id="history-reload">Обновить</button></div>
       <input type="search" class="history-search" id="history-search" maxlength="200" autocomplete="off" spellcheck="false"
         aria-label="Поиск в истории заказов" placeholder="Номер заказа, артикул, бренд или название товара"></form>
+      <div class="history-bulk-bar" id="history-bulk-bar" hidden>
+        <span class="history-bulk-bar__count" id="history-bulk-count">Выбрано заказов: 0</span>
+        <div class="history-bulk-bar__actions">
+          <button type="button" class="btn btn-primary" id="history-bulk-copy" disabled>Скопировать</button>
+          <button type="button" class="btn btn-light" id="history-bulk-clear" hidden>Снять выбор</button>
+          <button type="button" class="btn btn-light" id="history-bulk-cancel">Отмена</button>
+        </div>
+      </div>
       <div id="history-results" role="tabpanel" aria-live="polite"></div></div>`;
   const tabs = dialog.querySelector("#history-tabs");
   const results = dialog.querySelector("#history-results");
@@ -231,7 +257,25 @@ export function bootstrapOrderHistory() {
   const search = dialog.querySelector("#history-search");
   const reset = dialog.querySelector("#history-reset");
   const statusTabs = dialog.querySelector("#history-status-tabs");
+  const bulkToggle = dialog.querySelector("#history-bulk-import");
+  const bulkBar = dialog.querySelector("#history-bulk-bar");
+  const bulkCount = dialog.querySelector("#history-bulk-count");
+  const bulkCopy = dialog.querySelector("#history-bulk-copy");
+  const bulkClear = dialog.querySelector("#history-bulk-clear");
+  const bulkCancel = dialog.querySelector("#history-bulk-cancel");
   const copyControls = createOrderCopyControls(dialog);
+  let bulkMode = false;
+  const selectedBulkOrders = new Map();
+  const updateBulkBar = () => {
+    bulkToggle.classList.toggle("is-active", bulkMode);
+    bulkToggle.setAttribute("aria-pressed", String(bulkMode));
+    bulkBar.hidden = !bulkMode;
+    const count = selectedBulkOrders.size;
+    bulkCount.textContent = `Выбрано заказов: ${count}`;
+    bulkCopy.disabled = count === 0;
+    bulkCopy.textContent = count > 0 ? `Скопировать (${count})` : "Скопировать";
+    bulkClear.hidden = count === 0;
+  };
   const views = [...suppliers, ["all", "Все поставщики"]];
   const defaultPeriod = (end = new Date()) => {
     const start = new Date(end);
@@ -340,8 +384,17 @@ export function bootstrapOrderHistory() {
       return (b.order.date ?? "").localeCompare(a.order.date ?? "");
     });
     copyControls.clear();
+    const bulkSelection = {
+      active: bulkMode,
+      selectedKeys: selectedBulkOrders,
+      onToggle(key, entry, checked) {
+        if (checked) selectedBulkOrders.set(key, entry);
+        else selectedBulkOrders.delete(key);
+        updateBulkBar();
+      },
+    };
     for (const { order, name, supplier, limited } of orders) {
-      fragment.append(renderOrder(order, limited, name, supplier, copyControls));
+      fragment.append(renderOrder(order, limited, name, supplier, copyControls, bulkSelection));
     }
     if (!orders.length && !loading.length && !failures) {
       const empty = selected === "all" ? "В выбранной истории заказов нет."
@@ -486,7 +539,34 @@ export function bootstrapOrderHistory() {
   dialog.addEventListener("close", () => {
     abortLoads(); cancellationController?.abort(); acknowledgmentController?.abort();
     cancellationEpoch++; cancellationRead++;
+    bulkMode = false; selectedBulkOrders.clear(); updateBulkBar();
     histories.clear(); sharedHistoryRequests.clear(); dialog.remove(); toggle.focus();
+  });
+  bulkToggle.addEventListener("click", () => {
+    bulkMode = !bulkMode;
+    if (!bulkMode) selectedBulkOrders.clear();
+    updateBulkBar();
+    render();
+  });
+  bulkCancel.addEventListener("click", () => {
+    bulkMode = false;
+    selectedBulkOrders.clear();
+    updateBulkBar();
+    render();
+  });
+  bulkClear.addEventListener("click", () => {
+    selectedBulkOrders.clear();
+    updateBulkBar();
+    render();
+  });
+  bulkCopy.addEventListener("click", async () => {
+    if (!selectedBulkOrders.size || bulkCopy.disabled) return;
+    bulkCopy.disabled = true;
+    try {
+      await copyControls.copyOrders([...selectedBulkOrders.values()]);
+    } finally {
+      updateBulkBar();
+    }
   });
   dialog.querySelector("#history-toolbar").addEventListener("submit", (event) => { event.preventDefault(); applyFilters(); });
   for (const input of [from, to]) input.addEventListener("change", applyFilters);

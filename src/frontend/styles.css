@@ -226,7 +226,15 @@ body:has(.cart-modal[open]) { overflow: hidden; }
 .history-card td .history-status-detail { margin-top: 8px; line-height: 1.5; }
 .history-card__header { display: grid; grid-template-columns: minmax(0, 1fr) 150px 150px minmax(120px, 170px); grid-template-areas: "identity ordered quantity total"; align-items: start; gap: 12px 20px; padding: 16px; background: #e3e8f0; }
 .history-card__identity { grid-area: identity; min-width: 0; }
-.history-card__actions { display: flex; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
+.history-card__actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.history-card.is-bulk-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.history-card__select { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; font-size: 13px; font-weight: 600; cursor: pointer; user-select: none; }
+.history-card__select input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.history-actions button.is-active { border-color: var(--accent); color: var(--accent); background: #fff3ed; }
+.history-bulk-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid #ffd4c2; border-radius: 10px; background: #fff7f3; }
+.history-bulk-bar[hidden] { display: none; }
+.history-bulk-bar__count { font-size: 13px; font-weight: 700; color: var(--ink); }
+.history-bulk-bar__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .history-card__ordered { grid-area: ordered; }
 .history-card__quantity { grid-area: quantity; }
 .history-card__header h3 { margin: 3px 0 0; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
