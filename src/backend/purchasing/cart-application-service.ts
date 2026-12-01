@@ -25,8 +25,23 @@ export class CartError extends Error {
   constructor(message: string, statusCode = 400) { super(message); this.statusCode = statusCode; }
 }
 
-function uncertainOrderMessage(supplier: OrderSupplier, error: unknown): string {
+function uncertainOrderMessage(supplier: OrderSupplier, error: unknown, lines: PurchaseLine[] = []): string {
   const generic = "Статус заказа не подтверждён. Проверьте его в кабинете поставщика перед повторной попыткой.";
+  if (supplier === "part-kom") {
+    const line = lines.length === 1 ? lines[0] : null;
+    const rawLabel = line ? `${line.result.article} (${line.result.brand})` : "";
+    const label = rawLabel.length > 80 ? `${rawLabel.slice(0, 77)}…` : rawLabel;
+    const prefix = label ? `PartKOM · ${label}: ` : "PartKOM: ";
+    if (error instanceof SupplierTimeoutError) {
+      return `${prefix}не ответил вовремя после отправки. Проверьте кабинет поставщика перед повторной попыткой.`;
+    }
+    if (error instanceof SupplierIntegrationError && error.publicMessage) {
+      const detail = error.publicMessage.replace(/^PartKOM\s+/u, "");
+      const combined = `${prefix}${detail}`;
+      return combined.length <= 290 ? combined : error.publicMessage;
+    }
+    return `${prefix}статус заказа не подтверждён. Проверьте кабинет поставщика перед повторной попыткой.`;
+  }
   if (supplier !== "forum-auto") return generic;
   if (error instanceof SupplierTimeoutError) return "Forum Auto не ответил вовремя после отправки. Проверьте кабинет поставщика перед повторной попыткой.";
   if (error instanceof SupplierIntegrationError && /^forum_auto_fault_\d+$/.test(error.diagnosticCode ?? "")) {
@@ -387,7 +402,10 @@ export class CartApplicationService {
         prepared.push({ ...unit, submit: await this.realOrder.prepare(unit.supplier, structuredClone(unit.lines), details, combinedSignal) });
       }
       for (const { supplier: group, lines: groupLines, submit } of prepared) {
-        combinedSignal.throwIfAborted();
+        if (combinedSignal.aborted) {
+          if (!results.length) combinedSignal.throwIfAborted();
+          break;
+        }
         const attemptId = this.repository.beginOrder(group, groupLines.map((line) => line.id));
         try {
           const result = await submit(attemptId, combinedSignal);
@@ -402,8 +420,8 @@ export class CartApplicationService {
           results.push({ supplier: group, status: "confirmed", result });
         } catch (error) {
           this.repository.markOrderUncertain(attemptId);
-          results.push({ supplier: group, status: "uncertain", message: uncertainOrderMessage(group, error) });
-          break;
+          results.push({ supplier: group, status: "uncertain", message: uncertainOrderMessage(group, error, groupLines) });
+          if (combinedSignal.aborted) break;
         }
       }
       this.testing = false;

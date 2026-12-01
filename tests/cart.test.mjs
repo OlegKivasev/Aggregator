@@ -15,10 +15,10 @@ import { normalizeRosskoApiSearchResults, normalizeRosskoApiAnalogResults } from
 import { parseArmtekOrderDetails, parseArmtekOrderResult, parseArmtekOrderHistory } from "../src/backend/suppliers/armtek/armtek-order.ts";
 import { parseForumAutoOrderResult, placeForumAutoOrder } from "../src/backend/suppliers/forum-auto/forum-auto-api-adapter.ts";
 import { buildRosskoOrderEnvelope, parseRosskoOrderResult, parseRosskoOrdersDetails } from "../src/backend/suppliers/rossko/rossko-api-adapter.ts";
-import { getPartKomOrderChoices, parsePartKomMotion } from "../src/backend/suppliers/part-kom/part-kom-order.ts";
+import { getPartKomOrderChoices, parsePartKomMotion, placePartKomOrder } from "../src/backend/suppliers/part-kom/part-kom-order.ts";
 import { allowedRosskoOrderChoices, RealOrderApplicationService, resolveRosskoOrderDefaults } from "../src/backend/application/real-order-application-service.ts";
 import { SupplierSessionManager } from "../src/backend/session/session-manager.ts";
-import { SupplierIntegrationError } from "../src/backend/errors.ts";
+import { SupplierIntegrationError, SupplierTimeoutError } from "../src/backend/errors.ts";
 
 // All offers and upstream responses in this file are fictional fixtures.
 const suppliers = ["armtek", "part-kom", "forum-auto", "rossko"];
@@ -1063,4 +1063,142 @@ test("Forum Auto treats a documented order refusal as rejected without leaving a
       message: "Forum Auto отклонил количество: оно меньше кратности упаковки." }] });
     assert.equal(calls, 1);
   }
+});
+
+test("PartKOM motion parser accepts normalized article formatting and numeric string counts", () => {
+  const orderedLine = line("part-kom");
+  orderedLine.result.article = "W-9142";
+  const parsed = parsePartKomMotion([{
+    orderNumber: 90123, detailNum: " w 9142 ", providerId: " 202 ", quantity: "2",
+    refusalCount: "0", storeCount: "1", releaseCount: "0", price: "600.50",
+  }], orderedLine);
+  assert.equal(parsed.confirmed.length, 1);
+  assert.equal(parsed.confirmed[0].acceptedQuantity, 2);
+  assert.deepEqual(parsed.confirmed[0].orderIds, ["90123"]);
+  assert.equal(parsed.confirmed[0].partKomOrders[0].storeCount, 1);
+  assert.equal(parsed.confirmed[0].partKomOrders[0].price, 600.5);
+});
+
+test("PartKOM treats documented refusal codes and auth rejections as rejected without polling motion", async () => {
+  const orderedLine = line("part-kom");
+  const credentials = { login: "fixture", password: "fixture" };
+  const details = { partKom: { deliveryId: "regular" } };
+  const cases = [
+    [200, [{ errorCode: 12, message: "price changed" }], /Изменение цены \(код 12\)/],
+    [200, { "0": { error_code: "11" } }, /Требуемое количество недоступно \(код 11\)/],
+    [400, { errors: [{ code: 18 }] }, /меньше установленной минимальной \(код 18\)/],
+    [200, { success: false, data: [{ error: 21 }] }, /Деталь отсутствует на складе \(код 21\)/],
+    [401, { error: "unauthorized" }, /доступ к API/],
+  ];
+  for (const [status, payload, pattern] of cases) {
+    let motionCalls = 0;
+    const response = await placePartKomOrder(orderedLine, credentials, details, "11111111-1111-4111-8111-111111111111",
+      new AbortController().signal, {
+        postOrder: async () => ({ status, contentType: "text/html; charset=utf-8", setCookie: [], body: `\uFEFF${JSON.stringify(payload)}` }),
+        getMotion: async () => { motionCalls++; return []; },
+        wait: async () => {},
+      });
+    assert.equal(response.confirmed.length, 0);
+    assert.equal(response.rejected.length, 1);
+    assert.match(response.rejected[0].message, pattern);
+    assert.equal(motionCalls, 0);
+  }
+});
+
+test("PartKOM recovers confirmation from delayed motion after non-JSON content type, timeout, or technical error 13", async () => {
+  const orderedLine = line("part-kom");
+  const credentials = { login: "fixture", password: "fixture" };
+  const details = { partKom: { deliveryId: "regular" } };
+  const attemptId = "22222222-2222-4222-8222-222222222222";
+  const scenarios = [
+    async () => ({ status: 200, contentType: "text/html", setCookie: [], body: "\uFEFF" }),
+    async () => { throw new SupplierTimeoutError("POST timed out"); },
+    async () => ({ status: 200, contentType: "application/json", setCookie: [], body: JSON.stringify([{ errorCode: 13 }]) }),
+  ];
+  for (const postOrder of scenarios) {
+    let polls = 0;
+    let seenReference = "";
+    const response = await placePartKomOrder(orderedLine, credentials, details, attemptId, new AbortController().signal, {
+      postOrder,
+      getMotion: async (reference) => {
+        seenReference = reference;
+        polls++;
+        if (polls === 1) throw new SupplierIntegrationError("Temporary 502");
+        if (polls < 4) return [];
+        return [{ orderNumber: "PK-777", detailNum: "a1", providerId: 202, quantity: 2, stateTxt: "Принят в работу" }];
+      },
+      wait: async () => {},
+    });
+    assert.equal(seenReference, "22222222222242228222222222222222");
+    assert.equal(polls, 4);
+    assert.equal(response.confirmed.length, 1);
+    assert.deepEqual(response.confirmed[0].orderIds, ["PK-777"]);
+  }
+});
+
+test("PartKOM falls back to POST order confirmation when motion indexing stays empty", async () => {
+  const orderedLine = line("part-kom");
+  const response = await placePartKomOrder(orderedLine, { login: "fixture", password: "fixture" },
+    { partKom: { deliveryId: "regular" } }, "33333333-3333-4333-8333-333333333333", new AbortController().signal, {
+      postOrder: async () => ({
+        status: 200, contentType: "application/json", setCookie: [],
+        body: JSON.stringify([{ orderNumber: "PK-888", detailNum: "A1", providerId: "202", quantity: 2, price: 100 }]),
+      }),
+      getMotion: async () => [],
+      wait: async () => {},
+    });
+  assert.equal(response.confirmed.length, 1);
+  assert.deepEqual(response.confirmed[0].orderIds, ["PK-888"]);
+});
+
+test("uncertain PartKOM item does not interrupt subsequent PartKOM or other supplier orders", async () => {
+  const submitted = [];
+  const gateway = {
+    refresh: async (lines) => lines,
+    choices: async () => ({ partKom: getPartKomOrderChoices() }),
+    prepare: async (supplier, lines) => async () => {
+      submitted.push({ supplier, article: lines[0].result.article });
+      if (supplier === "part-kom" && lines[0].result.article === "PK-FAIL") {
+        throw new SupplierIntegrationError("PartKOM order status cannot be confirmed", {
+          publicMessage: "PartKOM не подтвердил статус заказа в истории. Проверьте кабинет поставщика перед повторной попыткой.",
+        });
+      }
+      return {
+        confirmed: lines.map((item) => ({
+          id: item.id, acceptedQuantity: item.quantity, orderIds: [`ORD-${item.result.article}`],
+          ...(supplier === "part-kom" ? { partKomOrders: [{ orderNumber: `ORD-${item.result.article}`, quantity: item.quantity, detailNum: item.result.article }] } : {}),
+        })),
+        rejected: [],
+      };
+    },
+  };
+  await withCart(async (cart) => {
+    const offers = [
+      attachPurchaseReference({ ...result("part-kom", 3), article: "PK-1" }, { supplier: "part-kom", makerId: "101", providerId: "202" }),
+      attachPurchaseReference({ ...result("part-kom", 3), article: "PK-FAIL" }, { supplier: "part-kom", makerId: "101", providerId: "203" }),
+      attachPurchaseReference({ ...result("part-kom", 3), article: "PK-2" }, { supplier: "part-kom", makerId: "101", providerId: "204" }),
+      attachPurchaseReference({ ...result("armtek", 3), article: "ARM-1" }, { supplier: "armtek", keyzak: "TEST01" }),
+    ];
+    let revision = 0;
+    for (const offer of offers) {
+      const offerId = randomUUID();
+      assert.equal(cart.registerOffer(offerId, offer), true);
+      revision = cart.mutate("add", { offerId, quantity: 1, revision }).revision;
+    }
+    const signal = new AbortController().signal;
+    const refreshed = await cart.refreshForOrder(revision, "all", signal);
+    const ids = refreshed.items.map((item) => item.id);
+    const response = await cart.order(refreshed.revision, "all", ids, { partKom: { deliveryId: "regular" } }, signal);
+    assert.deepEqual(submitted, [
+      { supplier: "part-kom", article: "PK-1" },
+      { supplier: "part-kom", article: "PK-FAIL" },
+      { supplier: "part-kom", article: "PK-2" },
+      { supplier: "armtek", article: "ARM-1" },
+    ]);
+    assert.deepEqual(response.results.map((entry) => entry.status), ["confirmed", "uncertain", "confirmed", "confirmed"]);
+    assert.match(response.results[1].message, /PK-FAIL/);
+    assert.equal(response.cart.items.length, 1);
+    assert.equal(response.cart.items[0].result.article, "PK-FAIL");
+    assert.deepEqual(response.cart.pendingIds, [response.cart.items[0].id]);
+  }, gateway);
 });
