@@ -44,6 +44,11 @@ export const formatCartLatestDeliveryDate = (items) => {
 };
 
 const cartQuantities = new Map();
+const cartNomenclatureItems = new Map();
+
+const compactKey = (value) => [...String(value ?? "").normalize("NFC").toLocaleLowerCase("ru-RU")]
+  .filter((character) => /[\p{L}\p{N}]/u.test(character))
+  .join("");
 
 export const cartOfferKey = (result) => {
   if (!result || typeof result !== "object") return "";
@@ -53,6 +58,35 @@ export const cartOfferKey = (result) => {
 };
 
 export const getCartOfferQuantity = (result) => cartQuantities.get(cartOfferKey(result)) ?? 0;
+
+export const getCartQuantityForNomenclature = (article, name = "") => {
+  const articleKey = compactKey(article);
+  if (!articleKey) return 0;
+  const entries = cartNomenclatureItems.get(articleKey);
+  if (!entries?.length) return 0;
+  const rawName = String(name ?? "");
+  const pipeIndex = rawName.lastIndexOf("|");
+  if (pipeIndex >= 0) {
+    const brandPart = compactKey(rawName.slice(pipeIndex + 1));
+    if (brandPart) {
+      let matched = 0;
+      for (const entry of entries) {
+        if (!entry.brandKey || entry.brandKey === brandPart || brandPart.includes(entry.brandKey) || entry.brandKey.includes(brandPart)) {
+          matched += entry.quantity;
+        }
+      }
+      return matched;
+    }
+  }
+  const nameKey = compactKey(rawName);
+  let brandMatched = 0;
+  let total = 0;
+  for (const entry of entries) {
+    total += entry.quantity;
+    if (entry.brandKey && nameKey.includes(entry.brandKey)) brandMatched += entry.quantity;
+  }
+  return brandMatched > 0 ? brandMatched : total;
+};
 
 export const syncCartOfferIndicators = (root = document) => {
   for (const cell of root.querySelectorAll(".cart-add-cell[data-cart-key]")) {
@@ -70,12 +104,24 @@ export const syncCartOfferIndicators = (root = document) => {
 
 const rebuildCartQuantities = (items) => {
   cartQuantities.clear();
+  cartNomenclatureItems.clear();
   for (const item of items) {
-    const key = cartOfferKey(item?.result);
-    if (!key || !Number.isFinite(item.quantity) || item.quantity <= 0) continue;
-    cartQuantities.set(key, (cartQuantities.get(key) ?? 0) + item.quantity);
+    if (!Number.isFinite(item?.quantity) || item.quantity <= 0) continue;
+    const key = cartOfferKey(item.result);
+    if (key) cartQuantities.set(key, (cartQuantities.get(key) ?? 0) + item.quantity);
+    if (!item.unavailable) {
+      const articleKey = compactKey(item.result?.article);
+      if (articleKey) {
+        const list = cartNomenclatureItems.get(articleKey) ?? [];
+        list.push({ brandKey: compactKey(item.result?.brand), quantity: item.quantity });
+        cartNomenclatureItems.set(articleKey, list);
+      }
+    }
   }
   syncCartOfferIndicators();
+  if (typeof document !== "undefined") {
+    document.dispatchEvent(new CustomEvent("aggregator-cart-changed"));
+  }
 };
 
 export const renderCartOfferControls = (result) => {

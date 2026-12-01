@@ -4375,26 +4375,32 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 
 .cart-offer-button.is-in-cart {
-  border-color: rgba(20, 108, 67, 0.45);
-  background-color: rgba(20, 108, 67, 0.06);
+  border-color: rgba(255, 75, 19, 0.45);
+  background-color: #fff4ef;
 }
 
-.cart-in-cart-badge {
+.cart-in-cart-badge,
+.nomenclature-cart-badge {
   display: block;
   width: fit-content;
-  margin: 3px 0 0 auto;
+  margin-top: 3px;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.25;
-  color: #146c43;
-  background: rgba(20, 108, 67, 0.09);
-  border: 1px solid rgba(20, 108, 67, 0.2);
+  color: var(--accent-dark);
+  background: #fff4ef;
+  border: 1px solid rgba(255, 75, 19, 0.25);
   white-space: nowrap;
 }
 
-.cart-in-cart-badge[hidden] {
+.cart-in-cart-badge {
+  margin-left: auto;
+}
+
+.cart-in-cart-badge[hidden],
+.nomenclature-cart-badge[hidden] {
   display: none;
 }
 
@@ -4403,9 +4409,29 @@ th[aria-sort="descending"] .analogs-sort span::after {
   max-width: 100%;
 }
 
+.nomenclature-add-order-dialog .btn-primary {
+  color: #fff;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.nomenclature-add-order-dialog .btn-primary:hover:not(:disabled),
+.nomenclature-add-order-dialog .btn-primary:focus-visible:not(:disabled) {
+  color: #fff;
+  border-color: var(--accent-dark);
+  background: var(--accent-dark);
+}
+
+.nomenclature-add-order-dialog .btn-primary:disabled {
+  color: #fff;
+  border-color: var(--accent);
+  background: var(--accent);
+  opacity: 0.45;
+}
+
 .nomenclature-add-order__product {
   margin: 0 0 12px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -4416,8 +4442,31 @@ th[aria-sort="descending"] .analogs-sort span::after {
   margin-bottom: 12px;
 }
 
+.nomenclature-add-order__controls .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 .nomenclature-add-order__controls input {
   width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #d7dfe7;
+  border-radius: 7px;
+  color: var(--ink);
+  background: #fff;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.nomenclature-add-order__controls input:focus {
+  border-color: var(--accent);
+  outline: 2px solid rgba(255, 75, 19, 0.14);
 }
 
 .nomenclature-add-order__list {
@@ -4437,7 +4486,7 @@ th[aria-sort="descending"] .analogs-sort span::after {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--ink);
   text-align: left;
@@ -4447,12 +4496,13 @@ th[aria-sort="descending"] .analogs-sort span::after {
 
 .nomenclature-add-order__item:hover {
   border-color: var(--accent);
-  background: rgba(37, 99, 235, 0.04);
+  background: #fff8f4;
 }
 
 .nomenclature-add-order__item.is-selected {
   border-color: var(--accent);
-  background: rgba(37, 99, 235, 0.1);
+  background: #fff3ed;
+  color: var(--accent-dark);
   box-shadow: 0 0 0 1px var(--accent);
 }
 

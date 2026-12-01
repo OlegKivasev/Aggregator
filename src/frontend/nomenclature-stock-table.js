@@ -1,5 +1,6 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
-import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=supplier-order-add-2";
+import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=supplier-order-add-3";
+import { getCartQuantityForNomenclature } from "./cart-ui.js";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=purchasing-product-card-1";
 
@@ -117,6 +118,19 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     const row = event.target.closest("tr[data-product-id]");
     if (row) { event.preventDefault(); select(row, event); }
   });
+  const updateRowCartBadge = (row, product) => {
+    const badge = row.querySelector(".nomenclature-cart-badge");
+    if (!badge || !product) return;
+    const qty = getCartQuantityForNomenclature(product.article, product.name);
+    badge.hidden = qty <= 0;
+    badge.textContent = qty > 0 ? `В корзине: ${numberFormat.format(qty)} шт.` : "";
+    badge.title = qty > 0 ? `В корзине агрегатора: ${numberFormat.format(qty)} шт.` : "";
+  };
+  document.addEventListener("aggregator-cart-changed", () => {
+    for (const elements of rendered.values()) {
+      for (const row of elements) updateRowCartBadge(row, productsById.get(row.dataset.productId));
+    }
+  });
   let chunks = [];
   let offsets = [0];
   let rendered = new Map();
@@ -162,7 +176,15 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           appendHighlighted(name, product.name, product.nameMatches);
           nameCell.append(name);
           row.append(nameCell);
-          const articleCell = document.createElement("td"); appendHighlighted(articleCell, product.article); row.append(articleCell);
+          const articleCell = document.createElement("td");
+          const articleValue = document.createElement("span");
+          appendHighlighted(articleValue, product.article);
+          const cartBadge = document.createElement("span");
+          cartBadge.className = "nomenclature-cart-badge";
+          cartBadge.hidden = true;
+          articleCell.append(articleValue, cartBadge);
+          row.append(articleCell);
+          updateRowCartBadge(row, product);
           const quantityCell = document.createElement("td");
           quantityCell.append(stockQuantity(product, product.quantity, incomingPopover));
           row.append(quantityCell);
