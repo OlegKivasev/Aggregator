@@ -3254,6 +3254,11 @@ th[aria-sort="descending"] .analogs-sort span::after {
   background: #fff4d5;
 }
 .results-table__row[data-local-stock="replacement"] > td:first-child { box-shadow: inset 3px 0 0 #ac7717; }
+.results-table__row[data-local-stock="oem"] > td {
+  --bs-table-hover-bg: #d6e6ff;
+  background: #e6f0ff;
+}
+.results-table__row[data-local-stock="oem"] > td:first-child { box-shadow: inset 3px 0 0 #2f66b0; }
 .stock-lookup-status { color: var(--muted); font-size: 11px; }
 .local-stock-badge {
   display: table;
@@ -3268,6 +3273,7 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 
 .local-stock-badge[data-stock-kind="replacement"] { background: #ffe9a9; color: #68460b; }
+.local-stock-badge[data-stock-kind="oem"] { background: #cfe2ff; color: #1b457c; }
 .stock-lookup-match { margin-top: 0; }
 .stock-lookup-match[hidden] { display: none; }
 

@@ -187,6 +187,21 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     assert.equal(reads.length, beforeScroll, "scrolling consumes the prepared page without waiting for another HTTP response");
     assert.equal(reads.length, 2);
     assert.equal(await page.locator("#nomenclature-stock-rows tr").count(), 101);
+    const scrollBeforeSwitch = await page.evaluate(() => window.scrollY);
+    assert.ok(scrollBeforeSwitch > 500, "scrolled down before leaving nomenclature");
+    await page.locator("#markup-function-tab").click();
+    await page.locator("#nomenclature-function-tab").click();
+    await page.waitForFunction((expected) => Math.abs(window.scrollY - expected) <= 10, scrollBeforeSwitch);
+    assert.equal(reads.length, 2, "switching sections preserves loaded nomenclature without reloading");
+    assert.equal(await page.locator("#nomenclature-stock-rows tr").count(), 101);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction((expected) => Math.abs(window.scrollY - expected) <= 10, scrollBeforeSwitch);
+    assert.equal(reads.length, 2, "returning from another browser tab preserves loaded nomenclature without reloading");
 
     const input = page.locator("#nomenclature-stock-query");
     await input.fill("ф"); await input.fill("фи"); await input.fill("ФИЛЬТР");

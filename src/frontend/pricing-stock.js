@@ -39,7 +39,7 @@ export function createPricingStockLookup(onMatches, onUnavailable) {
       if (request !== controller) return;
       for (const { article, brand, kind } of available) {
         const key = pricingStockKey(article, brand);
-        if (checked.get(key) !== null || (kind !== "original" && kind !== "replacement")) continue;
+        if (checked.get(key) !== null || (kind !== "original" && kind !== "replacement" && kind !== "oem")) continue;
         checked.set(key, kind);
         hasMatches = true;
       }

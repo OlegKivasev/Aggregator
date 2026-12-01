@@ -52,6 +52,8 @@ export function bootstrapNomenclatureStock() {
   const renderer = createStockTable(document.querySelector("#nomenclature-stock-rows"),
     document.querySelector("#nomenclature-stock-before"), document.querySelector("#nomenclature-stock-after"), (count) => { selectionCount = count; paintStatistics(); });
   let active = false;
+  let loaded = false;
+  let savedScrollY = 0;
   let controller;
   let generation = 0;
   let query = "";
@@ -155,6 +157,7 @@ export function bootstrapNomenclatureStock() {
       if (attempt !== generation || !active) return;
       if (!first && !nearEnd()) { bufferedPage = { value, cursor }; return; }
       if (first) {
+        loaded = true;
         if (requestNavigation) {
           navigation.update(value.navigation);
           for (const [select, label] of [[brand, "Все бренды OEM"], [oemFilterBrand, "Все марки"]]) {
@@ -225,6 +228,7 @@ export function bootstrapNomenclatureStock() {
       selectedPrice() ? priceType.selectedOptions[0]?.textContent : "",
     ].filter(Boolean).join(" · ");
     requestNavigation = !navigationLoaded;
+    loaded = false; savedScrollY = 0;
     stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount()); identities.clear(); cursors.clear();
     total = 0; nextCursor = null; blocked = false; table.hidden = !active;
     progress.textContent = "";
@@ -250,6 +254,7 @@ export function bootstrapNomenclatureStock() {
   const search = () => {
     const nextQuery = normalize(input.value);
     if (nextQuery === query && !timer) return;
+    loaded = false; savedScrollY = 0;
     stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount()); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
     table.hidden = false; blocked = true;
     status.textContent = ""; progress.textContent = "";
@@ -319,15 +324,64 @@ export function bootstrapNomenclatureStock() {
   new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting)) void load();
   }, { rootMargin: `${preloadDistance}px 0px` }).observe(sentinel);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); else if (active) { query = normalize(input.value); restart(); } });
+  const clear = () => {
+    loaded = false;
+    savedScrollY = 0;
+    navigationLoaded = false;
+    stop();
+    totalCount = undefined;
+    renderer.reset();
+    identities.clear();
+    cursors.clear();
+    total = 0;
+    nextCursor = null;
+    blocked = false;
+    status.textContent = "";
+    progress.textContent = "";
+    table.hidden = true;
+  };
+  const restorePosition = () => {
+    const targetY = savedScrollY;
+    window.scrollTo(0, targetY);
+    renderer.sync();
+    requestAnimationFrame(() => {
+      if (!active || document.hidden) return;
+      window.scrollTo(0, targetY);
+      renderer.sync();
+    });
+  };
+  window.addEventListener("scroll", () => {
+    if (active && !document.hidden && !table.hidden && table.getClientRects().length) savedScrollY = window.scrollY;
+  }, { passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (active && !table.hidden && table.getClientRects().length) savedScrollY = window.scrollY;
+      stop();
+    } else if (active) {
+      if (!loaded) { query = normalize(input.value); restart(); }
+      else {
+        restorePosition();
+        if (nextCursor && !blocked) void load();
+      }
+    }
+  });
   window.addEventListener("pagehide", stop);
   return {
+    clear,
     setActive(name) {
       const selected = name === "nomenclature";
       if (active === selected) return;
       active = selected;
-      if (active) { navigationLoaded = false; query = normalize(input.value); restart(); }
-      else { stop(); renderer.reset(); identities.clear(); cursors.clear(); status.textContent = ""; progress.textContent = ""; table.hidden = true; }
+      if (active) {
+        if (!loaded) { navigationLoaded = false; query = normalize(input.value); restart(); }
+        else {
+          table.hidden = false;
+          restorePosition();
+          if (nextCursor && !blocked) void load();
+        }
+      } else {
+        stop();
+      }
     },
   };
 }

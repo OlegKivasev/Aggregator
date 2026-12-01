@@ -76,7 +76,7 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
         const { items } = route.request().postDataJSON();
         stockCalls.push(items);
         if (items.some(({ article }) => article === oemOnly)) {
-          return route.fulfill({ json: { available: [{ article: oemOnly, brand: "", kind: "replacement" }] } });
+          return route.fulfill({ json: { available: [{ article: oemOnly, brand: "", kind: "oem" }] } });
         }
         if (ending !== "completed") return route.fulfill({ status: 503, json: { code: "stock_unsupported" } });
         await stockResponse;
@@ -120,7 +120,7 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       assert.equal(await original.count(), 3, "dash, compact and apostrophe forms receive the same stock result");
       assert.equal(await original.first().locator(".local-stock-badge").innerText(), "На складе");
       const replacement = page.locator('#results-body [data-local-stock="replacement"]');
-      assert.equal(await replacement.locator(".local-stock-badge").innerText(), "Есть аналог на складе");
+      assert.equal(await replacement.locator(".local-stock-badge").innerText(), "Есть замена на складе");
       await page.waitForFunction(() => getComputedStyle(document.querySelector('#results-body [data-local-stock="replacement"]')).backgroundColor === "rgb(255, 244, 213)");
       await page.waitForFunction(() => getComputedStyle(document.querySelector('#results-body [data-local-stock="original"]')).backgroundColor === "rgb(225, 245, 232)");
       assert.equal(await page.evaluate(() => window.tableReplacements), before, "stock paints existing rows in place");
@@ -157,11 +157,11 @@ test(`large pricing streams batch updates and retain all offers on ${ending}`, a
       await page.locator("#submit-button").click();
       const modalStock = page.locator("#article-analogs-stock-match");
       await modalStock.waitFor({ state: "visible" });
-      assert.equal(await modalStock.innerText(), "Есть аналог на складе");
-      assert.equal(await modalStock.getAttribute("data-stock-kind"), "replacement");
+      assert.equal(await modalStock.innerText(), "Совпадение по OEM");
+      assert.equal(await modalStock.getAttribute("data-stock-kind"), "oem");
       assert.deepEqual(stockCalls.at(-1), [{ article: oemOnly, brand: "" }], "a search without offers checks the entered OEM once");
       await page.locator(".article-analogs-modal__close").click();
-      assert.equal(await page.locator("#results-stock-match").innerText(), "Есть аналог на складе");
+      assert.equal(await page.locator("#results-stock-match").innerText(), "Совпадение по OEM");
     }
     assert.deepEqual(errors, []);
   } finally {

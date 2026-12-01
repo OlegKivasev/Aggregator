@@ -214,7 +214,9 @@ let mainOfferWindow = "all";
 let analogOfferWindow = "all";
 let mainArticleProbe = null;
 const articleStockBadges = [document.querySelector("#results-stock-match"), document.querySelector("#article-analogs-stock-match")];
-const stockLabel = (kind) => kind === "original" ? "На складе" : "Есть аналог на складе";
+const stockLabel = (kind) => kind === "original" ? "На складе"
+  : kind === "oem" ? "Совпадение по OEM"
+  : "Есть замена на складе";
 const paintSearchedArticleStock = (kind) => {
   for (const badge of articleStockBadges) {
     badge.hidden = !kind;

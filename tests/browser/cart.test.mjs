@@ -2325,7 +2325,7 @@ test("analogs show their confirmed warehouse matches and keep supplier delivery 
     assert.equal(await stockTab.innerText(), "На складе");
     const replacement = page.locator('#analogs-results-body [data-local-stock="replacement"]');
     assert.equal(await replacement.count(), 2);
-    assert.equal(await replacement.first().locator(".local-stock-badge").innerText(), "Есть аналог на складе");
+    assert.equal(await replacement.first().locator(".local-stock-badge").innerText(), "Есть замена на складе");
     assert.deepEqual(await replacement.locator('[data-analog-column="quantity"]').allInnerTexts(), ["3", "5"]);
     await page.waitForFunction(() => getComputedStyle(document.querySelector('#analogs-results-body [data-local-stock="replacement"] [data-analog-column="article"]')).backgroundColor === "rgb(255, 244, 213)");
     await stockTab.click();

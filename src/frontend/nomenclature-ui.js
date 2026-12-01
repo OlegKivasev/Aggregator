@@ -368,6 +368,7 @@ export function bootstrapNomenclature() {
       lookup.setActive(null);
       stock.setActive(null);
       lookup.clear();
+      stock.clear();
       cancel();
       code.value = "";
       resultPanel.hidden = true;

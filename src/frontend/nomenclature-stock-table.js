@@ -221,5 +221,6 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       chunks.push({ products, height: products.length * 44 });
       rebuildOffsets(); render(true);
     },
+    sync() { render(); },
   };
 }

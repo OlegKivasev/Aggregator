@@ -267,10 +267,15 @@ test("pricing resolves one bounded batch through the production worker and retur
     }, headers) });
     assert.equal((await send([{ index: 2, kind: "original" }])).status, 400);
     assert.equal((await send([{ index: 0, kind: "invalid" }])).status, 400);
-    assert.equal((await send([{ index: 1, kind: "replacement" }])).status, 200);
+    assert.equal((await send([{ index: 0, kind: "oem" }, { index: 1, kind: "replacement" }])).status, 200);
     const response = await waiting;
     assert.match(response.headers.get("server-timing"), /^pricing-stock;dur=/);
-    assert.deepEqual(await response.json(), { available: [{ article: "Z-2", brand: "BETA", kind: "replacement" }] });
+    assert.deepEqual(await response.json(), {
+      available: [
+        { article: "L309-14-248", brand: "MAZDA", kind: "oem" },
+        { article: "Z-2", brand: "BETA", kind: "replacement" },
+      ],
+    });
     assert.equal(await pollWorker(15, false), null, "a batch completes in one worker job");
   });
 });

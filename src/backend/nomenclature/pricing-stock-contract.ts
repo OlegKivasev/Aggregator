@@ -3,8 +3,9 @@ import { NomenclatureError, objectFields } from "./contract.ts";
 
 const batchSize = 64;
 
+export type PricingStockKind = "original" | "replacement" | "oem";
 export interface PricingStockItem { article: string; brand: string }
-export interface PricingStockMatch { index: number; kind: "original" | "replacement" }
+export interface PricingStockMatch { index: number; kind: PricingStockKind }
 
 function invalid() {
   return new NomenclatureError(400, "invalid_pricing_stock", "Некорректный пакет проверки наличия.");
@@ -32,7 +33,7 @@ export function parsePricingStockMatches(value: unknown): PricingStockMatch[] {
   return value.map((item): PricingStockMatch => {
     const { index, kind } = objectFields(item, ["index", "kind"]);
     if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= batchSize
-      || indices.has(index) || kind !== "original" && kind !== "replacement") throw invalid();
+      || indices.has(index) || kind !== "original" && kind !== "replacement" && kind !== "oem") throw invalid();
     indices.add(index);
     return { index, kind };
   }).sort((left, right) => left.index - right.index);
