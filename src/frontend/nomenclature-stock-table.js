@@ -53,37 +53,47 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   let selectionAnchor;
   let showPrice = false;
   let showSalesCount = false;
-  let highlightTerms = [];
+  let preparedHighlightTerms = [];
   const currencyFormats = new Map();
   const priceText = (price) => {
     if (!price) return "—";
     if (!currencyFormats.has(price.currency)) currencyFormats.set(price.currency, new Intl.NumberFormat("ru-RU", { style: "currency", currency: price.currency }));
     return currencyFormats.get(price.currency).format(price.amount);
   };
+  const alnum = /[\p{L}\p{N}]/u;
   const normalized = (value) => String(value ?? "").normalize("NFC").toLocaleLowerCase("ru-RU");
-  const compact = (value) => [...normalized(value)].filter((character) => /[\p{L}\p{N}]/u.test(character)).join("");
-  const highlightRanges = (text, terms) => {
-    if (!terms.length || !text) return [];
+  const prepareTerm = (rawTerm) => {
+    const term = normalized(rawTerm);
+    if (!term) return null;
+    let compactTerm = "";
+    let compactLength = 0;
+    for (const character of term) {
+      if (alnum.test(character)) { compactTerm += character; compactLength += 1; }
+    }
+    return { term, compactTerm, compactLength };
+  };
+  const highlightRanges = (text, prepared) => {
+    if (!prepared.length || !text) return [];
     const lower = normalized(text);
-    const compactText = compact(text);
+    let compactText = "";
     const compactPositions = [];
     let index = 0;
     for (const character of lower) {
-      if (/[\p{L}\p{N}]/u.test(character)) compactPositions.push(index);
+      if (alnum.test(character)) {
+        compactText += character;
+        compactPositions.push(index);
+      }
       index += character.length;
     }
     const ranges = [];
-    for (const rawTerm of terms) {
-      const term = normalized(rawTerm);
-      if (!term) continue;
+    for (const { term, compactTerm, compactLength } of prepared) {
       let from = lower.indexOf(term);
       if (from >= 0) ranges.push([from, from + term.length]);
-      const compactTerm = compact(term);
       if (!compactTerm) continue;
       from = compactText.indexOf(compactTerm);
       if (from >= 0) {
         const start = compactPositions[from];
-        const end = compactPositions[from + [...compactTerm].length - 1];
+        const end = compactPositions[from + compactLength - 1];
         if (start !== undefined && end !== undefined) ranges.push([start, end + 1]);
       }
     }
@@ -98,7 +108,16 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   };
   const appendHighlighted = (cell, value, extraTerms) => {
     const text = String(value ?? "");
-    const terms = extraTerms?.length ? [...new Set([...highlightTerms, ...extraTerms])] : highlightTerms;
+    let terms = preparedHighlightTerms;
+    if (extraTerms?.length) {
+      const seen = new Set(preparedHighlightTerms.map((item) => item.term));
+      const combined = [...preparedHighlightTerms];
+      for (const raw of extraTerms) {
+        const item = prepareTerm(raw);
+        if (item && !seen.has(item.term)) { seen.add(item.term); combined.push(item); }
+      }
+      terms = combined;
+    }
     const ranges = highlightRanges(text, terms);
     if (!ranges.length) { cell.textContent = text; return; }
     const fragment = document.createDocumentFragment();
@@ -266,7 +285,16 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     rebuildOffsets(); render(true);
   }).observe(rows.closest("table"));
   return {
-    reset(price = false, query = "", salesCount = false) { incomingPopover.close(); showPrice = price; showSalesCount = salesCount; highlightTerms = query.split(/\s+/).filter(Boolean); chunks = []; offsets = [0]; rendered.clear(); productsById.clear(); selected.clear(); selectionAnchor = undefined; range = ""; rows.replaceChildren(); spacer(before, 0); spacer(after, 0); selectionChanged(0); },
+    reset(price = false, query = "", salesCount = false) {
+      incomingPopover.close(); showPrice = price; showSalesCount = salesCount;
+      const seen = new Set();
+      preparedHighlightTerms = [];
+      for (const raw of query.split(/\s+/).filter(Boolean)) {
+        const item = prepareTerm(raw);
+        if (item && !seen.has(item.term)) { seen.add(item.term); preparedHighlightTerms.push(item); }
+      }
+      chunks = []; offsets = [0]; rendered.clear(); productsById.clear(); selected.clear(); selectionAnchor = undefined; range = ""; rows.replaceChildren(); spacer(before, 0); spacer(after, 0); selectionChanged(0);
+    },
     append(products) {
       if (!products.length) return;
       for (const product of products) productsById.set(product.id, product);

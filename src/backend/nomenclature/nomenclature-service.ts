@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NomenclatureError, type LookupResult } from "./contract.ts";
-import { StockRequests, stockPriority, stockWorkerConditions, stockWorkerFlags } from "./stock-requests.ts";
+import { StockRequests, stockPriority, stockRequiredVersion, stockWorkerConditions } from "./stock-requests.ts";
 import type { ProductCardProgress } from "./product-card-contract.ts";
 import type { StockResult } from "./stock-contract.ts";
 import { defaultStockSort, type StockSort } from "./stock-sort.ts";
@@ -133,9 +133,7 @@ export class NomenclatureService {
     if (!connection.configured) throw new NomenclatureError(503, "source_unconfigured", "Подключение номенклатуры ещё не настроено.");
     if (!connection.online) throw new NomenclatureError(503, "source_offline", "Нет связи с сервером 1С. Проверьте подключение и серверное задание поиска.");
     const purchase = options?.supplierOrders;
-    const view = options?.productCard?.view;
-    const required = purchase?.view === "users" || purchase?.view === "addProduct" ? 16 : options?.pricingStock ? 15 : purchase?.view === "counterparties" ? 14 : view === "progressive" ? 13 : view === "preview" || view === "details" ? 12 : options?.productCard || options?.salesCount ? 11
-      : purchase?.view === "listPage" ? 10 : purchase ? 9 : options?.incomingDetails ? 8 : options?.inventory ? 7 : options?.searchMode ? 6 : options ? 5 : sort.field !== "id" ? 4 : query.includes(" ") ? 3 : query ? 2 : 1;
+    const required = stockRequiredVersion(query, sort, options);
     const checkWorker = () => {
       const version = this.stockVersion();
       if (options?.pricingStock && (version ?? 0) < required) {
@@ -251,7 +249,7 @@ export class NomenclatureService {
         SELECT 'stock' AS kind, id, created_at, ${stockPriority} AS priority FROM nomenclature_stock_requests
           WHERE expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
           ${stockWorkerConditions}
-        ) ORDER BY priority,created_at,id LIMIT 1`).get(source, now, now, now, now, ...stockWorkerFlags(version));
+        ) ORDER BY priority,created_at,id LIMIT 1`).get(source, now, now, now, now, version);
       if (oldest?.kind === "stock") return this.stock.claim(version);
     }
     const row = this.database.prepare(`UPDATE nomenclature_lookups SET status='leased', lease_id=?, lease_until=? WHERE id=(
@@ -286,9 +284,16 @@ export class NomenclatureService {
 
   async wait(signal: AbortSignal, milliseconds: number): Promise<void> {
     if (signal.aborted || this.closed) return;
+    const now = this.now();
+    const lookupLease = this.database.prepare("SELECT MIN(lease_until) AS next_expiry FROM nomenclature_lookups WHERE source_id=? AND status='leased' AND expires_at>?").get(source, now) as { next_expiry: number | null } | undefined;
+    const stockLease = this.stock.nextLeaseExpiry();
+    let delay = milliseconds;
+    for (const expiry of [lookupLease?.next_expiry, stockLease]) {
+      if (typeof expiry === "number") delay = Math.min(delay, Math.max(10, expiry - now));
+    }
     await new Promise<void>((resolve) => {
       const done = () => { clearTimeout(timer); this.changes.removeListener(source, done); signal.removeEventListener("abort", done); resolve(); };
-      const timer = setTimeout(done, Math.min(milliseconds, 1000));
+      const timer = setTimeout(done, Math.max(1, delay));
       this.changes.once(source, done);
       signal.addEventListener("abort", done, { once: true });
     });

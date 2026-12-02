@@ -11,29 +11,37 @@ import type { ProductCardProgress } from "./product-card-contract.ts";
 interface Row {
   id: string; cursor: string; query: string; status: string; expires_at: number; lease_id: string | null; result_json: string | null;
   sort_field: StockSortField; sort_direction: "asc" | "desc";
-  options: string;
+  options: string; min_version: number; priority: number;
 }
 const ttl = 30_000;
 
-// The FIFO peek and atomic lease must use identical capability rules.
-export const stockWorkerConditions = `AND (query='' OR ?=1)
-  AND (query NOT LIKE '% %' OR ?=1)
-  AND (sort_field='id' OR ?=1)
-  AND (options='' OR ?=1)
-  AND (options='' OR json_extract(NULLIF(options, ''), '$.searchMode') IS NULL OR ?=1)
-  AND (options='' OR json_extract(NULLIF(options, ''), '$.inventory') IS NULL OR ?=1)
-  AND (options='' OR json_extract(NULLIF(options, ''), '$.incomingDetails') IS NULL OR ?=1)
-  AND (options='' OR json_extract(NULLIF(options, ''), '$.supplierOrders') IS NULL OR ?=1)
-  AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.supplierOrders.view'), '') <> 'listPage' OR ?=1)
-  AND (options='' OR (json_extract(NULLIF(options, ''), '$.salesCount') IS NULL
-    AND json_extract(NULLIF(options, ''), '$.productCard') IS NULL) OR ?=1)
-  AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.productCard.view'), '') NOT IN ('preview','details') OR ?=1)
-  AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.productCard.view'), '') <> 'progressive' OR ?=1)
-  AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.supplierOrders.view'), '') <> 'counterparties' OR ?=1)
-  AND (options='' OR json_extract(NULLIF(options, ''), '$.pricingStock') IS NULL OR ?=1)
-  AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.supplierOrders.view'), '') NOT IN ('users','addProduct') OR ?=1)`;
+export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
+  const purchase = options?.supplierOrders;
+  const view = options?.productCard?.view;
+  return purchase?.view === "users" || purchase?.view === "addProduct" ? 16
+    : options?.pricingStock ? 15
+    : purchase?.view === "counterparties" ? 14
+    : view === "progressive" ? 13
+    : view === "preview" || view === "details" ? 12
+    : options?.productCard || options?.salesCount ? 11
+    : purchase?.view === "listPage" ? 10
+    : purchase ? 9
+    : options?.incomingDetails ? 8
+    : options?.inventory ? 7
+    : options?.searchMode ? 6
+    : options ? 5
+    : sort.field !== "id" ? 4
+    : query.includes(" ") ? 3
+    : query ? 2
+    : 1;
+}
 
-export const stockPriority = "CASE WHEN json_extract(NULLIF(options, ''), '$.pricingStock') IS NULL THEN 0 ELSE 1 END";
+export const stockRequestPriority = (options?: StockOptions | null): number =>
+  options?.pricingStock ? 1 : 0;
+
+// The FIFO peek and atomic lease use identical precomputed capability columns (no per-row json_extract).
+export const stockWorkerConditions = "AND min_version <= ?";
+export const stockPriority = "priority";
 
 const highlightsRequested = (query: string, options?: StockOptions | null): boolean =>
   !!query && options?.inventory === true && options.searchMode === "text";
@@ -54,7 +62,8 @@ export class StockRequests {
     database.exec(`CREATE TABLE IF NOT EXISTS nomenclature_stock_requests (
       id TEXT PRIMARY KEY, cursor TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL, lease_id TEXT, lease_until INTEGER, result_json TEXT, query TEXT NOT NULL DEFAULT '',
-      sort_field TEXT NOT NULL DEFAULT 'id', sort_direction TEXT NOT NULL DEFAULT 'asc'
+      sort_field TEXT NOT NULL DEFAULT 'id', sort_direction TEXT NOT NULL DEFAULT 'asc',
+      options TEXT NOT NULL DEFAULT '', min_version INTEGER NOT NULL DEFAULT 1, priority INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE INDEX IF NOT EXISTS nomenclature_stock_pending_idx ON nomenclature_stock_requests(created_at,id)
       WHERE status IN ('pending','leased');
@@ -68,16 +77,34 @@ export class StockRequests {
       if (!columns.has("sort_field")) database.exec("ALTER TABLE nomenclature_stock_requests ADD COLUMN sort_field TEXT NOT NULL DEFAULT 'id'");
       if (!columns.has("sort_direction")) database.exec("ALTER TABLE nomenclature_stock_requests ADD COLUMN sort_direction TEXT NOT NULL DEFAULT 'asc'");
       if (!columns.has("options")) database.exec("ALTER TABLE nomenclature_stock_requests ADD COLUMN options TEXT NOT NULL DEFAULT ''");
+      const addedVersion = !columns.has("min_version");
+      if (addedVersion) database.exec("ALTER TABLE nomenclature_stock_requests ADD COLUMN min_version INTEGER NOT NULL DEFAULT 1");
+      const addedPriority = !columns.has("priority");
+      if (addedPriority) database.exec("ALTER TABLE nomenclature_stock_requests ADD COLUMN priority INTEGER NOT NULL DEFAULT 0");
+      if (addedVersion || addedPriority) {
+        const pending = database.prepare("SELECT id, query, sort_field, sort_direction, options FROM nomenclature_stock_requests WHERE status IN ('pending','leased')").all() as unknown as Pick<Row, "id" | "query" | "sort_field" | "sort_direction" | "options">[];
+        const update = database.prepare("UPDATE nomenclature_stock_requests SET min_version=?, priority=? WHERE id=?");
+        for (const item of pending) {
+          const parsed = item.options ? JSON.parse(item.options) as StockOptions : undefined;
+          update.run(stockRequiredVersion(item.query, { field: item.sort_field, direction: item.sort_direction }, parsed), stockRequestPriority(parsed), item.id);
+        }
+      }
       database.exec(`DROP INDEX IF EXISTS nomenclature_stock_active_idx;
         DROP INDEX IF EXISTS nomenclature_stock_search_active_idx;
         DROP INDEX IF EXISTS nomenclature_stock_sort_active_idx;
         CREATE UNIQUE INDEX IF NOT EXISTS nomenclature_stock_options_active_idx ON nomenclature_stock_requests(cursor,query,sort_field,sort_direction,options)
+          WHERE status IN ('pending','leased');
+        CREATE INDEX IF NOT EXISTS nomenclature_stock_claim_idx ON nomenclature_stock_requests(priority,created_at,id)
           WHERE status IN ('pending','leased'); COMMIT`);
     } catch (error) { database.exec("ROLLBACK"); throw error; }
   }
   cleanup(): void {
     this.database.prepare("UPDATE nomenclature_stock_requests SET status='expired' WHERE status IN ('pending','leased') AND expires_at<=?").run(this.now());
     this.database.prepare("DELETE FROM nomenclature_stock_requests WHERE expires_at<?").run(this.now() - 60_000);
+  }
+  nextLeaseExpiry(): number | null {
+    const row = this.database.prepare("SELECT MIN(lease_until) AS next_expiry FROM nomenclature_stock_requests WHERE status='leased' AND expires_at>?").get(this.now()) as { next_expiry: number | null } | undefined;
+    return typeof row?.next_expiry === "number" ? row.next_expiry : null;
   }
   invalidate(): void {
     this.progress.clear();
@@ -93,18 +120,29 @@ export class StockRequests {
     if (this.count >= (options?.pricingStock ? 80 : 100)) throw new NomenclatureError(429, "stock_busy", "Слишком много запросов остатков. Повторите позже.");
     const key = stockOptionsKey(options);
     decodeStockCursor(cursor, query, sort, key);
-    this.cleanup();
-    let row = this.database.prepare("SELECT * FROM nomenclature_stock_requests WHERE cursor=? AND query=? AND sort_field=? AND sort_direction=? AND options=? AND status IN ('pending','leased')").get(cursor ?? "", query, sort.field, sort.direction, key) as unknown as Row | undefined;
-    if (!row) {
-      const active = this.database.prepare("SELECT COUNT(*) AS count FROM nomenclature_stock_requests WHERE status IN ('pending','leased')").get()!.count;
-      if (Number(active) >= (options?.pricingStock ? 4 : 20)) throw new NomenclatureError(429, "stock_busy", "Очередь остатков занята. Повторите позже.");
-      const id = randomUUID();
-      this.database.prepare("INSERT INTO nomenclature_stock_requests (id,cursor,status,created_at,expires_at,query,sort_field,sort_direction,options) VALUES (?,?,'pending',?,?,?,?,?,?)")
-        .run(id, cursor ?? "", this.now(), this.now() + ttl, query, sort.field, sort.direction, key);
-      row = this.database.prepare("SELECT * FROM nomenclature_stock_requests WHERE id=?").get(id) as unknown as Row;
-      notifyWorker();
-    }
-    const id = row.id;
+    let id: string;
+    let expiresAt: number;
+    let inserted = false;
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      this.cleanup();
+      const existing = this.database.prepare("SELECT id, expires_at FROM nomenclature_stock_requests WHERE cursor=? AND query=? AND sort_field=? AND sort_direction=? AND options=? AND status IN ('pending','leased')").get(cursor ?? "", query, sort.field, sort.direction, key) as { id: string; expires_at: number } | undefined;
+      if (existing) {
+        id = existing.id;
+        expiresAt = existing.expires_at;
+      } else {
+        const active = this.database.prepare("SELECT COUNT(*) AS count FROM nomenclature_stock_requests WHERE status IN ('pending','leased')").get()!.count;
+        if (Number(active) >= (options?.pricingStock ? 4 : 20)) throw new NomenclatureError(429, "stock_busy", "Очередь остатков занята. Повторите позже.");
+        id = randomUUID();
+        const createdAt = this.now();
+        expiresAt = createdAt + ttl;
+        this.database.prepare("INSERT INTO nomenclature_stock_requests (id,cursor,status,created_at,expires_at,query,sort_field,sort_direction,options,min_version,priority) VALUES (?,?,'pending',?,?,?,?,?,?,?,?)")
+          .run(id, cursor ?? "", createdAt, expiresAt, query, sort.field, sort.direction, key, stockRequiredVersion(query, sort, options), stockRequestPriority(options));
+        inserted = true;
+      }
+      this.database.exec("COMMIT");
+    } catch (error) { this.database.exec("ROLLBACK"); throw error; }
+    if (inserted) notifyWorker();
     this.count += 1;
     this.readers.set(id, (this.readers.get(id) ?? 0) + 1);
     try {
@@ -142,10 +180,13 @@ export class StockRequests {
           }
           if (!["pending", "leased"].includes(current.status)) return finish(new NomenclatureError(503, "stock_failed", "Не удалось получить остатки из 1С. Проверьте подключение и обновление расширения."));
         };
-        timer = setTimeout(() => finish(new NomenclatureError(504, "stock_timeout", "1С не ответила вовремя. Проверьте подключение и обновление расширения.")), Math.max(1, row!.expires_at - this.now()));
+        timer = setTimeout(() => finish(new NomenclatureError(504, "stock_timeout", "1С не ответила вовремя. Проверьте подключение и обновление расширения.")), Math.max(1, expiresAt - this.now()));
         signal.addEventListener("abort", abort, { once: true });
         this.changes.on("change", check);
-        check();
+        if (!inserted) check();
+        else {
+          try { checkWorker?.(); } catch (error) { finish(error); return; }
+        }
         if (onProgress && !finished) {
           this.changes.on("progress", publish);
           const previous = this.progress.get(id);
@@ -185,7 +226,7 @@ export class StockRequests {
     const row = this.database.prepare(`UPDATE nomenclature_stock_requests SET status='leased',lease_id=?,lease_until=? WHERE id=(
       SELECT id FROM nomenclature_stock_requests WHERE expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
       ${stockWorkerConditions}
-      ORDER BY ${stockPriority},created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, now, now, ...stockWorkerFlags(version)) as unknown as Row | undefined;
+      ORDER BY ${stockPriority},created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, now, now, version) as unknown as Row | undefined;
     const options = row?.options ? JSON.parse(row.options) as StockOptions : null;
     return row ? { kind: "stock" as const, id: row.id, leaseId: row.lease_id!,
       after: version >= 4 ? decodeStockCursor(row.cursor || null, row.query, { field: row.sort_field, direction: row.sort_direction }, row.options) : row.cursor || null,
@@ -276,6 +317,3 @@ export class StockRequests {
     this.changes.emit("change", row.id, data.status === "completed" ? page : undefined);
   }
 }
-
-export const stockWorkerFlags = (version: number): number[] =>
-  [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((minimum) => Number(version >= minimum));
