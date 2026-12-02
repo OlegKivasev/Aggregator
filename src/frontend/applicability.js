@@ -5,7 +5,7 @@ import { applicabilityFileMaxBytes, decodeApplicabilityFile, parseApplicabilityF
 import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapRepairs } from "./repairs-ui.js?v=purchasing-product-card-1";
+import { bootstrapRepairs } from "./repairs-ui.js?v=remove-test-repairs-1";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=purchasing-product-card-1";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=purchasing-product-card-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
@@ -28,8 +28,6 @@ const repairsUi = bootstrapRepairs({
   onActiveEmpty: () => document.querySelector(".function-tab:not([hidden])")?.click(),
   productPricing,
 });
-const testRepairsFunction = document.querySelector("#test-repairs-function");
-const testRepairsTab = document.querySelector("#test-repairs-function-tab");
 const nomenclatureFunction = document.querySelector("#nomenclature-function");
 const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature();
@@ -202,7 +200,7 @@ const getActiveTab = () => tabs.find((tab) => tab.id === activeTabId);
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", "test-repairs": "testRepairs", nomenclature: "nomenclature", purchasing: "purchasing" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing" };
   if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
     name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
   }
@@ -210,7 +208,6 @@ const setActiveFunction = (name) => {
   if (!isApplicability) oemSidebar?.hide();
   for (const [key, section, button] of [
     ["markup", markupFunction, markupTab], ["applicability", applicabilityFunction, applicabilityTab], ["repairs", repairsFunction, repairsTab],
-    ["test-repairs", testRepairsFunction, testRepairsTab],
     ["nomenclature", nomenclatureFunction, nomenclatureTab],
     ["purchasing", purchasingFunction, purchasingTab],
   ]) {
@@ -1536,7 +1533,6 @@ const loadMakes = async () => {
 markupTab.addEventListener("click", () => setActiveFunction("markup"));
 applicabilityTab.addEventListener("click", () => setActiveFunction("applicability"));
 repairsTab.addEventListener("click", () => setActiveFunction("repairs"));
-testRepairsTab.addEventListener("click", () => setActiveFunction("test-repairs"));
 nomenclatureTab.addEventListener("click", () => setActiveFunction("nomenclature"));
 purchasingTab.addEventListener("click", () => setActiveFunction("purchasing"));
 newApplicabilityTabButton.addEventListener("click", addTab);
@@ -2084,7 +2080,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "test-repairs", "nomenclature", "purchasing"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }

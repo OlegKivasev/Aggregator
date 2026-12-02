@@ -43,8 +43,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: admin })).json()).token;
     const worker = { Authorization: `Bearer ${token}` };
     const claim = async (version, waitSeconds = 0) => {
-      const platform = version >= 11 ? "&testPlatform=false" : "";
-      const response = await request(`${integration}/requests?stock=${version}&waitSeconds=${waitSeconds}${platform}`, { headers: worker });
+      const response = await request(`${integration}/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: worker });
       assert.equal(response.status, 200);
       return (await response.json()).request;
     };

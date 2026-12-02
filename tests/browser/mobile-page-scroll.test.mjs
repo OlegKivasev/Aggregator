@@ -6,12 +6,12 @@ import { test } from "node:test";
 import { chromium } from "playwright";
 
 // Long fictional lists exercise the real renderers without contacting suppliers.
-const repairs = [false, true].flatMap((testPlatform) => Array.from({ length: 36 }, (_, index) => ({
-  documentId: `12345678-abcd-1234-${testPlatform ? "bbbb" : "aaaa"}-${String(index).padStart(12, "0")}`, number: `ЗН-${index}`, date: "2026-11-09T10:00:00",
-  vehicleName: `Toyota Land Cruiser ${index} | А123ВС163`, status: "В работе", testPlatform,
+const repairs = Array.from({ length: 36 }, (_, index) => ({
+  documentId: `12345678-abcd-1234-aaaa-${String(index).padStart(12, "0")}`, number: `ЗН-${index}`, date: "2026-11-09T10:00:00",
+  vehicleName: `Toyota Land Cruiser ${index} | А123ВС163`, status: "В работе",
   counterpartyName: `Организация ${index} с длинным названием ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789`,
   goodsReadiness: { totalPositions: 12, availablePositions: index % 13 },
-})));
+}));
 const offers = Array.from({ length: 36 }, (_, index) => ({ supplier: "armtek", brand: "TEST", article: `A${index}`,
   title: `Тестовая запчасть ${index}`, quantity: 10, price: 100 + index, warehouse: "Тестовый склад",
   deliveryDate: null, deliveryDateApproximate: false, link: "https://etp.armtek.ru/" }));
@@ -102,9 +102,9 @@ async function assertPageScrolls(page, lastRow) {
   assert.ok(bounds.y >= 0 && bounds.y < page.viewportSize().height, "The last item must be reachable by scrolling the page");
 }
 
-test("production and test repairs use full-width cards and page scrolling on mobile, retaining desktop tables", async () => {
+test("repairs use full-width cards and page scrolling on mobile, retaining desktop tables", async () => {
   await withMobilePage(async (page) => {
-    for (const prefix of ["repairs", "test-repairs"]) {
+    for (const prefix of ["repairs"]) {
       await page.locator(`#${prefix}-function-tab`).click();
       await page.waitForFunction((prefix) => document.querySelectorAll(`#${prefix}-rows tr`).length === 36, prefix);
       for (const width of [320, 390, 768, 800]) {

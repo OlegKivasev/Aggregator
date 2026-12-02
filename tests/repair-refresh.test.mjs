@@ -25,15 +25,15 @@ async function withServer(check, authenticated = false) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const request = (path, options) => fetch(origin + path, options);
     const send = (card) => request("/api/integration/1c/repairs", { method: "POST", ...json(card, { Authorization: `Bearer ${secret}` }) });
-    const poll = async (testPlatform = false) => {
-      const response = await request(`/api/integration/1c/repairs/refresh/requests?testPlatform=${testPlatform}&waitSeconds=0`, { headers: { Authorization: `Bearer ${secret}` } });
+    const poll = async () => {
+      const response = await request("/api/integration/1c/repairs/refresh/requests?waitSeconds=0", { headers: { Authorization: `Bearer ${secret}` } });
       assert.equal(response.status, 200); return (await response.json()).request;
     };
-    const create = (ids, testPlatform = false, cookie) => request(`/api/repairs/refresh?testPlatform=${testPlatform}`, { method: "POST", ...json({ documentIds: ids }, cookie ? { Cookie: cookie } : {}) });
+    const create = (ids, cookie) => request("/api/repairs/refresh", { method: "POST", ...json({ documentIds: ids }, cookie ? { Cookie: cookie } : {}) });
     const result = (job, repairs = [], removedDocumentIds = [], extra = {}) => request("/api/integration/1c/repairs/refresh/results", { method: "POST", ...json({
-      requestId: job.id, leaseId: job.leaseId, testPlatform: job.testPlatform, status: "success", repairs, removedDocumentIds, ...extra,
+      requestId: job.id, leaseId: job.leaseId, status: "success", repairs, removedDocumentIds, ...extra,
     }, { Authorization: `Bearer ${secret}` }) });
-    const get = (job, cookie) => request(`/api/repairs/refresh/${job.id}?testPlatform=${job.testPlatform ?? false}`, { headers: cookie ? { Cookie: cookie } : {} });
+    const get = (job, cookie) => request(`/api/repairs/refresh/${job.id}`, { headers: cookie ? { Cookie: cookie } : {} });
     await check({ request, send, poll, create, result, get, path });
   } finally {
     server.closeAllConnections(); await new Promise((resolvePromise) => server.close(resolvePromise));
@@ -46,15 +46,13 @@ async function withServer(check, authenticated = false) {
 
 test("repair refresh requires a live worker and updates only the requested orders after a complete reply", async () => {
   await withServer(async ({ request, send, poll, create, result, get }) => {
-    await send(first); await send(second); await send({ ...first, testPlatform: true });
+    await send(first); await send(second);
     assert.equal((await create([first.documentId])).status, 503);
     assert.equal(await poll(), null);
-    assert.equal((await create([first.documentId], true)).status, 503);
     const created = await create([first.documentId]); assert.equal(created.status, 202);
     const pending = (await created.json()).refresh;
     assert.equal(pending.status, "pending");
     const job = await poll(); assert.deepEqual(job.documentIds, [first.documentId]);
-    assert.equal(job.testPlatform, false);
     assert.equal((await create([second.documentId])).status, 429);
     const fresh = { ...first, vehicleName: "Проверено 1С", goodsReadiness: { totalPositions: 4, availablePositions: 4 }, paymentStatus: "paid", amountDue: 0 };
     assert.equal((await result(job, [fresh])).status, 200);
@@ -62,12 +60,11 @@ test("repair refresh requires a live worker and updates only the requested order
     assert.equal(completed.status, "completed"); assert.deepEqual(completed.repairs, [fresh]);
     const all = (await (await request("/api/repairs")).json()).repairs;
     assert.deepEqual(all.find((card) => card.documentId === second.documentId), second);
-    assert.deepEqual(all.find((card) => card.testPlatform), { ...first, testPlatform: true });
-    assert.deepEqual(all.find((card) => card.documentId === first.documentId && !card.testPlatform), fresh);
+    assert.deepEqual(all.find((card) => card.documentId === first.documentId), fresh);
   });
 });
 
-test("the all-open position expands list and refresh access without exposing completed orders or the other base", async () => {
+test("the all-open position expands list and refresh access without exposing completed orders", async () => {
   await withServer(async ({ request, send, poll, create, result, get }) => {
     const password = "test-admin-password";
     const login = async (fio) => {
@@ -89,22 +86,21 @@ test("the all-open position expands list and refresh access without exposing com
     };
     const senior = await addUser("Старший сотрудник", position.id);
     const usual = await addUser(first.responsibleFio);
-    const listed = async (cookie) => (await request("/api/repairs?testPlatform=false", { headers: { Cookie: cookie } })).json();
+    const listed = async (cookie) => (await request("/api/repairs", { headers: { Cookie: cookie } })).json();
     const own = { ...first, performer: "Механик смены" };
     const openOrder = { ...second, status: "Ожидание", responsibleFio: "Другой сотрудник" };
     const open = { ...openOrder, performer: "Иванов, Петров" };
     const draft = { ...first, documentId: "32345678-abcd-1234-abcd-123456789abc", unposted: true };
     const closed = { ...first, documentId: "42345678-abcd-1234-abcd-123456789abc", status: "зАвЕрШёН" };
-    for (const card of [own, open, draft, closed, { ...open, testPlatform: true }]) assert.equal((await send(card)).status, 200);
+    for (const card of [own, open, draft, closed]) assert.equal((await send(card)).status, 200);
     assert.deepEqual(await listed(usual), { repairs: [first] });
     assert.deepEqual(await listed(senior), { repairs: [first, openOrder, draft], allOpen: true });
-    assert.equal((await request("/api/repairs?testPlatform=true", { headers: { Cookie: senior } })).status, 403);
 
     await poll();
-    assert.equal((await create([closed.documentId], false, senior)).status, 404);
-    assert.equal((await create([draft.documentId], false, usual)).status, 404);
-    assert.equal((await create([open.documentId], false, usual)).status, 404);
-    assert.equal((await create([open.documentId], false, senior)).status, 202);
+    assert.equal((await create([closed.documentId], senior)).status, 404);
+    assert.equal((await create([draft.documentId], usual)).status, 404);
+    assert.equal((await create([open.documentId], usual)).status, 404);
+    assert.equal((await create([open.documentId], senior)).status, 202);
     const job = await poll();
     const fresh = { ...open, status: "На выполнении", performer: "Петров" };
     assert.equal((await (await result(job, [fresh])).json()).status, "completed");
@@ -141,7 +137,7 @@ test("positions use the published 1C status catalog, filter repairs and configur
     assert.equal(employee.status, 201);
     const worker = await login(first.responsibleFio);
     const list = async () => {
-      const response = await request("/api/repairs?testPlatform=false", { headers: worker });
+      const response = await request("/api/repairs", { headers: worker });
       assert.equal(response.status, 200);
       return response.json();
     };
@@ -153,13 +149,13 @@ test("positions use the published 1C status catalog, filter repairs and configur
     assert.deepEqual(await list(), { repairs: [first, review], repairView: { showStatus: false, showAssignee: false } });
 
     const catalogPath = "/api/integration/1c/repairs/statuses";
-    const catalog = { testPlatform: false, statuses: [first.status, review.status, completed.status, "Обратить внимание", first.status] };
+    const catalog = { statuses: [first.status, review.status, completed.status, "Обратить внимание", first.status] };
     const publish = (data, headers) => request(catalogPath, { method: "PUT", ...json(data, headers) });
     const bearer = { Authorization: `Bearer ${secret}` };
     assert.equal((await publish(catalog)).status, 401);
     assert.equal((await publish({ ...catalog, statuses: [""] }, bearer)).status, 400);
     assert.deepEqual(await (await publish(catalog, bearer)).json(), { accepted: true });
-    assert.equal((await publish({ testPlatform: true, statuses: [review.status, other.status] }, bearer)).status, 200);
+    assert.equal((await publish({ statuses: [first.status, review.status, "Обратить внимание", other.status] }, bearer)).status, 200);
     assert.equal((await request("/api/repairs/statuses", { headers: worker })).status, 403);
     assert.deepEqual(await (await request("/api/repairs/statuses", { headers: admin })).json(), {
       statuses: ["В работе", "Готов к проверке", "Обратить внимание", "Отложен до согласования"],
@@ -169,8 +165,8 @@ test("positions use the published 1C status catalog, filter repairs and configur
     await configure("PATCH", { ...position, showAllOpenRepairs: true, repairSettings });
     assert.deepEqual(await list(), { repairs: [review], allOpen: true, repairView: { showStatus: false, showAssignee: true } });
     await poll();
-    assert.equal((await create([first.documentId], false, worker.Cookie)).status, 404);
-    assert.equal((await create([review.documentId], false, worker.Cookie)).status, 202);
+    assert.equal((await create([first.documentId], worker.Cookie)).status, 404);
+    assert.equal((await create([review.documentId], worker.Cookie)).status, 202);
     const job = await poll();
     assert.equal((await result(job, [{ ...review, status: "Обратить внимание" }])).status, 200);
     const updated = (await (await get(job, worker.Cookie)).json()).refresh;
@@ -185,11 +181,9 @@ test("positions use the published 1C status catalog, filter repairs and configur
 
     const database = new DatabaseSync(path);
     try {
-      for (const table of ["repair_cards", "test_repair_cards"]) {
-        const plan = database.prepare(`EXPLAIN QUERY PLAN SELECT document_id FROM ${table}
-          WHERE status IN (SELECT value FROM json_each(?))`).all(JSON.stringify([review.status]));
-        assert.ok(plan.some(({ detail }) => detail.includes(`${table}_status_idx`)));
-      }
+      const plan = database.prepare(`EXPLAIN QUERY PLAN SELECT document_id FROM repair_cards
+        WHERE status IN (SELECT value FROM json_each(?))`).all(JSON.stringify([review.status]));
+      assert.ok(plan.some(({ detail }) => detail.includes("repair_cards_status_idx")));
     } finally {
       database.close();
     }
@@ -265,8 +259,8 @@ test("an administrator can confirm all 23 orders delivered concurrently by 1C wh
       documentId: `${(index + 1).toString(16).padStart(8, "0")}-abcd-1234-abcd-123456789abc`,
       responsibleFio: "Второй сотрудник" }))];
     for (const card of cards) await send(card);
-    await send({ ...first, testPlatform: true }); await poll();
-    assert.equal((await create(cards.map((card) => card.documentId), false, admin)).status, 202);
+    await poll();
+    assert.equal((await create(cards.map((card) => card.documentId), admin)).status, 202);
     const job = await poll();
     assert.equal(job.documentIds.length, 23);
     const fresh = cards.map((card) => ({ ...card, goodsReadiness: { totalPositions: 6, availablePositions: 6 }, amountDue: 9_500.01 }));
@@ -277,18 +271,17 @@ test("an administrator can confirm all 23 orders delivered concurrently by 1C wh
     assert.equal(completed.status, "completed");
     assert.deepEqual(completed.repairs, fresh);
     assert.equal((await (await request("/api/repairs", { headers: { Cookie: admin } })).json()).unverified, undefined);
-    assert.deepEqual((await (await request("/api/repairs?testPlatform=true", { headers: { Cookie: admin } })).json()).repairs, [{ ...first, testPlatform: true }]);
-    assert.deepEqual((await (await request("/api/repairs?testPlatform=false", { headers: { Cookie: employee } })).json()).repairs, [fresh[0]]);
-    assert.equal((await create([first.documentId], false, employee)).status, 202);
+    assert.deepEqual((await (await request("/api/repairs", { headers: { Cookie: employee } })).json()).repairs, [fresh[0]]);
+    assert.equal((await create([first.documentId], employee)).status, 202);
     const employeeJob = await poll();
     assert.deepEqual(employeeJob.documentIds, [first.documentId]);
     await result(employeeJob, [fresh[0]]);
     assert.equal((await (await get(employeeJob, employee)).json()).refresh.status, "completed");
     const closedId = cards[1].documentId;
-    await create([closedId], false, admin);
+    await create([closedId], admin);
     const closingJob = await poll();
     assert.equal((await request("/api/integration/1c/repairs", { method: "DELETE",
-      ...json({ documentId: closedId, testPlatform: false }, { Authorization: `Bearer ${secret}` }) })).status, 200);
+      ...json({ documentId: closedId }, { Authorization: `Bearer ${secret}` }) })).status, 200);
     await result(closingJob, [], [closedId]);
     const closed = (await (await get(closingJob, admin)).json()).refresh;
     assert.equal(closed.status, "completed");
@@ -299,7 +292,7 @@ test("an administrator can confirm all 23 orders delivered concurrently by 1C wh
 test("repair leases, cancellation, expiry and worker authorization reject late or unrelated results", async () => {
   await withServer(async ({ request, send, poll, create, result, get, path }) => {
     await send(first); await poll();
-    assert.equal((await request("/api/integration/1c/repairs/refresh/requests?testPlatform=false&waitSeconds=0")).status, 401);
+    assert.equal((await request("/api/integration/1c/repairs/refresh/requests?waitSeconds=0")).status, 401);
     await create([first.documentId]); const old = await poll();
     const db = new DatabaseSync(path);
     db.prepare("UPDATE repair_refresh_requests SET lease_until=? WHERE id=?").run(Date.now() - 1, old.id);
@@ -309,7 +302,7 @@ test("repair leases, cancellation, expiry and worker authorization reject late o
     assert.equal((await result(next, [first])).status, 200);
     assert.equal((await result(next, [{ ...first, vehicleName: "Другой ответ" }])).status, 409);
     await create([first.documentId]); const cancelled = await poll();
-    assert.equal((await request(`/api/repairs/refresh/${cancelled.id}?testPlatform=false`, { method: "DELETE" })).status, 200);
+    assert.equal((await request(`/api/repairs/refresh/${cancelled.id}`, { method: "DELETE" })).status, 200);
     assert.equal((await result(cancelled, [first])).status, 409);
     assert.equal((await (await get(cancelled)).json()).refresh.status, "cancelled");
     await create([first.documentId]); const expired = await poll();
@@ -329,15 +322,14 @@ test("repair refresh enforces permissions, document responsibility and request o
     }
     const one = await login("Первый сотрудник", "test-user-password"), two = await login("Второй сотрудник", "test-user-password"), denied = await login("Нет доступа", "test-user-password");
     await send(first); await send({ ...second, responsibleFio: "Второй сотрудник" }); await poll();
-    assert.equal((await create([first.documentId], false, denied)).status, 403);
-    assert.equal((await create([first.documentId], true, one)).status, 403);
-    assert.equal((await create([second.documentId], false, one)).status, 404);
-    const created = await create([first.documentId], false, one); assert.equal(created.status, 202);
+    assert.equal((await create([first.documentId], denied)).status, 403);
+    assert.equal((await create([second.documentId], one)).status, 404);
+    const created = await create([first.documentId], one); assert.equal(created.status, 202);
     const job = await poll();
     assert.equal((await get(job, two)).status, 404);
     assert.equal((await get(job, admin)).status, 404);
-    assert.equal((await request(`/api/repairs/refresh/${job.id}?testPlatform=false&waitSeconds=20`, { headers: { Cookie: two } })).status, 404);
-    assert.equal((await request(`/api/repairs/refresh/${job.id}?testPlatform=false`, { method: "DELETE", headers: { Cookie: two } })).status, 404);
+    assert.equal((await request(`/api/repairs/refresh/${job.id}?waitSeconds=20`, { headers: { Cookie: two } })).status, 404);
+    assert.equal((await request(`/api/repairs/refresh/${job.id}`, { method: "DELETE", headers: { Cookie: two } })).status, 404);
     await result(job, [{ ...first, responsibleFio: "Второй сотрудник" }]);
     const refreshed = (await (await get(job, one)).json()).refresh;
     assert.deepEqual(refreshed.repairs, []); assert.deepEqual(refreshed.removedDocumentIds, [first.documentId]);
@@ -345,20 +337,20 @@ test("repair refresh enforces permissions, document responsibility and request o
   }, true);
 });
 
-test("repair refresh validates request bounds and mode without exposing the integration secret", async () => {
+test("repair refresh validates request bounds without exposing the integration secret", async () => {
   await withServer(async ({ request, send, poll, create }) => {
     await send(first); await poll();
     for (const ids of [[], [first.documentId, first.documentId], Array(201).fill(first.documentId), ["invalid-id"], ["00000000-0000-0000-0000-000000000000"]]) {
       assert.equal((await create(ids)).status, 400);
     }
-    assert.equal((await request("/api/repairs/refresh", { method: "POST", ...json({ documentIds: [first.documentId] }) })).status, 400);
-    const bad = await request("/api/integration/1c/repairs/refresh/requests?testPlatform=false&waitSeconds=21", { headers: { Authorization: `Bearer ${secret}` } });
+    const bad = await request("/api/integration/1c/repairs/refresh/requests?waitSeconds=21", { headers: { Authorization: `Bearer ${secret}` } });
     assert.equal(bad.status, 400); assert.equal((await bad.text()).includes(secret), false);
+    assert.equal((await request("/api/integration/1c/repairs/refresh/requests?testPlatform=false&waitSeconds=0", { headers: { Authorization: `Bearer ${secret}` } })).status, 400);
     for (const query of ["waitSeconds=21", "waitSeconds=-1", "waitSeconds=1&waitSeconds=2", "testPlatform=false", "unknown=1"]) {
-      assert.equal((await request(`/api/repairs/refresh/${first.documentId}?testPlatform=false&${query}`)).status, 400);
+      assert.equal((await request(`/api/repairs/refresh/${first.documentId}?${query}`)).status, 400);
     }
     assert.equal((await request("/api/repairs?waitSeconds=1")).status, 400);
-    assert.equal((await request("/api/repairs/refresh?testPlatform=false&waitSeconds=1", { method: "POST", ...json({ documentIds: [first.documentId] }) })).status, 400);
+    assert.equal((await request("/api/repairs/refresh?waitSeconds=1", { method: "POST", ...json({ documentIds: [first.documentId] }) })).status, 400);
   });
 });
 
@@ -368,7 +360,7 @@ test("browser long polls wake on a confirmed result or cancellation", async () =
     const job = await poll();
     const controller = new AbortController();
     let settled = false;
-    const waiting = request(`/api/repairs/refresh/${job.id}?testPlatform=false&waitSeconds=20`, { signal: controller.signal })
+    const waiting = request(`/api/repairs/refresh/${job.id}?waitSeconds=20`, { signal: controller.signal })
       .then(async (response) => { settled = true; assert.equal(response.status, 200); return (await response.json()).refresh; });
     try {
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -376,12 +368,12 @@ test("browser long polls wake on a confirmed result or cancellation", async () =
       await result(job, [first]);
       assert.equal((await waiting).status, "completed");
       const started = performance.now();
-      assert.equal((await (await request(`/api/repairs/refresh/${job.id}?testPlatform=false&waitSeconds=20`)).json()).refresh.status, "completed");
+      assert.equal((await (await request(`/api/repairs/refresh/${job.id}?waitSeconds=20`)).json()).refresh.status, "completed");
       assert.ok(performance.now() - started < 1000, "already completed results must not wait");
       await create([first.documentId]); const cancelled = await poll();
-      const cancelledWait = request(`/api/repairs/refresh/${cancelled.id}?testPlatform=false&waitSeconds=20`, { signal: controller.signal });
+      const cancelledWait = request(`/api/repairs/refresh/${cancelled.id}?waitSeconds=20`, { signal: controller.signal });
       await new Promise((resolve) => setTimeout(resolve, 30));
-      await request(`/api/repairs/refresh/${cancelled.id}?testPlatform=false`, { method: "DELETE" });
+      await request(`/api/repairs/refresh/${cancelled.id}`, { method: "DELETE" });
       assert.equal((await (await cancelledWait).json()).refresh.status, "cancelled");
       assert.equal((await (await get(cancelled)).json()).refresh.status, "cancelled");
     } finally { controller.abort(); }
@@ -409,19 +401,19 @@ test("browser waits release capacity on disconnect and shutdown without cancelli
   const refreshes = new RepairRefreshService(db, () => [first], () => "version", () => {});
   const disconnect = new AbortController();
   try {
-    refreshes.claim(false);
-    const job = refreshes.create({ documentIds: [first.documentId] }, false, "owner");
-    const wait = (signal) => refreshes.getWhenReady(job.id, false, "owner", undefined, signal, 20_000);
+    refreshes.claim();
+    const job = refreshes.create({ documentIds: [first.documentId] }, "owner");
+    const wait = (signal) => refreshes.getWhenReady(job.id, "owner", undefined, signal, 20_000);
     const waiting = Array.from({ length: 100 }, () => wait(disconnect.signal));
     await assert.rejects(wait(disconnect.signal), { statusCode: 429 });
     disconnect.abort();
     assert.ok((await Promise.all(waiting)).every((result) => result.status === "pending"));
-    assert.equal(refreshes.get(job.id, false, "owner").status, "pending");
+    assert.equal(refreshes.get(job.id, "owner").status, "pending");
     const afterDisconnect = wait(new AbortController().signal);
-    refreshes.cancel(job.id, false, "owner");
+    refreshes.cancel(job.id, "owner");
     assert.equal((await afterDisconnect).status, "cancelled");
-    const next = refreshes.create({ documentIds: [first.documentId] }, false, "owner");
-    const stopping = refreshes.getWhenReady(next.id, false, "owner", undefined, new AbortController().signal, 20_000);
+    const next = refreshes.create({ documentIds: [first.documentId] }, "owner");
+    const stopping = refreshes.getWhenReady(next.id, "owner", undefined, new AbortController().signal, 20_000);
     refreshes.close();
     assert.equal((await stopping).status, "pending");
   } finally { disconnect.abort(); refreshes.close(); db.close(); }
@@ -432,12 +424,12 @@ test("refresh timing separates waiting for 1C from reading and sending the resul
   let now = 1_000_000;
   const refreshes = new RepairRefreshService(db, () => [first], () => "version", () => {}, () => now);
   try {
-    refreshes.claim(false);
-    refreshes.create({ documentIds: [first.documentId] }, false, "owner");
+    refreshes.claim();
+    refreshes.create({ documentIds: [first.documentId] }, "owner");
     now += 2300;
-    const job = refreshes.claim(false);
+    const job = refreshes.claim();
     now += 5100;
-    const result = refreshes.complete({ requestId: job.id, leaseId: job.leaseId, testPlatform: false,
+    const result = refreshes.complete({ requestId: job.id, leaseId: job.leaseId,
       status: "success", repairs: [first], removedDocumentIds: [] });
     assert.equal(result.status, "completed");
     assert.equal(result.timing.queueMs, 2300);
@@ -450,7 +442,7 @@ test("offline failures remain unverified across page reads and ordinary imports;
   await withServer(async ({ request, send, poll, create, result, get }) => {
     await send(first);
     assert.equal((await create([first.documentId])).status, 503);
-    assert.deepEqual((await (await request("/api/repairs")).json()).unverified, [{ documentId: first.documentId, testPlatform: false }]);
+    assert.deepEqual((await (await request("/api/repairs")).json()).unverified, [first.documentId]);
     await send({ ...first, goodsReadiness: { totalPositions: 8, availablePositions: 8 } });
     assert.equal((await (await request("/api/repairs")).json()).unverified.length, 1);
     await poll(); await create([first.documentId]); const job = await poll();

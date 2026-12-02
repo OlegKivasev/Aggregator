@@ -133,14 +133,14 @@ test("refresh reads only visible orders from 1C, animates, hides uncertain data 
     const headers = { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" };
     const send = async (card) => { assert.equal((await request("/api/integration/1c/repairs", { method: "POST", headers, body: JSON.stringify(card) })).status, 200); };
     const poll = async (wait = 0) => {
-      const response = await request(`/api/integration/1c/repairs/refresh/requests?testPlatform=false&waitSeconds=${wait}`, { headers });
+      const response = await request(`/api/integration/1c/repairs/refresh/requests?waitSeconds=${wait}`, { headers });
       assert.equal(response.status, 200); return (await response.json()).request;
     };
     const complete = async (job, repairs, removedDocumentIds = []) => {
       assert.equal((await request("/api/integration/1c/repairs/refresh/results", { method: "POST", headers,
-        body: JSON.stringify({ requestId: job.id, leaseId: job.leaseId, testPlatform: false, status: "success", repairs, removedDocumentIds }) })).status, 200);
+        body: JSON.stringify({ requestId: job.id, leaseId: job.leaseId, status: "success", repairs, removedDocumentIds }) })).status, 200);
     };
-    await send(first); await send(second); await send({ ...first, testPlatform: true }); await poll();
+    await send(first); await send(second); await poll();
     browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors = []; page.on("pageerror", (error) => errors.push(error.message));
@@ -169,7 +169,6 @@ test("refresh reads only visible orders from 1C, animates, hides uncertain data 
     t.diagnostic(`Local click to waiting 1C worker receiving the job: ${Math.round(performance.now() - clickStarted)} ms`);
     await awaitingResult;
     assert.deepEqual(job.documentIds, [first.documentId]);
-    assert.equal(job.testPlatform, false);
     const progress = page.locator("#repairs-feedback");
     assert.equal(await progress.textContent(), "Обновляем данные из 1С…");
     assert.equal(await page.locator("#repairs-function").getAttribute("aria-busy"), "true");
@@ -193,7 +192,7 @@ test("refresh reads only visible orders from 1C, animates, hides uncertain data 
     assert.equal(await page.locator("#repairs-rows .repairs-payment-detail").count(), 0);
     assert.equal(await page.locator("#repairs-search").inputValue(), "Toyota");
     assert.equal(await page.locator("#repairs-refresh").isEnabled(), true);
-    const stored = (await (await request("/api/repairs?testPlatform=false")).json()).repairs;
+    const stored = (await (await request("/api/repairs")).json()).repairs;
     assert.deepEqual(stored.find((card) => card.documentId === second.documentId), second);
 
     const next = poll(20); await page.locator("#repairs-refresh").click();
@@ -238,7 +237,7 @@ test("refresh reads only visible orders from 1C, animates, hides uncertain data 
 
     // If the POST never reaches the server, this tab must still hide unconfirmed data after reload.
     await page.locator("#repairs-search").fill("Toyota");
-    await page.route("**/api/repairs/refresh?*", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+    await page.route("**/api/repairs/refresh", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
     await page.locator("#repairs-refresh").click();
     await progress.getByText(/Произошёл сбой обновления/).waitFor();
     assert.equal((await (await request("/api/repairs")).json()).unverified, undefined);

@@ -31,7 +31,7 @@ export class NomenclatureService {
   private closed = false;
   private readonly now: () => number;
   private readonly stock: StockRequests;
-  private readonly stockWorkers = new Map<string, { version: number; testPlatform: boolean | null; seen: number }>();
+  private readonly stockWorkers = new Map<number, number>();
   private observedStockVersion: number | null = null;
 
   constructor(path: string, now: () => number = Date.now) {
@@ -116,12 +116,12 @@ export class NomenclatureService {
     this.stock.notify();
   }
 
-  stockVersion(testPlatform?: boolean): number | null {
+  stockVersion(): number | null {
     let version: number | null = null;
     const now = this.now();
-    for (const [key, worker] of this.stockWorkers) {
-      if (now - worker.seen >= onlineMs) this.stockWorkers.delete(key);
-      else if (testPlatform === undefined || testPlatform === worker.testPlatform) version = Math.max(version ?? 0, worker.version);
+    for (const [workerVersion, seen] of this.stockWorkers) {
+      if (now - seen >= onlineMs) this.stockWorkers.delete(workerVersion);
+      else version = Math.max(version ?? 0, workerVersion);
     }
     return version;
   }
@@ -134,11 +134,10 @@ export class NomenclatureService {
     if (!connection.online) throw new NomenclatureError(503, "source_offline", "Нет связи с сервером 1С. Проверьте подключение и серверное задание поиска.");
     const purchase = options?.supplierOrders;
     const view = options?.productCard?.view;
-    const testPlatform = options?.productCard?.testPlatform ?? options?.incomingDetails?.testPlatform;
-    const required = purchase?.view === "users" || purchase?.view === "addProduct" ? 16 : options?.pricingStock ? 15 : purchase?.view === "counterparties" ? 14 : view === "progressive" ? 13 : view === "preview" || view === "details" ? 12 : options?.productCard || options?.salesCount || testPlatform !== undefined ? 11
+    const required = purchase?.view === "users" || purchase?.view === "addProduct" ? 16 : options?.pricingStock ? 15 : purchase?.view === "counterparties" ? 14 : view === "progressive" ? 13 : view === "preview" || view === "details" ? 12 : options?.productCard || options?.salesCount ? 11
       : purchase?.view === "listPage" ? 10 : purchase ? 9 : options?.incomingDetails ? 8 : options?.inventory ? 7 : options?.searchMode ? 6 : options ? 5 : sort.field !== "id" ? 4 : query.includes(" ") ? 3 : query ? 2 : 1;
     const checkWorker = () => {
-      const version = this.stockVersion(options?.pricingStock ? false : testPlatform);
+      const version = this.stockVersion();
       if (options?.pricingStock && (version ?? 0) < required) {
         throw new NomenclatureError(503, "stock_unsupported", "Проверка наличия в проценке пока недоступна.");
       }
@@ -233,15 +232,14 @@ export class NomenclatureService {
     return this.claimForWorker(token, version);
   }
 
-  claimForWorker(token: string | undefined, version: number, testPlatform: boolean | null = null) {
+  claimForWorker(token: string | undefined, version: number) {
     this.heartbeat(token);
     const previousVersion = this.stockVersion();
-    const previousPlatformVersion = this.stockVersion(testPlatform ?? undefined);
-    this.stockWorkers.set(JSON.stringify([version, testPlatform]), { version, testPlatform, seen: this.now() });
+    this.stockWorkers.set(version, this.now());
     const currentVersion = this.stockVersion();
     const changed = currentVersion !== previousVersion || currentVersion !== this.observedStockVersion;
     this.observedStockVersion = currentVersion;
-    if (changed || previousPlatformVersion !== this.stockVersion(testPlatform ?? undefined)) this.stock.notify();
+    if (changed) this.stock.notify();
     this.cleanup();
     const now = this.now();
     if (version > 0) {
@@ -253,14 +251,14 @@ export class NomenclatureService {
         SELECT 'stock' AS kind, id, created_at, ${stockPriority} AS priority FROM nomenclature_stock_requests
           WHERE expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
           ${stockWorkerConditions}
-        ) ORDER BY priority,created_at,id LIMIT 1`).get(source, now, now, now, now, ...stockWorkerFlags(version, testPlatform));
-      if (oldest?.kind === "stock") return this.stock.claim(version, testPlatform);
+        ) ORDER BY priority,created_at,id LIMIT 1`).get(source, now, now, now, now, ...stockWorkerFlags(version));
+      if (oldest?.kind === "stock") return this.stock.claim(version);
     }
     const row = this.database.prepare(`UPDATE nomenclature_lookups SET status='leased', lease_id=?, lease_until=? WHERE id=(
       SELECT id FROM nomenclature_lookups WHERE source_id=? AND expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
       ORDER BY created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, source, now, now) as unknown as LookupRow | undefined;
     return row ? { id: row.id, leaseId: row.lease_id!, barcode: row.barcode, expiresAt: new Date(row.expires_at).toISOString() }
-      : version > 0 ? this.stock.claim(version, testPlatform) : null;
+      : version > 0 ? this.stock.claim(version) : null;
   }
 
   complete(token: string | undefined, data: LookupResult & { requestId: string; leaseId: string }): void {

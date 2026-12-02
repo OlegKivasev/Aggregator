@@ -25,7 +25,7 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     const origin = `http://127.0.0.1:${server.address().port}`;
     const sourceStatuses = await fetch(`${origin}/api/integration/1c/repairs/statuses`, { method: "PUT",
       headers: { Authorization: `Bearer ${repairSecret}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ testPlatform: false, statuses: ["В работе", "Готов к проверке", "Обратить внимание", "Отложен до согласования"] }) });
+      body: JSON.stringify({ statuses: ["В работе", "Готов к проверке", "Обратить внимание", "Отложен до согласования"] }) });
     assert.equal(sourceStatuses.status, 200);
     browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -238,7 +238,7 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await page.locator("#applicability-function-tab").isVisible(), true);
 
     // Each sole permission must win over an inaccessible saved section, including empty repairs.
-    for (const [permission, section] of [["markup", "markup"], ["applicability", "applicability"], ["repairs", "repairs"], ["testRepairs", "test-repairs"], ["nomenclature", "nomenclature"]]) {
+    for (const [permission, section] of [["markup", "markup"], ["applicability", "applicability"], ["repairs", "repairs"], ["nomenclature", "nomenclature"]]) {
       await login("Администратор", "test-admin-password");
       const users = await (await context.request.get(`${origin}/api/users`)).json();
       const user = users.users.find((user) => user.fio === "Петров Пётр Петрович");

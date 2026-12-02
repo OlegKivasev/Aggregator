@@ -1,6 +1,6 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards } from "./repair-search.js?v=repair-statuses-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=purchasing-product-card-1";
+import { createRepairOrderView } from "./repair-order-view.js?v=remove-test-repairs-1";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
@@ -9,24 +9,27 @@ const orderMetaColumns = [
 const orderSignals = new Map([["готов к проверке", "review"], ["обратить внимание", "attention"]]);
 
 export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
-  const views = [false, true].map((testPlatform) => {
-    const prefix = testPlatform ? "test-repairs" : "repairs";
-    const section = document.querySelector(`#${prefix}-function`);
-    const rows = document.querySelector(`#${prefix}-rows`);
-    const feedback = document.querySelector(`#${prefix}-feedback`);
-    const count = document.querySelector(`#${prefix}-count`);
-    const refreshButton = document.querySelector(`#${prefix}-refresh`);
-    const tab = document.querySelector(`#${prefix}-function-tab`);
-    const search = document.querySelector(`#${prefix}-search`);
-    return { testPlatform, prefix, section, rows, feedback, count, refreshButton, tab, search,
-      extendedStatuses: false, showStatus: false, showAssignee: false, repairs: null, failed: false, unverified: new Set() };
-  });
-  let activeView;
+  const view = {
+    section: document.querySelector("#repairs-function"),
+    rows: document.querySelector("#repairs-rows"),
+    feedback: document.querySelector("#repairs-feedback"),
+    count: document.querySelector("#repairs-count"),
+    refreshButton: document.querySelector("#repairs-refresh"),
+    tab: document.querySelector("#repairs-function-tab"),
+    search: document.querySelector("#repairs-search"),
+    extendedStatuses: false,
+    showStatus: false,
+    showAssignee: false,
+    repairs: null,
+    failed: false,
+    unverified: new Set(),
+  };
+  let active = false;
   let loading = false;
   let loaded = false;
   let refreshTimer;
   let refreshRequested = false;
-  let pendingLiveView;
+  let pendingLive = false;
   let liveController;
   let liveRequest;
   let liveGeneration = 0;
@@ -35,17 +38,17 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
   let authUser = initialAuthState?.user ?? null;
-  const verificationKey = (view) => `autoservice.repairs-unverified.${authUser?.id ?? "shared"}.${view.testPlatform}`;
-  const rememberVerification = (view) => {
+  const verificationKey = () => `autoservice.repairs-unverified.${authUser?.id ?? "shared"}`;
+  const rememberVerification = () => {
     try {
-      if (view.unverified.size) sessionStorage.setItem(verificationKey(view), JSON.stringify([...view.unverified]));
-      else if (view.failed && view.repairs === null) sessionStorage.setItem(verificationKey(view), "true");
-      else sessionStorage.removeItem(verificationKey(view));
+      if (view.unverified.size) sessionStorage.setItem(verificationKey(), JSON.stringify([...view.unverified]));
+      else if (view.failed && view.repairs === null) sessionStorage.setItem(verificationKey(), "true");
+      else sessionStorage.removeItem(verificationKey());
     } catch { /* SQLite also preserves requests that reached the server. */ }
   };
-  const restoreVerification = (view, repairs) => {
+  const restoreVerification = (repairs) => {
     try {
-      const stored = JSON.parse(sessionStorage.getItem(verificationKey(view)) ?? "[]");
+      const stored = JSON.parse(sessionStorage.getItem(verificationKey()) ?? "[]");
       for (const id of stored === true ? repairs.map((card) => card.documentId) : Array.isArray(stored) ? stored : []) {
         if (typeof id === "string") view.unverified.add(id);
       }
@@ -218,7 +221,6 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       || !validReadiness(card.goodsReadiness) || fresh && !card.goodsReadiness
       || card.urgentReturnDays !== undefined && (!Number.isSafeInteger(card.urgentReturnDays) || card.urgentReturnDays < 0 || card.urgentReturnDays > 5)
       || !validPayment(card) || !validPaymentOptions(card.paymentOptions)
-      || (card.testPlatform !== undefined && typeof card.testPlatform !== "boolean")
       || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(card.date))) {
       throw new Error("Invalid repairs response");
     }
@@ -228,17 +230,17 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     if (!response.ok) throw new Error("Repairs request failed");
     const payload = await response.json();
     const repairs = parseRepairs(payload);
-    if (payload.unverified !== undefined && (!Array.isArray(payload.unverified) || payload.unverified.some((item) => !item
-      || typeof item.documentId !== "string" || typeof item.testPlatform !== "boolean"))) throw new Error("Invalid verification state");
+    if (payload.unverified !== undefined && (!Array.isArray(payload.unverified)
+      || payload.unverified.some((item) => typeof item !== "string"))) throw new Error("Invalid verification state");
     const allOpen = payload.allOpen === true;
     return { repairs, unverified: payload.unverified ?? [], extendedStatuses: allOpen || Boolean(payload.repairView),
       showStatus: payload.repairView?.showStatus ?? allOpen, showAssignee: payload.repairView?.showAssignee ?? allOpen };
   };
 
-  const renderRows = (view) => {
-    const { rows, count, testPlatform, search, repairs } = view;
+  const renderRows = () => {
+    const { rows, count, search, repairs } = view;
     const visible = filterRepairCards(repairs, search.value, view);
-    if (visible.some((card) => view.unverified.has(card.documentId))) { invalidateView(view, []); return; }
+    if (visible.some((card) => view.unverified.has(card.documentId))) { invalidateView([]); return; }
     view.failed = false;
     const fragment = document.createDocumentFragment();
     const metaColumns = orderMetaColumns.filter(([, , , flag]) => view[flag]);
@@ -258,7 +260,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       open.setAttribute("aria-label", `Открыть заказ-наряд ${card.number}, ${name || card.counterpartyName || ""}`);
       open.append(vehicle);
       vehicleCell.append(open);
-      open.addEventListener("click", () => orderView.open(card, testPlatform, open));
+      open.addEventListener("click", () => orderView.open(card, open));
       if (plate) {
         const registration = document.createElement("span");
         registration.className = "repairs-vehicle-plate";
@@ -285,31 +287,31 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     }
     rows.replaceChildren(fragment);
     if (!repairs.length) showMessage(rows, view.extendedStatuses ? "По текущему отбору заказ-нарядов нет."
-      : testPlatform ? "Тестовых заказ-нарядов в работе нет." : "Заказ-нарядов в работе нет.");
+      : "Заказ-нарядов в работе нет.");
     else if (!visible.length) showMessage(rows, "По вашему запросу заказ-наряды не найдены.");
     count.textContent = search.value.trim() ? `${visible.length} из ${repairs.length}` : String(repairs.length);
     count.hidden = false;
   };
 
-  const renderView = (view, repairs) => {
+  const renderView = (repairs) => {
     const { feedback, tab } = view;
     view.repairs = repairs;
-    renderRows(view);
+    renderRows();
     if (!view.failed) { feedback.textContent = ""; delete feedback.dataset.tone; }
     const singleForm = !authUser?.isAdmin && authUser?.permissions?.length === 1;
     tab.hidden = !view.failed && repairs.length === 0 && !singleForm;
   };
 
-  const invalidateView = (view, ids = view.repairs?.map((card) => card.documentId) ?? []) => {
+  const invalidateView = (ids = view.repairs?.map((card) => card.documentId) ?? []) => {
     for (const id of ids) view.unverified.add(id);
     view.failed = true;
-    rememberVerification(view);
+    rememberVerification();
     view.count.hidden = true;
     view.feedback.dataset.tone = "error";
     view.feedback.textContent = failureMessage;
     showMessage(view.rows, "Актуальные данные недоступны.");
   };
-  const paintBusy = (view, busy) => {
+  const paintBusy = (busy) => {
     view.section.classList.toggle("is-refreshing", busy);
     view.section.setAttribute("aria-busy", String(busy));
     view.refreshButton.disabled = busy;
@@ -318,37 +320,36 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
   };
   const finishRefresh = () => {
     loading = false;
-    if (pendingLiveView) {
-      const view = pendingLiveView;
-      pendingLiveView = undefined;
+    if (pendingLive) {
+      pendingLive = false;
       refreshRequested = false;
-      void refresh({ live: true, target: view });
+      void refresh({ live: true });
     } else if (refreshRequested) { refreshRequested = false; void refresh({ background: true }); }
     else scheduleRefresh();
   };
-  const refreshLive = async (view) => {
+  const refreshLive = async () => {
     // If the initial list failed, discover its permitted IDs before requesting fresh data.
     if (view.repairs === null) {
       loading = true;
       clearRefreshTimer();
       const generation = liveGeneration;
-      paintBusy(view, true);
+      paintBusy(true);
       try {
-        const payload = await readRepairs(await fetch(`/api/repairs?testPlatform=${view.testPlatform}`, {
+        const payload = await readRepairs(await fetch("/api/repairs", {
           cache: "no-store", signal: AbortSignal.timeout(15_000),
         }));
         if (generation !== liveGeneration) return;
         setScope(view, payload);
         view.repairs = payload.repairs;
-        restoreVerification(view, payload.repairs);
-        for (const item of payload.unverified) if (item.testPlatform === view.testPlatform) view.unverified.add(item.documentId);
+        restoreVerification(payload.repairs);
+        for (const id of payload.unverified) view.unverified.add(id);
       } catch {
-        if (generation === liveGeneration) { invalidateView(view); paintBusy(view, false); finishRefresh(); }
+        if (generation === liveGeneration) { invalidateView(); paintBusy(false); finishRefresh(); }
         return;
       }
       if (generation !== liveGeneration) return;
       loading = false;
-      paintBusy(view, false);
+      paintBusy(false);
     }
     // Freeze the visible subset. An order outside the current search is never requested.
     const visible = filterRepairCards(view.repairs ?? [], view.search.value, view);
@@ -364,10 +365,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     const controller = new AbortController();
     liveController = controller;
     const current = () => attempt === liveGeneration;
-    const route = `/api/repairs/refresh?testPlatform=${view.testPlatform}`;
-    paintBusy(view, true);
+    const route = "/api/repairs/refresh";
+    paintBusy(true);
     for (const id of ids) view.unverified.add(id);
-    rememberVerification(view);
+    rememberVerification();
     view.count.hidden = true;
     view.feedback.dataset.tone = "loading";
     view.feedback.textContent = "Обновляем данные из 1С…";
@@ -383,7 +384,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
         let created = await createBatch(batch, signal);
         if (created.status === 404) {
           // The background sender may have already removed a closed order.
-          const latest = await readRepairs(await fetch(`/api/repairs?testPlatform=${view.testPlatform}`, { cache: "no-store", signal }));
+          const latest = await readRepairs(await fetch("/api/repairs", { cache: "no-store", signal }));
           if (!current()) return;
           if (latest.extendedStatuses !== view.extendedStatuses) throw new Error("Repair scope changed");
           const stillVisible = new Set(latest.repairs.map((card) => card.documentId));
@@ -397,7 +398,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
         let result = (await created.json()).refresh;
         const requestId = result?.id;
         if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/i.test(requestId)) throw new Error("Invalid refresh ID");
-        const requestRoute = `/api/repairs/refresh/${requestId}?testPlatform=${view.testPlatform}`;
+        const requestRoute = `/api/repairs/refresh/${requestId}`;
         if (!current()) { void fetch(requestRoute, { method: "DELETE", keepalive: true }).catch(() => {}); return; }
         liveRequest = requestRoute;
         const deadline = Math.min(Date.parse(result.expiresAt), Date.now() + 60_000);
@@ -405,7 +406,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
         while (result.status === "pending") {
           if (Date.now() >= deadline) throw new Error("Refresh timeout");
           // The server replies as soon as 1C commits the result, without a polling delay.
-          const response = await fetch(`${requestRoute}&waitSeconds=20`, { cache: "no-store", signal });
+          const response = await fetch(`${requestRoute}?waitSeconds=20`, { cache: "no-store", signal });
           if (!response.ok) throw new Error("Refresh poll failed");
           result = (await response.json()).refresh;
           if (!current()) return;
@@ -416,8 +417,9 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
         const covered = [...cards.map((card) => card.documentId), ...result.removedDocumentIds];
         const requested = new Set(batch);
         if (covered.length !== batch.length || new Set(covered).size !== batch.length || covered.some((id) => !requested.has(id))
-          || cards.some((card) => (card.testPlatform === true) !== view.testPlatform
-            || (view.extendedStatuses ? /^заверш[её]н$/iu.test(card.status.trim()) : card.status !== "В работе"))) throw new Error("Incomplete refresh");
+          || cards.some((card) => view.extendedStatuses ? /^заверш[её]н$/iu.test(card.status.trim()) : card.status !== "В работе")) {
+          throw new Error("Incomplete refresh");
+        }
         for (const card of cards) fresh.set(card.documentId, card);
         liveRequest = undefined;
       }
@@ -428,51 +430,45 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
         else if (fresh.has(card.documentId)) repairs.push(fresh.get(card.documentId));
       }
       for (const id of ids) view.unverified.delete(id);
-      rememberVerification(view);
-      renderView(view, repairs);
+      rememberVerification();
+      renderView(repairs);
       if (!view.failed) {
         view.feedback.dataset.tone = "success";
         view.feedback.textContent = "Показанные заказ-наряды обновлены.";
       }
-      if (activeView?.tab.hidden) onActiveEmpty?.();
+      if (active && view.tab.hidden) onActiveEmpty?.();
     } catch {
-      if (current()) invalidateView(view, ids);
+      if (current()) invalidateView(ids);
     } finally {
       if (current()) {
         if (liveRequest) void fetch(liveRequest, { method: "DELETE", keepalive: true }).catch(() => {});
         liveRequest = undefined;
         liveController = undefined;
-        paintBusy(view, false);
+        paintBusy(false);
         finishRefresh();
       }
     }
   };
 
-  async function refresh({ background = false, live = false, target = activeView } = {}) {
+  async function refresh({ background = false, live = false } = {}) {
     if (!authReady) return;
     if (loading) {
-      if (live) pendingLiveView = target;
+      if (live) pendingLive = true;
       else refreshRequested = true;
       return;
     }
-    if (live && target) return refreshLive(target);
-    loading = true;
-    clearRefreshTimer();
-    const generation = liveGeneration;
-    const view = activeView;
-    const requestedViews = !authReady || authUser?.isAdmin
-      ? views
-      : views.filter(({ testPlatform }) => authUser?.permissions?.includes(testPlatform ? "testRepairs" : "repairs"));
-    if (!requestedViews.length) {
-      loading = false;
+    if (live) return refreshLive();
+    const canRead = authUser?.isAdmin || authUser?.permissions?.includes("repairs");
+    if (!canRead) {
       scheduleRefresh();
       return;
     }
-    for (const { refreshButton, section } of views) {
-      refreshButton.disabled = true;
-      section.setAttribute("aria-busy", "true");
-    }
-    if (view && !view.failed && (!background || !loaded)) {
+    loading = true;
+    clearRefreshTimer();
+    const generation = liveGeneration;
+    view.refreshButton.disabled = true;
+    view.section.setAttribute("aria-busy", "true");
+    if (active && !view.failed && (!background || !loaded)) {
       const { feedback, count, rows } = view;
       feedback.textContent = "Загрузка…";
       delete feedback.dataset.tone;
@@ -480,42 +476,32 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       showMessage(rows, "Загрузка заказ-нарядов…");
     }
     try {
-      const combined = !authReady || authUser?.isAdmin;
-      const responses = combined
-        ? [await fetch("/api/repairs", { cache: "no-store", signal: AbortSignal.timeout(15_000) })]
-        : await Promise.all(requestedViews.map(({ testPlatform }) => fetch(`/api/repairs?testPlatform=${testPlatform}`, {
-          cache: "no-store", signal: AbortSignal.timeout(15_000),
-        })));
-      const payloads = await Promise.all(responses.map(readRepairs));
+      const response = await fetch("/api/repairs", {
+        cache: "no-store", signal: AbortSignal.timeout(15_000),
+      });
+      const payload = await readRepairs(response);
       if (generation !== liveGeneration) return;
-      for (const [index, currentView] of requestedViews.entries()) {
-        // A cache read cannot repair a failed request to 1C or restore unconfirmed values.
-        const payload = combined ? payloads[0] : payloads[index];
-        setScope(currentView, payload);
-        const repairs = payload.repairs
-          .filter((card) => (card.testPlatform === true) === currentView.testPlatform);
-        restoreVerification(currentView, repairs);
-        for (const item of payload.unverified) if (item.testPlatform === currentView.testPlatform) currentView.unverified.add(item.documentId);
-        renderView(currentView, repairs);
-      }
+      // A cache read cannot repair a failed request to 1C or restore unconfirmed values.
+      setScope(view, payload);
+      restoreVerification(payload.repairs);
+      for (const id of payload.unverified) view.unverified.add(id);
+      renderView(payload.repairs);
       loaded = true;
-      if (activeView?.tab.hidden) onActiveEmpty?.();
+      if (active && view.tab.hidden) onActiveEmpty?.();
     } catch {
-      if (!view || generation !== liveGeneration) return;
-      invalidateView(view);
+      if (!active || generation !== liveGeneration) return;
+      invalidateView();
     } finally {
       if (generation !== liveGeneration) return;
-      for (const { refreshButton, section } of views) {
-        refreshButton.disabled = false;
-        section.setAttribute("aria-busy", "false");
-      }
+      view.refreshButton.disabled = false;
+      view.section.setAttribute("aria-busy", "false");
       finishRefresh();
     }
   }
 
   const setActive = (value) => {
-    activeView = views.find((view) => view.prefix === value);
-    if (activeView && !document.hidden) void refresh({ background: true });
+    active = value === "repairs";
+    if (active && !document.hidden) void refresh({ background: true });
   };
 
   const resume = () => {
@@ -532,25 +518,21 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     if (liveRequest) void fetch(liveRequest, { method: "DELETE", keepalive: true }).catch(() => {});
     liveRequest = undefined;
     liveController = undefined;
-    pendingLiveView = undefined;
+    pendingLive = false;
     loading = false;
     loaded = false;
-    for (const view of views) {
-      setScope(view);
-      view.failed = false; view.repairs = null; view.unverified.clear(); view.rows.replaceChildren(); paintBusy(view, false);
-    }
+    setScope(view);
+    view.failed = false; view.repairs = null; view.unverified.clear(); view.rows.replaceChildren(); paintBusy(false);
     authReady = true;
     authUser = event.detail ?? null;
     void refresh();
   });
-  for (const view of views) {
-    view.refreshButton.addEventListener("click", () => { void refresh({ live: true, target: view }); });
-    view.search.addEventListener("input", () => {
-      if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
-        renderRows(view);
-        if (!view.failed && view.feedback.dataset.tone === "error") { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
-      }
-    });
-  }
+  view.refreshButton.addEventListener("click", () => { void refresh({ live: true }); });
+  view.search.addEventListener("input", () => {
+    if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
+      renderRows();
+      if (!view.failed && view.feedback.dataset.tone === "error") { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
+    }
+  });
   return { setActive, start: resume };
 }

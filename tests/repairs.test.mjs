@@ -83,12 +83,10 @@ test("repair payment status accepts only 1C contract values and leaves legacy ca
   }
 });
 
-test("1C payment changes round-trip, persist, and remain independent for both repair platforms", async () => {
+test("1C payment changes round-trip, persist, and clear with older full cards", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start }) => {
     const production = { ...card, paymentStatus: "payment_required", amountDue: 20_500 };
-    const testCard = { ...card, testPlatform: true, paymentStatus: "paid", amountDue: 0 };
     assert.deepEqual(await (await send(baseUrl, production)).json(), { repair: production });
-    assert.deepEqual(await (await send(baseUrl, testCard)).json(), { repair: testCard });
     for (const metadata of [{ paymentStatus: "partially_paid" }, { paymentStatus: "partially_paid", amountDue: 0 },
       { paymentStatus: "paid", amountDue: 1 }, { paymentStatus: "payment_required", amountDue: -1 }]) {
       const response = await send(baseUrl, { ...card, ...metadata });
@@ -104,23 +102,20 @@ test("1C payment changes round-trip, persist, and remain independent for both re
     const restarted = await start();
     baseUrl = restarted.baseUrl;
     const list = async () => (await (await fetch(`${baseUrl}/api/repairs`)).json()).repairs;
-    assert.deepEqual(await list(), [production, testCard]);
+    assert.deepEqual(await list(), [production]);
     const partial = { ...production, paymentStatus: "partially_paid", amountDue: 10_500.29 };
     assert.deepEqual(await (await send(baseUrl, partial)).json(), { repair: partial });
-    assert.deepEqual(await list(), [partial, testCard]);
+    assert.deepEqual(await list(), [partial]);
     const paid = { ...production, paymentStatus: "paid", amountDue: 0 };
     await send(baseUrl, paid);
-    assert.deepEqual(await list(), [paid, testCard]);
+    assert.deepEqual(await list(), [paid]);
     // A complete older payload must clear the status rather than leave a stale "paid" label.
     await send(baseUrl, card);
-    assert.deepEqual(await list(), [card, testCard]);
-    const testDebt = { ...testCard, paymentStatus: "partially_paid", amountDue: 0.29 };
-    await send(baseUrl, testDebt);
-    assert.deepEqual(await list(), [card, testDebt]);
+    assert.deepEqual(await list(), [card]);
   });
 });
 
-test("1C payment options validate, persist independently, and clear with older full cards", async () => {
+test("1C payment options validate, persist, and clear with older full cards", async () => {
   const paymentOptions = { cardAmountDue: 10_500.29, cashAmountDue: 9_500.01, cashDiscountPercent: 4.88 };
   const detailed = { ...card, paymentStatus: "partially_paid", amountDue: 9_500.01, paymentOptions };
   assert.deepEqual(parseRepairCard(detailed), detailed);
@@ -135,25 +130,23 @@ test("1C payment options validate, persist independently, and clear with older f
   const repriced = { ...detailed, amountDue: 100, paymentOptions: { cardAmountDue: 100, cashAmountDue: 110, cashDiscountPercent: 0 } };
   assert.deepEqual(parseRepairCard(repriced), repriced);
   await withServer(secret, async ({ baseUrl, close }, { start }) => {
-    const testCard = { ...detailed, testPlatform: true, paymentStatus: "paid", amountDue: 0,
-      paymentOptions: { cardAmountDue: 0, cashAmountDue: 0, cashDiscountPercent: 5 } };
-    for (const value of [detailed, testCard]) assert.deepEqual(await (await send(baseUrl, value)).json(), { repair: value });
+    assert.deepEqual(await (await send(baseUrl, detailed)).json(), { repair: detailed });
     await close();
     baseUrl = (await start()).baseUrl;
     const list = async () => (await (await fetch(`${baseUrl}/api/repairs`)).json()).repairs;
-    assert.deepEqual(await list(), [detailed, testCard]);
+    assert.deepEqual(await list(), [detailed]);
     const invalid = await send(baseUrl, { ...detailed, paymentOptions: { ...paymentOptions, cashAmountDue: -1 } });
     assert.equal(invalid.status, 400);
-    assert.deepEqual(await list(), [detailed, testCard]);
+    assert.deepEqual(await list(), [detailed]);
     const legal = { ...detailed, paymentOptions: { cardAmountDue: 10_500.29, cashAmountDue: null, cashDiscountPercent: null } };
     assert.deepEqual(await (await send(baseUrl, legal)).json(), { repair: legal });
-    assert.deepEqual(await list(), [legal, testCard]);
+    assert.deepEqual(await list(), [legal]);
     await send(baseUrl, card);
-    assert.deepEqual(await list(), [card, testCard]);
+    assert.deepEqual(await list(), [card]);
   });
 });
 
-test("two-status SQLite migration preserves both repair platforms, unknown debts, metadata and restart behavior", async () => {
+test("two-status SQLite migration preserves production cards, drops obsolete test_repair_cards, and keeps metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "repair-payment-migration-"));
   const path = join(directory, "test.sqlite");
   const old = new DatabaseSync(path);
@@ -173,20 +166,18 @@ test("two-status SQLite migration preserves both repair platforms, unknown debts
   let repository;
   try {
     repository = new SqliteRepairRepository(path);
-    assert.deepEqual(repository.list(), [stored, { ...stored, testPlatform: true }]);
+    assert.deepEqual(repository.list(), [stored]);
     const partial = { ...stored, paymentStatus: "partially_paid", amountDue: 10_500.29 };
     repository.save(partial);
     repository.close();
     repository = new SqliteRepairRepository(path);
-    assert.deepEqual(repository.list(), [partial, { ...stored, testPlatform: true }]);
-    const testPartial = { ...partial, testPlatform: true, amountDue: 0.29 };
-    repository.save(testPartial);
+    assert.deepEqual(repository.list(), [partial]);
     const paid = { ...partial, paymentStatus: "paid", amountDue: 0 };
     repository.save(paid);
-    assert.deepEqual(repository.list(), [paid, testPartial]);
+    assert.deepEqual(repository.list(), [paid]);
     const read = new DatabaseSync(path);
     try {
-      assert.equal(read.prepare("SELECT amount_due_minor FROM test_repair_cards").get().amount_due_minor, 29);
+      assert.equal(read.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='test_repair_cards'").get(), undefined);
       assert.equal(read.prepare("SELECT value FROM unrelated_data").get().value, "keep");
     } finally { read.close(); }
   } finally { repository?.close(); await rm(directory, { recursive: true, force: true }); }
@@ -247,10 +238,8 @@ test("HTTP repairs starts empty, atomically upserts by UUID, sorts and survives 
     assert.equal(created.status, 200);
     assert.equal(created.headers.get("cache-control"), "no-store");
     assert.deepEqual(await created.json(), { repair: card });
-    // The 1C acknowledgement treats omitted testPlatform as the production mode.
-    const explicitProduction = await send(baseUrl, { ...card, testPlatform: false });
-    assert.equal(explicitProduction.status, 200);
-    assert.deepEqual(await explicitProduction.json(), { repair: card });
+    assert.equal((await send(baseUrl, { ...card, testPlatform: false })).status, 400);
+    assert.equal((await send(baseUrl, { ...card, testPlatform: true })).status, 400);
     const updated = { ...card, number: "ТЕСТ-2", date: "2026-11-04T08:15:00", vehicleName: "Другой контрагент", status: "В работе" };
     const updates = await Promise.all(Array.from({ length: 8 }, () => send(baseUrl, { ...updated, documentId: card.documentId.toUpperCase() })));
     assert.ok(updates.every((response) => response.status === 200));
@@ -307,33 +296,18 @@ test("HTTP repair import authorizes before reading the body and validates method
 });
 
 
-test("test platform isolates copied UUIDs, survives restart and cleanup can never delete working cards", async () => {
-  await withServer(secret, async ({ baseUrl, close }, { start }) => {
+test("removed test platform endpoint is rejected and testPlatform field is rejected", async () => {
+  await withServer(secret, async ({ baseUrl }) => {
     assert.equal((await send(baseUrl, card)).status, 200);
-    const testCard = { ...card, status: "В работе", testPlatform: true };
-    const acceptedTest = await send(baseUrl, testCard);
-    assert.equal(acceptedTest.status, 200);
-    assert.deepEqual(await acceptedTest.json(), { repair: testCard });
-    const updatedTest = { ...testCard, vehicleName: "Обновлённая тестовая машина" };
-    assert.equal((await send(baseUrl, updatedTest)).status, 200);
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [card, updatedTest] });
-    for (const value of [null, "true", 1, [], {}]) {
+    for (const value of [true, false, null, "true", 1, [], {}]) {
       assert.equal((await send(baseUrl, { ...card, testPlatform: value })).status, 400);
     }
-    const cleanup = (options = {}) => fetch(`${baseUrl}/api/integration/1c/repairs/test`, {
+    const removed = await fetch(`${baseUrl}/api/integration/1c/repairs/test`, {
       method: "DELETE", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ confirmTestCleanup: true }), ...options,
+      body: JSON.stringify({ confirmTestCleanup: true }),
     });
-    assert.equal((await cleanup({ headers: { "Content-Type": "application/json" } })).status, 401);
-    for (const body of ["{}", "null", "[]", JSON.stringify({ confirmTestCleanup: false }), JSON.stringify({ confirmTestCleanup: true, production: true })]) {
-      assert.equal((await cleanup({ body })).status, 400);
-    }
-    assert.deepEqual(await (await cleanup()).json(), { deleted: 1 });
-    assert.deepEqual(await (await cleanup()).json(), { deleted: 0 });
+    assert.ok(removed.status === 404 || removed.status === 405);
     assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [card] });
-    await close();
-    const restarted = await start();
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [card] });
   });
 });
 
@@ -345,7 +319,7 @@ test("integration status verifies the server secret without requiring or creatin
     const response = await fetch(url, { headers: { Authorization: `Bearer ${secret}` } });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await response.json(), { ready: true, cards: { production: 0, test: 0 } });
+    assert.deepEqual(await response.json(), { ready: true, cards: { production: 0 } });
     assert.equal((await fetch(url, { method: "POST" })).status, 405);
     assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
   });
@@ -368,22 +342,16 @@ test("repair contacts are optional independent fields with bounded safe text", (
   }
 });
 
-test("repair contacts survive both stores and restart, and disappear when 1C removes them", async () => {
+test("repair contacts survive restart, and disappear when 1C removes them", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start }) => {
     const contacts = { contactName: "Анна Тестовая", contactPhone: "89277261454" };
-    for (const testPlatform of [false, true]) {
-      const value = { ...card, ...contacts, ...(testPlatform ? { testPlatform } : {}) };
-      assert.equal((await send(baseUrl, value)).status, 200);
-    }
+    assert.equal((await send(baseUrl, { ...card, ...contacts })).status, 200);
     await close();
     const restarted = await start();
     assert.deepEqual((await (await fetch(`${restarted.baseUrl}/api/repairs`)).json()).repairs,
-      [{ ...card, ...contacts }, { ...card, ...contacts, testPlatform: true }]);
-    for (const value of [card, { ...card, testPlatform: true }]) {
-      assert.equal((await send(restarted.baseUrl, value)).status, 200);
-    }
-    assert.deepEqual((await (await fetch(`${restarted.baseUrl}/api/repairs`)).json()).repairs,
-      [card, { ...card, testPlatform: true }]);
+      [{ ...card, ...contacts }]);
+    assert.equal((await send(restarted.baseUrl, card)).status, 200);
+    assert.deepEqual((await (await fetch(`${restarted.baseUrl}/api/repairs`)).json()).repairs, [card]);
   });
 });
 
@@ -400,22 +368,18 @@ test("legal repair cards validate counterparty and retain an honest empty contra
   assert.throws(() => parseRepairCard({ ...card, vehicleName: "" }), RepairValidationError);
 });
 
-test("only In Progress repairs are listed and status changes hide, persist and restore each platform", async () => {
+test("only In Progress repairs are listed and status changes hide, persist and restore", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start }) => {
     const legal = { ...card, vehicleName: "Автомобиль по договору", counterpartyName: 'ООО «Тестовая организация»' };
-    const testCard = { ...legal, vehicleName: "Тестовая машина", testPlatform: true };
-    for (const value of [legal, testCard]) {
-      const response = await send(baseUrl, value);
-      assert.deepEqual(await response.json(), { repair: value });
-    }
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [legal, testCard] });
+    const response = await send(baseUrl, legal);
+    assert.deepEqual(await response.json(), { repair: legal });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [legal] });
     for (const status of ["Завершен", "Ожидание", "Принят", "в работе", "В работе!"]) {
-      const response = await send(baseUrl, { ...legal, status });
-      assert.equal(response.status, 200);
-      assert.equal((await response.json()).repair.status, status);
-      assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [testCard] });
+      const updated = await send(baseUrl, { ...legal, status });
+      assert.equal(updated.status, 200);
+      assert.equal((await updated.json()).repair.status, status);
+      assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
     }
-    assert.equal((await send(baseUrl, { ...testCard, status: "Завершен" })).status, 200);
     await close();
     const restarted = await start();
     assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [] });
@@ -426,7 +390,7 @@ test("only In Progress repairs are listed and status changes hide, persist and r
   });
 });
 
-test("existing repair SQLite migrates both tables without losing active or hidden cards", async () => {
+test("existing repair SQLite migrates repair_cards without losing active or hidden cards and drops test_repair_cards", async () => {
   const directory = await mkdtemp(join(tmpdir(), "aggregator-repairs-migration-"));
   const path = join(directory, "garage.sqlite");
   const original = new DatabaseSync(path);
@@ -445,19 +409,17 @@ test("existing repair SQLite migrates both tables without losing active or hidde
   let repository;
   try {
     repository = new SqliteRepairRepository(path);
-    assert.deepEqual(repository.list(), [card, { ...card, testPlatform: true }]);
+    assert.deepEqual(repository.list(), [card]);
     const legal = { ...card, vehicleName: "Договор", counterpartyName: "ООО Тест" };
     repository.save(legal);
-    repository.save({ ...legal, testPlatform: true, counterpartyName: "ООО Тестовая копия" });
     repository.close();
     repository = new SqliteRepairRepository(path);
-    assert.deepEqual(repository.list(), [legal, { ...legal, testPlatform: true, counterpartyName: "ООО Тестовая копия" }]);
+    assert.deepEqual(repository.list(), [legal]);
     const inspection = new DatabaseSync(path);
     try {
-      for (const table of ["repair_cards", "test_repair_cards"]) {
-        assert.equal(inspection.prepare(`SELECT count(*) AS count FROM ${table}`).get().count, 2);
-        assert.equal(inspection.prepare(`SELECT status FROM ${table} WHERE number = 'ТЕСТ-СКРЫТ'`).get().status, "Завершен");
-      }
+      assert.equal(inspection.prepare("SELECT count(*) AS count FROM repair_cards").get().count, 2);
+      assert.equal(inspection.prepare("SELECT status FROM repair_cards WHERE number = 'ТЕСТ-СКРЫТ'").get().status, "Завершен");
+      assert.equal(inspection.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='test_repair_cards'").get(), undefined);
       assert.equal(inspection.prepare("SELECT value FROM unrelated_data").get().value, "preserved");
     } finally { inspection.close(); }
   } finally {
@@ -479,13 +441,11 @@ test("goods readiness accepts verified empty/full/partial position counts and re
   for (const goodsReadiness of invalid) assert.throws(() => parseRepairCard({ ...card, goodsReadiness }), /goodsReadiness:/);
 });
 
-test("HTTP readiness and urgent return persist separately for test/live cards and clear on newer snapshots", async () => {
+test("HTTP readiness and urgent return persist and clear on newer snapshots", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start, reports }) => {
     const partial = { ...card, goodsReadiness: { totalPositions: 5, availablePositions: 2 }, urgentReturnDays: 0 };
-    const fullTest = { ...card, testPlatform: true, goodsReadiness: { totalPositions: 5, availablePositions: 5 }, urgentReturnDays: 5 };
     assert.deepEqual(await (await send(baseUrl, partial)).json(), { repair: partial });
-    assert.deepEqual(await (await send(baseUrl, fullTest)).json(), { repair: fullTest });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [partial, fullTest] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [partial] });
     for (const goodsReadiness of [null, { totalPositions: 1, availablePositions: 2 }]) {
       const invalid = await send(baseUrl, { ...card, goodsReadiness });
       assert.equal(invalid.status, 400);
@@ -496,20 +456,20 @@ test("HTTP readiness and urgent return persist separately for test/live cards an
       assert.equal(invalid.status, 400);
       assert.match((await invalid.json()).message, /^urgentReturnDays:/);
     }
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [partial, fullTest] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [partial] });
     await close();
     const restarted = await start();
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [partial, fullTest] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [partial] });
     const empty = { ...card, goodsReadiness: { totalPositions: 0, availablePositions: 0 } };
     assert.deepEqual(await (await send(restarted.baseUrl, empty)).json(), { repair: empty });
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [empty, fullTest] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [empty] });
     assert.equal((await send(restarted.baseUrl, card)).status, 200);
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [card, fullTest] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [card] });
     assert.deepEqual(reports, []);
   });
 });
 
-test("source removes an ineligible repair by UUID with strict authentication, test isolation, idempotency and durable counts", async () => {
+test("source removes an ineligible repair by UUID with strict authentication, idempotency and durable counts", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start }) => {
     const remove = (origin, body, token = secret) => fetch(`${origin}/api/integration/1c/repairs`, {
       method: "DELETE", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -519,46 +479,38 @@ test("source removes an ineligible repair by UUID with strict authentication, te
       headers: { Authorization: `Bearer ${secret}` },
     })).json();
     await send(baseUrl, card);
-    await send(baseUrl, { ...card, testPlatform: true });
     assert.equal((await remove(baseUrl, { documentId: card.documentId }, "wrong")).status, 401);
-    for (const body of [null, [], {}, { documentId: "wrong" }, { documentId: card.documentId, testPlatform: "true" },
+    for (const body of [null, [], {}, { documentId: "wrong" }, { documentId: card.documentId, testPlatform: false },
       { documentId: card.documentId, confirmTestCleanup: true }, { documentId: card.documentId, posted: false }]) {
       assert.equal((await remove(baseUrl, body)).status, 400);
     }
-    assert.deepEqual(await status(baseUrl), { ready: true, cards: { production: 1, test: 1 } });
-    const identity = { documentId: card.documentId, testPlatform: true };
-    const response = await remove(baseUrl, identity);
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await response.json(), { ...identity, deleted: 1 });
-    assert.deepEqual(await (await remove(baseUrl, identity)).json(), { ...identity, deleted: 0 });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [card] });
+    assert.deepEqual(await status(baseUrl), { ready: true, cards: { production: 1 } });
     await close();
     const restarted = await start();
-    assert.deepEqual(await status(restarted.baseUrl), { ready: true, cards: { production: 1, test: 0 } });
-    assert.deepEqual(await (await remove(restarted.baseUrl, { documentId: card.documentId })).json(), {
-      documentId: card.documentId, testPlatform: false, deleted: 1,
-    });
-    assert.deepEqual(await status(restarted.baseUrl), { ready: true, cards: { production: 0, test: 0 } });
+    assert.deepEqual(await status(restarted.baseUrl), { ready: true, cards: { production: 1 } });
+    const response = await remove(restarted.baseUrl, { documentId: card.documentId });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), { documentId: card.documentId, deleted: 1 });
+    assert.deepEqual(await (await remove(restarted.baseUrl, { documentId: card.documentId })).json(), { documentId: card.documentId, deleted: 0 });
+    assert.deepEqual(await status(restarted.baseUrl), { ready: true, cards: { production: 0 } });
     assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [] });
     assert.equal((await send(restarted.baseUrl, card)).status, 200);
     assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [card] });
   });
 });
 
-test("platform counts and explicitly confirmed production cleanup remain isolated across restart", async () => {
+test("card counts and explicitly confirmed production cleanup persist across restart", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start }) => {
     const headers = { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" };
     const status = () => fetch(`${baseUrl}/api/integration/1c/repairs/status`, { headers }).then((response) => response.json());
     const cleanup = (options = {}) => fetch(`${baseUrl}/api/integration/1c/repairs/production`, {
       method: "DELETE", headers, body: JSON.stringify({ confirmProductionCleanup: true }), ...options,
     });
-    const testCard = { ...card, testPlatform: true };
-    await send(baseUrl, testCard);
-    assert.deepEqual(await status(), { ready: true, cards: { production: 0, test: 1 } });
+    assert.deepEqual(await status(), { ready: true, cards: { production: 0 } });
     await send(baseUrl, card);
     await send(baseUrl, card);
-    assert.deepEqual(await status(), { ready: true, cards: { production: 1, test: 1 } });
+    assert.deepEqual(await status(), { ready: true, cards: { production: 1 } });
     assert.equal((await cleanup({ headers: { "Content-Type": "application/json" } })).status, 401);
     assert.equal((await cleanup({ headers: { ...headers, "Content-Type": "text/plain" } })).status, 415);
     for (const body of ["{", "null", "[]", "{}", JSON.stringify({ confirmTestCleanup: true }),
@@ -569,24 +521,22 @@ test("platform counts and explicitly confirmed production cleanup remain isolate
     const wrongMethod = await fetch(`${baseUrl}/api/integration/1c/repairs/production`, { headers });
     assert.equal(wrongMethod.status, 405);
     assert.equal(wrongMethod.headers.get("allow"), "DELETE");
-    assert.deepEqual(await status(), { ready: true, cards: { production: 1, test: 1 } });
+    assert.deepEqual(await status(), { ready: true, cards: { production: 1 } });
     assert.deepEqual(await (await cleanup()).json(), { deleted: 1 });
     assert.deepEqual(await (await cleanup()).json(), { deleted: 0 });
-    assert.deepEqual(await status(), { ready: true, cards: { production: 0, test: 1 } });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [testCard] });
+    assert.deepEqual(await status(), { ready: true, cards: { production: 0 } });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
     await close();
     const restarted = await start();
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [testCard] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [] });
   });
 });
 
-test("repair rechecks accept current 1C metadata and safely remove only the selected UUID and platform", async () => {
+test("repair rechecks accept current 1C metadata and safely remove only the selected UUID", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start }) => {
     const detailed = { ...card, counterpartyName: "Тестовое юридическое лицо",
       goodsReadiness: { totalPositions: 3, availablePositions: 1 } };
     assert.deepEqual(await (await send(baseUrl, detailed)).json(), { repair: detailed });
-    const testCard = { ...detailed, testPlatform: true, goodsReadiness: { totalPositions: 3, availablePositions: 3 } };
-    await send(baseUrl, testCard);
     const other = { ...card, documentId: "22345678-abcd-1234-abcd-123456789abc", number: "ТЕСТ-2" };
     await send(baseUrl, other);
     for (const goodsReadiness of [null, [], {}, { totalPositions: 1, availablePositions: 2 },
@@ -601,27 +551,27 @@ test("repair rechecks accept current 1C metadata and safely remove only the sele
     await close();
     const restarted = await start();
     baseUrl = restarted.baseUrl;
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [detailed, testCard, other] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [detailed, other] });
     const remove = (payload, options = {}) => fetch(`${baseUrl}/api/integration/1c/repairs`, {
       method: "DELETE", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload), ...options,
     });
-    const selection = { documentId: card.documentId, testPlatform: false };
+    const selection = { documentId: card.documentId };
     assert.equal((await remove(selection, { headers: { "Content-Type": "application/json" } })).status, 401);
-    for (const payload of [null, [], {}, { testPlatform: false }, { ...selection, testPlatform: "false" },
+    for (const payload of [null, [], {}, { testPlatform: false }, { ...selection, testPlatform: false },
       { ...selection, extra: true }, { ...selection, documentId: "not-a-uuid" }]) {
       assert.equal((await remove(payload)).status, 400);
     }
     assert.deepEqual(await (await remove(selection)).json(), { ...selection, deleted: 1 });
     assert.deepEqual(await (await remove(selection)).json(), { ...selection, deleted: 0 });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [testCard, other] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [other] });
     // A full replacement also removes obsolete optional metadata.
-    await send(baseUrl, { ...card, testPlatform: true });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [{ ...card, testPlatform: true }, other] });
+    await send(baseUrl, card);
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [card, other] });
   });
 });
 
-test("repair metadata migration preserves existing production and test rows", async () => {
+test("repair metadata migration preserves existing production rows and drops obsolete test rows", async () => {
   const directory = await mkdtemp(join(tmpdir(), "aggregator-repairs-migration-"));
   const path = join(directory, "repairs.sqlite");
   const legacy = new DatabaseSync(path);
@@ -635,12 +585,12 @@ test("repair metadata migration preserves existing production and test rows", as
   let repository;
   try {
     repository = new SqliteRepairRepository(path);
-    assert.deepEqual(repository.list(), [card, { ...card, testPlatform: true }]);
+    assert.deepEqual(repository.list(), [card]);
     const updated = { ...card, goodsReadiness: { totalPositions: 0, availablePositions: 0 }, paymentStatus: "paid" };
     repository.save(updated);
     repository.close();
     repository = new SqliteRepairRepository(path);
-    assert.deepEqual(repository.list(), [updated, { ...card, testPlatform: true }]);
+    assert.deepEqual(repository.list(), [updated]);
   } finally {
     repository?.close();
     await rm(directory, { recursive: true, force: true });
@@ -648,7 +598,7 @@ test("repair metadata migration preserves existing production and test rows", as
 });
 
 for (const schema of ["original", "regressed", "mixed"]) {
-  test(`readiness recovery preserves ${schema} SQLite data in both platforms without another 1C export`, async () => {
+  test(`readiness recovery preserves ${schema} SQLite data without another 1C export`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "aggregator-readiness-recovery-"));
     const path = join(directory, "repairs.sqlite");
     const stored = { ...card, vehicleName: "Машина из договора", counterpartyName: "Тестовый автопарк",
@@ -678,17 +628,15 @@ for (const schema of ["original", "regressed", "mixed"]) {
     let repository;
     try {
       repository = new SqliteRepairRepository(path);
-      const expected = [stored, { ...stored, testPlatform: true },
-        ...(schema === "mixed" ? [untouched, { ...untouched, testPlatform: true }] : [])];
+      const expected = [stored, ...(schema === "mixed" ? [untouched] : [])];
       assert.deepEqual(repository.list(), expected);
-      assert.deepEqual(repository.counts(), { production: expected.length / 2, test: expected.length / 2 });
+      assert.deepEqual(repository.counts(), { production: expected.length });
       const inspection = new DatabaseSync(path);
       try {
-        for (const table of ["repair_cards", "test_repair_cards"]) {
-          const columns = inspection.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
-          assert.ok(columns.includes("goods_total_positions") && columns.includes("goods_available_positions"));
-          assert.ok(!columns.includes("total_positions") && !columns.includes("available_positions"));
-        }
+        const columns = inspection.prepare("PRAGMA table_info(repair_cards)").all().map((column) => column.name);
+        assert.ok(columns.includes("goods_total_positions") && columns.includes("goods_available_positions"));
+        assert.ok(!columns.includes("total_positions") && !columns.includes("available_positions"));
+        assert.equal(inspection.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='test_repair_cards'").get(), undefined);
         assert.equal(inspection.prepare("SELECT value FROM unrelated_data").get().value, "preserved");
       } finally { inspection.close(); }
       const updated = { ...stored, goodsReadiness: { totalPositions: 5, availablePositions: 5 } };

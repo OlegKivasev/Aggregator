@@ -236,12 +236,12 @@ test("nomenclature routes enforce form access, administrator settings and reques
   }, true);
 });
 
-test("pricing resolves one bounded batch through the production worker and returns only matches", async () => {
+test("pricing resolves one bounded batch through the worker and returns only matches", async () => {
   await withServer(async ({ request }) => {
     const token = await key(request);
     const headers = { Authorization: `Bearer ${token}` };
-    const pollWorker = async (version, testPlatform, waitSeconds = 0) => {
-      const response = await request(`/api/integration/1c/nomenclature/requests?waitSeconds=${waitSeconds}&stock=${version}&testPlatform=${testPlatform}`, { headers });
+    const pollWorker = async (version, waitSeconds = 0) => {
+      const response = await request(`/api/integration/1c/nomenclature/requests?waitSeconds=${waitSeconds}&stock=${version}`, { headers });
       assert.equal(response.status, 200);
       return (await response.json()).request;
     };
@@ -252,16 +252,14 @@ test("pricing resolves one bounded batch through the production worker and retur
       { article: "'l30914248", brand: "MA.ZDA" },
       { article: "L30914248", brand: "MAZDA" },
     ];
-    await pollWorker(14, false);
-    await pollWorker(15, true);
+    await pollWorker(14);
     assert.equal((await (await checkStock(items)).json()).code, "stock_unsupported");
     assert.equal((await checkStock(Array(65).fill(items[0]))).status, 400);
-    assert.equal(await pollWorker(15, false), null);
+    assert.equal(await pollWorker(15), null);
     const waiting = checkStock(items);
-    const job = await pollWorker(15, false, 2);
+    const job = await pollWorker(15, 2);
     assert.deepEqual(job.options.pricingStock, [{ article: "L309-14-248", brand: "MAZDA" }, { article: "Z-2", brand: "BETA" }]);
-    assert.equal(await pollWorker(15, true), null);
-    assert.equal(await pollWorker(14, false), null);
+    assert.equal(await pollWorker(14), null);
     const send = (pricingStock) => request("/api/integration/1c/nomenclature/stock-results", { method: "POST", ...json({
       requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, pricingStock,
     }, headers) });
@@ -276,7 +274,7 @@ test("pricing resolves one bounded batch through the production worker and retur
         { article: "Z-2", brand: "BETA", kind: "replacement" },
       ],
     });
-    assert.equal(await pollWorker(15, false), null, "a batch completes in one worker job");
+    assert.equal(await pollWorker(15), null, "a batch completes in one worker job");
   });
 });
 

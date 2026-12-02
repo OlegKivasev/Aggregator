@@ -124,11 +124,7 @@ function requiredPermission(url: URL): UserPermission | "admin" | null {
   if (pathname === "/api/repairs/statuses") return "admin";
   if (pathname === "/api/users" || pathname.startsWith("/api/vk-notifications") || pathname.startsWith("/api/notifications/vk")
     || pathname.startsWith("/api/suppliers/") && !pathname.endsWith("/sessions/validate")) return "admin";
-  if (pathname === "/api/repairs" || pathname.startsWith("/api/repairs/refresh")) {
-    if (url.searchParams.get("testPlatform") === "true") return "testRepairs";
-    if (url.searchParams.get("testPlatform") === "false") return "repairs";
-    return "admin";
-  }
+  if (pathname === "/api/repairs" || pathname.startsWith("/api/repairs/refresh")) return "repairs";
   if (pathname.startsWith("/api/applicability/")) return "applicability";
   if (pathname === "/api/nomenclature/settings" || pathname === "/api/nomenclature/1c-users") return "admin";
   if (pathname.startsWith("/api/nomenclature/")) return "nomenclature";

@@ -21,7 +21,6 @@ export interface RepairCard {
   // Accepted in replies from earlier 1C workers.
   performer?: string;
   unposted?: true;
-  testPlatform?: boolean;
   counterpartyName?: string;
   contactName?: string;
   contactPhone?: string;
@@ -34,7 +33,7 @@ export interface RepairCard {
 
 export class RepairValidationError extends Error {}
 
-const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "testPlatform", "counterpartyName", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "paymentOptions"];
+const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyName", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "paymentOptions"];
 
 export interface RepairAccess {
   responsibleFio?: string;
@@ -112,16 +111,15 @@ function parseDocumentId(payload: Record<string, unknown>): string {
   return documentId;
 }
 
-export function parseRepairRemoval(value: unknown): { documentId: string; testPlatform: boolean } {
+export function parseRepairRemoval(value: unknown): { documentId: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new RepairValidationError("Требуется JSON-объект идентификатора ремонта.");
   }
   const payload = value as Record<string, unknown>;
-  if (Object.keys(payload).some((key) => !["documentId", "testPlatform"].includes(key))
-    || (payload.testPlatform !== undefined && typeof payload.testPlatform !== "boolean")) {
-    throw new RepairValidationError("Допустимы documentId и логический testPlatform.");
+  if (Object.keys(payload).some((key) => key !== "documentId")) {
+    throw new RepairValidationError("Допустим только documentId.");
   }
-  return { documentId: parseDocumentId(payload), testPlatform: payload.testPlatform === true };
+  return { documentId: parseDocumentId(payload) };
 }
 
 export function parseRepairCard(value: unknown): RepairCard {
@@ -131,9 +129,6 @@ export function parseRepairCard(value: unknown): RepairCard {
   const payload = value as Record<string, unknown>;
   if (Object.keys(payload).some((key) => !fields.includes(key))) {
     throw new RepairValidationError(`Допустимы только поля ${fields.join(", ")}.`);
-  }
-  if (payload.testPlatform !== undefined && typeof payload.testPlatform !== "boolean") {
-    throw new RepairValidationError("testPlatform: требуется логическое значение true или false.");
   }
   const { urgentReturnDays } = payload;
   if (urgentReturnDays !== undefined && (typeof urgentReturnDays !== "number" || !Number.isSafeInteger(urgentReturnDays)
@@ -179,7 +174,6 @@ export function parseRepairCard(value: unknown): RepairCard {
     ...(responsibleFio !== undefined ? { responsibleFio } : {}),
     ...(performer !== undefined ? { performer } : {}),
     ...(payload.unposted === true ? { unposted: true } : {}),
-    ...(payload.testPlatform === true ? { testPlatform: true } : {}),
     ...(counterpartyName !== undefined ? { counterpartyName } : {}),
     ...(contactName !== undefined ? { contactName } : {}),
     ...(contactPhone !== undefined ? { contactPhone } : {}),

@@ -39,7 +39,7 @@ export async function serveProductCard(response: ServerResponse, service: Nomenc
     writeSseEvent(response, { kind, data });
   };
   try {
-    const version = service.stockVersion(productCard.testPlatform) ?? 0;
+    const version = service.stockVersion() ?? 0;
     if (productCard.view === "card" && version >= 12) {
       productCard = { ...productCard, view: "preview" };
     }
@@ -142,12 +142,9 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       } else {
         onlyMethod("GET");
         const wait = url.searchParams.get("waitSeconds") ?? "20";
-        const platform = url.searchParams.get("testPlatform");
         const stock = url.searchParams.get("stock");
-        if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock", "testPlatform"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
+        if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
           || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-6])$/.test(stock)
-          || url.searchParams.getAll("testPlatform").length > 1
-          || (Number(stock) >= 11 ? platform !== "true" && platform !== "false" : platform !== null)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -156,7 +153,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         try {
           const deadline = Date.now() + Number(wait) * 1000;
           while (!controller.signal.aborted) {
-            const job = service.claimForWorker(token, Number(stock ?? "0"), platform === null ? null : platform === "true");
+            const job = service.claimForWorker(token, Number(stock ?? "0"));
             if (job || Date.now() >= deadline) { serveJson(response, 200, { request: job }); break; }
             await service.wait(controller.signal, deadline - Date.now());
           }

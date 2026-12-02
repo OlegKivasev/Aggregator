@@ -1368,7 +1368,7 @@ test("live counterparties and 1C copy from supplier history and checkout", async
     const { token } = await (await page.request.post(origin + "/api/nomenclature/connection", { data: {} })).json();
     const headers = { Authorization: `Bearer ${token}` };
     const claim = async (version = 14, waitSeconds = 5) => {
-      const response = await fetch(`${worker}/requests?stock=${version}&testPlatform=false&waitSeconds=${waitSeconds}`, { headers });
+      const response = await fetch(`${worker}/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers });
       assert.equal(response.status, 200);
       return (await response.json()).request;
     };

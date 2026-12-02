@@ -42,7 +42,7 @@ async function login(request, fio, password) {
 }
 
 const pollStock = (request, token, version = 16, waitSeconds = 0) =>
-  request(`/api/integration/1c/nomenclature/requests?waitSeconds=${waitSeconds}&stock=${version}&testPlatform=false`, {
+  request(`/api/integration/1c/nomenclature/requests?waitSeconds=${waitSeconds}&stock=${version}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
 

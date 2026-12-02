@@ -51,10 +51,10 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     const other = (await post("/api/auth/login", { fio: "Другой мастер", password: "test-user-password" })).headers.get("set-cookie").split(";", 1)[0];
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: admin })).json()).token;
     const nomenclatureHeader = { Authorization: `Bearer ${token}` };
-    const claim = async (kind, waitSeconds, testPlatform = false, version = 11) => {
+    const claim = async (kind, waitSeconds, version = 11) => {
       const repairs = kind === "repair";
-      const path = repairs ? "/api/integration/1c/repairs/refresh/requests?testPlatform=false" : `/api/integration/1c/nomenclature/requests?stock=${version}&testPlatform=${testPlatform}`;
-      const response = await fetch(`${origin}${path}&waitSeconds=${waitSeconds}`, { headers: repairs ? workerHeader : nomenclatureHeader });
+      const path = repairs ? "/api/integration/1c/repairs/refresh/requests?" : `/api/integration/1c/nomenclature/requests?stock=${version}&`;
+      const response = await fetch(`${origin}${path}waitSeconds=${waitSeconds}`, { headers: repairs ? workerHeader : nomenclatureHeader });
       assert.equal(response.status, 200);
       return (await response.json()).request;
     };
@@ -100,7 +100,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
       assert.deepEqual(job.documentIds, [card.documentId]);
       assert.equal(job.includeDetails, true);
       if (waiting) { await waiting; await beforeReply(); }
-      const reply = { requestId: job.id, leaseId: job.leaseId, testPlatform: false, status: "success", repairs: [currentCard], removedDocumentIds: [], details: value };
+      const reply = { requestId: job.id, leaseId: job.leaseId, status: "success", repairs: [currentCard], removedDocumentIds: [], details: value };
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const response = await post("/api/integration/1c/repairs/refresh/results", reply, workerHeader);
         assert.equal((await response.json()).status, "completed");
@@ -165,7 +165,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     assert.equal(await stockButton.getAttribute("aria-expanded"), "false");
     assert.equal(await stockButton.evaluate((node) => document.activeElement === node), true);
     assert.equal(await dialog.isVisible(), true);
-    const cardUrl = (id, productId) => `${origin}/api/repairs/refresh/${id}/products/${productId}?testPlatform=false`;
+    const cardUrl = (id, productId) => `${origin}/api/repairs/refresh/${id}/products/${productId}`;
     assert.equal((await page.request.get(cardUrl(requestId, randomUUID()))).status(), 404);
     const publishCard = (job, product, overrides) => post("/api/integration/1c/nomenclature/stock-results", {
       requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false,
@@ -174,9 +174,8 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     const openProduct = async (name, product, overrides) => {
       const response = page.waitForResponse((reply) => new URL(reply.url()).pathname.endsWith(`/products/${product.productId}`));
       await goodsTable.getByRole("button", { name, exact: true }).click();
-      assert.equal(await claim("stock", 0, true), null, "test workers cannot claim a production repair's product");
       const job = await claim("stock", 5);
-      assert.deepEqual(job.options.productCard, { id: product.productId, testPlatform: false, view: "card" });
+      assert.deepEqual(job.options.productCard, { id: product.productId, view: "card" });
       assert.equal((await publishCard(job, product, overrides)).status, 200);
       return (await response).json();
     };
@@ -208,7 +207,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     assert.equal(await dialog.getByText("Ручная скидка").isVisible(), true);
     assert.equal(await dialog.getByRole("columnheader", { name: "Скидка" }).count(), 1);
 
-    const supplyPath = `/api/repairs/refresh/${requestId}/incoming?testPlatform=false&side=original&product=`;
+    const supplyPath = `/api/repairs/refresh/${requestId}/incoming?side=original&product=`;
     assert.equal((await fetch(`${origin}${supplyPath}${stock.productId}`, { headers: { Cookie: other } })).status, 404);
     assert.equal((await page.request.get(`${origin}${supplyPath}${randomUUID()}`)).status(), 404);
     const engineRow = goodsTable.getByRole("row", { name: /Комплект ГРМ/ });
@@ -218,7 +217,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
       const before = repairRequests.length;
       await button[mobile ? "tap" : "click"]();
       const job = await claim("stock", 5);
-      assert.deepEqual(job.options.incomingDetails, { productId: product.productId, side, testPlatform: false });
+      assert.deepEqual(job.options.incomingDetails, { productId: product.productId, side });
       assert.equal((await post("/api/integration/1c/nomenclature/stock-results", {
         requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false,
         incomingDetails: { orders: [{ orderId: randomUUID(), productId: side === "original" ? product.productId : randomUUID(),
@@ -315,7 +314,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     assert.equal(await dialog.isVisible(), false);
     assert.equal(jobs.length, 4);
     assert.deepEqual(pageErrors, []);
-    const list = (await (await page.request.get(`${origin}/api/repairs?testPlatform=false`)).json()).repairs;
+    const list = (await (await page.request.get(`${origin}/api/repairs`)).json()).repairs;
     assert.equal(list.length, 1);
     assert.equal(list[0].details, undefined);
     assert.equal(list[0].urgentReturnDays, undefined);
@@ -338,7 +337,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     const restrictedId = await open({ ...details, goods: [branded] }, card, async () => {
       assert.equal((await assign(position.id)).status, 200);
     });
-    const rawSnapshot = async () => (await (await page.request.get(`${origin}/api/repairs/refresh/${restrictedId}?testPlatform=false`)).json()).refresh.details;
+    const rawSnapshot = async () => (await (await page.request.get(`${origin}/api/repairs/refresh/${restrictedId}`)).json()).refresh.details;
     const restricted = await rawSnapshot();
     assert.equal(restricted.hideArticles, true);
     assert.deepEqual(restricted.goods[0].stockDetails.replacements, [{ name: "Комплект-замена", article: "", quantity: 15 }]);
@@ -359,23 +358,23 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     assert.doesNotMatch(JSON.stringify(limitedProduct), /Закрытый бренд|PRIVATE-ARTICLE|PRIVATE-REPLACEMENT/);
     const signedRelated = limitedProduct.replacements[0];
     assert.equal((await page.request.get(cardUrl(restrictedId, related.id))).status(), 404, "unseen UUID is not granted");
-    assert.equal((await page.request.get(cardUrl(restrictedId, randomUUID()) + "&grant=" + signedRelated.cardProof)).status(), 404, "grant cannot open a different product");
-    assert.equal((await fetch(cardUrl(restrictedId, related.id) + "&grant=" + signedRelated.cardProof, { headers: { Cookie: other } })).status, 404);
+    assert.equal((await page.request.get(cardUrl(restrictedId, randomUUID()) + "?grant=" + signedRelated.cardProof)).status(), 404, "grant cannot open a different product");
+    assert.equal((await fetch(cardUrl(restrictedId, related.id) + "?grant=" + signedRelated.cardProof, { headers: { Cookie: other } })).status, 404);
     const limitedDialog = page.getByRole("dialog", { name: "Комплект ГРМ", exact: true });
     await limitedDialog.getByRole("region", { name: "Взаимозаменяемые товары" }).getByRole("button", { name: "Комплект-замена", exact: true }).click();
     const linked = await claim("stock", 5);
-    assert.deepEqual(linked.options.productCard, { id: related.id, testPlatform: false, view: "card" });
+    assert.deepEqual(linked.options.productCard, { id: related.id, view: "card" });
     assert.equal((await publishCard(linked, { ...related, productId: related.id }, { brand: related.brand })).status, 200);
     const relatedDialog = page.getByRole("dialog", { name: "Комплект-замена", exact: true });
     await relatedDialog.getByText("Рекомендованная закупка").waitFor();
     assert.doesNotMatch(await relatedDialog.innerText(), /Закрытый бренд|PRIVATE-REPLACEMENT/);
     await relatedDialog.getByRole("button", { name: "Закрыть", exact: true }).click();
-    await claim("stock", 0, false, 12);
-    const detailsUrl = cardUrl(restrictedId, branded.productId) + "&details=1";
+    await claim("stock", 0, 12);
+    const detailsUrl = cardUrl(restrictedId, branded.productId) + "?details=1";
     assert.equal((await fetch(detailsUrl, { headers: { Cookie: other } })).status, 404);
     const productDetailsResponse = page.request.get(detailsUrl);
-    const productDetailsJob = await claim("stock", 5, false, 12);
-    assert.deepEqual(productDetailsJob.options.productCard, { id: branded.productId, testPlatform: false, view: "details" });
+    const productDetailsJob = await claim("stock", 5, 12);
+    assert.deepEqual(productDetailsJob.options.productCard, { id: branded.productId, view: "details" });
     const { image, incoming, monthlySales, average, recommendation } = productCardFixture(branded);
     assert.equal((await post("/api/integration/1c/nomenclature/stock-results", {
       requestId: productDetailsJob.id, leaseId: productDetailsJob.leaseId, status: "completed", hasMore: false, products: [],
@@ -414,7 +413,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
 
     // Revoking nomenclature access blocks even a product request already waiting on 1C.
     const pendingProduct = page.request.get(detailsUrl).catch((error) => error);
-    const pendingProductJob = await claim("stock", 5, false, 12);
+    const pendingProductJob = await claim("stock", 5, 12);
     assert.ok(pendingProductJob, "the authorized request reaches the worker");
     assert.equal((await adminEdit("/api/users", { id: employee.id, fio: employee.fio, permissions: ["repairs"] })).status, 200);
     assert.equal((await post("/api/integration/1c/nomenclature/stock-results", {
@@ -423,7 +422,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     }, nomenclatureHeader)).status, 200);
     assert.equal((await pendingProduct).status(), 403);
     for (const url of [cardUrl(restrictedId, branded.productId), detailsUrl,
-      cardUrl(restrictedId, related.id) + "&grant=" + signedRelated.cardProof,
+      cardUrl(restrictedId, related.id) + "?grant=" + signedRelated.cardProof,
       `${origin}/api/nomenclature/products/${branded.productId}`]) {
       assert.equal((await page.request.get(url)).status(), 403);
     }

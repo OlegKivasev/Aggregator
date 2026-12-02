@@ -181,12 +181,12 @@ test("sales-count sorting uses signed counts and binds continuation to the selec
 test("concurrent card readers share published details until the forecast is ready", async () => {
   await fixture(async ({ service, token }) => {
     const id = randomUUID();
-    const options = { availability: "all", priceType: null, productCard: { id, view: "progressive", testPlatform: false } };
-    service.claimForWorker(token, 13, false);
+    const options = { availability: "all", priceType: null, productCard: { id, view: "progressive" } };
+    service.claimForWorker(token, 13);
     const abort = new AbortController();
     const firstEvents = [];
     const first = service.loadStock(null, abort.signal, "", defaultStockSort, options, (details) => firstEvents.push(details));
-    const job = service.claimForWorker(token, 13, false);
+    const job = service.claimForWorker(token, 13);
     const partial = { id, view: "details", data: { image: null, incoming: null, monthlySales: [], average: 0, recommendation: null } };
     assert.throws(() => service.publishProductProgress(token, job.id, randomUUID(), partial), { statusCode: 409 });
     service.publishProductProgress(token, job.id, job.leaseId, partial);
@@ -196,7 +196,7 @@ test("concurrent card readers share published details until the forecast is read
     const lateEvents = [];
     const late = service.loadStock(null, new AbortController().signal, "", defaultStockSort, options, (details) => lateEvents.push(details));
     assert.deepEqual(lateEvents, [partial]);
-    assert.equal(service.claimForWorker(token, 13, false), null);
+    assert.equal(service.claimForWorker(token, 13), null);
     abort.abort();
     await assert.rejects(first, { name: "AbortError" });
     const final = { id, view: "progressive", data: { recommendation: 4 } };

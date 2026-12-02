@@ -7,7 +7,7 @@ import { readJsonBody, RequestBodyError } from "../http/request-body.ts";
 import { serveJson } from "../http/responses.ts";
 import { parsePositionId, storedRepairSettings, UserPositionStore, type RepairPositionSettings, type RepairVisibility } from "./user-position-store.ts";
 
-export const userPermissions = ["markup", "applicability", "repairs", "testRepairs", "nomenclature", "purchasing"] as const;
+export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing"] as const;
 export type UserPermission = typeof userPermissions[number];
 
 export interface AuthenticatedUser {
@@ -209,6 +209,21 @@ export class UserAuthService {
     const userColumns = new Set(this.database.prepare("PRAGMA table_info(aggregator_users)").all().map((column) => column.name));
     if (!userColumns.has("onec_user_id")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_id TEXT");
     if (!userColumns.has("onec_user_name")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_name TEXT");
+    // Strip removed testRepairs permission from existing users so stored records stay readable.
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      const updatePermissions = this.database.prepare("UPDATE aggregator_users SET permissions = ? WHERE id = ?");
+      for (const row of this.database.prepare("SELECT id, permissions FROM aggregator_users WHERE permissions LIKE '%\"testRepairs\"%'").all()) {
+        const list = JSON.parse(row.permissions as string);
+        if (Array.isArray(list) && list.includes("testRepairs")) {
+          updatePermissions.run(JSON.stringify(list.filter((item) => item !== "testRepairs")), row.id as string);
+        }
+      }
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
       u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.repair_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;

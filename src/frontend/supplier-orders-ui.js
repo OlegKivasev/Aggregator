@@ -1,7 +1,7 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
 import { productRowActions } from "./product-row-actions.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=purchasing-product-card-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=remove-test-repairs-1";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });

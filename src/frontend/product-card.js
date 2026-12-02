@@ -87,8 +87,7 @@ function cardPriceSelection(card, url) {
   const defaults = [...new Set([...(card.defaultPriceTypes ?? []), ...primary.keys()])]
     .filter((id) => types.has(id)).slice(0, 3);
   const user = window.aggregatorAuthState?.user?.id ?? "local";
-  const platform = new URL(url, location.origin).searchParams.get("testPlatform") === "true" ? "test" : "default";
-  const storageKey = `autoservice-aggregator.product-card-prices.${user}.${platform}.v1`;
+  const storageKey = `autoservice-aggregator.product-card-prices.${user}.default.v1`;
   let selected = defaults;
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));

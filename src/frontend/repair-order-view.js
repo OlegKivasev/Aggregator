@@ -1,6 +1,6 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
 import { stockQuantity } from "./stock-details.js?v=product-card-3";
-import { productCardButton } from "./product-card.js?v=purchasing-product-card-1";
+import { productCardButton } from "./product-card.js?v=remove-test-repairs-1";
 import { productRowActions } from "./product-row-actions.js";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -207,11 +207,11 @@ export function createRepairOrderView(productPricing) {
   };
   for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment));
 
-  const render = (card, data, requestId, query, canOpenProductCards) => {
+  const render = (card, data, requestId, canOpenProductCards) => {
     const source = `/api/repairs/refresh/${requestId}`;
-    const supplySource = `${source}/incoming?${query}`;
+    const supplySource = `${source}/incoming`;
     const cardUrl = canOpenProductCards
-      ? (row) => row.id ? `${source}/products/${row.id}?${query}${row.cardProof ? "&grant=" + row.cardProof : ""}` : null
+      ? (row) => row.id ? `${source}/products/${row.id}${row.cardProof ? "?grant=" + row.cardProof : ""}` : null
       : undefined;
     showHeading(card);
     facts(summary, [
@@ -288,13 +288,12 @@ export function createRepairOrderView(productPricing) {
   };
   const load = async (view) => {
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(63_000)]);
-    const query = `testPlatform=${view.testPlatform}`;
     retry.hidden = true;
     status.hidden = false;
     status.textContent = "Загружается заказ-наряд из 1С…";
     dialog.setAttribute("aria-busy", "true");
     try {
-      const response = await fetch(`/api/repairs/refresh?${query}`, {
+      const response = await fetch("/api/repairs/refresh", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000),
         body: JSON.stringify({ documentIds: [view.card.documentId], includeDetails: true }),
       });
@@ -303,12 +302,12 @@ export function createRepairOrderView(productPricing) {
       let { refresh } = await response.json();
       if (!/^[a-f0-9-]{36}$/i.test(refresh?.id ?? "")) throw new TypeError("Invalid refresh ID");
       const requestId = refresh.id;
-      const route = `/api/repairs/refresh/${requestId}?${query}`;
+      const route = `/api/repairs/refresh/${requestId}`;
       if (current !== view) { cancel(route); return; }
       view.route = route;
       while (refresh.status === "pending") {
         if (Date.now() >= Date.parse(refresh.expiresAt)) throw new Error("1С не ответила вовремя.");
-        const response = await fetch(`${route}&waitSeconds=20`, { signal, cache: "no-store" });
+        const response = await fetch(`${route}?waitSeconds=20`, { signal, cache: "no-store" });
         if (!response.ok) throw new TypeError("Invalid refresh reply");
         ({ refresh } = await response.json());
         if (refresh?.id !== requestId) throw new TypeError("Unrelated refresh reply");
@@ -316,11 +315,10 @@ export function createRepairOrderView(productPricing) {
       if (current !== view) return;
       if (refresh.status !== "completed") throw new TypeError("Incomplete refresh");
       view.route = undefined;
-      const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId
-        && (repair.testPlatform === true) === view.testPlatform);
+      const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId);
       if (!card) throw new Error("Заказ-наряд больше недоступен.");
       if (!refresh.details) throw new Error("Для открытия формы требуется обновить расширение 1С.");
-      render(card, refresh.details, requestId, query, refresh.canOpenProductCards === true);
+      render(card, refresh.details, requestId, refresh.canOpenProductCards === true);
     } catch (error) {
       if (current !== view) return;
       cancel(view.route);
@@ -360,9 +358,9 @@ export function createRepairOrderView(productPricing) {
   dialog.addEventListener("pointerdown", (event) => { backdropPress = onBackdrop(event); });
   dialog.addEventListener("click", (event) => { if (backdropPress && onBackdrop(event)) close(); });
   return {
-    open(card, testPlatform, trigger) {
+    open(card, trigger) {
       close();
-      current = { card, testPlatform, trigger, controller: new AbortController() };
+      current = { card, trigger, controller: new AbortController() };
       showHeading(card);
       details.hidden = footer.hidden = true;
       dialog.showModal();

@@ -32,21 +32,21 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     const manualRefreshRequests = [];
     const sourceCards = new Map();
     const workerHeaders = { Authorization: `Bearer ${secret}` };
-    const pollSource = async (testPlatform) => {
-      const response = await fetch(`${origin}/api/integration/1c/repairs/refresh/requests?testPlatform=${testPlatform}&waitSeconds=0`, { headers: workerHeaders });
+    const pollSource = async () => {
+      const response = await fetch(`${origin}/api/integration/1c/repairs/refresh/requests?waitSeconds=0`, { headers: workerHeaders });
       assert.equal(response.status, 200); return (await response.json()).request;
     };
-    const confirmRefresh = async (created, testPlatform) => {
-      const job = await pollSource(testPlatform);
+    const confirmRefresh = async (created) => {
+      const job = await pollSource();
       assert.equal(job.id, created.refresh.id);
       const repairs = [], removedDocumentIds = [];
       for (const id of job.documentIds) {
-        const current = sourceCards.get(`${testPlatform}:${id}`);
+        const current = sourceCards.get(id);
         if (current?.status === "В работе") repairs.push({ ...current, goodsReadiness: current.goodsReadiness ?? { totalPositions: 0, availablePositions: 0 } });
         else removedDocumentIds.push(id);
       }
       const response = await fetch(`${origin}/api/integration/1c/repairs/refresh/results`, { method: "POST", headers: { ...workerHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: job.id, leaseId: job.leaseId, testPlatform, status: "success", repairs, removedDocumentIds }) });
+        body: JSON.stringify({ requestId: job.id, leaseId: job.leaseId, status: "success", repairs, removedDocumentIds }) });
       assert.equal(response.status, 200);
     };
     let failList = false;
@@ -64,13 +64,12 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
         if (request.method() === "POST") manualRefreshRequests.push(request);
         if (failList) return route.fulfill({ status: 503, json: { message: "Test source unavailable" } });
         if (request.method() === "POST") {
-          const testPlatform = url.searchParams.get("testPlatform") === "true";
-          await pollSource(testPlatform);
+          await pollSource();
           const response = await route.fetch();
           const created = await response.json();
           assert.equal(response.status(), 202);
-          await confirmRefresh(created, testPlatform);
-          const completed = await fetch(`${origin}/api/repairs/refresh/${created.refresh.id}?testPlatform=${testPlatform}`);
+          await confirmRefresh(created);
+          const completed = await fetch(`${origin}/api/repairs/refresh/${created.refresh.id}`);
           return route.fulfill({ status: 202, json: await completed.json() });
         }
         return route.continue();
@@ -97,12 +96,12 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await page.waitForLoadState("networkidle");
     assert.equal(await page.locator("#markup-function").isVisible(), true);
     assert.equal(await page.locator("#repairs-function-tab").isVisible(), false);
-    assert.equal(await page.locator("#test-repairs-function-tab").isVisible(), false);
+    assert.equal(await page.locator("#test-repairs-function-tab").count(), 0);
     await page.evaluate(() => localStorage.setItem("autoservice.activeFunction", "test-repairs"));
     await page.reload();
     await page.waitForLoadState("networkidle");
     assert.equal(await page.locator("#markup-function").isVisible(), true);
-    assert.equal(await page.locator("#test-repairs-function").isVisible(), false);
+    assert.equal(await page.locator("#test-repairs-function").count(), 0);
     await page.clock.install();
     const waitForRepairIdle = () => page.waitForFunction(() => !document.querySelector("#repairs-refresh").disabled);
     const pollRepairs = async () => {
@@ -117,12 +116,11 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` }, body: JSON.stringify(value) });
       assert.equal(response.status, 200);
       await response.arrayBuffer();
-      sourceCards.set(`${value.testPlatform === true}:${value.documentId}`, value);
+      sourceCards.set(value.documentId, value);
     };
     await send(card);
     await pollRepairs();
     await page.locator("#repairs-function-tab").waitFor();
-    assert.equal(await page.locator("#test-repairs-function-tab").isVisible(), false);
     await page.locator("#repairs-function-tab").click();
     await page.locator("#repairs-count").getByText("1", { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-rows tr").count(), 1);
@@ -235,10 +233,8 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
       assert.equal(await page.locator("#repairs-rows .repairs-payment-detail > span").evaluate((element) => getComputedStyle(element).color), "rgb(23, 32, 42)");
       assert.equal(await page.locator("#repairs-function .repairs-vehicle-name").evaluate((element) => getComputedStyle(element).fontSize), mobile ? "18px" : "12px");
       assert.equal(await page.locator("#repairs-function .repairs-vehicle-plate").evaluate((element) => getComputedStyle(element).fontSize), mobile ? "17px" : "12px");
-      for (const id of ["repairs-refresh", "test-repairs-refresh"]) {
-        assert.equal(await page.locator(`#${id}`).evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(255, 75, 19)");
-        assert.equal(await page.locator(`#${id}`).evaluate((element) => getComputedStyle(element).color), "rgb(255, 255, 255)");
-      }
+      assert.equal(await page.locator("#repairs-refresh").evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(255, 75, 19)");
+      assert.equal(await page.locator("#repairs-refresh").evaluate((element) => getComputedStyle(element).color), "rgb(255, 255, 255)");
     };
     await page.mouse.move(0, 0);
     await page.addStyleTag({ content: ".repairs-function button { transition: none !important; }" });
@@ -324,52 +320,6 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await page.locator("#markup-function-tab").click();
     assert.equal(await page.locator("#markup-function").isVisible(), true);
     assert.equal(await page.locator("#repairs-function").isVisible(), false);
-    const testVehicle = "Тестовая машина в отдельной вкладке";
-    await send({ ...updated, testPlatform: true, vehicleName: testVehicle, goodsReadiness: { totalPositions: 5, availablePositions: 2 }, paymentStatus: "payment_required", amountDue: 20_500,
-      paymentOptions: { cardAmountDue: 20_500, cashAmountDue: 19_475, cashDiscountPercent: 5 } });
-    await pollRepairs();
-    await page.locator("#repairs-function-tab").click();
-    await page.locator("#repairs-count").getByText("1", { exact: true }).waitFor();
-    assert.equal(await page.locator("#repairs-rows tr").count(), 1);
-    assert.equal(await page.locator("#repairs-rows").getByText(updated.vehicleName, { exact: true }).count(), 1);
-    assert.equal(await page.locator("#repairs-rows").getByText(testVehicle, { exact: true }).count(), 0);
-    await page.locator("#test-repairs-function-tab").click();
-    await page.locator("#test-repairs-rows").getByText(testVehicle, { exact: true }).waitFor();
-    assert.equal(await page.locator("#repairs-function").isVisible(), false);
-    assert.equal(await page.locator("#test-repairs-count").textContent(), "1");
-    assert.equal(await page.locator("#test-repairs-rows tr").count(), 1);
-    assert.deepEqual(await page.locator("#test-repairs-function thead th").allTextContents(), ["Наименование", "Готовность товаров", "Оплата"]);
-    assert.equal(await page.locator("#test-repairs-rows .repairs-readiness").textContent(), "Есть товары к получению");
-    assert.equal(await page.locator("#test-repairs-rows .repairs-readiness-detail").textContent(), "В наличии 2 из 5 позиций");
-    assert.equal(await page.locator("#test-repairs-rows .repairs-payment").textContent(), "Не оплачен");
-    assert.equal(await page.locator("#test-repairs-rows .repairs-payment-card").textContent(), `Картой: ${formatAmount(20_500)}`);
-    assert.equal((await page.locator("#test-repairs-rows .repairs-payment-cash").textContent()).replaceAll("\u00a0", " "), "Наличка: 19 475,00 (скидка 5%/1 025руб)");
-    await page.locator("#test-repairs-search").fill("нет такой машины");
-    assert.equal(await page.locator("#test-repairs-count").textContent(), "0 из 1");
-    assert.equal(await page.locator("#test-repairs-function").isVisible(), true);
-    assert.equal(await page.locator("#repairs-search").inputValue(), "");
-    await page.locator("#test-repairs-search").fill("ТЕСТОВАЯ машина");
-    assert.equal(await page.locator("#test-repairs-rows .repairs-vehicle-name").textContent(), testVehicle);
-    await page.reload();
-    await page.locator("#test-repairs-rows").getByText(testVehicle, { exact: true }).waitFor();
-    assert.equal(await page.locator("#test-repairs-function-tab").getAttribute("aria-selected"), "true");
-    failList = true;
-    await page.locator("#test-repairs-refresh").click();
-    await page.locator("#test-repairs-feedback").getByText(/Произошёл сбой обновления.*Обратитесь в магазин/).waitFor();
-    failList = false;
-    await page.locator("#test-repairs-refresh").click();
-    await page.locator("#test-repairs-rows").getByText(testVehicle, { exact: true }).waitFor();
-    const cleanup = await fetch(`${origin}/api/integration/1c/repairs/test`, { method: "DELETE",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ confirmTestCleanup: true }) });
-    assert.equal(cleanup.status, 200);
-    assert.deepEqual(await cleanup.json(), { deleted: 1 });
-    sourceCards.delete(`true:${card.documentId}`);
-    await pollRepairs();
-    await page.locator("#test-repairs-function-tab").waitFor({ state: "hidden" });
-    assert.equal(await page.locator("#test-repairs-function").isVisible(), false);
-    assert.equal(await page.locator("#markup-function").isVisible(), true);
-    assert.equal(await page.locator("#repairs-function-tab").isVisible(), true);
     await page.locator("#repairs-function-tab").click();
     await page.locator("#repairs-count").getByText("1", { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-rows").getByText(updated.vehicleName, { exact: true }).count(), 1);
@@ -419,9 +369,9 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await waitForRepairIdle();
     const removed = await fetch(`${origin}/api/integration/1c/repairs`, { method: "DELETE",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ documentId: card.documentId, testPlatform: false }) });
+      body: JSON.stringify({ documentId: card.documentId }) });
     assert.equal(removed.status, 200);
-    sourceCards.delete(`false:${card.documentId}`);
+    sourceCards.delete(card.documentId);
     await removed.arrayBuffer();
     assert.equal(await page.locator("#repairs-rows .repairs-readiness").count(), 1);
     await pollRepairs();
@@ -455,21 +405,6 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await page.getByText("В наличии 3 из 4 позиций", { exact: true }).waitFor();
-    // The isolated test tab retains the same readiness renderer and background refresh.
-    const testCard = { ...updated, testPlatform: true, vehicleName: testVehicle,
-      goodsReadiness: { totalPositions: 5, availablePositions: 2 } };
-    await send(testCard);
-    await pollRepairs();
-    await page.locator("#test-repairs-function-tab").click();
-    await page.locator("#test-repairs-rows").getByText("В наличии 2 из 5 позиций", { exact: true }).waitFor();
-    await send({ ...testCard, goodsReadiness: { totalPositions: 5, availablePositions: 5 } });
-    const beforeTestPoll = repairRequests.length;
-    await pollRepairs();
-    await page.locator("#test-repairs-rows").getByText("Все товары в наличии", { exact: true }).waitFor();
-    assert.equal(repairRequests.length, beforeTestPoll + 1);
-    assert.equal(await page.locator("#test-repairs-rows .repairs-readiness-detail").textContent(), "В наличии 5 из 5 позиций");
-    await page.locator("#repairs-function-tab").click();
-    await page.locator("#repairs-rows").getByText("В наличии 3 из 4 позиций", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     releaseList?.();

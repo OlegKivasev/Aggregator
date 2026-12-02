@@ -4,7 +4,7 @@ import { parseStockDetails } from "./stock-details.ts";
 import { repairProductForUser } from "../repairs/repair-details.ts";
 
 type Period = { from: string; to: string };
-export type ProductCardRequest = { id: string; testPlatform?: boolean } & (
+export type ProductCardRequest = { id: string } & (
   { view: "card" | "preview" | "details" | "progressive" } | { view: "history"; period: Period });
 
 const invalid = (): never => { throw new NomenclatureError(400, "invalid_product_card", "Некорректные данные карточки товара."); };
@@ -25,8 +25,8 @@ function period(from: unknown, to: unknown): Period {
   return { from, to };
 }
 
-export function parseProductCardRequest(id: string, params: URLSearchParams, testPlatform?: boolean): ProductCardRequest {
-  const scope = { id: parseUuid(id), ...(testPlatform === undefined ? {} : { testPlatform }) };
+export function parseProductCardRequest(id: string, params: URLSearchParams): ProductCardRequest {
+  const scope = { id: parseUuid(id) };
   if (!params.size) return { ...scope, view: "card" };
   if (params.size === 1 && params.get("details") === "1") return { ...scope, view: "details" };
   if (params.size === 1 && params.get("details") === "stream") return { ...scope, view: "progressive" };

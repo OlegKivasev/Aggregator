@@ -30,10 +30,8 @@ export const stockWorkerConditions = `AND (query='' OR ?=1)
   AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.productCard.view'), '') NOT IN ('preview','details') OR ?=1)
   AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.productCard.view'), '') <> 'progressive' OR ?=1)
   AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.supplierOrders.view'), '') <> 'counterparties' OR ?=1)
-  AND (options='' OR json_extract(NULLIF(options, ''), '$.pricingStock') IS NULL OR (?=1 AND ?=0))
-  AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.supplierOrders.view'), '') NOT IN ('users','addProduct') OR ?=1)
-  AND COALESCE(json_extract(NULLIF(options, ''), '$.productCard.testPlatform'),
-    json_extract(NULLIF(options, ''), '$.incomingDetails.testPlatform'), -1) IN (-1, ?)`;
+  AND (options='' OR json_extract(NULLIF(options, ''), '$.pricingStock') IS NULL OR ?=1)
+  AND (options='' OR COALESCE(json_extract(NULLIF(options, ''), '$.supplierOrders.view'), '') NOT IN ('users','addProduct') OR ?=1)`;
 
 export const stockPriority = "CASE WHEN json_extract(NULLIF(options, ''), '$.pricingStock') IS NULL THEN 0 ELSE 1 END";
 
@@ -181,13 +179,13 @@ export class StockRequests {
     this.progress.set(id, result);
     this.changes.emit("progress", id, result);
   }
-  claim(version: number, testPlatform: boolean | null) {
+  claim(version: number) {
     this.cleanup();
     const now = this.now();
     const row = this.database.prepare(`UPDATE nomenclature_stock_requests SET status='leased',lease_id=?,lease_until=? WHERE id=(
       SELECT id FROM nomenclature_stock_requests WHERE expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
       ${stockWorkerConditions}
-      ORDER BY ${stockPriority},created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, now, now, ...stockWorkerFlags(version, testPlatform)) as unknown as Row | undefined;
+      ORDER BY ${stockPriority},created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, now, now, ...stockWorkerFlags(version)) as unknown as Row | undefined;
     const options = row?.options ? JSON.parse(row.options) as StockOptions : null;
     return row ? { kind: "stock" as const, id: row.id, leaseId: row.lease_id!,
       after: version >= 4 ? decodeStockCursor(row.cursor || null, row.query, { field: row.sort_field, direction: row.sort_direction }, row.options) : row.cursor || null,
@@ -279,8 +277,5 @@ export class StockRequests {
   }
 }
 
-export const stockWorkerFlags = (version: number, testPlatform: boolean | null): (number | null)[] =>
-  [...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((minimum) => Number(version >= minimum)),
-    testPlatform === null ? null : Number(testPlatform),
-    Number(version >= 16),
-    testPlatform === null || version < 11 ? null : Number(testPlatform)];
+export const stockWorkerFlags = (version: number): number[] =>
+  [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((minimum) => Number(version >= minimum));

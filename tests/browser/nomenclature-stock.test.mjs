@@ -25,8 +25,7 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}) })).json()).token;
     const headers = { Authorization: `Bearer ${token}` };
     const poll = async (wait = 0, capability = 8) => {
-      const version = capability >= 11 ? `${capability}&testPlatform=false` : capability;
-      const response = await request(`/api/integration/1c/nomenclature/requests?waitSeconds=${wait}&stock=${version}`, { headers });
+      const response = await request(`/api/integration/1c/nomenclature/requests?waitSeconds=${wait}&stock=${capability}`, { headers });
       assert.equal(response.status, 200);
       return (await response.json()).request;
     };
