@@ -912,6 +912,9 @@ export function createAggregatorServer({
 
     serveJson(response, 405, { message: "Method not allowed" });
   });
+  // Keep 1C worker and reverse-proxy sockets alive across multi-second 1C queries.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 70_000;
   server.once("close", () => {
     garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); auth?.close();
   });

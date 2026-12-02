@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=supplier-order-add-5";
+import { createStockTable } from "./nomenclature-stock-table.js?v=search-opt-1";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -258,7 +258,7 @@ export function bootstrapNomenclatureStock() {
     stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount()); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
     table.hidden = false; blocked = true;
     status.textContent = ""; progress.textContent = "";
-    timer = setTimeout(() => { query = nextQuery; restart(); }, nextQuery ? 300 : 0);
+    timer = setTimeout(() => { query = nextQuery; restart(); }, nextQuery ? 200 : 0);
   };
   input.addEventListener("input", (event) => { if (!event.isComposing) search(); });
   input.addEventListener("compositionend", search);
