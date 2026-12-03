@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=supplier-order-add-4" />
+    <link rel="stylesheet" href="/styles.css?v=settings-redesign-1" />
     <link rel="stylesheet" href="/product-card.css?v=product-card-2" />
     <link rel="stylesheet" href="/order-notifications.css" />
     <link rel="stylesheet" href="/repair-order.css?v=repair-incoming-mobile-1" />
@@ -698,111 +698,186 @@
       <button type="button" class="garage-context-menu__delete" id="applicability-oem-delete" role="menuitem">Удалить из базы</button>
     </div>
 
-    <aside class="settings-drawer" id="settings-drawer" hidden>
+    <aside class="settings-drawer" id="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
       <div class="settings-drawer__backdrop" id="settings-backdrop"></div>
-      <div class="settings-drawer__panel card border-0 shadow-lg">
-        <div class="settings-drawer__header">
-          <h2>Настройки</h2>
-          <button type="button" class="button-secondary settings-close btn btn-light" id="settings-close" aria-label="Закрыть настройки">×</button>
+      <div class="settings-drawer__panel">
+        <div class="settings-sidebar__top">
+          <h2 id="settings-title">Настройки</h2>
         </div>
 
-        <details class="users-settings suppliers-panel" id="users-settings" hidden>
+        <nav class="settings-nav" id="settings-nav" role="tablist" aria-label="Разделы настроек">
+          <div class="settings-nav__group" data-settings-group="integrations">
+            <div class="settings-nav__group-label">Интеграции</div>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-suppliers" data-settings-tab="suppliers-settings" aria-controls="suppliers-settings" aria-selected="true">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M7.5 4.25v3.25M12.5 4.25v3.25M5.5 7.5h9v2.25a4.5 4.5 0 0 1-9 0V7.5ZM10 14.25v2.75" /></svg>
+              <span class="settings-nav__label">Поставщики</span>
+              <span class="settings-nav__badge" id="settings-badge-suppliers" aria-label="Подключено поставщиков"></span>
+            </button>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-nomenclature" data-settings-tab="nomenclature-settings" aria-controls="nomenclature-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><ellipse cx="10" cy="5.5" rx="6" ry="2.5" /><path d="M4 5.5v9c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5v-9M4 10c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5" /></svg>
+              <span class="settings-nav__label">Номенклатура</span>
+              <span class="settings-nav__tag">1С</span>
+            </button>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-vk" data-settings-tab="vk-notifications-settings" aria-controls="vk-notifications-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3.25a4.25 4.25 0 0 0-4.25 4.25v2.4c0 .7-.25 1.38-.7 1.9l-.8.95h11.5l-.8-.95a2.95 2.95 0 0 1-.7-1.9V7.5A4.25 4.25 0 0 0 10 3.25ZM8.25 15.25a1.9 1.9 0 0 0 3.5 0" /></svg>
+              <span class="settings-nav__label">Уведомления ВК</span>
+            </button>
+          </div>
+          <div class="settings-nav__group" data-settings-group="access">
+            <div class="settings-nav__group-label">Доступ</div>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-users" data-settings-tab="users-settings" aria-controls="users-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><circle cx="8" cy="7" r="2.75" /><path d="M3.25 15.75a4.75 4.75 0 0 1 9.5 0M13.5 5.25a2.25 2.25 0 0 1 0 4.5M14.75 11.75a3.75 3.75 0 0 1 2.75 3.6" /></svg>
+              <span class="settings-nav__label">Пользователи</span>
+              <span class="settings-nav__badge" id="settings-badge-users" aria-label="Количество пользователей"></span>
+            </button>
+          </div>
+          <div class="settings-nav__group" data-settings-group="interface">
+            <div class="settings-nav__group-label">Интерфейс</div>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-columns" data-settings-tab="table-columns-settings" aria-controls="table-columns-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><rect x="3.25" y="4.25" width="13.5" height="11.5" rx="2" /><path d="M7.75 4.25v11.5M12.25 4.25v11.5" /></svg>
+              <span class="settings-nav__label">Столбцы таблицы</span>
+              <span class="settings-nav__badge" id="settings-badge-columns" aria-label="Видимых столбцов"></span>
+            </button>
+          </div>
+        </nav>
+
+        <header class="settings-workspace__header">
+          <div class="settings-workspace__heading">
+            <h3 id="settings-active-title">Поставщики</h3>
+            <p id="settings-active-subtitle">Подключения к API поставщиков, параметры заказов и контрагенты 1С</p>
+          </div>
+          <button type="button" class="settings-close" id="settings-close" aria-label="Закрыть настройки">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5" /></svg>
+          </button>
+        </header>
+
+        <div class="settings-workspace__content" id="settings-workspace-content">
+        <details class="users-settings suppliers-panel" id="users-settings" role="tabpanel" aria-labelledby="settings-tab-users" hidden>
           <summary class="suppliers-panel__summary">Пользователи</summary>
           <div class="users-settings__content">
-            <p class="settings-drawer__hint">Создавайте учетные записи и выбирайте разделы, доступные каждому сотруднику. Заказ-наряды сотрудник увидит только по своему ФИО в поле «Ответственный».</p>
-            <div class="users-settings__actions">
-              <button class="btn btn-primary users-settings__create" id="user-create-open" type="button" aria-haspopup="dialog" aria-controls="user-create-dialog">Создать пользователя</button>
-              <button class="btn btn-light" id="user-positions-open" type="button" aria-haspopup="dialog" aria-controls="user-positions-dialog">Должности</button>
+            <div class="settings-pane-bar">
+              <p class="settings-drawer__hint">Учётные записи сотрудников и доступные им разделы. Заказ-наряды сотрудник видит по своему ФИО в поле «Ответственный».</p>
+              <div class="users-settings__actions">
+                <button class="btn btn-primary users-settings__create" id="user-create-open" type="button" aria-haspopup="dialog" aria-controls="user-create-dialog">Создать пользователя</button>
+                <button class="btn btn-light" id="user-positions-open" type="button" aria-haspopup="dialog" aria-controls="user-positions-dialog">Должности</button>
+              </div>
             </div>
             <p class="auth-feedback" id="users-feedback" role="status" aria-live="polite"></p>
             <div class="users-list" id="users-list"></div>
           </div>
         </details>
 
-        <details class="suppliers-panel nomenclature-settings" id="nomenclature-settings" data-admin-only>
+        <details class="suppliers-panel nomenclature-settings" id="nomenclature-settings" role="tabpanel" aria-labelledby="settings-tab-nomenclature" data-admin-only>
           <summary class="suppliers-panel__summary">Номенклатура</summary>
           <div class="nomenclature-settings__content">
-            <p class="settings-drawer__hint">Создайте ключ и сохраните его в настройках интеграции с агрегатором в 1С. Поиск выполняется на сервере 1С.</p>
-            <p class="panel__meta" data-connection-status></p>
-            <div class="nomenclature-actions"><button type="button" class="btn btn-primary" data-connection-key>Создать ключ</button><button type="button" class="btn btn-light" data-connection-disconnect disabled>Отключить</button></div>
-            <div class="nomenclature-key" id="nomenclature-new-key" hidden><label class="field" for="nomenclature-key-value"><span>Новый ключ подключения</span><input id="nomenclature-key-value" type="text" readonly autocomplete="off" spellcheck="false"></label><p class="settings-drawer__hint">Скопируйте ключ в 1С. Он показывается один раз.</p><button type="button" class="btn btn-light" id="nomenclature-key-copy">Копировать ключ</button></div>
+            <div class="settings-subcard">
+              <p class="settings-drawer__hint">Создайте ключ и укажите его в настройках интеграции в 1С. Поиск и выгрузка остатков выполняются на сервере 1С.</p>
+              <p class="panel__meta settings-status-banner" data-connection-status></p>
+              <div class="nomenclature-actions">
+                <button type="button" class="btn btn-primary" data-connection-key>Создать ключ</button>
+                <button type="button" class="btn btn-light settings-danger-button" data-connection-disconnect disabled>Отключить</button>
+              </div>
+            </div>
+            <div class="nomenclature-key settings-subcard settings-subcard--key" id="nomenclature-new-key" hidden>
+              <label class="field" for="nomenclature-key-value"><span>Новый ключ подключения</span><input id="nomenclature-key-value" type="text" readonly autocomplete="off" spellcheck="false"></label>
+              <div class="settings-key-footer">
+                <p class="settings-drawer__hint">Скопируйте ключ в 1С. Он показывается один раз.</p>
+                <button type="button" class="btn btn-light" id="nomenclature-key-copy">Копировать ключ</button>
+              </div>
+            </div>
             <p class="auth-feedback" id="nomenclature-settings-feedback" role="status"></p>
           </div>
         </details>
-        <details class="vk-notifications-settings suppliers-panel" id="vk-notifications-settings" data-admin-only>
+
+        <details class="vk-notifications-settings suppliers-panel" id="vk-notifications-settings" role="tabpanel" aria-labelledby="settings-tab-vk" data-admin-only>
           <summary class="suppliers-panel__summary">Уведомления ВКонтакте</summary>
           <div class="vk-notifications-settings__content">
-            <p class="settings-drawer__hint">Новые заказы, отмены и получение: автоматическая проверка каждые 10 минут, даже при закрытом браузере. Время расписания — самарское (UTC+4).</p>
-            <form id="vk-notifications-form" class="auth-form">
-              <label class="field" for="vk-notifications-token">
-                <span>Ключ доступа сообщества</span>
-                <input id="vk-notifications-token" type="password" autocomplete="new-password" maxlength="512" required placeholder="Ключ с правом работы с сообщениями">
-              </label>
-              <div class="auth-actions">
-                <button class="btn btn-primary" type="submit">Сохранить ключ</button>
-              </div>
-            </form>
-            <p class="vk-notifications-settings__connection" id="vk-notifications-connection" role="status"></p>
-            <div class="vk-notifications-settings__pairing" id="vk-notifications-pairing" hidden>
-              <p class="settings-drawer__hint">Если ВК не показывает беседу в списке, подключите её по одноразовой команде. В сообществе предварительно включите Long Poll API версии 5.199 и входящие сообщения.</p>
-              <div class="auth-actions">
-                <button class="button-secondary btn btn-light" type="button" id="vk-notifications-pair-start">Подключить беседу по сообщению</button>
-              </div>
-              <div class="vk-notifications-settings__pair-command" id="vk-notifications-pair-command-panel" hidden>
-                <label class="field" for="vk-notifications-pair-command"><span>Команда подключения</span><input id="vk-notifications-pair-command" type="text" readonly autocomplete="off" spellcheck="false"></label>
-                <p class="settings-drawer__hint">В нужной беседе выберите бота через @, затем вставьте команду и отправьте сообщение. Код действует 5 минут. После подключения беседа появится в настройках, а бот отправит тестовое сообщение.</p>
+            <section class="settings-subcard">
+              <h4 class="settings-subcard__title">Сообщество и беседа</h4>
+              <p class="settings-drawer__hint">Новые заказы, отмены и получение: автоматическая проверка каждые 10 минут, даже при закрытом браузере. Время расписания — самарское (UTC+4).</p>
+              <p class="vk-notifications-settings__connection" id="vk-notifications-connection" role="status"></p>
+              <form id="vk-notifications-form" class="auth-form">
+                <label class="field" for="vk-notifications-token">
+                  <span>Ключ доступа сообщества</span>
+                  <input id="vk-notifications-token" type="password" autocomplete="new-password" maxlength="512" required placeholder="Ключ с правом работы с сообщениями">
+                </label>
                 <div class="auth-actions">
-                  <button class="button-secondary btn btn-light" type="button" id="vk-notifications-pair-copy">Скопировать команду</button>
-                  <button class="button-secondary btn btn-light" type="button" id="vk-notifications-pair-cancel">Отменить</button>
+                  <button class="btn btn-primary" type="submit">Сохранить ключ</button>
                 </div>
+              </form>
+              <div class="vk-notifications-settings__pairing" id="vk-notifications-pairing" hidden>
+                <p class="settings-drawer__hint">Если ВК не показывает беседу в списке, подключите её по одноразовой команде. В сообществе предварительно включите Long Poll API версии 5.199 и входящие сообщения.</p>
+                <div class="auth-actions">
+                  <button class="button-secondary btn btn-light" type="button" id="vk-notifications-pair-start">Подключить беседу по сообщению</button>
+                </div>
+                <div class="vk-notifications-settings__pair-command" id="vk-notifications-pair-command-panel" hidden>
+                  <label class="field" for="vk-notifications-pair-command"><span>Команда подключения</span><input id="vk-notifications-pair-command" type="text" readonly autocomplete="off" spellcheck="false"></label>
+                  <p class="settings-drawer__hint">В нужной беседе выберите бота через @, вставьте команду и отправьте сообщение. Код действует 5 минут. После подключения бот отправит тестовое сообщение.</p>
+                  <div class="auth-actions">
+                    <button class="button-secondary btn btn-light" type="button" id="vk-notifications-pair-copy">Скопировать команду</button>
+                    <button class="button-secondary btn btn-light" type="button" id="vk-notifications-pair-cancel">Отменить</button>
+                  </div>
+                </div>
+                <p class="vk-notifications-settings__status" id="vk-notifications-pair-status" role="status" aria-live="polite"></p>
               </div>
-              <p class="vk-notifications-settings__status" id="vk-notifications-pair-status" role="status" aria-live="polite"></p>
-            </div>
-            <label class="field" id="vk-notifications-chat-label" hidden>
-              <span>Беседа</span>
-              <select id="vk-notifications-chat"></select>
-            </label>
-            <div class="supplier-options__list supplier-options__list--single vk-notifications-settings__toggle">
-              <label><input type="checkbox" id="vk-notifications-enabled" disabled><span>Отправлять уведомления в выбранную беседу</span></label>
-            </div>
-            <form id="vk-notifications-schedule-form" class="auth-form" hidden>
+              <label class="field" id="vk-notifications-chat-label" hidden>
+                <span>Беседа</span>
+                <select id="vk-notifications-chat"></select>
+              </label>
+            </section>
+
+            <section class="settings-subcard">
+              <h4 class="settings-subcard__title">Рассылка и ночная пауза</h4>
               <div class="supplier-options__list supplier-options__list--single vk-notifications-settings__toggle">
-                <label><input type="checkbox" id="vk-notifications-quiet-enabled"><span>Приостанавливать автоматические проверки и отправку ночью</span></label>
+                <label><input type="checkbox" id="vk-notifications-enabled" disabled><span>Отправлять уведомления в выбранную беседу</span></label>
               </div>
-              <div class="vk-notifications-settings__quiet-times">
-                <label class="field" for="vk-notifications-quiet-from"><span>Начало паузы</span><input id="vk-notifications-quiet-from" type="time" step="60" required></label>
-                <label class="field" for="vk-notifications-quiet-to"><span>Окончание паузы</span><input id="vk-notifications-quiet-to" type="time" step="60" required></label>
+              <p class="settings-drawer__hint">После подключения в беседу придёт тестовое сообщение. Отправка в ВК включается отдельно; лента на сайте работает независимо. Первый запуск запоминает текущую историю.</p>
+              <form id="vk-notifications-schedule-form" class="auth-form" hidden>
+                <div class="supplier-options__list supplier-options__list--single vk-notifications-settings__toggle">
+                  <label><input type="checkbox" id="vk-notifications-quiet-enabled"><span>Приостанавливать автоматические проверки и отправку ночью</span></label>
+                </div>
+                <div class="vk-notifications-settings__quiet-times">
+                  <label class="field" for="vk-notifications-quiet-from"><span>Начало паузы</span><input id="vk-notifications-quiet-from" type="time" step="60" required></label>
+                  <label class="field" for="vk-notifications-quiet-to"><span>Окончание паузы</span><input id="vk-notifications-quiet-to" type="time" step="60" required></label>
+                </div>
+                <p class="settings-drawer__hint" id="vk-notifications-quiet-summary"></p>
+                <div class="auth-actions"><button class="btn btn-primary" type="submit" id="vk-notifications-schedule-save">Сохранить расписание</button></div>
+              </form>
+            </section>
+
+            <section class="settings-subcard">
+              <h4 class="settings-subcard__title">Состояние проверки</h4>
+              <p class="vk-notifications-settings__status" id="vk-notifications-status" role="status" aria-live="polite"></p>
+              <ul class="vk-notifications-settings__suppliers" id="vk-notifications-suppliers" hidden></ul>
+              <div class="auth-actions">
+                <button class="button-secondary btn btn-light" type="button" id="vk-notifications-refresh" disabled>Проверить сейчас</button>
+                <button class="button-secondary btn btn-light settings-danger-button" type="button" id="vk-notifications-disconnect" disabled>Отключить ВК</button>
               </div>
-              <p class="settings-drawer__hint" id="vk-notifications-quiet-summary"></p>
-              <div class="auth-actions"><button class="btn btn-primary" type="submit" id="vk-notifications-schedule-save">Сохранить расписание</button></div>
-            </form>
-            <p class="settings-drawer__hint">После подключения в выбранную беседу придёт тестовое сообщение. Отправка в ВК включается отдельно; лента уведомлений на сайте работает независимо. Первый запуск запоминает текущую историю; далее сообщает о новых изменениях.</p>
-            <p class="vk-notifications-settings__status" id="vk-notifications-status" role="status" aria-live="polite"></p>
-            <ul class="vk-notifications-settings__suppliers" id="vk-notifications-suppliers" hidden></ul>
-            <p class="settings-drawer__hint">Если заказ Forum Auto исчезнет из полного списка активных, бот сообщит об этом отдельно. Причину нужно проверить у поставщика: заказ мог быть получен или отменён.</p>
-            <div class="auth-actions">
-              <button class="button-secondary btn btn-light" type="button" id="vk-notifications-refresh" disabled>Проверить сейчас</button>
-              <button class="button-secondary btn btn-light" type="button" id="vk-notifications-disconnect" disabled>Отключить ВК</button>
-            </div>
-            <p class="settings-drawer__hint">«Проверить сейчас» проверяет заказы и отправляет новые изменения в ВК, даже ночью и при выключенной автоматической рассылке. Время автоматических проверок не сдвигается. Если изменений нет, сообщение не отправляется.</p>
+              <p class="settings-drawer__hint">«Проверить сейчас» запускает проверку немедленно (даже ночью или при выключенной рассылке) без сдвига расписания. Если заказ Forum Auto исчезнет из полного списка активных, бот сообщит об этом отдельно. Причину нужно проверить у поставщика: заказ мог быть получен или отменён.</p>
+            </section>
           </div>
         </details>
 
-        <details class="table-columns-settings">
+        <details class="table-columns-settings" id="table-columns-settings" role="tabpanel" aria-labelledby="settings-tab-columns">
           <summary class="table-columns-settings__summary">Столбцы таблицы</summary>
-          <div class="table-columns-settings__list">
-            <label><input class="table-column-input" type="checkbox" value="supplier" checked><span>Поставщик</span></label>
-            <label><input class="table-column-input" type="checkbox" value="brand" checked><span>Бренд</span></label>
-            <label><input class="table-column-input" type="checkbox" value="article" checked><span>Артикул</span></label>
-            <label><input class="table-column-input" type="checkbox" value="title" checked><span>Наименование</span></label>
-            <label><input class="table-column-input" type="checkbox" value="quantity" checked><span>Количество</span></label>
-            <label><input class="table-column-input" type="checkbox" value="markupPrice" checked><span>Цена</span></label>
-            <label><input class="table-column-input" type="checkbox" value="deliveryDate" checked><span>Дата доставки</span></label>
+          <div class="table-columns-settings__body">
+            <div class="table-columns-settings__list">
+              <label><input class="table-column-input" type="checkbox" value="supplier" checked><span>Поставщик</span></label>
+              <label><input class="table-column-input" type="checkbox" value="brand" checked><span>Бренд</span></label>
+              <label><input class="table-column-input" type="checkbox" value="article" checked><span>Артикул</span></label>
+              <label><input class="table-column-input" type="checkbox" value="title" checked><span>Наименование</span></label>
+              <label><input class="table-column-input" type="checkbox" value="quantity" checked><span>Количество</span></label>
+              <label><input class="table-column-input" type="checkbox" value="markupPrice" checked><span>Цена</span></label>
+              <label><input class="table-column-input" type="checkbox" value="deliveryDate" checked><span>Дата доставки</span></label>
+            </div>
+            <div class="table-columns-settings__footer">
+              <button type="button" class="table-columns-settings__reset" id="table-columns-reset">Показать все столбцы</button>
+              <p class="settings-drawer__hint">Ширину и выравнивание столбцов можно настроить через правый клик по заголовку таблицы.</p>
+            </div>
           </div>
-          <button type="button" class="table-columns-settings__reset" id="table-columns-reset">Показать все столбцы</button>
         </details>
 
-        <details class="suppliers-panel" id="suppliers-settings" data-admin-only>
+        <details class="suppliers-panel" id="suppliers-settings" role="tabpanel" aria-labelledby="settings-tab-suppliers" data-admin-only>
           <summary class="suppliers-panel__summary">Поставщики</summary>
           <template id="supplier-counterparty-template">
             <details class="supplier-options supplier-counterparty-settings">
@@ -821,7 +896,18 @@
             </details>
           </template>
 
-          <p>Поиск автоматически использует всех подключённых поставщиков для всех сотрудников.</p>
+          <div class="suppliers-toolbar">
+            <div class="suppliers-toolbar__info">
+              <span class="suppliers-toolbar__summary" id="suppliers-connected-summary">Подключено 0 из 8</span>
+              <p class="suppliers-toolbar__hint">Поиск использует всех подключённых поставщиков для всех сотрудников.</p>
+            </div>
+            <div class="suppliers-filter" role="group" aria-label="Фильтр поставщиков">
+              <button type="button" data-supplier-filter="all" aria-pressed="true">Все</button>
+              <button type="button" data-supplier-filter="connected" aria-pressed="false">Подключённые</button>
+              <button type="button" data-supplier-filter="disconnected" aria-pressed="false">Не подключённые</button>
+            </div>
+          </div>
+          <p class="suppliers-empty" id="suppliers-filter-empty" hidden>Нет поставщиков в выбранной категории.</p>
           <article class="auth-card" data-supplier="mladov">
             <div class="auth-card__header">
               <div><h3>Механик Ладов</h3></div>
@@ -1098,6 +1184,7 @@
             <p class="auth-feedback" id="motordetal-auth-feedback"></p>
           </article>
         </details>
+        </div>
       </div>
     </aside>
 
@@ -1467,17 +1554,20 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
         </form>
       </section>
     </div>
-      </div>
-
-    <aside class="settings-drawer applicability-settings-drawer" id="applicability-settings-drawer" hidden>
+    <aside class="settings-drawer applicability-settings-drawer" id="applicability-settings-drawer" role="dialog" aria-modal="true" aria-labelledby="applicability-settings-title" hidden>
       <div class="settings-drawer__backdrop" id="applicability-settings-backdrop"></div>
-      <div class="settings-drawer__panel card border-0 shadow-lg">
+      <div class="settings-drawer__panel">
         <div class="settings-drawer__header">
-          <h2>Настройки применимости</h2>
-          <button type="button" class="button-secondary settings-close btn btn-light" id="applicability-settings-close" aria-label="Закрыть настройки применимости">×</button>
+          <div class="settings-workspace__heading">
+            <h2 id="applicability-settings-title">Настройки применимости</h2>
+            <p>Ключ доступа к PartsAPI, параллельность и прокси-соединения</p>
+          </div>
+          <button type="button" class="settings-close" id="applicability-settings-close" aria-label="Закрыть настройки применимости">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5" /></svg>
+          </button>
         </div>
         <details class="applicability-key-method" open>
-          <summary>Get Application Method</summary>
+          <summary>Ключ PartsAPI и параллельность</summary>
           <div class="applicability-key-method__content">
             <label class="field" for="applicability-api-key"><span>API-ключ PartsAPI</span><span class="password-field applicability-key-field"><input id="applicability-api-key" type="password" autocomplete="off" maxlength="512" /><button class="password-toggle" type="button" aria-label="Показать API-ключ" aria-controls="applicability-api-key"><span aria-hidden="true">&#128065;</span></button><button class="applicability-key-delete" id="applicability-api-key-delete" type="button" aria-label="Удалить API-ключ" title="Удалить API-ключ"><img src="/applicability-key-delete.png" alt="" /></button></span></label>
             <p class="settings-drawer__status" id="applicability-api-key-status" role="status" aria-live="polite" hidden>Ключ введён</p>

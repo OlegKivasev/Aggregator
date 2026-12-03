@@ -211,8 +211,8 @@ test("nomenclature settings create, copy, replace and disable one key, clearing 
   await withPage(async ({ page, request, open }) => {
     await open();
     await page.locator("#settings-toggle").click();
-    await page.locator("#nomenclature-settings > summary").click();
-    assert.equal(await page.locator("#nomenclature-settings > summary").textContent(), "Номенклатура");
+    await page.locator("#settings-tab-nomenclature").click();
+    assert.equal(await page.locator("#settings-tab-nomenclature .settings-nav__label").textContent(), "Номенклатура");
     assert.equal(await page.locator("#nomenclature-settings select").count(), 0);
     const section = page.locator("#nomenclature-settings");
     await section.locator("[data-connection-key]").click();
@@ -223,9 +223,9 @@ test("nomenclature settings create, copy, replace and disable one key, clearing 
       value: { writeText: async (value) => { window.copiedNomenclatureKey = value; } } }));
     await page.locator("#nomenclature-key-copy").click();
     assert.equal(await page.evaluate(() => window.copiedNomenclatureKey), firstKey);
-    await page.locator("#nomenclature-settings > summary").click();
+    await page.locator("#settings-tab-suppliers").click();
     await page.waitForFunction(() => document.querySelector("#nomenclature-key-value").value === "");
-    await page.locator("#nomenclature-settings > summary").click();
+    await page.locator("#settings-tab-nomenclature").click();
     assert.equal(await page.locator("#nomenclature-new-key").isVisible(), false);
     await section.getByRole("button", { name: "Заменить ключ" }).waitFor();
     page.once("dialog", (dialog) => dialog.accept());

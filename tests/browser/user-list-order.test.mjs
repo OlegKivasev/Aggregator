@@ -52,7 +52,7 @@ test("user cards reorder only by their handles, preserve text selection and edit
       await page.waitForFunction(() => window.aggregatorAuthState?.ready);
       await page.waitForLoadState("networkidle");
       await page.locator("#settings-toggle").click();
-      await page.locator("#users-settings > summary").click();
+      await page.locator("#settings-tab-users").click();
     };
     const names = () => page.locator(".users-list__summary strong").allTextContents();
     const row = (name) => page.locator(".users-list__row").filter({ has: page.locator("summary strong", { hasText: name }) });

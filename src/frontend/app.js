@@ -35,6 +35,7 @@ import { bootstrapGarage } from "./garage-ui.js";
 import { calculateMarkupPrice, markupPercentForPrice, restoreMarkupSettings, showPurchasePrice, validateMarkupRules } from "./markup-settings.js";
 import { bootstrapMarkupSettings } from "./markup-settings-ui.js";
 import { bootstrapRosskoOrderSettings } from "./rossko-order-settings.js";
+import { bootstrapSettingsUi } from "./settings-ui.js";
 import { bootstrapSupplierCounterpartiesSettings } from "./supplier-counterparties-settings.js";
 import { setupTableColumnSettings } from "./table-column-settings-ui.js";
 import {
@@ -1479,14 +1480,19 @@ const closeActiveSource = () => {
   stopSearchProgressTimerIfIdle();
 };
 
+const settingsUi = bootstrapSettingsUi({
+  drawer: settingsDrawer,
+  closeSettings: () => closeSettings(),
+});
+
 const openSettings = () => {
-  settingsDrawer.hidden = false;
+  settingsUi.open();
   rosskoOrderSettings.refresh();
   supplierCounterpartiesSettings.refresh();
 };
 
 const closeSettings = () => {
-  settingsDrawer.hidden = true;
+  settingsUi.close();
   supplierCounterpartiesSettings.close();
 };
 
@@ -2099,6 +2105,7 @@ tableColumnInputs.forEach((input) => {
   input.addEventListener("change", () => {
     visibleTableColumns = new Set(tableColumnInputs.filter((candidate) => candidate.checked).map((candidate) => candidate.value));
     saveTableColumns();
+    settingsUi.refreshBadges();
     renderResults();
   });
 });
@@ -2108,6 +2115,7 @@ tableColumnsReset.addEventListener("click", () => {
   });
   visibleTableColumns = new Set(tableColumnIds);
   saveTableColumns();
+  settingsUi.refreshBadges();
   renderResults();
 });
 
@@ -3160,6 +3168,7 @@ restoreAutopiterNonReturnable();
 tableColumnInputs.forEach((input) => {
   input.checked = visibleTableColumns.has(input.value);
 });
+settingsUi.refreshBadges();
 if (!searchTabs.length) {
   const tab = createSearchTab();
   searchTabs.push(tab);
