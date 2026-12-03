@@ -143,7 +143,9 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     assert.deepEqual(await dialog.locator(".repair-order-return-urgent .repair-order-return-days").allTextContents(), ["5", "4", "3", "2", "1", "0", "0"]);
     assert.equal(await dialog.locator(".repair-order-return-urgent").first().evaluate((row) => getComputedStyle(row).outlineStyle), "solid");
     const goodsTable = dialog.getByRole("table", { name: "Товары" });
-    const stockButton = goodsTable.getByRole("button", { name: /Остаток 20/ });
+    assert.deepEqual(await goodsTable.locator("th.repair-order-stock .stock-split-header span").allTextContents(), ["О", "З"]);
+    assert.equal(await goodsTable.locator("tbody tr").first().locator(".stock-split-original").innerText(), "5");
+    const stockButton = goodsTable.getByRole("button", { name: /Остаток замен 15, оригинал 5, всего 20/ });
     const stockPopover = dialog.getByRole("dialog", { name: "Остаток с учётом заказов" });
     async function checkStockPopover(width, open) {
       const before = apiRequests.length;
@@ -250,6 +252,8 @@ test("employee opens a single fresh repair order and its allowed supplier orders
       assert.deepEqual(await labels(firstRow), ["Артикул", "Остаток", "Цена", "Кол-во", "К поступлению", "Возврат, дн.", "Скидка", "Сумма"]);
       assert.deepEqual(await labels(emptyOptionals), ["Остаток", "Цена", "Кол-во", "Сумма"]);
       assert.equal(await goodsTable.locator("[data-incoming-side]:visible").count(), 3);
+      assert.equal(await firstRow.locator(".stock-split-original").innerText(), "О 5");
+      assert.equal(await stockButton.innerText(), "З 15");
       assert.equal(await emptyOptionals.getByText("К поступлению", { exact: true }).isVisible(), false);
       assert.equal((await waitStyles(waitingRow)).color, "rgb(187, 137, 9)");
       await checkStockPopover(width, () => stockButton.tap());
@@ -435,7 +439,7 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     await open({ ...details, goods: [deniedCardDetails] }, card);
     assert.equal(await goodsTable.getByRole("rowheader", { name: branded.name, exact: true }).isVisible(), true);
     assert.equal(await goodsTable.locator(".product-card-link").count(), 0);
-    await goodsTable.getByRole("button", { name: /Остаток 20/ }).click();
+    await goodsTable.getByRole("button", { name: /Остаток замен 15, оригинал 5, всего 20/ }).click();
     await popover.getByRole("region", { name: "Замена" }).getByText(related.name).waitFor();
     assert.equal(await popover.locator(".product-card-link").count(), 0);
     await popover.getByRole("button", { name: "Закрыть расшифровку остатка" }).click();

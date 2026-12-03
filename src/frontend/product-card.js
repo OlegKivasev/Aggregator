@@ -1,6 +1,6 @@
-import { renderStockGroups } from "./stock-details.js?v=product-card-3";
+import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
 import { openSearchStream } from "./search-stream.js";
-import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
+import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const month = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });

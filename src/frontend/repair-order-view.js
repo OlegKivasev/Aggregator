@@ -1,6 +1,6 @@
-import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
-import { stockQuantity } from "./stock-details.js?v=product-card-3";
-import { productCardButton } from "./product-card.js?v=remove-test-repairs-1";
+import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
+import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { productCardButton } from "./product-card.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -54,8 +54,9 @@ function lines(columns, rows, title) {
   table.setAttribute("aria-label", title);
   const header = table.createTHead().insertRow();
   header.setAttribute("role", "row");
-  for (const [label, , className] of columns) {
-    const heading = element("th", label, className);
+  for (const [label, , className, , headerContent] of columns) {
+    const heading = element("th", headerContent ? undefined : label, className);
+    if (headerContent) heading.append(headerContent);
     heading.scope = "col";
     heading.setAttribute("role", "columnheader");
     header.append(heading);
@@ -254,7 +255,8 @@ export function createRepairOrderView(productPricing) {
         return content;
       }],
       ...(data.hideArticles ? [] : [["Артикул", (row) => row.article, "repair-order-article", (row) => Boolean(row.article)]]),
-      ["Остаток", (row) => stockQuantity(row, row.stock, popover, cardUrl), "repair-order-numeric repair-order-stock"],
+      ["Остаток", (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
+        "repair-order-numeric repair-order-stock", undefined, stockColumnHeader("Остаток")],
       ["Цена", (row) => tableMoney.format(row.price), "repair-order-numeric repair-order-price"],
       ["Кол-во", (row) => number.format(row.quantity), "repair-order-numeric repair-order-quantity"],
       ...(data.goods.some(hasIncoming) ? [["К поступлению", (row) => incoming(row, supplySource, cardUrl), "repair-order-supply", canViewIncoming]] : []),

@@ -1,7 +1,7 @@
-import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
-import { stockQuantity } from "./stock-details.js?v=product-card-3";
+import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
+import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=remove-test-repairs-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=split-stock-1";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -261,7 +261,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
     if (pricedSupplier) titles.push(["returnDays", "Дней на возврат"], ["expectedDate", "Дата поступления"], ["amount", "Сумма"]);
     titles.push(["receipt", "Поступление"]);
     byId("supplier-order-columns").replaceChildren(...titles.map(([key, label]) => {
-      const node = element("th", label, `supplier-order-${key}`);
+      const node = element("th", key === "stock" ? undefined : label, `supplier-order-${key}`);
+      if (key === "stock") {
+        node.append(stockColumnHeader(label));
+        node.title = "Остаток с учётом заказов: оригинал и замена";
+      }
       node.scope = "col";
       node.setAttribute("role", "columnheader");
       return node;
@@ -272,7 +276,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       row.setAttribute("role", "row");
       const values = {
         ...product, article: product.article || "—", quantity: quantity.format(product.quantity),
-        stock: stockQuantity(product, product.stock, stockPopover), returnDays: quantity.format(product.returnDays),
+        stock: stockQuantity(product, product.stock, stockPopover, undefined, { mobileTags: true }), returnDays: quantity.format(product.returnDays),
         price: formatMoney(product.price, order.currency), amount: formatMoney(product.amount, order.currency),
         expectedDate: formatDate(product.expectedDate),
       };

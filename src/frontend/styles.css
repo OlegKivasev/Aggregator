@@ -848,6 +848,20 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 }
 .stock-details-trigger:hover, .stock-details-trigger[aria-expanded="true"] { background: #f1f4f8; }
 .stock-details-trigger:focus-visible { outline: 2px solid var(--accent-dark); outline-offset: 2px; }
+.stock-split-pair {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch; font-variant-numeric: tabular-nums; text-align: center;
+}
+.stock-split-pair > span { align-content: center; min-height: 24px; white-space: nowrap; }
+.stock-split-pair > span + span { border-left: 1px solid var(--line); }
+.stock-split-header { margin-top: 2px; font-size: 11px; font-weight: 700; color: var(--muted); }
+.stock-split-header > span { min-height: 0; }
+.stock-split-mobile-tag { display: none; }
+.stock-details-replacement {
+  padding: 1px 4px; min-width: 28px; min-height: 24px; border: 0; border-radius: 5px;
+  background: #e8f3ff; color: #005596; font-weight: 700; text-decoration: none;
+}
+.stock-details-replacement:hover, .stock-details-replacement[aria-expanded="true"] { background: #cfe5ff; }
 .stock-detail-groups section { margin: .75rem 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .stock-detail-groups dl { margin: 0; }
 .stock-detail-groups dl > div {
@@ -859,7 +873,9 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .stock-detail-groups small { display: block; color: var(--muted); }
 .stock-detail-groups p { margin: 0; padding: .625rem .75rem; color: var(--muted); }
 .stock-detail-groups .stock-detail-group-title { background: var(--page); color: var(--ink); font-weight: 700; }
-@media (pointer: coarse) { .stock-details-trigger { min-height: 44px; min-width: 44px; } }
+@media (pointer: coarse) {
+  .stock-details-trigger:not(.stock-details-replacement) { min-height: 44px; min-width: 44px; }
+}
 
 .nomenclature-stock td[data-stock-price] { text-align: right; }
 .nomenclature-quantity-short { display: none; }
@@ -878,11 +894,13 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 :is(.nomenclature-stock, .supplier-orders-frame) th { padding: 10px 12px; color: #526174; background: #f4f6f9; font-size: 12px; font-weight: 700; letter-spacing: 0; white-space: normal; text-transform: none; }
 :is(.nomenclature-stock, .supplier-orders-frame) .table-sort { display: flex; width: 100%; min-height: 28px; gap: 5px; text-align: left; }
 :is(.nomenclature-stock, .supplier-orders-frame) .table-sort > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.nomenclature-stock :is(th:nth-child(3), #nomenclature-stock-price-heading, #nomenclature-sales-count-heading, #nomenclature-purchase-recommendation-heading) .table-sort { justify-content: flex-end; text-align: right; }
+.nomenclature-stock :is(#nomenclature-stock-price-heading, #nomenclature-sales-count-heading, #nomenclature-purchase-recommendation-heading) .table-sort { justify-content: flex-end; text-align: right; }
+.nomenclature-stock th.nomenclature-stock-split .table-sort { justify-content: center; text-align: center; min-height: auto; }
 .nomenclature-stock thead { position: sticky; top: 0; z-index: 3; }
 .nomenclature-stock td { white-space: normal; }
 .nomenclature-stock th:nth-child(2) { width: 24%; }
-.nomenclature-stock th:nth-child(3), .nomenclature-stock td:nth-child(3) { width: 16%; text-align: right; font-variant-numeric: tabular-nums; }
+.nomenclature-stock .nomenclature-stock-split { width: 8.5rem; text-align: center; padding-inline: 4px; font-variant-numeric: tabular-nums; }
+.nomenclature-stock-split-values .stock-split-pair { white-space: nowrap; }
 .nomenclature-stock .nomenclature-incoming { width: 8rem; text-align: center; padding-inline: 4px; }
 .nomenclature-incoming-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); font-variant-numeric: tabular-nums; }
 .nomenclature-incoming-pair > span + span { border-left: 1px solid var(--line); }
@@ -931,18 +949,19 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   .nomenclature-stock .table-sort { gap: 2px; }
   .nomenclature-stock .nomenclature-quantity-label { display: none; }
   .nomenclature-stock .nomenclature-quantity-short { display: inline; }
+  .nomenclature-stock .nomenclature-stock-split { width: 76px; }
   .nomenclature-stock .nomenclature-incoming { width: 72px; }
   .nomenclature-incoming-title { text-transform: none; }
   .nomenclature-stock table.has-price th:nth-child(2) { width: 17%; }
-  .nomenclature-stock table.has-price th:nth-child(3) { width: 16%; }
-  .nomenclature-stock table.has-price #nomenclature-stock-price-heading { width: 20%; }
+  .nomenclature-stock table.has-price th:nth-child(3) { width: 18%; }
+  .nomenclature-stock table.has-price #nomenclature-stock-price-heading { width: 19%; }
   .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) th { padding-inline: 4px; font-size: 10px; letter-spacing: 0; }
-  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) th:nth-child(2) { width: 16%; }
-  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) th:nth-child(3) { width: 12%; }
-  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) .nomenclature-incoming { width: 19%; }
-  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) #nomenclature-stock-price-heading { width: 15%; }
-  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) #nomenclature-sales-count-heading { width: 14%; }
-  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) #nomenclature-purchase-recommendation-heading { width: 14%; }
+  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) th:nth-child(2) { width: 15%; }
+  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) th:nth-child(3) { width: 16%; }
+  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) .nomenclature-incoming { width: 18%; }
+  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) #nomenclature-stock-price-heading { width: 14%; }
+  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) #nomenclature-sales-count-heading { width: 13%; }
+  .nomenclature-stock table:is(.has-sales-count, .has-purchase-recommendation) #nomenclature-purchase-recommendation-heading { width: 13%; }
 }
 .nomenclature-stock td strong { color: #198754; font-weight: 800; }
 .nomenclature-stock table.has-price #nomenclature-stock-price-heading .table-sort { white-space: normal; }

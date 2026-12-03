@@ -1,8 +1,8 @@
-import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=product-card-3";
+import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=supplier-order-add-4";
 import { getCartQuantityForNomenclature } from "./cart-ui.js";
-import { stockQuantity } from "./stock-details.js?v=product-card-3";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=remove-test-repairs-1";
+import { stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=split-stock-1";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
@@ -242,6 +242,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           row.append(articleCell);
           updateRowCartBadge(row, product);
           const quantityCell = document.createElement("td");
+          quantityCell.className = "nomenclature-stock-split nomenclature-stock-split-values";
           quantityCell.append(stockQuantity(product, product.quantity, incomingPopover));
           row.append(quantityCell);
           const incoming = document.createElement("td");

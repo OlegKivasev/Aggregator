@@ -100,7 +100,10 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
       { name: products[1].name, article: products[1].article, quantity: 2 },
       { name: "<img src=x> Вторая деталь", article: "00008", quantity: 1 },
     ] } };
-    assert.equal((await complete(job, [products[0], interchangeable, otherOriginal, ...products.slice(3)], true)).status, 200);
+    const replacementOnly = { ...products[3], quantity: 10, stockDetails: { original: 0, replacements: [
+      { name: products[1].name, article: products[1].article, quantity: 10 },
+    ] } };
+    assert.equal((await complete(job, [products[0], interchangeable, otherOriginal, replacementOnly, ...products.slice(4)], true)).status, 200);
     await page.waitForFunction(() => document.querySelectorAll("#nomenclature-stock-rows tr").length === 100);
     const second = await poll(20);
     assert.deepEqual(second.after, { id: products.at(-1).id, value: null });
@@ -109,8 +112,14 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     assert.deepEqual(await amounts.allTextContents(), ["100", "1k+"]);
     assert.equal((await amounts.nth(1).locator("button").getAttribute("title")).replace(/\s/g, ""), "Замена:1200");
     assert.deepEqual(await page.locator("th.nomenclature-incoming .nomenclature-incoming-pair span").allTextContents(), ["О", "З"]);
+    assert.deepEqual(await page.locator("th.nomenclature-stock-split .stock-split-header span").allTextContents(), ["О", "З"]);
+    assert.deepEqual(await page.locator("#nomenclature-stock-rows tr").nth(1).locator("td:nth-child(3) .stock-split-pair > span").allTextContents(), ["2", "4"]);
+    assert.deepEqual(await page.locator("#nomenclature-stock-rows tr").nth(2).locator("td:nth-child(3) .stock-split-pair > span").allTextContents(), ["3", "3"]);
+    assert.deepEqual(await page.locator("#nomenclature-stock-rows tr").nth(3).locator("td:nth-child(3) .stock-split-pair > span").allTextContents(), ["", "10"]);
+    assert.equal(await page.getByRole("button", { name: "Остаток замен 10, оригинала нет. Тестовый товар 4" }).isVisible(), true);
+    assert.equal(await page.locator("#nomenclature-stock-rows tr").first().locator("td:nth-child(3) button").count(), 0);
     assert.equal(reads.length, 2, "one initial read and one background page ahead, without browser polling");
-    const stockButton = page.getByRole("button", { name: "Остаток 6. Тестовый товар 2" });
+    const stockButton = page.getByRole("button", { name: "Остаток замен 4, оригинал 2, всего 6. Тестовый товар 2" });
     await stockButton.press("Enter");
     const stockDetails = page.getByRole("dialog", { name: "Остаток с учётом заказов" });
     assert.equal(await stockDetails.getAttribute("id"), "nomenclature-incoming-popover");
@@ -127,7 +136,7 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     await page.keyboard.press("Escape");
     assert.equal(await stockDetails.isVisible(), false);
     assert.equal(await stockButton.evaluate((node) => document.activeElement === node), true);
-    const otherStock = page.getByRole("button", { name: "Остаток 6. Тестовый товар 3" });
+    const otherStock = page.getByRole("button", { name: "Остаток замен 3, оригинал 3, всего 6. Тестовый товар 3" });
     await otherStock.press("Enter");
     assert.equal(await stockOriginal.getByText(products[2].name).isVisible(), true);
     assert.deepEqual(await stockOriginal.locator("dd").allTextContents(), ["3"]);
@@ -888,7 +897,8 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     await page.keyboard.press("Escape");
 
     await poll(0, 13);
-    const balance = page.getByRole("button", { name: "Остаток 3. " + product.name, exact: true });
+    const balanceLabel = "Остаток замен 2, оригинал 1, всего 3. " + product.name;
+    const balance = page.getByRole("button", { name: balanceLabel, exact: true });
     const balanceReads = cardReads.length;
     await balance.click();
     const balancePopup = page.getByRole("dialog", { name: "Остаток с учётом заказов" });
@@ -944,7 +954,7 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     const alternateDialog = page.getByRole("dialog", { name: alternate.name, exact: true });
     await alternateDialog.locator(".product-card-facts").first().getByText(alternate.article, { exact: true }).waitFor();
     await alternateDialog.getByRole("button", { name: "Закрыть", exact: true }).click();
-    await page.waitForFunction((label) => document.activeElement?.getAttribute("aria-label") === label, "Остаток 3. " + product.name);
+    await page.waitForFunction((label) => document.activeElement?.getAttribute("aria-label") === label, balanceLabel);
     assert.equal(await balance.evaluate((node) => document.activeElement === node), true);
 
     await poll(0, 17);

@@ -1,4 +1,22 @@
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const roundQuantity = (value) => Math.round(value * 1000) / 1000;
+
+export function stockColumnHeader(label = "Остаток") {
+  const fragment = document.createDocumentFragment();
+  const title = document.createElement("span");
+  title.className = "stock-split-title";
+  title.textContent = label;
+  const pair = document.createElement("div");
+  pair.className = "stock-split-pair stock-split-header";
+  pair.setAttribute("aria-hidden", "true");
+  const original = document.createElement("span");
+  original.textContent = "О";
+  const replacement = document.createElement("span");
+  replacement.textContent = "З";
+  pair.append(original, replacement);
+  fragment.append(title, pair);
+  return fragment;
+}
 
 export function renderStockGroups(container, product, details, renderName = (line) => line.name) {
   const groups = [];
@@ -41,18 +59,66 @@ export function renderStockGroups(container, product, details, renderName = (lin
   }));
 }
 
-export function stockQuantity(product, total, popover, cardUrl) {
+export function stockQuantity(product, total, popover, cardUrl, { mobileTags = false } = {}) {
   if (total == null) return "—";
-  const text = quantity.format(total);
-  if (total <= 0 || !product.stockDetails) return text;
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "stock-details-trigger";
-  button.textContent = text;
-  button.setAttribute("aria-label", `Остаток ${text}. ${product.name}`);
-  button.setAttribute("aria-haspopup", "dialog");
-  button.setAttribute("aria-expanded", "false");
-  button.setAttribute("aria-controls", popover.id);
-  button.addEventListener("click", (event) => popover.openStock(button, product, total, event, cardUrl));
-  return button;
+  const details = product.stockDetails;
+  const original = details ? details.original : total;
+  const replacement = details
+    ? roundQuantity(details.replacements.reduce((sum, line) => sum + (line.quantity > 0 ? line.quantity : 0), 0))
+    : 0;
+  const pair = document.createElement("div");
+  pair.className = "stock-split-pair";
+  if (mobileTags) pair.classList.add("stock-split-pair--mobile-tags");
+
+  const originalCell = document.createElement("span");
+  originalCell.className = "stock-split-original";
+  const showOriginal = original > 0 || replacement <= 0;
+  if (showOriginal) {
+    const originalText = quantity.format(original > 0 ? original : total);
+    if (mobileTags && original > 0) {
+      const tag = document.createElement("span");
+      tag.className = "stock-split-mobile-tag";
+      tag.setAttribute("aria-hidden", "true");
+      tag.textContent = "О ";
+      originalCell.append(tag);
+    }
+    originalCell.append(originalText);
+    originalCell.title = original > 0 ? `Оригинал: ${originalText}` : `Остаток: ${originalText}`;
+  } else {
+    originalCell.classList.add("stock-split-empty");
+  }
+
+  const replacementCell = document.createElement("span");
+  replacementCell.className = "stock-split-replacement";
+  if (replacement > 0 && details) {
+    const replacementText = quantity.format(replacement);
+    const totalText = quantity.format(total);
+    const originalText = quantity.format(original);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "stock-details-trigger stock-details-replacement";
+    if (mobileTags) {
+      const tag = document.createElement("span");
+      tag.className = "stock-split-mobile-tag";
+      tag.setAttribute("aria-hidden", "true");
+      tag.textContent = "З ";
+      button.append(tag);
+    }
+    button.append(replacementText);
+    button.title = original > 0
+      ? `Замена: ${replacementText} (всего с оригиналом: ${totalText})`
+      : `Замена: ${replacementText} (оригинала нет)`;
+    button.setAttribute("aria-label",
+      `Остаток замен ${replacementText}${original > 0 ? `, оригинал ${originalText}, всего ${totalText}` : ", оригинала нет"}. ${product.name}`);
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", popover.id);
+    button.addEventListener("click", (event) => popover.openStock(button, product, total, event, cardUrl));
+    replacementCell.append(button);
+  } else {
+    replacementCell.classList.add("stock-split-empty");
+  }
+
+  pair.append(originalCell, replacementCell);
+  return pair;
 }

@@ -155,6 +155,7 @@ html:has(.repair-order[open]) { overflow: hidden; }
   text-align: center;
 }
 .repair-order-cell-label { display: none; }
+.repair-order-table :is(th, td).repair-order-stock { min-width: 78px; padding-inline: 6px; }
 .repair-order-incoming { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 42px; }
 .repair-order-incoming button { min-height: 28px; white-space: nowrap; }
 
@@ -230,6 +231,14 @@ html:has(.repair-order[open]) { overflow: hidden; }
   #repair-order-goods .repair-order-price { order: 1; }
   #repair-order-goods .repair-order-quantity { order: 2; }
   #repair-order-goods .repair-order-stock { order: 3; }
+  #repair-order-goods .repair-order-stock .stock-split-pair--mobile-tags {
+    display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; text-align: left;
+  }
+  #repair-order-goods .repair-order-stock .stock-split-pair--mobile-tags > span + span { border-left: 0; }
+  #repair-order-goods .repair-order-stock .stock-split-pair--mobile-tags > .stock-split-empty { display: none; }
+  #repair-order-goods .repair-order-stock .stock-split-mobile-tag { display: inline; font-weight: 600; color: var(--muted); }
+  #repair-order-goods .repair-order-stock .stock-details-replacement .stock-split-mobile-tag { color: inherit; }
+  #repair-order-goods .repair-order-stock .stock-details-replacement { min-width: 44px; min-height: 44px; padding-inline: 6px; }
   #repair-order-goods .repair-order-line-total { order: 4; }
   #repair-order-goods .repair-order-extra { order: 5; grid-column: span 2; text-align: left; }
   #repair-order-goods .repair-order-supply:not(.repair-order-desktop-only) {
