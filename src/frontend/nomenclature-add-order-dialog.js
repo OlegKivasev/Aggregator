@@ -20,9 +20,10 @@ function formatDate(date) {
   return date ? date.slice(0, 10).split("-").reverse().join(".") : "—";
 }
 
-export function createNomenclatureAddOrder({ onAdded } = {}) {
+export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable } = {}) {
   const menu = document.getElementById("nomenclature-context-menu");
   const menuButton = document.getElementById("nomenclature-context-add-order");
+  const linkMenuButton = document.getElementById("nomenclature-context-make-interchangeable");
   const dialog = document.getElementById("nomenclature-add-order-dialog");
   const form = document.getElementById("nomenclature-add-order-form");
   const productLabel = document.getElementById("nomenclature-add-order-product");
@@ -44,6 +45,7 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
   }
 
   let menuProduct = null;
+  let menuSelectedProducts = [];
   let dialogProduct = null;
   let selectedOrderId = "";
   let nextCursor = null;
@@ -56,12 +58,21 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
     if (menu.hidden) return;
     menu.hidden = true;
     menuProduct = null;
+    menuSelectedProducts = [];
   };
 
-  const openMenu = (product, event) => {
+  const openMenu = (product, event, selectedProducts = []) => {
     if (!product) return;
     event.preventDefault();
     menuProduct = product;
+    menuSelectedProducts = Array.isArray(selectedProducts) ? selectedProducts : [];
+    if (linkMenuButton) {
+      const canLink = menuSelectedProducts.length >= 2 && typeof onMakeInterchangeable === "function";
+      linkMenuButton.hidden = !canLink;
+      linkMenuButton.textContent = canLink
+        ? `Сделать взаимозаменяемыми (${menuSelectedProducts.length})`
+        : "Сделать взаимозаменяемыми";
+    }
     menu.hidden = false;
     const width = menu.offsetWidth || 240;
     const height = menu.offsetHeight || 44;
@@ -224,6 +235,12 @@ export function createNomenclatureAddOrder({ onAdded } = {}) {
     const product = menuProduct;
     closeMenu();
     if (product) openDialog(product);
+  });
+
+  linkMenuButton?.addEventListener("click", () => {
+    const products = menuSelectedProducts;
+    closeMenu();
+    if (products.length >= 2) onMakeInterchangeable?.(products);
   });
 
   list.addEventListener("click", (event) => {

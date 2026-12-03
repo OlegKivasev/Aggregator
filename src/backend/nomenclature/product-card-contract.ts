@@ -63,15 +63,17 @@ function parseDetails(fields: Record<string, unknown>) {
 
 function parseCard(value: unknown) {
   const fields = objectFields(value, ["name", "article", "brand", "category", "unit", "stock", "stockDetails",
-    ...detailFields, "period", "prices", "oem", "applicability", "replacements", "detailsPending", "priceTypes", "defaultPriceTypes"]);
+    ...detailFields, "period", "prices", "oem", "applicability", "replacements", "canEditReplacements", "detailsPending", "priceTypes", "defaultPriceTypes"]);
   const stock = number(fields.stock, 0);
   const dates = objectFields(fields.period, ["from", "to"]);
   if (fields.detailsPending !== undefined && typeof fields.detailsPending !== "boolean") return invalid();
+  if (fields.canEditReplacements !== undefined && typeof fields.canEditReplacements !== "boolean") return invalid();
   return {
     name: label(fields.name), article: label(fields.article, 100), brand: label(fields.brand, 150), category: label(fields.category, 150),
     unit: label(fields.unit, 100), stock, stockDetails: parseStockDetails(fields.stockDetails, stock, invalid),
     ...parseDetails(fields),
     ...(fields.detailsPending === undefined ? {} : { detailsPending: fields.detailsPending }),
+    ...(fields.canEditReplacements === undefined ? {} : { canEditReplacements: fields.canEditReplacements }),
     ...(fields.priceTypes === undefined ? {} : { priceTypes: rows(fields.priceTypes, 1000, (value) => {
       const row = objectFields(value, ["id", "name"]);
       return { id: parseUuid(row.id), name: label(row.name, 150) };
@@ -97,8 +99,10 @@ function parseCard(value: unknown) {
         engineCode: label(row.engineCode, 150), note: label(row.note) };
     }),
     replacements: rows(fields.replacements, 10000, (value) => {
-      const row = objectFields(value, ["id", "name", "article", "brand"]);
-      return { id: parseUuid(row.id), name: label(row.name), article: label(row.article, 100), brand: label(row.brand, 150) };
+      const row = objectFields(value, ["id", "name", "article", "brand", "automatic"]);
+      if (row.automatic !== undefined && typeof row.automatic !== "boolean") return invalid();
+      return { id: parseUuid(row.id), name: label(row.name), article: label(row.article, 100), brand: label(row.brand, 150),
+        ...(row.automatic === undefined ? {} : { automatic: row.automatic }) };
     }),
   };
 }
@@ -131,11 +135,17 @@ export type ProductCardResult = ReturnType<typeof parseProductCardResult>;
 export type ProductCardProgress = Extract<ProductCardResult, { view: "details" }>;
 
 export function productCardForRepair(result: ProductCardResult, visibility: { hideArticle: boolean; hideBrand: boolean }) {
-  if (!result.data || !(visibility.hideArticle || visibility.hideBrand) || result.view === "history" || result.view === "progressive") return result;
-  if (result.view === "details") return { ...result, data: { ...result.data, image: null } };
+  if (!result.data || result.view === "history" || result.view === "progressive") return result;
+  if (result.view === "details") {
+    return !(visibility.hideArticle || visibility.hideBrand) ? result : { ...result, data: { ...result.data, image: null } };
+  }
   const card = result.data;
+  if (!(visibility.hideArticle || visibility.hideBrand)) {
+    return card.canEditReplacements ? { ...result, data: { ...card, canEditReplacements: false } } : result;
+  }
   return { ...result, data: {
     ...repairProductForUser(card, visibility), brand: visibility.hideBrand ? "" : card.brand,
+    canEditReplacements: false,
     image: null, oem: visibility.hideArticle ? [] : card.oem,
     stockDetails: { ...card.stockDetails, replacements: card.stockDetails.replacements.map((row) => repairProductForUser(row, visibility)) },
     replacements: card.replacements.map((row) => ({ ...repairProductForUser(row, visibility), brand: visibility.hideBrand ? "" : row.brand })),

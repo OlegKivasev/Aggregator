@@ -1,14 +1,14 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
-import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=supplier-order-add-4";
+import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=interchangeable-1";
 import { getCartQuantityForNomenclature } from "./cart-ui.js";
 import { stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=split-stock-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=interchangeable-1";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
-export function createStockTable(rows, before, after, selectionChanged = () => {}) {
+export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
   const selected = new Set();
   const productsById = new Map();
@@ -38,6 +38,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     incoming.replaceChildren(pair);
   };
   const addOrder = createNomenclatureAddOrder({
+    onMakeInterchangeable,
     onAdded(product, payload) {
       if (!product || !payload?.posted || !Number.isFinite(payload.quantity) || payload.quantity <= 0) return;
       const current = productsById.get(product.id);
@@ -131,6 +132,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     if (offset < text.length) fragment.append(document.createTextNode(text.slice(offset)));
     cell.replaceChildren(fragment);
   };
+  const getSelectedProducts = () => [...selected].map((id) => productsById.get(id)).filter(Boolean);
   const paintSelection = () => {
     for (const row of rows.children) row.setAttribute("aria-selected", String(selected.has(row.dataset.productId)));
     selectionChanged(selected.size);
@@ -168,7 +170,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       selectionAnchor = product.id;
       paintSelection();
     }
-    addOrder.openMenu(product, event);
+    addOrder.openMenu(product, event, getSelectedProducts());
   });
   rows.addEventListener("keydown", (event) => {
     if (![" ", "Enter"].includes(event.key) || event.target.closest("button")) return;
@@ -310,6 +312,13 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       for (const product of products) productsById.set(product.id, product);
       chunks.push({ products, height: products.length * 44 });
       rebuildOffsets(); render(true);
+    },
+    getSelectedProducts,
+    clearSelection() {
+      if (!selected.size) return;
+      selected.clear();
+      selectionAnchor = undefined;
+      paintSelection();
     },
     sync() { render(); },
   };

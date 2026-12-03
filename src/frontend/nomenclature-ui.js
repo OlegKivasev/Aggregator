@@ -1,6 +1,6 @@
 import { getVideoScanRegion } from "./nomenclature-scan-region.js";
 import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=split-stock-1";
-import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=split-stock-1";
+import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=interchangeable-1";
 
 let decoderModule;
 

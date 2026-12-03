@@ -112,6 +112,241 @@
   font: inherit;
   padding-inline: .45rem;
 }
+.product-card-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  margin-bottom: .65rem;
+}
+.product-card-section-title {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
+}
+.product-card-section-head h3 { margin: 0; }
+.product-card-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  height: 1.35rem;
+  padding: 0 .45rem;
+  border-radius: 999px;
+  background: var(--page);
+  color: #465668;
+  font-size: .78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.product-card-replacements-toggle {
+  border-color: var(--accent);
+  background: #fff5f0;
+  color: var(--accent-dark);
+}
+.product-card-replacements-toggle:hover {
+  border-color: var(--accent-dark);
+  background: #ffe9df;
+}
+.product-card-replacements-feedback {
+  margin: 0 0 .65rem;
+  padding: .45rem .65rem;
+  border-radius: 7px;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.product-card-replacements-notice {
+  border: 1px solid #d7e6db;
+  background: #f3faf5;
+  color: #1c5c32;
+}
+.product-card-replacements-feedback.product-card-error {
+  border: 1px solid #f4cbc3;
+  background: #fff4f2;
+  color: #a32b12;
+}
+.product-card-replacements-picker {
+  margin: 0 0 .85rem;
+  padding: .75rem .85rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.product-card-replacements-picker[hidden] { display: none; }
+.product-card-picker-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  margin-bottom: .6rem;
+}
+.product-card-picker-search input {
+  min-width: 0;
+  min-height: 36px;
+  padding: .35rem .6rem;
+  border: 1px solid #c5cfd9;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.product-card-picker-search input:focus {
+  border-color: var(--accent);
+  outline: 2px solid rgba(255, 75, 19, 0.14);
+}
+.product-card-picker-chain {
+  display: flex;
+  align-items: start;
+  gap: .5rem;
+  margin-bottom: .55rem;
+  cursor: pointer;
+}
+.product-card-picker-chain input {
+  margin-top: .2rem;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex: 0 0 auto;
+}
+.product-card-picker-chain span {
+  display: grid;
+  gap: .1rem;
+  min-width: 0;
+}
+.product-card-picker-chain strong {
+  font-size: .875rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.product-card-picker-chain small {
+  font-size: .78rem;
+  line-height: 1.35;
+  color: #505f70;
+}
+.product-card-picker-status {
+  margin: .2rem 0 .45rem;
+  font-size: .82rem;
+}
+.product-card-picker-list {
+  display: grid;
+  gap: .35rem;
+  max-height: 250px;
+  overflow-y: auto;
+}
+.product-card-picker-list:empty { display: none; }
+.product-card-picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.product-card-picker-info {
+  display: grid;
+  gap: .15rem;
+  min-width: 0;
+}
+.product-card-picker-name {
+  font-size: .875rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.product-card-picker-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .65rem;
+  font-size: .78rem;
+  color: #505f70;
+}
+.product-card-picker-article {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #2c4a6b;
+}
+.product-card-picker-add {
+  flex: 0 0 auto;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.product-card-picker-add:hover:not(:disabled) {
+  border-color: var(--accent-dark);
+  background: var(--accent-dark);
+}
+.product-card-picker-add:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.product-card-picker-added {
+  flex: 0 0 auto;
+  padding: .25rem .55rem;
+  border-radius: 6px;
+  background: #edf3ee;
+  color: #266039;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.product-card-replacement-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .35rem;
+  white-space: nowrap;
+}
+.product-card-replacements th:last-child {
+  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+}
+.product-card-badge-auto {
+  display: inline-block;
+  padding: .15rem .45rem;
+  border-radius: 5px;
+  background: #eef3f8;
+  color: #3f5165;
+  font-size: .75rem;
+  font-weight: 700;
+}
+.product-card-replacement-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7a8c;
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.product-card-replacement-remove:hover:not(:disabled),
+.product-card-replacement-remove:focus-visible:not(:disabled) {
+  border-color: #f4c7bf;
+  background: #fef2f0;
+  color: #b42318;
+}
+.product-card-replacement-remove:disabled {
+  opacity: .4;
+  cursor: default;
+}
+.product-card-danger {
+  border-color: #b42318;
+  background: #b42318;
+  color: #fff;
+}
+.product-card-danger:hover:not(:disabled) {
+  border-color: #8f1c13;
+  background: #8f1c13;
+}
 @media (max-width: 620px) {
   .product-card { width: calc(100% - 1rem); max-height: calc(100dvh - 1rem); }
   .product-card-header, .product-card-content { padding: .75rem; }
@@ -120,9 +355,12 @@
   .product-card-photo { order: -1; }
   .product-card-image { height: 9rem; }
   .product-card-grid > .product-card-column > .product-card-facts { order: -2; }
+  .product-card-picker-item { flex-direction: column; align-items: stretch; }
+  .product-card-picker-add, .product-card-picker-added { align-self: flex-start; }
 }
 @media (pointer: coarse) {
-  .product-card-action, .product-card-period input, .product-card-link { min-height: 44px; }
+  .product-card-action, .product-card-period input, .product-card-link, .product-card-picker-search input { min-height: 44px; }
+  .product-card-replacement-remove { width: 44px; height: 44px; }
   .product-card-price-settings { width: 44px; }
   .product-card-price-form select { min-height: 44px; }
 }
