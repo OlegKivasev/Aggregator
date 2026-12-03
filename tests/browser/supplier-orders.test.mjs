@@ -136,7 +136,15 @@ test("supplier orders search and sort across pages with one 1C job per action an
       assert.match(await dialog.locator("#supplier-order-total").innerText(), /1\s943,00\s*₽/);
       assert.equal(await dialog.getByText("20.11.2026", { exact: true }).isVisible(), true);
       assert.equal(await dialog.locator("#supplier-order-content").evaluate((node) => node.scrollWidth <= node.clientWidth), true);
-      const stockButton = dialog.getByRole("button", { name: /Остаток 7/ });
+      if (width === 1440) {
+        assert.deepEqual(await dialog.locator("th.supplier-order-stock .stock-split-header span").allTextContents(), ["О", "З"]);
+        assert.equal(await dialog.locator(".supplier-order-stock .stock-split-original").isVisible(), true);
+      } else {
+        assert.equal(await dialog.locator(".supplier-order-stock .stock-split-original").isVisible(), false);
+        assert.equal(await dialog.getByRole("button", { name: /Остаток замен 7, оригинала нет/ }).innerText(), "З 7");
+      }
+      assert.equal(await dialog.locator(".supplier-order-stock .stock-split-original").textContent(), "");
+      const stockButton = dialog.getByRole("button", { name: /Остаток замен 7, оригинала нет/ });
       assert.equal(await dialog.locator(".supplier-order-no-stock").count(), 0);
       await stockButton.click();
       const stockDetails = dialog.getByRole("dialog", { name: "Остаток с учётом заказов" });
