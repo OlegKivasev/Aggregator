@@ -1,5 +1,6 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=split-stock-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=interchangeable-1";
+import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -18,6 +19,10 @@ export function bootstrapNomenclatureStock() {
   const moreLoading = document.querySelector("#nomenclature-stock-more-loading");
   const retry = document.querySelector("#nomenclature-stock-retry");
   const statistics = document.querySelector("#nomenclature-stock-statistics");
+  const stockBar = document.querySelector("#nomenclature-stock-bar");
+  const selectionActions = document.querySelector("#nomenclature-selection-actions");
+  const makeInterchangeableButton = document.querySelector("#nomenclature-make-interchangeable");
+  const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
   const availabilityEnabled = document.querySelector("#nomenclature-availability-enabled");
   const availability = document.querySelector("#nomenclature-availability");
   const receipts = readPeriod("receipt");
@@ -50,9 +55,42 @@ export function bootstrapNomenclatureStock() {
   let totalCount;
   priceEnabled.disabled = true;
   let selectionCount = 0;
-  const paintStatistics = () => { statistics.textContent = `Всего строк: ${totalCount === undefined ? "—" : totalCount.toLocaleString("ru-RU")}; Выделено: ${selectionCount.toLocaleString("ru-RU")}`; };
-  const renderer = createStockTable(document.querySelector("#nomenclature-stock-rows"),
-    document.querySelector("#nomenclature-stock-before"), document.querySelector("#nomenclature-stock-after"), (count) => { selectionCount = count; paintStatistics(); });
+  const paintStatistics = () => {
+    statistics.textContent = `Всего строк: ${totalCount === undefined ? "—" : totalCount.toLocaleString("ru-RU")}; Выделено: ${selectionCount.toLocaleString("ru-RU")}`;
+    const canLink = selectionCount >= 2;
+    if (stockBar) stockBar.classList.toggle("has-selection", canLink);
+    if (selectionActions) selectionActions.hidden = !canLink;
+    if (makeInterchangeableButton) {
+      makeInterchangeableButton.disabled = !canLink;
+      makeInterchangeableButton.textContent = canLink
+        ? `Сделать взаимозаменяемыми (${selectionCount.toLocaleString("ru-RU")})`
+        : "Сделать взаимозаменяемыми";
+    }
+  };
+  let interchangeableDialog;
+  const renderer = createStockTable(
+    document.querySelector("#nomenclature-stock-rows"),
+    document.querySelector("#nomenclature-stock-before"),
+    document.querySelector("#nomenclature-stock-after"),
+    (count) => { selectionCount = count; paintStatistics(); },
+    (products) => interchangeableDialog?.open(products),
+  );
+  interchangeableDialog = createNomenclatureInterchangeableDialog({
+    onLinked() {
+      renderer.clearSelection();
+      if (active) {
+        query = normalize(input.value);
+        restart();
+      }
+    },
+  });
+  makeInterchangeableButton?.addEventListener("click", () => {
+    const selectedProducts = renderer.getSelectedProducts();
+    if (selectedProducts.length >= 2) interchangeableDialog.open(selectedProducts, makeInterchangeableButton);
+  });
+  clearSelectionButton?.addEventListener("click", () => {
+    renderer.clearSelection();
+  });
   let active = false;
   let loaded = false;
   let savedScrollY = 0;
@@ -378,6 +416,14 @@ export function bootstrapNomenclatureStock() {
     }
   });
   window.addEventListener("pagehide", stop);
+  document.addEventListener("aggregator-replacements-changed", () => {
+    if (active && loaded && !document.hidden) {
+      query = normalize(input.value);
+      restart();
+    } else if (!active) {
+      loaded = false;
+    }
+  });
   return {
     clear,
     setActive(name) {

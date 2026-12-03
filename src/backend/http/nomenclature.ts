@@ -9,6 +9,12 @@ import { inventoryParameters, parseStockOptions, stockOptionsKey } from "../nome
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { parseProductCardRequest, parseProductCardResult, type ProductCardRequest, type ProductCardResult } from "../nomenclature/product-card-contract.ts";
 import { parsePricingStockItems } from "../nomenclature/pricing-stock-contract.ts";
+import {
+  parseAddReplacementInput,
+  parseLinkReplacementsInput,
+  parseRemoveReplacementIds,
+  parseReplacementSearchRequest,
+} from "../nomenclature/replacements-contract.ts";
 import { parseAddProductToSupplierOrderInput, parseSupplierOrdersRequest, supplierListCursor } from "../purchasing/supplier-orders-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { securityHeaders, serveJson, writeSseEvent } from "./responses.ts";
@@ -144,7 +150,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-7])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-8])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -159,6 +165,132 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           }
         } finally { response.removeListener("close", abort); release(); }
       }
+      return true;
+    }
+
+    const ensureNomenclatureAccess = () => {
+      if (!readCurrentUser) return;
+      const current = readCurrentUser();
+      if (!current || current.id !== owner || !current.isAdmin && !current.permissions.includes("nomenclature")) {
+        throw new NomenclatureError(403, "forbidden", "Доступ к номенклатуре изменился.");
+      }
+    };
+
+    if (url.pathname === "/api/nomenclature/replacements/search") {
+      onlyMethod("GET");
+      const search = parseReplacementSearchRequest(url.searchParams);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadReplacements(search, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "search") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует поиску взаимозаменяемых товаров.");
+        response.setHeader("Server-Timing", `replacements;dur=${(performance.now() - started).toFixed(1)};desc="search"`);
+        serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/replacements/link") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseLinkReplacementsInput(await jsonBody());
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadReplacements({
+          action: "link",
+          productIds: input.productIds,
+          chain: input.chain,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "link") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует объединению взаимозаменяемых товаров.");
+        response.setHeader("Server-Timing", `replacements;dur=${(performance.now() - started).toFixed(1)};desc="link"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "replacements_failed", message: result.error || "Не удалось связать взаимозаменяемые товары." });
+        } else {
+          serveJson(response, 200, { ok: true, linkedCount: result.linkedCount });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productReplacementsRoute = /^\/api\/nomenclature\/products\/([^/]+)\/replacements(?:\/([^/]+))?$/.exec(url.pathname);
+    if (productReplacementsRoute) {
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const [, productIdParam, targetIdParam] = productReplacementsRoute;
+      if (targetIdParam === undefined) {
+        onlyMethod("POST");
+        const input = parseAddReplacementInput(productIdParam, await jsonBody());
+        ensureNomenclatureAccess();
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once("close", abort);
+        const started = performance.now();
+        try {
+          const result = await service.loadReplacements({
+            action: "add",
+            productId: input.productId,
+            targetId: input.targetId,
+            chain: input.chain,
+            actionId: randomUUID(),
+          }, controller.signal);
+          if (response.destroyed) return true;
+          ensureNomenclatureAccess();
+          if (result.action !== "add") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует добавлению взаимозаменяемого товара.");
+          response.setHeader("Server-Timing", `replacements;dur=${(performance.now() - started).toFixed(1)};desc="add"`);
+          if (!result.ok) {
+            serveJson(response, 400, { code: "replacements_failed", message: result.error || "Не удалось добавить взаимозаменяемый товар." });
+          } else {
+            serveJson(response, 200, {
+              productId: result.productId,
+              ...(result.linkedCount === undefined ? {} : { linkedCount: result.linkedCount }),
+              replacements: result.replacements,
+              stock: result.stock,
+              stockDetails: result.stockDetails,
+            });
+          }
+        } finally { response.removeListener("close", abort); }
+        return true;
+      }
+      onlyMethod("DELETE");
+      const ids = parseRemoveReplacementIds(productIdParam, targetIdParam);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadReplacements({
+          action: "remove",
+          productId: ids.productId,
+          targetId: ids.targetId,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "remove") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует удалению взаимозаменяемого товара.");
+        response.setHeader("Server-Timing", `replacements;dur=${(performance.now() - started).toFixed(1)};desc="remove"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "replacements_failed", message: result.error || "Не удалось удалить взаимозаменяемый товар." });
+        } else {
+          serveJson(response, 200, {
+            productId: result.productId,
+            replacements: result.replacements,
+            stock: result.stock,
+            stockDetails: result.stockDetails,
+          });
+        }
+      } finally { response.removeListener("close", abort); }
       return true;
     }
 

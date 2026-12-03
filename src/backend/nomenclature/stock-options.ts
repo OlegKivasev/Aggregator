@@ -3,6 +3,7 @@ import { validCalendarDate, type IncomingRequest } from "./incoming-contract.ts"
 import type { SupplierOrdersRequest } from "../purchasing/supplier-orders-contract.ts";
 import type { ProductCardRequest } from "./product-card-contract.ts";
 import type { PricingStockItem } from "./pricing-stock-contract.ts";
+import type { ReplacementsRequest } from "./replacements-contract.ts";
 
 interface StockPeriod {
   from: string;
@@ -27,6 +28,7 @@ export interface StockOptions {
   supplierOrders?: SupplierOrdersRequest;
   productCard?: ProductCardRequest;
   pricingStock?: PricingStockItem[];
+  replacements?: ReplacementsRequest;
 }
 
 function parsePeriod(params: URLSearchParams, prefix: "receipt" | "sale"): StockPeriod | undefined {

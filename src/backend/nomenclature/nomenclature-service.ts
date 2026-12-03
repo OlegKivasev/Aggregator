@@ -10,6 +10,7 @@ import type { StockResult } from "./stock-contract.ts";
 import { defaultStockSort, type StockSort } from "./stock-sort.ts";
 import type { StockOptions } from "./stock-options.ts";
 import type { SupplierOrdersRequest } from "../purchasing/supplier-orders-contract.ts";
+import type { ReplacementsRequest } from "./replacements-contract.ts";
 
 interface SourceRow { id: string; token_hash: string | null; last_seen: number | null }
 interface LookupRow {
@@ -141,7 +142,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = purchase?.view === "users" ? "список пользователей 1С"
+        const list = options?.replacements ? "управление взаимозаменяемыми товарами"
+          : purchase?.view === "users" ? "список пользователей 1С"
           : purchase?.view === "addProduct" ? "добавление товара в заказ поставщику"
           : purchase?.view === "counterparties" ? "поиск контрагентов для заказов поставщикам"
           : purchase?.view === "listPage" ? "поиск и сортировку заказов поставщикам"
@@ -159,6 +161,12 @@ export class NomenclatureService {
     const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, supplierOrders: read });
     if (!page.supplierOrders) throw new NomenclatureError(503, "stock_failed", "Не удалось получить заказы поставщикам из 1С.");
     return page.supplierOrders;
+  }
+
+  async loadReplacements(request: ReplacementsRequest, signal: AbortSignal) {
+    const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, replacements: request });
+    if (!page.replacements) throw new NomenclatureError(503, "stock_failed", "Не удалось получить ответ 1С по взаимозаменяемым товарам.");
+    return page.replacements;
   }
 
   completeStock(token: string | undefined, result: StockResult): void {

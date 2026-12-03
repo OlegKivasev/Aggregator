@@ -14,8 +14,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=split-stock-1" />
-    <link rel="stylesheet" href="/product-card.css?v=product-card-2" />
+    <link rel="stylesheet" href="/styles.css?v=interchangeable-1" />
+    <link rel="stylesheet" href="/product-card.css?v=interchangeable-1" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=split-stock-1" />
@@ -500,7 +500,13 @@
         <button type="button" class="btn btn-light" id="nomenclature-lookup-retry" hidden>Повторить поиск</button>
         <section class="nomenclature-stock" aria-labelledby="nomenclature-stock-title">
           <h3 id="nomenclature-stock-title" class="visually-hidden">Номенклатура</h3>
-          <p class="nomenclature-stock-statistics" id="nomenclature-stock-statistics" role="status" aria-live="polite">Всего строк: —; Выделено: 0</p>
+          <div class="nomenclature-stock-bar" id="nomenclature-stock-bar">
+            <p class="nomenclature-stock-statistics" id="nomenclature-stock-statistics" role="status" aria-live="polite">Всего строк: —; Выделено: 0</p>
+            <div class="nomenclature-selection-actions" id="nomenclature-selection-actions" hidden>
+              <button type="button" class="btn btn-primary nomenclature-link-button" id="nomenclature-make-interchangeable" disabled>Сделать взаимозаменяемыми</button>
+              <button type="button" class="btn btn-light nomenclature-clear-selection" id="nomenclature-clear-selection">Снять выделение</button>
+            </div>
+          </div>
           <p class="nomenclature-feedback" id="nomenclature-stock-status" role="status" aria-live="polite"></p>
           <div class="nomenclature-stock-table" id="nomenclature-stock-table" hidden>
             <table aria-label="Номенклатура" aria-multiselectable="true">
@@ -629,7 +635,28 @@
 
     <div class="result-context-menu card border-0 shadow" id="nomenclature-context-menu" role="menu" hidden>
       <button type="button" id="nomenclature-context-add-order" role="menuitem">Добавить в заказ поставщику 1С</button>
+      <button type="button" id="nomenclature-context-make-interchangeable" role="menuitem" hidden>Сделать взаимозаменяемыми</button>
     </div>
+
+    <dialog class="supplier-note-dialog nomenclature-interchangeable-dialog" id="nomenclature-interchangeable-dialog" aria-labelledby="nomenclature-interchangeable-title" aria-describedby="nomenclature-interchangeable-summary">
+      <form id="nomenclature-interchangeable-form">
+        <h2 id="nomenclature-interchangeable-title">Сделать взаимозаменяемыми</h2>
+        <p id="nomenclature-interchangeable-summary" class="nomenclature-interchangeable__summary"></p>
+        <ul id="nomenclature-interchangeable-list" class="nomenclature-interchangeable__list" aria-label="Выбранные товары"></ul>
+        <label class="nomenclature-interchangeable__chain">
+          <input id="nomenclature-interchangeable-chain" type="checkbox" checked>
+          <span>
+            <strong>Объединить замены по цепочке</strong>
+            <small>Выбранные товары и все их текущие замены станут взаимозаменяемыми друг с другом в обе стороны.</small>
+          </span>
+        </label>
+        <p id="nomenclature-interchangeable-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
+        <div class="supplier-note-actions">
+          <button type="button" class="btn btn-light" id="nomenclature-interchangeable-cancel">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="nomenclature-interchangeable-submit">Сделать взаимозаменяемыми</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog class="supplier-note-dialog nomenclature-add-order-dialog" id="nomenclature-add-order-dialog" aria-labelledby="nomenclature-add-order-title" aria-describedby="nomenclature-add-order-product">
       <form id="nomenclature-add-order-form">
