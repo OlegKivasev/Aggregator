@@ -1,7 +1,7 @@
-#purchasing-function { min-width: 0; padding: 16px; border-radius: 14px; background: var(--surface); }
+#purchasing-function { min-width: 0; padding: 20px 24px; border-radius: 14px; background: var(--surface); }
 #purchasing-function [hidden] { display: none; }
 .supplier-orders-toolbar { margin: 0 0 14px; gap: 8px 14px; flex-wrap: wrap; }
-.supplier-orders-toolbar h2 { margin: 0; font-size: 18px; font-weight: 800; }
+.supplier-orders-toolbar h2 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.015em; }
 .supplier-orders-toolbar .nomenclature-toolbar__actions { flex-wrap: nowrap; }
 #supplier-orders-search { position: relative; }
 #supplier-orders-search input { padding-right: 42px; }

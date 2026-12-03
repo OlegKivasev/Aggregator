@@ -1,5 +1,5 @@
 #search-tabs .search-tabs__list { max-width: calc(100% - 116px); }
-.order-notifications-trigger { position: relative; display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; margin: auto 12px auto auto; padding: 7px; border: 1px solid var(--line); border-radius: 50%; background: #fff; cursor: pointer; box-shadow: 0 2px 7px rgba(25,40,60,.05); }
+.order-notifications-trigger { position: relative; display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; margin: auto 10px auto auto; padding: 7px; border: 1px solid #d5dde6; border-radius: 9px; background: #fff; cursor: pointer; box-shadow: 0 1px 3px rgba(25,40,60,.04); }
 .order-notifications-trigger img { display: block; width: 23px; height: 23px; opacity: .6; }
 .order-notifications-trigger:hover, .order-notifications-trigger[aria-expanded="true"] { border-color: var(--accent); background: #fff8f4; }
 .order-notifications-trigger.has-unread { border-color: #ffb09a; }

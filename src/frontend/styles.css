@@ -2,10 +2,10 @@
   --accent: #ff4b13;
   --accent-dark: #dc3b08;
   --ink: #17202a;
-  --muted: #748091;
-  --line: #e8edf2;
+  --muted: #5a6878;
+  --line: #e4eaf0;
   --surface: #ffffff;
-  --page: #f5f7fa;
+  --page: #f4f6f9;
 }
 
 .garage-control { display: flex; align-self: stretch; align-items: center; }
@@ -873,7 +873,7 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .nomenclature-stock > .panel__meta { margin-top: 8px; }
 :is(.nomenclature-stock, .supplier-orders-frame) table { width: 100%; min-width: 0; table-layout: fixed; border-collapse: collapse; font-size: 14px; }
 :is(.nomenclature-stock, .supplier-orders-frame) :is(th, td) { padding: 10px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
-:is(.nomenclature-stock, .supplier-orders-frame) th { padding: 9px 12px; color: #8994a1; background: #f4f6f8; font-size: 11px; font-weight: 800; letter-spacing: .03em; white-space: normal; text-transform: uppercase; }
+:is(.nomenclature-stock, .supplier-orders-frame) th { padding: 10px 12px; color: #526174; background: #f4f6f9; font-size: 12px; font-weight: 700; letter-spacing: 0; white-space: normal; text-transform: none; }
 :is(.nomenclature-stock, .supplier-orders-frame) .table-sort { display: flex; width: 100%; min-height: 28px; gap: 5px; text-align: left; }
 :is(.nomenclature-stock, .supplier-orders-frame) .table-sort > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .nomenclature-stock :is(th:nth-child(3), #nomenclature-stock-price-heading, #nomenclature-sales-count-heading) .table-sort { justify-content: flex-end; text-align: right; }
@@ -1621,12 +1621,18 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .search-row {
   display: flex;
   align-items: stretch;
-  min-height: 40px;
-  border: 2px solid var(--accent) !important;
-  border-radius: 6px;
+  min-height: 42px;
+  border: 1.5px solid #cbd5e1 !important;
+  border-radius: 9px;
   z-index: 20;
   overflow: visible;
   background: var(--surface);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.search-row:focus-within {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(255, 75, 19, 0.12);
 }
 
 .search-form {
@@ -1650,7 +1656,7 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 }
 
 .search-input:focus {
-  box-shadow: inset 0 0 0 2px rgba(255, 75, 19, 0.12);
+  box-shadow: none;
 }
 
 .search-input:disabled {
@@ -2316,8 +2322,13 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 
 .results-data-table thead th {
   position: relative;
-  padding: 9px 12px;
-  background: #f4f6f8;
+  padding: 10px 12px;
+  color: #526174;
+  background: #f4f6f9;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 
@@ -2333,14 +2344,14 @@ table {
 }
 
 table thead th {
-  padding: 13px 16px;
-  color: #8994a1;
-  background: #f8fafc;
+  padding: 10px 12px;
+  color: #526174;
+  background: #f4f6f9;
   border-bottom: 1px solid var(--line);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
   white-space: nowrap;
 }
 
@@ -5631,6 +5642,307 @@ body:has(.settings-drawer:not([hidden])) {
   .settings-close,
   .suppliers-filter button,
   #suppliers-settings .supplier-options__summary::after {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   Global UI Polish — App Topbar, Auth Screen, Empty States & Consistency
+   ========================================================================== */
+
+/* 1. Unified full-width App Topbar */
+.auth-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-height: 54px;
+  margin-bottom: 14px;
+  padding: 7px 12px 7px 14px;
+  border: 1px solid #dfe6ee;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(17, 24, 34, 0.035);
+}
+
+.app-topbar__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-right: auto;
+  min-width: 0;
+  user-select: none;
+}
+
+.app-topbar__mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 8px;
+  color: #ffffff;
+  background: var(--accent);
+}
+
+.app-topbar__mark svg {
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+}
+
+.app-topbar__name {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.auth-toolbar__user {
+  color: #3f4e60;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.auth-toolbar > .settings-button {
+  flex: 0 0 38px;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  border: 1px solid #d5dde6;
+  border-radius: 9px;
+  color: #465567;
+  background: var(--surface);
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.auth-toolbar > .settings-button:hover,
+.auth-toolbar > .settings-button:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+  background: #fff4ef;
+}
+
+.auth-toolbar__logout {
+  min-height: 38px;
+  padding: 7px 13px;
+  border: 1px solid #d5dde6;
+  border-radius: 9px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 700;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+@media (max-width: 520px) {
+  .auth-toolbar {
+    min-height: 40px;
+    margin-bottom: 8px;
+    padding: 4px 8px;
+    gap: 6px;
+  }
+
+  .app-topbar__mark {
+    width: 26px;
+    height: 26px;
+    flex: 0 0 26px;
+    border-radius: 7px;
+  }
+
+  .app-topbar__mark svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .app-topbar__name {
+    display: none;
+  }
+
+  .auth-toolbar > .settings-button {
+    flex: 0 0 34px;
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+  }
+
+  .auth-toolbar__logout {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+}
+
+/* 2. Opaque, spacious Auth Login Screen + discoverable password toggle */
+.auth-screen {
+  background: #eef2f6;
+}
+
+.auth-screen__card {
+  padding: 32px 30px;
+  border: 1px solid #dbe2ea !important;
+  border-radius: 16px;
+  box-shadow: 0 18px 48px rgba(17, 24, 34, 0.08) !important;
+}
+
+.auth-screen__card h1 {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.auth-screen__card > .settings-drawer__hint {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.auth-screen .password-toggle,
+.settings-drawer .password-toggle {
+  opacity: 0.58;
+  pointer-events: auto;
+  transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.auth-screen .password-field:focus-within .password-toggle,
+.settings-drawer .password-field:focus-within .password-toggle,
+.auth-screen .password-toggle:hover,
+.settings-drawer .password-toggle:hover {
+  opacity: 1;
+}
+
+/* 3. Desktop: hide empty ghost filters sidebar before first search */
+@media (min-width: 801px) {
+  .workspace .filters-control:not(:has([data-filter-section]:not([hidden]))) {
+    display: none;
+  }
+}
+
+/* 4. Crisp, discoverable desktop rail triggers (Garage, Saved OEM, Collapsed Filters) */
+@media (min-width: 801px) {
+  .garage-toggle,
+  .workspace .filters-toggle,
+  .garage-workspace .filters-toggle,
+  .nomenclature-navigation-control .filters-toggle {
+    flex: 0 0 38px;
+    width: 38px;
+    min-height: 44px;
+    border: 1px solid #d5dde6;
+    border-radius: 10px;
+    color: #465567;
+    background: var(--surface);
+    box-shadow: 0 2px 8px rgba(17, 24, 34, 0.05);
+    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  }
+
+  .garage-toggle:hover,
+  .garage-toggle:focus-visible,
+  .workspace .filters-toggle:hover,
+  .workspace .filters-toggle:focus-visible,
+  .garage-workspace .filters-toggle:hover,
+  .garage-workspace .filters-toggle:focus-visible,
+  .nomenclature-navigation-control .filters-toggle:hover,
+  .nomenclature-navigation-control .filters-toggle:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    background: #fff4ef;
+  }
+}
+
+/* 5. Search bar & sidebar search hierarchy + unified icon button geometry */
+#submit-button,
+#applicability-submit {
+  border-radius: 0 7px 7px 0;
+}
+
+.applicability-settings-button {
+  color: #465567 !important;
+}
+
+.applicability-settings-button:hover,
+.applicability-settings-button:focus-visible {
+  color: var(--accent-dark) !important;
+  background: #fff4ef;
+}
+
+.garage-search-form.search-row,
+.nomenclature-navigation .garage-search-form.search-row {
+  min-height: 36px;
+  border: 1px solid #d5dde6 !important;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.garage-search-form.search-row:focus-within,
+.nomenclature-navigation .garage-search-form.search-row:focus-within {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(255, 75, 19, 0.1);
+}
+
+.history-toggle {
+  border: 1px solid #d5dde6;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(17, 24, 34, 0.04);
+}
+
+.cart-toggle::before {
+  border: 1px solid #d5dde6;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(17, 24, 34, 0.04);
+}
+
+.nomenclature-tool {
+  border-color: #d5dde6;
+  border-radius: 9px;
+}
+
+/* 6. Clean empty state in Pricing (no lonely "Все предложения" pill or blank white dead zone) */
+#results-panel:has(#results-empty:not([hidden])) #results-delivery-tabs {
+  display: none;
+}
+
+#results-panel:has(#results-empty:not([hidden])) .results-empty {
+  flex: 1 1 auto;
+  min-height: 220px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* 7. Nomenclature layout & cohesive section titles */
+.nomenclature-function {
+  padding: 20px 24px;
+}
+
+.nomenclature-function h2,
+#repairs-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.nomenclature-navigation {
+  border: 1px solid var(--line) !important;
+  background: #f8fafc;
+  box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-row,
+  .auth-toolbar > .settings-button,
+  .auth-toolbar__logout,
+  .garage-toggle,
+  .workspace .filters-toggle,
+  .auth-screen .password-toggle,
+  .settings-drawer .password-toggle {
     transition: none;
   }
 }
