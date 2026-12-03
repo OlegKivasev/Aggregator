@@ -11,7 +11,7 @@ interface StockPeriod {
 }
 
 export const inventoryParameters = ["inventory", "receiptFrom", "receiptTo", "receiptSource",
-  "saleFrom", "saleTo", "saleSource", "salesCountFrom", "salesCountTo", "oemPresence", "oemFilterBrand"];
+  "saleFrom", "saleTo", "saleSource", "salesCountFrom", "salesCountTo", "purchaseRecommendation", "oemPresence", "oemFilterBrand"];
 
 export interface StockOptions {
   availability: "available" | "all" | "absent"; priceType: string | null;
@@ -20,6 +20,7 @@ export interface StockOptions {
   receipts?: StockPeriod;
   sales?: StockPeriod;
   salesCount?: { from: string; to: string };
+  purchaseRecommendation?: true;
   oemPresence?: "present" | "absent";
   oemFilterBrand?: string;
   incomingDetails?: IncomingRequest;
@@ -56,7 +57,9 @@ export function parseStockOptions(availability: string | null, priceType: string
   if (search && inventoryParameters.some((key) => search.has(key))) {
     const presence = search.get("oemPresence");
     const brand = search.get("oemFilterBrand");
-    if (search.get("inventory") !== "1" || presence !== null && presence !== "present" && presence !== "absent" || brand !== null && presence === null) {
+    const recommendation = search.get("purchaseRecommendation");
+    if (search.get("inventory") !== "1" || presence !== null && presence !== "present" && presence !== "absent" || brand !== null && presence === null
+      || recommendation !== null && recommendation !== "1") {
       throw new NomenclatureError(400, "invalid_stock_filter", "Некорректный отбор номенклатуры.");
     }
     options.inventory = true;
@@ -72,6 +75,7 @@ export function parseStockOptions(availability: string | null, priceType: string
       }
       options.salesCount = { from: countFrom, to: countTo };
     }
+    if (recommendation === "1") options.purchaseRecommendation = true;
     if (presence) options.oemPresence = presence;
     if (brand !== null) options.oemFilterBrand = parseUuid(brand);
   }

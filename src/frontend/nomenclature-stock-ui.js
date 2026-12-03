@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=search-opt-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=purchase-rec-1";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -25,6 +25,8 @@ export function bootstrapNomenclatureStock() {
   const salesCount = readPeriod("sales-count");
   const salesCountHeading = document.querySelector("#nomenclature-sales-count-heading");
   const salesCountError = document.querySelector("#nomenclature-sales-count-error");
+  const purchaseRecommendationEnabled = document.querySelector("#nomenclature-purchase-recommendation-enabled");
+  const purchaseRecommendationHeading = document.querySelector("#nomenclature-purchase-recommendation-heading");
   const oemEnabled = document.querySelector("#nomenclature-oem-enabled");
   const oemValues = document.querySelector("#nomenclature-oem-values");
   const oemPresence = document.querySelector("#nomenclature-oem-presence");
@@ -74,6 +76,7 @@ export function bootstrapNomenclatureStock() {
   const selectedAvailability = () => availabilityEnabled.checked ? availability.value : "all";
   const showSalesCount = () => salesCount.enabled.checked && salesCount.from.value !== "" && salesCount.to.value !== ""
     && salesCount.from.value <= salesCount.to.value;
+  const showPurchaseRecommendation = () => Boolean(purchaseRecommendationEnabled?.checked);
   const syncSortHeaders = () => {
     for (const item of sortButtons) {
       const selected = item.dataset.nomenclatureSort === sortField && (sortField !== "price" || !!selectedPrice());
@@ -85,7 +88,7 @@ export function bootstrapNomenclatureStock() {
   const nearEnd = () => sentinel.getBoundingClientRect().top < window.innerHeight + preloadDistance;
   const load = async (first = false) => {
     if (!active || document.hidden || busy || blocked || (!first && !nextCursor)) return;
-    if (!first && (sales.enabled.checked || showSalesCount() || query && searchMode === "text") && !nearEnd()) return;
+    if (!first && (sales.enabled.checked || showSalesCount() || showPurchaseRecommendation() || query && searchMode === "text") && !nearEnd()) return;
     // Keep one completed page ahead without downloading the entire catalogue.
     if (bufferedPage && !nearEnd()) return;
     const prepared = bufferedPage;
@@ -109,6 +112,9 @@ export function bootstrapNomenclatureStock() {
       if (showSalesCount()) {
         parameters.set("salesCountFrom", salesCount.from.value);
         parameters.set("salesCountTo", salesCount.to.value);
+      }
+      if (showPurchaseRecommendation()) {
+        parameters.set("purchaseRecommendation", "1");
       }
       if (oemEnabled.checked) {
         parameters.set("oemPresence", oemPresence.value);
@@ -145,6 +151,7 @@ export function bootstrapNomenclatureStock() {
           || typeof item.name !== "string" || typeof item.article !== "string"
           || typeof item.quantity !== "number" || !Number.isFinite(item.quantity)
           || showSalesCount() && !Number.isFinite(item.salesCount)
+          || showPurchaseRecommendation() && (!Number.isFinite(item.purchaseRecommendation) || item.purchaseRecommendation < 0)
           || !item.incoming || ![item.incoming.original, item.incoming.replacement].every((count) => Number.isFinite(count) && count >= 0)
           || selectedAvailability() === "available" && item.quantity <= 0 || selectedAvailability() === "absent" && item.quantity > 0
           || selectedPrice() && (item.price === undefined || item.price !== null && (typeof item.price.amount !== "number" || !Number.isFinite(item.price.amount)
@@ -222,6 +229,7 @@ export function bootstrapNomenclatureStock() {
     filterSummary.textContent = [
       selectedAvailability() === "available" ? "В наличии" : selectedAvailability() === "absent" ? "Отсутствуют" : "Все остатки",
       receipts.enabled.checked ? "Поступления" : "",
+      showPurchaseRecommendation() ? "Рекомендации по закупке" : "",
       sales.enabled.checked ? "Продажи" : "",
       showSalesCount() ? "Количество продаж" : "",
       oemEnabled.checked ? "OEM" : "",
@@ -229,7 +237,7 @@ export function bootstrapNomenclatureStock() {
     ].filter(Boolean).join(" · ");
     requestNavigation = !navigationLoaded;
     loaded = false; savedScrollY = 0;
-    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount()); identities.clear(); cursors.clear();
+    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount(), showPurchaseRecommendation()); identities.clear(); cursors.clear();
     total = 0; nextCursor = null; blocked = false; table.hidden = !active;
     progress.textContent = "";
     priceHeading.hidden = !selectedPrice();
@@ -238,11 +246,14 @@ export function bootstrapNomenclatureStock() {
     document.querySelector("#nomenclature-stock-title").textContent = selectedAvailability() === "available" ? "Товары в наличии" : "Номенклатура";
     table.querySelector("table").classList.toggle("has-price", !!selectedPrice());
     table.querySelector("table").classList.toggle("has-sales-count", showSalesCount());
+    table.querySelector("table").classList.toggle("has-purchase-recommendation", showPurchaseRecommendation());
     salesCountHeading.hidden = !showSalesCount();
+    if (purchaseRecommendationHeading) purchaseRecommendationHeading.hidden = !showPurchaseRecommendation();
     salesCountError.hidden = !salesCount.enabled.checked || showSalesCount();
     if (!showSalesCount() && sortField === "salesCount") { sortField = "id"; sortDirection = "asc"; }
+    if (!showPurchaseRecommendation() && sortField === "purchaseRecommendation") { sortField = "id"; sortDirection = "asc"; }
     syncSortHeaders();
-    const columnCount = 4 + Number(!!selectedPrice()) + Number(showSalesCount());
+    const columnCount = 4 + Number(!!selectedPrice()) + Number(showSalesCount()) + Number(showPurchaseRecommendation());
     for (const spacer of table.querySelectorAll(".nomenclature-stock-spacer")) spacer.colSpan = columnCount;
     loadingCell.colSpan = columnCount;
     if (!active) return;
@@ -255,7 +266,7 @@ export function bootstrapNomenclatureStock() {
     const nextQuery = normalize(input.value);
     if (nextQuery === query && !timer) return;
     loaded = false; savedScrollY = 0;
-    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount()); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
+    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount(), showPurchaseRecommendation()); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
     table.hidden = false; blocked = true;
     status.textContent = ""; progress.textContent = "";
     timer = setTimeout(() => { query = nextQuery; restart(); }, nextQuery ? 200 : 0);
@@ -310,6 +321,7 @@ export function bootstrapNomenclatureStock() {
     query = normalize(input.value); restart();
   };
   for (const control of [availabilityEnabled, availability, priceEnabled, priceType, oemEnabled, oemPresence, oemFilterBrand,
+    ...(purchaseRecommendationEnabled ? [purchaseRecommendationEnabled] : []),
     ...[receipts, sales, salesCount].flatMap(({ enabled, from, to, source }) => [enabled, from, to, ...(source ? [source] : [])])]) {
     control.addEventListener("change", filterChanged);
   }

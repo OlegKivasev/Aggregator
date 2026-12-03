@@ -10,7 +10,7 @@ export const stockPageSize = 100;
 export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
-export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; nameMatches?: string[]; stockDetails?: StockDetails }
+export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails }
 export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[] }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
@@ -50,7 +50,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
   }
   const identities = new Set<string>();
   const products = data.products.map((value): StockProduct => {
-    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "nameMatches", "stockDetails"]);
+    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails"]);
     const id = parseUuid(item.id);
     if (identities.has(id) || typeof item.name !== "string" || !item.name.trim() || item.name.length > 500
       || typeof item.article !== "string" || item.article.length > 50
@@ -62,6 +62,10 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     const salesCount = item.salesCount;
     if (salesCount !== undefined && (typeof salesCount !== "number" || !Number.isFinite(salesCount) || Math.abs(salesCount) > 1e15)) {
       throw new NomenclatureError(400, "invalid_stock", "Некорректное количество продаж.");
+    }
+    const purchaseRecommendation = item.purchaseRecommendation;
+    if (purchaseRecommendation !== undefined && (typeof purchaseRecommendation !== "number" || !Number.isFinite(purchaseRecommendation) || purchaseRecommendation < 0 || purchaseRecommendation > 1e15)) {
+      throw new NomenclatureError(400, "invalid_stock", "Некорректная рекомендация к закупке.");
     }
     let price: StockPrice | null | undefined;
     if (item.price === null) price = null;
@@ -93,6 +97,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
       () => { throw new NomenclatureError(400, "invalid_stock", "Некорректная расшифровка остатка."); });
     return { id, name: item.name.trim(), article: item.article.trim(), quantity: item.quantity,
       ...(salesCount === undefined ? {} : { salesCount }),
+      ...(purchaseRecommendation === undefined ? {} : { purchaseRecommendation }),
       ...(stockDetails === undefined ? {} : { stockDetails }),
       ...(nameMatches === undefined ? {} : { nameMatches }),
       ...(incoming === undefined ? {} : { incoming }), ...(price === undefined ? {} : { price }) };

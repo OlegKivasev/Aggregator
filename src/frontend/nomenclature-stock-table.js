@@ -53,6 +53,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   let selectionAnchor;
   let showPrice = false;
   let showSalesCount = false;
+  let showPurchaseRecommendation = false;
   let preparedHighlightTerms = [];
   const currencyFormats = new Map();
   const priceText = (price) => {
@@ -253,6 +254,14 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
             cell.dataset.salesCount = "";
             cell.textContent = numberFormat.format(product.salesCount);
           }
+          if (showPurchaseRecommendation) {
+            const cell = row.insertCell();
+            cell.dataset.purchaseRecommendation = "";
+            if (product.purchaseRecommendation > 0) {
+              cell.textContent = incomingFormat.format(product.purchaseRecommendation);
+              cell.title = "С учётом аналогов. Значения по аналогам могут относиться к одной потребности.";
+            }
+          }
           return row;
         }));
       }
@@ -285,8 +294,8 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     rebuildOffsets(); render(true);
   }).observe(rows.closest("table"));
   return {
-    reset(price = false, query = "", salesCount = false) {
-      incomingPopover.close(); showPrice = price; showSalesCount = salesCount;
+    reset(price = false, query = "", salesCount = false, purchaseRecommendation = false) {
+      incomingPopover.close(); showPrice = price; showSalesCount = salesCount; showPurchaseRecommendation = purchaseRecommendation;
       const seen = new Set();
       preparedHighlightTerms = [];
       for (const raw of query.split(/\s+/).filter(Boolean)) {

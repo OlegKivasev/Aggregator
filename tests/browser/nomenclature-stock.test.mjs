@@ -946,6 +946,40 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     await alternateDialog.getByRole("button", { name: "Закрыть", exact: true }).click();
     await page.waitForFunction((label) => document.activeElement?.getAttribute("aria-label") === label, "Остаток 3. " + product.name);
     assert.equal(await balance.evaluate((node) => document.activeElement === node), true);
+
+    await poll(0, 17);
+    const purchaseRec = page.getByRole("checkbox", { name: "Рекомендации по закупке", exact: true });
+    const purchaseRecHeader = page.locator("#nomenclature-purchase-recommendation-heading");
+    await purchaseRec.check();
+    assert.equal(await poll(0, 16), null, "old workers cannot claim purchaseRecommendation jobs");
+    const recJob = await poll(20, 17);
+    assert.equal(recJob.options.purchaseRecommendation, true);
+    const recommended = [
+      { ...exactArticle, purchaseRecommendation: 0 },
+      { ...products[1], purchaseRecommendation: 4, price: prices[1].price },
+    ];
+    assert.equal((await complete(recJob, recommended)).status, 200);
+    await page.locator("[data-purchase-recommendation]").last().waitFor();
+    assert.equal(await purchaseRecHeader.isVisible(), true);
+    assert.deepEqual(await page.locator("[data-purchase-recommendation]").allTextContents(), ["", "4"]);
+    await purchaseRecHeader.getByRole("button").click();
+    const sortRec = await poll(20, 17);
+    assert.equal(sortRec.sortField, "purchaseRecommendation");
+    assert.equal(sortRec.sortDirection, "asc");
+    assert.equal((await complete(sortRec, [...recommended].reverse())).status, 200);
+    await page.locator("[data-purchase-recommendation]").last().waitFor();
+    assert.deepEqual(await page.locator("[data-purchase-recommendation]").allTextContents(), ["4", ""]);
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(await page.locator("#nomenclature-stock-table").evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+    }
+    await purchaseRec.uncheck();
+    const withoutRec = await poll(20, 17);
+    assert.equal(withoutRec.options.purchaseRecommendation, undefined);
+    assert.equal(withoutRec.sortField, "id");
+    assert.equal((await complete(withoutRec, [exactArticle])).status, 200);
+    assert.equal(await purchaseRecHeader.isVisible(), false);
+
     assert.deepEqual(errors, []);
     console.log("Stock browser: search/debounce/cancellation, 1200 items in 12 batches, <=300 DOM rows; price sort, keyboard, cancellation and sorted continuation, one HTTP per action.");
   } finally {
