@@ -18,7 +18,8 @@ const ttl = 30_000;
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
-  return purchase?.view === "users" || purchase?.view === "addProduct" ? 16
+  return options?.purchaseRecommendation ? 17
+    : purchase?.view === "users" || purchase?.view === "addProduct" ? 16
     : options?.pricingStock ? 15
     : purchase?.view === "counterparties" ? 14
     : view === "progressive" ? 13
@@ -290,6 +291,7 @@ export class StockRequests {
       || (options?.inventory ? item.incoming === undefined || item.quantity < 0 : item.incoming !== undefined || item.stockDetails !== undefined)
       || (options?.priceType ? item.price === undefined : item.price !== undefined)
       || (!!options?.salesCount !== (item.salesCount !== undefined))
+      || (!!options?.purchaseRecommendation !== (item.purchaseRecommendation !== undefined))
       || (item.nameMatches !== undefined && !highlightsRequested(row.query, options)))
       || options && !after && (data.totalCount === undefined || data.priceTypes === undefined
         || (data.hasMore ? data.totalCount <= data.products.length : data.totalCount !== data.products.length))

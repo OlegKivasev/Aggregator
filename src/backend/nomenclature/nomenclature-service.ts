@@ -146,6 +146,7 @@ export class NomenclatureService {
           : purchase?.view === "counterparties" ? "поиск контрагентов для заказов поставщикам"
           : purchase?.view === "listPage" ? "поиск и сортировку заказов поставщикам"
           : purchase ? "заказы поставщикам" : options?.productCard ? "карточку товара"
+            : options?.purchaseRecommendation ? "рекомендации по закупке"
             : options?.salesCount ? "количество продаж" : options?.incomingDetails ? "расшифровку поставок" : "этот список номенклатуры";
         throw new NomenclatureError(503, "stock_unsupported", `Обработчик 1С подключён, но не поддерживает ${list}. Обновите расширение в базе 1С и перезапустите задание поиска, затем обновите список.`);
       }

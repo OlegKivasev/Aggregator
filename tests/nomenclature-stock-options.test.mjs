@@ -205,3 +205,37 @@ test("concurrent card readers share published details until the forecast is read
     assert.throws(() => service.publishProductProgress(token, job.id, job.leaseId, partial), { statusCode: 409 });
   });
 });
+
+test("purchase-recommendation option gates on worker v17, validates counts and supports sorted continuation", async () => {
+  assert.throws(() => parseStockOptions("all", null, new URLSearchParams({ inventory: "1", purchaseRecommendation: "2" })), { statusCode: 400 });
+  assert.throws(() => parseStockOptions("all", null, new URLSearchParams({ purchaseRecommendation: "1" })), { statusCode: 400 });
+  const options = parseStockOptions("all", null, new URLSearchParams({ inventory: "1", purchaseRecommendation: "1" }));
+  assert.equal(options.purchaseRecommendation, true);
+  await fixture(async ({ service, token }) => {
+    const sort = { field: "purchaseRecommendation", direction: "desc" };
+    const signal = new AbortController().signal;
+    const claim = (version) => service.claimForWorker(token, version);
+    claim(16);
+    assert.throws(() => service.loadStock(null, signal, "", sort, options), { code: "stock_unsupported" });
+    claim(17);
+    const first = service.loadStock(null, signal, "", sort, options);
+    assert.equal(claim(16), null);
+    const job = claim(17);
+    assert.equal(job.options.purchaseRecommendation, true);
+    const product = (purchaseRecommendation) => ({ ...item(0), purchaseRecommendation, incoming: { original: 0, replacement: 0 } });
+    const products = Array.from({ length: 100 }, () => product(5));
+    const metadata = { lastSortValue: "5", hasMore: true, totalCount: 101, priceTypes: [] };
+    assert.throws(() => service.completeStock(token, result(job, [{ ...products[0], purchaseRecommendation: undefined }, ...products.slice(1)], metadata)),
+      { code: "invalid_stock" });
+    assert.throws(() => parseStockResult(result(job, [{ ...products[0], purchaseRecommendation: -1 }, ...products.slice(1)], metadata), true),
+      { code: "invalid_stock" });
+    service.completeStock(token, parseStockResult(result(job, products, metadata), true));
+    const page = await first;
+    const second = service.loadStock(page.nextCursor, signal, "", sort, options);
+    const next = claim(17);
+    assert.deepEqual(next.after, { id: products.at(-1).id, value: "5" });
+    const zero = product(0);
+    service.completeStock(token, parseStockResult(result(next, [zero]), true));
+    assert.deepEqual((await second).products, [zero]);
+  });
+});

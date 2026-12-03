@@ -144,7 +144,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-6])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-7])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -286,6 +286,9 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       const options = url.searchParams.has("details") ? parseStockOptions(url.searchParams.get("availability"), url.searchParams.get("priceType"), url.searchParams) : undefined;
       if (sort.field === "salesCount" && !options?.salesCount) {
         throw new NomenclatureError(400, "invalid_stock_sort", "Включите количество продаж и укажите период.");
+      }
+      if (sort.field === "purchaseRecommendation" && !options?.purchaseRecommendation) {
+        throw new NomenclatureError(400, "invalid_stock_sort", "Включите рекомендации по закупке.");
       }
       const query = parseStockQuery(url.searchParams.get("q") ?? "", !!(options?.searchMode || options?.inventory));
       const cursor = url.searchParams.get("after");
