@@ -57,7 +57,7 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     };
     const openSettings = async () => {
       await page.locator("#settings-toggle").click();
-      await page.locator("#users-settings > summary").click();
+      await page.locator("#settings-tab-users").click();
     };
     const userRow = (fio) => page.locator(".users-list__row").filter({ has: page.locator("summary strong", { hasText: fio }) });
     await login("Администратор", "test-admin-password");
@@ -74,25 +74,34 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     const createDialog = page.locator("#user-create-dialog");
     const createOpen = page.locator("#user-create-open");
     assert.equal(await create.isVisible(), false);
-    const assertSettingsSpacing = async () => {
-      const spacing = await page.locator("#settings-drawer > .settings-drawer__panel > details").evaluateAll((elements) => {
-        const bounds = elements.filter((element) => !element.hidden).map((element) => element.getBoundingClientRect());
-        return bounds.slice(1).map((rect, index) => rect.top - bounds[index].bottom);
+    const assertSettingsLayout = async () => {
+      const state = await page.locator("#settings-drawer > .settings-drawer__panel").evaluate((panel) => {
+        const nav = panel.querySelector("#settings-nav").getBoundingClientRect();
+        const content = panel.querySelector("#settings-workspace-content").getBoundingClientRect();
+        const openSections = [...panel.querySelectorAll("#settings-workspace-content > details[open]")].map((el) => el.id);
+        return {
+          overflow: panel.scrollWidth > panel.clientWidth + 1,
+          navWidth: nav.width,
+          contentWidth: content.width,
+          sideBySide: nav.right <= content.left + 1,
+          openSections,
+        };
       });
-      assert.deepEqual(spacing, [14, 14, 14, 14]);
+      assert.equal(state.overflow, false);
+      assert.deepEqual(state.openSections, ["users-settings"]);
+      return state;
     };
-    await assertSettingsSpacing();
-    await page.locator("#users-settings > summary").click();
-    await assertSettingsSpacing();
+    const desktopLayout = await assertSettingsLayout();
+    assert.equal(desktopLayout.sideBySide, true);
     if (process.env.USER_SETTINGS_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "settings-overview-desktop.png"), fullPage: true });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await assertSettingsSpacing();
+    const mobileLayout = await assertSettingsLayout();
+    assert.equal(mobileLayout.sideBySide, false);
     if (process.env.USER_SETTINGS_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "settings-overview-mobile.png"), fullPage: true });
     }
-    await page.locator("#users-settings > summary").click();
     const positions = page.locator("#user-positions-dialog");
     await page.locator("#user-positions-open").click();
     await positions.getByRole("button", { name: "Новая должность" }).click();

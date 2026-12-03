@@ -301,8 +301,9 @@ const pruneApplicabilityGroups = () => {
   if (!tabGroups.length) groupSequence = 1;
 };
 
-const setApiKeyStatus = (message, configured) => {
+const setApiKeyStatus = (message, configured, isError = false) => {
   apiKeyStatus.textContent = message;
+  apiKeyStatus.dataset.state = isError ? "error" : "success";
   apiKeyStatus.hidden = !message;
   hasStoredApiKey = configured;
 };
@@ -350,7 +351,7 @@ const loadApiKeyState = async () => {
     }));
     applyApiKeyState(state);
   } catch {
-    setApiKeyStatus("Не удалось проверить настройки API-ключа.", hasStoredApiKey);
+    setApiKeyStatus("Не удалось проверить настройки API-ключа.", hasStoredApiKey, true);
   }
 };
 
@@ -1603,7 +1604,7 @@ apiKeyInput.addEventListener("keydown", async (event) => {
   try {
     await saveApiKey();
   } catch (error) {
-    setApiKeyStatus(error instanceof Error ? error.message : "Не удалось сохранить API-ключ.", hasStoredApiKey);
+    setApiKeyStatus(error instanceof Error ? error.message : "Не удалось сохранить API-ключ.", hasStoredApiKey, true);
   }
 });
 deleteApiKeyButton.addEventListener("click", async () => {
@@ -1615,7 +1616,7 @@ deleteApiKeyButton.addEventListener("click", async () => {
     apiKeyInput.value = "";
     applyApiKeyState(state);
   } catch (error) {
-    setApiKeyStatus(error instanceof Error ? error.message : "Не удалось удалить API-ключ.", hasStoredApiKey);
+    setApiKeyStatus(error instanceof Error ? error.message : "Не удалось удалить API-ключ.", hasStoredApiKey, true);
   }
 });
 applicabilityTabsList.addEventListener("click", (event) => {

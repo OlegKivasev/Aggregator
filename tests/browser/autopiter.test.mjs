@@ -78,8 +78,7 @@ test("Autopiter connects, searches analogs from offers and discovered brands, fi
     await page.goto(origin);
     const openSettings = async () => {
       await page.locator("#settings-toggle").click();
-      const summary = page.locator("#settings-drawer summary").getByText("Поставщики", { exact: true });
-      if (!await summary.evaluate((node) => node.parentElement.open)) await summary.click();
+      await page.locator("#settings-tab-suppliers").click();
     };
     await openSettings();
     await page.locator("#autopiter-login").fill("123456");
@@ -102,7 +101,7 @@ test("Autopiter connects, searches analogs from offers and discovered brands, fi
     assert.deepEqual(searchQueries.at(-1), { mode: "analogs", article: "A1", brand: "TEST", suppliers: [] });
     await page.locator("#analogs-modal button[data-close-analogs-modal]").click();
     await openSettings();
-    await page.locator('[data-supplier="autopiter"] summary').click();
+    await page.locator('[data-supplier="autopiter"] summary', { hasText: "Возврат" }).click();
     await page.locator("#autopiter-non-returnable").check();
     await page.locator("#settings-close").click();
     assert.equal(await page.getByText("Невозвратный фильтр", { exact: true }).isVisible(), true);
@@ -126,7 +125,7 @@ test("Autopiter connects, searches analogs from offers and discovered brands, fi
       "Поиск выполнен не полностью: Автопитер: Ошибка получения цен (каталог 17 из 77): некорректная цена.");
     assert.equal(await page.locator("#results-body .results-table__row").count(), 2);
     await openSettings();
-    await page.locator('[data-supplier="autopiter"] summary').click();
+    await page.locator('[data-supplier="autopiter"] summary', { hasText: "Возврат" }).click();
     assert.equal(await page.locator("#autopiter-non-returnable").isChecked(), true);
     await page.locator("#autopiter-non-returnable").uncheck();
     assert.equal(await page.getByText("Невозвратный фильтр", { exact: true }).count(), 0);

@@ -42,7 +42,7 @@ export function setupUserListOrder({ list, save, onError }) {
   };
   const scrollWhileDragging = () => {
     if (!drag?.active) return;
-    const scroller = list.closest(".settings-drawer");
+    const scroller = list.closest(".settings-workspace__content, .settings-drawer");
     if (drag.y < 64) scroller?.scrollBy(0, -12);
     else if (drag.y > innerHeight - 64) scroller?.scrollBy(0, 12);
     updateTarget();

@@ -815,7 +815,7 @@ test("main and analog action columns stay compact on wide screens, after resizin
     assert.equal(await page.locator("#results-table .table-column-resize").count(), 0);
     await measure("#results-body .main-result-row");
     await page.locator("#settings-toggle").click();
-    await page.locator(".table-columns-settings__summary").click();
+    await page.locator("#settings-tab-columns").click();
     await page.locator('.table-column-input[value="title"]').uncheck();
     await page.locator("#settings-close").click();
     await measure("#results-body .main-result-row");
@@ -1386,7 +1386,7 @@ test("live counterparties and 1C copy from supplier history and checkout", async
     const reads = [];
     page.on("request", (req) => { if (req.method() === "GET") reads.push(req.url()); });
     await page.locator("#settings-toggle").click();
-    await page.locator("#suppliers-settings > summary").click();
+    await page.locator("#settings-tab-suppliers").click();
     assert.equal(await page.getByText("Контрагенты 1С для поставщиков", { exact: true }).count(), 0);
     const cards = page.locator("#suppliers-settings > .auth-card");
     assert.equal(await cards.count(), 8);
@@ -3489,7 +3489,7 @@ test("Rossko order settings appear after authorization, safely select account da
   let saves = 0;
   await withCartPage(async (page) => {
     await page.locator("#settings-toggle").click();
-    await page.locator("#settings-drawer summary").getByText("Поставщики", { exact: true }).click();
+    await page.locator("#settings-tab-suppliers").click();
     const section = page.locator("#rossko-order-settings");
     assert.equal(await section.isVisible(), false);
     await page.locator("#rossko-key1").fill("fixture-key-one");
@@ -3517,7 +3517,7 @@ test("Rossko order settings appear after authorization, safely select account da
     assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("123-45-67")), false);
     await page.reload();
     await page.locator("#settings-toggle").click();
-    await page.locator("#settings-drawer summary").getByText("Поставщики", { exact: true }).click();
+    await page.locator("#settings-tab-suppliers").click();
     await section.locator("summary").click();
     await section.locator("fieldset:not(:disabled)").waitFor();
     assert.equal(await section.locator('[name="companyId"]').inputValue(), "buyer-2");
@@ -3546,7 +3546,7 @@ test("Rossko settings preserve a failed draft, retry loading and explain memory-
   let settings = null;
   await withCartPage(async (page) => {
     await page.locator("#settings-toggle").click();
-    await page.locator("#settings-drawer summary").getByText("Поставщики", { exact: true }).click();
+    await page.locator("#settings-tab-suppliers").click();
     const section = page.locator("#rossko-order-settings");
     await section.locator("summary").click();
     await page.waitForFunction(() => document.querySelector("#rossko-order-settings [role=status]").textContent.includes("Тестовая ошибка загрузки"));
