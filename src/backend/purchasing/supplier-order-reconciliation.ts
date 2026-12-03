@@ -68,10 +68,11 @@ export function parseReconciliation(value: unknown): ReconciliationInput {
 }
 
 const compact = (value: string) => value.toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
+const trimNonAlphanumeric = (value: string) => value.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 
 function articleKey(article: string, exactArticle: string): string {
   let key = exactArticle;
-  for (const variant of additionalArticleVariants(article)) {
+  for (const variant of additionalArticleVariants(trimNonAlphanumeric(article))) {
     const alternative = compact(variant.article);
     if (alternative < key) key = alternative;
   }

@@ -273,3 +273,9 @@ test("conflicting brands and unconfirmed supplier quantities do not appear as ce
   assert.match(noArticle.reason, /артикул/);
   assert.equal(unmatched.status, "unverified");
 });
+
+test("leading or trailing punctuation does not prevent VAZ article variant matching", () => {
+  const local = [localItem("2101.3708000", 1, { brand: "Прамо" })];
+  const remote = [supplierItem("'21013708000", 1, { brand: "ПРАМО" })];
+  assert.deepEqual(compareReconciliation(local, remote, true), []);
+});
