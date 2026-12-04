@@ -1,0 +1,259 @@
+import { createCartToast } from "./cart-toast.js";
+
+const maxBulkEditItems = 50;
+let cachedCategories = null;
+
+export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
+  const dialog = document.getElementById("nomenclature-bulk-edit-dialog");
+  const form = document.getElementById("nomenclature-bulk-edit-form");
+  const summary = document.getElementById("nomenclature-bulk-edit-summary");
+  const list = document.getElementById("nomenclature-bulk-edit-list");
+  const brandInput = document.getElementById("nomenclature-bulk-edit-brand");
+  const brandClear = document.getElementById("nomenclature-bulk-edit-brand-clear");
+  const brandStatus = document.getElementById("nomenclature-bulk-edit-brand-status");
+  const brandList = document.getElementById("nomenclature-bulk-edit-brand-list");
+  const categorySelect = document.getElementById("nomenclature-bulk-edit-category");
+  const status = document.getElementById("nomenclature-bulk-edit-status");
+  const cancelButton = document.getElementById("nomenclature-bulk-edit-cancel");
+  const submitButton = document.getElementById("nomenclature-bulk-edit-submit");
+  const showToast = createCartToast(document.body);
+
+  if (!dialog || !form || !summary || !list || !brandInput || !brandClear || !brandStatus || !brandList || !categorySelect || !status || !cancelButton || !submitButton) {
+    return { open() {} };
+  }
+
+  let selectedProducts = [];
+  let selectedBrandId = "";
+  let selectedBrandName = "";
+  let submitting = false;
+  let opener = null;
+  let brandTimer = null;
+  let brandController = null;
+  let categoryController = null;
+
+  const setBusy = (busy) => {
+    submitting = busy;
+    brandInput.disabled = busy;
+    brandClear.disabled = busy;
+    categorySelect.disabled = busy;
+    cancelButton.disabled = busy;
+    submitButton.disabled = busy || selectedProducts.length < 1 || selectedProducts.length > maxBulkEditItems;
+  };
+
+  const renderProducts = () => {
+    list.replaceChildren();
+    const fragment = document.createDocumentFragment();
+    for (const item of selectedProducts) {
+      const row = document.createElement("li");
+      row.className = "nomenclature-interchangeable__item";
+      const name = document.createElement("span");
+      name.className = "nomenclature-interchangeable__name";
+      name.textContent = item.name;
+      row.append(name);
+      if (item.article) {
+        const article = document.createElement("span");
+        article.className = "nomenclature-interchangeable__article";
+        article.textContent = item.article;
+        row.append(article);
+      }
+      fragment.append(row);
+    }
+    list.append(fragment);
+  };
+
+  const paintBrands = (items) => {
+    brandList.replaceChildren();
+    if (!items.length) return;
+    const fragment = document.createDocumentFragment();
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "product-card-brand-option" + (item.id === selectedBrandId ? " is-selected" : "");
+      btn.textContent = item.name;
+      btn.addEventListener("click", () => {
+        selectedBrandId = item.id;
+        selectedBrandName = item.name;
+        brandInput.value = item.name;
+        brandClear.hidden = false;
+        brandStatus.textContent = `Выбран бренд: ${item.name}`;
+        brandList.replaceChildren();
+      });
+      fragment.append(btn);
+    }
+    brandList.append(fragment);
+  };
+
+  const searchBrands = async () => {
+    brandController?.abort();
+    const ctrl = new AbortController();
+    brandController = ctrl;
+    const q = brandInput.value.trim();
+    brandStatus.textContent = "Ищем бренды в 1С…";
+    try {
+      const params = new URLSearchParams();
+      if (q) params.set("q", q);
+      const response = await fetch(`/api/nomenclature/brands${params.size ? `?${params}` : ""}`, {
+        cache: "no-store",
+        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(35_000)]),
+      });
+      const payload = await response.json().catch(() => null);
+      if (ctrl.signal.aborted) return;
+      if (!response.ok) throw new Error(payload?.message || "Не удалось загрузить бренды.");
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      brandStatus.textContent = items.length ? `Найдено брендов: ${items.length}` : "Бренды не найдены.";
+      paintBrands(items);
+    } catch (error) {
+      if (ctrl.signal.aborted) return;
+      brandStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить бренды.";
+      brandList.replaceChildren();
+    }
+  };
+
+  const loadCategories = async () => {
+    if (cachedCategories) {
+      categorySelect.replaceChildren(new Option("Не изменять", ""), ...cachedCategories.map((c) => new Option(c.name, c.id)));
+      return;
+    }
+    categoryController?.abort();
+    const ctrl = new AbortController();
+    categoryController = ctrl;
+    try {
+      const response = await fetch("/api/nomenclature/categories", {
+        cache: "no-store",
+        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(35_000)]),
+      });
+      const payload = await response.json().catch(() => null);
+      if (ctrl.signal.aborted) return;
+      if (!response.ok) return;
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      cachedCategories = items;
+      categorySelect.replaceChildren(new Option("Не изменять", ""), ...items.map((c) => new Option(c.name, c.id)));
+    } catch { /* Ignore abort/transient errors; user can still pick brand. */ }
+  };
+
+  const open = (products, trigger = null) => {
+    const unique = [];
+    const seen = new Set();
+    for (const item of products ?? []) {
+      if (!item?.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      unique.push(item);
+    }
+    if (unique.length < 1) return;
+    selectedProducts = unique;
+    selectedBrandId = "";
+    selectedBrandName = "";
+    brandInput.value = "";
+    brandClear.hidden = true;
+    brandStatus.textContent = "";
+    brandList.replaceChildren();
+    categorySelect.replaceChildren(new Option("Не изменять", ""));
+    categorySelect.value = "";
+    opener = trigger;
+    summary.textContent = `Выбрано товаров: ${unique.length.toLocaleString("ru-RU")}`;
+    renderProducts();
+    if (unique.length > maxBulkEditItems) {
+      status.textContent = `За один раз можно изменить не более ${maxBulkEditItems} товаров. Уменьшите выделение.`;
+      status.dataset.tone = "error";
+    } else {
+      status.textContent = "";
+      delete status.dataset.tone;
+    }
+    setBusy(false);
+    dialog.showModal();
+    void loadCategories();
+    brandInput.focus();
+  };
+
+  brandInput.addEventListener("input", () => {
+    clearTimeout(brandTimer);
+    const q = brandInput.value.trim();
+    if (!q || q !== selectedBrandName) {
+      selectedBrandId = "";
+      if (!q) selectedBrandName = "";
+      brandClear.hidden = true;
+    }
+    brandTimer = setTimeout(() => void searchBrands(), q ? 250 : 0);
+  });
+  brandInput.addEventListener("focus", () => {
+    if (!brandList.childElementCount) void searchBrands();
+  });
+  brandClear.addEventListener("click", () => {
+    selectedBrandId = "";
+    selectedBrandName = "";
+    brandInput.value = "";
+    brandClear.hidden = true;
+    brandStatus.textContent = "";
+    brandList.replaceChildren();
+    brandInput.focus();
+  });
+
+  cancelButton.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => {
+    if (submitting) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    clearTimeout(brandTimer);
+    brandController?.abort();
+    categoryController?.abort();
+    selectedProducts = [];
+    list.replaceChildren();
+    brandList.replaceChildren();
+    status.textContent = "";
+    delete status.dataset.tone;
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submitting || selectedProducts.length < 1 || selectedProducts.length > maxBulkEditItems) return;
+    const categoryId = categorySelect.value || undefined;
+    if (brandInput.value.trim() && !selectedBrandId) {
+      status.textContent = "Выберите бренд из списка или очистите поле бренда.";
+      status.dataset.tone = "error";
+      brandInput.focus();
+      return;
+    }
+    const brandId = selectedBrandId || undefined;
+    if (!brandId && !categoryId) {
+      status.textContent = "Выберите новый бренд или новую категорию.";
+      status.dataset.tone = "error";
+      return;
+    }
+    setBusy(true);
+    status.textContent = "Сохраняем изменения в 1С…";
+    delete status.dataset.tone;
+    try {
+      const response = await fetch("/api/nomenclature/products/bulk-edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productIds: selectedProducts.map((item) => item.id),
+          ...(brandId ? { brandId } : {}),
+          ...(categoryId ? { categoryId } : {}),
+        }),
+        signal: AbortSignal.timeout(35_000),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось изменить выбранные товары.");
+      }
+      const updatedCount = Number.isSafeInteger(payload.updatedCount) ? payload.updatedCount : 0;
+      dialog.close();
+      showToast(updatedCount > 0
+        ? `Изменено товаров: ${updatedCount.toLocaleString("ru-RU")}.`
+        : "У выбранных товаров уже указаны эти значения.");
+      onUpdated?.(updatedCount);
+    } catch (error) {
+      status.textContent = error?.name === "TimeoutError"
+        ? "1С не ответила вовремя. Проверьте товары в 1С перед повтором."
+        : error instanceof Error ? error.message : "Не удалось изменить выбранные товары.";
+      status.dataset.tone = "error";
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  return { open };
+}
