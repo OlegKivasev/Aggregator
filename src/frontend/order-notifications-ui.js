@@ -162,9 +162,10 @@ export function bootstrapOrderNotifications() {
     panel.hidden = true; trigger.setAttribute("aria-expanded", "false");
     if (restoreFocus) trigger.focus({ preventScroll: true });
   };
+  let forbidden = false;
   const schedule = () => {
     clearTimeout(timer);
-    if (!document.hidden) timer = setTimeout(() => void request(), 30_000);
+    if (!document.hidden && !forbidden) timer = setTimeout(() => void request(), 30_000);
   };
   const request = async ({ before = null, priority = null, seen = null, fresh = false } = {}) => {
     if (pending) { if (fresh) refreshRequested = true; else if (before !== null) moreRequested = true; return; }
@@ -176,6 +177,10 @@ export function bootstrapOrderNotifications() {
         method: seen ? "POST" : "GET", signal: active.signal,
         ...(seen ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(seen) } : {}),
       });
+      if (response.status === 403) {
+        forbidden = true;
+        return;
+      }
       if (!response.ok) throw new Error("Notification request failed");
       const value = await response.json();
       if (!validFeed(value) || new Set(value.entries.map((entry) => entry.id)).size !== value.entries.length) throw new Error("Invalid notification feed");

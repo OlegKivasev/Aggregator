@@ -43,8 +43,8 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
     : 1;
 }
 
-export const stockRequestPriority = (options?: StockOptions | null): number =>
-  options?.pricingStock ? 1 : 0;
+export const stockRequestPriority = (options?: StockOptions | null, cursor?: string | null): number =>
+  options?.pricingStock ? 2 : cursor ? 1 : 0;
 
 // The FIFO peek and atomic lease use identical precomputed capability columns (no per-row json_extract).
 export const stockWorkerConditions = "AND min_version <= ?";
@@ -60,6 +60,7 @@ export class StockRequests {
   private readonly progress = new Map<string, ProductCardProgress>();
   private count = 0;
   private closed = false;
+  private lastDeleteAt = 0;
   private readonly database: DatabaseSync;
   private readonly now: () => number;
   constructor(database: DatabaseSync, now: () => number) {
@@ -89,11 +90,11 @@ export class StockRequests {
       const addedPriority = !columns.has("priority");
       if (addedPriority) database.exec("ALTER TABLE nomenclature_stock_requests ADD COLUMN priority INTEGER NOT NULL DEFAULT 0");
       if (addedVersion || addedPriority) {
-        const pending = database.prepare("SELECT id, query, sort_field, sort_direction, options FROM nomenclature_stock_requests WHERE status IN ('pending','leased')").all() as unknown as Pick<Row, "id" | "query" | "sort_field" | "sort_direction" | "options">[];
+        const pending = database.prepare("SELECT id, cursor, query, sort_field, sort_direction, options FROM nomenclature_stock_requests WHERE status IN ('pending','leased')").all() as unknown as Pick<Row, "id" | "cursor" | "query" | "sort_field" | "sort_direction" | "options">[];
         const update = database.prepare("UPDATE nomenclature_stock_requests SET min_version=?, priority=? WHERE id=?");
         for (const item of pending) {
           const parsed = item.options ? JSON.parse(item.options) as StockOptions : undefined;
-          update.run(stockRequiredVersion(item.query, { field: item.sort_field, direction: item.sort_direction }, parsed), stockRequestPriority(parsed), item.id);
+          update.run(stockRequiredVersion(item.query, { field: item.sort_field, direction: item.sort_direction }, parsed), stockRequestPriority(parsed, item.cursor), item.id);
         }
       }
       database.exec(`DROP INDEX IF EXISTS nomenclature_stock_active_idx;
@@ -106,8 +107,12 @@ export class StockRequests {
     } catch (error) { database.exec("ROLLBACK"); throw error; }
   }
   cleanup(): void {
-    this.database.prepare("UPDATE nomenclature_stock_requests SET status='expired' WHERE status IN ('pending','leased') AND expires_at<=?").run(this.now());
-    this.database.prepare("DELETE FROM nomenclature_stock_requests WHERE expires_at<?").run(this.now() - 60_000);
+    const now = this.now();
+    this.database.prepare("UPDATE nomenclature_stock_requests SET status='expired' WHERE status IN ('pending','leased') AND expires_at<=?").run(now);
+    if (now - this.lastDeleteAt >= 5_000) {
+      this.lastDeleteAt = now;
+      this.database.prepare("DELETE FROM nomenclature_stock_requests WHERE expires_at<?").run(now - 60_000);
+    }
   }
   nextLeaseExpiry(): number | null {
     const row = this.database.prepare("SELECT MIN(lease_until) AS next_expiry FROM nomenclature_stock_requests WHERE status='leased' AND expires_at>?").get(this.now()) as { next_expiry: number | null } | undefined;
@@ -144,7 +149,7 @@ export class StockRequests {
         const createdAt = this.now();
         expiresAt = createdAt + ttl;
         this.database.prepare("INSERT INTO nomenclature_stock_requests (id,cursor,status,created_at,expires_at,query,sort_field,sort_direction,options,min_version,priority) VALUES (?,?,'pending',?,?,?,?,?,?,?,?)")
-          .run(id, cursor ?? "", createdAt, expiresAt, query, sort.field, sort.direction, key, stockRequiredVersion(query, sort, options), stockRequestPriority(options));
+          .run(id, cursor ?? "", createdAt, expiresAt, query, sort.field, sort.direction, key, stockRequiredVersion(query, sort, options), stockRequestPriority(options, cursor));
         inserted = true;
       }
       this.database.exec("COMMIT");
