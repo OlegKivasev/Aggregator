@@ -19,6 +19,7 @@ import {
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
   parseCreateBrandInput,
+  parseSaveCategoryRulesInput,
   parseUpdateProductInput,
 } from "../nomenclature/product-edit-contract.ts";
 import { parseAddProductToSupplierOrderInput, parseSupplierOrdersRequest, supplierListCursor } from "../purchasing/supplier-orders-contract.ts";
@@ -151,7 +152,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|1[0-9]|20)$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[01])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -163,7 +164,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|20)$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[01])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -204,6 +205,68 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (result.action !== "search") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует поиску взаимозаменяемых товаров.");
         response.setHeader("Server-Timing", `replacements;dur=${(performance.now() - started).toFixed(1)};desc="search"`);
         serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/category-rules") {
+      if (request.method === "PUT") {
+        if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+        const input = parseSaveCategoryRulesInput(await jsonBody(512 * 1024));
+        ensureNomenclatureAccess();
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once("close", abort);
+        const started = performance.now();
+        try {
+          const result = await service.loadProductEdit({
+            action: "saveCategoryRules",
+            rules: input.rules,
+            actionId: randomUUID(),
+          }, controller.signal);
+          if (response.destroyed) return true;
+          ensureNomenclatureAccess();
+          if (result.action !== "saveCategoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует сохранению правил категорий.");
+          if (!result.ok) throw new NomenclatureError(409, "category_rules_save_failed", result.error || "Не удалось сохранить правила категорий в 1С.");
+          response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="save-category-rules"`);
+          serveJson(response, 200, { ok: true, rules: result.rules ?? [] });
+        } finally { response.removeListener("close", abort); }
+        return true;
+      }
+      onlyMethod("GET", "PUT");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "categoryRules" }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "categoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению правил категорий.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="category-rules"`);
+        serveJson(response, 200, { rules: result.rules });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/category-rules/reset") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "resetCategoryRules", actionId: randomUUID() }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "resetCategoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует заполнению заготовок правил категорий.");
+        if (!result.ok) throw new NomenclatureError(409, "category_rules_reset_failed", result.error || "Не удалось заполнить заготовки правил категорий в 1С.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="reset-category-rules"`);
+        serveJson(response, 200, { ok: true, rules: result.rules ?? [], missingCount: result.missingCount ?? 0 });
       } finally { response.removeListener("close", abort); }
       return true;
     }
@@ -378,6 +441,68 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (result.action !== "categories") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению категорий.");
         response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="categories"`);
         serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/category-rules") {
+      if (request.method === "PUT") {
+        if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+        const input = parseSaveCategoryRulesInput(await jsonBody(512 * 1024));
+        ensureNomenclatureAccess();
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once("close", abort);
+        const started = performance.now();
+        try {
+          const result = await service.loadProductEdit({
+            action: "saveCategoryRules",
+            rules: input.rules,
+            actionId: randomUUID(),
+          }, controller.signal);
+          if (response.destroyed) return true;
+          ensureNomenclatureAccess();
+          if (result.action !== "saveCategoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует сохранению правил категорий.");
+          if (!result.ok) throw new NomenclatureError(409, "category_rules_save_failed", result.error || "Не удалось сохранить правила категорий в 1С.");
+          response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="save-category-rules"`);
+          serveJson(response, 200, { ok: true, rules: result.rules ?? [] });
+        } finally { response.removeListener("close", abort); }
+        return true;
+      }
+      onlyMethod("GET", "PUT");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "categoryRules" }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "categoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению правил категорий.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="category-rules"`);
+        serveJson(response, 200, { rules: result.rules });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/category-rules/reset") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "resetCategoryRules", actionId: randomUUID() }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "resetCategoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует заполнению заготовок правил категорий.");
+        if (!result.ok) throw new NomenclatureError(409, "category_rules_reset_failed", result.error || "Не удалось заполнить заготовки правил категорий в 1С.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="reset-category-rules"`);
+        serveJson(response, 200, { ok: true, rules: result.rules ?? [], missingCount: result.missingCount ?? 0 });
       } finally { response.removeListener("close", abort); }
       return true;
     }

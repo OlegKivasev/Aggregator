@@ -3,8 +3,10 @@ import { openSearchStream } from "./search-stream.js";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
 import { createInlineBrandCreator } from "./brand-creator.js?v=edit-scan-4";
+import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
 
 let cachedCategories = null;
+let cachedCategoryRules = null;
 
 const compactBrandKey = (value) => String(value ?? "")
   .toUpperCase()
@@ -173,6 +175,14 @@ async function loadCategories(signal) {
   const items = Array.isArray(payload?.items) ? payload.items : [];
   cachedCategories = items;
   return items;
+}
+
+async function loadCategoryRules(signal) {
+  if (cachedCategoryRules) return cachedCategoryRules;
+  const payload = await read("/api/nomenclature/category-rules", signal);
+  const rules = Array.isArray(payload?.rules) ? payload.rules : [];
+  cachedCategoryRules = rules;
+  return rules;
 }
 
 let view;
@@ -369,16 +379,39 @@ function createView() {
     });
     brandField.append(brandRow, brandStatus, brandList, brandCreator.triggerButton, brandCreator.panel);
 
-    const categoryField = element("label", undefined, "product-card-edit-field");
-    categoryField.append(element("span", "Категория", "product-card-edit-label"));
+    const categoryField = element("div", undefined, "product-card-edit-field");
+    const categoryLabel = element("label", "Категория", "product-card-edit-label");
+    categoryLabel.htmlFor = "product-card-edit-category";
+    const categoryRow = element("div", undefined, "product-card-category-row");
     const categorySelect = element("select");
+    categorySelect.id = "product-card-edit-category";
     categorySelect.append(new Option("Не указана", ""));
     if (card.categoryId && card.category) {
       categorySelect.append(new Option(card.category, card.categoryId));
       categorySelect.value = card.categoryId;
     }
+    const rulesBtn = element("button", "⚙", "product-card-action product-card-category-rules-btn");
+    rulesBtn.type = "button";
+    rulesBtn.title = "Настроить правила автоподбора категорий";
+    rulesBtn.setAttribute("aria-label", "Настроить правила автоподбора категорий");
+    categoryRow.append(categorySelect, rulesBtn);
     const categoryHint = element("p", "", "product-card-muted product-card-edit-hint");
-    categoryField.append(categorySelect, categoryHint);
+    const rulesPanel = element("div", undefined, "category-rules-panel");
+    rulesPanel.hidden = true;
+    categoryField.append(categoryLabel, categoryRow, categoryHint, rulesPanel);
+
+    const autoConfirmBox = element("div", undefined, "category-auto-confirm");
+    autoConfirmBox.setAttribute("role", "alertdialog");
+    autoConfirmBox.setAttribute("aria-live", "assertive");
+    autoConfirmBox.hidden = true;
+    const autoConfirmText = element("p", "", "category-auto-confirm-text");
+    const autoConfirmActions = element("div", undefined, "category-auto-confirm-actions");
+    const autoConfirmYes = element("button", "Да, сохранить", "product-card-action product-card-picker-add");
+    autoConfirmYes.type = "button";
+    const autoConfirmNo = element("button", "Нет, изменить", "product-card-action");
+    autoConfirmNo.type = "button";
+    autoConfirmActions.append(autoConfirmNo, autoConfirmYes);
+    autoConfirmBox.append(autoConfirmText, autoConfirmActions);
 
     let applyReplacementsInput = null;
     let applyReplacementsLabel = null;
@@ -408,12 +441,96 @@ function createView() {
 
     form.append(nameField, articleField, brandField, categoryField);
     if (applyReplacementsLabel) form.append(applyReplacementsLabel);
-    form.append(editFeedback, actions);
+    form.append(autoConfirmBox, editFeedback, actions);
     body.append(form);
 
     let brandTimer = null;
     let brandController = null;
     let saving = false;
+    let autoChangedCategoryId = null;
+    let autoChangedCategoryName = "";
+    let activeCategoryRules = cachedCategoryRules || [];
+    let categoriesLoaded = Boolean(cachedCategories);
+
+    const hideAutoConfirm = () => {
+      autoConfirmBox.hidden = true;
+    };
+
+    const applyAutoCategoryByName = () => {
+      if (!activeCategoryRules.length) return;
+      const matched = matchCategoryByName(nameInput.value, activeCategoryRules);
+      if (!matched || !matched.categoryId) return;
+      if (categorySelect.value === matched.categoryId) return;
+      const hasOption = [...categorySelect.options].some((opt) => opt.value === matched.categoryId);
+      if (!hasOption) {
+        if (!categoriesLoaded && matched.categoryName) {
+          categorySelect.append(new Option(matched.categoryName, matched.categoryId));
+        } else {
+          return;
+        }
+      }
+      categorySelect.value = matched.categoryId;
+      const matchedLabel = [...categorySelect.options].find((opt) => opt.value === matched.categoryId)?.textContent
+        || matched.categoryName;
+      autoChangedCategoryId = matched.categoryId;
+      autoChangedCategoryName = matchedLabel;
+      categoryHint.textContent = `Категория подобрана автоматически: «${matchedLabel}».`;
+      hideAutoConfirm();
+    };
+
+    nameInput.addEventListener("input", () => {
+      applyAutoCategoryByName();
+    });
+
+    categorySelect.addEventListener("change", () => {
+      autoChangedCategoryId = null;
+      autoChangedCategoryName = "";
+      categoryHint.textContent = "";
+      hideAutoConfirm();
+    });
+
+    rulesBtn.addEventListener("click", async () => {
+      if (!rulesPanel.hidden) {
+        rulesPanel.hidden = true;
+        rulesPanel.replaceChildren();
+        return;
+      }
+      rulesPanel.hidden = false;
+      rulesPanel.replaceChildren(element("p", "Загружаем правила категорий…", "product-card-muted"));
+      try {
+        const [cats, rules] = await Promise.all([
+          loadCategories(combinedSignal()),
+          loadCategoryRules(combinedSignal()),
+        ]);
+        if (editAbort.signal.aborted || current !== page) return;
+        activeCategoryRules = rules;
+        renderCategoryRulesEditor({
+          container: rulesPanel,
+          categories: cats,
+          rules,
+          initialTestName: nameInput.value,
+          read,
+          getSignal: () => combinedSignal(),
+          onSaved: (savedRules) => {
+            cachedCategoryRules = savedRules;
+            activeCategoryRules = savedRules;
+            applyAutoCategoryByName();
+          },
+          onClose: () => {
+            rulesPanel.hidden = true;
+            rulesPanel.replaceChildren();
+            rulesBtn.focus();
+          },
+        });
+      } catch (error) {
+        if (editAbort.signal.aborted || current !== page) return;
+        rulesPanel.replaceChildren(element(
+          "p",
+          error instanceof Error ? error.message : "Не удалось загрузить правила категорий.",
+          "product-card-error",
+        ));
+      }
+    });
 
     const editAbort = new AbortController();
     page.editRequest?.abort();
@@ -492,10 +609,11 @@ function createView() {
       brandController?.abort();
     }, { once: true });
 
-    // Load categories list asynchronously (cached after first load).
+    // Load categories list and auto-category rules asynchronously (cached after first load).
     categoryHint.textContent = cachedCategories ? "" : "Загружаем список категорий…";
     void loadCategories(combinedSignal()).then((items) => {
       if (editAbort.signal.aborted || current !== page) return;
+      categoriesLoaded = true;
       const currentVal = categorySelect.value;
       categorySelect.replaceChildren(new Option("Не указана", ""));
       for (const item of items) {
@@ -505,32 +623,24 @@ function createView() {
         categorySelect.append(new Option(card.category, currentVal));
       }
       categorySelect.value = currentVal;
-      categoryHint.textContent = "";
+      if (!autoChangedCategoryId) categoryHint.textContent = "";
     }).catch((error) => {
       if (editAbort.signal.aborted || current !== page) return;
       categoryHint.textContent = error instanceof Error ? error.message : "Не удалось загрузить категории.";
     });
 
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
+    void loadCategoryRules(combinedSignal()).then((rules) => {
+      if (editAbort.signal.aborted || current !== page) return;
+      activeCategoryRules = rules;
+    }).catch(() => {
+      // Rules are optional if 1C worker hasn't been updated to v21 yet.
+    });
+
+    const performSave = async () => {
       if (saving) return;
       const name = nameInput.value.trim();
       const article = articleInput.value.trim();
-      if (!name || name.length > 100) {
-        showEditStatus("Укажите наименование товара длиной до 100 символов.", true);
-        nameInput.focus();
-        return;
-      }
-      if (article.length > 50) {
-        showEditStatus("Артикул должен содержать не более 50 символов.", true);
-        articleInput.focus();
-        return;
-      }
-      if (brandInput.value.trim() && !selectedBrandId) {
-        showEditStatus("Выберите бренд из списка или очистите поле бренда.", true);
-        brandInput.focus();
-        return;
-      }
+      hideAutoConfirm();
       saving = true;
       saveBtn.disabled = true;
       cancelBtn.disabled = true;
@@ -575,6 +685,49 @@ function createView() {
         saveBtn.disabled = false;
         cancelBtn.disabled = false;
       }
+    };
+
+    autoConfirmYes.addEventListener("click", () => {
+      autoChangedCategoryId = null;
+      autoChangedCategoryName = "";
+      void performSave();
+    });
+
+    autoConfirmNo.addEventListener("click", () => {
+      hideAutoConfirm();
+      categorySelect.focus();
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      const name = nameInput.value.trim();
+      const article = articleInput.value.trim();
+      if (!name || name.length > 100) {
+        showEditStatus("Укажите наименование товара длиной до 100 символов.", true);
+        nameInput.focus();
+        return;
+      }
+      if (article.length > 50) {
+        showEditStatus("Артикул должен содержать не более 50 символов.", true);
+        articleInput.focus();
+        return;
+      }
+      if (brandInput.value.trim() && !selectedBrandId) {
+        showEditStatus("Выберите бренд из списка или очистите поле бренда.", true);
+        brandInput.focus();
+        return;
+      }
+      if (autoChangedCategoryId && categorySelect.value === autoChangedCategoryId) {
+        const displayName = autoChangedCategoryName
+          || [...categorySelect.options].find((opt) => opt.value === autoChangedCategoryId)?.textContent
+          || "";
+        autoConfirmText.textContent = `Автоматически была изменена категория на «${displayName}». Вы согласны с этим?`;
+        autoConfirmBox.hidden = false;
+        autoConfirmYes.focus();
+        return;
+      }
+      await performSave();
     });
 
     nameInput.focus();
