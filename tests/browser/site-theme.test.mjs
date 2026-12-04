@@ -99,6 +99,43 @@ test("New Year theme toggles globally from Settings, renders non-blocking garlan
       await adminPage.screenshot({ path: join(screenshotDir, "ny-settings-desktop.png") });
     }
 
+    // Adjust garland blink intensity, blink speed, and snow speed sliders -> live CSS vars + single persisted PUT.
+    const setRange = async (selector, value) => {
+      const putPromise = adminPage.waitForResponse(
+        (res) => new URL(res.url()).pathname === "/api/ui-preferences/theme" && res.request().method() === "PUT",
+      );
+      await adminPage.locator(selector).evaluate((el, nextValue) => {
+        el.value = String(nextValue);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }, value);
+      return (await putPromise).json();
+    };
+
+    const updatedIntensity = await setRange("#appearance-garland-intensity", 95);
+    assert.equal(updatedIntensity.garlandBlinkIntensity, 95);
+    assert.equal(await adminPage.locator("#appearance-garland-intensity-value").textContent(), "95%");
+
+    const updatedSpeed = await setRange("#appearance-garland-speed", 2.5);
+    assert.equal(updatedSpeed.garlandBlinkSpeed, 2.5);
+    assert.equal(await adminPage.locator("#appearance-garland-speed-value").textContent(), "2,5×");
+
+    const updatedSnowSpeed = await setRange("#appearance-snow-speed", 2);
+    assert.equal(updatedSnowSpeed.snowSpeed, 2);
+    assert.equal(await adminPage.locator("#appearance-snow-speed-value").textContent(), "2,0×");
+
+    const cssVars = await adminPage.evaluate(() => {
+      const style = document.documentElement.style;
+      return {
+        blinkSpeed: style.getPropertyValue("--ny-blink-speed"),
+        bulbDim: Number(style.getPropertyValue("--ny-bulb-dim")),
+        blinkState: document.documentElement.dataset.nyBlink,
+      };
+    });
+    assert.equal(cssVars.blinkSpeed, "2.5");
+    assert.ok(cssVars.bulbDim < 0.25, `Expected deep blink dim < 0.25 at 95%, got ${cssVars.bulbDim}`);
+    assert.equal(cssVars.blinkState, "on");
+
     await adminPage.locator("#settings-close").click();
 
     // Verify garland & snow are rendered, non-blocking, and do not overlap topbar.

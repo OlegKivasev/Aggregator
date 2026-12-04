@@ -8,8 +8,27 @@ const DEFAULT_STATE = Object.freeze({
   theme: "default",
   snow: true,
   garland: true,
+  garlandBlinkIntensity: 70,
+  garlandBlinkSpeed: 1.25,
+  snowSpeed: 1,
   updatedAt: null,
 });
+
+function clampNumber(value, min, max, fallback) {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num * 100) / 100));
+}
+
+function formatMultiplier(value) {
+  const fixed = Number.isInteger(value) ? value.toFixed(1) : String(value);
+  return `${fixed.replace(".", ",")}×`;
+}
+
+function formatIntensity(value) {
+  if (value <= 0) return "Без моргания";
+  return `${Math.round(value)}%`;
+}
 
 const BULB_PALETTE = [
   { id: "gold", fill: "#ffca4f", core: "#fff3c4", glow: "#ffbf36" },
@@ -25,6 +44,9 @@ function normalizeState(raw) {
     theme: raw.theme === "new-year" ? "new-year" : "default",
     snow: typeof raw.snow === "boolean" ? raw.snow : true,
     garland: typeof raw.garland === "boolean" ? raw.garland : true,
+    garlandBlinkIntensity: Math.round(clampNumber(raw.garlandBlinkIntensity, 0, 100, DEFAULT_STATE.garlandBlinkIntensity)),
+    garlandBlinkSpeed: clampNumber(raw.garlandBlinkSpeed, 0.25, 3, DEFAULT_STATE.garlandBlinkSpeed),
+    snowSpeed: clampNumber(raw.snowSpeed, 0.25, 3, DEFAULT_STATE.snowSpeed),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
   };
 }
@@ -142,7 +164,7 @@ function buildGarlandSvg(viewportWidth) {
       const tilt = Math.max(-14, Math.min(14, slopeDeg * 0.38));
 
       const tone = BULB_PALETTE[bulbIndex % BULB_PALETTE.length];
-      const phaseClass = `ny-bulb--p${bulbIndex % 4}`;
+      const phaseClass = `ny-bulb--p${bulbIndex % 5}`;
       bulbIndex += 1;
 
       const group = svgEl("g", {
@@ -174,12 +196,12 @@ function buildGarlandSvg(viewportWidth) {
           fill: tone.fill,
         }),
         svgEl("ellipse", {
+          class: "ny-bulb__core",
           cx: 0,
           cy: 9.1,
-          rx: 1.7,
-          ry: 2.4,
+          rx: 1.9,
+          ry: 2.6,
           fill: tone.core,
-          opacity: "0.52",
         }),
         svgEl("ellipse", {
           cx: -1.35,
@@ -218,9 +240,14 @@ class SnowController {
     this.rafId = 0;
     this.lastTime = 0;
     this.elapsed = 0;
+    this.speedMultiplier = 1;
     this.active = false;
     this.reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
     this.tick = this.tick.bind(this);
+  }
+
+  setSpeed(multiplier) {
+    this.speedMultiplier = clampNumber(multiplier, 0.25, 3, 1);
   }
 
   isMotionReduced() {
@@ -341,15 +368,17 @@ class SnowController {
     }
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
-    this.elapsed += dt;
+    const speed = this.speedMultiplier;
+    const swayScale = Math.pow(speed, 0.6);
+    this.elapsed += dt * swayScale;
 
-    const breeze = Math.sin(this.elapsed * 0.32) * 8;
+    const breeze = Math.sin(this.elapsed * 0.32) * 8 * swayScale;
     const width = this.width;
     const height = this.height;
 
     for (const flake of this.flakes) {
-      flake.y += flake.vy * dt;
-      flake.x += (flake.drift + breeze + Math.sin(this.elapsed * flake.swayFreq + flake.phase) * flake.swayAmp) * dt;
+      flake.y += flake.vy * speed * dt;
+      flake.x += (flake.drift * swayScale + breeze + Math.sin(this.elapsed * flake.swayFreq + flake.phase) * flake.swayAmp * swayScale) * dt;
       if (flake.y > height + 12) {
         flake.y = -10;
         flake.x = Math.random() * width;
@@ -441,12 +470,21 @@ function createThemeController() {
   let lastEtag = null;
   let lastFetchAt = 0;
   let saveSeq = 0;
+  let saveDebounceTimer = 0;
   let resizeTimer = 0;
 
   const radioDefault = document.querySelector("#site-theme-default");
   const radioNewYear = document.querySelector("#site-theme-new-year");
   const garlandToggle = document.querySelector("#appearance-garland-toggle");
   const snowToggle = document.querySelector("#appearance-snow-toggle");
+  const garlandGroup = document.querySelector("#appearance-garland-group");
+  const snowGroup = document.querySelector("#appearance-snow-group");
+  const garlandIntensityInput = document.querySelector("#appearance-garland-intensity");
+  const garlandIntensityOutput = document.querySelector("#appearance-garland-intensity-value");
+  const garlandSpeedInput = document.querySelector("#appearance-garland-speed");
+  const garlandSpeedOutput = document.querySelector("#appearance-garland-speed-value");
+  const snowSpeedInput = document.querySelector("#appearance-snow-speed");
+  const snowSpeedOutput = document.querySelector("#appearance-snow-speed-value");
   const effectsCard = document.querySelector("#appearance-ny-effects");
   const feedbackEl = document.querySelector("#appearance-feedback");
   const navBadge = document.querySelector("#settings-badge-appearance");
@@ -460,6 +498,9 @@ function createThemeController() {
 
   const syncControls = () => {
     const isNewYear = state.theme === "new-year";
+    const garlandControlsDisabled = !isNewYear || !state.garland;
+    const snowControlsDisabled = !isNewYear || !state.snow;
+
     if (radioDefault) radioDefault.checked = !isNewYear;
     if (radioNewYear) radioNewYear.checked = isNewYear;
     if (garlandToggle) {
@@ -470,12 +511,61 @@ function createThemeController() {
       snowToggle.checked = state.snow;
       snowToggle.disabled = !isNewYear;
     }
+    if (garlandGroup) {
+      garlandGroup.dataset.disabled = String(!isNewYear);
+      garlandGroup.dataset.controlsDisabled = String(garlandControlsDisabled);
+    }
+    if (snowGroup) {
+      snowGroup.dataset.disabled = String(!isNewYear);
+      snowGroup.dataset.controlsDisabled = String(snowControlsDisabled);
+    }
+    if (garlandIntensityInput) {
+      garlandIntensityInput.value = String(state.garlandBlinkIntensity);
+      garlandIntensityInput.disabled = garlandControlsDisabled;
+    }
+    if (garlandIntensityOutput) {
+      garlandIntensityOutput.textContent = formatIntensity(state.garlandBlinkIntensity);
+    }
+    if (garlandSpeedInput) {
+      garlandSpeedInput.value = String(state.garlandBlinkSpeed);
+      garlandSpeedInput.disabled = garlandControlsDisabled || state.garlandBlinkIntensity <= 0;
+    }
+    if (garlandSpeedOutput) {
+      garlandSpeedOutput.textContent = formatMultiplier(state.garlandBlinkSpeed);
+    }
+    if (snowSpeedInput) {
+      snowSpeedInput.value = String(state.snowSpeed);
+      snowSpeedInput.disabled = snowControlsDisabled;
+    }
+    if (snowSpeedOutput) {
+      snowSpeedOutput.textContent = formatMultiplier(state.snowSpeed);
+    }
     if (effectsCard) {
       effectsCard.dataset.disabled = String(!isNewYear);
     }
     if (navBadge) {
       navBadge.hidden = !isNewYear;
     }
+  };
+
+  const applyEffectParams = () => {
+    const root = document.documentElement;
+    const intensityRatio = state.garlandBlinkIntensity / 100;
+    const bulbDim = (1 - intensityRatio * 0.88).toFixed(3);
+    const corePeak = (0.5 + intensityRatio * 0.45).toFixed(3);
+    const coreDim = Math.max(0, 0.48 - intensityRatio * 0.48).toFixed(3);
+    const haloPeak = (0.72 + intensityRatio * 0.28).toFixed(3);
+    const haloDim = Math.max(0.02, 0.72 - intensityRatio * 0.7).toFixed(3);
+
+    root.style.setProperty("--ny-bulb-dim", bulbDim);
+    root.style.setProperty("--ny-core-peak", corePeak);
+    root.style.setProperty("--ny-core-dim", coreDim);
+    root.style.setProperty("--ny-halo-peak", haloPeak);
+    root.style.setProperty("--ny-halo-dim", haloDim);
+    root.style.setProperty("--ny-blink-speed", String(state.garlandBlinkSpeed));
+    root.dataset.nyBlink = state.garlandBlinkIntensity > 0 ? "on" : "off";
+
+    snow.setSpeed(state.snowSpeed);
   };
 
   const applyTheme = (nextState, { cache = true } = {}) => {
@@ -490,8 +580,11 @@ function createThemeController() {
       delete root.dataset.theme;
       delete root.dataset.nyGarland;
       delete root.dataset.nySnow;
+      delete root.dataset.nyBlink;
     }
     root.dataset.nyPaused = document.hidden ? "true" : "false";
+
+    applyEffectParams();
 
     if (isNewYear && state.garland) garland.enable();
     else garland.disable();
@@ -529,6 +622,7 @@ function createThemeController() {
   };
 
   const persistTheme = async (nextDraft) => {
+    window.clearTimeout(saveDebounceTimer);
     const seq = ++saveSeq;
     const normalized = normalizeState(nextDraft);
     applyTheme(normalized);
@@ -542,6 +636,9 @@ function createThemeController() {
           theme: normalized.theme,
           snow: normalized.snow,
           garland: normalized.garland,
+          garlandBlinkIntensity: normalized.garlandBlinkIntensity,
+          garlandBlinkSpeed: normalized.garlandBlinkSpeed,
+          snowSpeed: normalized.snowSpeed,
         }),
         signal: AbortSignal.timeout(10_000),
       });
@@ -585,6 +682,40 @@ function createThemeController() {
 
   snowToggle?.addEventListener("change", () => {
     void persistTheme({ ...state, snow: snowToggle.checked });
+  });
+
+  const scheduleSliderPersist = (draft) => {
+    window.clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = window.setTimeout(() => {
+      void persistTheme(draft);
+    }, 120);
+  };
+
+  const previewSliderChange = (patch) => {
+    state = normalizeState({ ...state, ...patch });
+    applyEffectParams();
+    syncControls();
+  };
+
+  garlandIntensityInput?.addEventListener("input", () => {
+    previewSliderChange({ garlandBlinkIntensity: Number(garlandIntensityInput.value) });
+  });
+  garlandIntensityInput?.addEventListener("change", () => {
+    scheduleSliderPersist({ ...state, garlandBlinkIntensity: Number(garlandIntensityInput.value) });
+  });
+
+  garlandSpeedInput?.addEventListener("input", () => {
+    previewSliderChange({ garlandBlinkSpeed: Number(garlandSpeedInput.value) });
+  });
+  garlandSpeedInput?.addEventListener("change", () => {
+    scheduleSliderPersist({ ...state, garlandBlinkSpeed: Number(garlandSpeedInput.value) });
+  });
+
+  snowSpeedInput?.addEventListener("input", () => {
+    previewSliderChange({ snowSpeed: Number(snowSpeedInput.value) });
+  });
+  snowSpeedInput?.addEventListener("change", () => {
+    scheduleSliderPersist({ ...state, snowSpeed: Number(snowSpeedInput.value) });
   });
 
   // Pause animations when tab is hidden; check server updates when tab becomes visible again.

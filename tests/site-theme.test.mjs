@@ -39,6 +39,9 @@ test("site theme endpoint allows public GET with ETag, enforces admin PUT, valid
       theme: "default",
       snow: true,
       garland: true,
+      garlandBlinkIntensity: 70,
+      garlandBlinkSpeed: 1.25,
+      snowSpeed: 1,
       updatedAt: null,
     });
 
@@ -96,6 +99,10 @@ test("site theme endpoint allows public GET with ETag, enforces admin PUT, valid
       { theme: "neon" },
       { theme: "new-year", snow: "yes" },
       { theme: "new-year", garland: 1 },
+      { theme: "new-year", garlandBlinkIntensity: 150 },
+      { theme: "new-year", garlandBlinkIntensity: -5 },
+      { theme: "new-year", garlandBlinkSpeed: 5 },
+      { theme: "new-year", snowSpeed: 0 },
       ["new-year"],
     ]) {
       const invalid = await fetch(`${origin}/api/ui-preferences/theme`, {
@@ -106,17 +113,27 @@ test("site theme endpoint allows public GET with ETag, enforces admin PUT, valid
       assert.equal(invalid.status, 400);
     }
 
-    // 7. Admin enables New Year theme with snow disabled, garland enabled.
+    // 7. Admin enables New Year theme with custom blink intensity, blink speed, and snow speed.
     const saved = await fetch(`${origin}/api/ui-preferences/theme`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Cookie: adminCookie },
-      body: JSON.stringify({ theme: "new-year", snow: false, garland: true }),
+      body: JSON.stringify({
+        theme: "new-year",
+        snow: false,
+        garland: true,
+        garlandBlinkIntensity: 90,
+        garlandBlinkSpeed: 2.25,
+        snowSpeed: 1.75,
+      }),
     });
     assert.equal(saved.status, 200);
     const savedPayload = await saved.json();
     assert.equal(savedPayload.theme, "new-year");
     assert.equal(savedPayload.snow, false);
     assert.equal(savedPayload.garland, true);
+    assert.equal(savedPayload.garlandBlinkIntensity, 90);
+    assert.equal(savedPayload.garlandBlinkSpeed, 2.25);
+    assert.equal(savedPayload.snowSpeed, 1.75);
     assert.equal(typeof savedPayload.updatedAt, "string");
 
     // 8. Non-admin immediately gets updated theme and new ETag.
@@ -147,6 +164,9 @@ test("site theme endpoint allows public GET with ETag, enforces admin PUT, valid
     assert.equal(payload.theme, "new-year");
     assert.equal(payload.snow, false);
     assert.equal(payload.garland, true);
+    assert.equal(payload.garlandBlinkIntensity, 90);
+    assert.equal(payload.garlandBlinkSpeed, 2.25);
+    assert.equal(payload.snowSpeed, 1.75);
   } finally {
     await new Promise((resolvePromise) => server2.close(resolvePromise));
     if (previousPath === undefined) delete process.env.GARAGE_DB_PATH;

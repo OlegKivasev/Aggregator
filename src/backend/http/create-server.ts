@@ -630,7 +630,7 @@ export function createAggregatorServer({
       try {
         if (request.method === "GET") {
           const settings = garage.getThemeSettings();
-          const etag = `W/"${settings.theme}-${settings.snow ? 1 : 0}-${settings.garland ? 1 : 0}-${settings.updatedAt ?? "0"}"`;
+          const etag = `W/"${settings.theme}-${settings.snow ? 1 : 0}-${settings.garland ? 1 : 0}-${settings.garlandBlinkIntensity}-${settings.garlandBlinkSpeed}-${settings.snowSpeed}-${settings.updatedAt ?? "0"}"`;
           response.setHeader("Cache-Control", "no-cache");
           response.setHeader("ETag", etag);
           if (request.headers["if-none-match"] === etag) {

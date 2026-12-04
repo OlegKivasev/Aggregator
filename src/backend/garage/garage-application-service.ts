@@ -18,6 +18,9 @@ export interface SiteThemeSettings {
   theme: SiteThemeId;
   snow: boolean;
   garland: boolean;
+  garlandBlinkIntensity: number;
+  garlandBlinkSpeed: number;
+  snowSpeed: number;
   updatedAt: string | null;
 }
 
@@ -25,16 +28,35 @@ const defaultSiteThemeSettings: SiteThemeSettings = {
   theme: "default",
   snow: true,
   garland: true,
+  garlandBlinkIntensity: 70,
+  garlandBlinkSpeed: 1.25,
+  snowSpeed: 1,
   updatedAt: null,
 };
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value * 100) / 100));
+}
+
+function validateThemeNumber(value: unknown, min: number, max: number, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new GarageValidationError(`${name} is invalid`);
+  }
+  return Math.round(value * 100) / 100;
+}
 
 function normalizeStoredThemeSettings(value: unknown): SiteThemeSettings {
   if (!isRecord(value)) return { ...defaultSiteThemeSettings };
   const theme: SiteThemeId = value.theme === "new-year" ? "new-year" : "default";
   const snow = typeof value.snow === "boolean" ? value.snow : true;
   const garland = typeof value.garland === "boolean" ? value.garland : true;
+  const garlandBlinkIntensity = Math.round(clampNumber(value.garlandBlinkIntensity, 0, 100, defaultSiteThemeSettings.garlandBlinkIntensity));
+  const garlandBlinkSpeed = clampNumber(value.garlandBlinkSpeed, 0.25, 3, defaultSiteThemeSettings.garlandBlinkSpeed);
+  const snowSpeed = clampNumber(value.snowSpeed, 0.25, 3, defaultSiteThemeSettings.snowSpeed);
   const updatedAt = typeof value.updatedAt === "string" && value.updatedAt.length <= 64 ? value.updatedAt : null;
-  return { theme, snow, garland, updatedAt };
+  return { theme, snow, garland, garlandBlinkIntensity, garlandBlinkSpeed, snowSpeed, updatedAt };
 }
 const tableColumns = {
   main: ["supplier", "brand", "article", "title", "deliveryDate", "quantity", "markupPrice"],
@@ -375,11 +397,17 @@ export class GarageApplicationService {
     if (value.garland !== undefined && typeof value.garland !== "boolean") {
       throw new GarageValidationError("garland must be a boolean");
     }
+    const garlandBlinkIntensity = validateThemeNumber(value.garlandBlinkIntensity, 0, 100, "garlandBlinkIntensity");
+    const garlandBlinkSpeed = validateThemeNumber(value.garlandBlinkSpeed, 0.25, 3, "garlandBlinkSpeed");
+    const snowSpeed = validateThemeNumber(value.snowSpeed, 0.25, 3, "snowSpeed");
     const current = this.getThemeSettings();
     const next: SiteThemeSettings = {
       theme: value.theme,
       snow: value.snow ?? current.snow,
       garland: value.garland ?? current.garland,
+      garlandBlinkIntensity: garlandBlinkIntensity === undefined ? current.garlandBlinkIntensity : Math.round(garlandBlinkIntensity),
+      garlandBlinkSpeed: garlandBlinkSpeed ?? current.garlandBlinkSpeed,
+      snowSpeed: snowSpeed ?? current.snowSpeed,
       updatedAt: now(),
     };
     this.repository.setUiPreference(siteThemePreferenceKey, JSON.stringify(next));

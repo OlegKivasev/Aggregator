@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=split-stock-1" />
-    <link rel="stylesheet" href="/ny-theme.css?v=ny-1" />
+    <link rel="stylesheet" href="/ny-theme.css?v=ny-2" />
   </head>
   <body>
     <div class="auth-screen" id="auth-screen" hidden>
@@ -1004,27 +1004,56 @@
               <h4 class="settings-subcard__title">Новогодние эффекты</h4>
               <p class="settings-drawer__hint">Эффекты не перекрывают клики и автоматически останавливаются в фоновых вкладках.</p>
               <div class="appearance-toggles">
-                <label class="appearance-toggle" for="appearance-garland-toggle">
-                  <span class="appearance-toggle__text">
-                    <strong>Гирлянда вверху страницы</strong>
-                    <span>Свисающие лампочки с мягким свечением вдоль верхнего края</span>
-                  </span>
-                  <span class="appearance-switch">
-                    <input type="checkbox" id="appearance-garland-toggle" checked />
-                    <span class="appearance-switch__track" aria-hidden="true"></span>
-                  </span>
-                </label>
+                <div class="appearance-effect-group" id="appearance-garland-group">
+                  <label class="appearance-toggle" for="appearance-garland-toggle">
+                    <span class="appearance-toggle__text">
+                      <strong>Гирлянда вверху страницы</strong>
+                      <span>Свисающие лампочки с мягким мерцанием вдоль верхнего края</span>
+                    </span>
+                    <span class="appearance-switch">
+                      <input type="checkbox" id="appearance-garland-toggle" checked />
+                      <span class="appearance-switch__track" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                  <div class="appearance-sliders">
+                    <label class="appearance-slider" for="appearance-garland-intensity">
+                      <span class="appearance-slider__head">
+                        <span>Интенсивность моргания</span>
+                        <output id="appearance-garland-intensity-value" for="appearance-garland-intensity">70%</output>
+                      </span>
+                      <input type="range" id="appearance-garland-intensity" min="0" max="100" step="5" value="70" />
+                    </label>
+                    <label class="appearance-slider" for="appearance-garland-speed">
+                      <span class="appearance-slider__head">
+                        <span>Частота моргания</span>
+                        <output id="appearance-garland-speed-value" for="appearance-garland-speed">1,25×</output>
+                      </span>
+                      <input type="range" id="appearance-garland-speed" min="0.25" max="3" step="0.25" value="1.25" />
+                    </label>
+                  </div>
+                </div>
 
-                <label class="appearance-toggle" for="appearance-snow-toggle">
-                  <span class="appearance-toggle__text">
-                    <strong>Падающий снег</strong>
-                    <span>Спокойный снегопад; учитывает системную настройку снижения движения</span>
-                  </span>
-                  <span class="appearance-switch">
-                    <input type="checkbox" id="appearance-snow-toggle" checked />
-                    <span class="appearance-switch__track" aria-hidden="true"></span>
-                  </span>
-                </label>
+                <div class="appearance-effect-group" id="appearance-snow-group">
+                  <label class="appearance-toggle" for="appearance-snow-toggle">
+                    <span class="appearance-toggle__text">
+                      <strong>Падающий снег</strong>
+                      <span>Спокойный снегопад; учитывает системную настройку снижения движения</span>
+                    </span>
+                    <span class="appearance-switch">
+                      <input type="checkbox" id="appearance-snow-toggle" checked />
+                      <span class="appearance-switch__track" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                  <div class="appearance-sliders appearance-sliders--single">
+                    <label class="appearance-slider" for="appearance-snow-speed">
+                      <span class="appearance-slider__head">
+                        <span>Скорость падения снега</span>
+                        <output id="appearance-snow-speed-value" for="appearance-snow-speed">1,0×</output>
+                      </span>
+                      <input type="range" id="appearance-snow-speed" min="0.25" max="3" step="0.25" value="1" />
+                    </label>
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -1834,7 +1863,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </dialog>
 
-    <script type="module" src="/theme-ui.js?v=ny-1"></script>
+    <script type="module" src="/theme-ui.js?v=ny-2"></script>
     <script type="module" src="/app.js?v=edit-scan-2"></script>
     <script type="module" src="/applicability.js?v=split-stock-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
