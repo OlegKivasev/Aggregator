@@ -6,6 +6,34 @@
   --line: #e4eaf0;
   --surface: #ffffff;
   --page: #f4f6f9;
+  --bs-primary: #ff4b13;
+  --bs-primary-rgb: 255, 75, 19;
+}
+
+.btn-primary {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: var(--accent);
+  --bs-btn-border-color: var(--accent);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--accent-dark);
+  --bs-btn-hover-border-color: var(--accent-dark);
+  --bs-btn-focus-shadow-rgb: 255, 75, 19;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--accent-dark);
+  --bs-btn-active-border-color: var(--accent-dark);
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: var(--accent);
+  --bs-btn-disabled-border-color: var(--accent);
+  color: #fff;
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+.btn-primary:hover:not(:disabled),
+.btn-primary:focus-visible:not(:disabled),
+.btn-primary:active:not(:disabled) {
+  color: #fff;
+  background-color: var(--accent-dark);
+  border-color: var(--accent-dark);
 }
 
 .autopiter-return-banner {
