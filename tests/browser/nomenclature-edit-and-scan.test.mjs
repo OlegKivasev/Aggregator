@@ -295,6 +295,7 @@ test("browser scans barcode to add interchangeable product, edits product card, 
     await brandInput.fill("MANN");
     await page.waitForSelector('.product-card-brand-option:has-text("MANN-FILTER")');
     await page.click('.product-card-brand-option:has-text("MANN-FILTER")');
+    assert.equal(await nameInput.inputValue(), "Фильтр масляный новый | MANN-FILTER");
     await page.locator(".product-card-edit-form select").selectOption(catOils);
     await page.locator(".product-card-edit-replacements input[type='checkbox']").check();
     await page.click('.product-card-edit-form button[type="submit"]');

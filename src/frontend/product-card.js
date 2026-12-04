@@ -6,6 +6,37 @@ import { createInlineBrandCreator } from "./brand-creator.js?v=edit-scan-4";
 
 let cachedCategories = null;
 
+const compactBrandKey = (value) => String(value ?? "")
+  .toUpperCase()
+  .replace(/Ё/g, "Е")
+  .replace(/[^0-9A-ZА-Я]/g, "");
+
+function formatNameWithBrand(rawName, nextBrand, previousBrand = "", maxLength = 100) {
+  const brand = String(nextBrand ?? "").trim();
+  const prev = String(previousBrand ?? "").trim();
+  if (!brand && !prev) return rawName;
+  const original = String(rawName ?? "");
+  let base = original;
+  const currentKey = compactBrandKey(brand);
+  const previousKey = compactBrandKey(prev);
+  let divider = base.lastIndexOf("|");
+  while (divider >= 0) {
+    const tail = base.slice(divider + 1).trim();
+    const tailKey = compactBrandKey(tail);
+    if (tail && (!tailKey || (tailKey !== currentKey && tailKey !== previousKey))) break;
+    base = base.slice(0, divider).trimEnd();
+    divider = base.lastIndexOf("|");
+  }
+  if (!brand || !base.trim()) return base;
+  const suffix = ` | ${brand}`;
+  if (maxLength > 0) {
+    const maxBase = maxLength - suffix.length;
+    if (maxBase < 1) return original;
+    base = base.slice(0, maxBase);
+  }
+  return `${base.trim()}${suffix}`;
+}
+
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const month = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
 const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short", timeZone: "UTC" });
@@ -293,6 +324,12 @@ function createView() {
 
     let selectedBrandId = card.brandId ?? null;
     let selectedBrandName = card.brand || "";
+    let previousBrandName = selectedBrandName;
+    const syncNameWithBrand = (nextBrandName) => {
+      const updated = formatNameWithBrand(nameInput.value, nextBrandName, previousBrandName, 100);
+      if (updated !== nameInput.value) nameInput.value = updated;
+      previousBrandName = nextBrandName;
+    };
     const brandField = element("div", undefined, "product-card-edit-field");
     brandField.append(element("span", "Бренд", "product-card-edit-label"));
     const brandRow = element("div", undefined, "product-card-brand-row");
@@ -310,6 +347,7 @@ function createView() {
       brandClear.hidden = true;
       brandList.replaceChildren();
       brandCreator.reset();
+      syncNameWithBrand("");
       brandStatus.textContent = "Бренд очищен.";
       brandInput.focus();
     }, "product-card-action product-card-brand-clear");
@@ -324,6 +362,7 @@ function createView() {
         selectedBrandName = brand.name;
         brandInput.value = brand.name;
         brandClear.hidden = false;
+        syncNameWithBrand(brand.name);
         brandStatus.textContent = `Бренд «${brand.name}» создан и выбран.`;
         brandList.replaceChildren();
       },
@@ -399,6 +438,7 @@ function createView() {
           brandInput.value = item.name;
           brandClear.hidden = false;
           brandCreator.reset();
+          syncNameWithBrand(item.name);
           brandStatus.textContent = `Выбран бренд: ${item.name}`;
           brandList.replaceChildren();
         }, "product-card-brand-option" + (item.id === selectedBrandId ? " is-selected" : ""));
