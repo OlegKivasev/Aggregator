@@ -143,7 +143,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit ? "редактирование номенклатуры"
+        const list = options?.productEdit?.action === "createBrand" ? "создание брендов"
+          : options?.productEdit ? "редактирование номенклатуры"
           : options?.replacements?.action === "add" && "barcode" in options.replacements ? "добавление взаимозаменяемого товара по штрихкоду"
           : options?.replacements ? "управление взаимозаменяемыми товарами"
           : purchase?.view === "users" ? "список пользователей 1С"

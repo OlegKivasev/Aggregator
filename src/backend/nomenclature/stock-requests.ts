@@ -21,7 +21,8 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
-  return options?.productEdit || barcodeReplacement ? 19
+  return options?.productEdit?.action === "createBrand" ? 20
+    : options?.productEdit || barcodeReplacement ? 19
     : options?.replacements ? 18
     : options?.purchaseRecommendation ? 17
     : purchase?.view === "users" || purchase?.view === "addProduct" ? 16

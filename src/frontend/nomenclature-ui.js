@@ -1,6 +1,6 @@
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
-import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=edit-scan-1";
-import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=edit-scan-1";
+import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=edit-scan-4";
+import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=edit-scan-4";
 
 export function bootstrapNomenclature() {
   const lookup = bootstrapNomenclatureLookup();

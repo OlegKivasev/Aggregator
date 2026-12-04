@@ -52,11 +52,12 @@ test("browser scans barcode to add interchangeable product, edits product card, 
     const { token } = await keyRes.json();
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=19`, { headers: workerHeaders });
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=20`, { headers: workerHeaders });
 
+    const createdBrands = [];
     const workerLoop = (async () => {
       while (!stopWorker) {
-        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=19`, { headers: workerHeaders }).catch(() => null);
+        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=20`, { headers: workerHeaders }).catch(() => null);
         if (!res || !res.ok || stopWorker) break;
         const { request: job } = await res.json();
         if (!job) continue;
@@ -68,9 +69,17 @@ test("browser scans barcode to add interchangeable product, edits product card, 
             const all = [
               { id: brandMahle, name: "MAHLE" },
               { id: brandMann, name: "MANN-FILTER" },
+              ...createdBrands,
             ];
             const items = req.query ? all.filter((b) => b.name.toLowerCase().includes(req.query.toLowerCase())) : all;
             body.productEdit = { action: "brands", items };
+          } else if (req.action === "createBrand") {
+            const normalized = req.normalizeName
+              ? req.name.toLowerCase().replace(/(^|\s)\S/g, (ch) => ch.toUpperCase())
+              : req.name;
+            const created = { id: randomUUID(), name: normalized };
+            createdBrands.push(created);
+            body.productEdit = { action: "createBrand", ok: true, brand: created };
           } else if (req.action === "categories") {
             body.productEdit = {
               action: "categories",
@@ -295,6 +304,21 @@ test("browser scans barcode to add interchangeable product, edits product card, 
     assert.match(await page.locator(".product-card-facts").textContent(), /OC-90-NEW/);
     assert.match(await page.locator(".product-card-facts").textContent(), /Масла/);
     assert.match(await page.locator(".product-card-replacements-list").textContent(), /Фильтр масляный новый \| BOSCH/);
+
+    // 3b. Verify inline brand creation inside product card edit when brand is not found
+    await page.click(".product-card-edit-trigger");
+    await page.waitForSelector(".product-card-edit-form");
+    await page.locator('.product-card-edit-form input[type="search"]').fill("KYB");
+    await page.waitForSelector('.product-card-edit-form .brand-creator-trigger:has-text("Создать бренд «KYB»")');
+    await page.click(".product-card-edit-form .brand-creator-trigger");
+    await page.waitForSelector(".product-card-edit-form .brand-creator-panel");
+    await page.locator(".product-card-edit-form .brand-creator-normalize input[type='checkbox']").uncheck();
+    await page.click('.product-card-edit-form .brand-creator-actions button:has-text("Создать бренд")');
+    await page.waitForFunction(() => document.querySelector('.product-card-edit-form input[type="search"]')?.value === "KYB");
+    assert.equal(createdBrands.length, 1);
+    assert.equal(createdBrands[0].name, "KYB");
+    await page.click('.product-card-edit-actions button:has-text("Отмена")');
+    await page.waitForSelector(".product-card-edit-trigger");
 
     // Close product card
     await page.click('.product-card-header button:has-text("Закрыть")');

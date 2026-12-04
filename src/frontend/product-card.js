@@ -2,6 +2,7 @@ import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
 import { openSearchStream } from "./search-stream.js";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
+import { createInlineBrandCreator } from "./brand-creator.js?v=edit-scan-4";
 
 let cachedCategories = null;
 
@@ -308,6 +309,7 @@ function createView() {
       brandInput.value = "";
       brandClear.hidden = true;
       brandList.replaceChildren();
+      brandCreator.reset();
       brandStatus.textContent = "Бренд очищен.";
       brandInput.focus();
     }, "product-card-action product-card-brand-clear");
@@ -315,7 +317,18 @@ function createView() {
     brandRow.append(brandInput, brandClear);
     const brandStatus = element("p", "", "product-card-muted product-card-edit-hint");
     const brandList = element("div", undefined, "product-card-brand-list");
-    brandField.append(brandRow, brandStatus, brandList);
+    const brandCreator = createInlineBrandCreator({
+      getSignal: () => combinedSignal(),
+      onCreated: (brand) => {
+        selectedBrandId = brand.id;
+        selectedBrandName = brand.name;
+        brandInput.value = brand.name;
+        brandClear.hidden = false;
+        brandStatus.textContent = `Бренд «${brand.name}» создан и выбран.`;
+        brandList.replaceChildren();
+      },
+    });
+    brandField.append(brandRow, brandStatus, brandList, brandCreator.triggerButton, brandCreator.panel);
 
     const categoryField = element("label", undefined, "product-card-edit-field");
     categoryField.append(element("span", "Категория", "product-card-edit-label"));
@@ -385,6 +398,7 @@ function createView() {
           selectedBrandName = item.name;
           brandInput.value = item.name;
           brandClear.hidden = false;
+          brandCreator.reset();
           brandStatus.textContent = `Выбран бренд: ${item.name}`;
           brandList.replaceChildren();
         }, "product-card-brand-option" + (item.id === selectedBrandId ? " is-selected" : ""));
@@ -408,6 +422,7 @@ function createView() {
         const items = Array.isArray(payload?.items) ? payload.items : [];
         brandStatus.textContent = items.length ? `Найдено брендов: ${items.length}` : "Бренды не найдены.";
         paintBrands(items);
+        brandCreator.syncQuery(q, items);
       } catch (error) {
         if (ctrl.signal.aborted || current !== page) return;
         brandStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить бренды.";

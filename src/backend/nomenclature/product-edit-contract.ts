@@ -13,6 +13,7 @@ export interface ReferenceOption {
 
 export type ProductEditRequest =
   | { action: "brands"; query: string }
+  | { action: "createBrand"; name: string; synonyms: string; normalizeName: boolean; actionId: string }
   | { action: "categories" }
   | {
     action: "update";
@@ -34,6 +35,7 @@ export type ProductEditRequest =
 
 export type ProductEditResult =
   | { action: "brands"; items: ReferenceOption[] }
+  | { action: "createBrand"; ok: boolean; error?: string; brand?: ReferenceOption }
   | { action: "categories"; items: ReferenceOption[] }
   | {
     action: "update";
@@ -93,6 +95,39 @@ export function parseBrandSearchRequest(params: URLSearchParams): Extract<Produc
     throw new NomenclatureError(400, "invalid_product_edit", "Поиск бренда должен содержать не более 100 символов.");
   }
   return { action: "brands", query };
+}
+
+export function parseCreateBrandInput(body: unknown): {
+  name: string;
+  synonyms: string;
+  normalizeName: boolean;
+} {
+  const fields = objectFields(body, ["name", "synonyms", "normalizeName"]);
+  if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование бренда длиной до 100 символов.");
+  }
+  const name = fields.name.trim();
+  if (!name || name.length > 100) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование бренда длиной до 100 символов.");
+  }
+  if (!/[0-9A-Za-zА-Яа-яЁё]/.test(name)) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Наименование бренда должно содержать хотя бы одну букву или цифру.");
+  }
+  let synonyms = "";
+  if (fields.synonyms !== undefined && fields.synonyms !== null) {
+    if (typeof fields.synonyms !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.synonyms)) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Синонимы бренда должны содержать не более 500 символов без переносов строк.");
+    }
+    synonyms = fields.synonyms.trim();
+    if (synonyms.length > 500) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Синонимы бренда должны содержать не более 500 символов.");
+    }
+  }
+  const normalizeName = fields.normalizeName === undefined ? true : fields.normalizeName;
+  if (typeof normalizeName !== "boolean") {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр нормализации наименования бренда.");
+  }
+  return { name, synonyms, normalizeName };
 }
 
 export function parseUpdateProductInput(productId: string, body: unknown): {
@@ -213,6 +248,27 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     return {
       action,
       items: parseReferenceList(fields.items, action === "brands" ? brandSearchMaxResults : categoriesMaxResults),
+    };
+  }
+  if (action === "createBrand") {
+    if (fields.items !== undefined || fields.productId !== undefined || fields.name !== undefined
+      || fields.article !== undefined || fields.brandId !== undefined || fields.category !== undefined
+      || fields.categoryId !== undefined || fields.renamedReplacementsCount !== undefined
+      || fields.replacements !== undefined || fields.stock !== undefined || fields.stockDetails !== undefined
+      || fields.updatedCount !== undefined || typeof fields.ok !== "boolean") {
+      return invalid();
+    }
+    if (!fields.ok) {
+      if (fields.brand !== undefined) return invalid();
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "createBrand", ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const row = objectFields(fields.brand, ["id", "name"]);
+    return {
+      action: "createBrand",
+      ok: true,
+      brand: { id: parseUuid(row.id), name: text(row.name, 150, false) },
     };
   }
   if (action === "update") {

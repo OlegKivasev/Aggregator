@@ -18,6 +18,7 @@ import {
 import {
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
+  parseCreateBrandInput,
   parseUpdateProductInput,
 } from "../nomenclature/product-edit-contract.ts";
 import { parseAddProductToSupplierOrderInput, parseSupplierOrdersRequest, supplierListCursor } from "../purchasing/supplier-orders-contract.ts";
@@ -155,7 +156,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|20)$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -309,7 +310,35 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
     }
 
     if (url.pathname === "/api/nomenclature/brands") {
-      onlyMethod("GET");
+      if (request.method === "POST") {
+        if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+        const input = parseCreateBrandInput(await jsonBody());
+        ensureNomenclatureAccess();
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once("close", abort);
+        const started = performance.now();
+        try {
+          const result = await service.loadProductEdit({
+            action: "createBrand",
+            name: input.name,
+            synonyms: input.synonyms,
+            normalizeName: input.normalizeName,
+            actionId: randomUUID(),
+          }, controller.signal);
+          if (response.destroyed) return true;
+          ensureNomenclatureAccess();
+          if (result.action !== "createBrand") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует созданию бренда.");
+          response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="createBrand"`);
+          if (!result.ok || !result.brand) {
+            serveJson(response, 400, { code: "brand_create_failed", message: result.error || "Не удалось создать бренд." });
+          } else {
+            serveJson(response, 201, { ok: true, brand: result.brand });
+          }
+        } finally { response.removeListener("close", abort); }
+        return true;
+      }
+      onlyMethod("GET", "POST");
       const search = parseBrandSearchRequest(url.searchParams);
       ensureNomenclatureAccess();
       const controller = new AbortController();

@@ -2,7 +2,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=interchangeable-1";
 import { getCartQuantityForNomenclature } from "./cart-ui.js";
 import { stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=edit-scan-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=edit-scan-4";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });

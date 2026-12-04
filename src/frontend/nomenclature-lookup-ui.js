@@ -1,4 +1,4 @@
-import { openProductCard } from "./product-card.js?v=edit-scan-1";
+import { openProductCard } from "./product-card.js?v=edit-scan-4";
 
 const message = async (response, fallback) => {
   try { const value = await response.json(); return typeof value?.message === "string" ? value.message : fallback; } catch { return fallback; }

@@ -1,7 +1,7 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=edit-scan-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=edit-scan-4";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
-import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=edit-scan-1";
+import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=edit-scan-4";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(

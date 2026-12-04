@@ -13,6 +13,7 @@ import {
 import {
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
+  parseCreateBrandInput,
   parseProductEditResult,
   parseUpdateProductInput,
   validateProductEditResponse,
@@ -111,6 +112,17 @@ test("product edit & barcode replacement contracts validate inputs and 1C respon
     applyNameToReplacements: false, actionId: randomUUID(),
   }, updateResult));
 
+  // Create brand validation
+  assert.deepEqual(parseCreateBrandInput({ name: "  kyb  ", synonyms: "Kayaba, KYB Corp", normalizeName: false }), {
+    name: "kyb",
+    synonyms: "Kayaba, KYB Corp",
+    normalizeName: false,
+  });
+  assert.deepEqual(parseCreateBrandInput({ name: "Bosch" }), { name: "Bosch", synonyms: "", normalizeName: true });
+  assert.throws(() => parseCreateBrandInput({ name: "---" }));
+  assert.throws(() => parseCreateBrandInput({ name: "A".repeat(101) }));
+  assert.throws(() => parseCreateBrandInput({ name: "OK", synonyms: "S".repeat(501) }));
+
   // Worker capability versions
   const defaultSort = { field: "id", direction: "asc" };
   assert.equal(stockRequiredVersion("", defaultSort, {
@@ -125,6 +137,10 @@ test("product edit & barcode replacement contracts validate inputs and 1C respon
     availability: "all", priceType: null,
     productEdit: { action: "categories" },
   }), 19);
+  assert.equal(stockRequiredVersion("", defaultSort, {
+    availability: "all", priceType: null,
+    productEdit: { action: "createBrand", name: "KYB", synonyms: "", normalizeName: false, actionId: randomUUID() },
+  }), 20);
 
   // Repair card hides canEditProduct and brandId
   const cardResult = parseProductCardResult({
@@ -324,6 +340,55 @@ test("product edit & barcode replacement HTTP routes enforce v19 worker and comp
     );
     assert.equal(bulkRes.status, 200);
     assert.deepEqual(await bulkRes.json(), { ok: true, updatedCount: 2 });
+
+    // 7. Create brand requires worker v20
+    const unsupportedCreateBrand = await fetch(`${origin}/api/nomenclature/brands`, {
+      method: "POST", ...json({ name: "KYB", synonyms: "Kayaba", normalizeName: false }, { Cookie: cookie }),
+    });
+    assert.equal(unsupportedCreateBrand.status, 503);
+    assert.equal((await unsupportedCreateBrand.json()).code, "stock_unsupported");
+
+    // Register v20 worker and test brand creation (201 created + 400 duplicate)
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=20`, { headers: workerHeaders });
+    const runWithV20 = async (browserFetch, handleJob) => {
+      const browserPromise = browserFetch();
+      const pollRes = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=2&stock=20`, { headers: workerHeaders });
+      const { request: job } = await pollRes.json();
+      assert.ok(job, "v20 worker should claim job");
+      const resultPayload = handleJob(job);
+      const completeRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+        method: "POST",
+        ...json({ requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, ...resultPayload }, workerHeaders),
+      });
+      assert.equal(completeRes.status, 200);
+      return browserPromise;
+    };
+    const newBrandId = randomUUID();
+    const createBrandRes = await runWithV20(
+      () => fetch(`${origin}/api/nomenclature/brands`, {
+        method: "POST", ...json({ name: "KYB", synonyms: "Kayaba", normalizeName: false }, { Cookie: cookie }),
+      }),
+      (job) => {
+        assert.equal(job.options.productEdit.action, "createBrand");
+        assert.equal(job.options.productEdit.name, "KYB");
+        assert.equal(job.options.productEdit.synonyms, "Kayaba");
+        assert.equal(job.options.productEdit.normalizeName, false);
+        return { productEdit: { action: "createBrand", ok: true, brand: { id: newBrandId, name: "KYB" } } };
+      },
+    );
+    assert.equal(createBrandRes.status, 201);
+    assert.deepEqual(await createBrandRes.json(), { ok: true, brand: { id: newBrandId, name: "KYB" } });
+
+    const dupBrandRes = await runWithV20(
+      () => fetch(`${origin}/api/nomenclature/brands`, {
+        method: "POST", ...json({ name: "Kayaba" }, { Cookie: cookie }),
+      }),
+      () => ({
+        productEdit: { action: "createBrand", ok: false, error: "Наименование «Kayaba» уже указано в синонимах бренда «KYB»." },
+      }),
+    );
+    assert.equal(dupBrandRes.status, 400);
+    assert.match((await dupBrandRes.json()).message, /уже указано в синонимах/);
   } finally {
     await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH;

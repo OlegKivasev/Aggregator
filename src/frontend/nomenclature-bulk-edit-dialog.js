@@ -1,4 +1,5 @@
 import { createCartToast } from "./cart-toast.js";
+import { createInlineBrandCreator } from "./brand-creator.js?v=edit-scan-4";
 
 const maxBulkEditItems = 50;
 let cachedCategories = null;
@@ -12,6 +13,17 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
   const brandClear = document.getElementById("nomenclature-bulk-edit-brand-clear");
   const brandStatus = document.getElementById("nomenclature-bulk-edit-brand-status");
   const brandList = document.getElementById("nomenclature-bulk-edit-brand-list");
+  const brandCreator = createInlineBrandCreator({
+    onCreated: (brand) => {
+      selectedBrandId = brand.id;
+      selectedBrandName = brand.name;
+      brandInput.value = brand.name;
+      brandClear.hidden = false;
+      brandStatus.textContent = `Бренд «${brand.name}» создан и выбран.`;
+      brandList.replaceChildren();
+    },
+  });
+  brandList?.after(brandCreator.triggerButton, brandCreator.panel);
   const categorySelect = document.getElementById("nomenclature-bulk-edit-category");
   const status = document.getElementById("nomenclature-bulk-edit-status");
   const cancelButton = document.getElementById("nomenclature-bulk-edit-cancel");
@@ -75,6 +87,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
         selectedBrandName = item.name;
         brandInput.value = item.name;
         brandClear.hidden = false;
+        brandCreator.reset();
         brandStatus.textContent = `Выбран бренд: ${item.name}`;
         brandList.replaceChildren();
       });
@@ -102,6 +115,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
       const items = Array.isArray(payload?.items) ? payload.items : [];
       brandStatus.textContent = items.length ? `Найдено брендов: ${items.length}` : "Бренды не найдены.";
       paintBrands(items);
+      brandCreator.syncQuery(q, items);
     } catch (error) {
       if (ctrl.signal.aborted) return;
       brandStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить бренды.";
@@ -145,6 +159,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     selectedBrandName = "";
     brandInput.value = "";
     brandClear.hidden = true;
+    brandCreator.reset();
     brandStatus.textContent = "";
     brandList.replaceChildren();
     categorySelect.replaceChildren(new Option("Не изменять", ""));
@@ -183,6 +198,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     selectedBrandName = "";
     brandInput.value = "";
     brandClear.hidden = true;
+    brandCreator.reset();
     brandStatus.textContent = "";
     brandList.replaceChildren();
     brandInput.focus();
