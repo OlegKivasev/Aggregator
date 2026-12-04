@@ -1,6 +1,7 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=interchangeable-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=edit-scan-1";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
+import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=edit-scan-1";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -22,6 +23,7 @@ export function bootstrapNomenclatureStock() {
   const stockBar = document.querySelector("#nomenclature-stock-bar");
   const selectionActions = document.querySelector("#nomenclature-selection-actions");
   const makeInterchangeableButton = document.querySelector("#nomenclature-make-interchangeable");
+  const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
   const availabilityEnabled = document.querySelector("#nomenclature-availability-enabled");
   const availability = document.querySelector("#nomenclature-availability");
@@ -66,6 +68,12 @@ export function bootstrapNomenclatureStock() {
         ? `Сделать взаимозаменяемыми (${selectionCount.toLocaleString("ru-RU")})`
         : "Сделать взаимозаменяемыми";
     }
+    if (bulkEditButton) {
+      bulkEditButton.disabled = !canLink;
+      bulkEditButton.textContent = canLink
+        ? `Изменить бренд / категорию (${selectionCount.toLocaleString("ru-RU")})`
+        : "Изменить бренд / категорию";
+    }
   };
   let interchangeableDialog;
   const renderer = createStockTable(
@@ -84,9 +92,22 @@ export function bootstrapNomenclatureStock() {
       }
     },
   });
+  const bulkEditDialog = createNomenclatureBulkEditDialog({
+    onUpdated() {
+      renderer.clearSelection();
+      if (active) {
+        query = normalize(input.value);
+        restart();
+      }
+    },
+  });
   makeInterchangeableButton?.addEventListener("click", () => {
     const selectedProducts = renderer.getSelectedProducts();
     if (selectedProducts.length >= 2) interchangeableDialog.open(selectedProducts, makeInterchangeableButton);
+  });
+  bulkEditButton?.addEventListener("click", () => {
+    const selectedProducts = renderer.getSelectedProducts();
+    if (selectedProducts.length >= 2) bulkEditDialog.open(selectedProducts, bulkEditButton);
   });
   clearSelectionButton?.addEventListener("click", () => {
     renderer.clearSelection();

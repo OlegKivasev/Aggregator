@@ -1,6 +1,9 @@
 import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
 import { openSearchStream } from "./search-stream.js";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
+import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
+
+let cachedCategories = null;
 
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const month = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -123,8 +126,21 @@ async function read(url, signal, options = {}) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
   });
   const value = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(value?.message || "Не удалось выполнить запрос к 1С.");
+  if (!response.ok) {
+    const error = new Error(value?.message || "Не удалось выполнить запрос к 1С.");
+    error.status = response.status;
+    error.payload = value;
+    throw error;
+  }
   return value;
+}
+
+async function loadCategories(signal) {
+  if (cachedCategories) return cachedCategories;
+  const payload = await read("/api/nomenclature/categories", signal);
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  cachedCategories = items;
+  return items;
 }
 
 let view;
@@ -134,9 +150,13 @@ function createView() {
   const header = element("header", undefined, "product-card-header");
   const heading = element("h2");
   heading.id = "product-card-title";
+  const headerActions = element("div", undefined, "product-card-header-actions");
+  const editButton = button("Редактировать", () => current?.openEdit?.(editButton), "product-card-action product-card-edit-trigger");
+  editButton.hidden = true;
   const close = button("Закрыть", () => dialog.close());
   close.autofocus = true;
-  header.append(heading, close);
+  headerActions.append(editButton, close);
+  header.append(heading, headerActions);
   const content = element("div", undefined, "product-card-content");
   dialog.append(header, content);
   const incomingPopover = createIncomingPopover(dialog, "product-card-incoming", productCardButton);
@@ -156,12 +176,15 @@ function createView() {
   };
   const goBack = (page, trigger) => {
     page.historyRequest?.abort();
+    page.editRequest?.abort();
+    editButton.hidden = !page.canEdit;
     changeContent(page.main);
     dialog.scrollTop = page.scroll;
-    trigger.focus();
+    trigger?.focus();
   };
   const subview = (page, title, trigger) => {
     page.scroll = dialog.scrollTop;
+    editButton.hidden = true;
     const back = button("К карточке товара", () => goBack(page, trigger));
     const body = element("div");
     changeContent(back, section(title, body));
@@ -242,6 +265,264 @@ function createView() {
       goBack(page, trigger);
     });
     body.append(form);
+  }
+
+  function showProductEdit(page, card, productId, trigger) {
+    const body = subview(page, "Редактирование товара", trigger);
+    const form = element("form", undefined, "product-card-edit-form");
+
+    const nameField = element("label", undefined, "product-card-edit-field");
+    nameField.append(element("span", "Наименование", "product-card-edit-label"));
+    const nameInput = element("input");
+    nameInput.type = "text";
+    nameInput.required = true;
+    nameInput.maxLength = 100;
+    nameInput.value = card.name || "";
+    nameInput.autocomplete = "off";
+    nameField.append(nameInput);
+
+    const articleField = element("label", undefined, "product-card-edit-field");
+    articleField.append(element("span", "Артикул", "product-card-edit-label"));
+    const articleInput = element("input");
+    articleInput.type = "text";
+    articleInput.maxLength = 50;
+    articleInput.value = card.article || "";
+    articleInput.autocomplete = "off";
+    articleField.append(articleInput);
+
+    let selectedBrandId = card.brandId ?? null;
+    let selectedBrandName = card.brand || "";
+    const brandField = element("div", undefined, "product-card-edit-field");
+    brandField.append(element("span", "Бренд", "product-card-edit-label"));
+    const brandRow = element("div", undefined, "product-card-brand-row");
+    const brandInput = element("input");
+    brandInput.type = "search";
+    brandInput.maxLength = 100;
+    brandInput.autocomplete = "off";
+    brandInput.placeholder = "Начните вводить бренд или синоним";
+    brandInput.setAttribute("aria-label", "Бренд");
+    brandInput.value = selectedBrandName;
+    const brandClear = button("Очистить", () => {
+      selectedBrandId = null;
+      selectedBrandName = "";
+      brandInput.value = "";
+      brandClear.hidden = true;
+      brandList.replaceChildren();
+      brandStatus.textContent = "Бренд очищен.";
+      brandInput.focus();
+    }, "product-card-action product-card-brand-clear");
+    brandClear.hidden = !selectedBrandId;
+    brandRow.append(brandInput, brandClear);
+    const brandStatus = element("p", "", "product-card-muted product-card-edit-hint");
+    const brandList = element("div", undefined, "product-card-brand-list");
+    brandField.append(brandRow, brandStatus, brandList);
+
+    const categoryField = element("label", undefined, "product-card-edit-field");
+    categoryField.append(element("span", "Категория", "product-card-edit-label"));
+    const categorySelect = element("select");
+    categorySelect.append(new Option("Не указана", ""));
+    if (card.categoryId && card.category) {
+      categorySelect.append(new Option(card.category, card.categoryId));
+      categorySelect.value = card.categoryId;
+    }
+    const categoryHint = element("p", "", "product-card-muted product-card-edit-hint");
+    categoryField.append(categorySelect, categoryHint);
+
+    let applyReplacementsInput = null;
+    let applyReplacementsLabel = null;
+    if (card.replacements.length > 0) {
+      applyReplacementsLabel = element("label", undefined, "product-card-picker-chain product-card-edit-replacements");
+      applyReplacementsInput = element("input");
+      applyReplacementsInput.type = "checkbox";
+      applyReplacementsInput.checked = false;
+      const textWrap = element("span");
+      textWrap.append(
+        element("strong", `Применить наименование ко всем взаимозаменяемым товарам (${card.replacements.length})`),
+        element("small", "У каждого взаимозаменяемого товара сохранится собственный бренд в конце наименования."),
+      );
+      applyReplacementsLabel.append(applyReplacementsInput, textWrap);
+    }
+
+    const editFeedback = element("p", "", "product-card-muted");
+    editFeedback.setAttribute("role", "status");
+    editFeedback.setAttribute("aria-live", "polite");
+    editFeedback.hidden = true;
+
+    const actions = element("div", undefined, "product-card-edit-actions");
+    const saveBtn = element("button", "Сохранить", "product-card-action product-card-picker-add");
+    saveBtn.type = "submit";
+    const cancelBtn = button("Отмена", () => goBack(page, trigger));
+    actions.append(cancelBtn, saveBtn);
+
+    form.append(nameField, articleField, brandField, categoryField);
+    if (applyReplacementsLabel) form.append(applyReplacementsLabel);
+    form.append(editFeedback, actions);
+    body.append(form);
+
+    let brandTimer = null;
+    let brandController = null;
+    let saving = false;
+
+    const editAbort = new AbortController();
+    page.editRequest?.abort();
+    page.editRequest = editAbort;
+    const combinedSignal = () => AbortSignal.any([page.controller.signal, editAbort.signal]);
+
+    const showEditStatus = (message, isError = false) => {
+      editFeedback.textContent = message;
+      editFeedback.className = isError ? "product-card-error" : "product-card-muted";
+      editFeedback.setAttribute("role", isError ? "alert" : "status");
+      editFeedback.hidden = !message;
+    };
+
+    const paintBrands = (items) => {
+      brandList.replaceChildren();
+      if (!items.length) return;
+      const fragment = document.createDocumentFragment();
+      for (const item of items) {
+        const optionBtn = button(item.name, () => {
+          selectedBrandId = item.id;
+          selectedBrandName = item.name;
+          brandInput.value = item.name;
+          brandClear.hidden = false;
+          brandStatus.textContent = `Выбран бренд: ${item.name}`;
+          brandList.replaceChildren();
+        }, "product-card-brand-option" + (item.id === selectedBrandId ? " is-selected" : ""));
+        fragment.append(optionBtn);
+      }
+      brandList.append(fragment);
+    };
+
+    const searchBrands = async () => {
+      const q = brandInput.value.trim();
+      brandController?.abort();
+      const ctrl = new AbortController();
+      brandController = ctrl;
+      brandStatus.textContent = "Ищем бренды в 1С…";
+      try {
+        const params = new URLSearchParams();
+        if (q) params.set("q", q);
+        const payload = await read(`/api/nomenclature/brands${params.size ? `?${params}` : ""}`,
+          AbortSignal.any([combinedSignal(), ctrl.signal]));
+        if (ctrl.signal.aborted || current !== page) return;
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+        brandStatus.textContent = items.length ? `Найдено брендов: ${items.length}` : "Бренды не найдены.";
+        paintBrands(items);
+      } catch (error) {
+        if (ctrl.signal.aborted || current !== page) return;
+        brandStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить бренды.";
+        brandList.replaceChildren();
+      }
+    };
+
+    brandInput.addEventListener("input", () => {
+      clearTimeout(brandTimer);
+      const q = brandInput.value.trim();
+      if (!q) {
+        selectedBrandId = null;
+        selectedBrandName = "";
+        brandClear.hidden = true;
+      } else if (q !== selectedBrandName) {
+        selectedBrandId = null;
+        brandClear.hidden = true;
+      }
+      brandTimer = setTimeout(() => void searchBrands(), q ? 250 : 0);
+    });
+    brandInput.addEventListener("focus", () => {
+      if (!brandList.childElementCount) void searchBrands();
+    });
+
+    editAbort.signal.addEventListener("abort", () => {
+      clearTimeout(brandTimer);
+      brandController?.abort();
+    }, { once: true });
+
+    // Load categories list asynchronously (cached after first load).
+    categoryHint.textContent = cachedCategories ? "" : "Загружаем список категорий…";
+    void loadCategories(combinedSignal()).then((items) => {
+      if (editAbort.signal.aborted || current !== page) return;
+      const currentVal = categorySelect.value;
+      categorySelect.replaceChildren(new Option("Не указана", ""));
+      for (const item of items) {
+        categorySelect.append(new Option(item.name, item.id));
+      }
+      if (currentVal && !items.some((item) => item.id === currentVal) && card.category) {
+        categorySelect.append(new Option(card.category, currentVal));
+      }
+      categorySelect.value = currentVal;
+      categoryHint.textContent = "";
+    }).catch((error) => {
+      if (editAbort.signal.aborted || current !== page) return;
+      categoryHint.textContent = error instanceof Error ? error.message : "Не удалось загрузить категории.";
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      const name = nameInput.value.trim();
+      const article = articleInput.value.trim();
+      if (!name || name.length > 100) {
+        showEditStatus("Укажите наименование товара длиной до 100 символов.", true);
+        nameInput.focus();
+        return;
+      }
+      if (article.length > 50) {
+        showEditStatus("Артикул должен содержать не более 50 символов.", true);
+        articleInput.focus();
+        return;
+      }
+      if (brandInput.value.trim() && !selectedBrandId) {
+        showEditStatus("Выберите бренд из списка или очистите поле бренда.", true);
+        brandInput.focus();
+        return;
+      }
+      saving = true;
+      saveBtn.disabled = true;
+      cancelBtn.disabled = true;
+      showEditStatus("Сохраняем изменения в 1С…");
+      try {
+        const payload = await read(`/api/nomenclature/products/${encodeURIComponent(productId)}`, combinedSignal(), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            article,
+            brandId: selectedBrandId,
+            categoryId: categorySelect.value || null,
+            applyNameToReplacements: Boolean(applyReplacementsInput?.checked),
+          }),
+        });
+        if (current !== page || page.controller.signal.aborted) return;
+        card.name = payload.name;
+        card.article = payload.article;
+        card.brand = payload.brand;
+        card.brandId = payload.brandId ?? null;
+        card.category = payload.category;
+        card.categoryId = payload.categoryId ?? null;
+        if (Array.isArray(payload.replacements)) card.replacements = payload.replacements;
+        if (typeof payload.stock === "number" && payload.stockDetails) {
+          card.stock = payload.stock;
+          card.stockDetails = payload.stockDetails;
+        }
+        sessionReplacementsChanged = true;
+        editAbort.abort();
+        const notice = payload.renamedReplacementsCount > 0
+          ? `Изменения сохранены. Переименовано взаимозаменяемых товаров: ${payload.renamedReplacementsCount}.`
+          : "Изменения сохранены в 1С.";
+        render(page, card, notice);
+      } catch (error) {
+        if (current !== page || page.controller.signal.aborted) return;
+        showEditStatus(error?.name === "TimeoutError"
+          ? "1С не ответила вовремя. Обновите карточку, чтобы проверить сохранение."
+          : error instanceof Error ? error.message : "Не удалось сохранить товар.", true);
+      } finally {
+        saving = false;
+        saveBtn.disabled = false;
+        cancelBtn.disabled = false;
+      }
+    });
+
+    nameInput.focus();
   }
 
   function buildReplacementsSection(page, card, productId, renderProduct, onUpdated) {
@@ -440,6 +721,54 @@ function createView() {
       }
     };
 
+    const addReplacementByBarcode = async (barcode) => {
+      if (busy) return;
+      busy = true;
+      confirmingId = null;
+      paintTable();
+      showFeedback(`Ищем и добавляем товар по штрихкоду «${barcode}»…`);
+      try {
+        const payload = await read(`/api/nomenclature/products/${encodeURIComponent(productId)}/replacements`, page.controller.signal, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ barcode, chain: Boolean(chainInput?.checked) }),
+        });
+        if (current !== page || page.controller.signal.aborted) return;
+        rows = Array.isArray(payload.replacements) ? payload.replacements : rows;
+        card.replacements = rows;
+        sessionReplacementsChanged = true;
+        onUpdated(payload);
+        const addedName = payload.addedProduct?.name || barcode;
+        const message = chainInput?.checked && Number.isSafeInteger(payload.linkedCount) && payload.linkedCount > 2
+          ? `Товар «${addedName}» добавлен по штрихкоду. Объединены связи всей группы (${payload.linkedCount} поз.) в обе стороны.`
+          : `Товар «${addedName}» добавлен по штрихкоду. Связь сохранена в обе стороны.`;
+        showFeedback(message);
+      } catch (error) {
+        if (current !== page || page.controller.signal.aborted) return;
+        if (error?.status === 409 && Array.isArray(error.payload?.candidates) && error.payload.candidates.length > 0) {
+          picker.hidden = false;
+          if (toggleButton) {
+            toggleButton.setAttribute("aria-expanded", "true");
+            toggleButton.textContent = "Скрыть поиск";
+          }
+          searchResults = error.payload.candidates;
+          if (pickerStatus) {
+            pickerStatus.textContent = `По штрихкоду «${barcode}» найдено несколько товаров (${searchResults.length}). Выберите нужный.`;
+            pickerStatus.className = "product-card-muted product-card-picker-status";
+          }
+          paintPickerResults();
+          showFeedback("");
+        } else {
+          showFeedback(error?.name === "TimeoutError"
+            ? "1С не ответила вовремя. Обновите карточку, чтобы проверить связи."
+            : error instanceof Error ? error.message : "Не удалось добавить товар по штрихкоду.", true);
+        }
+      } finally {
+        busy = false;
+        if (current === page && !page.controller.signal.aborted) paintTable();
+      }
+    };
+
     const removeReplacement = async (row) => {
       if (busy) return;
       busy = true;
@@ -471,6 +800,27 @@ function createView() {
     };
 
     if (editable) {
+      const headActions = element("div", undefined, "product-card-section-actions");
+      const scanBtn = button("Сканировать", () => {
+        if (busy) return;
+        void openBarcodeScanner({
+          isActive: () => current === page && dialog.open && !page.controller.signal.aborted,
+          canReturnFocus: () => current === page && dialog.open,
+          returnFocusTo: scanBtn,
+          onBusyChange: (scanning) => { scanBtn.disabled = scanning || busy; },
+          onFeedback: (message, tone) => {
+            if (tone === "error") showFeedback(message, true);
+          },
+          onResult: (barcode) => {
+            void addReplacementByBarcode(barcode);
+          },
+          onCancel: () => {
+            showFeedback("Сканирование отменено.");
+          },
+        });
+      }, "product-card-action product-card-replacements-scan");
+      scanBtn.title = "Добавить взаимозаменяемый товар сканером камеры";
+
       toggleButton = button("Добавить товар", () => {
         const nextOpen = picker.hidden;
         picker.hidden = !nextOpen;
@@ -488,7 +838,8 @@ function createView() {
         }
       }, "product-card-action product-card-replacements-toggle");
       toggleButton.setAttribute("aria-expanded", "false");
-      head.append(toggleButton);
+      headActions.append(scanBtn, toggleButton);
+      head.append(headActions);
 
       const searchForm = element("form", undefined, "product-card-picker-search");
       searchInput = element("input");
@@ -541,9 +892,14 @@ function createView() {
     return container;
   }
 
-  function render(page, card) {
+  function render(page, card, noticeText = "") {
     heading.textContent = card.name || "Карточка товара";
     page.period = card.period;
+    const productUrl = new URL(page.url, location.origin);
+    const productId = decodeURIComponent(productUrl.pathname.split("/").at(-1) ?? "");
+    page.canEdit = page.url.startsWith("/api/nomenclature/") && card.canEditProduct === true;
+    page.openEdit = page.canEdit ? (trigger) => showProductEdit(page, card, productId, trigger) : null;
+    editButton.hidden = !page.canEdit;
     const offers = element("div", undefined, "product-card-column");
     const identity = facts([["Категория", card.category], ["Бренд", card.brand], ["Артикул", card.article]]);
     const stock = element("div", undefined, "stock-detail-groups");
@@ -562,8 +918,6 @@ function createView() {
     const availability = section("Остатки", stockTotal, stock);
     const incomingContent = element("div");
     availability.append(incomingContent);
-    const productUrl = new URL(page.url, location.origin);
-    const productId = decodeURIComponent(productUrl.pathname.split("/").at(-1) ?? "");
     const product = { id: productId, name: card.name };
     let incomingUrl;
     if (page.url.startsWith("/api/nomenclature/")) incomingUrl = "/api/nomenclature/incoming";
@@ -606,6 +960,11 @@ function createView() {
     const grid = element("div", undefined, "product-card-grid");
     grid.append(offers, catalog);
     const main = element("div");
+    if (noticeText) {
+      const banner = element("p", noticeText, "product-card-replacements-feedback product-card-replacements-notice");
+      banner.setAttribute("role", "status");
+      main.append(banner);
+    }
     main.append(grid);
     if (card.applicability.length) main.append(section("Применяемость", table("Применяемость", [
       ["Марка", (row) => row.make], ["Модель", (row) => row.model], ["Год с", (row) => row.from], ["Год по", (row) => row.to],
@@ -741,7 +1100,14 @@ function createView() {
       }
     }
   }
-  const stop = () => { incomingPopover.close(); current?.detailsStream?.close(); current?.controller.abort(); };
+  const stop = () => {
+    cancelBarcodeScanner();
+    incomingPopover.close();
+    current?.detailsStream?.close();
+    current?.editRequest?.abort();
+    current?.controller.abort();
+    editButton.hidden = true;
+  };
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     stop();

@@ -1,4 +1,4 @@
-import { NomenclatureError, objectFields, parseUuid } from "./contract.ts";
+import { NomenclatureError, objectFields, parseBarcode, parseUuid } from "./contract.ts";
 import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 
 export const replacementSearchMaxResults = 30;
@@ -7,6 +7,7 @@ export const replacementLinkMaxItems = 50;
 export type ReplacementsRequest =
   | { action: "search"; query: string; excludeId?: string }
   | { action: "add"; productId: string; targetId: string; chain: boolean; actionId: string }
+  | { action: "add"; productId: string; barcode: string; chain: boolean; actionId: string }
   | { action: "remove"; productId: string; targetId: string; actionId: string }
   | { action: "link"; productIds: string[]; chain: boolean; actionId: string };
 
@@ -32,6 +33,8 @@ export type ReplacementsResult =
     productId: string;
     ok: boolean;
     error?: string;
+    candidates?: ReplacementSearchCandidate[];
+    addedProduct?: ReplacementSearchCandidate;
     linkedCount?: number;
     replacements?: ReplacementItem[];
     stock?: number;
@@ -86,16 +89,26 @@ export function parseReplacementSearchRequest(params: URLSearchParams): Extract<
   return exclude === null ? { action: "search", query } : { action: "search", query, excludeId: parseUuid(exclude) };
 }
 
-export function parseAddReplacementInput(productId: string, body: unknown): { productId: string; targetId: string; chain: boolean } {
+export function parseAddReplacementInput(productId: string, body: unknown):
+  | { productId: string; targetId: string; chain: boolean }
+  | { productId: string; barcode: string; chain: boolean } {
   const normalizedProduct = parseUuid(productId);
-  const fields = objectFields(body, ["targetId", "chain"]);
-  const targetId = parseUuid(fields.targetId);
-  if (targetId === normalizedProduct) {
-    throw new NomenclatureError(400, "invalid_replacements", "Нельзя добавить товар взаимозаменяемым к самому себе.");
+  const fields = objectFields(body, ["targetId", "barcode", "chain"]);
+  const hasTarget = fields.targetId !== undefined;
+  const hasBarcode = fields.barcode !== undefined;
+  if (hasTarget === hasBarcode) {
+    throw new NomenclatureError(400, "invalid_replacements", "Укажите товар или штрихкод для добавления.");
   }
   const chain = fields.chain === undefined ? true : fields.chain;
   if (typeof chain !== "boolean") {
     throw new NomenclatureError(400, "invalid_replacements", "Некорректный параметр объединения по цепочке.");
+  }
+  if (hasBarcode) {
+    return { productId: normalizedProduct, barcode: parseBarcode(fields.barcode), chain };
+  }
+  const targetId = parseUuid(fields.targetId);
+  if (targetId === normalizedProduct) {
+    throw new NomenclatureError(400, "invalid_replacements", "Нельзя добавить товар взаимозаменяемым к самому себе.");
   }
   return { productId: normalizedProduct, targetId, chain };
 }
@@ -157,10 +170,11 @@ function parseReplacementRow(value: unknown, allowAutomatic: boolean): Replaceme
 }
 
 export function parseReplacementsResult(value: unknown): ReplacementsResult {
-  const fields = objectFields(value, ["action", "items", "productId", "ok", "error", "linkedCount", "replacements", "stock", "stockDetails"]);
+  const fields = objectFields(value, ["action", "items", "productId", "ok", "error", "candidates", "addedProduct", "linkedCount", "replacements", "stock", "stockDetails"]);
   const action = fields.action;
   if (action === "search") {
     if (fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined
+      || fields.candidates !== undefined || fields.addedProduct !== undefined
       || fields.linkedCount !== undefined || fields.replacements !== undefined
       || fields.stock !== undefined || fields.stockDetails !== undefined
       || !Array.isArray(fields.items) || fields.items.length > replacementSearchMaxResults) {
@@ -179,12 +193,32 @@ export function parseReplacementsResult(value: unknown): ReplacementsResult {
     if (fields.items !== undefined || typeof fields.ok !== "boolean") return invalid();
     const productId = parseUuid(fields.productId);
     if (!fields.ok) {
-      if (fields.replacements !== undefined || fields.stock !== undefined || fields.stockDetails !== undefined || fields.linkedCount !== undefined) {
+      if (fields.replacements !== undefined || fields.stock !== undefined || fields.stockDetails !== undefined
+        || fields.linkedCount !== undefined || fields.addedProduct !== undefined) {
         return invalid();
       }
+      if (action === "remove" && fields.candidates !== undefined) return invalid();
+      let candidates: ReplacementSearchCandidate[] | undefined;
+      if (fields.candidates !== undefined) {
+        if (!Array.isArray(fields.candidates) || fields.candidates.length === 0 || fields.candidates.length > 20) return invalid();
+        const seen = new Set<string>();
+        candidates = fields.candidates.map((item) => {
+          const parsed = parseReplacementRow(item, false);
+          if (seen.has(parsed.id)) return invalid();
+          seen.add(parsed.id);
+          return parsed;
+        });
+      }
       const error = fields.error === undefined ? "" : text(fields.error, 500, true);
-      return { action, productId, ok: false, ...(error ? { error } : {}) };
+      return {
+        action,
+        productId,
+        ok: false,
+        ...(error ? { error } : {}),
+        ...(candidates ? { candidates } : {}),
+      };
     }
+    if (fields.candidates !== undefined) return invalid();
     if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
     if (!Array.isArray(fields.replacements) || fields.replacements.length > 10000) return invalid();
     const seen = new Set<string>();
@@ -200,21 +234,24 @@ export function parseReplacementsResult(value: unknown): ReplacementsResult {
       if (fields.linkedCount !== undefined && (!Number.isSafeInteger(fields.linkedCount) || Number(fields.linkedCount) < 0 || Number(fields.linkedCount) > 100000)) {
         return invalid();
       }
+      const addedProduct = fields.addedProduct === undefined ? undefined : parseReplacementRow(fields.addedProduct, false);
       return {
         action: "add",
         productId,
         ok: true,
+        ...(addedProduct === undefined ? {} : { addedProduct }),
         ...(fields.linkedCount === undefined ? {} : { linkedCount: fields.linkedCount as number }),
         replacements,
         stock,
         stockDetails,
       };
     }
-    if (fields.linkedCount !== undefined) return invalid();
+    if (fields.linkedCount !== undefined || fields.addedProduct !== undefined) return invalid();
     return { action: "remove", productId, ok: true, replacements, stock, stockDetails };
   }
   if (action === "link") {
     if (fields.items !== undefined || fields.productId !== undefined || fields.replacements !== undefined
+      || fields.candidates !== undefined || fields.addedProduct !== undefined
       || fields.stock !== undefined || fields.stockDetails !== undefined || typeof fields.ok !== "boolean") {
       return invalid();
     }
