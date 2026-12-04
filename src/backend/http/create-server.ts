@@ -121,6 +121,7 @@ export interface OperationalErrorEvent {
 function requiredPermission(url: URL): UserPermission | "admin" | null {
   const { pathname } = url;
   if (pathname === "/api/suppliers/sessions") return "markup";
+  if (pathname === "/api/ui-preferences/theme") return "admin";
   if (pathname === "/api/repairs/statuses") return "admin";
   if (pathname === "/api/users" || pathname.startsWith("/api/vk-notifications") || pathname.startsWith("/api/notifications/vk")
     || pathname.startsWith("/api/suppliers/") && !pathname.endsWith("/sessions/validate")) return "admin";
@@ -277,12 +278,13 @@ export function createAggregatorServer({
 
     let authenticatedUser: AuthenticatedUser | null = null;
     const integrationRequest = url.pathname.startsWith("/api/integration/1c/");
+    const publicThemeRead = url.pathname === "/api/ui-preferences/theme" && request.method === "GET";
     const apiRequest = url.pathname.startsWith("/api/");
     if (auth) {
       if (await auth.serve(request, response, url)) return;
       // Keep the static application shell public so an unauthenticated browser
       // can load the login screen. Authentication is enforced for API routes.
-      if (apiRequest && !integrationRequest) {
+      if (apiRequest && !integrationRequest && !publicThemeRead) {
         authenticatedUser = auth.authorize(request, response, requiredPermission(url));
         if (!authenticatedUser && auth.enabled) return;
       }
@@ -622,6 +624,30 @@ export function createAggregatorServer({
           return;
         }
       } catch (error) { serveGarageError(response, error, reportError, "table-column-widths"); return; }
+    }
+
+    if (url.pathname === "/api/ui-preferences/theme") {
+      try {
+        if (request.method === "GET") {
+          const settings = garage.getThemeSettings();
+          const etag = `W/"${settings.theme}-${settings.snow ? 1 : 0}-${settings.garland ? 1 : 0}-${settings.updatedAt ?? "0"}"`;
+          response.setHeader("Cache-Control", "no-cache");
+          response.setHeader("ETag", etag);
+          if (request.headers["if-none-match"] === etag) {
+            response.writeHead(304, { ...securityHeaders, "Cache-Control": "no-cache", ETag: etag });
+            response.end();
+            return;
+          }
+          serveJson(response, 200, settings);
+        } else if (request.method === "PUT") {
+          response.setHeader("Cache-Control", "no-store");
+          serveJson(response, 200, garage.setThemeSettings(await readJsonBody(request)));
+        } else {
+          response.setHeader("Allow", "GET, PUT");
+          serveJson(response, 405, { message: "Method not allowed" });
+        }
+      } catch (error) { serveGarageError(response, error, reportError, "site-theme"); }
+      return;
     }
 
     if (url.pathname === "/api/ui-preferences/markup") {

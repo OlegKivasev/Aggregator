@@ -10,6 +10,32 @@ const offerLifetimeMs = 5 * 60_000;
 const tableWidthPreferenceKey = "table-column-widths-v1";
 const tablePreferenceKey = "table-column-settings-v2";
 const markupRulesPreferenceKey = "customer-markup-rules-v1";
+const siteThemePreferenceKey = "site-theme-settings-v1";
+
+export type SiteThemeId = "default" | "new-year";
+
+export interface SiteThemeSettings {
+  theme: SiteThemeId;
+  snow: boolean;
+  garland: boolean;
+  updatedAt: string | null;
+}
+
+const defaultSiteThemeSettings: SiteThemeSettings = {
+  theme: "default",
+  snow: true,
+  garland: true,
+  updatedAt: null,
+};
+
+function normalizeStoredThemeSettings(value: unknown): SiteThemeSettings {
+  if (!isRecord(value)) return { ...defaultSiteThemeSettings };
+  const theme: SiteThemeId = value.theme === "new-year" ? "new-year" : "default";
+  const snow = typeof value.snow === "boolean" ? value.snow : true;
+  const garland = typeof value.garland === "boolean" ? value.garland : true;
+  const updatedAt = typeof value.updatedAt === "string" && value.updatedAt.length <= 64 ? value.updatedAt : null;
+  return { theme, snow, garland, updatedAt };
+}
 const tableColumns = {
   main: ["supplier", "brand", "article", "title", "deliveryDate", "quantity", "markupPrice"],
   analogs: ["supplier", "brand", "article", "title", "deliveryDate", "quantity", "markupPrice"],
@@ -121,6 +147,7 @@ function normalizeTableAlignments(value: unknown): TableAlignmentPreferences {
 
 export class GarageApplicationService {
   private readonly offers = new Map<string, GarageSearchOffer>();
+  private cachedThemeSettings: SiteThemeSettings | null = null;
   private readonly repository: GarageRepository;
   private readonly offerLookup: GarageOfferLookup;
 
@@ -318,6 +345,46 @@ export class GarageApplicationService {
     catch { throw new GarageValidationError("markup rules are invalid"); }
     this.repository.setUiPreference(markupRulesPreferenceKey, JSON.stringify(rules));
     return rules;
+  }
+
+  getThemeSettings(): SiteThemeSettings {
+    if (this.cachedThemeSettings) {
+      return { ...this.cachedThemeSettings };
+    }
+    const savedValue = this.repository.getUiPreference(siteThemePreferenceKey);
+    if (savedValue === null) {
+      this.cachedThemeSettings = { ...defaultSiteThemeSettings };
+      return { ...this.cachedThemeSettings };
+    }
+    try {
+      this.cachedThemeSettings = normalizeStoredThemeSettings(JSON.parse(savedValue));
+    } catch {
+      this.cachedThemeSettings = { ...defaultSiteThemeSettings };
+    }
+    return { ...this.cachedThemeSettings };
+  }
+
+  setThemeSettings(value: unknown): SiteThemeSettings {
+    if (!isRecord(value)) throw new GarageValidationError("theme settings are invalid");
+    if (value.theme !== "default" && value.theme !== "new-year") {
+      throw new GarageValidationError("theme is invalid");
+    }
+    if (value.snow !== undefined && typeof value.snow !== "boolean") {
+      throw new GarageValidationError("snow must be a boolean");
+    }
+    if (value.garland !== undefined && typeof value.garland !== "boolean") {
+      throw new GarageValidationError("garland must be a boolean");
+    }
+    const current = this.getThemeSettings();
+    const next: SiteThemeSettings = {
+      theme: value.theme,
+      snow: value.snow ?? current.snow,
+      garland: value.garland ?? current.garland,
+      updatedAt: now(),
+    };
+    this.repository.setUiPreference(siteThemePreferenceKey, JSON.stringify(next));
+    this.cachedThemeSettings = next;
+    return { ...next };
   }
 
   close(): void { this.repository.close(); }
