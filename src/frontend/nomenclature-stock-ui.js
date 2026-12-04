@@ -119,6 +119,7 @@ export function bootstrapNomenclatureStock() {
   let generation = 0;
   let query = "";
   let timer;
+  let prefetchTimer;
   let busy = false;
   let blocked = false;
   let nextCursor = null;
@@ -130,7 +131,7 @@ export function bootstrapNomenclatureStock() {
   const identities = new Set();
   const cursors = new Set();
   const normalize = (value) => value.normalize("NFC").trim().toLocaleLowerCase("ru-RU").replace(/\s+/g, " ");
-  const stop = () => { generation += 1; clearTimeout(timer); timer = undefined; controller?.abort(); controller = undefined; bufferedPage = undefined; busy = false; loading.hidden = true; moreLoading.hidden = true; retry.hidden = true; table.removeAttribute("aria-busy"); };
+  const stop = () => { generation += 1; clearTimeout(timer); timer = undefined; clearTimeout(prefetchTimer); prefetchTimer = undefined; controller?.abort(); controller = undefined; bufferedPage = undefined; busy = false; loading.hidden = true; moreLoading.hidden = true; retry.hidden = true; table.removeAttribute("aria-busy"); };
   const selectedPrice = () => priceEnabled.checked ? priceType.value : "";
   const selectedAvailability = () => availabilityEnabled.checked ? availability.value : "all";
   const showSalesCount = () => salesCount.enabled.checked && salesCount.from.value !== "" && salesCount.to.value !== ""
@@ -145,6 +146,36 @@ export function bootstrapNomenclatureStock() {
   };
   const preloadDistance = 2000;
   const nearEnd = () => sentinel.getBoundingClientRect().top < window.innerHeight + preloadDistance;
+  const buildParameters = (forQuery, forCursor, includeNavigation) => {
+    const parameters = new URLSearchParams();
+    parameters.set("details", "1"); parameters.set("inventory", "1"); parameters.set("availability", selectedAvailability());
+    for (const [prefix, period] of [["receipt", receipts], ["sale", sales]]) {
+      if (!period.enabled.checked) continue;
+      parameters.set(prefix + "From", period.from.value);
+      parameters.set(prefix + "To", period.to.value);
+      parameters.set(prefix + "Source", period.source.value);
+    }
+    if (showSalesCount()) {
+      parameters.set("salesCountFrom", salesCount.from.value);
+      parameters.set("salesCountTo", salesCount.to.value);
+    }
+    if (showPurchaseRecommendation()) {
+      parameters.set("purchaseRecommendation", "1");
+    }
+    if (oemEnabled.checked) {
+      parameters.set("oemPresence", oemPresence.value);
+      if (oemFilterBrand.value) parameters.set("oemFilterBrand", oemFilterBrand.value);
+    }
+    parameters.set("searchMode", searchMode); parameters.set("navigation", includeNavigation ? "1" : "0");
+    if (navigation.selected.category) parameters.set("category", navigation.selected.category);
+    if (navigation.selected.group) parameters.set("group", navigation.selected.group);
+    if (searchMode === "oem" && brand.value) parameters.set("oemBrand", brand.value);
+    if (selectedPrice()) parameters.set("priceType", selectedPrice());
+    if (forCursor) parameters.set("after", forCursor);
+    if (forQuery) parameters.set("q", forQuery);
+    if (sortField !== "id") { parameters.set("sort", sortField); parameters.set("direction", sortDirection); }
+    return parameters;
+  };
   const load = async (first = false) => {
     if (!active || document.hidden || busy || blocked || (!first && !nextCursor)) return;
     if (!first && (sales.enabled.checked || showSalesCount() || showPurchaseRecommendation() || query && searchMode === "text") && !nearEnd()) return;
@@ -160,33 +191,7 @@ export function bootstrapNomenclatureStock() {
     loading.hidden = !first; moreLoading.hidden = first; table.setAttribute("aria-busy", "true");
     const cursor = prepared?.cursor ?? nextCursor;
     try {
-      const parameters = new URLSearchParams();
-      parameters.set("details", "1"); parameters.set("inventory", "1"); parameters.set("availability", selectedAvailability());
-      for (const [prefix, period] of [["receipt", receipts], ["sale", sales]]) {
-        if (!period.enabled.checked) continue;
-        parameters.set(prefix + "From", period.from.value);
-        parameters.set(prefix + "To", period.to.value);
-        parameters.set(prefix + "Source", period.source.value);
-      }
-      if (showSalesCount()) {
-        parameters.set("salesCountFrom", salesCount.from.value);
-        parameters.set("salesCountTo", salesCount.to.value);
-      }
-      if (showPurchaseRecommendation()) {
-        parameters.set("purchaseRecommendation", "1");
-      }
-      if (oemEnabled.checked) {
-        parameters.set("oemPresence", oemPresence.value);
-        if (oemFilterBrand.value) parameters.set("oemFilterBrand", oemFilterBrand.value);
-      }
-      parameters.set("searchMode", searchMode); parameters.set("navigation", requestNavigation ? "1" : "0");
-      if (navigation.selected.category) parameters.set("category", navigation.selected.category);
-      if (navigation.selected.group) parameters.set("group", navigation.selected.group);
-      if (searchMode === "oem" && brand.value) parameters.set("oemBrand", brand.value);
-      if (selectedPrice()) parameters.set("priceType", selectedPrice());
-      if (cursor) parameters.set("after", cursor);
-      if (query) parameters.set("q", query);
-      if (sortField !== "id") { parameters.set("sort", sortField); parameters.set("direction", sortDirection); }
+      const parameters = buildParameters(query, cursor, requestNavigation);
       let value = prepared?.value;
       if (!prepared) {
         const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(35_000)]);
@@ -270,7 +275,13 @@ export function bootstrapNomenclatureStock() {
     } finally {
       if (attempt === generation && active) {
         controller = undefined; busy = false; loading.hidden = true; moreLoading.hidden = true; table.removeAttribute("aria-busy");
-        if (nextCursor && !blocked) void load();
+        if (nextCursor && !blocked) {
+          if (nearEnd()) void load();
+          else prefetchTimer = setTimeout(() => {
+            prefetchTimer = undefined;
+            if (attempt === generation && active && nextCursor && !blocked && !busy) void load();
+          }, 350);
+        }
       }
     }
   };
@@ -328,7 +339,7 @@ export function bootstrapNomenclatureStock() {
     stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount(), showPurchaseRecommendation()); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
     table.hidden = false; blocked = true;
     status.textContent = ""; progress.textContent = "";
-    timer = setTimeout(() => { query = nextQuery; restart(); }, nextQuery ? 200 : 0);
+    timer = setTimeout(() => { query = nextQuery; restart(); }, nextQuery ? 150 : 120);
   };
   input.addEventListener("input", (event) => { if (!event.isComposing) search(); });
   input.addEventListener("compositionend", search);

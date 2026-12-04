@@ -134,3 +134,127 @@ test("rapid sequential stock searches complete quickly with precomputed queue co
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("first-page interactive search overtakes pagination prefetch and pricing stock", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nomenclature-opt-priority-"));
+  const path = join(directory, "nomenclature.sqlite");
+  let clock = 1_000_000;
+  const service = new NomenclatureService(path, () => clock);
+  try {
+    const token = service.rotateKey();
+    service.claimForWorker(token, 20);
+    const product = { id: randomUUID(), name: "Масло моторное", article: "OIL-1", quantity: 5, incoming: { original: 0, replacement: 0 } };
+    const options = { availability: "available", priceType: null, searchMode: "text", inventory: true };
+
+    const firstPage = service.loadStock(null, new AbortController().signal, "", defaultStockSort, options);
+    const firstJob = service.claimForWorker(token, 20);
+    assert.ok(firstJob);
+    service.completeStock(token, {
+      requestId: firstJob.id, leaseId: firstJob.leaseId, status: "completed",
+      products: Array.from({ length: 100 }, () => ({ ...product, id: randomUUID() })),
+      hasMore: true, lastSortValue: null, totalCount: 250, priceTypes: [],
+    });
+    const page1 = await firstPage;
+    assert.ok(page1.nextCursor);
+
+    // Enqueue pricing (prio 2), then page-2 prefetch (prio 1), then fresh interactive search (prio 0).
+    clock += 10;
+    const pricing = service.loadStock(null, new AbortController().signal, "", defaultStockSort, {
+      availability: "all", priceType: null, pricingStock: [{ article: "OIL-1", brand: "TEST" }],
+    });
+    clock += 10;
+    const page2 = service.loadStock(page1.nextCursor, new AbortController().signal, "", defaultStockSort, options);
+    clock += 10;
+    const freshSearch = service.loadStock(null, new AbortController().signal, "масло", defaultStockSort, options);
+
+    const job1 = service.claimForWorker(token, 20);
+    const job2 = service.claimForWorker(token, 20);
+    const job3 = service.claimForWorker(token, 20);
+    assert.equal(job1?.query, "масло", "fresh interactive search must be claimed before page-2 prefetch");
+    assert.equal(job1?.after, null);
+    assert.ok(job2?.after, "page-2 pagination must be claimed before background pricing");
+    assert.ok(job3?.options?.pricingStock, "pricing stock must be claimed last");
+
+    service.completeStock(token, { requestId: job1.id, leaseId: job1.leaseId, status: "completed", products: [product], hasMore: false, lastSortValue: null, totalCount: 1, priceTypes: [] });
+    service.completeStock(token, { requestId: job2.id, leaseId: job2.leaseId, status: "completed", products: [product], hasMore: false, lastSortValue: null });
+    service.completeStock(token, { requestId: job3.id, leaseId: job3.leaseId, status: "completed", products: [], hasMore: false, lastSortValue: null, pricingStock: [] });
+    await Promise.all([freshSearch, page2, pricing]);
+  } finally {
+    service.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("stock-results with nextStock piggybacks queued job and serveJson gzips large responses", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nomenclature-opt-http-"));
+  const previous = process.env.GARAGE_DB_PATH;
+  process.env.GARAGE_DB_PATH = join(directory, "garage.sqlite");
+  const stub = new Proxy({}, { get: () => () => { throw new Error("unused"); } });
+  const server = createAggregatorServer({ application: stub, publicDir: directory });
+  try {
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const conn = await (await fetch(`${origin}/api/nomenclature/connection`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    })).json();
+    const headers = { Authorization: `Bearer ${conn.token}`, "Content-Type": "application/json" };
+
+    // Bring worker online at v20.
+    const init = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=20`, { headers });
+    assert.equal(init.status, 200);
+
+    // Enqueue two browser searches.
+    const req1 = fetch(`${origin}/api/nomenclature/stock?details=1&inventory=1&availability=available&searchMode=text&navigation=0&q=%D0%BC%D0%B0%D1%81%D0%BB%D0%BE`, {
+      headers: { "Accept-Encoding": "gzip" },
+    });
+    const req2 = fetch(`${origin}/api/nomenclature/stock?details=1&inventory=1&availability=available&searchMode=text&navigation=0&q=%D1%84%D0%B8%D0%BB%D1%8C%D1%82%D1%80`);
+
+    const polled = await (await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=20`, { headers })).json();
+    assert.ok(polled.request);
+
+    // Build a >1 KB payload so serveJson compresses it with gzip.
+    const manyProducts = Array.from({ length: 20 }, (_, i) => ({
+      id: randomUUID(), name: `Масло синтетическое 5W-40 канистра 4л #${i}`, article: `OIL-5W40-${i}`, quantity: 3, incoming: { original: 0, replacement: 0 },
+    }));
+    const post1 = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results?nextStock=20`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        requestId: polled.request.id, leaseId: polled.request.leaseId, status: "completed",
+        products: manyProducts, hasMore: false, lastSortValue: null, totalCount: 20, priceTypes: [],
+      }),
+    });
+    assert.equal(post1.status, 200);
+    const ack1 = await post1.json();
+    assert.equal(ack1.accepted, true);
+    assert.ok(ack1.nextRequest, "POST stock-results?nextStock=20 must piggyback the next queued job");
+
+    const post2 = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results?nextStock=20`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        requestId: ack1.nextRequest.id, leaseId: ack1.nextRequest.leaseId, status: "completed",
+        products: [], hasMore: false, lastSortValue: null, totalCount: 0, priceTypes: [],
+      }),
+    });
+    assert.equal(post2.status, 200);
+    const ack2 = await post2.json();
+    assert.equal(ack2.nextRequest, undefined);
+
+    const res1 = await req1;
+    assert.equal(res1.status, 200);
+    assert.equal(res1.headers.get("content-encoding"), "gzip");
+    const body1 = await res1.json();
+    assert.equal(body1.products.length, 20);
+    const res2 = await req2;
+    assert.equal(res2.status, 200);
+
+    // Invalid query parameter on stock-results must still return 400.
+    const bad = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results?foo=1`, {
+      method: "POST", headers, body: "{}",
+    });
+    assert.equal(bad.status, 400);
+  } finally {
+    server.close();
+    if (previous === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previous;
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -147,10 +147,17 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         serveJson(response, 200, { accepted: true, requestId });
       } else if (match[1] === "results" || match[1] === "stock-results") {
         onlyMethod("POST");
-        if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+        const nextStock = match[1] === "stock-results" ? url.searchParams.get("nextStock") : null;
+        if (match[1] === "results" && url.search
+          || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
+            || url.searchParams.getAll("nextStock").length > 1
+            || nextStock !== null && !/^(?:[1-9]|1[0-9]|20)$/.test(nextStock))) {
+          throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+        }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
         if ("hasMore" in result) service.completeStock(token, result); else service.complete(token, result);
-        serveJson(response, 200, { accepted: true, requestId: result.requestId });
+        const nextRequest = nextStock !== null ? service.claimForWorker(token, Number(nextStock)) : null;
+        serveJson(response, 200, { accepted: true, requestId: result.requestId, ...(nextRequest ? { nextRequest } : {}) });
       } else {
         onlyMethod("GET");
         const wait = url.searchParams.get("waitSeconds") ?? "20";
