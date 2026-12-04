@@ -77,9 +77,12 @@ test("New Year theme toggles globally from Settings, renders non-blocking garlan
     await adminPage.waitForFunction(() => window.aggregatorAuthState?.ready);
     await adminPage.waitForLoadState("networkidle");
 
-    // Default state: no garland or snow elements in DOM.
+    // Default state: no garland, snow canvas, logo hat, or search snow visible.
     assert.equal(await adminPage.locator("#ny-garland").count(), 0);
     assert.equal(await adminPage.locator("#ny-snow-canvas").count(), 0);
+    assert.equal(await adminPage.locator("#app-favicon").getAttribute("href"), "/favicon.svg");
+    assert.equal(await adminPage.locator(".ny-logo-decor").isVisible(), false);
+    assert.equal(await adminPage.locator(".search-toolbar .ny-search-snow__cap--left").isVisible(), false);
 
     // Open Settings -> Appearance -> Enable New Year theme.
     await adminPage.locator("#settings-toggle").click();
@@ -138,10 +141,16 @@ test("New Year theme toggles globally from Settings, renders non-blocking garlan
 
     await adminPage.locator("#settings-close").click();
 
-    // Verify garland & snow are rendered, non-blocking, and do not overlap topbar.
+    // Verify garland, snow, logo hat, search snow, and festive favicon are active and non-blocking.
+    assert.equal(await adminPage.locator("#app-favicon").getAttribute("href"), "/favicon-ny.svg");
+    assert.equal(await adminPage.locator(".ny-logo-decor").isVisible(), true);
+    assert.equal(await adminPage.locator(".search-toolbar .ny-search-snow__cap--left").isVisible(), true);
+    assert.equal(await adminPage.locator(".search-toolbar .ny-search-snow__cap--right").isVisible(), true);
     const desktopMetrics = await adminPage.evaluate(() => {
       const garland = document.querySelector("#ny-garland");
       const snow = document.querySelector("#ny-snow-canvas");
+      const logoDecor = document.querySelector(".ny-logo-decor");
+      const searchSnow = document.querySelector(".search-toolbar .ny-search-snow");
       const toolbar = document.querySelector("#auth-toolbar");
       const garlandStyle = garland ? getComputedStyle(garland) : null;
       const snowStyle = snow ? getComputedStyle(snow) : null;
@@ -151,6 +160,8 @@ test("New Year theme toggles globally from Settings, renders non-blocking garlan
         garlandCount: garland ? garland.querySelectorAll(".ny-bulb").length : 0,
         garlandPointer: garlandStyle?.pointerEvents,
         snowPointer: snowStyle?.pointerEvents,
+        logoDecorPointer: logoDecor ? getComputedStyle(logoDecor).pointerEvents : null,
+        searchSnowPointer: searchSnow ? getComputedStyle(searchSnow).pointerEvents : null,
         toolbarTop: toolbarRect?.top ?? 0,
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
       };
@@ -159,12 +170,22 @@ test("New Year theme toggles globally from Settings, renders non-blocking garlan
     assert.ok(desktopMetrics.garlandCount >= 12, `Expected >= 12 bulbs, got ${desktopMetrics.garlandCount}`);
     assert.equal(desktopMetrics.garlandPointer, "none");
     assert.equal(desktopMetrics.snowPointer, "none");
+    assert.equal(desktopMetrics.logoDecorPointer, "none");
+    assert.equal(desktopMetrics.searchSnowPointer, "none");
     assert.ok(desktopMetrics.toolbarTop >= 44, `Expected toolbar clearance >= 44px, got ${desktopMetrics.toolbarTop}`);
     assert.equal(desktopMetrics.overflowX, false);
 
     if (screenshotDir) {
       await adminPage.waitForTimeout(250);
       await adminPage.screenshot({ path: join(screenshotDir, "ny-workspace-desktop.png") });
+      await adminPage.screenshot({
+        path: join(screenshotDir, "ny-logo-closeup.png"),
+        clip: { x: 0, y: 40, width: 320, height: 100 },
+      });
+      await adminPage.screenshot({
+        path: join(screenshotDir, "ny-search-closeup.png"),
+        clip: { x: 380, y: 205, width: 1020, height: 110 },
+      });
     }
 
     // Mobile viewport check (390x844).
@@ -234,6 +255,9 @@ test("New Year theme toggles globally from Settings, renders non-blocking garlan
     assert.equal((await resetPromise).status(), 200);
     assert.equal(await adminPage.locator("#ny-garland").count(), 0);
     assert.equal(await adminPage.locator("#ny-snow-canvas").count(), 0);
+    assert.equal(await adminPage.locator("#app-favicon").getAttribute("href"), "/favicon.svg");
+    assert.equal(await adminPage.locator(".ny-logo-decor").isVisible(), false);
+    assert.equal(await adminPage.locator(".search-toolbar .ny-search-snow__cap--left").isVisible(), false);
     assert.equal(await adminPage.evaluate(() => document.documentElement.dataset.theme ?? ""), "");
 
     assert.deepEqual(errors, []);

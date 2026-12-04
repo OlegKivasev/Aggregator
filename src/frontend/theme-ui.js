@@ -488,6 +488,7 @@ function createThemeController() {
   const effectsCard = document.querySelector("#appearance-ny-effects");
   const feedbackEl = document.querySelector("#appearance-feedback");
   const navBadge = document.querySelector("#settings-badge-appearance");
+  const faviconLink = document.querySelector("#app-favicon");
 
   const setFeedback = (message, status = "") => {
     if (!feedbackEl) return;
@@ -581,6 +582,12 @@ function createThemeController() {
       delete root.dataset.nyGarland;
       delete root.dataset.nySnow;
       delete root.dataset.nyBlink;
+    }
+    if (faviconLink) {
+      const targetHref = isNewYear ? "/favicon-ny.svg" : "/favicon.svg";
+      if (faviconLink.getAttribute("href") !== targetHref) {
+        faviconLink.setAttribute("href", targetHref);
+      }
     }
     root.dataset.nyPaused = document.hidden ? "true" : "false";
 
