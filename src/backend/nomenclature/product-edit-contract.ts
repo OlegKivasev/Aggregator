@@ -4,6 +4,7 @@ import type { ReplacementItem } from "./replacements-contract.ts";
 
 export const brandSearchMaxResults = 30;
 export const categoriesMaxResults = 500;
+export const categoryRulesMaxCount = 500;
 export const bulkEditMaxItems = 50;
 
 export interface ReferenceOption {
@@ -11,10 +12,26 @@ export interface ReferenceOption {
   name: string;
 }
 
+export interface CategoryRule {
+  categoryId: string;
+  categoryName: string;
+  triggers: string;
+  active: boolean;
+}
+
+export interface CategoryRuleInput {
+  categoryId: string;
+  triggers: string;
+  active: boolean;
+}
+
 export type ProductEditRequest =
   | { action: "brands"; query: string }
   | { action: "createBrand"; name: string; synonyms: string; normalizeName: boolean; actionId: string }
   | { action: "categories" }
+  | { action: "categoryRules" }
+  | { action: "saveCategoryRules"; rules: CategoryRuleInput[]; actionId: string }
+  | { action: "resetCategoryRules"; actionId: string }
   | {
     action: "update";
     productId: string;
@@ -37,6 +54,9 @@ export type ProductEditResult =
   | { action: "brands"; items: ReferenceOption[] }
   | { action: "createBrand"; ok: boolean; error?: string; brand?: ReferenceOption }
   | { action: "categories"; items: ReferenceOption[] }
+  | { action: "categoryRules"; rules: CategoryRule[] }
+  | { action: "saveCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[] }
+  | { action: "resetCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[]; missingCount?: number }
   | {
     action: "update";
     productId: string;
@@ -204,6 +224,42 @@ export function parseBulkEditProductsInput(body: unknown): {
   };
 }
 
+export function parseSaveCategoryRulesInput(body: unknown): { rules: CategoryRuleInput[] } {
+  const fields = objectFields(body, ["rules"]);
+  if (!Array.isArray(fields.rules) || fields.rules.length > categoryRulesMaxCount) {
+    throw new NomenclatureError(400, "invalid_product_edit", `Укажите не более ${categoryRulesMaxCount} правил категорий.`);
+  }
+  const rules = fields.rules.map((item) => {
+    const row = objectFields(item, ["categoryId", "triggers", "active"]);
+    const categoryId = parseUuid(row.categoryId);
+    if (typeof row.triggers !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(row.triggers)) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Триггеры правила должны содержать от 1 до 1000 символов без переносов строк.");
+    }
+    const triggers = row.triggers.trim();
+    if (!triggers || triggers.length > 1000) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Триггеры правила должны содержать от 1 до 1000 символов.");
+    }
+    const active = row.active === undefined ? true : row.active;
+    if (typeof active !== "boolean") {
+      throw new NomenclatureError(400, "invalid_product_edit", "Некорректный признак активности правила.");
+    }
+    return { categoryId, triggers, active };
+  });
+  return { rules };
+}
+
+function parseCategoryRuleList(value: unknown): CategoryRule[] {
+  if (!Array.isArray(value) || value.length > categoryRulesMaxCount) return invalid();
+  return value.map((item) => {
+    const row = objectFields(item, ["categoryId", "categoryName", "triggers", "active"]);
+    const categoryId = parseUuid(row.categoryId);
+    const categoryName = text(row.categoryName, 150, false);
+    const triggers = text(row.triggers, 1000, false);
+    if (typeof row.active !== "boolean") return invalid();
+    return { categoryId, categoryName, triggers, active: row.active };
+  });
+}
+
 function parseReferenceList(value: unknown, limit: number): ReferenceOption[] {
   if (!Array.isArray(value) || value.length > limit) return invalid();
   const seen = new Set<string>();
@@ -233,10 +289,31 @@ function parseReplacementRow(value: unknown): ReplacementItem {
 
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
-    "action", "items", "productId", "ok", "error", "name", "article", "brand", "brandId",
+    "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
     "category", "categoryId", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
   ]);
   const action = fields.action;
+  if (action === "categoryRules") {
+    if (fields.items !== undefined || fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined) {
+      return invalid();
+    }
+    return { action: "categoryRules", rules: parseCategoryRuleList(fields.rules) };
+  }
+  if (action === "saveCategoryRules" || action === "resetCategoryRules") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const rules = parseCategoryRuleList(fields.rules);
+    if (action === "resetCategoryRules") {
+      const missingCount = fields.missingCount === undefined ? 0 : Number(fields.missingCount);
+      if (!Number.isSafeInteger(missingCount) || missingCount < 0 || missingCount > 1000) return invalid();
+      return { action: "resetCategoryRules", ok: true, rules, missingCount };
+    }
+    return { action: "saveCategoryRules", ok: true, rules };
+  }
   if (action === "brands" || action === "categories") {
     if (fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined
       || fields.name !== undefined || fields.article !== undefined || fields.brand !== undefined
