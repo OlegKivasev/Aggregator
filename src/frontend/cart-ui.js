@@ -6,6 +6,7 @@ import { setupCartTabs } from "./cart-tabs-ui.js";
 import { createCartToast } from "./cart-toast.js";
 import { createOrderCopyControls } from "./order-copy.js";
 import { latestDeliveryDay } from "./order-date-formatting.js";
+import { confirmAutopiterCartAdd } from "./autopiter-return-memo.js?v=edit-scan-2";
 
 const maximumQuantity = (result) => Number.isFinite(result.quantity) ? Math.min(1_000_000, Math.floor(result.quantity)) : 0;
 const cartIcon = '<img src="/shopping-cart.png" alt="" aria-hidden="true">';
@@ -138,7 +139,7 @@ export const renderCartOfferControls = (result) => {
     <input class="cart-quantity" type="number" min="1" max="${Math.max(1, maximum)}" step="1" value="1" inputmode="numeric"
       aria-label="Количество для ${escapeHtml(result.article)}" ${enabled ? "" : "disabled"}>
     <div class="cart-offer-actions">
-      <button type="button" class="cart-offer-button${inCart > 0 ? " is-in-cart" : ""}" data-cart-offer-id="${escapeHtml(result.offerId ?? "")}" ${enabled ? "" : "disabled"}
+      <button type="button" class="cart-offer-button${inCart > 0 ? " is-in-cart" : ""}" data-cart-offer-id="${escapeHtml(result.offerId ?? "")}" data-cart-supplier="${escapeHtml(result.supplier ?? "")}" ${enabled ? "" : "disabled"}
         aria-label="Добавить в корзину" title="${title}">${cartIcon}</button>
       <button type="button" class="garage-offer-button" draggable="${Boolean(result.offerId)}"
         data-garage-offer-id="${escapeHtml(result.offerId ?? "")}" data-garage-offer-quantity="${Number.isFinite(result.quantity) && result.quantity >= 0 ? result.quantity : ""}"
@@ -472,7 +473,13 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
       event.stopPropagation();
       const input = button.closest(".cart-offer-controls").querySelector(".cart-quantity");
       if (!input.reportValidity()) return;
-      void mutate("/api/cart/items", "POST", { offerId: button.dataset.cartOfferId, quantity: Number(input.value) }, button);
+      const offerId = button.dataset.cartOfferId;
+      const quantity = Number(input.value);
+      const isAutopiter = button.dataset.cartSupplier === "autopiter";
+      void (async () => {
+        if (isAutopiter && !(await confirmAutopiterCartAdd(button))) return;
+        await mutate("/api/cart/items", "POST", { offerId, quantity }, button);
+      })();
     }
     const remove = event.target.closest?.(".cart-remove");
     if (remove) void mutate(`/api/cart/items/${encodeURIComponent(remove.closest("tr").dataset.cartItemId)}`, "DELETE", {}, remove);
@@ -805,6 +812,9 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy && !checking) void refresh().catch(() => {}); }); // Background refresh is optional.
   void refresh().catch(() => { badge.hidden = true; }); // Opening the cart shows any loading error.
   return { renderPrices: render, async addOffers(offers, source) {
+    if (offers.some((item) => item?.supplier === "autopiter") && !(await confirmAutopiterCartAdd(source))) {
+      return false;
+    }
     const added = await mutate("/api/cart/items/batch", "POST", { offers: offers.map(({ offerId, quantity }) => ({ offerId, quantity })) }, source);
     if (added && source) flyToCart(source);
     return added;

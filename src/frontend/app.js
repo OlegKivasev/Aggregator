@@ -18,7 +18,7 @@ import { compactStockText } from "./pricing-stock-key.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js";
+import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=edit-scan-2";
 import { bootstrapOrderHistory } from "./order-history-ui.js";
 import { hasOfferDeliveryWarning } from "./order-notices.js";
 import { readArticleVariants, articleVariantNotice } from "./article-search-notice.js";
@@ -29,6 +29,7 @@ import {
 } from "./stparts-warehouse-settings.js";
 import { isPartKomReturnableVisible } from "./partkom-return-settings.js";
 import { isAutopiterReturnableVisible } from "./autopiter-return-settings.js";
+import { openAutopiterReturnMemo } from "./autopiter-return-memo.js?v=edit-scan-2";
 import { isForumAutoReturnableVisible } from "./forum-auto-return-settings.js";
 import { isArmtekReturnableVisible } from "./armtek-return-settings.js";
 import { bootstrapGarage } from "./garage-ui.js";
@@ -166,6 +167,7 @@ const searchToast = document.querySelector("#garage-toast");
 const supplierNotice = document.querySelector("#supplier-notice");
 const articleNotice = document.querySelector("#article-variant-notice");
 const articleNoticeText = document.querySelector("#article-variant-notice-text");
+const autopiterReturnBanner = document.querySelector("#autopiter-return-banner");
 const supplierNoticeSummary = document.querySelector("#supplier-notice-summary");
 const supplierNoticeList = document.querySelector("#supplier-notice-list");
 const resultContextMenu = document.querySelector("#result-context-menu");
@@ -1322,6 +1324,27 @@ const renderOfferLink = (result, text, title = text) => {
     : safeText;
 };
 
+let autopiterBannerVisible = false;
+const syncAutopiterReturnBanner = (offers) => {
+  if (!autopiterReturnBanner) return;
+  const hasAutopiter = offers.some((result) => result.supplier === "autopiter");
+  if (hasAutopiter && !autopiterBannerVisible) {
+    autopiterReturnBanner.hidden = false;
+    autopiterReturnBanner.classList.remove("is-alerting");
+    void autopiterReturnBanner.offsetWidth;
+    autopiterReturnBanner.classList.add("is-alerting");
+  } else if (!hasAutopiter && autopiterBannerVisible) {
+    autopiterReturnBanner.hidden = true;
+    autopiterReturnBanner.classList.remove("is-alerting");
+  }
+  autopiterBannerVisible = hasAutopiter;
+};
+if (autopiterReturnBanner) {
+  autopiterReturnBanner.addEventListener("click", () => {
+    void openAutopiterReturnMemo(autopiterReturnBanner);
+  });
+}
+
 const renderResults = () => {
   const notice = articleVariantNotice(getActiveTab()?.articleVariants);
   articleNotice.hidden = !notice;
@@ -1333,6 +1356,7 @@ const renderResults = () => {
 
   const exactResults = results.filter((result) => result.isAnalog !== true);
   const visible = getVisibleSupplierOffers(exactResults);
+  syncAutopiterReturnBanner(visible);
   syncOfferTabs(mainDeliveryTabs, visible, mainStockLookup, mainOfferWindow, selectMainOfferWindow);
   const visibleExactResults = filterOfferWindow(visible, mainOfferWindow, mainStockLookup);
   const filteredResults = getFilteredResults(visibleExactResults, tableSearchTerm, markupSettings);

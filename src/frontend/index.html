@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=edit-scan-1" />
+    <link rel="stylesheet" href="/styles.css?v=edit-scan-2" />
     <link rel="stylesheet" href="/product-card.css?v=edit-scan-1" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
@@ -160,6 +160,21 @@
           </div>
 
           <div class="article-variant-notice" id="article-variant-notice" role="status" aria-live="polite" hidden><span aria-hidden="true">!</span><p id="article-variant-notice-text"></p></div>
+          <button
+            type="button"
+            class="autopiter-return-banner"
+            id="autopiter-return-banner"
+            aria-haspopup="dialog"
+            aria-controls="autopiter-return-dialog"
+            hidden
+          >
+            <span class="autopiter-return-banner__beacon" aria-hidden="true"></span>
+            <span class="autopiter-return-banner__body">
+              <strong class="autopiter-return-banner__lead">Автопитер в выдаче — проверьте возвратность до заказа</strong>
+              <span class="autopiter-return-banner__summary">Невозвратны: масла и жидкости, электрика, стёкла, оптика, товары дешевле 500 ₽, зарубежные и центральные склады; удержание 10–50% при отказе</span>
+            </span>
+            <span class="autopiter-return-banner__action">Открыть памятку</span>
+          </button>
           <div class="results-panel card border-0 shadow-sm overflow-hidden" id="results-panel" aria-busy="false">
             <div class="results-panel__header card-header bg-white border-0">
               <div class="results-panel__heading">
@@ -1667,7 +1682,64 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
     </aside>
 
     <script type="module" src="/auth-ui.js?v=remove-test-repairs-1"></script>
-    <script type="module" src="/app.js"></script>
+    <dialog class="autopiter-return-dialog" id="autopiter-return-dialog" aria-labelledby="autopiter-return-dialog-title">
+      <div class="autopiter-return-dialog__header">
+        <div>
+          <h2 id="autopiter-return-dialog-title">Памятка по возвратам Автопитер</h2>
+          <p class="autopiter-return-dialog__subtitle" id="autopiter-return-dialog-subtitle">Условия для оптовых клиентов при заказе и приёмке товара</p>
+        </div>
+        <button type="button" class="btn btn-light autopiter-return-dialog__close" id="autopiter-return-dialog-close" aria-label="Закрыть памятку">Закрыть</button>
+      </div>
+      <div class="autopiter-return-dialog__body">
+        <section class="autopiter-return-section autopiter-return-section--danger">
+          <h3>Нельзя вернуть при ошибке заказа</h3>
+          <ul>
+            <li>Заказы с зарубежных складов, центральных складов оригинальных автозапчастей по РФ и от поставщиков с запретом возврата по ошибке заказчика.</li>
+            <li>Товары стоимостью менее <strong>500 ₽</strong>.</li>
+            <li>Технические жидкости, масла, стёкла, электрические детали и детали оптики.</li>
+            <li>Вскрытые упаковки или заводские пломбы деталей ШПГ (вкладыши, упорные полукольца, поршневые кольца), комплектов прокладок двигателя, деталей ГРМ (распредвалы, клапаны, втулки, толкатели, гидрокомпенсаторы, коромысла, натяжители, успокоители, звёздочки, цепи и ремни ГРМ) и коленвалов.</li>
+          </ul>
+        </section>
+
+        <section class="autopiter-return-section autopiter-return-section--warn">
+          <h3>Возврат надлежащего качества — сроки и удержание</h3>
+          <ul>
+            <li><strong>14 календарных дней</strong> с момента получения товара — после этого возврат невозможен.</li>
+            <li>Удержание при отказе или ошибке клиента: <strong>10%, 25% или 50%</strong> от стоимости (по ликвидности и решению поставщика; оформляется УКД + УПД на услуги).</li>
+            <li>Предварительное согласование в разделе <a href="https://autopiter.ru/account/orders" target="_blank" rel="noreferrer">«Заказы»</a> → «Отказаться» с верной причиной (статус «Запрос на возврат» / «Запрос на отказ»). Рассмотрение — <strong>3–7 рабочих дней</strong>.</li>
+            <li>Отправлять товар можно только после статуса <strong>«Возврат возможен»</strong> (иначе вернут обратно за счёт клиента). Вместе с товаром передаются <strong>2 экземпляра «Заявки на возврат»</strong> под подпись сдавшего и приёмщика/водителя.</li>
+            <li>Упаковка должна быть чистой и неповреждённой, с сохранённой этикеткой <strong>Autopiter.Ru со штрих-кодом</strong>. Дополнительные надписи и цветной скотч запрещены.</li>
+          </ul>
+        </section>
+
+        <section class="autopiter-return-section autopiter-return-section--neutral">
+          <h3>Приёмка, дефекты, гарантия и корпуса</h3>
+          <ul>
+            <li><strong>Видимый и транспортный брак:</strong> отказ при приёмке с составлением <a href="https://autopiter.ru/static2/s3/pub/docs/common/BlankVozvrata.doc" target="_blank" rel="noreferrer">Рекламационного акта</a> и обязательными фото в день поставки менеджеру или руководителю филиала. Принятый товар с видимым дефектом к претензии по качеству не принимается.</li>
+            <li><strong>Незначительные дефекты (возможен отказ в претензии):</strong> царапины/потёртости на транспортировочном грунте, скрытые после установки дефекты, устранимая деформация мягкого пластика, замятие сот радиатора без потери герметичности и теплообмена, царапины и вмятины на выхлопе без влияния на работу.</li>
+            <li><strong>Заводской брак (гарантия):</strong> запрос в <a href="https://autopiter.ru/account/orders" target="_blank" rel="noreferrer">«Заказах»</a> в течение 14 дней с приложением копий гарантийного талона, заказ-нарядов СТО на установку и снятие с пробегом, оплаты работ, заключения СТО (и сертификатов/экспертизы при наличии); при одобрении отправить <strong>оригиналы</strong> вместе с деталью.</li>
+            <li><strong>Старые корпуса восстановленных деталей:</strong> принимаются только чистые, неповреждённые, в оригинальной упаковке; стоимость возвратной части уточнять у менеджера <strong>до заказа</strong>.</li>
+            <li><strong>Зачисление средств:</strong> в течение 3 дней после поступления товара и всех документов на склад возвратов.</li>
+          </ul>
+        </section>
+      </div>
+      <div class="autopiter-return-confirm" id="autopiter-return-confirm-box" hidden>
+        <label class="autopiter-return-confirm__label">
+          <input type="checkbox" id="autopiter-return-confirm-check">
+          <span>Я прочитал(а) памятку о возвратах Автопитер и понимаю, что добавляю товар в корзину под свою ответственность</span>
+        </label>
+      </div>
+      <div class="autopiter-return-dialog__footer" id="autopiter-return-footer-info">
+        <a class="btn btn-light" href="https://autopiter.ru/account/orders" target="_blank" rel="noreferrer">Раздел «Заказы» Автопитер</a>
+        <button type="button" class="btn btn-primary" id="autopiter-return-dialog-ok">Понятно</button>
+      </div>
+      <div class="autopiter-return-dialog__footer" id="autopiter-return-footer-confirm" hidden>
+        <button type="button" class="btn btn-light" id="autopiter-return-dialog-decline">Не добавлять</button>
+        <button type="button" class="btn btn-primary" id="autopiter-return-dialog-accept" disabled>Добавить в корзину</button>
+      </div>
+    </dialog>
+
+    <script type="module" src="/app.js?v=edit-scan-2"></script>
     <script type="module" src="/applicability.js?v=split-stock-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
