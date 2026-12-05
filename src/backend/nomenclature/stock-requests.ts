@@ -16,12 +16,17 @@ interface Row {
   options: string; min_version: number; priority: number;
 }
 const ttl = 30_000;
+const brandUpdateTtl = 90_000;
+const stockRequestTtl = (options?: StockOptions | null): number =>
+  options?.productEdit?.action === "updateBrand" ? brandUpdateTtl : ttl;
 
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
-  return options?.productEdit?.action === "categoryRules"
+  return options?.productEdit?.action === "getBrand"
+    || options?.productEdit?.action === "updateBrand" ? 22
+    : options?.productEdit?.action === "categoryRules"
     || options?.productEdit?.action === "saveCategoryRules"
     || options?.productEdit?.action === "resetCategoryRules" ? 21
     : options?.productEdit?.action === "createBrand" ? 20
@@ -150,7 +155,7 @@ export class StockRequests {
         if (Number(active) >= (options?.pricingStock ? 4 : 20)) throw new NomenclatureError(429, "stock_busy", "Очередь остатков занята. Повторите позже.");
         id = randomUUID();
         const createdAt = this.now();
-        expiresAt = createdAt + ttl;
+        expiresAt = createdAt + stockRequestTtl(options);
         this.database.prepare("INSERT INTO nomenclature_stock_requests (id,cursor,status,created_at,expires_at,query,sort_field,sort_direction,options,min_version,priority) VALUES (?,?,'pending',?,?,?,?,?,?,?,?)")
           .run(id, cursor ?? "", createdAt, expiresAt, query, sort.field, sort.direction, key, stockRequiredVersion(query, sort, options), stockRequestPriority(options, cursor));
         inserted = true;
@@ -240,10 +245,12 @@ export class StockRequests {
   claim(version: number) {
     this.cleanup();
     const now = this.now();
-    const row = this.database.prepare(`UPDATE nomenclature_stock_requests SET status='leased',lease_id=?,lease_until=? WHERE id=(
+    const row = this.database.prepare(`UPDATE nomenclature_stock_requests
+      SET status='leased',lease_id=?,lease_until=CASE WHEN expires_at - created_at > ? THEN expires_at ELSE ? END
+      WHERE id=(
       SELECT id FROM nomenclature_stock_requests WHERE expires_at>? AND (status='pending' OR status='leased' AND lease_until<=?)
       ${stockWorkerConditions}
-      ORDER BY ${stockPriority},created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), now + 10_000, now, now, version) as unknown as Row | undefined;
+      ORDER BY ${stockPriority},created_at,id LIMIT 1) RETURNING *`).get(randomUUID(), ttl, now + 10_000, now, now, version) as unknown as Row | undefined;
     const options = row?.options ? JSON.parse(row.options) as StockOptions : null;
     return row ? { kind: "stock" as const, id: row.id, leaseId: row.lease_id!,
       after: version >= 4 ? decodeStockCursor(row.cursor || null, row.query, { field: row.sort_field, direction: row.sort_direction }, row.options) : row.cursor || null,

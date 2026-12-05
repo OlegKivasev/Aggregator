@@ -143,7 +143,9 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit?.action === "categoryRules"
+        const list = options?.productEdit?.action === "getBrand"
+          || options?.productEdit?.action === "updateBrand" ? "редактирование брендов"
+          : options?.productEdit?.action === "categoryRules"
           || options?.productEdit?.action === "saveCategoryRules"
           || options?.productEdit?.action === "resetCategoryRules" ? "правила автоподбора категорий"
           : options?.productEdit?.action === "createBrand" ? "создание брендов"
