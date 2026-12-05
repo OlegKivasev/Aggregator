@@ -919,12 +919,51 @@
 
 .personnel-dialog__toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px 22px;
   border-bottom: 1px solid #e2e8f0;
   background: #ffffff;
+}
+
+.personnel-dialog__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.personnel-dialog__filters-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.personnel-dialog__search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.personnel-dialog__retry {
+  margin-top: 12px;
+  padding: 7px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #17202a;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.personnel-dialog__retry:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
 }
 
 .personnel-dialog__search-wrap {
@@ -1171,7 +1210,8 @@
     border-left: 0;
     border-top: 1px solid var(--p-line);
   }
-  .personnel-controls__right {
+  .personnel-controls__right,
+  .personnel-dialog__filters-right {
     margin-left: 0;
     width: 100%;
     justify-content: space-between;

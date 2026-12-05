@@ -132,6 +132,11 @@ export function bootstrapPersonnel(section) {
   const dialogMeta = byId("personnel-dialog-meta");
   const dialogClose = byId("personnel-dialog-close");
   const dialogSummary = byId("personnel-dialog-summary");
+  const dialogDateFrom = byId("personnel-detail-date-from");
+  const dialogDateTo = byId("personnel-detail-date-to");
+  const dialogPresetButtons = [...dialog.querySelectorAll("[data-personnel-detail-preset]")];
+  const dialogClientTypeButtons = [...dialog.querySelectorAll("[data-personnel-detail-client-type]")];
+  const dialogRefresh = byId("personnel-detail-refresh");
   const dialogSearch = byId("personnel-detail-search");
   const dialogHandoffWrap = byId("personnel-detail-handoff-wrap");
   const dialogHandoffInput = byId("personnel-detail-handoff");
@@ -151,6 +156,8 @@ export function bootstrapPersonnel(section) {
   let rankingController = null;
   let detailController = null;
   let detailData = null;
+  let detailEmployee = null;
+  let detailClientType = "all";
   let popoverAnchor = null;
 
   const initialPeriod = currentMonthRange();
@@ -496,6 +503,39 @@ export function bootstrapPersonnel(section) {
     }
   }
 
+  function setDialogStatus(message, retryAction = null) {
+    dialogStatus.replaceChildren();
+    if (!message) {
+      dialogStatus.hidden = true;
+      return;
+    }
+    dialogStatus.hidden = false;
+    dialogStatus.append(el("p", "", message));
+    if (retryAction) {
+      const retry = el("button", "personnel-dialog__retry", "Повторить");
+      retry.type = "button";
+      retry.addEventListener("click", retryAction);
+      dialogStatus.append(retry);
+    }
+  }
+
+  function syncDialogFilterState() {
+    const ranges = {
+      "current-month": currentMonthRange(),
+      "prev-month": previousMonthRange(),
+      quarter: currentQuarterRange(),
+    };
+    const from = dialogDateFrom.value;
+    const to = dialogDateTo.value;
+    for (const button of dialogPresetButtons) {
+      const range = ranges[button.dataset.personnelDetailPreset];
+      button.classList.toggle("is-active", Boolean(range && range.from === from && range.to === to));
+    }
+    for (const button of dialogClientTypeButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.personnelDetailClientType === detailClientType));
+    }
+  }
+
   function renderDetailItems() {
     if (!detailData) return;
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
@@ -518,15 +558,16 @@ export function bootstrapPersonnel(section) {
     dialogRows.replaceChildren();
     if (!filtered.length) {
       dialogTableWrap.hidden = true;
-      dialogStatus.hidden = false;
-      dialogStatus.textContent = allItems.length
-        ? "По вашему запросу ничего не найдено. Попробуйте изменить строку поиска."
-        : "За выбранный период нет подтверждённых продаж товаров.";
+      setDialogStatus(
+        allItems.length
+          ? "По вашему запросу ничего не найдено. Попробуйте изменить строку поиска."
+          : "За выбранный период нет подтверждённых продаж товаров.",
+      );
       dialogFooter.hidden = true;
       return;
     }
 
-    dialogStatus.hidden = true;
+    setDialogStatus("");
     dialogTableWrap.hidden = false;
     let visibleQty = 0;
     let visibleRetail = 0;
@@ -624,36 +665,41 @@ export function bootstrapPersonnel(section) {
     dialogFooter.append(totals);
   }
 
-  async function openEmployeeDetails(employee) {
-    hidePopover();
+  async function loadEmployeeDetails(focusSearch = false) {
+    if (!detailEmployee) return;
+    const from = dialogDateFrom.value;
+    const to = dialogDateTo.value;
+    syncDialogFilterState();
+    if (!from || !to) {
+      setDialogStatus("Укажите даты начала и окончания периода.");
+      dialogTableWrap.hidden = true;
+      dialogFooter.hidden = true;
+      return;
+    }
+    if (from > to) {
+      setDialogStatus("Дата начала периода не может быть больше даты окончания.");
+      dialogTableWrap.hidden = true;
+      dialogFooter.hidden = true;
+      return;
+    }
+
     detailController?.abort();
     const controller = new AbortController();
     detailController = controller;
     detailData = null;
 
-    const from = rankingData?.from ?? dateFromInput.value;
-    const to = rankingData?.to ?? dateToInput.value;
-    const activeClientType = rankingData?.clientType ?? clientType;
-
-    dialogTitle.textContent = employee.name;
-    dialogMeta.textContent = `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(activeClientType)}`;
-    renderDetailSummary(employee);
-    dialogSearch.value = "";
-    dialogHandoffInput.checked = false;
-    dialogHandoffWrap.hidden = true;
+    dialogRefresh.disabled = true;
+    dialogMeta.textContent = `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(detailClientType)}`;
     dialogCount.textContent = "";
     dialogRows.replaceChildren();
     dialogTableWrap.hidden = true;
     dialogFooter.hidden = true;
-    dialogStatus.hidden = false;
-    dialogStatus.textContent = "Загружаем проданные товары из 1С…";
-
-    if (!dialog.open) dialog.showModal();
+    setDialogStatus("Загружаем проданные товары из 1С…");
 
     try {
-      const params = new URLSearchParams({ from, to, clientType: activeClientType });
+      const params = new URLSearchParams({ from, to, clientType: detailClientType });
       const response = await fetch(
-        `${endpoint}/employees/${encodeURIComponent(employee.id)}?${params.toString()}`,
+        `${endpoint}/employees/${encodeURIComponent(detailEmployee.id)}?${params.toString()}`,
         { cache: "no-store", signal: controller.signal },
       );
       const payload = await response.json().catch(() => null);
@@ -662,20 +708,46 @@ export function bootstrapPersonnel(section) {
         throw new Error(payload?.message || "Не удалось загрузить детализацию продаж сотрудника.");
       }
       detailData = payload;
+      dialogTitle.textContent = payload.employee.name || detailEmployee.name;
       renderDetailSummary(payload.employee);
       const hasHandoffs = payload.items.some((item) => item.sellerDiffers);
       dialogHandoffWrap.hidden = !hasHandoffs;
+      if (!hasHandoffs) dialogHandoffInput.checked = false;
       renderDetailItems();
-      dialogSearch.focus();
+      if (focusSearch) dialogSearch.focus();
     } catch (error) {
       if (controller.signal.aborted || !dialog.open) return;
       dialogTableWrap.hidden = true;
       dialogFooter.hidden = true;
-      dialogStatus.hidden = false;
-      dialogStatus.textContent = error instanceof Error
-        ? error.message
-        : "Не удалось загрузить проданные товары сотрудника.";
+      setDialogStatus(
+        error instanceof Error ? error.message : "Не удалось загрузить проданные товары сотрудника.",
+        () => loadEmployeeDetails(false),
+      );
+    } finally {
+      if (detailController === controller) {
+        dialogRefresh.disabled = false;
+      }
     }
+  }
+
+  async function openEmployeeDetails(employee) {
+    hidePopover();
+    detailEmployee = employee;
+    detailClientType = rankingData?.clientType ?? clientType;
+
+    const from = rankingData?.from ?? dateFromInput.value;
+    const to = rankingData?.to ?? dateToInput.value;
+    dialogDateFrom.value = from;
+    dialogDateTo.value = to;
+
+    dialogTitle.textContent = employee.name;
+    renderDetailSummary(employee);
+    dialogSearch.value = "";
+    dialogHandoffInput.checked = false;
+    dialogHandoffWrap.hidden = true;
+
+    if (!dialog.open) dialog.showModal();
+    await loadEmployeeDetails(true);
   }
 
   // Event bindings
@@ -756,7 +828,50 @@ export function bootstrapPersonnel(section) {
     detailController?.abort();
     detailController = null;
     detailData = null;
+    detailEmployee = null;
   });
+
+  for (const button of dialogPresetButtons) {
+    button.addEventListener("click", () => {
+      const preset = button.dataset.personnelDetailPreset;
+      const range = preset === "prev-month"
+        ? previousMonthRange()
+        : preset === "quarter"
+          ? currentQuarterRange()
+          : currentMonthRange();
+      dialogDateFrom.value = range.from;
+      dialogDateTo.value = range.to;
+      loadEmployeeDetails(false);
+    });
+  }
+
+  dialogDateFrom.addEventListener("change", () => {
+    if (dialogDateFrom.value && dialogDateTo.value && dialogDateFrom.value <= dialogDateTo.value) {
+      loadEmployeeDetails(false);
+    } else {
+      syncDialogFilterState();
+    }
+  });
+
+  dialogDateTo.addEventListener("change", () => {
+    if (dialogDateFrom.value && dialogDateTo.value && dialogDateFrom.value <= dialogDateTo.value) {
+      loadEmployeeDetails(false);
+    } else {
+      syncDialogFilterState();
+    }
+  });
+
+  for (const button of dialogClientTypeButtons) {
+    button.addEventListener("click", () => {
+      const nextType = button.dataset.personnelDetailClientType;
+      if (nextType === detailClientType) return;
+      detailClientType = nextType;
+      syncDialogFilterState();
+      loadEmployeeDetails(false);
+    });
+  }
+
+  dialogRefresh.addEventListener("click", () => loadEmployeeDetails(false));
   dialogSearch.addEventListener("input", () => renderDetailItems());
   dialogHandoffInput.addEventListener("change", () => renderDetailItems());
 

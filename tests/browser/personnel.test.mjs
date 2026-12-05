@@ -88,22 +88,7 @@ function rankingFixture(from, to, clientType) {
 }
 
 function detailsFixture(from, to, clientType) {
-  return {
-    view: "grossProfitDetails",
-    from,
-    to,
-    clientType,
-    employee: {
-      id: emp1,
-      name: "Иванов Алексей",
-      liveClients: 42,
-      soldQuantity: 198,
-      retailAmount: 512400,
-      purchaseAmount: 327900,
-      grossProfit: 184500,
-      marginPercent: 36.0,
-    },
-    items: [
+  const allItems = [
       {
         date: "2026-12-04T14:22:00",
         documentName: "Заказ покупателя 000314 от 04.12.2026",
@@ -158,7 +143,28 @@ function detailsFixture(from, to, clientType) {
         sellerName: "Сидорова Елена",
         sellerDiffers: true,
       },
-    ],
+    ];
+  const items = clientType === "all" ? allItems : allItems.filter((item) => item.clientType === clientType);
+  const soldQuantity = items.reduce((acc, item) => acc + item.quantity, 0);
+  const retailAmount = items.reduce((acc, item) => acc + item.retailAmount, 0);
+  const purchaseAmount = items.reduce((acc, item) => acc + item.purchaseAmount, 0);
+  const grossProfit = items.reduce((acc, item) => acc + item.grossProfit, 0);
+  return {
+    view: "grossProfitDetails",
+    from,
+    to,
+    clientType,
+    employee: {
+      id: emp1,
+      name: "Иванов Алексей",
+      liveClients: clientType === "legal" ? 1 : clientType === "individual" ? 2 : 42,
+      soldQuantity,
+      retailAmount,
+      purchaseAmount,
+      grossProfit,
+      marginPercent: retailAmount > 0 ? Math.round((grossProfit / retailAmount) * 1000) / 10 : 0,
+    },
+    items,
   };
 }
 
@@ -312,11 +318,29 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
     assert.equal(await detailRows.count(), 3);
     await page.locator("#personnel-detail-handoff").check();
     assert.equal(await detailRows.count(), 2);
+    await page.locator("#personnel-detail-handoff").uncheck();
+
+    // Filter inside modal by client type (Юрлица) and period preset (Прошлый)
+    await page.locator('[data-personnel-detail-client-type="legal"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("#personnel-detail-rows tr").length === 1);
+    assert.equal(processedJobs.at(-1).view, "grossProfitDetails");
+    assert.equal(processedJobs.at(-1).clientType, "legal");
+    assert.match(await page.locator("#personnel-dialog-meta").innerText(), /Юр\. лица/);
+
+    const reqCountBeforePreset = personnelRequests.length;
+    await page.locator('[data-personnel-detail-preset="prev-month"]').click();
+    await page.waitForFunction((expected) => {
+      const from = document.querySelector("#personnel-detail-date-from")?.value;
+      return Boolean(from && from !== expected);
+    }, fromVal);
+    await page.waitForFunction(() => document.querySelectorAll("#personnel-detail-rows tr").length === 1);
+    assert.equal(personnelRequests.length, reqCountBeforePreset + 1);
 
     // Close modal makes 0 extra ranking requests
+    const reqCountBeforeClose = personnelRequests.length;
     await page.locator("#personnel-dialog-close").click();
     await dialog.waitFor({ state: "hidden" });
-    assert.equal(personnelRequests.length, reqCountBeforeDetail + 1);
+    assert.equal(personnelRequests.length, reqCountBeforeClose);
 
     // Check desktop overflow
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);

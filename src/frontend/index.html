@@ -773,21 +773,53 @@
           </header>
           <div class="personnel-dialog__summary" id="personnel-dialog-summary"></div>
           <div class="personnel-dialog__toolbar">
-            <div class="personnel-dialog__search-wrap">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                <circle cx="10.5" cy="10.5" r="6"/>
-                <path d="m15.5 15.5 4.5 4.5" stroke-linecap="round"/>
-              </svg>
-              <input id="personnel-detail-search" class="personnel-dialog__search" type="search" placeholder="Поиск по товару, артикулу, клиенту, документу или продавцу" aria-label="Поиск проданных товаров" autocomplete="off">
+            <div class="personnel-dialog__filters">
+              <div class="personnel-period">
+                <label class="personnel-date-field">
+                  <span class="personnel-date-field__label">с</span>
+                  <input id="personnel-detail-date-from" type="date" aria-label="Дата начала периода по сотруднику">
+                </label>
+                <label class="personnel-date-field">
+                  <span class="personnel-date-field__label">по</span>
+                  <input id="personnel-detail-date-to" type="date" aria-label="Дата окончания периода по сотруднику">
+                </label>
+              </div>
+              <div class="personnel-presets" role="group" aria-label="Быстрый выбор периода сотрудника">
+                <button type="button" class="personnel-preset" data-personnel-detail-preset="current-month">Текущий месяц</button>
+                <button type="button" class="personnel-preset" data-personnel-detail-preset="prev-month">Прошлый</button>
+                <button type="button" class="personnel-preset" data-personnel-detail-preset="quarter">Квартал</button>
+              </div>
+              <div class="personnel-dialog__filters-right">
+                <div class="personnel-segmented" role="group" aria-label="Тип клиентов сотрудника">
+                  <button type="button" class="personnel-segmented__btn" data-personnel-detail-client-type="all" aria-pressed="true">Все</button>
+                  <button type="button" class="personnel-segmented__btn" data-personnel-detail-client-type="individual" aria-pressed="false">Физлица</button>
+                  <button type="button" class="personnel-segmented__btn" data-personnel-detail-client-type="legal" aria-pressed="false">Юрлица</button>
+                </div>
+                <button type="button" class="personnel-refresh" id="personnel-detail-refresh" aria-label="Обновить товары сотрудника" title="Обновить данные сотрудника из 1С">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M20 4v4.5h-4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
             </div>
-            <label class="personnel-dialog__handoff-filter" id="personnel-detail-handoff-wrap" hidden>
-              <input type="checkbox" id="personnel-detail-handoff">
-              <span>Только другой продавец</span>
-            </label>
-            <span class="personnel-dialog__count" id="personnel-detail-count"></span>
+            <div class="personnel-dialog__search-row">
+              <div class="personnel-dialog__search-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6"/>
+                  <path d="m15.5 15.5 4.5 4.5" stroke-linecap="round"/>
+                </svg>
+                <input id="personnel-detail-search" class="personnel-dialog__search" type="search" placeholder="Поиск по товару, артикулу, клиенту, документу или продавцу" aria-label="Поиск проданных товаров" autocomplete="off">
+              </div>
+              <label class="personnel-dialog__handoff-filter" id="personnel-detail-handoff-wrap" hidden>
+                <input type="checkbox" id="personnel-detail-handoff">
+                <span>Только другой продавец</span>
+              </label>
+              <span class="personnel-dialog__count" id="personnel-detail-count"></span>
+            </div>
           </div>
           <div class="personnel-dialog__body">
-            <p class="personnel-empty" id="personnel-dialog-status" role="status" aria-live="polite" hidden></p>
+            <div class="personnel-empty" id="personnel-dialog-status" role="status" aria-live="polite" hidden></div>
             <div id="personnel-detail-table-wrap" hidden>
               <table class="personnel-detail-table">
                 <thead>
