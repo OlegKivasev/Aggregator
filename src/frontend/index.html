@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=edit-scan-3" />
+    <link rel="stylesheet" href="/styles.css?v=auth-stability-1" />
     <link rel="stylesheet" href="/product-card.css?v=edit-scan-4" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
@@ -123,17 +123,14 @@
         </div>
       </header>
 
-      <details class="supplier-notice" id="supplier-notice" hidden>
-        <summary class="supplier-notice__summary">
-          <span class="supplier-notice__icon" aria-hidden="true">!</span>
-          <span id="supplier-notice-summary">Есть неподключенные поставщики</span>
-          <span class="supplier-notice__hint">Показать</span>
-        </summary>
-        <div class="supplier-notice__content">
-          <p>Поиск по этим поставщикам недоступен. Проведите авторизацию в настройках:</p>
-          <ul id="supplier-notice-list"></ul>
+      <div class="supplier-notice" id="supplier-notice" role="status" aria-live="polite" hidden>
+        <span class="supplier-notice__icon" aria-hidden="true">!</span>
+        <div class="supplier-notice__body">
+          <strong class="supplier-notice__title" id="supplier-notice-summary">Слетела авторизация поставщика</strong>
+          <span class="supplier-notice__detail" id="supplier-notice-list"></span>
         </div>
-      </details>
+        <button type="button" class="supplier-notice__action" id="supplier-notice-settings" data-admin-only hidden>Открыть настройки</button>
+      </div>
 
       <div class="workspace">
         <div class="filters-control">
@@ -219,21 +216,6 @@
           </div>
 
           <div class="article-variant-notice" id="article-variant-notice" role="status" aria-live="polite" hidden><span aria-hidden="true">!</span><p id="article-variant-notice-text"></p></div>
-          <button
-            type="button"
-            class="autopiter-return-banner"
-            id="autopiter-return-banner"
-            aria-haspopup="dialog"
-            aria-controls="autopiter-return-dialog"
-            hidden
-          >
-            <span class="autopiter-return-banner__beacon" aria-hidden="true"></span>
-            <span class="autopiter-return-banner__body">
-              <strong class="autopiter-return-banner__lead">Автопитер в выдаче — проверьте возвратность до заказа</strong>
-              <span class="autopiter-return-banner__summary">Невозвратны: масла и жидкости, электрика, стёкла, оптика, товары дешевле 500 ₽, зарубежные и центральные склады; удержание 10–50% при отказе</span>
-            </span>
-            <span class="autopiter-return-banner__action">Открыть памятку</span>
-          </button>
           <div class="results-panel card border-0 shadow-sm overflow-hidden" id="results-panel" aria-busy="false">
             <div class="results-panel__header card-header bg-white border-0">
               <div class="results-panel__heading">
@@ -1930,7 +1912,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
     </dialog>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
-    <script type="module" src="/app.js?v=edit-scan-2"></script>
+    <script type="module" src="/app.js?v=auth-stability-1"></script>
     <script type="module" src="/applicability.js?v=split-stock-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>

@@ -51,6 +51,8 @@ export interface SupplierSessionState {
   lastCheckedAt: string | null;
   lastAuthorizedAt: string | null;
   details?: string;
+  monitored?: boolean;
+  authLost?: boolean;
 }
 
 export interface SupplierSessionValidationResult {

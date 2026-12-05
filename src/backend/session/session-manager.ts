@@ -50,6 +50,8 @@ export class SupplierSessionManager {
       authorized: false,
       lastCheckedAt: null,
       lastAuthorizedAt: null,
+      monitored: false,
+      authLost: false,
     };
 
     this.sessions.set(supplier, created);
@@ -151,27 +153,53 @@ export class SupplierSessionManager {
     return next;
   }
 
-  markAuthorized(supplier: SupplierId, details?: string): SupplierSessionState {
+  markAuthorized(supplier: SupplierId, details?: string, monitored = true): SupplierSessionState {
     const next: SupplierSessionState = {
       ...this.getSession(supplier),
       authorized: true,
       lastCheckedAt: nowIso(),
       lastAuthorizedAt: nowIso(),
       details,
+      monitored,
+      authLost: false,
     };
 
     this.sessions.set(supplier, next);
     return next;
   }
 
-  markUnauthorized(supplier: SupplierId, details?: string): SupplierSessionState {
+  markUnauthorized(
+    supplier: SupplierId,
+    details?: string,
+    options?: { monitored?: boolean; authLost?: boolean },
+  ): SupplierSessionState {
+    const current = this.getSession(supplier);
+    const monitored = options?.monitored ?? false;
+    const authLost = monitored && Boolean(options?.authLost);
     const next: SupplierSessionState = {
-      ...this.getSession(supplier),
+      ...current,
       authorized: false,
       lastCheckedAt: nowIso(),
       details,
+      monitored,
+      authLost,
     };
 
+    this.sessions.set(supplier, next);
+    return next;
+  }
+
+  setMonitoring(supplier: SupplierId, monitored: boolean, authLost?: boolean): SupplierSessionState {
+    const current = this.getSession(supplier);
+    const nextMonitored = Boolean(monitored);
+    const nextAuthLost = !current.authorized && nextMonitored
+      ? (authLost ?? Boolean(current.authLost))
+      : false;
+    const next: SupplierSessionState = {
+      ...current,
+      monitored: nextMonitored,
+      authLost: nextAuthLost,
+    };
     this.sessions.set(supplier, next);
     return next;
   }

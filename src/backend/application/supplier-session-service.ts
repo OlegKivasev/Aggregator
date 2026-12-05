@@ -1,6 +1,7 @@
 import { createBoundedAbortSignal } from "../abort.ts";
 import { supplierAuthorizationTimeoutMs } from "../config.ts";
 import type { SupplierCredentialRepository, StoredSupplierCredentials } from "../session/encrypted-credential-store.ts";
+import type { SupplierMonitoringRepository } from "../session/supplier-monitoring-store.ts";
 import type { SupplierSessionManager } from "../session/session-manager.ts";
 import type { SupplierAdapter } from "../suppliers/supplier-adapter.ts";
 import {
@@ -65,17 +66,42 @@ export class SupplierSessionService {
   private readonly sessionManager: SupplierSessionManager;
   private readonly operations: SupplierSessionOperations;
   private readonly credentialRepository: SupplierCredentialRepository | null;
+  private readonly monitoringRepository: SupplierMonitoringRepository | null;
 
   constructor(
     adapters: SupplierAdapter[],
     sessionManager: SupplierSessionManager,
     operations: SupplierSessionOperations,
     credentialRepository: SupplierCredentialRepository | null = null,
+    monitoringRepository: SupplierMonitoringRepository | null = null,
   ) {
     this.adapters = adapters;
     this.sessionManager = sessionManager;
     this.operations = operations;
     this.credentialRepository = credentialRepository;
+    this.monitoringRepository = monitoringRepository;
+  }
+
+  private persistMonitoring(supplier: SupplierId, monitored: boolean, authLost: boolean): void {
+    this.monitoringRepository?.set(supplier, { monitored, authLost });
+  }
+
+  private completeAuthorization(supplier: SupplierId, details: string) {
+    const session = this.sessionManager.markAuthorized(supplier, details, true);
+    this.persistMonitoring(supplier, true, false);
+    return session;
+  }
+
+  private completeManualLogout(supplier: SupplierId) {
+    const session = this.sessionManager.markUnauthorized(supplier, undefined, { monitored: false, authLost: false });
+    this.persistMonitoring(supplier, false, false);
+    return session;
+  }
+
+  setSupplierMonitoring(supplier: SupplierId, monitored: boolean) {
+    const session = this.sessionManager.setMonitoring(supplier, monitored);
+    this.persistMonitoring(supplier, Boolean(session.monitored), Boolean(session.authLost));
+    return session;
   }
 
   private rememberCredentials(supplier: SupplierId, credentials: StoredSupplierCredentials): void {
@@ -94,10 +120,14 @@ export class SupplierSessionService {
   }
 
   private rejectAuthorization(supplier: SupplierId, details: string): never {
-    if (this.sessionManager.getSession(supplier).authorized) {
+    const current = this.sessionManager.getSession(supplier);
+    if (current.authorized) {
       this.sessionManager.markChecked(supplier, details);
     } else {
-      this.sessionManager.markUnauthorized(supplier, details);
+      this.sessionManager.markUnauthorized(supplier, details, {
+        monitored: Boolean(current.monitored),
+        authLost: Boolean(current.authLost),
+      });
     }
     throw new SupplierAuthError(details);
   }
@@ -148,7 +178,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("rossko", encodeRosskoApiCredentials(credentials));
       this.sessionManager.setRosskoApiCredentials(credentials);
-      return this.sessionManager.markAuthorized("rossko", "Ключи Rossko API успешно проверены");
+      return this.completeAuthorization("rossko", "Ключи Rossko API успешно проверены");
     });
   }
 
@@ -157,7 +187,7 @@ export class SupplierSessionService {
     this.sessionManager.clearRosskoApiCredentials();
     this.operations.clearRosskoApiState();
     this.forgetCredentials("rossko");
-    return this.sessionManager.markUnauthorized("rossko");
+    return this.completeManualLogout("rossko");
   }
 
   async authorizeArmtek(credentials: ArmtekCredentials, signal: AbortSignal) {
@@ -167,7 +197,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("armtek", credentials);
       this.sessionManager.setArmtekCredentials(credentials);
-      return this.sessionManager.markAuthorized("armtek", details);
+      return this.completeAuthorization("armtek", details);
     });
   }
 
@@ -176,7 +206,7 @@ export class SupplierSessionService {
     this.sessionManager.clearArmtekCredentials();
     this.operations.clearArmtekApiAccountState();
     this.forgetCredentials("armtek");
-    return this.sessionManager.markUnauthorized("armtek");
+    return this.completeManualLogout("armtek");
   }
 
   async authorizePartKom(credentials: PartKomCredentials, signal: AbortSignal) {
@@ -194,7 +224,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("part-kom", credentials);
       this.sessionManager.setPartKomCredentials(credentials);
-      return this.sessionManager.markAuthorized("part-kom", "PartKOM API credentials were verified successfully");
+      return this.completeAuthorization("part-kom", "PartKOM API credentials were verified successfully");
     });
   }
 
@@ -202,7 +232,7 @@ export class SupplierSessionService {
     this.sessionManager.invalidateOperations("part-kom");
     this.sessionManager.clearPartKomCredentials();
     this.forgetCredentials("part-kom");
-    return this.sessionManager.markUnauthorized("part-kom");
+    return this.completeManualLogout("part-kom");
   }
 
   async authorizeStparts(credentials: StpartsCredentials, signal: AbortSignal) {
@@ -220,7 +250,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("stparts", credentials);
       this.sessionManager.setStpartsCredentials(credentials);
-      return this.sessionManager.markAuthorized("stparts", "STParts API credentials were verified successfully");
+      return this.completeAuthorization("stparts", "STParts API credentials were verified successfully");
     });
   }
 
@@ -228,7 +258,7 @@ export class SupplierSessionService {
     this.sessionManager.invalidateOperations("stparts");
     this.sessionManager.clearStpartsCredentials();
     this.forgetCredentials("stparts");
-    return this.sessionManager.markUnauthorized("stparts");
+    return this.completeManualLogout("stparts");
   }
 
   async authorizeForumAuto(credentials: ForumAutoCredentials, signal: AbortSignal) {
@@ -246,7 +276,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("forum-auto", credentials);
       this.sessionManager.setForumAutoCredentials(credentials);
-      return this.sessionManager.markAuthorized("forum-auto", "Forum-Auto API credentials were verified successfully");
+      return this.completeAuthorization("forum-auto", "Forum-Auto API credentials were verified successfully");
     });
   }
 
@@ -254,7 +284,7 @@ export class SupplierSessionService {
     this.sessionManager.invalidateOperations("forum-auto");
     this.sessionManager.clearForumAutoCredentials();
     this.forgetCredentials("forum-auto");
-    return this.sessionManager.markUnauthorized("forum-auto");
+    return this.completeManualLogout("forum-auto");
   }
 
   async authorizeAutopiter(credentials: AutopiterCredentials, signal: AbortSignal) {
@@ -273,7 +303,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("autopiter", credentials);
       this.sessionManager.setAutopiterCredentials(credentials, cookie);
-      return this.sessionManager.markAuthorized("autopiter", "Данные доступа к Автопитеру успешно проверены");
+      return this.completeAuthorization("autopiter", "Данные доступа к Автопитеру успешно проверены");
     });
   }
 
@@ -281,7 +311,7 @@ export class SupplierSessionService {
     this.sessionManager.invalidateOperations("autopiter");
     this.sessionManager.clearAutopiterCredentials();
     this.forgetCredentials("autopiter");
-    return this.sessionManager.markUnauthorized("autopiter");
+    return this.completeManualLogout("autopiter");
   }
 
   async authorizeMotorDetal(credentials: MotorDetalCredentials, signal: AbortSignal) {
@@ -294,7 +324,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("motordetal", credentials);
       this.sessionManager.setMotorDetalCredentials(credentials);
-      return this.sessionManager.markAuthorized("motordetal", "MotorDetal account login was verified successfully");
+      return this.completeAuthorization("motordetal", "MotorDetal account login was verified successfully");
     });
   }
 
@@ -303,7 +333,7 @@ export class SupplierSessionService {
     this.sessionManager.clearMotorDetalCredentials();
     this.operations.clearMotorDetalTokenState();
     this.forgetCredentials("motordetal");
-    return this.sessionManager.markUnauthorized("motordetal");
+    return this.completeManualLogout("motordetal");
   }
 
   async authorizeMladov(credentials: MladovCredentials, signal: AbortSignal) {
@@ -316,7 +346,7 @@ export class SupplierSessionService {
       establishSession();
       this.rememberCredentials("mladov", credentials);
       this.sessionManager.setMladovCredentials(credentials);
-      return this.sessionManager.markAuthorized("mladov", "Авторизация Механик Ладов успешно проверена");
+      return this.completeAuthorization("mladov", "Авторизация Механик Ладов успешно проверена");
     });
   }
 
@@ -325,10 +355,12 @@ export class SupplierSessionService {
     this.sessionManager.clearMladovCredentials();
     this.operations.clearMladovStorageState();
     this.forgetCredentials("mladov");
-    return this.sessionManager.markUnauthorized("mladov");
+    return this.completeManualLogout("mladov");
   }
 
   disconnectSupplier(supplier: SupplierId): void {
+    const previous = this.sessionManager.getSession(supplier);
+    const wasMonitored = Boolean(previous.monitored ?? previous.authorized);
     const logoutBySupplier: Record<SupplierId, () => unknown> = {
       rossko: () => this.logoutRossko(),
       armtek: () => this.logoutArmtek(),
@@ -340,6 +372,10 @@ export class SupplierSessionService {
       mladov: () => this.logoutMladov(),
     };
     logoutBySupplier[supplier]();
+    if (wasMonitored) {
+      this.sessionManager.markUnauthorized(supplier, previous.details, { monitored: true, authLost: true });
+      this.persistMonitoring(supplier, true, true);
+    }
   }
 
   private async validateSupplierSessionOnce(

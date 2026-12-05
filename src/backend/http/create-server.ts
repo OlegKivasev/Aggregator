@@ -1,20 +1,21 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { classifyOperationalError, SupplierAuthError, SupplierIntegrationError, SupplierTimeoutError, type OperationalErrorCategory } from "../errors.ts";
-import type {
-  ArmtekCredentials,
-  AutopiterCredentials,
-  ForumAutoCredentials,
-  MladovCredentials,
-  MotorDetalCredentials,
-  PartKomCredentials,
-  RosskoApiCredentials,
-  SearchStreamEvent,
-  StpartsCredentials,
-  SupplierId,
-  SupplierSessionState,
-  SupplierSessionValidationResult,
-  SupplierSearchQuery,
+import {
+  supplierIds,
+  type ArmtekCredentials,
+  type AutopiterCredentials,
+  type ForumAutoCredentials,
+  type MladovCredentials,
+  type MotorDetalCredentials,
+  type PartKomCredentials,
+  type RosskoApiCredentials,
+  type SearchStreamEvent,
+  type StpartsCredentials,
+  type SupplierId,
+  type SupplierSessionState,
+  type SupplierSessionValidationResult,
+  type SupplierSearchQuery,
 } from "../types.ts";
 import type { ApplicabilityApiKeyState, ApplicabilitySavedArticlesPage, ApplicabilitySavedArticlesQuery, ApplicabilitySearchRequest, ApplicabilitySearchResult, ApplicabilityVehicle } from "../applicability/types.ts";
 import { PartsApiKeyError } from "../applicability/partsapi-key-error.ts";
@@ -66,6 +67,7 @@ export interface AggregatorApplication extends RosskoOrderSettingsApplication {
   partKomOrderHistory?: (archive: boolean, signal: AbortSignal) => Promise<OrderHistory>;
   supplierOrderHistory?: (query: SupplierOrderHistoryQuery, signal: AbortSignal) => Promise<OrderHistory>;
   listSupplierSessions(): SupplierSessionState[];
+  setSupplierMonitoring?(supplier: SupplierId, monitored: boolean): SupplierSessionState;
   validateSupplierSessions(
     article: string,
     suppliers: SupplierId[],
@@ -858,6 +860,38 @@ export function createAggregatorServer({
 
     if (request.method === "POST" && url.pathname === "/api/suppliers/mladov/logout") {
       serveJson(response, 200, { session: application.logoutMladov() });
+      return;
+    }
+
+    const monitoringMatch = request.method === "PUT"
+      ? /^\/api\/suppliers\/([a-z-]+)\/monitoring$/.exec(url.pathname)
+      : null;
+    if (monitoringMatch) {
+      const supplier = monitoringMatch[1] as SupplierId;
+      if (!supplierIds.includes(supplier)) {
+        serveJson(response, 404, { message: "Unknown supplier" });
+        return;
+      }
+      if (!application.setSupplierMonitoring) {
+        serveJson(response, 501, { message: "Supplier monitoring is unavailable" });
+        return;
+      }
+      try {
+        const body = await readJsonBody(request);
+        if (!body || typeof body !== "object" || Array.isArray(body) || typeof (body as { monitored?: unknown }).monitored !== "boolean") {
+          serveJson(response, 400, { message: "Field 'monitored' must be a boolean" });
+          return;
+        }
+        const session = application.setSupplierMonitoring(supplier, (body as { monitored: boolean }).monitored);
+        serveJson(response, 200, { session });
+      } catch (error) {
+        if (error instanceof RequestBodyError) {
+          serveJson(response, error.statusCode, { message: error.message });
+        } else {
+          reportError({ operation: "set-supplier-monitoring", category: classifyOperationalError(error) });
+          serveJson(response, 500, { message: "Failed to update supplier monitoring" });
+        }
+      }
       return;
     }
 
