@@ -602,6 +602,8 @@ html[data-theme="new-year"] .garage-add-modal__vehicle:hover,
 html[data-theme="new-year"] .garage-add-modal__vehicle:focus-visible,
 html[data-theme="new-year"] .garage-add-modal__vehicle.is-selected,
 html[data-theme="new-year"] .cart-tab:hover,
+html[data-theme="new-year"] .photo-search-button:hover,
+html[data-theme="new-year"] .product-row-actions > :is(a, button):hover,
 html[data-theme="new-year"] .history-actions button.is-active,
 html[data-theme="new-year"] .nomenclature-tree-all[aria-pressed="true"],
 html[data-theme="new-year"] .nomenclature-search-menu [aria-pressed="true"] {

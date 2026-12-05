@@ -18,7 +18,7 @@ import { compactStockText } from "./pricing-stock-key.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=edit-scan-2";
+import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=cart-actions-1";
 import { bootstrapOrderHistory } from "./order-history-ui.js";
 import { hasOfferDeliveryWarning } from "./order-notices.js";
 import { readArticleVariants, articleVariantNotice } from "./article-search-notice.js";
@@ -31,7 +31,7 @@ import { isPartKomReturnableVisible } from "./partkom-return-settings.js";
 import { isAutopiterReturnableVisible } from "./autopiter-return-settings.js";
 import { isForumAutoReturnableVisible } from "./forum-auto-return-settings.js";
 import { isArmtekReturnableVisible } from "./armtek-return-settings.js";
-import { bootstrapGarage } from "./garage-ui.js";
+import { bootstrapGarage } from "./garage-ui.js?v=cart-actions-1";
 import { calculateMarkupPrice, markupPercentForPrice, restoreMarkupSettings, showPurchasePrice, validateMarkupRules } from "./markup-settings.js";
 import { bootstrapMarkupSettings } from "./markup-settings-ui.js";
 import { bootstrapRosskoOrderSettings } from "./rossko-order-settings.js";
@@ -3300,8 +3300,16 @@ setSearchUiState(false);
 renderTabs();
 renderResults();
 loadSessions().catch(() => undefined);
-const cartUi = bootstrapCart({ getMarkupPrice, showPurchasePrice: () => showPurchasePrice(markupSettings, true) });
-const garageUi = bootstrapGarage({ addToCart: cartUi.addOffers, onViewChanged: cartUi.renderPrices, getMarkupPercent: (offerId) => {
+let garageUi;
+const cartUi = bootstrapCart({
+  getMarkupPrice,
+  showPurchasePrice: () => showPurchasePrice(markupSettings, true),
+  openPricing: (article) => {
+    garageUi?.exitToSearch();
+    startSearchForArticle(article);
+  },
+});
+garageUi = bootstrapGarage({ addToCart: cartUi.addOffers, onViewChanged: cartUi.renderPrices, getMarkupPercent: (offerId) => {
   const offer = [...results, ...analogSearchResults].find((result) => result.offerId === offerId);
   if (!offer) throw new Error("Предложение устарело. Повторите поиск перед добавлением в гараж.");
   return markupPercentForPrice(offer.price, markupSettings);
