@@ -588,9 +588,12 @@ export class ForumAutoApiAdapter implements SupplierAdapter {
       throw new SupplierAuthError("Forum-Auto API credentials are not configured");
     }
     const article = query.article.trim();
+    const params = new URLSearchParams({ art: article, cross: "0" });
+    const singleBrand = query.brands?.length === 1 ? query.brands[0].trim() : "";
+    if (singleBrand) params.set("br", singleBrand);
     const payload = await this.request(
       "listgoods",
-      new URLSearchParams({ art: article, cross: "0" }),
+      params,
       context.signal,
       context.timeoutMs,
       credentials,

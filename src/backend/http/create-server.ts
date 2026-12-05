@@ -443,7 +443,7 @@ export function createAggregatorServer({
             || url.pathname === "/api/cart/uncertain/resolve"
             || url.pathname === "/api/cart/order-options") && request.method === "POST") {
           const payload = await readJsonBody(request, url.pathname === "/api/cart/items/batch" ? 64 * 1024
-            : url.pathname === "/api/cart/items" && request.method === "DELETE"
+            : url.pathname === "/api/cart/refresh" || url.pathname === "/api/cart/items" && request.method === "DELETE"
               ? 32 * 1024 : undefined);
           if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new CartError("Неверные параметры корзины.");
           const fields = payload as Record<string, unknown>;
@@ -451,8 +451,12 @@ export function createAggregatorServer({
             const choices = await cart.orderChoices(fields.revision, fields.supplier, controller.signal, fields.itemIds);
             if (!controller.signal.aborted) serveJson(response, 200, choices);
           } else if (url.pathname === "/api/cart/refresh") {
+            const started = performance.now();
             const result = await cart.refreshForOrder(fields.revision, fields.supplier, controller.signal, fields.itemIds);
-            if (!controller.signal.aborted) serveJson(response, 200, result);
+            if (!controller.signal.aborted) {
+              response.setHeader("Server-Timing", `cart-refresh;dur=${(performance.now() - started).toFixed(1)}`);
+              serveJson(response, 200, result);
+            }
           } else if (url.pathname === "/api/cart/uncertain/resolve") {
             serveJson(response, 200, cart.resolveUncertainLine(fields.id, fields.revision, fields.confirmedAbsent, fields.confirmedPlaced));
           } else if (url.pathname === "/api/cart/order") {

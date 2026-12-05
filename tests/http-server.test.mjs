@@ -293,8 +293,20 @@ test("cart order options return the safe supplier error without exposing upstrea
       body: JSON.stringify({ revision: added.revision, supplier: "part-kom", itemIds: [added.items[0].id] }) });
     assert.equal(selectedOptions.status, 502);
     assert.deepEqual(await selectedOptions.json(), { message: "Поставщик не предложил подходящие параметры заказа. Заказ не отправлен." });
-    const refreshed = await (await fetch(`${baseUrl}/api/cart/refresh`, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: added.revision, supplier: "part-kom" }) })).json();
+    const refreshResponse = await fetch(`${baseUrl}/api/cart/refresh`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: added.revision, supplier: "part-kom" }) });
+    assert.match(refreshResponse.headers.get("server-timing") ?? "", /^cart-refresh;dur=\d+\.\d$/);
+    const refreshed = await refreshResponse.json();
+    const maxIds = Array.from({ length: 500 }, () => crypto.randomUUID());
+    const fiveHundred = await fetch(`${baseUrl}/api/cart/refresh`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: refreshed.revision, supplier: "all", itemIds: maxIds }) });
+    assert.equal(fiveHundred.status, 409, "500 UUIDs fit within the 32 KiB refresh body limit and reach cart validation");
+    const fiveHundredOne = await fetch(`${baseUrl}/api/cart/refresh`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: refreshed.revision, supplier: "all", itemIds: [...maxIds, crypto.randomUUID()] }) });
+    assert.equal(fiveHundredOne.status, 400);
+    const oversized = await fetch(`${baseUrl}/api/cart/refresh`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: refreshed.revision, supplier: "all", itemIds: Array.from({ length: 900 }, () => crypto.randomUUID()) }) });
+    assert.equal(oversized.status, 413);
     const order = await fetch(`${baseUrl}/api/cart/order`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: refreshed.revision, supplier: "part-kom", itemIds: [refreshed.items[0].id],
         details: { partKom: { deliveryId: "regular" } } }) });

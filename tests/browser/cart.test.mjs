@@ -5064,3 +5064,107 @@ test("history cancels stale supplier results and shows safe errors and malformed
     assert.equal(await page.locator("#history-modal[open]").count(), 0);
   });
 });
+
+test("opening cart refreshes only visible All items and lazily refreshes hidden excludeFromAll tabs on navigation", async () => {
+  const extraOffers = [
+    offer("armtek", 4, { supplier: "armtek", keyzak: "H1" }, { article: "HIDDEN-1", brand: "Filtron", price: 300 }),
+    offer("part-kom", 4, { supplier: "part-kom", makerId: "301", providerId: "401" }, { article: "HIDDEN-2", brand: "Mann", price: 400 }),
+  ];
+  let blockHidden = true;
+  let releaseHidden;
+  const hiddenGate = new Promise((resolve) => { releaseHidden = resolve; });
+  const refreshedArticles = [];
+  await withCartPage(async (page, { origin, refreshCalls }) => {
+    // Add all 4 offers (2 visible: armtek A1, part-kom A1; 2 for hidden tab: HIDDEN-1, HIDDEN-2)
+    const buttons = page.locator("#results-body .cart-offer-button");
+    const total = await buttons.count();
+    assert.equal(total, 4);
+    for (let i = 0; i < total; i++) {
+      const added = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/cart/items" && res.request().method() === "POST");
+      await buttons.nth(i).click();
+      assert.equal((await added).status(), 201);
+    }
+    // Put HIDDEN-1 and HIDDEN-2 into a custom tab "Фильтра" with excludeFromAll: true via server API
+    const cartState = await (await page.request.get(`${origin}/api/cart`)).json();
+    const hiddenIds = cartState.items.filter((item) => item.result.article.startsWith("HIDDEN-")).map((item) => item.id);
+    const visibleIds = cartState.items.filter((item) => !item.result.article.startsWith("HIDDEN-")).map((item) => item.id);
+    assert.equal(hiddenIds.length, 2);
+    assert.equal(visibleIds.length, 2);
+    const tabsState = await (await page.request.get(`${origin}/api/cart/tabs`)).json();
+    const customTabId = `custom-${randomUUID()}`;
+    const savedTabs = await page.request.put(`${origin}/api/cart/tabs`, {
+      data: { revision: tabsState.revision, tabs: [{ id: customTabId, name: "Фильтра", excludeFromAll: true, itemIds: hiddenIds }] },
+    });
+    assert.equal(savedTabs.status(), 200);
+
+    // Open cart while hidden items would stall indefinitely if requested!
+    const refreshBodies = [];
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname === "/api/cart/refresh" && req.method() === "POST") {
+        refreshBodies.push(JSON.parse(req.postData() ?? "{}"));
+      }
+    });
+    await page.locator("#cart-toggle").click();
+    await page.waitForFunction(() => document.querySelector("#cart-modal")?.open
+      && document.querySelector("#cart-refresh-overlay")?.hidden === true);
+
+    // Only the 2 visible items were refreshed!
+    assert.equal(refreshCalls.length, 1);
+    assert.deepEqual([...refreshBodies[0].itemIds].sort(), [...visibleIds].sort());
+    assert.equal(await page.locator("#cart-items tr[data-cart-item-id]").count(), 2);
+
+    // Trigger window focus -> must NOT trigger any extra supplier refresh
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForTimeout(150);
+    assert.equal(refreshCalls.length, 1);
+
+    // Now allow hidden items to respond and switch to "Фильтра" -> lazily refreshes ONLY the 2 hidden items
+    blockHidden = false;
+    releaseHidden();
+    const hiddenRefresh = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/cart/refresh");
+    await page.locator(`#cart-tab-${customTabId}`).click();
+    assert.equal((await hiddenRefresh).status(), 200);
+    await page.waitForFunction(() => document.querySelector("#cart-refresh-overlay")?.hidden === true);
+    assert.equal(refreshCalls.length, 2);
+    assert.deepEqual([...refreshBodies[1].itemIds].sort(), [...hiddenIds].sort());
+    assert.equal(await page.locator("#cart-items tr[data-cart-item-id]").count(), 2);
+
+    // Switching back to "Все" and back to "Фильтра" triggers 0 extra refreshes!
+    await page.locator("#cart-tab-all").click();
+    await page.waitForTimeout(100);
+    await page.locator(`#cart-tab-${customTabId}`).click();
+    await page.waitForTimeout(100);
+    assert.equal(refreshCalls.length, 2);
+
+    // Now move ALL items into "Фильтра" (so "Все" is empty), close and reopen cart -> 0 refreshes on open!
+    const latestTabs = await (await page.request.get(`${origin}/api/cart/tabs`)).json();
+    await page.request.put(`${origin}/api/cart/tabs`, {
+      data: { revision: latestTabs.revision, tabs: [{ id: customTabId, name: "Фильтра", excludeFromAll: true, itemIds: [...visibleIds, ...hiddenIds] }] },
+    });
+    await page.locator("#cart-close").click();
+    await page.locator("#cart-toggle").click();
+    await page.waitForFunction(() => document.querySelector("#cart-modal")?.open
+      && document.querySelector("#cart-refresh-overlay")?.hidden === true);
+    assert.equal(refreshCalls.length, 2, "empty All tab performs zero supplier refreshes");
+    assert.equal(await page.locator("#cart-items tr[data-cart-item-id]").count(), 0);
+
+    // Closing the unvisited hidden tab reveals its items in "Все" and triggers one refresh for them!
+    const closeRevealRefresh = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/cart/refresh");
+    await page.locator(`[data-cart-close-tab="${customTabId}"]`).click();
+    assert.equal((await closeRevealRefresh).status(), 200);
+    await page.waitForFunction(() => document.querySelector("#cart-refresh-overlay")?.hidden === true);
+    assert.equal(refreshCalls.length, 3);
+    assert.equal(await page.locator("#cart-items tr[data-cart-item-id]").count(), 4);
+  }, {
+    extraOffers,
+    refresh: async (lines) => {
+      if (blockHidden && lines.some((line) => line.result.article.startsWith("HIDDEN-"))) {
+        await hiddenGate;
+      }
+      refreshedArticles.push(lines.map((line) => line.result.article));
+      return lines;
+    },
+  });
+  assert.deepEqual(refreshedArticles[0], ["A1", "A1"]);
+  assert.deepEqual(refreshedArticles[1].sort(), ["HIDDEN-1", "HIDDEN-2"]);
+});
