@@ -1369,5 +1369,8 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
       Object.assign(garageAlignments, restoreLocalColumnAlignments("garage", defaultGarageAlignments));
       applyGarageTableColumns();
     },
+    exitToSearch() {
+      if (!garageWorkspace.hidden) showSearch();
+    },
   };
 };

@@ -1,8 +1,9 @@
 import { escapeHtml, formatArticle, formatBrand, formatPrice } from "./result-formatting.js";
+import { googleImageSearchUrl } from "./product-row-actions.js";
 import { formatDeliveryDate } from "./supplier-search-summary.js";
 import { hasOfferDeliveryWarning } from "./order-notices.js";
 import { supplierNames, orderReceiptCard, partKomReceiptNode, forumAutoReceiptNode, supplierOrderReceiptNode } from "./order-receipts.js";
-import { setupCartTabs } from "./cart-tabs-ui.js";
+import { setupCartTabs } from "./cart-tabs-ui.js?v=cart-actions-1";
 import { createCartToast } from "./cart-toast.js";
 import { createOrderCopyControls } from "./order-copy.js";
 import { latestDeliveryDay } from "./order-date-formatting.js";
@@ -10,7 +11,33 @@ import { confirmAutopiterCartAdd } from "./autopiter-return-memo.js?v=edit-scan-
 
 const maximumQuantity = (result) => Number.isFinite(result.quantity) ? Math.min(1_000_000, Math.floor(result.quantity)) : 0;
 const cartIcon = '<img src="/shopping-cart.png" alt="" aria-hidden="true">';
+const articleCopyIcons = '<svg class="cart-item-article__icon cart-item-article__icon--copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.75 5.25V3.6A1.35 1.35 0 0 0 9.4 2.25H3.6A1.35 1.35 0 0 0 2.25 3.6v5.8A1.35 1.35 0 0 0 3.6 10.75h1.65" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><svg class="cart-item-article__icon cart-item-article__icon--done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.25 8.5 6.5 11.75 12.75 4.75" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const cartPriceFormat = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+async function copyArticleText(text, fallbackContainer) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* Fall back to a temporary input inside the dialog when Clipboard API is blocked. */ }
+  }
+  const previousFocus = document.activeElement;
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.className = "visually-hidden";
+  fallbackContainer.append(field);
+  field.select();
+  field.setSelectionRange(0, text.length);
+  let copied = false;
+  try { copied = document.execCommand("copy"); }
+  catch { copied = false; }
+  finally {
+    field.remove();
+    previousFocus?.focus?.({ preventScroll: true });
+  }
+  return copied;
+}
 
 function checkoutCopyItem(product, receipt, quantity) {
   const expectedDate = latestDeliveryDay(receipt?.expectedDate, receipt?.guaranteedDate,
@@ -181,7 +208,20 @@ const validateCart = (value) => {
   return value;
 };
 
-export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
+export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }) => {
+  const renderPartCell = (result, locked) => {
+    const rawArticle = typeof result.article === "string" ? result.article.trim() : "";
+    const formattedArticle = formatArticle(result.article);
+    const copyValue = rawArticle ? formatArticle(rawArticle) : "";
+    const rawBrand = typeof result.brand === "string" ? result.brand.trim() : "";
+    const articleNode = rawArticle
+      ? `<button type="button" class="cart-item-article" draggable="false" data-copy-article="${escapeHtml(copyValue)}" title="Скопировать артикул ${escapeHtml(copyValue)}" aria-label="Скопировать артикул ${escapeHtml(copyValue)}">${escapeHtml(formattedArticle)}${articleCopyIcons}</button>`
+      : `<span class="cart-item-article">${escapeHtml(formattedArticle)}</span>`;
+    const actionsNode = rawArticle
+      ? `<div class="product-row-actions cart-item-actions"><a class="photo-search-button" href="${escapeHtml(googleImageSearchUrl({ article: rawArticle, brand: rawBrand }))}" target="_blank" rel="noopener noreferrer" draggable="false" title="Поиск в Google Картинках" aria-label="Найти картинки в Google: ${escapeHtml(copyValue)}"><span aria-hidden="true"></span></a>${openPricing ? `<button type="button" class="product-pricing-button" draggable="false" data-pricing-article="${escapeHtml(rawArticle)}" title="Найти в проценке" aria-label="Проценить ${escapeHtml(copyValue)}" ${locked ? "disabled" : ""}><span class="product-search-icon" aria-hidden="true"></span></button>` : ""}</div>`
+      : "";
+    return `<td class="cart-item-part"><span class="cart-item-brand">${escapeHtml(formatBrand(result.brand))}</span>${articleNode}${actionsNode}</td>`;
+  };
   const renderPrices = (result, quantity = 1) => `<span class="cart-price main-result-price" title="Цена с наценкой">${escapeHtml(cartPriceFormat.format(getMarkupPrice(result) * quantity))}</span>
     ${showPurchasePrice() ? `<span class="cart-purchase-price main-result-purchase-price" title="Закупочная цена">${escapeHtml(cartPriceFormat.format(result.price * quantity))}</span>` : ""}`;
   const renderTotals = (items) => {
@@ -253,6 +293,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
   document.body.append(orderDialog);
   const copyControls = createOrderCopyControls(orderDialog);
   const notify = createCartToast(document.body);
+  const modalNotify = createCartToast(modal.querySelector(":scope > .cart-footer"));
   const body = modal.querySelector("#cart-items");
   const status = modal.querySelector("#cart-status");
   const refreshOverlay = modal.querySelector("#cart-refresh-overlay");
@@ -273,6 +314,9 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
   let busy = false;
   let checking = false;
   let returnFocus = toggle;
+  let skipReturnFocus = false;
+  let copiedButtonTimer = null;
+  let copiedButton = null;
   let refreshedRevision = null;
   let refreshedUntilById = new Map();
   let lastQuantitiesItems = null;
@@ -299,10 +343,14 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
       lastQuantitiesItems = cart.items;
       rebuildCartQuantities(cart.items);
     }
-    const focusedControl = document.activeElement.closest?.("#cart-items input, #cart-items button");
+    const focusedControl = document.activeElement.closest?.("#cart-items input, #cart-items button, #cart-items a");
     const focusedId = focusedControl?.closest("tr")?.dataset.cartItemId;
     const focusedSelector = focusedControl?.matches(".cart-item-select") ? ".cart-item-select"
-      : focusedControl?.matches("input") ? ".cart-quantity" : ".cart-remove";
+      : focusedControl?.matches("input") ? ".cart-quantity"
+        : focusedControl?.matches(".cart-item-article") ? ".cart-item-article"
+          : focusedControl?.matches(".photo-search-button") ? ".photo-search-button"
+            : focusedControl?.matches(".product-pricing-button") ? ".product-pricing-button"
+              : focusedControl?.matches(".cart-resolve-button") ? ".cart-resolve-button" : ".cart-remove";
     const locked = busy || checking || cart.testing || cartTabs.isPending();
     cartTabs.render();
     const supplierView = cartTabs.getSupplier() !== "all";
@@ -331,7 +379,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
       const result = item.result;
       const unresolved = pending.has(item.id);
       const blocked = unresolved || Boolean(item.unavailable);
-      return `<tr data-cart-item-id="${escapeHtml(item.id)}" draggable="${!locked}" class="${item.unavailable ? "is-unavailable" : selectedIds.has(item.id) ? "is-selected" : ""}"><td class="cart-select-cell"><label class="cart-selection"><input class="cart-item-select" type="checkbox" aria-label="Выбрать для заказа ${escapeHtml(result.article)}" ${selectedIds.has(item.id) ? "checked" : ""} ${locked || blocked ? "disabled" : ""}><span class="cart-mobile-label">К заказу</span></label></td><td class="cart-item-part"><span>${escapeHtml(formatBrand(result.brand))}</span><span class="cart-item-article">${escapeHtml(formatArticle(result.article))}</span></td>
+      return `<tr data-cart-item-id="${escapeHtml(item.id)}" draggable="${!locked}" class="${item.unavailable ? "is-unavailable" : selectedIds.has(item.id) ? "is-selected" : ""}"><td class="cart-select-cell"><label class="cart-selection"><input class="cart-item-select" type="checkbox" aria-label="Выбрать для заказа ${escapeHtml(result.article)}" ${selectedIds.has(item.id) ? "checked" : ""} ${locked || blocked ? "disabled" : ""}><span class="cart-mobile-label">К заказу</span></label></td>${renderPartCell(result, locked)}
         <td class="cart-item-name">${escapeHtml(result.title)}${unresolved ? '<span class="cart-item-check">Статус заказа требует сверки с поставщиком.</span>' : item.unavailable ? `<span class="cart-item-check">${escapeHtml(item.unavailable.message)}</span>` : ""}${unresolved ? `<button type="button" class="cart-resolve-button" ${locked ? "disabled" : ""}>Сверить заказ</button>` : ""}</td>
         ${!supplierView ? `<td class="cart-item-supplier" data-label="Поставщик / склад">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}<span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span></td>` : ""}
         <td class="cart-item-delivery" data-label="Доставка"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? "delivery-date--warning" : ""}">${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span>${supplierView ? `<span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span>` : ""}</td>
@@ -479,13 +527,18 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
   } });
   modal.addEventListener("cancel", (event) => { if (modal.classList.contains("is-refreshing")) event.preventDefault(); });
   modal.addEventListener("close", () => {
+    clearTimeout(copiedButtonTimer);
+    copiedButton?.classList.remove("is-copied");
+    copiedButton = null;
+    modalNotify("");
+    if (skipReturnFocus) { skipReturnFocus = false; return; }
     const target = returnFocus?.hidden ? document.querySelector("#submit-button") : returnFocus;
     target?.focus();
   });
   modal.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;
     if (modal.classList.contains("is-refreshing")) { event.preventDefault(); refreshOverlay.focus(); return; }
-    const controls = [...modal.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), [tabindex="0"]')]
+    const controls = [...modal.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), input:not(:disabled), [tabindex="0"]')]
       .filter((node) => node.getClientRects().length > 0);
     const first = controls[0];
     const last = controls.at(-1);
@@ -569,6 +622,38 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice }) => {
       for (const control of resolveDialog.querySelectorAll("input, button")) control.disabled = false;
       resolveAccept.disabled = !resolveChecked.checked || !resolveDialog.querySelector('[name="cart-resolution"]:checked');
       render();
+    }
+  });
+  body.addEventListener("click", (event) => {
+    const copyButton = event.target.closest?.("button.cart-item-article[data-copy-article]");
+    if (copyButton) {
+      const article = copyButton.dataset.copyArticle;
+      if (!article) return;
+      void copyArticleText(article, modal).then((copied) => {
+        if (!modal.open) return;
+        if (!copied) {
+          modalNotify("Не удалось скопировать артикул. Проверьте доступ к буферу обмена.", true);
+          return;
+        }
+        clearTimeout(copiedButtonTimer);
+        copiedButton?.classList.remove("is-copied");
+        copiedButton = copyButton;
+        copyButton.classList.add("is-copied");
+        modalNotify(`Артикул ${article} скопирован.`);
+        copiedButtonTimer = setTimeout(() => {
+          copyButton.classList.remove("is-copied");
+          if (copiedButton === copyButton) copiedButton = null;
+        }, 1600);
+      });
+      return;
+    }
+    const pricingButton = event.target.closest?.(".product-pricing-button[data-pricing-article]");
+    if (pricingButton && !pricingButton.disabled && openPricing) {
+      const article = pricingButton.dataset.pricingArticle;
+      if (!article || busy || checking || cart?.testing || cartTabs.isPending()) return;
+      skipReturnFocus = true;
+      modal.close();
+      openPricing(article);
     }
   });
   body.addEventListener("change", (event) => {

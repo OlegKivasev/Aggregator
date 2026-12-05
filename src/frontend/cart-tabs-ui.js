@@ -51,6 +51,7 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
   let contextId = null;
   let renameId = null;
   let drag = null;
+  let dragBlocked = false;
   let stripHtml = "";
   const locked = () => isLocked() || saving || !loaded || Boolean(loading);
   const getItems = (tabId = activeId) => cartTabItems(getCart()?.items ?? [], customTabs, tabId);
@@ -233,7 +234,12 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
     focusActive();
     strip.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
-  modal.addEventListener("pointerdown", (event) => { if (!menu.contains(event.target)) hideMenu(); });
+  modal.addEventListener("pointerdown", (event) => {
+    dragBlocked = Boolean(event.target.closest?.("#cart-items input, #cart-items button, #cart-items a"));
+    if (!menu.contains(event.target)) hideMenu();
+  });
+  window.addEventListener("pointerup", () => { dragBlocked = false; });
+  window.addEventListener("pointercancel", () => { dragBlocked = false; });
   modal.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !menu.hidden) { event.preventDefault(); event.stopPropagation(); hideMenu(true); }
   });
@@ -249,14 +255,17 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
   };
   const clearDrag = () => {
     drag = null;
+    dragBlocked = false;
     clearPreview();
     for (const node of modal.querySelectorAll(".is-cart-dragging")) node.classList.remove("is-cart-dragging");
   };
   modal.addEventListener("dragstart", (event) => {
+    const blocked = dragBlocked;
+    dragBlocked = false;
     const tab = event.target.closest(".cart-tab");
     const row = event.target.closest("#cart-items tr[data-cart-item-id]");
     if (locked() || !event.dataTransfer || !tab && !row) return event.preventDefault();
-    if (row && event.target.closest("input, button, a")) return event.preventDefault();
+    if (row && (blocked || event.target.closest("input, button, a"))) return event.preventDefault();
     if (tab && !customTabs.some((item) => item.id === tab.dataset.cartSupplier)) return event.preventDefault();
     drag = tab ? { type: "tab", id: tab.dataset.cartSupplier } : { type: "item", id: row.dataset.cartItemId };
     if (row) {

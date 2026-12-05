@@ -3159,7 +3159,8 @@ test("cart reference fields, aligned totals and tab-specific clear confirmations
     await page.locator("#cart-select-all").check();
     assert.equal(await page.locator("#cart-modal header #cart-summary").count(), 0);
     assert.equal(await page.locator(".cart-test-note").count(), 0);
-    assert.equal(await page.locator("#cart-items a").count(), 0);
+    assert.equal(await page.locator("#cart-items a:not(.photo-search-button)").count(), 0);
+    assert.equal(await page.locator("#cart-items a.photo-search-button").count(), 2);
     assert.deepEqual(await page.locator("#cart-modal .cart-table th").allInnerTexts(), ["", "Запчасть", "Наименование", "Поставщик", "Доставка", "Цена, ₽", "Кол-во", "Стоимость, ₽", "Удалить"]);
     assert.equal(await page.locator("#cart-items .cart-item-name").first().textContent(), "Сайлентблок балки моста");
     const firstRow = page.locator("#cart-items tr[data-cart-item-id]").first();
@@ -3183,7 +3184,8 @@ test("cart reference fields, aligned totals and tab-specific clear confirmations
     assert.equal(priceStyle.purchaseSize, mainPurchaseStyle.size - 1);
     assert.equal(priceStyle.purchaseWeight, mainPurchaseStyle.weight);
     assert.ok(priceStyle.purchaseTop >= priceStyle.retailBottom);
-    assert.equal(await page.locator("#cart-items .cart-item-part > span").count(), 4);
+    assert.equal(await page.locator("#cart-items .cart-item-brand").count(), 2);
+    assert.equal(await page.locator("#cart-items button.cart-item-article").count(), 2);
     assert.equal(await page.locator("#cart-summary").textContent(), "Количество: 3 шт. Выбрано к заказу: 3 шт.");
     assert.equal(await page.locator("#cart-total .cart-total-price").textContent(), "432,00 ₽");
     assert.equal(await page.locator("#cart-total .cart-purchase-price").textContent(), "320,00 ₽");
@@ -5167,4 +5169,113 @@ test("opening cart refreshes only visible All items and lazily refreshes hidden 
   });
   assert.deepEqual(refreshedArticles[0], ["A1", "A1"]);
   assert.deepEqual(refreshedArticles[1].sort(), ["HIDDEN-1", "HIDDEN-2"]);
+});
+
+test("cart items allow copying articles without dragging, opening Google Images and running pricing search even when unavailable", async () => {
+  await withCartPage(async (page, { searchCalls }) => {
+    const copied = [];
+    await page.exposeFunction("__recordClipboardWrite", (value) => { copied.push(value); });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async (text) => { await window.__recordClipboardWrite(text); } },
+      });
+    });
+
+    const addFirst = page.locator("#results-body .cart-offer-button").first();
+    await addFirst.click();
+    await page.waitForFunction(() => document.querySelector("#cart-badge").textContent === "1");
+    const addMissing = page.locator("#results-body tr").filter({ hasText: "OP6292" }).locator(".cart-offer-button");
+    await addMissing.click();
+    await page.waitForFunction(() => document.querySelector("#cart-badge").textContent === "2");
+
+    await page.locator("#cart-toggle").click();
+    await page.locator("#cart-items tr.is-unavailable").waitFor();
+    await page.locator("#cart-refresh-overlay").waitFor({ state: "hidden" });
+
+    const missingRow = page.locator("#cart-items tr[data-cart-item-id]").filter({ hasText: "OP6292" });
+    const availableRow = page.locator("#cart-items tr[data-cart-item-id]").filter({ hasText: "A1" });
+
+    // Unavailable row keeps part recovery controls crisp and interactive while dimming item details.
+    assert.equal(await missingRow.locator(".cart-item-name").evaluate((node) => getComputedStyle(node).opacity), "0.5");
+    assert.equal(await missingRow.locator(".cart-item-part").evaluate((node) => getComputedStyle(node).opacity), "1");
+    assert.equal(await missingRow.locator(".cart-item-article").textContent(), "OP6292");
+    assert.equal(await missingRow.locator(".cart-item-article").getAttribute("draggable"), "false");
+
+    // Verify Google Images link on the unavailable item.
+    const googleLink = missingRow.locator("a.photo-search-button");
+    assert.equal(await googleLink.getAttribute("href"), "https://www.google.com/search?tbm=isch&q=Filtron+OP6292");
+    assert.equal(await googleLink.getAttribute("target"), "_blank");
+    assert.equal(await googleLink.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(await googleLink.getAttribute("draggable"), "false");
+
+    // Verify clicking article on the unavailable row copies it and shows confirmation without dragging.
+    const articleButton = missingRow.locator("button.cart-item-article");
+    await articleButton.click();
+    await page.waitForFunction(() => document.querySelector("#cart-items tr.is-unavailable button.cart-item-article")?.classList.contains("is-copied"));
+    assert.deepEqual(copied, ["OP6292"]);
+    assert.equal(await page.locator("#cart-modal > .cart-footer > .cart-toast").textContent(), "Артикул OP6292 скопирован.");
+    assert.equal(await page.locator("#cart-modal > .cart-footer > .cart-toast").isVisible(), true);
+
+    // Slight drag motion starting on the article button must not initiate row dragging.
+    await page.locator("#cart-new-tab").click();
+    const customTab = page.locator(".cart-tab-entry--custom .cart-tab").first();
+    await page.locator("#cart-tab-all").click();
+    const buttonBox = await articleButton.boundingBox();
+    const tabBox = await customTab.boundingBox();
+    await page.mouse.move(buttonBox.x + buttonBox.width / 2, buttonBox.y + buttonBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2, { steps: 6 });
+    assert.equal(await missingRow.evaluate((node) => node.classList.contains("is-cart-dragging")), false);
+    await page.mouse.up();
+
+    // Dragging the row by its name to the custom tab still works.
+    await availableRow.locator(".cart-item-name").dragTo(customTab);
+    await customTab.click();
+    assert.equal(await page.locator("#cart-items tr[data-cart-item-id]").count(), 1);
+    await page.locator("#cart-tab-all").click();
+
+    // Capture desktop screenshots in default and New Year themes when requested.
+    if (process.env.TEST_CAPTURE_DIR) {
+      await articleButton.click();
+      await page.waitForFunction(() => document.querySelector("#cart-items tr.is-unavailable button.cart-item-article")?.classList.contains("is-copied"));
+      await page.screenshot({ path: join(process.env.TEST_CAPTURE_DIR, "cart-actions-desktop-default.png") });
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "new-year"));
+      await page.locator("#cart-items tr.is-unavailable .product-pricing-button").hover();
+      await page.screenshot({ path: join(process.env.TEST_CAPTURE_DIR, "cart-actions-desktop-ny.png") });
+      await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+    }
+
+    // Mobile layout fits cleanly with zero horizontal overflow and green copied styling.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await articleButton.click();
+    await page.waitForFunction(() => document.querySelector("#cart-items tr.is-unavailable button.cart-item-article")?.classList.contains("is-copied"));
+    assert.equal(await articleButton.evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(231, 246, 238)");
+    await assertMobileDialogFits(page, "#cart-modal");
+    if (process.env.TEST_CAPTURE_DIR) {
+      await page.screenshot({ path: join(process.env.TEST_CAPTURE_DIR, "cart-actions-mobile.png") });
+    }
+    await page.setViewportSize({ width: 1366, height: 850 });
+
+    // Pricing search button works on the unavailable item, closes the cart and runs a search in a new tab.
+    const searchesBefore = searchCalls.length;
+    const tabsBefore = await page.locator("#search-tabs-list .search-tab").count();
+    const pricingButton = missingRow.locator("button.product-pricing-button");
+    assert.equal(await pricingButton.isEnabled(), true);
+    await pricingButton.click();
+    await page.waitForFunction(() => !document.querySelector("#cart-modal").open);
+    await page.waitForFunction(() => document.querySelector("#article-input").value === "OP6292");
+    await page.waitForFunction(() => document.querySelector("#results-panel").getAttribute("aria-busy") === "false");
+    assert.equal(searchCalls.length, searchesBefore + 1);
+    assert.equal(searchCalls.at(-1).article, "OP6292");
+    assert.equal(await page.locator("#search-tabs-list .search-tab").count(), tabsBefore + 1);
+    assert.match(await page.locator("#search-tabs-list .search-tab.active").textContent(), /OP6292/);
+  }, {
+    reducedMotion: "reduce",
+    extraOffers: [offer("armtek", 50, { supplier: "armtek", keyzak: "OP6292" }, { brand: "Filtron", article: "OP6292", price: 419 }, "Масляный фильтр")],
+    refresh: async (lines) => lines.map((line) => ({
+      ...structuredClone(line),
+      ...(line.result.article === "OP6292" ? { refreshIssue: { reason: "not_found", message: "Товара больше нет у поставщика." } } : {}),
+    })),
+  });
 });
