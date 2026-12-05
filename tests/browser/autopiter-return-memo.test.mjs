@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
 import { attachPurchaseReference } from "../../src/backend/purchasing/purchase-offer.ts";
 
-test("autopiter return memo banner appears on Autopiter offers and requires confirmation before adding to cart", async () => {
+test("autopiter return memo shows only when adding an Autopiter offer to cart without cluttering search results", async () => {
   const dir = await mkdtemp(join(tmpdir(), "autopiter-memo-"));
   const previous = process.env.GARAGE_DB_PATH;
   process.env.GARAGE_DB_PATH = join(dir, "database.sqlite");
@@ -52,8 +52,8 @@ test("autopiter return memo banner appears on Autopiter offers and requires conf
         "/api/auth/session": { enabled: false, user: null },
         "/api/suppliers/sessions": {
           sessions: [
-            { supplier: "armtek", authorized: true },
-            { supplier: "autopiter", authorized: true },
+            { supplier: "armtek", authorized: true, monitored: true, authLost: false },
+            { supplier: "autopiter", authorized: true, monitored: true, authLost: false },
           ],
         },
         "/api/repairs": { repairs: [] },
@@ -66,25 +66,27 @@ test("autopiter return memo banner appears on Autopiter offers and requires conf
     await page.goto(origin);
     await page.waitForFunction(() => window.aggregatorAuthState?.ready);
 
-    // 1. Search with only Armtek -> banner stays hidden, adding to cart does NOT show memo dialog
-    mockOffers = [{
-      offerId: "armtek-offer-1",
+    // 1. Search with Armtek -> no Autopiter banner, adding to cart works without Autopiter dialog
+    mockOffers = [attachPurchaseReference({
       supplier: "armtek",
       brand: "MANN",
       article: "W712/75",
       title: "Фильтр масляный",
       price: 650,
       quantity: 5,
+      warehouse: "Склад",
       deliveryDate: "2026-12-06",
+      deliveryDateApproximate: false,
+      link: "https://armtek.ru/",
       isAnalog: false,
       isReturnable: true,
-    }];
+    }, { supplier: "armtek", pin: "W71275", brand: "MANN", keyzak: "1" })];
     await page.fill("#article-input", "W712/75");
     await page.locator('#search-form button[type="submit"]').click();
     await page.waitForSelector("#results-body tr.main-result-row");
-    assert.equal(await page.locator("#autopiter-return-banner").isVisible(), false);
+    assert.equal(await page.locator("#autopiter-return-banner").count(), 0);
 
-    // 2. Search with Autopiter offer -> banner appears with animation class
+    // 2. Search with Autopiter offer -> still NO banner cluttering search view
     mockOffers = [attachPurchaseReference({
       supplier: "autopiter",
       brand: "MAHLE",
@@ -101,34 +103,27 @@ test("autopiter return memo banner appears on Autopiter offers and requires conf
     }, { supplier: "autopiter", detailUid: "fixture-detail", sellerId: "10" })];
     await page.fill("#article-input", "OC90");
     await page.locator('#search-form button[type="submit"]').click();
-    const banner = page.locator("#autopiter-return-banner");
-    await banner.waitFor({ state: "visible" });
-    assert.equal(await banner.evaluate((el) => el.classList.contains("is-alerting")), true);
-
-    // 3. Click banner -> opens structured memo dialog in info mode
-    await banner.click();
+    await page.waitForSelector('#results-body .cart-offer-button[data-cart-supplier="autopiter"]');
+    assert.equal(await page.locator("#autopiter-return-banner").count(), 0);
     const dialog = page.locator("#autopiter-return-dialog");
-    await dialog.waitFor({ state: "visible" });
-    assert.equal(await page.locator("#autopiter-return-confirm-box").isVisible(), false);
-    const text = await dialog.textContent();
-    assert.match(text, /500 ₽/);
-    assert.match(text, /14 календарных дней/);
-    assert.match(text, /10%, 25% или 50%/);
-    assert.match(text, /Рекламационного акта/);
-    await page.click("#autopiter-return-dialog-ok");
-    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await dialog.isVisible(), false);
 
-    // 4. Click "Add to cart" on Autopiter offer -> opens confirmation mode; "Не добавлять" cancels without POST
+    // 3. Click "Add to cart" on Autopiter offer -> opens confirmation dialog; "Не добавлять" cancels without POST
     const cartBtn = page.locator('#results-body .cart-offer-button[data-cart-supplier="autopiter"]').first();
     await cartBtn.click();
     await dialog.waitFor({ state: "visible" });
     assert.equal(await page.locator("#autopiter-return-confirm-box").isVisible(), true);
     assert.equal(await page.locator("#autopiter-return-dialog-accept").isDisabled(), true);
+    const text = await dialog.textContent();
+    assert.match(text, /500 ₽/);
+    assert.match(text, /14 календарных дней/);
+    assert.match(text, /10%, 25% или 50%/);
+    assert.match(text, /Рекламационного акта/);
     await page.click("#autopiter-return-dialog-decline");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(cartAddCalls.length, 0, "Declining must not add Autopiter offer to cart");
 
-    // 5. Click "Add to cart" again, check confirmation box, click "Добавить в корзину" -> sends POST /api/cart/items
+    // 4. Click "Add to cart" again, check confirmation box, click "Добавить в корзину" -> sends POST /api/cart/items
     await cartBtn.click();
     await dialog.waitFor({ state: "visible" });
     await page.check("#autopiter-return-confirm-check");
@@ -139,11 +134,9 @@ test("autopiter return memo banner appears on Autopiter offers and requires conf
     assert.equal(cartAddCalls.length, 1);
     assert.match(cartAddCalls[0].offerId, /^[0-9a-f-]{36}$/);
 
-    // 6. Mobile 390px layout has no horizontal overflow
+    // 5. Mobile 390px dialog has no horizontal overflow
     await page.setViewportSize({ width: 390, height: 844 });
-    const bannerOverflow = await banner.evaluate((el) => el.scrollWidth - el.clientWidth);
-    assert.ok(bannerOverflow <= 1, `Banner overflow=${bannerOverflow}`);
-    await banner.click();
+    await cartBtn.click();
     await dialog.waitFor({ state: "visible" });
     const dialogOverflow = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(dialogOverflow <= 1, `Dialog overflow=${dialogOverflow}`);

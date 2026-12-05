@@ -29,7 +29,6 @@ import {
 } from "./stparts-warehouse-settings.js";
 import { isPartKomReturnableVisible } from "./partkom-return-settings.js";
 import { isAutopiterReturnableVisible } from "./autopiter-return-settings.js";
-import { openAutopiterReturnMemo } from "./autopiter-return-memo.js?v=edit-scan-2";
 import { isForumAutoReturnableVisible } from "./forum-auto-return-settings.js";
 import { isArmtekReturnableVisible } from "./armtek-return-settings.js";
 import { bootstrapGarage } from "./garage-ui.js";
@@ -167,9 +166,9 @@ const searchToast = document.querySelector("#garage-toast");
 const supplierNotice = document.querySelector("#supplier-notice");
 const articleNotice = document.querySelector("#article-variant-notice");
 const articleNoticeText = document.querySelector("#article-variant-notice-text");
-const autopiterReturnBanner = document.querySelector("#autopiter-return-banner");
 const supplierNoticeSummary = document.querySelector("#supplier-notice-summary");
 const supplierNoticeList = document.querySelector("#supplier-notice-list");
+const supplierNoticeSettingsButton = document.querySelector("#supplier-notice-settings");
 const resultContextMenu = document.querySelector("#result-context-menu");
 const searchResultButton = document.querySelector("#search-result-button");
 const tabContextMenu = document.querySelector("#tab-context-menu");
@@ -334,7 +333,7 @@ let showAutopiterNonReturnable = false;
 const mainFilterColumns = ["supplier", "brand", "article", "warehouse", "markupPrice", "deliveryDate"];
 const rangeFilterColumns = new Set(["markupPrice", "deliveryDate"]);
 
-const getConnectedSuppliers = () => supplierIds.filter((supplier) => supplierSessionStates.get(supplier));
+const getConnectedSuppliers = () => supplierIds.filter((supplier) => supplierSessionStates.get(supplier)?.authorized);
 
 const getFilterValue = (result, column) => {
   if (column === "supplier") {
@@ -790,30 +789,66 @@ const syncActiveTab = () => {
   tab.markupSettings = markupSettings;
 };
 
-const sessionPillStatus = (authorized) => (authorized ? "completed" : "idle");
-const sessionPillText = (authorized) => (authorized ? "Подключен" : "Не подключен");
+const normalizeSessionNoticeState = (session) => {
+  const authorized = Boolean(session?.authorized);
+  const monitored = session?.monitored === undefined ? authorized : Boolean(session.monitored);
+  const authLost = !authorized && monitored && Boolean(session?.authLost);
+  return { authorized, monitored, authLost };
+};
 
-const updateSupplierNotice = (session) => {
-  supplierSessionStates.set(session.supplier, Boolean(session.authorized));
-  if (supplierSessionStates.size < supplierIds.length) {
+const sessionPillStatus = (session) => {
+  const state = normalizeSessionNoticeState(session);
+  if (state.authorized) return "completed";
+  if (state.monitored || state.authLost) return "warning";
+  return "idle";
+};
+
+const sessionPillText = (session) => {
+  const state = normalizeSessionNoticeState(session);
+  if (state.authorized) return "Подключён";
+  if (state.authLost) return "Слетела авторизация";
+  if (state.monitored) return "Требуется вход";
+  return "Не подключён";
+};
+
+const renderSupplierNotice = () => {
+  const attention = supplierIds
+    .map((supplier) => ({ supplier, state: supplierSessionStates.get(supplier) }))
+    .filter(({ state }) => state && !state.authorized && (state.monitored || state.authLost));
+
+  supplierNotice.hidden = attention.length === 0;
+  if (!attention.length) {
     return;
   }
 
-  const disconnected = supplierIds.filter((supplier) => !supplierSessionStates.get(supplier));
-  supplierNotice.hidden = disconnected.length === 0;
-  supplierNoticeSummary.textContent = disconnected.length === 1
-    ? "Не подключен 1 поставщик"
-    : `Не подключены поставщики: ${disconnected.length}`;
-  supplierNoticeList.replaceChildren(...disconnected.map((supplier) => {
-    const item = document.createElement("li");
-    item.textContent = supplierNames[supplier] ?? supplier;
-    return item;
-  }));
-
-  if (!disconnected.length) {
-    supplierNotice.open = false;
+  const names = attention.map(({ supplier }) => supplierNames[supplier] ?? supplier).join(", ");
+  const hasAuthLost = attention.some(({ state }) => state.authLost);
+  const isAdmin = Boolean(window.aggregatorAuthState?.user?.isAdmin);
+  supplierNoticeSummary.textContent = hasAuthLost
+    ? `Слетела авторизация: ${names}`
+    : `Требуется вход: ${names}`;
+  if (supplierNoticeList) {
+    const scopeText = attention.length === 1
+      ? "Поиск по этому поставщику приостановлен."
+      : "Поиск по этим поставщикам приостановлен.";
+    supplierNoticeList.textContent = isAdmin
+      ? `${scopeText} Переподключите или отключите предупреждение в настройках.`
+      : `${scopeText} Сообщите администратору.`;
+  }
+  if (supplierNoticeSettingsButton) {
+    supplierNoticeSettingsButton.hidden = !isAdmin;
   }
 };
+
+const updateSupplierNotice = (session) => {
+  if (!session?.supplier) {
+    return;
+  }
+  supplierSessionStates.set(session.supplier, normalizeSessionNoticeState(session));
+  renderSupplierNotice();
+};
+
+document.addEventListener("aggregator-auth-ready", renderSupplierNotice);
 
 const resultCollator = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
 
@@ -1324,27 +1359,6 @@ const renderOfferLink = (result, text, title = text) => {
     : safeText;
 };
 
-let autopiterBannerVisible = false;
-const syncAutopiterReturnBanner = (offers) => {
-  if (!autopiterReturnBanner) return;
-  const hasAutopiter = offers.some((result) => result.supplier === "autopiter");
-  if (hasAutopiter && !autopiterBannerVisible) {
-    autopiterReturnBanner.hidden = false;
-    autopiterReturnBanner.classList.remove("is-alerting");
-    void autopiterReturnBanner.offsetWidth;
-    autopiterReturnBanner.classList.add("is-alerting");
-  } else if (!hasAutopiter && autopiterBannerVisible) {
-    autopiterReturnBanner.hidden = true;
-    autopiterReturnBanner.classList.remove("is-alerting");
-  }
-  autopiterBannerVisible = hasAutopiter;
-};
-if (autopiterReturnBanner) {
-  autopiterReturnBanner.addEventListener("click", () => {
-    void openAutopiterReturnMemo(autopiterReturnBanner);
-  });
-}
-
 const renderResults = () => {
   const notice = articleVariantNotice(getActiveTab()?.articleVariants);
   articleNotice.hidden = !notice;
@@ -1356,7 +1370,6 @@ const renderResults = () => {
 
   const exactResults = results.filter((result) => result.isAnalog !== true);
   const visible = getVisibleSupplierOffers(exactResults);
-  syncAutopiterReturnBanner(visible);
   syncOfferTabs(mainDeliveryTabs, visible, mainStockLookup, mainOfferWindow, selectMainOfferWindow);
   const visibleExactResults = filterOfferWindow(visible, mainOfferWindow, mainStockLookup);
   const filteredResults = getFilteredResults(visibleExactResults, tableSearchTerm, markupSettings);
@@ -1509,8 +1522,8 @@ const settingsUi = bootstrapSettingsUi({
   closeSettings: () => closeSettings(),
 });
 
-const openSettings = () => {
-  settingsUi.open();
+const openSettings = (sectionId) => {
+  settingsUi.open(typeof sectionId === "string" ? sectionId : undefined);
   rosskoOrderSettings.refresh();
   supplierCounterpartiesSettings.refresh();
 };
@@ -1520,85 +1533,119 @@ const closeSettings = () => {
   supplierCounterpartiesSettings.close();
 };
 
-const updateRosskoSessionCard = (session) => {
+supplierNoticeSettingsButton?.addEventListener("click", () => {
+  openSettings("suppliers-settings");
+});
+
+const supplierMonitorInputs = new Map();
+const feedbackBySupplier = {
+  rossko: rosskoAuthFeedback,
+  armtek: armtekAuthFeedback,
+  "part-kom": partKomAuthFeedback,
+  stparts: stpartsAuthFeedback,
+  "forum-auto": forumAutoAuthFeedback,
+  autopiter: autopiterAuthFeedback,
+  motordetal: motorDetalAuthFeedback,
+  mladov: mladovAuthFeedback,
+};
+
+for (const card of document.querySelectorAll("#suppliers-settings > .auth-card[data-supplier]")) {
+  const supplier = card.dataset.supplier;
+  if (!supplier || !supplierIds.includes(supplier)) continue;
+  const label = document.createElement("label");
+  label.className = "supplier-monitor-toggle";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.className = "supplier-monitor-input";
+  input.dataset.supplierMonitor = supplier;
+  const text = document.createElement("span");
+  text.textContent = "Предупреждать при отключении";
+  label.append(input, text);
+  const feedback = card.querySelector(".auth-feedback");
+  if (feedback) {
+    feedback.after(label);
+  } else {
+    card.append(label);
+  }
+  supplierMonitorInputs.set(supplier, input);
+  input.addEventListener("change", async () => {
+    const desired = input.checked;
+    input.disabled = true;
+    try {
+      const response = await fetch(`/api/suppliers/${encodeURIComponent(supplier)}/monitoring`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ monitored: desired }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        throw new Error(payload.message ?? "Не удалось сохранить настройку предупреждений");
+      }
+      sessionCardUpdaters[supplier]?.(payload.session);
+    } catch (error) {
+      input.checked = !desired;
+      const feedbackEl = feedbackBySupplier[supplier];
+      if (feedbackEl) {
+        feedbackEl.textContent = error instanceof Error ? error.message : "Не удалось сохранить настройку предупреждений";
+      }
+    } finally {
+      input.disabled = false;
+    }
+  });
+}
+
+const syncSupplierCardChrome = (supplier, session, pill, form, connectButton, logoutButton, feedback) => {
   updateSupplierNotice(session);
-  rosskoSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  rosskoSessionPill.textContent = sessionPillText(session.authorized);
-  rosskoAuthForm.dataset.authorized = String(session.authorized);
-  rosskoConnectButton.hidden = session.authorized;
-  rosskoLogoutButton.hidden = !session.authorized;
-  rosskoAuthFeedback.textContent = "";
+  const state = normalizeSessionNoticeState(session);
+  pill.dataset.status = sessionPillStatus(session);
+  pill.textContent = sessionPillText(session);
+  form.dataset.authorized = String(state.authorized);
+  const card = form.closest(".auth-card");
+  if (card) {
+    card.dataset.monitored = String(state.monitored);
+    card.dataset.authLost = String(state.authLost);
+    card.dataset.needsAttention = String(!state.authorized && (state.monitored || state.authLost));
+  }
+  const monitorInput = supplierMonitorInputs.get(supplier);
+  if (monitorInput) {
+    monitorInput.checked = state.monitored;
+  }
+  connectButton.hidden = state.authorized;
+  logoutButton.hidden = !state.authorized;
+  feedback.textContent = "";
+};
+
+const updateRosskoSessionCard = (session) => {
+  syncSupplierCardChrome("rossko", session, rosskoSessionPill, rosskoAuthForm, rosskoConnectButton, rosskoLogoutButton, rosskoAuthFeedback);
   rosskoOrderSettings.setAuthorized(session.authorized);
 };
 
 const updateArmtekSessionCard = (session) => {
-  updateSupplierNotice(session);
-  armtekSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  armtekSessionPill.textContent = sessionPillText(session.authorized);
-  armtekAuthForm.dataset.authorized = String(session.authorized);
-  armtekConnectButton.hidden = session.authorized;
-  armtekLogoutButton.hidden = !session.authorized;
-  armtekAuthFeedback.textContent = "";
+  syncSupplierCardChrome("armtek", session, armtekSessionPill, armtekAuthForm, armtekConnectButton, armtekLogoutButton, armtekAuthFeedback);
 };
 
 const updatePartKomSessionCard = (session) => {
-  updateSupplierNotice(session);
-  partKomSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  partKomSessionPill.textContent = sessionPillText(session.authorized);
-  partKomAuthForm.dataset.authorized = String(session.authorized);
-  partKomConnectButton.hidden = session.authorized;
-  partKomLogoutButton.hidden = !session.authorized;
-  partKomAuthFeedback.textContent = "";
+  syncSupplierCardChrome("part-kom", session, partKomSessionPill, partKomAuthForm, partKomConnectButton, partKomLogoutButton, partKomAuthFeedback);
 };
 
 const updateStpartsSessionCard = (session) => {
-  updateSupplierNotice(session);
-  stpartsSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  stpartsSessionPill.textContent = sessionPillText(session.authorized);
-  stpartsAuthForm.dataset.authorized = String(session.authorized);
-  stpartsConnectButton.hidden = session.authorized;
-  stpartsLogoutButton.hidden = !session.authorized;
-  stpartsAuthFeedback.textContent = "";
+  syncSupplierCardChrome("stparts", session, stpartsSessionPill, stpartsAuthForm, stpartsConnectButton, stpartsLogoutButton, stpartsAuthFeedback);
 };
 
 const updateForumAutoSessionCard = (session) => {
-  updateSupplierNotice(session);
-  forumAutoSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  forumAutoSessionPill.textContent = sessionPillText(session.authorized);
-  forumAutoAuthForm.dataset.authorized = String(session.authorized);
-  forumAutoConnectButton.hidden = session.authorized;
-  forumAutoLogoutButton.hidden = !session.authorized;
-  forumAutoAuthFeedback.textContent = "";
+  syncSupplierCardChrome("forum-auto", session, forumAutoSessionPill, forumAutoAuthForm, forumAutoConnectButton, forumAutoLogoutButton, forumAutoAuthFeedback);
 };
 
 const updateAutopiterSessionCard = (session) => {
-  updateSupplierNotice(session);
-  autopiterSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  autopiterSessionPill.textContent = sessionPillText(session.authorized);
-  autopiterAuthForm.dataset.authorized = String(session.authorized);
-  autopiterConnectButton.hidden = session.authorized;
-  autopiterLogoutButton.hidden = !session.authorized;
-  autopiterAuthFeedback.textContent = "";
+  syncSupplierCardChrome("autopiter", session, autopiterSessionPill, autopiterAuthForm, autopiterConnectButton, autopiterLogoutButton, autopiterAuthFeedback);
 };
 
 const updateMotorDetalSessionCard = (session) => {
-  updateSupplierNotice(session);
-  motorDetalSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  motorDetalSessionPill.textContent = sessionPillText(session.authorized);
-  motorDetalAuthForm.dataset.authorized = String(session.authorized);
-  motorDetalConnectButton.hidden = session.authorized;
-  motorDetalLogoutButton.hidden = !session.authorized;
-  motorDetalAuthFeedback.textContent = "";
+  syncSupplierCardChrome("motordetal", session, motorDetalSessionPill, motorDetalAuthForm, motorDetalConnectButton, motorDetalLogoutButton, motorDetalAuthFeedback);
 };
 
 const updateMladovSessionCard = (session) => {
-  updateSupplierNotice(session);
-  mladovSessionPill.dataset.status = sessionPillStatus(session.authorized);
-  mladovSessionPill.textContent = sessionPillText(session.authorized);
-  mladovAuthForm.dataset.authorized = String(session.authorized);
-  mladovConnectButton.hidden = session.authorized;
-  mladovLogoutButton.hidden = !session.authorized;
-  mladovAuthFeedback.textContent = "";
+  syncSupplierCardChrome("mladov", session, mladovSessionPill, mladovAuthForm, mladovConnectButton, mladovLogoutButton, mladovAuthFeedback);
 };
 
 const sessionCardUpdaters = {
@@ -3064,6 +3111,14 @@ const startSearch = (article) => {
         }
       }
       if (payload.status === "auth_error") {
+        const previous = supplierSessionStates.get(payload.supplier);
+        const shouldAlert = previous ? previous.monitored || previous.authorized : true;
+        sessionCardUpdaters[payload.supplier]?.({
+          supplier: payload.supplier,
+          authorized: false,
+          monitored: shouldAlert,
+          authLost: shouldAlert,
+        });
         showSearchToast(`${supplierNames[payload.supplier] ?? payload.supplier}: требуется авторизация. Поиск по остальным поставщикам продолжается.`, "error");
       }
       updateSearchProgress(tab);

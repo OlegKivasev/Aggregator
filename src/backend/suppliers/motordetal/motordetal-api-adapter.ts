@@ -1,9 +1,10 @@
 import { motorDetalConfig } from "../../config.ts";
 import type { SupplierSessionManager } from "../../session/session-manager.ts";
-import type { NormalizedSearchResult, SearchQuery, SupplierSearchContext, SupplierSessionState } from "../../types.ts";
+import type { MotorDetalCredentials, NormalizedSearchResult, SearchQuery, SupplierSearchContext, SupplierSessionState } from "../../types.ts";
 import { SupplierIntegrationError } from "../errors.ts";
 import type { SupplierAdapter } from "../supplier-adapter.ts";
 import {
+  getMotorDetalTokenStateGeneration,
   hasMotorDetalTokenState,
   motorDetalApiRequest,
   motorDetalBaseUrl,
@@ -97,7 +98,11 @@ function getSetting(settings: Record<string, unknown> | undefined, names: string
   return undefined;
 }
 
-async function getDeliveryDates(products: MotorDetalProduct[], signal: AbortSignal): Promise<Map<string, string>> {
+async function getDeliveryDates(
+  products: MotorDetalProduct[],
+  signal: AbortSignal,
+  credentials?: MotorDetalCredentials | null,
+): Promise<Map<string, string>> {
   const productUids = products.map((product) => product.syncUid).filter((value): value is string => Boolean(value));
   const warehouseGroups = [...new Set(products.flatMap((product) => product.prices || []).map((price) => price.warehouseGroupId).filter((value) => value !== undefined))];
 
@@ -110,7 +115,7 @@ async function getDeliveryDates(products: MotorDetalProduct[], signal: AbortSign
     warehouseGroups: JSON.stringify(warehouseGroups),
   });
 
-  const rows = await motorDetalApiRequest<MotorDetalDeliveryDate[]>("delivery-date/", params, signal);
+  const rows = await motorDetalApiRequest<MotorDetalDeliveryDate[]>("delivery-date/", params, signal, credentials);
   return new Map(
     rows
       .filter((row) => row.productUid && row.warehouseGroupId !== undefined && row.deliveryDate)
@@ -118,10 +123,13 @@ async function getDeliveryDates(products: MotorDetalProduct[], signal: AbortSign
   );
 }
 
+const initCacheTtlMs = 5 * 60_000;
+
 export class MotorDetalApiAdapter implements SupplierAdapter {
   readonly id = "motordetal";
   readonly displayName = "MotorDetal";
   readonly timeoutMs = motorDetalConfig.searchTimeoutMs;
+  private cachedInit: { data: MotorDetalInitData; generation: number; expiresAt: number } | null = null;
 
   async ensureSession(sessionManager: SupplierSessionManager): Promise<SupplierSessionState> {
     if (hasMotorDetalTokenState()) {
@@ -136,16 +144,31 @@ export class MotorDetalApiAdapter implements SupplierAdapter {
   }
 
   async validateSession(context: SupplierSearchContext, _sessionManager: SupplierSessionManager): Promise<void> {
-    await motorDetalApiRequest<MotorDetalInitData>("init", undefined, context.signal);
+    const generation = getMotorDetalTokenStateGeneration();
+    const data = await motorDetalApiRequest<MotorDetalInitData>("init", undefined, context.signal);
+    this.cachedInit = { data, generation, expiresAt: Date.now() + initCacheTtlMs };
+  }
+
+  private async getInitData(signal: AbortSignal, credentials: MotorDetalCredentials | null): Promise<MotorDetalInitData> {
+    const generation = getMotorDetalTokenStateGeneration();
+    if (this.cachedInit && this.cachedInit.generation === generation && this.cachedInit.expiresAt > Date.now()) {
+      return this.cachedInit.data;
+    }
+    const data = await motorDetalApiRequest<MotorDetalInitData>("init", undefined, signal, credentials);
+    if (getMotorDetalTokenStateGeneration() === generation) {
+      this.cachedInit = { data, generation, expiresAt: Date.now() + initCacheTtlMs };
+    }
+    return data;
   }
 
   async search(
     query: SearchQuery,
     context: SupplierSearchContext,
     onResult: (result: NormalizedSearchResult) => void,
-    _sessionManager: SupplierSessionManager,
+    sessionManager: SupplierSessionManager,
   ): Promise<void> {
-    const init = await motorDetalApiRequest<MotorDetalInitData>("init", undefined, context.signal);
+    const credentials = sessionManager.getMotorDetalCredentials();
+    const init = await this.getInitData(context.signal, credentials);
     const params = new URLSearchParams({
       keyword: query.article.trim(),
       catalog_id: "0",
@@ -164,13 +187,13 @@ export class MotorDetalApiAdapter implements SupplierAdapter {
       params.set("warehouse", String(init.user.warehouseId));
     }
 
-    const page = await motorDetalApiRequest<MotorDetalPage>("product/filter", params, context.signal);
+    const page = await motorDetalApiRequest<MotorDetalPage>("product/filter", params, context.signal, credentials);
     if (!Array.isArray(page.content)) {
       throw new SupplierIntegrationError("MotorDetal API returned an invalid product page");
     }
     const target = normalizeArticle(query.article);
     const products = page.content.filter((product) => normalizeArticle(product.articul || "") === target);
-    const deliveryDates = await getDeliveryDates(products, context.signal);
+    const deliveryDates = await getDeliveryDates(products, context.signal, credentials);
     for (const product of products) {
       const brand = product.manufacturerHeader?.trim();
       const article = product.articul?.trim();

@@ -11,6 +11,7 @@ import { SqliteApplicabilityCacheRepository } from "./applicability/sqlite-appli
 import type { ApplicabilitySavedArticlesQuery, ApplicabilitySearchRequest } from "./applicability/types.ts";
 import { getArmtekApiConfig, getGarageDatabasePath, getStateFilePath, getStpartsApiConfig, supplierCredentialsEncryptionKey } from "./config.ts";
 import { EncryptedSupplierCredentialStore } from "./session/encrypted-credential-store.ts";
+import { FileSupplierMonitoringStore } from "./session/supplier-monitoring-store.ts";
 import { SupplierSessionManager } from "./session/session-manager.ts";
 import { clearArmtekApiAccountState } from "./suppliers/armtek/armtek-api-account-state.ts";
 import { ArmtekApiAdapter, verifyArmtekCredentials } from "./suppliers/armtek/armtek-api-adapter.ts";
@@ -33,24 +34,28 @@ import { PartKomApiAdapter, verifyPartKomApiCredentials } from "./suppliers/part
 import { clearRosskoApiState, RosskoApiAdapter, verifyRosskoApiCredentials } from "./suppliers/rossko/rossko-api-adapter.ts";
 import { closeSiteHttpAgent } from "./suppliers/site-http.ts";
 import { StpartsApiAdapter, verifyStpartsApiCredentials } from "./suppliers/stparts/stparts-api-adapter.ts";
-import type {
-  ArmtekCredentials,
-  AutopiterCredentials,
-  ForumAutoCredentials,
-  MladovCredentials,
-  MotorDetalCredentials,
-  PartKomCredentials,
-  RosskoApiCredentials,
-  SupplierSearchQuery,
-  SearchStreamEvent,
-  StpartsCredentials,
-  SupplierId,
+import {
+  supplierIds,
+  type ArmtekCredentials,
+  type AutopiterCredentials,
+  type ForumAutoCredentials,
+  type MladovCredentials,
+  type MotorDetalCredentials,
+  type PartKomCredentials,
+  type RosskoApiCredentials,
+  type SupplierSearchQuery,
+  type SearchStreamEvent,
+  type StpartsCredentials,
+  type SupplierId,
 } from "./types.ts";
 
 const sessionManager = new SupplierSessionManager();
 const credentialStore = new EncryptedSupplierCredentialStore(
   getStateFilePath("supplier-credentials.enc.json"),
   supplierCredentialsEncryptionKey,
+);
+const monitoringStore = new FileSupplierMonitoringStore(
+  getStateFilePath("supplier-monitoring.json"),
 );
 const applicabilityApiKeyStore = new EncryptedApplicabilityApiKeyStore(
   getStateFilePath("partsapi-key.enc.json"),
@@ -81,7 +86,7 @@ const sessionService = new SupplierSessionService(adapters, sessionManager, {
   clearArmtekApiAccountState,
   clearMotorDetalTokenState,
   clearMladovStorageState,
-}, credentialStore);
+}, credentialStore, monitoringStore);
 const searchService = new SearchApplicationService(
   adapters,
   sessionManager,
@@ -151,11 +156,18 @@ function bootstrapPersistedSessions(): void {
   if (hasMladovStorageState() || mladovCredentials) {
     sessionManager.markAuthorized("mladov", "Сохраненная сессия Механик Ладов доступна");
   }
+  for (const supplier of supplierIds) {
+    const saved = monitoringStore.get(supplier);
+    if (saved) {
+      sessionManager.setMonitoring(supplier, saved.monitored, saved.authLost);
+    }
+  }
 }
 
 bootstrapPersistedSessions();
 
 export const listSupplierSessions = () => sessionService.listSupplierSessions();
+export const setSupplierMonitoring = (supplier: SupplierId, monitored: boolean) => sessionService.setSupplierMonitoring(supplier, monitored);
 export const authorizeRossko = (credentials: RosskoApiCredentials, signal: AbortSignal) => sessionService.authorizeRossko(credentials, signal);
 export const authorizeArmtek = (credentials: ArmtekCredentials, signal: AbortSignal) => sessionService.authorizeArmtek(credentials, signal);
 export const authorizePartKom = (credentials: PartKomCredentials, signal: AbortSignal) => sessionService.authorizePartKom(credentials, signal);
