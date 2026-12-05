@@ -1090,6 +1090,188 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .nomenclature-filter-values:not([hidden]) { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .nomenclature-filter-values :is(select, input[type="date"]) { flex: 0 1 auto; width: auto; min-width: 0; max-width: 100%; }
 .nomenclature-filter-values input[type="date"] { min-height: 34px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; background: #f8fafc; color: var(--ink); font: inherit; }
+.nomenclature-card-dock {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid #d9e2ec;
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.nomenclature-card-dock[hidden] { display: none; }
+.nomenclature-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.nomenclature-dock-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.nomenclature-dock-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #334155;
+  letter-spacing: .01em;
+}
+.nomenclature-dock-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.nomenclature-dock-clear {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: #505f70;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.nomenclature-dock-clear:hover {
+  background: #e2e8f0;
+  color: var(--ink);
+}
+.nomenclature-dock-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nomenclature-dock-item {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: min(300px, 100%);
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.nomenclature-dock-item.has-draft {
+  border-color: #fdba74;
+  background: #fffaf5;
+}
+.nomenclature-dock-item:hover {
+  border-color: var(--accent);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, .07);
+}
+.nomenclature-dock-open {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nomenclature-dock-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nomenclature-dock-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: #505f70;
+}
+.nomenclature-dock-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.nomenclature-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.nomenclature-dock-badge.is-split {
+  background: #ffedd5;
+  color: #9a3412;
+}
+.nomenclature-dock-badge.is-merge {
+  background: #dbeafe;
+  color: #1e40af;
+}
+.nomenclature-dock-badge.is-edit {
+  background: #fef3c7;
+  color: #92400e;
+}
+.nomenclature-dock-badge.is-done {
+  background: #dcfce7;
+  color: #166534;
+}
+.nomenclature-dock-badge.is-neutral {
+  background: #e2e8f0;
+  color: #334155;
+}
+.nomenclature-dock-close {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  flex: 0 0 auto;
+  border: 0;
+  border-left: 1px solid #e2e8f0;
+  background: transparent;
+  color: #64748b;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.nomenclature-dock-close:hover {
+  background: #fef2f2;
+  color: #b42318;
+}
+@media (max-width: 620px) {
+  .nomenclature-dock-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .nomenclature-dock-item {
+    max-width: 100%;
+    width: 100%;
+  }
+  .nomenclature-dock-open {
+    flex: 1 1 auto;
+    padding: 8px 10px;
+  }
+  .nomenclature-dock-close {
+    width: 42px;
+    font-size: 18px;
+  }
+}
 .nomenclature-stock-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1097,6 +1279,12 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   justify-content: space-between;
   gap: 8px 12px;
   padding-bottom: 10px;
+}
+.nomenclature-stock-bar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
 }
 .nomenclature-stock-bar.has-selection {
   position: sticky;
@@ -1116,6 +1304,32 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   color: var(--ink);
   font-weight: 700;
 }
+.nomenclature-select-mode-button {
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 7px;
+}
+.nomenclature-select-mode-button:hover {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+  background: #fff5f0;
+}
+.btn.nomenclature-select-mode-button.is-active,
+.nomenclature-select-mode-button.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.btn.nomenclature-select-mode-button.is-active:hover {
+  border-color: var(--accent-dark);
+  background: var(--accent-dark);
+  color: #fff;
+}
 .nomenclature-selection-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1123,6 +1337,24 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   gap: 8px;
 }
 .nomenclature-selection-actions[hidden] { display: none; }
+.nomenclature-merge-button {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  background: #fff;
+  color: var(--accent-dark);
+  font-size: 13px;
+  font-weight: 700;
+}
+.nomenclature-merge-button:hover:not(:disabled),
+.nomenclature-merge-button:focus-visible:not(:disabled) {
+  border-color: var(--accent-dark);
+  background: #fff0e8;
+  color: var(--accent-dark);
+}
+.nomenclature-merge-button:disabled {
+  opacity: 0.45;
+}
 .nomenclature-link-button {
   min-height: 34px;
   padding: 5px 12px;
@@ -1156,6 +1388,96 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .nomenclature-stock tr[data-product-id] { cursor: pointer; }
 .nomenclature-stock tr[aria-selected='true'] { background: #fff0e8; }
 .nomenclature-stock tr[data-product-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nomenclature-stock table.is-select-mode tbody tr[data-product-id] td:first-child {
+  position: relative;
+  padding-left: 34px;
+}
+.nomenclature-stock table.is-select-mode tbody tr[data-product-id] td:first-child::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 12px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #94a3b8;
+  border-radius: 4px;
+  background: #fff;
+  box-sizing: border-box;
+}
+.nomenclature-stock table.is-select-mode tbody tr[data-product-id][aria-selected='true'] td:first-child::before {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px #fff;
+}
+.nomenclature-stock table.is-select-mode .product-card-link {
+  text-decoration: none;
+}
+.nomenclature-merge-dialog {
+  box-sizing: border-box;
+  width: min(760px, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 15px 55px #17202a38;
+}
+.nomenclature-merge-dialog::backdrop {
+  background: #17202a70;
+}
+.nomenclature-merge-dialog :focus-visible {
+  outline: 2px solid var(--accent-dark);
+  outline-offset: 2px;
+}
+.nomenclature-merge-dialog__header {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  padding: .9rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.nomenclature-merge-dialog__header h2 {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: clamp(1rem, 2.4vw, 1.35rem);
+  line-height: 1.28;
+}
+@media (max-width: 620px) {
+  .nomenclature-merge-dialog {
+    width: calc(100% - 1rem);
+  }
+  .nomenclature-merge-dialog__header {
+    padding: .75rem .85rem;
+  }
+  .nomenclature-stock-bar.has-selection {
+    position: static;
+  }
+  .nomenclature-selection-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+    gap: 6px;
+  }
+  .nomenclature-selection-actions > button {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    padding: 5px 8px;
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .stock-details-trigger {
   border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit;
   font-variant-numeric: tabular-nums; cursor: pointer; text-decoration: underline; text-underline-offset: .2em;

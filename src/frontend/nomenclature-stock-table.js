@@ -1,18 +1,19 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
-import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=interchangeable-1";
+import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
 import { getCartQuantityForNomenclature } from "./cart-ui.js";
 import { stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=brand-edit-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=split-5";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
-export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable) {
+export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
   const selected = new Set();
   const productsById = new Map();
   let rendered = new Map();
+  let selectionMode = false;
   const fillIncomingCell = (incoming, product) => {
     const pair = document.createElement("div");
     pair.className = "nomenclature-incoming-pair";
@@ -39,6 +40,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   };
   const addOrder = createNomenclatureAddOrder({
     onMakeInterchangeable,
+    onMergeProducts,
     onAdded(product, payload) {
       if (!product || !payload?.posted || !Number.isFinite(payload.quantity) || payload.quantity <= 0) return;
       const current = productsById.get(product.id);
@@ -141,16 +143,25 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     const id = row.dataset.productId;
     if (event.shiftKey && selectionAnchor && productsById.has(selectionAnchor)) {
       const ids = [...productsById.keys()]; const a = ids.indexOf(selectionAnchor); const b = ids.indexOf(id);
-      if (!event.ctrlKey && !event.metaKey) selected.clear();
+      if (!event.ctrlKey && !event.metaKey && !selectionMode) selected.clear();
       for (let index = Math.min(a, b); index <= Math.max(a, b); index += 1) selected.add(ids[index]);
     } else {
-      if (event.ctrlKey || event.metaKey || event.type === "keydown" && event.key === " ") {
+      if (selectionMode || event.ctrlKey || event.metaKey || event.type === "keydown" && event.key === " ") {
         if (selected.has(id)) selected.delete(id); else selected.add(id);
       } else { selected.clear(); selected.add(id); }
       selectionAnchor = id;
     }
     paintSelection();
   };
+  rows.addEventListener("click", (event) => {
+    if (!selectionMode) return;
+    if (event.target.closest(".stock-details-trigger, [data-incoming-side]")) return;
+    const row = event.target.closest("tr[data-product-id]");
+    if (!row) return;
+    event.preventDefault();
+    event.stopPropagation();
+    select(row, event);
+  }, true);
   rows.addEventListener("click", (event) => {
     if (event.target.closest(".stock-details-trigger, .product-card-link")) return;
     const row = event.target.closest("tr[data-product-id]");
@@ -314,6 +325,10 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       rebuildOffsets(); render(true);
     },
     getSelectedProducts,
+    setSelectionMode(enabled) {
+      selectionMode = Boolean(enabled);
+      rows.closest("table")?.classList.toggle("is-select-mode", selectionMode);
+    },
     clearSelection() {
       if (!selected.size) return;
       selected.clear();

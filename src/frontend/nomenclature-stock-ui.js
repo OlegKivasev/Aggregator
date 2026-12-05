@@ -1,8 +1,10 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=brand-edit-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=split-5";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
+import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=split-5";
+import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -22,7 +24,9 @@ export function bootstrapNomenclatureStock() {
   const retry = document.querySelector("#nomenclature-stock-retry");
   const statistics = document.querySelector("#nomenclature-stock-statistics");
   const stockBar = document.querySelector("#nomenclature-stock-bar");
+  const selectModeButton = document.querySelector("#nomenclature-select-mode");
   const selectionActions = document.querySelector("#nomenclature-selection-actions");
+  const mergeProductsButton = document.querySelector("#nomenclature-merge-products");
   const makeInterchangeableButton = document.querySelector("#nomenclature-make-interchangeable");
   const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
@@ -59,35 +63,70 @@ export function bootstrapNomenclatureStock() {
   let totalCount;
   priceEnabled.disabled = true;
   let selectionCount = 0;
+  let selectionMode = false;
+  const paintSelectMode = () => {
+    if (!selectModeButton) return;
+    selectModeButton.classList.toggle("is-active", selectionMode);
+    selectModeButton.setAttribute("aria-pressed", String(selectionMode));
+    selectModeButton.textContent = selectionMode
+      ? (selectionCount > 0 ? `Готово (${selectionCount.toLocaleString("ru-RU")})` : "Готово")
+      : "Выбрать несколько";
+  };
   const paintStatistics = () => {
     statistics.textContent = `Всего строк: ${totalCount === undefined ? "—" : totalCount.toLocaleString("ru-RU")}; Выделено: ${selectionCount.toLocaleString("ru-RU")}`;
-    const canLink = selectionCount >= 2;
-    if (stockBar) stockBar.classList.toggle("has-selection", canLink);
-    if (selectionActions) selectionActions.hidden = !canLink;
+    const canAct = selectionCount >= 2;
+    if (stockBar) stockBar.classList.toggle("has-selection", canAct || selectionMode);
+    if (selectionActions) selectionActions.hidden = !canAct;
+    if (mergeProductsButton) {
+      mergeProductsButton.disabled = !canAct;
+      mergeProductsButton.textContent = canAct
+        ? `Объединить в одну (${selectionCount.toLocaleString("ru-RU")})`
+        : "Объединить в одну";
+    }
     if (makeInterchangeableButton) {
-      makeInterchangeableButton.disabled = !canLink;
-      makeInterchangeableButton.textContent = canLink
+      makeInterchangeableButton.disabled = !canAct;
+      makeInterchangeableButton.textContent = canAct
         ? `Сделать взаимозаменяемыми (${selectionCount.toLocaleString("ru-RU")})`
         : "Сделать взаимозаменяемыми";
     }
     if (bulkEditButton) {
-      bulkEditButton.disabled = !canLink;
-      bulkEditButton.textContent = canLink
+      bulkEditButton.disabled = !canAct;
+      bulkEditButton.textContent = canAct
         ? `Изменить бренд / категорию (${selectionCount.toLocaleString("ru-RU")})`
         : "Изменить бренд / категорию";
     }
+    paintSelectMode();
   };
   let interchangeableDialog;
+  let mergeDialog;
   const renderer = createStockTable(
     document.querySelector("#nomenclature-stock-rows"),
     document.querySelector("#nomenclature-stock-before"),
     document.querySelector("#nomenclature-stock-after"),
     (count) => { selectionCount = count; paintStatistics(); },
     (products) => interchangeableDialog?.open(products),
+    (products) => mergeDialog?.open(products),
   );
+  const exitSelectionMode = () => {
+    if (!selectionMode) return;
+    selectionMode = false;
+    renderer.setSelectionMode(false);
+    paintStatistics();
+  };
   interchangeableDialog = createNomenclatureInterchangeableDialog({
     onLinked() {
       renderer.clearSelection();
+      exitSelectionMode();
+      if (active) {
+        query = normalize(input.value);
+        restart();
+      }
+    },
+  });
+  mergeDialog = createNomenclatureMergeDialog({
+    onMerged() {
+      renderer.clearSelection();
+      exitSelectionMode();
       if (active) {
         query = normalize(input.value);
         restart();
@@ -97,6 +136,7 @@ export function bootstrapNomenclatureStock() {
   const bulkEditDialog = createNomenclatureBulkEditDialog({
     onUpdated() {
       renderer.clearSelection();
+      exitSelectionMode();
       if (active) {
         query = normalize(input.value);
         restart();
@@ -116,6 +156,16 @@ export function bootstrapNomenclatureStock() {
   brandsOpenButton?.addEventListener("click", () => {
     brandsDialog.open(brandsOpenButton);
   });
+  selectModeButton?.addEventListener("click", () => {
+    selectionMode = !selectionMode;
+    renderer.setSelectionMode(selectionMode);
+    if (!selectionMode && selectionCount === 1) renderer.clearSelection();
+    paintStatistics();
+  });
+  mergeProductsButton?.addEventListener("click", () => {
+    const selectedProducts = renderer.getSelectedProducts();
+    if (selectedProducts.length >= 2) mergeDialog.open(selectedProducts, mergeProductsButton);
+  });
   makeInterchangeableButton?.addEventListener("click", () => {
     const selectedProducts = renderer.getSelectedProducts();
     if (selectedProducts.length >= 2) interchangeableDialog.open(selectedProducts, makeInterchangeableButton);
@@ -126,6 +176,7 @@ export function bootstrapNomenclatureStock() {
   });
   clearSelectionButton?.addEventListener("click", () => {
     renderer.clearSelection();
+    exitSelectionMode();
   });
   let active = false;
   let loaded = false;
@@ -422,6 +473,7 @@ export function bootstrapNomenclatureStock() {
     if (entries.some((entry) => entry.isIntersecting)) void load();
   }, { rootMargin: `${preloadDistance}px 0px` }).observe(sentinel);
   const clear = () => {
+    clearAllDockedCards();
     loaded = false;
     savedScrollY = 0;
     navigationLoaded = false;

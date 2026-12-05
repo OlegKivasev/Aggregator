@@ -16,15 +16,24 @@ interface Row {
   options: string; min_version: number; priority: number;
 }
 const ttl = 30_000;
+const splitProductTtl = 60_000;
 const brandUpdateTtl = 90_000;
 const stockRequestTtl = (options?: StockOptions | null): number =>
-  options?.productEdit?.action === "updateBrand" ? brandUpdateTtl : ttl;
+  options?.productEdit?.action === "updateBrand" ? brandUpdateTtl
+    : options?.productEdit?.action === "splitProduct"
+      || options?.productEdit?.action === "mergeProducts" ? splitProductTtl
+    : ttl;
 
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
-  return options?.productEdit?.action === "getBrand"
+  return options?.productEdit?.action === "splitProduct" ? 25
+    : options?.productEdit?.action === "mergeContext"
+    || options?.productEdit?.action === "mergeProducts" ? 24
+    : options?.productEdit?.action === "splitContext"
+    || options?.productEdit?.action === "checkSplitBarcode" ? 23
+    : options?.productEdit?.action === "getBrand"
     || options?.productEdit?.action === "updateBrand" ? 22
     : options?.productEdit?.action === "categoryRules"
     || options?.productEdit?.action === "saveCategoryRules"

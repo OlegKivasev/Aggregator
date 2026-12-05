@@ -9,6 +9,9 @@ import {
   replaceBrandSuffix,
 } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
+import { renderProductSplitView } from "./product-split-ui.js?v=split-5";
+import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
+import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=split-5";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -63,6 +66,42 @@ function button(text, action, className = "product-card-action") {
   node.addEventListener("click", action);
   return node;
 }
+
+function iconSvg(paths) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.6");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  for (const d of paths) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function iconButton(text, paths, action, className = "product-card-action") {
+  const node = element("button", undefined, className);
+  node.type = "button";
+  node.append(iconSvg(paths), element("span", text));
+  node.addEventListener("click", action);
+  return node;
+}
+
+const ICONS = {
+  edit: ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 7.6-7.6Z", "M10.2 4 12.6 6.4"],
+  split: ["M2.5 8h4l4.5-4.5", "M11 3.5H8.5", "M11 3.5V6", "M6.5 8l4.5 4.5", "M11 12.5H8.5", "M11 12.5V10"],
+  merge: ["M2.5 4 6.5 8h7", "M2.5 12 6.5 8", "M10.8 5.3 13.5 8l-2.7 2.7"],
+  back: ["M9.8 3.5 5.3 8l4.5 4.5"],
+  minimize: ["M3 11.5h10"],
+};
 
 function facts(entries) {
   const list = element("dl", undefined, "product-card-facts");
@@ -197,20 +236,149 @@ function createView() {
   const header = element("header", undefined, "product-card-header");
   const heading = element("h2");
   heading.id = "product-card-title";
-  const headerActions = element("div", undefined, "product-card-header-actions");
-  const editButton = button("Редактировать", () => current?.openEdit?.(editButton), "product-card-action product-card-edit-trigger");
-  editButton.hidden = true;
-  const close = button("Закрыть", () => dialog.close());
+  const headerControls = element("div", undefined, "product-card-header-controls");
+  const minimizeButton = element("button", undefined, "product-card-action product-card-minimize-trigger");
+  minimizeButton.type = "button";
+  minimizeButton.append(iconSvg(ICONS.minimize), element("span", "Свернуть", "product-card-minimize-label"));
+  minimizeButton.setAttribute("aria-label", "Свернуть карточку");
+  minimizeButton.title = "Свернуть карточку в панель номенклатуры (черновик сохранится)";
+  minimizeButton.addEventListener("click", () => minimizeCurrent());
+  const close = button("Закрыть", () => dialog.close(), "product-card-action product-card-close-trigger");
   close.autofocus = true;
-  headerActions.append(editButton, close);
-  header.append(heading, headerActions);
+  headerControls.append(minimizeButton, close);
+  header.append(heading, headerControls);
   const content = element("div", undefined, "product-card-content");
   dialog.append(header, content);
   const incomingPopover = createIncomingPopover(dialog, "product-card-incoming", productCardButton);
   document.body.append(dialog);
+  const suspendedPages = new Map();
   let current;
   let openingTrigger;
-  let sessionReplacementsChanged = false;
+  let closingForMinimize = false;
+  let pendingListRefresh = false;
+
+  const hasAnyDraft = (page) => Boolean(page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit));
+  const computePageBadge = (page) => {
+    if (!page) return null;
+    if (page.activeView === "split" || page.drafts?.split) {
+      return page.drafts?.split?.completed
+        ? { text: "Разделение · готово", tone: "done" }
+        : { text: "Разделение", tone: "split" };
+    }
+    if (page.activeView === "merge" || page.drafts?.merge) {
+      return page.drafts?.merge?.completed
+        ? { text: "Объединение · готово", tone: "done" }
+        : { text: "Объединение", tone: "merge" };
+    }
+    if (page.activeView === "edit" || page.drafts?.edit) {
+      return { text: "Редактирование", tone: "edit" };
+    }
+    return null;
+  };
+  const syncToolbarDraftBadges = (page) => {
+    const root = page?.main;
+    if (!root) return;
+    const sync = (selector, active, label) => {
+      const btn = root.querySelector(selector);
+      if (!btn) return;
+      btn.classList.toggle("has-draft", active);
+      if (active) btn.dataset.draftHint = label;
+      else delete btn.dataset.draftHint;
+    };
+    sync(".product-card-edit-trigger", Boolean(page.drafts?.edit), "Есть сохранённый черновик редактирования");
+    sync(".product-card-split-trigger", Boolean(page.drafts?.split && !page.drafts.split.completed), "Есть сохранённый черновик разделения");
+    sync(".product-card-merge-trigger", Boolean(page.drafts?.merge && !page.drafts.merge.completed), "Есть сохранённый черновик объединения");
+  };
+  const flushDirtyList = () => {
+    if (!pendingListRefresh) return;
+    pendingListRefresh = false;
+    document.dispatchEvent(new CustomEvent("aggregator-replacements-changed"));
+  };
+  const destroyPage = (page, { flushIfClosed = false } = {}) => {
+    if (!page) return;
+    if (page === current) {
+      cancelBarcodeScanner();
+      incomingPopover.close();
+    }
+    page.detailsStream?.close();
+    page.historyRequest?.abort();
+    page.editRequest?.abort();
+    page.drafts?.split?.view?.abort();
+    page.drafts?.merge?.view?.abort();
+    page.drafts?.edit?.controller?.abort();
+    page.controller.abort();
+    if (page.dirtyList) {
+      page.dirtyList = false;
+      pendingListRefresh = true;
+    }
+    if (flushIfClosed && !dialog.open) flushDirtyList();
+  };
+  const suspendPage = (page) => {
+    if (!page) return;
+    cancelBarcodeScanner();
+    incomingPopover.close();
+    page.drafts?.split?.view?.pause?.();
+    page.drafts?.merge?.view?.pause?.();
+    if (page === current) {
+      if (page.activeView === "main") page.scroll = dialog.scrollTop;
+      else page.subviewScroll = dialog.scrollTop;
+      page.suspendedNodes = [...content.childNodes];
+      content.replaceChildren();
+    }
+    suspendedPages.set(page.url, page);
+    upsertDockedCard({
+      key: page.url,
+      title: page.cardData?.name || page.title || "Карточка товара",
+      subtitle: page.cardData?.article || "",
+      badge: computePageBadge(page),
+      hasDraft: hasAnyDraft(page),
+      onRestore: (restoreTrigger) => restorePage(page.url, restoreTrigger),
+      onClose: () => {
+        const target = suspendedPages.get(page.url);
+        suspendedPages.delete(page.url);
+        if (target) destroyPage(target, { flushIfClosed: true });
+      },
+    });
+    if (page.dirtyList) {
+      page.dirtyList = false;
+      pendingListRefresh = true;
+    }
+  };
+  const minimizeCurrent = () => {
+    if (!current || !dialog.open) return;
+    const page = current;
+    suspendPage(page);
+    current = undefined;
+    closingForMinimize = true;
+    dialog.close();
+  };
+  const restorePage = (url, trigger) => {
+    const page = suspendedPages.get(url);
+    if (!page) return;
+    suspendedPages.delete(url);
+    removeDockedCard(url);
+    if (current && current !== page) {
+      if (hasAnyDraft(current)) suspendPage(current);
+      else destroyPage(current);
+    }
+    current = page;
+    heading.textContent = page.cardData?.name || page.title || "Карточка товара";
+    minimizeButton.hidden = !document.getElementById("nomenclature-card-dock");
+    if (page.suspendedNodes?.length) {
+      content.replaceChildren(...page.suspendedNodes);
+      page.suspendedNodes = null;
+    } else if (page.main) {
+      content.replaceChildren(page.main);
+      page.activeView = "main";
+    }
+    syncToolbarDraftBadges(page);
+    if (!dialog.open) {
+      openingTrigger = trigger;
+      dialog.showModal();
+    }
+    dialog.scrollTop = page.activeView === "main" ? (page.scroll ?? 0) : (page.subviewScroll ?? 0);
+    close.focus();
+  };
 
   const status = (text, error = false) => {
     const node = element("p", text, error ? "product-card-error" : "product-card-muted");
@@ -221,23 +389,62 @@ function createView() {
     content.replaceChildren(...nodes);
     dialog.scrollTop = 0;
   };
-  const goBack = (page, trigger) => {
-    page.historyRequest?.abort();
-    page.editRequest?.abort();
-    editButton.hidden = !page.canEdit;
-    changeContent(page.main);
-    dialog.scrollTop = page.scroll;
+  const goBack = (page, trigger, { discardDraft = false } = {}) => {
+    cancelBarcodeScanner();
+    if (page.activeView === "split" && page.drafts?.split) {
+      if (discardDraft || page.drafts.split.completed) {
+        page.drafts.split.view?.abort();
+        page.drafts.split = null;
+      } else {
+        page.drafts.split.view?.pause?.();
+        page.drafts.split.scroll = dialog.scrollTop;
+      }
+    } else if (page.activeView === "merge" && page.drafts?.merge) {
+      if (discardDraft || page.drafts.merge.completed) {
+        page.drafts.merge.view?.abort();
+        page.drafts.merge = null;
+      } else {
+        page.drafts.merge.view?.pause?.();
+        page.drafts.merge.scroll = dialog.scrollTop;
+      }
+    } else if (page.activeView === "edit" && page.drafts?.edit) {
+      if (discardDraft) {
+        page.drafts.edit.controller?.abort();
+        page.drafts.edit = null;
+      } else {
+        page.drafts.edit.scroll = dialog.scrollTop;
+      }
+    } else {
+      page.historyRequest?.abort();
+      page.editRequest?.abort();
+    }
+    page.activeView = "main";
+    if (page.needsRenderAfterMutation && page.cardData) {
+      page.needsRenderAfterMutation = false;
+      render(page, page.cardData);
+    } else {
+      changeContent(page.main);
+      syncToolbarDraftBadges(page);
+    }
+    dialog.scrollTop = page.scroll ?? 0;
     trigger?.focus();
   };
-  const subview = (page, title, trigger) => {
+  const createSubviewNodes = (page, title, trigger, subtitle = "", viewName = "subview") => {
     page.scroll = dialog.scrollTop;
-    editButton.hidden = true;
-    const back = button("К карточке товара", () => goBack(page, trigger));
-    const body = element("div");
-    changeContent(back, section(title, body));
+    page.activeView = viewName;
+    const bar = element("div", undefined, "product-card-subview-bar");
+    const back = iconButton("К карточке товара", ICONS.back, () => goBack(page, trigger), "product-card-action product-card-back-btn");
+    const titleWrap = element("div", undefined, "product-card-subview-title");
+    titleWrap.append(element("h3", title));
+    if (subtitle) titleWrap.append(element("p", subtitle, "product-card-subview-subtitle"));
+    bar.append(back, titleWrap);
+    const body = element("div", undefined, "product-card-subview-body");
+    changeContent(bar, body);
     back.focus();
-    return body;
+    return { bar, body, back };
   };
+  const subview = (page, title, trigger, subtitle = "", viewName = "subview") =>
+    createSubviewNodes(page, title, trigger, subtitle, viewName).body;
 
   function showHistory(page, trigger) {
     const body = subview(page, "История продаж и движений", trigger);
@@ -343,7 +550,7 @@ function createView() {
   }
 
   function showBrandEdit(page, card, brandId, brandName, trigger) {
-    const body = subview(page, "Редактирование бренда", trigger);
+    const body = subview(page, "Редактирование бренда", trigger, "", "brand");
     const editAbort = new AbortController();
     page.editRequest?.abort();
     page.editRequest = editAbort;
@@ -364,11 +571,12 @@ function createView() {
           onSaved: ({ brand, previousName, updatedProductsCount }) => {
             if (current !== page || page.controller.signal.aborted) return;
             applyBrandRenameToCard(card, brand, previousName);
-            sessionReplacementsChanged = true;
+            page.dirtyList = true;
             editAbort.abort();
             const notice = updatedProductsCount > 0
               ? `Бренд «${brand.name}» сохранён. Обновлено товаров: ${updatedProductsCount.toLocaleString("ru-RU")}.`
               : `Бренд «${brand.name}» сохранён в 1С.`;
+            page.activeView = "main";
             render(page, card, notice);
           },
           onCancel: () => goBack(page, trigger),
@@ -388,7 +596,21 @@ function createView() {
   }
 
   function showProductEdit(page, card, productId, trigger) {
-    const body = subview(page, "Редактирование товара", trigger);
+    if (page.drafts.edit) {
+      page.scroll = dialog.scrollTop;
+      page.activeView = "edit";
+      content.replaceChildren(page.drafts.edit.bar, page.drafts.edit.body);
+      dialog.scrollTop = page.drafts.edit.scroll ?? 0;
+      page.drafts.edit.focusInput?.focus();
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Редактирование товара",
+      trigger,
+      "Возврат «К карточке товара» сохраняет черновик; «Отмена» сбрасывает несохранённые правки.",
+      "edit",
+    );
     const form = element("form", undefined, "product-card-edit-form");
 
     const nameField = element("label", undefined, "product-card-edit-field");
@@ -482,7 +704,7 @@ function createView() {
         syncNameWithBrand(brand.name);
         applyBrandRenameToCard(card, brand, previousName);
         if ((previousName && previousName !== brand.name) || updatedProductsCount > 0) {
-          sessionReplacementsChanged = true;
+          page.dirtyList = true;
         }
         brandStatus.textContent = updatedProductsCount > 0
           ? `Бренд «${brand.name}» сохранён. Обновлено товаров: ${updatedProductsCount.toLocaleString("ru-RU")}.`
@@ -549,7 +771,7 @@ function createView() {
     const actions = element("div", undefined, "product-card-edit-actions");
     const saveBtn = element("button", "Сохранить", "product-card-action product-card-picker-add");
     saveBtn.type = "submit";
-    const cancelBtn = button("Отмена", () => goBack(page, trigger));
+    const cancelBtn = button("Отмена", () => goBack(page, trigger, { discardDraft: true }));
     actions.append(cancelBtn, saveBtn);
 
     form.append(nameField, articleField, brandField, categoryField);
@@ -646,8 +868,7 @@ function createView() {
     });
 
     const editAbort = new AbortController();
-    page.editRequest?.abort();
-    page.editRequest = editAbort;
+    page.drafts.edit = { bar, body, controller: editAbort, scroll: 0, focusInput: nameInput };
     const combinedSignal = () => AbortSignal.any([page.controller.signal, editAbort.signal]);
 
     const showEditStatus = (message, isError = false) => {
@@ -780,7 +1001,7 @@ function createView() {
             applyNameToReplacements: Boolean(applyReplacementsInput?.checked),
           }),
         });
-        if (current !== page || page.controller.signal.aborted) return;
+        if (page.controller.signal.aborted || editAbort.signal.aborted) return;
         card.name = payload.name;
         card.article = payload.article;
         card.brand = payload.brand;
@@ -792,12 +1013,15 @@ function createView() {
           card.stock = payload.stock;
           card.stockDetails = payload.stockDetails;
         }
-        sessionReplacementsChanged = true;
+        page.dirtyList = true;
+        page.drafts.edit = null;
+        page.activeView = "main";
         editAbort.abort();
         const notice = payload.renamedReplacementsCount > 0
           ? `Изменения сохранены. Переименовано взаимозаменяемых товаров: ${payload.renamedReplacementsCount}.`
           : "Изменения сохранены в 1С.";
-        render(page, card, notice);
+        if (current === page) render(page, card, notice);
+        else page.needsRenderAfterMutation = true;
       } catch (error) {
         if (current !== page || page.controller.signal.aborted) return;
         showEditStatus(error?.name === "TimeoutError"
@@ -854,6 +1078,108 @@ function createView() {
     });
 
     nameInput.focus();
+  }
+
+  function showProductSplit(page, card, productId, trigger) {
+    if (page.drafts.split) {
+      page.scroll = dialog.scrollTop;
+      page.activeView = "split";
+      content.replaceChildren(page.drafts.split.bar, page.drafts.split.body);
+      dialog.scrollTop = page.drafts.split.scroll ?? 0;
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Разделить товар",
+      trigger,
+      "Отделите остатки разных брендов в свои карточки — черновик сохраняется при возврате в карточку и сворачивании.",
+      "split",
+    );
+    const draft = { bar, body, view: null, completed: false, scroll: 0 };
+    page.drafts.split = draft;
+    draft.view = renderProductSplitView({
+      body,
+      productId,
+      card,
+      read,
+      signal: page.controller.signal,
+      isCurrent: () => !page.controller.signal.aborted,
+      openRelatedCard: (relatedProduct) => {
+        openProductCard(relatedProduct, trigger, catalogueUrl(relatedProduct));
+      },
+      onCompleted: (result) => {
+        draft.completed = true;
+        if (result.sourceName) card.name = result.sourceName;
+        if (typeof result.sourceBrand === "string") card.brand = result.sourceBrand;
+        if (result.sourceBrandId !== undefined) card.brandId = result.sourceBrandId;
+        if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+        if (typeof result.stock === "number" && result.stockDetails) {
+          card.stock = result.stock;
+          card.stockDetails = result.stockDetails;
+        }
+        if (current === page) heading.textContent = card.name || "Карточка товара";
+        page.dirtyList = true;
+        page.cardData = card;
+        page.needsRenderAfterMutation = true;
+      },
+      onCancel: () => goBack(page, trigger, { discardDraft: true }),
+    });
+  }
+
+  function showProductMerge(page, card, productId, trigger) {
+    if (page.drafts.merge) {
+      page.scroll = dialog.scrollTop;
+      page.activeView = "merge";
+      content.replaceChildren(page.drafts.merge.bar, page.drafts.merge.body);
+      dialog.scrollTop = page.drafts.merge.scroll ?? 0;
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Объединить карточки",
+      trigger,
+      "Добавьте дубликаты и отметьте основную карточку — черновик сохраняется при возврате в карточку и сворачивании.",
+      "merge",
+    );
+    const draft = { bar, body, view: null, completed: false, promotedTarget: null, scroll: 0 };
+    page.drafts.merge = draft;
+    draft.view = renderProductMergeView({
+      body,
+      initialIds: [productId],
+      defaultTargetId: productId,
+      lockedProductId: productId,
+      signal: page.controller.signal,
+      isCurrent: () => !page.controller.signal.aborted,
+      openRelatedCard: (relatedProduct) => {
+        openProductCard(relatedProduct, trigger, catalogueUrl(relatedProduct));
+      },
+      onCompleted: (result) => {
+        draft.completed = true;
+        page.dirtyList = true;
+        if (result.targetId === productId) {
+          if (result.targetName) card.name = result.targetName;
+          if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+          if (typeof result.stock === "number" && result.stockDetails) {
+            card.stock = result.stock;
+            card.stockDetails = result.stockDetails;
+          }
+          if (current === page) heading.textContent = card.name || "Карточка товара";
+          page.cardData = card;
+          page.needsRenderAfterMutation = true;
+        } else if (result.targetId) {
+          draft.promotedTarget = { id: result.targetId, name: result.targetName || "Основная карточка" };
+        }
+      },
+      onCancel: () => {
+        if (draft.promotedTarget) {
+          const target = draft.promotedTarget;
+          page.drafts.merge = null;
+          openProductCard(target, trigger, catalogueUrl(target));
+          return;
+        }
+        goBack(page, trigger, { discardDraft: true });
+      },
+    });
   }
 
   function buildReplacementsSection(page, card, productId, renderProduct, onUpdated) {
@@ -1035,7 +1361,7 @@ function createView() {
         if (current !== page || page.controller.signal.aborted) return;
         rows = Array.isArray(payload.replacements) ? payload.replacements : rows;
         card.replacements = rows;
-        sessionReplacementsChanged = true;
+        page.dirtyList = true;
         onUpdated(payload);
         const message = chainInput?.checked && Number.isSafeInteger(payload.linkedCount) && payload.linkedCount > 2
           ? `Товар «${candidate.name}» добавлен. Объединены связи всей группы (${payload.linkedCount} поз.) в обе стороны.`
@@ -1067,7 +1393,7 @@ function createView() {
         if (current !== page || page.controller.signal.aborted) return;
         rows = Array.isArray(payload.replacements) ? payload.replacements : rows;
         card.replacements = rows;
-        sessionReplacementsChanged = true;
+        page.dirtyList = true;
         onUpdated(payload);
         const addedName = payload.addedProduct?.name || barcode;
         const message = chainInput?.checked && Number.isSafeInteger(payload.linkedCount) && payload.linkedCount > 2
@@ -1115,7 +1441,7 @@ function createView() {
         confirmingId = null;
         rows = Array.isArray(payload.replacements) ? payload.replacements : rows;
         card.replacements = rows;
-        sessionReplacementsChanged = true;
+        page.dirtyList = true;
         onUpdated(payload);
         showFeedback(`Связь с «${row.name}» удалена в обе стороны.`);
       } catch (error) {
@@ -1226,11 +1552,12 @@ function createView() {
   function render(page, card, noticeText = "") {
     heading.textContent = card.name || "Карточка товара";
     page.period = card.period;
+    page.cardData = card;
     const productUrl = new URL(page.url, location.origin);
     const productId = decodeURIComponent(productUrl.pathname.split("/").at(-1) ?? "");
     page.canEdit = page.url.startsWith("/api/nomenclature/") && card.canEditProduct === true;
-    page.openEdit = page.canEdit ? (trigger) => showProductEdit(page, card, productId, trigger) : null;
-    editButton.hidden = !page.canEdit;
+    page.canSplit = page.canEdit && card.canEditReplacements === true;
+    page.canMerge = page.canSplit;
     const offers = element("div", undefined, "product-card-column");
     const brandFact = page.canEdit && card.brandId && card.brand
       ? (() => {
@@ -1242,6 +1569,7 @@ function createView() {
       })()
       : card.brand;
     const identity = facts([["Категория", card.category], ["Бренд", brandFact], ["Артикул", card.article]]);
+    identity.classList.add("product-card-identity");
     const stock = element("div", undefined, "stock-detail-groups");
     stock.id = "product-card-stock";
     const renderProduct = (row) => {
@@ -1299,7 +1627,42 @@ function createView() {
     ], card.oem)));
     const grid = element("div", undefined, "product-card-grid");
     grid.append(offers, catalog);
-    const main = element("div");
+    const main = element("div", undefined, "product-card-main");
+    if (page.canEdit || page.canSplit || page.canMerge) {
+      const toolbar = element("div", undefined, "product-card-toolbar");
+      toolbar.setAttribute("role", "toolbar");
+      toolbar.setAttribute("aria-label", "Действия с карточкой");
+      if (page.canEdit) {
+        const editTrigger = iconButton(
+          "Редактировать",
+          ICONS.edit,
+          () => showProductEdit(page, card, productId, editTrigger),
+          "product-card-action product-card-tool product-card-edit-trigger",
+        );
+        toolbar.append(editTrigger);
+      }
+      if (page.canSplit) {
+        const splitTrigger = iconButton(
+          "Разделить",
+          ICONS.split,
+          () => showProductSplit(page, card, productId, splitTrigger),
+          "product-card-action product-card-tool product-card-split-trigger",
+        );
+        splitTrigger.title = "Разделить остатки разных брендов по отдельным карточкам";
+        toolbar.append(splitTrigger);
+      }
+      if (page.canMerge) {
+        const mergeTrigger = iconButton(
+          "Объединить",
+          ICONS.merge,
+          () => showProductMerge(page, card, productId, mergeTrigger),
+          "product-card-action product-card-tool product-card-merge-trigger",
+        );
+        mergeTrigger.title = "Объединить дубликаты в одну карточку номенклатуры";
+        toolbar.append(mergeTrigger);
+      }
+      main.append(toolbar);
+    }
     if (noticeText) {
       const banner = element("p", noticeText, "product-card-replacements-feedback product-card-replacements-notice");
       banner.setAttribute("role", "status");
@@ -1372,7 +1735,10 @@ function createView() {
     page.paintDetails(card);
     page.paintRecommendation(card.recommendation);
     page.main = main;
-    changeContent(main);
+    page.activeView = "main";
+    syncToolbarDraftBadges(page);
+    if (current === page) changeContent(main);
+    else page.suspendedNodes = [main];
   }
 
   async function loadDetails(page) {
@@ -1381,12 +1747,12 @@ function createView() {
     page.detailsStatus.replaceChildren(status("Загружаются показатели…"));
     try {
       const details = await read(url, page.controller.signal);
-      if (current === page && !page.controller.signal.aborted) {
+      if (!page.controller.signal.aborted) {
         page.paintDetails(details);
         page.paintRecommendation(details.recommendation);
       }
     } catch (error) {
-      if (current === page && !page.controller.signal.aborted) {
+      if (!page.controller.signal.aborted) {
         page.detailsStatus.replaceChildren(status("Не удалось загрузить показатели и фото.", true),
           button("Повторить загрузку", () => void loadDetails(page)));
       }
@@ -1403,14 +1769,14 @@ function createView() {
     let receivedDetails = false;
     const fail = () => {
       stream.close();
-      if (current !== page || page.controller.signal.aborted) return;
+      if (page.controller.signal.aborted) return;
       const target = receivedDetails ? page.recommendationStatus : page.detailsStatus;
       target.replaceChildren(status(receivedDetails ? "Не удалось завершить расчёт закупки." : "Не удалось загрузить показатели и фото.", true),
         button("Повторить загрузку", () => loadProgressiveDetails(page)));
     };
     stream.onerror = fail;
     stream.onmessage = ({ data }) => {
-      if (current !== page || page.controller.signal.aborted) { stream.close(); return; }
+      if (page.controller.signal.aborted) { stream.close(); return; }
       const event = JSON.parse(data);
       if (event.kind === "details") {
         page.paintDetails(event.data);
@@ -1424,46 +1790,57 @@ function createView() {
   }
 
   async function load(page) {
-    changeContent(status("Загружается карточка товара…"));
+    if (current === page) changeContent(status("Загружается карточка товара…"));
     try {
       const card = await read(page.url, page.controller.signal);
-      if (current !== page || page.controller.signal.aborted) return;
+      if (page.controller.signal.aborted) return;
       render(page, card);
       if (card.detailsPending) {
         if (card.progressiveDetails) loadProgressiveDetails(page);
         else void loadDetails(page);
       }
     } catch (error) {
-      if (current === page && !page.controller.signal.aborted) {
-        changeContent(status(error.name === "TimeoutError" ? "1С не ответила вовремя." : error.message, true),
-          button("Повторить", () => void load(page)));
+      if (!page.controller.signal.aborted) {
+        const nodes = [
+          status(error.name === "TimeoutError" ? "1С не ответила вовремя." : error.message, true),
+          button("Повторить", () => void load(page)),
+        ];
+        if (current === page) changeContent(...nodes);
+        else page.suspendedNodes = nodes;
       }
     }
   }
   const stop = () => {
-    cancelBarcodeScanner();
-    incomingPopover.close();
-    current?.detailsStream?.close();
-    current?.editRequest?.abort();
-    current?.controller.abort();
-    editButton.hidden = true;
+    destroyPage(current);
   };
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    if (closingForMinimize) {
+      closingForMinimize = false;
+      openingTrigger?.focus({ preventScroll: true });
+      openingTrigger = undefined;
+      flushDirtyList();
+      return;
+    }
     stop();
     current = undefined;
     content.replaceChildren();
     openingTrigger?.focus({ preventScroll: true });
     openingTrigger = undefined;
-    if (sessionReplacementsChanged) {
-      sessionReplacementsChanged = false;
-      document.dispatchEvent(new CustomEvent("aggregator-replacements-changed"));
-    }
+    flushDirtyList();
   });
   return {
     open(product, trigger, url) {
       if (dialog.open && current?.url === url) { dialog.scrollTop = 0; close.focus(); return; }
-      stop();
+      if (suspendedPages.has(url)) {
+        restorePage(url, trigger);
+        return;
+      }
+      if (current) {
+        if (hasAnyDraft(current)) suspendPage(current);
+        else destroyPage(current);
+        current = undefined;
+      }
       const related = url.startsWith("/api/nomenclature/") ? catalogueUrl : (row) => {
         if (!row.id || !row.cardProof) return null;
         const link = new URL(url, location.origin);
@@ -1471,10 +1848,20 @@ function createView() {
         link.searchParams.set("grant", row.cardProof);
         return link.pathname + link.search;
       };
-      current = { url, related, controller: new AbortController() };
+      current = {
+        url,
+        title: product.name || "Карточка товара",
+        related,
+        controller: new AbortController(),
+        activeView: "main",
+        scroll: 0,
+        subviewScroll: 0,
+        drafts: { split: null, merge: null, edit: null },
+        dirtyList: false,
+      };
       heading.textContent = product.name;
+      minimizeButton.hidden = !document.getElementById("nomenclature-card-dock");
       if (!dialog.open) {
-        sessionReplacementsChanged = false;
         openingTrigger = trigger;
         dialog.showModal();
       }

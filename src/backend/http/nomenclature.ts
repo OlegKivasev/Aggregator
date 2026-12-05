@@ -18,8 +18,12 @@ import {
 import {
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
+  parseCheckSplitBarcodeRequest,
   parseCreateBrandInput,
+  parseMergeContextInput,
+  parseMergeProductsInput,
   parseSaveCategoryRulesInput,
+  parseSplitProductInput,
   parseUpdateBrandInput,
   parseUpdateProductInput,
 } from "../nomenclature/product-edit-contract.ts";
@@ -153,7 +157,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[0-2])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[0-5])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -165,7 +169,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-2])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-5])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -591,6 +595,185 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           serveJson(response, 400, { code: "product_edit_failed", message: result.error || "Не удалось изменить выбранные товары." });
         } else {
           serveJson(response, 200, { ok: true, updatedCount: result.updatedCount });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/merge/context") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseMergeContextInput(await jsonBody());
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "mergeContext", productIds: input.productIds }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "mergeContext") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению карточек для объединения.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="mergeContext"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "merge_context_failed", message: result.error || "Не удалось загрузить данные для объединения." });
+        } else {
+          serveJson(response, 200, { items: result.items ?? [] });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/merge") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseMergeProductsInput(await jsonBody(32 * 1024));
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "mergeProducts",
+          targetId: input.targetId,
+          sourceIds: input.sourceIds,
+          actionId: randomUUID(),
+          transferBarcodes: input.transferBarcodes,
+          transferOemAndApplicability: input.transferOemAndApplicability,
+          transferReplacements: input.transferReplacements,
+          markForDeletion: input.markForDeletion,
+          ...(input.zeroCostPrices === undefined ? {} : { zeroCostPrices: input.zeroCostPrices }),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "mergeProducts") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует объединению карточек.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="mergeProducts"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "merge_failed", message: result.error || "Не удалось объединить карточки в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            targetId: result.targetId,
+            resortingDocumentNumbers: result.resortingDocumentNumbers ?? [],
+            movedQuantity: result.movedQuantity ?? 0,
+            mergedCount: result.mergedCount ?? 0,
+            transferredBarcodesCount: result.transferredBarcodesCount ?? 0,
+            transferredReplacementsCount: result.transferredReplacementsCount ?? 0,
+            targetName: result.targetName ?? "",
+            replacements: result.replacements ?? [],
+            stock: result.stock ?? 0,
+            stockDetails: result.stockDetails,
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/split/check-barcode") {
+      onlyMethod("GET");
+      const query = parseCheckSplitBarcodeRequest(url.searchParams);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit(query, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "checkSplitBarcode") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует проверке штрихкода.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="checkSplitBarcode"`);
+        serveJson(response, 200, {
+          barcode: result.barcode,
+          status: result.status,
+          ...(result.product ? { product: result.product } : {}),
+          ...(result.candidates ? { candidates: result.candidates } : {}),
+        });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productSplitContextRoute = /^\/api\/nomenclature\/products\/([^/]+)\/split-context$/.exec(url.pathname);
+    if (productSplitContextRoute) {
+      onlyMethod("GET");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const productId = parseUuid(productSplitContextRoute[1]);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "splitContext", productId }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "splitContext") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению данных для разделения.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="splitContext"`);
+        if (!result.ok) {
+          serveJson(response, 404, { code: "product_not_found", message: result.error || "Карточка товара недоступна в 1С." });
+        } else {
+          serveJson(response, 200, {
+            product: result.product,
+            barcodes: result.barcodes ?? [],
+            locations: result.locations ?? [],
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productSplitRoute = /^\/api\/nomenclature\/products\/([^/]+)\/split$/.exec(url.pathname);
+    if (productSplitRoute) {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseSplitProductInput(productSplitRoute[1], await jsonBody(32 * 1024));
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "splitProduct",
+          productId: input.productId,
+          actionId: randomUUID(),
+          locationKey: input.locationKey,
+          expectedFreeStock: input.expectedFreeStock,
+          ...(input.sourceBrandId === undefined ? {} : { sourceBrandId: input.sourceBrandId }),
+          linkInterchangeable: input.linkInterchangeable,
+          linkChain: input.linkChain,
+          copyOemAndApplicability: input.copyOemAndApplicability,
+          items: input.items,
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "splitProduct") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует разделению товара.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="splitProduct"`);
+        if (!result.ok) {
+          const statusCode = result.duplicateConflict ? 409 : 400;
+          serveJson(response, statusCode, {
+            code: result.duplicateConflict ? "split_duplicate_conflict" : "split_failed",
+            message: result.error || "Не удалось разделить товар в 1С.",
+            ...(result.duplicateConflict ? { duplicateConflict: result.duplicateConflict } : {}),
+          });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            productId: result.productId,
+            resortingDocumentNumber: result.resortingDocumentNumber ?? "",
+            priceDocumentNumber: result.priceDocumentNumber ?? "",
+            movedQuantity: result.movedQuantity ?? 0,
+            sourceRemainingStock: result.sourceRemainingStock ?? 0,
+            sourceName: result.sourceName ?? "",
+            sourceBrand: result.sourceBrand ?? "",
+            sourceBrandId: result.sourceBrandId ?? null,
+            linkedCount: result.linkedCount ?? 0,
+            createdOrUpdated: result.createdOrUpdated ?? [],
+            replacements: result.replacements ?? [],
+            stock: result.stock ?? 0,
+            stockDetails: result.stockDetails,
+          });
         }
       } finally { response.removeListener("close", abort); }
       return true;

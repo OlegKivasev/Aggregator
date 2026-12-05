@@ -6,8 +6,8 @@ import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js"
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=split-stock-1";
-import { bootstrapNomenclature } from "./nomenclature-ui.js?v=brand-edit-1";
-import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=split-stock-1";
+import { bootstrapNomenclature } from "./nomenclature-ui.js?v=split-5";
+import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=split-5";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
