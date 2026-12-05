@@ -28,11 +28,11 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
-  return options?.productEdit?.action === "mergeContext"
+  return options?.productEdit?.action === "splitProduct" ? 25
+    : options?.productEdit?.action === "mergeContext"
     || options?.productEdit?.action === "mergeProducts" ? 24
     : options?.productEdit?.action === "splitContext"
-    || options?.productEdit?.action === "checkSplitBarcode"
-    || options?.productEdit?.action === "splitProduct" ? 23
+    || options?.productEdit?.action === "checkSplitBarcode" ? 23
     : options?.productEdit?.action === "getBrand"
     || options?.productEdit?.action === "updateBrand" ? 22
     : options?.productEdit?.action === "categoryRules"

@@ -113,11 +113,11 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     const keyRes = await fetch(`${origin}/api/nomenclature/connection`, { method: "POST", ...json({}) });
     const { token } = await keyRes.json();
     const workerHeaders = { Authorization: `Bearer ${token}` };
-    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=24`, { headers: workerHeaders });
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=25`, { headers: workerHeaders });
 
     const workerLoop = (async () => {
       while (!stopWorker) {
-        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=24`, { headers: workerHeaders }).catch(() => null);
+        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=25`, { headers: workerHeaders }).catch(() => null);
         if (!res || !res.ok || stopWorker) break;
         const { request: job } = await res.json();
         if (!job) continue;
@@ -313,11 +313,13 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
                 assert.equal(req.items[1].mode, "new");
                 assert.equal(req.items[1].name, "Фильтр масляный | Filtron");
                 assert.equal(req.items[1].barcode, "");
+                assert.equal(req.items[1].costPrice, 410);
                 body.productEdit = {
                   action: "splitProduct",
                   productId: pSource,
                   ok: true,
                   resortingDocumentNumber: "УНФ-000777",
+                  priceDocumentNumber: "УНФ-Ц001",
                   movedQuantity: 2,
                   sourceRemainingStock: 1,
                   sourceName: "Фильтр масляный | MANN",
@@ -325,8 +327,8 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
                   sourceBrandId: brandMann,
                   linkedCount: 3,
                   createdOrUpdated: [
-                    { id: pExistingBosch, mode: "existing", name: "Фильтр масляный | Bosch", article: "0451103316", brand: "Bosch", quantityMoved: 1, barcode: "4047024111111", barcodeGenerated: false },
-                    { id: pCreatedFiltron, mode: "new", name: "Фильтр масляный | Filtron", article: "OP575", brand: "Filtron", quantityMoved: 1, barcode: "2000000000888", barcodeGenerated: true },
+                    { id: pExistingBosch, mode: "existing", name: "Фильтр масляный | Bosch", article: "0451103316", brand: "Bosch", quantityMoved: 1, barcode: "4047024111111", barcodeGenerated: false, purchasePrice: null, retailPrice: null },
+                    { id: pCreatedFiltron, mode: "new", name: "Фильтр масляный | Filtron", article: "OP575", brand: "Filtron", quantityMoved: 1, barcode: "2000000000888", barcodeGenerated: true, purchasePrice: 410, retailPrice: 620 },
                   ],
                   replacements: [
                     { id: pExistingBosch, name: "Фильтр масляный | Bosch", article: "0451103316", brand: "Bosch", automatic: false },
@@ -349,6 +351,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
                 productId: pZeroCost,
                 ok: true,
                 resortingDocumentNumber: "УНФ-000778",
+                priceDocumentNumber: "УНФ-Ц002",
                 movedQuantity: 1,
                 sourceRemainingStock: 1,
                 sourceName: "Сайлентблок передний | MANN",
@@ -356,7 +359,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
                 sourceBrandId: brandMann,
                 linkedCount: 2,
                 createdOrUpdated: [
-                  { id: pCreatedBosch, mode: "new", name: "Сайлентблок передний | Bosch", article: "SB-100", brand: "Bosch", quantityMoved: 1, barcode: "2000000000889", barcodeGenerated: true },
+                  { id: pCreatedBosch, mode: "new", name: "Сайлентблок передний | Bosch", article: "SB-100", brand: "Bosch", quantityMoved: 1, barcode: "2000000000889", barcodeGenerated: true, purchasePrice: 495, retailPrice: 740 },
                 ],
                 replacements: [
                   { id: pCreatedBosch, name: "Сайлентблок передний | Bosch", article: "SB-100", brand: "Bosch", automatic: false },
@@ -462,6 +465,12 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.equal(await firstItem.locator('input[aria-label="Наименование для товара #1"]').inputValue(), "Фильтр масляный | Bosch");
     await firstItem.locator('input[aria-label="Артикул для товара #1"]').fill("0451103316");
 
+    // Even when source has non-zero cost, purchase price MUST be visible & required for new cards!
+    assert.equal(await firstItem.locator('input[aria-label="Закупочная цена для товара #1"]').isVisible(), true);
+    await page.click('.product-split-form button[type="submit"]');
+    assert.match(await page.locator('.product-split-form [role="alert"]').textContent(), /Укажите закупочную цену/);
+    await firstItem.locator('input[aria-label="Закупочная цена для товара #1"]').fill("520");
+
     // Add Item #2: Filtron OP575 (empty barcode => auto EAN-13!)
     await page.click(".product-split-add-row");
     const secondItem = page.locator(".product-split-item").nth(1);
@@ -469,6 +478,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     await secondItem.locator(".product-card-brand-option:has-text('Filtron')").click();
     assert.equal(await secondItem.locator('input[aria-label="Наименование для товара #2"]').inputValue(), "Фильтр масляный | Filtron");
     await secondItem.locator('input[aria-label="Артикул для товара #2"]').fill("OP575");
+    await secondItem.locator('input[aria-label="Закупочная цена для товара #2"]').fill("410");
 
     // First submit triggers 409 duplicateConflict
     await page.click('.product-split-form button[type="submit"]');
@@ -480,6 +490,9 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     await page.waitForSelector(".product-split-result");
     const resultText = await page.locator(".product-split-result").textContent();
     assert.match(resultText, /УНФ-000777/);
+    assert.match(resultText, /установка цен № УНФ-Ц001/);
+    assert.match(resultText, /закуп 410,00/);
+    assert.match(resultText, /розница 620,00/);
     assert.match(resultText, /Создан новый EAN-13: 2000000000888/);
 
     // Return to source card -> 0 extra GETs, updated replacements immediately visible
@@ -583,7 +596,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     const pricingSummary = await mobileItem.locator(".product-split-pricing-summary").textContent();
     assert.match(pricingSummary, /495,00/);
     await mobileItem.locator(".product-split-pricing-summary button:has-text('Взять мин.')").click();
-    assert.equal(await mobileItem.locator('input[aria-label="Цена оприходования для товара #1"]').inputValue(), "495");
+    assert.equal(await mobileItem.locator('input[aria-label="Закупочная цена для товара #1"]').inputValue(), "495");
 
     if (process.env.SPLIT_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-split-form.png") });

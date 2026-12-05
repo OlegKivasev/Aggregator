@@ -9,7 +9,7 @@ import {
   replaceBrandSuffix,
 } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
-import { renderProductSplitView } from "./product-split-ui.js?v=split-3";
+import { renderProductSplitView } from "./product-split-ui.js?v=split-4";
 import { renderProductMergeView } from "./product-merge-ui.js?v=split-3";
 
 let cachedCategories = null;

@@ -261,7 +261,7 @@ export function renderProductSplitView({
     distributionNote.setAttribute("aria-live", "polite");
 
     const zeroCostBanner = el("p",
-      "У исходной карточки нулевая себестоимость на этом складе. Укажите цену оприходования (₽) для каждой переносимой позиции — для ориентира используйте «Проценку».",
+      "У исходной карточки нулевая себестоимость на этом складе. Укажите закупочную цену (₽) для каждой переносимой позиции — для ориентира используйте «Быструю проценку».",
       "product-split-warning");
     zeroCostBanner.hidden = true;
     const orderWarehouseBanner = el("p",
@@ -454,7 +454,7 @@ export function renderProductSplitView({
     copyOemOpt.label.hidden = !product.hasOemOrApplicability;
 
     const rulesNote = el("p",
-      "Цены исходной карточки не копируются. Для новых карточек без заводского штрихкода 1С сразу создаст новый EAN-13.",
+      "Цены исходной карточки не копируются. По указанной закупочной цене 1С проведёт «Установку цен», автоматически рассчитает розничную/безнал и оприходует остаток. Без заводского штрихкода создастся новый EAN-13.",
       "product-card-muted product-card-edit-hint");
 
     optionsBox.append(linkOpt.label, chainOpt.label, copyOemOpt.label, rulesNote);
@@ -531,7 +531,7 @@ export function renderProductSplitView({
       for (const row of rows) {
         const entry = rowControls.get(row.uid);
         if (!entry) continue;
-        const needPrice = zeroCost && normalizeQty(Number(row.quantity) || 0) > 0;
+        const needPrice = row.mode === "new" || (zeroCost && normalizeQty(Number(row.quantity) || 0) > 0);
         entry.costField.hidden = !needPrice;
         entry.costInput.required = needPrice;
         if (entry.takeRestBtn) {
@@ -1165,10 +1165,14 @@ export function renderProductSplitView({
           cardNode.append(brandField, articleField, nameField, barcodeField);
         }
 
-        // Cost price (required only on zero-cost location) + Quick pricing trigger
+        // Purchase price (always required for new cards; required for existing cards on zero-cost stock) + Quick pricing trigger
         const pricingArea = el("div", undefined, "product-split-price-area");
         const costField = el("label", undefined, "product-card-edit-field product-split-cost-field");
-        costField.append(el("span", "Цена оприходования, ₽", "product-card-edit-label"));
+        costField.append(el(
+          "span",
+          row.mode === "new" ? "Закупочная цена, ₽" : "Закупочная цена (оприходование), ₽",
+          "product-card-edit-label",
+        ));
         const costInput = el("input");
         costInput.type = "number";
         costInput.min = "0.01";
@@ -1176,11 +1180,14 @@ export function renderProductSplitView({
         costInput.inputMode = "decimal";
         costInput.placeholder = "Например: 550";
         costInput.value = row.costPrice;
-        costInput.setAttribute("aria-label", `Цена оприходования для товара #${index + 1}`);
+        costInput.setAttribute("aria-label", `Закупочная цена для товара #${index + 1}`);
         costInput.addEventListener("input", () => {
           row.costPrice = costInput.value;
         });
         costField.append(costInput);
+        if (row.mode === "new") {
+          costField.append(el("span", "1С проведёт «Установку цен», рассчитает розницу/безнал и оприходует по этой цене.", "product-card-muted product-card-edit-hint"));
+        }
         rowControls.set(row.uid, { costField, costInput, takeRestBtn });
 
         const quickPricingHost = el("div", undefined, "product-split-pricing-host");
@@ -1304,7 +1311,8 @@ export function renderProductSplitView({
           if (zeroCost && qty > 0) {
             const parsed = Number(String(row.costPrice ?? "").replace(",", "."));
             if (!Number.isFinite(parsed) || parsed <= 0) {
-              showFeedback(`Укажите цену оприходования больше 0 для позиции ${i + 1} (можно проверить через «Быструю проценку»).`, true);
+              showFeedback(`Укажите закупочную цену больше 0 для позиции ${i + 1} (можно проверить через «Быструю проценку»).`, true);
+              rowControls.get(row.uid)?.costInput?.focus();
               return;
             }
             costPrice = Math.round(parsed * 100) / 100;
@@ -1347,15 +1355,13 @@ export function renderProductSplitView({
             }
             seenBarcodes.set(barcode, i + 1);
           }
-          let costPrice;
-          if (zeroCost && qty > 0) {
-            const parsed = Number(String(row.costPrice ?? "").replace(",", "."));
-            if (!Number.isFinite(parsed) || parsed <= 0) {
-              showFeedback(`Укажите цену оприходования больше 0 для позиции ${i + 1} (можно проверить через «Быструю проценку»).`, true);
-              return;
-            }
-            costPrice = Math.round(parsed * 100) / 100;
+          const parsedPrice = Number(String(row.costPrice ?? "").replace(",", "."));
+          if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+            showFeedback(`Укажите закупочную цену больше 0 для позиции ${i + 1} (можно посмотреть через «Быструю проценку»).`, true);
+            rowControls.get(row.uid)?.costInput?.focus();
+            return;
           }
+          const costPrice = Math.round(parsedPrice * 100) / 100;
           payloadItems.push({
             mode: "new",
             quantity: qty,
@@ -1364,7 +1370,7 @@ export function renderProductSplitView({
             brandId: row.brandId,
             barcode,
             transferBarcodeFromSource: Boolean(row.transferBarcodeFromSource),
-            ...(costPrice === undefined ? {} : { costPrice }),
+            costPrice,
           });
         }
       }
@@ -1430,6 +1436,9 @@ export function renderProductSplitView({
     if (result.resortingDocumentNumber) {
       headlineParts.push(`пересортица № ${result.resortingDocumentNumber}`);
     }
+    if (result.priceDocumentNumber) {
+      headlineParts.push(`установка цен № ${result.priceDocumentNumber}`);
+    }
     if (result.movedQuantity > 0) {
       headlineParts.push(`перенесено ${fmtQty(result.movedQuantity)}`);
     }
@@ -1449,6 +1458,8 @@ export function renderProductSplitView({
         item.brand,
         item.article && `арт. ${item.article}`,
         item.quantityMoved > 0 && `перенесено ${fmtQty(item.quantityMoved)}`,
+        Number.isFinite(item.purchasePrice) && item.purchasePrice > 0 && `закуп ${formatPrice(item.purchasePrice)}`,
+        Number.isFinite(item.retailPrice) && item.retailPrice > 0 && `розница ${formatPrice(item.retailPrice)}`,
       ].filter(Boolean);
       cardRow.append(titleBtn, el("span", metaParts.join(", "), "product-card-muted"));
       if (item.barcode) {

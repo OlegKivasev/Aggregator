@@ -71,7 +71,7 @@ test("split product contracts validate requests, limits, conflicts and 1C respon
   assert.equal(parsed.items[0].article, "0451103316");
   assert.equal(parsed.items[0].costPrice, 540.5);
 
-  // Zero-stock split without locationKey is valid
+  // Zero-stock split without locationKey is valid (new card still requires purchase costPrice!)
   const zeroStock = parseSplitProductInput(sourceId, {
     locationKey: null,
     expectedFreeStock: 0,
@@ -79,23 +79,28 @@ test("split product contracts validate requests, limits, conflicts and 1C respon
     linkChain: false,
     copyOemAndApplicability: false,
     items: [
-      { mode: "new", quantity: 0, name: "Фильтр | Filtron", article: "OP575", brandId, barcode: "", transferBarcodeFromSource: false },
+      { mode: "new", quantity: 0, name: "Фильтр | Filtron", article: "OP575", brandId, barcode: "", transferBarcodeFromSource: false, costPrice: 380 },
     ],
   });
   assert.equal(zeroStock.locationKey, null);
+  assert.equal(zeroStock.items[0].costPrice, 380);
 
   // Rejections
   assert.throws(() => parseSplitProductInput(sourceId, {
+    locationKey, expectedFreeStock: 2,
+    items: [{ mode: "new", quantity: 1, name: "X", article: "A1", brandId, barcode: "", transferBarcodeFromSource: false }],
+  })); // missing purchase costPrice for new card
+  assert.throws(() => parseSplitProductInput(sourceId, {
     locationKey, expectedFreeStock: 1,
-    items: [{ mode: "new", quantity: 2, name: "X", article: "A1", brandId, barcode: "", transferBarcodeFromSource: false }],
+    items: [{ mode: "new", quantity: 2, name: "X", article: "A1", brandId, barcode: "", transferBarcodeFromSource: false, costPrice: 100 }],
   })); // exceeds expectedFreeStock
   assert.throws(() => parseSplitProductInput(sourceId, {
     locationKey: null, expectedFreeStock: 2,
-    items: [{ mode: "new", quantity: 1, name: "X", article: "A1", brandId, barcode: "", transferBarcodeFromSource: false }],
+    items: [{ mode: "new", quantity: 1, name: "X", article: "A1", brandId, barcode: "", transferBarcodeFromSource: false, costPrice: 100 }],
   })); // moved > 0 without locationKey
   assert.throws(() => parseSplitProductInput(sourceId, {
     locationKey, expectedFreeStock: 2,
-    items: [{ mode: "new", quantity: 1, name: "X", article: "A1", brandId: null, barcode: "", transferBarcodeFromSource: false }],
+    items: [{ mode: "new", quantity: 1, name: "X", article: "A1", brandId: null, barcode: "", transferBarcodeFromSource: false, costPrice: 100 }],
   })); // article without brand
   assert.throws(() => parseSplitProductInput(sourceId, {
     locationKey, expectedFreeStock: 2,
@@ -111,8 +116,8 @@ test("split product contracts validate requests, limits, conflicts and 1C respon
   assert.throws(() => parseSplitProductInput(sourceId, {
     locationKey, expectedFreeStock: 2,
     items: [
-      { mode: "new", quantity: 1, name: "A", article: "A1", brandId, barcode: "4600000000001", transferBarcodeFromSource: false },
-      { mode: "new", quantity: 1, name: "B", article: "A2", brandId, barcode: "4600000000001", transferBarcodeFromSource: false },
+      { mode: "new", quantity: 1, name: "A", article: "A1", brandId, barcode: "4600000000001", transferBarcodeFromSource: false, costPrice: 100 },
+      { mode: "new", quantity: 1, name: "B", article: "A2", brandId, barcode: "4600000000001", transferBarcodeFromSource: false, costPrice: 100 },
     ],
   })); // duplicate barcode
   assert.throws(() => parseSplitProductInput(sourceId, {
@@ -120,14 +125,14 @@ test("split product contracts validate requests, limits, conflicts and 1C respon
     items: [{ mode: "existing", targetId, quantity: 1, costPrice: 0 }],
   })); // non-positive costPrice
 
-  // Required worker version is 23
+  // Required worker version: 23 for context/barcode, 25 for splitProduct (with УстановкаЦенНоменклатуры)
   const sort = { field: "id", direction: "asc" };
   assert.equal(stockRequiredVersion("", sort, { availability: "all", priceType: null, productEdit: { action: "splitContext", productId: sourceId } }), 23);
   assert.equal(stockRequiredVersion("", sort, { availability: "all", priceType: null, productEdit: { action: "checkSplitBarcode", sourceId, barcode: "123" } }), 23);
   assert.equal(stockRequiredVersion("", sort, {
     availability: "all", priceType: null,
     productEdit: { ...parsed, action: "splitProduct", actionId: randomUUID() },
-  }), 23);
+  }), 25);
 
   // Duplicate conflict response parsing
   const conflictResult = parseProductEditResult({
@@ -297,8 +302,24 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
     assert.equal(bcRes.status, 200);
     assert.equal((await bcRes.json()).status, "existing");
 
-    // 3. POST split returns 409 on duplicateConflict and has 60s TTL
-    const conflictRes = await runWithV23(
+    // 3. POST split requires v25; register v25 worker for splitProduct tests
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=25`, { headers: workerHeaders });
+    const runWithV25 = async (browserFetch, handleJob) => {
+      const browserPromise = browserFetch();
+      const pollRes = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=2&stock=25`, { headers: workerHeaders });
+      const { request: job } = await pollRes.json();
+      assert.ok(job, "v25 worker should claim job");
+      const resultPayload = handleJob(job);
+      const completeRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+        method: "POST",
+        ...json({ requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, ...resultPayload }, workerHeaders),
+      });
+      assert.equal(completeRes.status, 200);
+      return browserPromise;
+    };
+
+    // POST split returns 409 on duplicateConflict and has 60s TTL
+    const conflictRes = await runWithV25(
       () => fetch(`${origin}/api/nomenclature/products/${sourceId}/split`, {
         method: "POST",
         ...json({
@@ -342,8 +363,8 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
     assert.equal(conflictPayload.code, "split_duplicate_conflict");
     assert.equal(conflictPayload.duplicateConflict.existingProduct.id, targetId);
 
-    // 4. POST split success
-    const okRes = await runWithV23(
+    // 4. POST split success (with priceDocumentNumber + purchasePrice/retailPrice)
+    const okRes = await runWithV25(
       () => fetch(`${origin}/api/nomenclature/products/${sourceId}/split`, {
         method: "POST",
         ...json({
@@ -373,6 +394,7 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
           productId: sourceId,
           ok: true,
           resortingDocumentNumber: "0000-000145",
+          priceDocumentNumber: "0000-000881",
           movedQuantity: 2,
           sourceRemainingStock: 1,
           sourceName: "Фильтр масляный | MANN",
@@ -380,8 +402,8 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
           sourceBrandId: null,
           linkedCount: 3,
           createdOrUpdated: [
-            { id: targetId, mode: "existing", name: "Фильтр масляный | Bosch", article: "0451103316", brand: "Bosch", quantityMoved: 1, barcode: "4047024123456", barcodeGenerated: false },
-            { id: createdId, mode: "new", name: "Фильтр масляный | Filtron", article: "OP575", brand: "Filtron", quantityMoved: 1, barcode: "2000000000999", barcodeGenerated: true },
+            { id: targetId, mode: "existing", name: "Фильтр масляный | Bosch", article: "0451103316", brand: "Bosch", quantityMoved: 1, barcode: "4047024123456", barcodeGenerated: false, purchasePrice: 520, retailPrice: 780 },
+            { id: createdId, mode: "new", name: "Фильтр масляный | Filtron", article: "OP575", brand: "Filtron", quantityMoved: 1, barcode: "2000000000999", barcodeGenerated: true, purchasePrice: 410, retailPrice: 620 },
           ],
           replacements: [
             { id: targetId, name: "Фильтр масляный | Bosch", article: "0451103316", brand: "Bosch", automatic: false },
@@ -403,8 +425,11 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
     const okData = await okRes.json();
     assert.equal(okData.ok, true);
     assert.equal(okData.resortingDocumentNumber, "0000-000145");
+    assert.equal(okData.priceDocumentNumber, "0000-000881");
     assert.equal(okData.createdOrUpdated[1].barcode, "2000000000999");
     assert.equal(okData.createdOrUpdated[1].barcodeGenerated, true);
+    assert.equal(okData.createdOrUpdated[1].purchasePrice, 410);
+    assert.equal(okData.createdOrUpdated[1].retailPrice, 620);
 
     // 5. Merge contract validation & HTTP routes (require worker v24)
     const dupA = randomUUID();
@@ -428,36 +453,15 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
     assert.throws(() => parseMergeProductsInput({ targetId: sourceId, sourceIds: [sourceId] })); // target in sources
     assert.throws(() => parseMergeProductsInput({ targetId: sourceId, sourceIds: [dupA], zeroCostPrices: { [dupA]: 0 } }));
 
-    // Merge requires worker v24; v23 must return 503 stock_unsupported
-    const mergeV23 = await fetch(`${origin}/api/nomenclature/merge/context`, {
-      method: "POST",
-      ...json({ productIds: [sourceId, dupA] }, { Cookie: userCookie }),
-    });
-    assert.equal(mergeV23.status, 503);
-    assert.equal((await mergeV23.json()).code, "stock_unsupported");
-
-    // User without nomenclature gets 403 on merge
+    // Merge requires worker v24; test with v23 rejection using a separate server is already covered above;
+    // here worker v25 handles both mergeContext and mergeProducts cleanly.
     const mergeForbidden = await fetch(`${origin}/api/nomenclature/merge`, {
       method: "POST",
       ...json({ targetId: sourceId, sourceIds: [dupA] }, { Cookie: noPermCookie }),
     });
     assert.equal(mergeForbidden.status, 403);
 
-    // Register v24 worker
-    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=24`, { headers: workerHeaders });
-    const runWithV24 = async (browserFetch, handleJob) => {
-      const browserPromise = browserFetch();
-      const pollRes = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=2&stock=24`, { headers: workerHeaders });
-      const { request: job } = await pollRes.json();
-      assert.ok(job, "v24 worker should claim job");
-      const resultPayload = handleJob(job);
-      const completeRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
-        method: "POST",
-        ...json({ requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, ...resultPayload }, workerHeaders),
-      });
-      assert.equal(completeRes.status, 200);
-      return browserPromise;
-    };
+    const runWithV24 = runWithV25;
 
     const mergeCtxRes = await runWithV24(
       () => fetch(`${origin}/api/nomenclature/merge/context`, {

@@ -77,7 +77,7 @@ export type SplitItemInput =
     brandId: string | null;
     barcode: string;
     transferBarcodeFromSource: boolean;
-    costPrice?: number;
+    costPrice: number;
   }
   | {
     mode: "existing";
@@ -95,6 +95,8 @@ export interface SplitResultItem {
   quantityMoved: number;
   barcode: string;
   barcodeGenerated: boolean;
+  purchasePrice?: number | null;
+  retailPrice?: number | null;
 }
 
 export interface SplitDuplicateConflict {
@@ -245,6 +247,7 @@ export type ProductEditResult =
     error?: string;
     duplicateConflict?: SplitDuplicateConflict;
     resortingDocumentNumber?: string;
+    priceDocumentNumber?: string;
     movedQuantity?: number;
     sourceRemainingStock?: number;
     sourceName?: string;
@@ -593,6 +596,9 @@ export function parseSplitProductInput(productId: string, body: unknown): {
     if (typeof transferBarcodeFromSource !== "boolean") {
       throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр переноса штрихкода.");
     }
+    if (costPrice === undefined) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Укажите закупочную цену больше нуля для новой карточки товара.");
+    }
     return {
       mode: "new",
       quantity,
@@ -601,7 +607,7 @@ export function parseSplitProductInput(productId: string, body: unknown): {
       brandId,
       barcode,
       transferBarcodeFromSource: barcode ? transferBarcodeFromSource : false,
-      ...(costPrice === undefined ? {} : { costPrice }),
+      costPrice,
     };
   });
   if (totalQuantity > 0 && !locationKey) {
@@ -862,11 +868,18 @@ function parseSplitProductMeta(value: unknown): SplitProductMeta {
 
 function parseSplitResultItem(value: unknown): SplitResultItem {
   const row = objectFields(value, [
-    "id", "mode", "name", "article", "brand", "quantityMoved", "barcode", "barcodeGenerated",
+    "id", "mode", "name", "article", "brand", "quantityMoved", "barcode", "barcodeGenerated", "purchasePrice", "retailPrice",
   ]);
   if ((row.mode !== "new" && row.mode !== "existing") || typeof row.barcodeGenerated !== "boolean") {
     return invalid();
   }
+  const optionalPrice = (raw: unknown): number | null | undefined => {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    return nonNegativeNumber(raw);
+  };
+  const purchasePrice = optionalPrice(row.purchasePrice);
+  const retailPrice = optionalPrice(row.retailPrice);
   return {
     id: parseUuid(row.id),
     mode: row.mode,
@@ -876,6 +889,8 @@ function parseSplitResultItem(value: unknown): SplitResultItem {
     quantityMoved: nonNegativeNumber(row.quantityMoved),
     barcode: text(row.barcode, 200, true),
     barcodeGenerated: row.barcodeGenerated,
+    ...(purchasePrice === undefined ? {} : { purchasePrice }),
+    ...(retailPrice === undefined ? {} : { retailPrice }),
   };
 }
 
@@ -918,7 +933,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "category", "categoryId", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
     "previousName", "updatedProductsCount",
     "product", "barcodes", "locations", "barcode", "status", "candidates",
-    "duplicateConflict", "resortingDocumentNumber", "movedQuantity", "sourceRemainingStock",
+    "duplicateConflict", "resortingDocumentNumber", "priceDocumentNumber", "movedQuantity", "sourceRemainingStock",
     "sourceName", "sourceBrand", "sourceBrandId", "linkedCount", "createdOrUpdated",
     "targetId", "resortingDocumentNumbers", "mergedCount", "transferredBarcodesCount",
     "transferredReplacementsCount", "targetName",
@@ -1160,6 +1175,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     }
     if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
     const resortingDocumentNumber = fields.resortingDocumentNumber === undefined ? "" : text(fields.resortingDocumentNumber, 100, true);
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined ? "" : text(fields.priceDocumentNumber, 100, true);
     const movedQuantity = nonNegativeNumber(fields.movedQuantity);
     const sourceRemainingStock = nonNegativeNumber(fields.sourceRemainingStock);
     const sourceName = text(fields.sourceName, 500, false);
@@ -1187,6 +1203,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       productId,
       ok: true,
       resortingDocumentNumber,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
       movedQuantity,
       sourceRemainingStock,
       sourceName,
