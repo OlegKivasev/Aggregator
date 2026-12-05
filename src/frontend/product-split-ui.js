@@ -23,9 +23,20 @@ const compactKey = (value) => String(value ?? "")
   .replace(/Ё/g, "Е")
   .replace(/[^0-9A-ZА-Я]/g, "");
 
-function formatNameWithBrand(baseName, brandName, maxLength = 100) {
-  const base = String(baseName ?? "").trim();
-  const brand = String(brandName ?? "").trim();
+function formatNameWithBrand(rawName, nextBrand, previousBrand = "", maxLength = 100) {
+  const brand = String(nextBrand ?? "").trim();
+  const prev = String(previousBrand ?? "").trim();
+  let base = String(rawName ?? "").trim();
+  const currentKey = compactKey(brand);
+  const previousKey = compactKey(prev);
+  let divider = base.lastIndexOf("|");
+  while (divider >= 0) {
+    const tail = base.slice(divider + 1).trim();
+    const tailKey = compactKey(tail);
+    if (tail && (!tailKey || (tailKey !== currentKey && tailKey !== previousKey))) break;
+    base = base.slice(0, divider).trimEnd();
+    divider = base.lastIndexOf("|");
+  }
   if (!brand) return base.slice(0, maxLength);
   if (!base) return brand.slice(0, maxLength);
   const suffix = ` | ${brand}`;
@@ -46,6 +57,35 @@ function btn(text, onClick, className = "product-card-action") {
   node.type = "button";
   node.addEventListener("click", onClick);
   return node;
+}
+
+function createBarcodeIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.6");
+  svg.setAttribute("stroke-linecap", "round");
+  const paths = [
+    "M2.5 5.5V4a1.5 1.5 0 0 1 1.5-1.5h1.5",
+    "M14.5 2.5H16A1.5 1.5 0 0 1 17.5 4v1.5",
+    "M17.5 14.5V16a1.5 1.5 0 0 1-1.5 1.5h-1.5",
+    "M5.5 17.5H4A1.5 1.5 0 0 1 2.5 16v-1.5",
+    "M6 6v8",
+    "M9 6v8",
+    "M12 6v8",
+    "M14.5 6v8",
+  ];
+  for (const d of paths) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
 }
 
 function canUseQuickPricing() {
@@ -72,11 +112,11 @@ function formatLocationLabel(loc, showOrg) {
   const parts = [];
   if (showOrg && loc.organizationName) parts.push(loc.organizationName);
   if (loc.warehouseName) parts.push(loc.warehouseName);
-  if (loc.cellName) parts.push(`яч. ${loc.cellName}`);
+  if (loc.cellName) parts.push(`ячейка ${loc.cellName}`);
   const stockInfo = loc.reservedStock > 0
     ? `свободно ${quantityFormat.format(loc.freeStock)} из ${quantityFormat.format(loc.physicalStock)}`
     : `${quantityFormat.format(loc.freeStock)}`;
-  return `${parts.join(" · ")} (${stockInfo})`;
+  return `${parts.join(", ")} (${stockInfo})`;
 }
 
 export function renderProductSplitView({
@@ -91,6 +131,7 @@ export function renderProductSplitView({
   onCancel,
 }) {
   const viewAbort = new AbortController();
+  let rowsAbort = new AbortController();
   const combinedSignal = () => AbortSignal.any([signal, viewAbort.signal]);
   const activeStreams = new Set();
   const closeAllStreams = () => {
@@ -101,6 +142,7 @@ export function renderProductSplitView({
   };
   signal.addEventListener("abort", () => {
     closeAllStreams();
+    rowsAbort.abort();
     viewAbort.abort();
   }, { once: true });
 
@@ -159,6 +201,7 @@ export function renderProductSplitView({
 
     let sourceBrandId = product.brandId ?? null;
     let sourceBrandName = product.brand || "";
+    let sourceBrandQuery = sourceBrandName;
     const allowSourceBrandPick = !product.brandId;
 
     let rowSeq = 0;
@@ -170,6 +213,7 @@ export function renderProductSplitView({
         quantity: defaultQty,
         brandId: null,
         brandName: "",
+        brandQuery: "",
         brandSynonyms: "",
         article: "",
         name: product.baseName || product.name,
@@ -190,28 +234,42 @@ export function renderProductSplitView({
     const form = el("form", undefined, "product-split-form");
     form.noValidate = true;
 
-    // 1. Sticky summary header
-    const summaryBox = el("div", undefined, "product-split-summary");
-    const summaryTitle = el("div", undefined, "product-split-summary-title");
-    summaryTitle.append(
-      el("strong", product.name),
-      el("span", [product.article && `Арт. ${product.article}`, product.brand || "Без бренда"].filter(Boolean).join(" · "), "product-card-muted"),
-    );
-
+    // 1. Top stock & warehouse summary (non-sticky so it never collides with sticky dialog header)
+    const summaryBox = el("section", undefined, "product-split-summary");
     const locationHost = el("div", undefined, "product-split-location");
-    const distributionBar = el("div", undefined, "product-split-distribution");
-    distributionBar.setAttribute("role", "status");
-    distributionBar.setAttribute("aria-live", "polite");
+
+    const metricsGrid = el("div", undefined, "product-split-metrics");
+    const makeMetric = (labelText) => {
+      const box = el("div", undefined, "product-split-metric");
+      const caption = el("span", labelText, "product-split-metric-label");
+      const val = el("strong", "0", "product-split-metric-value");
+      box.append(caption, val);
+      return { box, val };
+    };
+    const metricFree = makeMetric("Свободно");
+    const metricMoved = makeMetric("Переносим");
+    const metricRemain = makeMetric("Остаётся");
+    metricsGrid.append(metricFree.box, metricMoved.box, metricRemain.box);
+
+    const meterTrack = el("div", undefined, "product-split-meter");
+    meterTrack.setAttribute("aria-hidden", "true");
+    const meterFill = el("div", undefined, "product-split-meter-fill");
+    meterTrack.append(meterFill);
+
+    const distributionNote = el("p", "", "product-split-distribution-note");
+    distributionNote.setAttribute("role", "status");
+    distributionNote.setAttribute("aria-live", "polite");
+
     const zeroCostBanner = el("p",
-      "У исходной карточки нулевая себестоимость на выбранном складе. Укажите цену оприходования (₽) для каждого переносимого товара — для ориентира доступна «Быстрая проценка».",
+      "У исходной карточки нулевая себестоимость на этом складе. Укажите цену оприходования (₽) для каждой переносимой позиции — для ориентира используйте «Проценку».",
       "product-split-warning");
     zeroCostBanner.hidden = true;
     const orderWarehouseBanner = el("p",
-      "Выбранный склад является ордерным — перенос остатков по нему нужно оформить в 1С (можно только создать и связать карточки с количеством 0).",
+      "Выбранный склад является ордерным: перенос остатков по нему оформляется в 1С. Здесь можно создать и связать карточки с количеством 0.",
       "product-split-warning");
     orderWarehouseBanner.hidden = true;
 
-    summaryBox.append(summaryTitle, locationHost, distributionBar, zeroCostBanner, orderWarehouseBanner);
+    summaryBox.append(locationHost, metricsGrid, meterTrack, distributionNote, zeroCostBanner, orderWarehouseBanner);
 
     const currentFreeStock = () => (selectedLocation && !selectedLocation.isOrderWarehouse ? selectedLocation.freeStock : 0);
     const totalMoved = () => {
@@ -224,21 +282,20 @@ export function renderProductSplitView({
     const paintLocationControls = () => {
       locationHost.replaceChildren();
       if (!locations.length) {
-        locationHost.append(el("p", "Свободного остатка на складах нет — карточки будут созданы и связаны без документа пересортицы.", "product-card-muted"));
+        locationHost.append(el("p", "На складах нет свободного остатка: будут созданы и связаны карточки без документа пересортицы.", "product-card-muted product-split-location-text"));
         return;
       }
       if (locations.length === 1) {
         const loc = locations[0];
         const parts = [`Склад: ${loc.warehouseName || "—"}`];
-        if (loc.cellName) parts.push(`Ячейка: ${loc.cellName}`);
+        if (loc.cellName) parts.push(`ячейка ${loc.cellName}`);
         if (showOrg && loc.organizationName) parts.push(loc.organizationName);
-        parts.push(`Свободно: ${fmtQty(loc.freeStock)}`);
-        if (loc.reservedStock > 0) parts.push(`В резерве: ${fmtQty(loc.reservedStock)}`);
-        locationHost.append(el("p", parts.join(" · "), "product-split-location-text"));
+        if (loc.reservedStock > 0) parts.push(`в резерве ${fmtQty(loc.reservedStock)}`);
+        locationHost.append(el("p", parts.join(", "), "product-split-location-text"));
         return;
       }
       const label = el("label", undefined, "product-card-edit-field");
-      label.append(el("span", "Склад / ячейка источника остатка", "product-card-edit-label"));
+      label.append(el("span", "Склад и ячейка списания", "product-card-edit-label"));
       const select = el("select", undefined, "product-split-location-select");
       for (const loc of locations) {
         select.append(new Option(formatLocationLabel(loc, showOrg), loc.key));
@@ -252,27 +309,24 @@ export function renderProductSplitView({
       locationHost.append(label);
     };
 
-    // 2. Source card section ("Остаётся на текущей карточке")
+    // 2. Optional source-card brand picker (ONLY shown when source card currently has empty brand)
     const sourceSection = el("section", undefined, "product-split-source");
-    const sourceHead = el("div", undefined, "product-split-source-head");
-    const sourceRemainingText = el("strong", "", "product-split-source-remaining");
-    sourceHead.append(el("span", "Остаётся на исходной карточке", "product-card-edit-label"), sourceRemainingText);
-    sourceSection.append(sourceHead);
+    sourceSection.hidden = !allowSourceBrandPick;
 
-    let sourceBrandCleanup = () => {};
     if (allowSourceBrandPick) {
       const sourceBrandBlock = el("div", undefined, "product-split-source-brand");
       const sourceBrandLabel = el("label", undefined, "product-card-edit-field");
-      sourceBrandLabel.append(el("span", "Назначить бренд исходной карточке (необязательно)", "product-card-edit-label"));
+      sourceBrandLabel.append(el("span", "Бренд исходной карточки (сейчас не указан)", "product-card-edit-label"));
       const sourceBrandWrap = el("div", undefined, "product-card-brand-input-wrap");
       const sourceBrandInput = el("input");
       sourceBrandInput.type = "search";
       sourceBrandInput.maxLength = 100;
       sourceBrandInput.autocomplete = "off";
-      sourceBrandInput.placeholder = "У исходной карточки бренд пуст — можно выбрать…";
+      sourceBrandInput.placeholder = "Выберите бренд (необязательно)";
       const sourceBrandClear = btn("×", () => {
         sourceBrandId = null;
         sourceBrandName = "";
+        sourceBrandQuery = "";
         sourceBrandInput.value = "";
         sourceBrandClear.hidden = true;
         sourceBrandStatus.textContent = "";
@@ -289,6 +343,7 @@ export function renderProductSplitView({
         onCreated: (created) => {
           sourceBrandId = created.id;
           sourceBrandName = created.name;
+          sourceBrandQuery = created.name;
           sourceBrandInput.value = created.name;
           sourceBrandClear.hidden = false;
           sourceBrandStatus.textContent = `Выбран бренд: ${created.name}`;
@@ -296,7 +351,7 @@ export function renderProductSplitView({
         },
       });
       sourceBrandLabel.append(sourceBrandWrap);
-      sourceBrandBlock.append(sourceBrandLabel, sourceBrandStatus, sourceBrandList, sourceBrandCreator.element);
+      sourceBrandBlock.append(sourceBrandLabel, sourceBrandStatus, sourceBrandList, sourceBrandCreator.triggerButton, sourceBrandCreator.panel);
       sourceSection.append(sourceBrandBlock);
 
       let sbTimer = null;
@@ -320,6 +375,7 @@ export function renderProductSplitView({
             sourceBrandList.append(btn(item.name, () => {
               sourceBrandId = item.id;
               sourceBrandName = item.name;
+              sourceBrandQuery = item.name;
               sourceBrandInput.value = item.name;
               sourceBrandClear.hidden = false;
               sourceBrandStatus.textContent = `Выбран бренд: ${item.name}`;
@@ -335,7 +391,8 @@ export function renderProductSplitView({
       };
       sourceBrandInput.addEventListener("input", () => {
         clearTimeout(sbTimer);
-        const q = sourceBrandInput.value.trim();
+        sourceBrandQuery = sourceBrandInput.value;
+        const q = sourceBrandQuery.trim();
         if (!q || q !== sourceBrandName) {
           sourceBrandId = null;
           sourceBrandClear.hidden = !q;
@@ -345,8 +402,7 @@ export function renderProductSplitView({
       sourceBrandInput.addEventListener("focus", () => {
         if (!sourceBrandList.childElementCount) void runSourceBrandSearch();
       });
-      sourceBrandCleanup = () => { clearTimeout(sbTimer); sbCtrl?.abort(); };
-      viewAbort.signal.addEventListener("abort", sourceBrandCleanup, { once: true });
+      viewAbort.signal.addEventListener("abort", () => { clearTimeout(sbTimer); sbCtrl?.abort(); }, { once: true });
     }
 
     // 3. Separated items list
@@ -375,13 +431,13 @@ export function renderProductSplitView({
     };
 
     const linkOpt = makeCheckbox(
-      "Связать все разделённые товары как взаимозаменяемые",
-      "Между исходной и всеми отделёнными карточками создадутся двусторонние связи.",
+      "Связать разделённые товары как взаимозаменяемые",
+      "Создадутся двусторонние связи между исходной и всеми отделёнными карточками.",
       true,
     );
     const chainOpt = makeCheckbox(
-      "Объединить по цепочке с текущими заменами исходной карточки",
-      "Новые карточки сразу войдут в существующую группу аналогов.",
+      "Объединить по цепочке с текущими заменами",
+      "Новые карточки сразу войдут в существующую группу аналогов исходного товара.",
       true,
     );
     chainOpt.label.classList.add("product-split-option-nested");
@@ -391,14 +447,14 @@ export function renderProductSplitView({
     });
 
     const copyOemOpt = makeCheckbox(
-      "Скопировать OEM-артикулы и применяемость в новые карточки",
+      "Скопировать OEM-артикулы и применяемость",
       "Новые карточки получат те же OEM-кроссы и список автомобилей, что и исходная.",
       true,
     );
     copyOemOpt.label.hidden = !product.hasOemOrApplicability;
 
     const rulesNote = el("p",
-      "Цены исходной карточки не копируются автоматически. Если заводской штрихкод не указан, 1С сразу сгенерирует новый штрихкод EAN-13.",
+      "Цены исходной карточки не копируются. Для новых карточек без заводского штрихкода 1С сразу создаст новый EAN-13.",
       "product-card-muted product-card-edit-hint");
 
     optionsBox.append(linkOpt.label, chainOpt.label, copyOemOpt.label, rulesNote);
@@ -424,7 +480,7 @@ export function renderProductSplitView({
     form.append(summaryBox, sourceSection, itemsHost, addRowBtn, optionsBox, feedback, submitActions);
     body.replaceChildren(form);
 
-    const rowPriceWrappers = new Map();
+    const rowControls = new Map();
 
     const refreshSummaryAndPrices = () => {
       const free = currentFreeStock();
@@ -436,25 +492,52 @@ export function renderProductSplitView({
       zeroCostBanner.hidden = !zeroCost;
       orderWarehouseBanner.hidden = !(selectedLocation?.isOrderWarehouse);
 
-      if (free > 0) {
-        sourceRemainingText.textContent = remaining >= 0 ? fmtQty(remaining) : `превышение на ${fmtQty(-remaining)}`;
-        sourceRemainingText.classList.toggle("is-error", remaining < 0);
-        distributionBar.textContent = `Переносится: ${fmtQty(moved)} из ${fmtQty(free)} свободных · Остаётся: ${fmtQty(Math.max(0, remaining))}`;
+      metricFree.val.textContent = fmtQty(free);
+      metricMoved.val.textContent = fmtQty(moved);
+      metricRemain.val.textContent = remaining >= 0 ? fmtQty(remaining) : `−${fmtQty(-remaining)}`;
+
+      metricMoved.box.classList.toggle("is-error", exceeded);
+      metricMoved.box.classList.toggle("is-ok", !exceeded && moved > 0);
+      metricRemain.box.classList.toggle("is-error", remaining < 0);
+
+      const pct = free > 0 ? Math.min(100, Math.round((moved / free) * 100)) : 0;
+      meterTrack.hidden = free <= 0;
+      meterFill.style.width = `${pct}%`;
+      meterFill.classList.toggle("is-error", exceeded);
+
+      if (exceeded) {
+        distributionNote.textContent = `Переносимое количество больше свободного остатка на ${fmtQty(-remaining)}. Уменьшите количество.`;
+        distributionNote.className = "product-split-distribution-note is-error";
+        distributionNote.hidden = false;
+      } else if (free <= 0) {
+        distributionNote.textContent = "Свободный остаток 0 — документ пересортицы создаваться не будет.";
+        distributionNote.className = "product-split-distribution-note";
+        distributionNote.hidden = false;
       } else {
-        sourceRemainingText.textContent = fmtQty(0);
-        sourceRemainingText.classList.remove("is-error");
-        distributionBar.textContent = "Режим без переноса остатков (свободный остаток 0)";
+        distributionNote.textContent = "";
+        distributionNote.hidden = true;
       }
-      distributionBar.classList.toggle("is-error", exceeded);
-      distributionBar.classList.toggle("is-ok", !exceeded && moved > 0);
+
+      if (free <= 0) {
+        submitBtn.textContent = "Создать и связать карточки";
+      } else if (moved > 0 && !exceeded) {
+        submitBtn.textContent = `Разделить и перенести ${fmtQty(moved)}`;
+      } else {
+        submitBtn.textContent = "Разделить товар";
+      }
+
       addRowBtn.disabled = rows.length >= MAX_SPLIT_ITEMS;
 
       for (const row of rows) {
-        const entry = rowPriceWrappers.get(row.uid);
+        const entry = rowControls.get(row.uid);
         if (!entry) continue;
         const needPrice = zeroCost && normalizeQty(Number(row.quantity) || 0) > 0;
         entry.costField.hidden = !needPrice;
         entry.costInput.required = needPrice;
+        if (entry.takeRestBtn) {
+          entry.takeRestBtn.hidden = !(free > 0 && remaining > 0);
+          entry.takeRestBtn.textContent = `+ ост. (${quantityFormat.format(remaining)})`;
+        }
       }
     };
 
@@ -476,12 +559,7 @@ export function renderProductSplitView({
       artInput.setAttribute("aria-label", "Артикул для быстрой проценки");
 
       const runBtn = btn("Найти цены", () => startSearch(), "product-card-action");
-      const closeBtn = btn("Скрыть", () => {
-        stopSearch();
-        host.hidden = true;
-        host.replaceChildren();
-      }, "product-card-action");
-      controls.append(artInput, runBtn, closeBtn);
+      controls.append(artInput, runBtn);
 
       const statusLine = el("p", "", "product-card-muted product-split-pricing-status");
       const filterRow = el("div", undefined, "product-split-pricing-filters");
@@ -513,8 +591,8 @@ export function renderProductSplitView({
         if (brandKeys.size && allOffers.length > 0) {
           const toggle = btn(
             filterByBrand
-              ? `Показан бренд ${effectiveBrand} (${matching.length}) · Показать все (${allOffers.length})`
-              : `Показаны все бренды (${allOffers.length}) · Только ${effectiveBrand} (${matching.length})`,
+              ? `Бренд ${effectiveBrand} (${matching.length}) — показать все (${allOffers.length})`
+              : `Все бренды (${allOffers.length}) — только ${effectiveBrand} (${matching.length})`,
             () => {
               filterByBrand = !filterByBrand;
               paintOffers(done);
@@ -529,7 +607,7 @@ export function renderProductSplitView({
           if (done) {
             resultsHost.append(el("p",
               filterByBrand && allOffers.length > 0
-                ? `Предложений точно по бренду «${effectiveBrand}» не найдено — нажмите «Показать все», чтобы увидеть другие бренды.`
+                ? `Предложений по бренду «${effectiveBrand}» нет. Переключите на «показать все», чтобы увидеть аналоги.`
                 : "Предложений у поставщиков не найдено.",
               "product-card-muted"));
           }
@@ -540,9 +618,9 @@ export function renderProductSplitView({
         const midOffer = sorted[Math.floor(sorted.length / 2)];
         const summary = el("div", undefined, "product-split-pricing-summary");
         summary.append(
-          el("span", `Мин: ${formatPrice(minOffer.price)}`),
-          el("span", `Медиана: ${formatPrice(midOffer.price)}`),
-          el("span", `Найдено: ${sorted.length}`),
+          el("span", `Мин. ${formatPrice(minOffer.price)}`),
+          el("span", `Медиана ${formatPrice(midOffer.price)}`),
+          el("span", `Предложений: ${sorted.length}`),
         );
         if (onApplyPrice) {
           summary.append(btn(`Взять мин. (${formatPrice(minOffer.price)})`, () => onApplyPrice(minOffer.price), "product-card-action product-card-picker-add"));
@@ -554,12 +632,12 @@ export function renderProductSplitView({
           const line = el("div", undefined, "product-split-pricing-offer");
           const info = el("div", undefined, "product-split-pricing-offer-info");
           info.append(
-            el("strong", `${formatPrice(offer.price)} · ${offer.brand || "—"}`),
+            el("strong", `${formatPrice(offer.price)} — ${offer.brand || "без бренда"}`),
             el("span", [
               SUPPLIER_LABELS[offer.supplier] || offer.supplier,
               offer.article,
               offer.warehouse,
-            ].filter(Boolean).join(" · "), "product-card-muted"),
+            ].filter(Boolean).join(", "), "product-card-muted"),
           );
           line.append(info);
           if (onApplyPrice) {
@@ -574,13 +652,13 @@ export function renderProductSplitView({
         stopSearch();
         const article = artInput.value.trim();
         if (!article) {
-          statusLine.textContent = "Введите артикул, чтобы выполнить проценку.";
+          statusLine.textContent = "Введите артикул для поиска цен.";
           return;
         }
         allOffers = [];
         resultsHost.replaceChildren();
         filterRow.replaceChildren();
-        statusLine.textContent = `Ищем предложения по «${article}» у поставщиков…`;
+        statusLine.textContent = `Ищем предложения по «${article}»…`;
         runBtn.disabled = true;
 
         const params = new URLSearchParams({ stream: "once", article });
@@ -599,7 +677,7 @@ export function renderProductSplitView({
             stopSearch();
             runBtn.disabled = false;
             statusLine.textContent = allOffers.length
-              ? `Проценка завершена (предложений: ${allOffers.length}).`
+              ? `Проценка завершена, найдено предложений: ${allOffers.length}.`
               : "Проценка завершена: предложений не найдено.";
             paintOffers(true);
           } else if (payload.type === "fatal_error") {
@@ -632,47 +710,20 @@ export function renderProductSplitView({
 
     const paintRows = () => {
       closeAllStreams();
-      rowPriceWrappers.clear();
+      rowsAbort.abort();
+      rowsAbort = new AbortController();
+      const renderSignal = AbortSignal.any([combinedSignal(), rowsAbort.signal]);
+      rowControls.clear();
       itemsHost.replaceChildren();
       const quickPricingAllowed = canUseQuickPricing();
 
       rows.forEach((row, index) => {
-        const cardNode = el("div", undefined, "product-split-item");
+        const cardNode = el("article", undefined, `product-split-item${row.mode === "existing" ? " is-existing" : ""}`);
         cardNode.dataset.splitIndex = String(index);
 
+        // Header: clean title + optional remove button
         const rowHeader = el("div", undefined, "product-split-item-head");
-        const indexBadge = el("strong", `Товар #${index + 1}`, "product-split-item-title");
-        const headBtns = el("div", undefined, "product-split-item-head-actions");
-
-        const modeToggle = btn(
-          row.mode === "new" ? "Выбрать существующую" : "Создать новую",
-          () => {
-            row.mode = row.mode === "new" ? "existing" : "new";
-            row.duplicateConflict = null;
-            paintRows();
-            refreshSummaryAndPrices();
-          },
-          "product-card-action product-split-mode-toggle",
-        );
-
-        const scanBoxBtn = btn("📷 Скан", () => {
-          void openBarcodeScanner({
-            isActive: () => !viewAbort.signal.aborted && isCurrent(),
-            canReturnFocus: () => !viewAbort.signal.aborted && isCurrent(),
-            returnFocusTo: scanBoxBtn,
-            onBusyChange: (scanning) => { scanBoxBtn.disabled = scanning; },
-            onFeedback: (msg, tone) => {
-              if (tone === "error") showFeedback(msg, true);
-            },
-            onResult: (barcode) => {
-              void handleScannedBarcode(row, barcode);
-            },
-            onCancel: () => {},
-          });
-        }, "product-card-action product-split-scan-btn");
-        scanBoxBtn.title = "Отсканировать штрихкод коробки камерой";
-
-        headBtns.append(scanBoxBtn, modeToggle);
+        rowHeader.append(el("strong", `Отделяемая позиция ${index + 1}`, "product-split-item-title"));
         if (rows.length > 1) {
           const removeBtn = btn("×", () => {
             rows.splice(index, 1);
@@ -681,20 +732,46 @@ export function renderProductSplitView({
           }, "product-card-replacement-remove");
           removeBtn.title = "Удалить позицию";
           removeBtn.setAttribute("aria-label", `Удалить позицию #${index + 1}`);
-          headBtns.append(removeBtn);
+          rowHeader.append(removeBtn);
         }
-        rowHeader.append(indexBadge, headBtns);
         cardNode.append(rowHeader);
 
-        // Quantity stepper
+        // Segmented mode tabs: New card vs Existing card
+        const modeTabs = el("div", undefined, "product-split-mode-tabs");
+        modeTabs.setAttribute("role", "tablist");
+        const tabNew = btn("Новая карточка", () => {
+          if (row.mode === "new") return;
+          row.mode = "new";
+          row.duplicateConflict = null;
+          paintRows();
+          refreshSummaryAndPrices();
+        }, `product-split-mode-tab${row.mode === "new" ? " is-active" : ""}`);
+        tabNew.setAttribute("role", "tab");
+        tabNew.setAttribute("aria-selected", String(row.mode === "new"));
+
+        const tabExisting = btn("Существующая", () => {
+          if (row.mode === "existing") return;
+          row.mode = "existing";
+          row.duplicateConflict = null;
+          paintRows();
+          refreshSummaryAndPrices();
+        }, `product-split-mode-tab${row.mode === "existing" ? " is-active" : ""}`);
+        tabExisting.setAttribute("role", "tab");
+        tabExisting.setAttribute("aria-selected", String(row.mode === "existing"));
+        modeTabs.append(tabNew, tabExisting);
+        cardNode.append(modeTabs);
+
+        // Quantity stepper + take remaining pill
         const qtyBlock = el("div", undefined, "product-split-qty-row");
-        qtyBlock.append(el("span", `Количество${unitSuffix ? ` (${product.unit})` : ""}`, "product-card-edit-label"));
+        const qtyCaption = el("span", `Количество${unitSuffix ? `, ${product.unit}` : ""}`, "product-card-edit-label");
+        const stepperWrap = el("div", undefined, "product-split-stepper-wrap");
         const stepper = el("div", undefined, "product-split-stepper");
         const minusBtn = btn("−", () => {
           row.quantity = normalizeQty(Math.max(0, (Number(row.quantity) || 0) - qtyStep));
           qtyInput.value = String(row.quantity);
           refreshSummaryAndPrices();
         }, "product-card-action product-split-step-btn");
+        minusBtn.setAttribute("aria-label", `Уменьшить количество для товара #${index + 1}`);
         const qtyInput = el("input");
         qtyInput.type = "number";
         qtyInput.min = "0";
@@ -712,16 +789,49 @@ export function renderProductSplitView({
           qtyInput.value = String(row.quantity);
           refreshSummaryAndPrices();
         }, "product-card-action product-split-step-btn");
+        plusBtn.setAttribute("aria-label", `Увеличить количество для товара #${index + 1}`);
         stepper.append(minusBtn, qtyInput, plusBtn);
-        qtyBlock.append(stepper);
+
+        const takeRestBtn = btn("", () => {
+          const rem = Math.max(0, Math.round((currentFreeStock() - totalMoved()) * 1000) / 1000);
+          if (rem <= 0) return;
+          row.quantity = normalizeQty((Number(row.quantity) || 0) + rem);
+          qtyInput.value = String(row.quantity);
+          refreshSummaryAndPrices();
+        }, "product-card-link product-split-take-rest");
+        takeRestBtn.title = "Добавить сюда весь нераспределённый остаток";
+
+        stepperWrap.append(stepper, takeRestBtn);
+        qtyBlock.append(qtyCaption, stepperWrap);
         cardNode.append(qtyBlock);
+
+        // Scan box barcode CTA (works in both modes)
+        const scanBoxBtn = btn("", () => {
+          void openBarcodeScanner({
+            isActive: () => !viewAbort.signal.aborted && isCurrent(),
+            canReturnFocus: () => !viewAbort.signal.aborted && isCurrent(),
+            returnFocusTo: scanBoxBtn,
+            onBusyChange: (scanning) => { scanBoxBtn.disabled = scanning; },
+            onFeedback: (msg, tone) => {
+              if (tone === "error") showFeedback(msg, true);
+            },
+            onResult: (barcode) => {
+              void handleScannedBarcode(row, barcode);
+            },
+            onCancel: () => {},
+          });
+        }, "product-card-action product-split-scan-btn");
+        scanBoxBtn.append(createBarcodeIcon(), el("span", "Сканировать коробку"));
+        scanBoxBtn.title = "Наведите камеру на штрихкод коробки — 1С найдёт существующую карточку или подставит штрихкод новой";
+        cardNode.append(scanBoxBtn);
 
         // Duplicate conflict banner (from 1C 409)
         if (row.duplicateConflict) {
           const conflictBox = el("div", undefined, "product-split-conflict");
           const existing = row.duplicateConflict;
+          const desc = [existing.brand, existing.article].filter(Boolean).join(", ");
           conflictBox.append(
-            el("p", `В 1С уже есть карточка «${existing.name}» (${[existing.brand, existing.article].filter(Boolean).join(" · ")}).`),
+            el("p", `В 1С уже есть карточка «${existing.name}»${desc ? ` (${desc})` : ""}.`),
             btn("Перенести остаток на эту карточку", () => {
               row.mode = "existing";
               row.targetProduct = existing;
@@ -761,7 +871,7 @@ export function renderProductSplitView({
             const pickedInfo = el("div");
             pickedInfo.append(
               el("strong", row.targetProduct.name),
-              el("span", [row.targetProduct.brand, row.targetProduct.article].filter(Boolean).join(" · "), "product-card-muted"),
+              el("span", [row.targetProduct.brand, row.targetProduct.article].filter(Boolean).join(", "), "product-card-muted"),
             );
             const changeBtn = btn("Выбрать другую", () => {
               row.targetProduct = null;
@@ -771,13 +881,13 @@ export function renderProductSplitView({
             existingBox.append(picked);
           } else {
             const searchLabel = el("label", undefined, "product-card-edit-field");
-            searchLabel.append(el("span", "Найти существующую карточку в 1С", "product-card-edit-label"));
+            searchLabel.append(el("span", "Поиск существующей карточки в 1С", "product-card-edit-label"));
             const searchInput = el("input");
             searchInput.type = "search";
             searchInput.maxLength = 100;
             searchInput.autocomplete = "off";
             searchInput.placeholder = "Название или артикул…";
-            const searchStatus = el("p", "Введите название или артикул, либо нажмите «📷 Скан».", "product-card-muted product-card-edit-hint");
+            const searchStatus = el("p", "Введите название или артикул либо нажмите «Сканировать коробку».", "product-card-muted product-card-edit-hint");
             const searchList = el("div", undefined, "product-card-brand-list");
             let searchTimer = null;
             let searchCtrl = null;
@@ -796,14 +906,14 @@ export function renderProductSplitView({
               try {
                 const params = new URLSearchParams({ q, exclude: productId });
                 const payload = await read(`/api/nomenclature/replacements/search?${params}`,
-                  AbortSignal.any([combinedSignal(), ctrl.signal]));
-                if (ctrl.signal.aborted || !isCurrent()) return;
+                  AbortSignal.any([renderSignal, ctrl.signal]));
+                if (ctrl.signal.aborted || renderSignal.aborted || !isCurrent()) return;
                 const items = Array.isArray(payload?.items) ? payload.items : [];
                 searchList.replaceChildren();
                 searchStatus.textContent = items.length ? `Найдено: ${items.length}` : "Подходящие товары не найдены.";
                 for (const item of items) {
                   searchList.append(btn(
-                    `${item.name}${item.article ? ` · ${item.article}` : ""}`,
+                    `${item.name}${item.article ? ` (${item.article})` : ""}`,
                     () => {
                       row.targetProduct = item;
                       row.duplicateConflict = null;
@@ -814,7 +924,7 @@ export function renderProductSplitView({
                   ));
                 }
               } catch (error) {
-                if (ctrl.signal.aborted || !isCurrent()) return;
+                if (ctrl.signal.aborted || renderSignal.aborted || !isCurrent()) return;
                 searchStatus.textContent = error instanceof Error ? error.message : "Не удалось выполнить поиск.";
               }
             };
@@ -822,13 +932,13 @@ export function renderProductSplitView({
               clearTimeout(searchTimer);
               searchTimer = setTimeout(() => void runExistingSearch(), 250);
             });
+            renderSignal.addEventListener("abort", () => { clearTimeout(searchTimer); searchCtrl?.abort(); }, { once: true });
             searchLabel.append(searchInput);
             existingBox.append(searchLabel, searchStatus, searchList);
           }
           cardNode.append(existingBox);
         } else {
-          // New card fields
-          // Brand
+          // New card fields in logical order: Brand -> Article -> Name -> Barcode
           const brandField = el("div", undefined, "product-card-edit-field");
           brandField.append(el("span", "Бренд", "product-card-edit-label"));
           const brandWrap = el("div", undefined, "product-card-brand-input-wrap");
@@ -837,37 +947,39 @@ export function renderProductSplitView({
           brandInput.maxLength = 100;
           brandInput.autocomplete = "off";
           brandInput.placeholder = "Начните вводить бренд…";
-          brandInput.value = row.brandName;
+          brandInput.value = row.brandQuery;
           brandInput.setAttribute("aria-label", `Бренд для товара #${index + 1}`);
 
+          const applySelectedBrand = (nextId, nextName, nextSynonyms = "") => {
+            const prevBrand = row.brandName;
+            row.brandId = nextId;
+            row.brandName = nextName;
+            row.brandQuery = nextName;
+            row.brandSynonyms = nextSynonyms;
+            row.duplicateConflict = null;
+            brandInput.value = nextName;
+            brandClear.hidden = !nextId;
+            syncNameWithBrand(nextName, prevBrand);
+          };
+
           const brandClear = btn("×", () => {
-            row.brandId = null;
-            row.brandName = "";
-            row.brandSynonyms = "";
-            brandInput.value = "";
-            brandClear.hidden = true;
+            applySelectedBrand(null, "", "");
             brandStatus.textContent = "";
             brandList.replaceChildren();
             brandCreator.reset();
-            syncAutoName();
           }, "product-card-brand-clear");
-          brandClear.hidden = !row.brandId;
+          brandClear.hidden = !row.brandQuery;
+          brandClear.title = "Очистить бренд";
           brandWrap.append(brandInput, brandClear);
 
           const brandStatus = el("p", row.brandId ? `Выбран бренд: ${row.brandName}` : "", "product-card-muted product-card-edit-hint");
           const brandList = el("div", undefined, "product-card-brand-list");
           const brandCreator = createInlineBrandCreator({
-            getSignal: combinedSignal,
+            getSignal: () => renderSignal,
             onCreated: (created) => {
-              row.brandId = created.id;
-              row.brandName = created.name;
-              row.brandSynonyms = created.synonyms || "";
-              brandInput.value = created.name;
-              brandClear.hidden = false;
+              applySelectedBrand(created.id, created.name, created.synonyms || "");
               brandStatus.textContent = `Создан и выбран бренд: ${created.name}`;
               brandList.replaceChildren();
-              row.duplicateConflict = null;
-              syncAutoName();
             },
           });
 
@@ -883,47 +995,46 @@ export function renderProductSplitView({
               const params = new URLSearchParams();
               if (q) params.set("q", q);
               const payload = await read(`/api/nomenclature/brands${params.size ? `?${params}` : ""}`,
-                AbortSignal.any([combinedSignal(), ctrl.signal]));
-              if (ctrl.signal.aborted || !isCurrent()) return;
+                AbortSignal.any([renderSignal, ctrl.signal]));
+              if (ctrl.signal.aborted || renderSignal.aborted || !isCurrent()) return;
               const items = Array.isArray(payload?.items) ? payload.items : [];
               brandList.replaceChildren();
               brandStatus.textContent = items.length ? `Найдено брендов: ${items.length}` : "Бренды не найдены.";
               for (const item of items) {
                 brandList.append(btn(item.name, () => {
-                  row.brandId = item.id;
-                  row.brandName = item.name;
-                  row.brandSynonyms = item.synonyms || "";
-                  brandInput.value = item.name;
-                  brandClear.hidden = false;
+                  applySelectedBrand(item.id, item.name, item.synonyms || "");
                   brandStatus.textContent = `Выбран бренд: ${item.name}`;
                   brandList.replaceChildren();
                   brandCreator.reset();
-                  row.duplicateConflict = null;
-                  syncAutoName();
                 }, "product-card-brand-option" + (item.id === row.brandId ? " is-selected" : "")));
               }
               brandCreator.syncQuery(q, items);
             } catch (error) {
-              if (ctrl.signal.aborted || !isCurrent()) return;
+              if (ctrl.signal.aborted || renderSignal.aborted || !isCurrent()) return;
               brandStatus.textContent = error instanceof Error ? error.message : "Не удалось загрузить бренды.";
             }
           };
 
           brandInput.addEventListener("input", () => {
             clearTimeout(brandTimer);
-            const q = brandInput.value.trim();
+            row.brandQuery = brandInput.value;
+            const q = row.brandQuery.trim();
             if (!q || q !== row.brandName) {
+              const prevBrand = row.brandName;
               row.brandId = null;
+              row.brandName = "";
               row.brandSynonyms = "";
-              brandClear.hidden = true;
+              brandClear.hidden = !q;
+              if (prevBrand) syncNameWithBrand("", prevBrand);
             }
             brandTimer = setTimeout(() => void runBrandSearch(), q ? 250 : 0);
           });
           brandInput.addEventListener("focus", () => {
             if (!brandList.childElementCount) void runBrandSearch();
           });
+          renderSignal.addEventListener("abort", () => { clearTimeout(brandTimer); brandCtrl?.abort(); }, { once: true });
 
-          brandField.append(brandWrap, brandStatus, brandList, brandCreator.element);
+          brandField.append(brandWrap, brandStatus, brandList, brandCreator.triggerButton, brandCreator.panel);
 
           // Article
           const articleField = el("div", undefined, "product-card-edit-field");
@@ -950,7 +1061,7 @@ export function renderProductSplitView({
           });
           articleField.append(articleLabelRow, articleInput);
 
-          // Name (auto-copied baseName + "| Brand", editable)
+          // Name (always keeps "| Brand" synced cleanly)
           const nameField = el("label", undefined, "product-card-edit-field");
           nameField.append(el("span", "Наименование", "product-card-edit-label"));
           const nameInput = el("input");
@@ -965,21 +1076,20 @@ export function renderProductSplitView({
           });
           nameField.append(nameInput);
 
-          const syncAutoName = () => {
-            if (!row.nameManuallyEdited) {
-              row.name = formatNameWithBrand(product.baseName || product.name, row.brandName, 100);
-              nameInput.value = row.name;
-            }
+          const syncNameWithBrand = (nextBrand, prevBrand = "") => {
+            const baseSource = row.nameManuallyEdited ? row.name : (product.baseName || product.name);
+            row.name = formatNameWithBrand(baseSource, nextBrand, prevBrand, 100);
+            nameInput.value = row.name;
           };
 
           // Barcode
           const barcodeField = el("div", undefined, "product-card-edit-field");
-          barcodeField.append(el("span", "Штрихкод (пусто = создать новый EAN-13 сразу)", "product-card-edit-label"));
+          barcodeField.append(el("span", "Штрихкод", "product-card-edit-label"));
           const barcodeInput = el("input");
           barcodeInput.type = "text";
           barcodeInput.maxLength = 200;
           barcodeInput.autocomplete = "off";
-          barcodeInput.placeholder = "Отсканируйте заводской или оставьте пустым";
+          barcodeInput.placeholder = "Оставьте пустым для авто-EAN-13";
           barcodeInput.value = row.barcode;
           barcodeInput.setAttribute("aria-label", `Штрихкод для товара #${index + 1}`);
 
@@ -1014,10 +1124,12 @@ export function renderProductSplitView({
 
           if (row.barcodeNotice) {
             barcodeField.append(el("p", row.barcodeNotice, "product-card-muted product-card-edit-hint"));
+          } else {
+            barcodeField.append(el("p", "Если не указать, 1С сразу создаст новый внутренний EAN-13.", "product-card-muted product-card-edit-hint"));
           }
           if (sourceBarcodes.length > 0) {
             const pills = el("div", undefined, "product-split-barcode-pills");
-            pills.append(el("span", "Штрихкоды исходной:", "product-card-muted"));
+            pills.append(el("span", "С исходной:", "product-card-muted"));
             for (const code of sourceBarcodes.slice(0, 6)) {
               pills.append(btn(`Перенести ${code}`, () => {
                 row.barcode = code;
@@ -1033,10 +1145,10 @@ export function renderProductSplitView({
           cardNode.append(brandField, articleField, nameField, barcodeField);
         }
 
-        // Zero-cost price input + Quick pricing trigger
+        // Cost price (required only on zero-cost location) + Quick pricing trigger
         const pricingArea = el("div", undefined, "product-split-price-area");
         const costField = el("label", undefined, "product-card-edit-field product-split-cost-field");
-        costField.append(el("span", "Цена оприходования (₽) — обязательна при нулевой себестоимости", "product-card-edit-label"));
+        costField.append(el("span", "Цена оприходования, ₽", "product-card-edit-label"));
         const costInput = el("input");
         costInput.type = "number";
         costInput.min = "0.01";
@@ -1049,7 +1161,7 @@ export function renderProductSplitView({
           row.costPrice = costInput.value;
         });
         costField.append(costInput);
-        rowPriceWrappers.set(row.uid, { costField, costInput });
+        rowControls.set(row.uid, { costField, costInput, takeRestBtn });
 
         const quickPricingHost = el("div", undefined, "product-split-pricing-host");
         quickPricingHost.hidden = true;
@@ -1058,11 +1170,14 @@ export function renderProductSplitView({
         if (quickPricingAllowed) {
           const quickPriceBtn = btn("Быстрая проценка", () => {
             if (!quickPricingHost.hidden) {
+              closeAllStreams();
               quickPricingHost.hidden = true;
               quickPricingHost.replaceChildren();
+              quickPriceBtn.textContent = "Быстрая проценка";
               return;
             }
             quickPricingHost.hidden = false;
+            quickPriceBtn.textContent = "Скрыть проценку";
             renderQuickPricingPanel(row, quickPricingHost, (price) => {
               const rounded = Math.round(price * 100) / 100;
               row.costPrice = String(rounded);
@@ -1130,6 +1245,10 @@ export function renderProductSplitView({
       const moved = totalMoved();
       const zeroCost = isZeroCostRequired();
 
+      if (allowSourceBrandPick && sourceBrandQuery.trim() && !sourceBrandId) {
+        showFeedback("Выберите бренд исходной карточки из списка или очистите поле.", true);
+        return;
+      }
       if (selectedLocation?.isOrderWarehouse && moved > 0) {
         showFeedback("На ордерном складе нельзя переносить остатки через агрегатор — обнулите количество или оформите пересортицу в 1С.", true);
         return;
@@ -1140,28 +1259,37 @@ export function renderProductSplitView({
       }
 
       const payloadItems = [];
+      const seenTargets = new Map();
+      const seenPairs = new Map();
+      const seenBarcodes = new Map();
+
       for (let i = 0; i < rows.length; i += 1) {
         const row = rows[i];
         const qty = normalizeQty(Number(row.quantity) || 0);
         if (free > 0 && qty <= 0) {
-          showFeedback(`Укажите количество больше 0 для товара #${i + 1}.`, true);
+          showFeedback(`Укажите количество больше 0 для позиции ${i + 1}.`, true);
           return;
-        }
-        let costPrice;
-        if (zeroCost && qty > 0) {
-          const parsed = Number(String(row.costPrice ?? "").replace(",", "."));
-          if (!Number.isFinite(parsed) || parsed <= 0) {
-            showFeedback(`Укажите цену оприходования больше 0 для товара #${i + 1} (можно воспользоваться «Быстрой проценкой»).`, true);
-            return;
-          }
-          costPrice = Math.round(parsed * 100) / 100;
         }
 
         if (row.mode === "existing") {
           if (!row.targetProduct?.id) {
-            showFeedback(`Выберите существующую карточку для товара #${i + 1}.`, true);
+            showFeedback(`Выберите существующую карточку для позиции ${i + 1}.`, true);
             return;
           }
+          if (seenTargets.has(row.targetProduct.id)) {
+            showFeedback(`Позиции ${seenTargets.get(row.targetProduct.id)} и ${i + 1} указывают на одну и ту же карточку — объедините количество в одной строке.`, true);
+            return;
+          }
+          let costPrice;
+          if (zeroCost && qty > 0) {
+            const parsed = Number(String(row.costPrice ?? "").replace(",", "."));
+            if (!Number.isFinite(parsed) || parsed <= 0) {
+              showFeedback(`Укажите цену оприходования больше 0 для позиции ${i + 1} (можно проверить через «Быструю проценку»).`, true);
+              return;
+            }
+            costPrice = Math.round(parsed * 100) / 100;
+          }
+          seenTargets.set(row.targetProduct.id, i + 1);
           payloadItems.push({
             mode: "existing",
             targetId: row.targetProduct.id,
@@ -1171,13 +1299,42 @@ export function renderProductSplitView({
         } else {
           const name = String(row.name ?? "").trim();
           const article = String(row.article ?? "").trim();
+          if (row.brandQuery.trim() && !row.brandId) {
+            showFeedback(`Выберите бренд из списка или создайте новый для позиции ${i + 1}.`, true);
+            return;
+          }
           if (!name || name.length > 100) {
-            showFeedback(`Укажите наименование длиной до 100 символов для товара #${i + 1}.`, true);
+            showFeedback(`Укажите наименование длиной до 100 символов для позиции ${i + 1}.`, true);
             return;
           }
           if (article && !row.brandId) {
-            showFeedback(`Выберите бренд для товара #${i + 1} (обязательно при заполненном артикуле).`, true);
+            showFeedback(`Выберите бренд для позиции ${i + 1} — он обязателен при заполненном артикуле.`, true);
             return;
+          }
+          if (row.brandId && article) {
+            const pairKey = `${row.brandId}|${compactKey(article)}`;
+            if (seenPairs.has(pairKey)) {
+              showFeedback(`Позиции ${seenPairs.get(pairKey)} и ${i + 1} имеют одинаковые бренд и артикул — объедините их количество в одной строке.`, true);
+              return;
+            }
+            seenPairs.set(pairKey, i + 1);
+          }
+          const barcode = String(row.barcode ?? "").trim();
+          if (barcode) {
+            if (seenBarcodes.has(barcode)) {
+              showFeedback(`Штрихкод «${barcode}» указан в позициях ${seenBarcodes.get(barcode)} и ${i + 1}.`, true);
+              return;
+            }
+            seenBarcodes.set(barcode, i + 1);
+          }
+          let costPrice;
+          if (zeroCost && qty > 0) {
+            const parsed = Number(String(row.costPrice ?? "").replace(",", "."));
+            if (!Number.isFinite(parsed) || parsed <= 0) {
+              showFeedback(`Укажите цену оприходования больше 0 для позиции ${i + 1} (можно проверить через «Быструю проценку»).`, true);
+              return;
+            }
+            costPrice = Math.round(parsed * 100) / 100;
           }
           payloadItems.push({
             mode: "new",
@@ -1185,7 +1342,7 @@ export function renderProductSplitView({
             name,
             article,
             brandId: row.brandId,
-            barcode: String(row.barcode ?? "").trim(),
+            barcode,
             transferBarcodeFromSource: Boolean(row.transferBarcodeFromSource),
             ...(costPrice === undefined ? {} : { costPrice }),
           });
@@ -1231,7 +1388,6 @@ export function renderProductSplitView({
           return;
         }
 
-        // Update source card in place (0 extra GETs!)
         onCompleted(data);
         renderResultScreen(data, fmtQty);
       } catch (error) {
@@ -1250,17 +1406,17 @@ export function renderProductSplitView({
 
   function renderResultScreen(result, fmtQty) {
     const wrap = el("div", undefined, "product-split-result");
-    const headlineParts = ["Разделение выполнено."];
+    const headlineParts = ["Разделение выполнено"];
     if (result.resortingDocumentNumber) {
-      headlineParts.push(`Пересортица № ${result.resortingDocumentNumber}`);
+      headlineParts.push(`пересортица № ${result.resortingDocumentNumber}`);
     }
     if (result.movedQuantity > 0) {
       headlineParts.push(`перенесено ${fmtQty(result.movedQuantity)}`);
     }
     if (result.linkedCount > 0) {
-      headlineParts.push(`связано взаимозаменяемых: ${result.linkedCount}`);
+      headlineParts.push(`связано аналогов: ${result.linkedCount}`);
     }
-    const banner = el("p", headlineParts.join(" · "), "product-card-replacements-feedback product-card-replacements-notice");
+    const banner = el("p", `${headlineParts.join(", ")}.`, "product-card-replacements-feedback product-card-replacements-notice");
     banner.setAttribute("role", "status");
     wrap.append(banner);
 
@@ -1271,10 +1427,10 @@ export function renderProductSplitView({
       const metaParts = [
         item.mode === "new" ? "Новая карточка" : "Существующая карточка",
         item.brand,
-        item.article && `Арт. ${item.article}`,
+        item.article && `арт. ${item.article}`,
         item.quantityMoved > 0 && `перенесено ${fmtQty(item.quantityMoved)}`,
       ].filter(Boolean);
-      cardRow.append(titleBtn, el("span", metaParts.join(" · "), "product-card-muted"));
+      cardRow.append(titleBtn, el("span", metaParts.join(", "), "product-card-muted"));
       if (item.barcode) {
         cardRow.append(el("span",
           item.barcodeGenerated ? `Создан новый EAN-13: ${item.barcode}` : `Штрихкод: ${item.barcode}`,
@@ -1285,7 +1441,7 @@ export function renderProductSplitView({
     wrap.append(list);
 
     wrap.append(
-      el("p", "Напоминание: если на отделённых товарах осталась старая наклейка исходной карточки — переклейте этикетки.", "product-split-warning"),
+      el("p", "Если на отделённых товарах осталась старая наклейка исходной карточки — переклейте этикетки.", "product-split-warning"),
       btn("К исходной карточке", onCancel, "product-card-action product-card-picker-add"),
     );
     body.replaceChildren(wrap);
@@ -1297,6 +1453,7 @@ export function renderProductSplitView({
     abort() {
       cancelBarcodeScanner();
       closeAllStreams();
+      rowsAbort.abort();
       viewAbort.abort();
     },
   };

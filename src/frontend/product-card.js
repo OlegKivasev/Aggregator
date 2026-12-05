@@ -9,7 +9,7 @@ import {
   replaceBrandSuffix,
 } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
-import { renderProductSplitView } from "./product-split-ui.js?v=split-1";
+import { renderProductSplitView } from "./product-split-ui.js?v=split-2";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -203,7 +203,7 @@ function createView() {
   editButton.hidden = true;
   const splitButton = button("Разделить", () => current?.openSplit?.(splitButton), "product-card-action product-card-split-trigger");
   splitButton.hidden = true;
-  const close = button("Закрыть", () => dialog.close());
+  const close = button("Закрыть", () => dialog.close(), "product-card-action product-card-close-trigger");
   close.autofocus = true;
   headerActions.append(splitButton, editButton, close);
   header.append(heading, headerActions);

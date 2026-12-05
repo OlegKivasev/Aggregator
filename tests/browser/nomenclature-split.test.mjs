@@ -381,23 +381,64 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.match(await page.locator(".product-card-replacements").textContent(), /Filtron/);
     await page.click(".product-card-header button:has-text('Закрыть')");
 
-    // Scenario 2 (Mobile phone 390px): zero-cost + quick pricing + assigning empty source brand
+    // Scenario 2 (Mobile phone 390px): long title header layout + zero-cost + quick pricing + assigning empty source brand
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForSelector(`button.product-card-link:has-text("Сайлентблок передний")`);
     await page.click(`button.product-card-link:has-text("Сайлентблок передний")`);
     await page.waitForSelector(".product-card-split-trigger:not([hidden])");
+
+    // Verify mobile card header never crushes title into vertical 1-letter column
+    const mobileHeaderGeometry = await page.evaluate(() => {
+      const h2 = document.querySelector(".product-card-header h2");
+      const actions = document.querySelector(".product-card-header-actions");
+      const dialog = document.querySelector("dialog.product-card");
+      const h2Rect = h2.getBoundingClientRect();
+      const actRect = actions.getBoundingClientRect();
+      return {
+        h2Width: h2Rect.width,
+        h2Height: h2Rect.height,
+        stackedBelow: actRect.top >= h2Rect.bottom - 1,
+        dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
+      };
+    });
+    assert.ok(mobileHeaderGeometry.h2Width >= 260, `Expected full-width mobile title, got ${mobileHeaderGeometry.h2Width}px`);
+    assert.ok(mobileHeaderGeometry.h2Height <= 90, `Title wrapped too tall on mobile: ${mobileHeaderGeometry.h2Height}px`);
+    assert.equal(mobileHeaderGeometry.stackedBelow, true, "Header action buttons must stack below title on 390px phone");
+    assert.ok(mobileHeaderGeometry.dialogOverflow <= 2, `Unexpected horizontal overflow on card: ${mobileHeaderGeometry.dialogOverflow}px`);
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-card-header.png") });
+    }
+
     await page.click(".product-card-split-trigger");
     await page.waitForSelector(".product-split-warning:not([hidden])");
+    const splitFormText = await page.locator(".product-split-form").textContent();
+    assert.ok(!splitFormText.includes("undefined"), "Split form must never render literal undefined text");
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-split-top.png") });
+    }
+
+    // Client-side validation: typing brand without selecting from list must show clear error
+    const mobileItem = page.locator(".product-split-item").nth(0);
+    await mobileItem.locator('input[aria-label="Бренд для товара #1"]').fill("Bosch");
+    await page.click('.product-split-form button[type="submit"]');
+    assert.match(await page.locator('.product-split-form [role="alert"]').textContent(), /Выберите бренд из списка/);
 
     // Assign brand to empty-brand source card
     const sourceBrandInput = page.locator(".product-split-source-brand input[type='search']");
     await sourceBrandInput.fill("MANN");
     await page.locator(".product-split-source-brand .product-card-brand-option:has-text('MANN')").click();
 
-    // Fill separated item #1
-    const mobileItem = page.locator(".product-split-item").nth(0);
+    // Select Bosch for separated item #1 & verify suffix sync even after manual name edit
     await mobileItem.locator('input[aria-label="Бренд для товара #1"]').fill("Bosch");
     await mobileItem.locator(".product-card-brand-option:has-text('Bosch')").click();
+    await mobileItem.locator('input[aria-label="Наименование для товара #1"]').fill("Сайлентблок передний усиленный | Bosch");
+    await mobileItem.locator('input[aria-label="Бренд для товара #1"]').fill("Filtron");
+    await mobileItem.locator(".product-card-brand-option:has-text('Filtron')").click();
+    assert.equal(await mobileItem.locator('input[aria-label="Наименование для товара #1"]').inputValue(), "Сайлентблок передний усиленный | Filtron");
+    await mobileItem.locator('input[aria-label="Бренд для товара #1"]').fill("Bosch");
+    await mobileItem.locator(".product-card-brand-option:has-text('Bosch')").click();
+    assert.equal(await mobileItem.locator('input[aria-label="Наименование для товара #1"]').inputValue(), "Сайлентблок передний усиленный | Bosch");
+
     await mobileItem.locator("button:has-text('Взять «SB-100»')").click();
 
     // Run quick pricing and apply min price (495 ₽ for Bosch, excluding 310 ₽ OtherBrand by default)
@@ -407,6 +448,10 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.match(pricingSummary, /495,00/);
     await mobileItem.locator(".product-split-pricing-summary button:has-text('Взять мин.')").click();
     assert.equal(await mobileItem.locator('input[aria-label="Цена оприходования для товара #1"]').inputValue(), "495");
+
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-split-form.png") });
+    }
 
     // Check no horizontal overflow on 390px phone viewport
     const overflow = await page.evaluate(() => {
