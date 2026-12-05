@@ -8,6 +8,8 @@ import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import {
   parseCheckSplitBarcodeRequest,
+  parseMergeContextInput,
+  parseMergeProductsInput,
   parseProductEditResult,
   parseSplitProductInput,
   validateProductEditResponse,
@@ -403,7 +405,163 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
     assert.equal(okData.resortingDocumentNumber, "0000-000145");
     assert.equal(okData.createdOrUpdated[1].barcode, "2000000000999");
     assert.equal(okData.createdOrUpdated[1].barcodeGenerated, true);
+
+    // 5. Merge contract validation & HTTP routes (require worker v24)
+    const dupA = randomUUID();
+    const dupB = randomUUID();
+    assert.deepEqual(
+      parseMergeContextInput({ productIds: [sourceId, dupA, sourceId] }),
+      { productIds: [sourceId, dupA] },
+    );
+    assert.throws(() => parseMergeContextInput({ productIds: [] }));
+    const mergeReq = parseMergeProductsInput({
+      targetId: sourceId,
+      sourceIds: [dupA, dupB],
+      transferBarcodes: true,
+      transferOemAndApplicability: true,
+      transferReplacements: true,
+      markForDeletion: false,
+      zeroCostPrices: { [dupA]: 350.5 },
+    });
+    assert.equal(mergeReq.sourceIds.length, 2);
+    assert.equal(mergeReq.zeroCostPrices?.[dupA], 350.5);
+    assert.throws(() => parseMergeProductsInput({ targetId: sourceId, sourceIds: [sourceId] })); // target in sources
+    assert.throws(() => parseMergeProductsInput({ targetId: sourceId, sourceIds: [dupA], zeroCostPrices: { [dupA]: 0 } }));
+
+    // Merge requires worker v24; v23 must return 503 stock_unsupported
+    const mergeV23 = await fetch(`${origin}/api/nomenclature/merge/context`, {
+      method: "POST",
+      ...json({ productIds: [sourceId, dupA] }, { Cookie: userCookie }),
+    });
+    assert.equal(mergeV23.status, 503);
+    assert.equal((await mergeV23.json()).code, "stock_unsupported");
+
+    // User without nomenclature gets 403 on merge
+    const mergeForbidden = await fetch(`${origin}/api/nomenclature/merge`, {
+      method: "POST",
+      ...json({ targetId: sourceId, sourceIds: [dupA] }, { Cookie: noPermCookie }),
+    });
+    assert.equal(mergeForbidden.status, 403);
+
+    // Register v24 worker
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=24`, { headers: workerHeaders });
+    const runWithV24 = async (browserFetch, handleJob) => {
+      const browserPromise = browserFetch();
+      const pollRes = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=2&stock=24`, { headers: workerHeaders });
+      const { request: job } = await pollRes.json();
+      assert.ok(job, "v24 worker should claim job");
+      const resultPayload = handleJob(job);
+      const completeRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+        method: "POST",
+        ...json({ requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, ...resultPayload }, workerHeaders),
+      });
+      assert.equal(completeRes.status, 200);
+      return browserPromise;
+    };
+
+    const mergeCtxRes = await runWithV24(
+      () => fetch(`${origin}/api/nomenclature/merge/context`, {
+        method: "POST",
+        ...json({ productIds: [sourceId, dupA] }, { Cookie: userCookie }),
+      }),
+      (job) => {
+        assert.deepEqual(job.options.productEdit, { action: "mergeContext", productIds: [sourceId, dupA] });
+        return {
+          productEdit: {
+            action: "mergeContext",
+            ok: true,
+            items: [
+              {
+                id: sourceId,
+                name: "Фильтр масляный | MANN",
+                article: "W712/75",
+                brand: "MANN",
+                brandId: brandBosch,
+                category: "Фильтры",
+                unit: "шт",
+                unitId: orgId,
+                physicalStock: 3,
+                reservedStock: 1,
+                freeStock: 2,
+                hasZeroCostStock: false,
+                barcodes: ["2000000000100"],
+                oemCount: 2,
+                applicabilityCount: 1,
+                canBeMergedAsDuplicate: false,
+                blockedReason: "Есть резерв по заказам (1 шт).",
+              },
+              {
+                id: dupA,
+                name: "Фильтр масл. MANN (дубль)",
+                article: "W712/75",
+                brand: "MANN",
+                brandId: brandBosch,
+                category: "Фильтры",
+                unit: "шт",
+                unitId: orgId,
+                physicalStock: 2,
+                reservedStock: 0,
+                freeStock: 2,
+                hasZeroCostStock: true,
+                barcodes: ["4011558712754"],
+                oemCount: 0,
+                applicabilityCount: 0,
+                canBeMergedAsDuplicate: true,
+                blockedReason: "",
+              },
+            ],
+          },
+        };
+      },
+    );
+    assert.equal(mergeCtxRes.status, 200);
+    const mergeCtxData = await mergeCtxRes.json();
+    assert.equal(mergeCtxData.items.length, 2);
+    assert.equal(mergeCtxData.items[1].hasZeroCostStock, true);
+
+    const mergeExecRes = await runWithV24(
+      () => fetch(`${origin}/api/nomenclature/merge`, {
+        method: "POST",
+        ...json({
+          targetId: sourceId,
+          sourceIds: [dupA],
+          transferBarcodes: true,
+          transferOemAndApplicability: true,
+          transferReplacements: true,
+          markForDeletion: false,
+          zeroCostPrices: { [dupA]: 420 },
+        }, { Cookie: userCookie }),
+      }),
+      (job) => {
+        assert.equal(job.options.productEdit.action, "mergeProducts");
+        const expiresInMs = Date.parse(job.expiresAt) - Date.now();
+        assert.ok(expiresInMs > 40_000, `Expected 60s TTL for mergeProducts, got ${expiresInMs}ms`);
+        return {
+          productEdit: {
+            action: "mergeProducts",
+            ok: true,
+            targetId: sourceId,
+            targetName: "Фильтр масляный | MANN",
+            mergedCount: 1,
+            movedQuantity: 2,
+            resortingDocumentNumbers: ["УНФ-000901"],
+            transferredBarcodesCount: 1,
+            transferredReplacementsCount: 0,
+            replacements: [],
+            stock: 5,
+            stockDetails: { original: 5, replacements: [] },
+          },
+        };
+      },
+    );
+    assert.equal(mergeExecRes.status, 200);
+    assert.match(mergeExecRes.headers.get("server-timing") ?? "", /product-edit;.*desc="mergeProducts"/);
+    const mergeExecData = await mergeExecRes.json();
+    assert.equal(mergeExecData.ok, true);
+    assert.equal(mergeExecData.mergedCount, 1);
+    assert.equal(mergeExecData.stock, 5);
   } finally {
+    server.closeAllConnections?.();
     await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH;
     else process.env.GARAGE_DB_PATH = previous;

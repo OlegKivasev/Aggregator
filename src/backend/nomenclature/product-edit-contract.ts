@@ -7,6 +7,27 @@ export const categoriesMaxResults = 500;
 export const categoryRulesMaxCount = 500;
 export const bulkEditMaxItems = 50;
 export const splitMaxItems = 20;
+export const mergeMaxItems = 20;
+
+export interface MergeContextItem {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+  brandId: string | null;
+  category: string;
+  unit: string;
+  unitId: string | null;
+  physicalStock: number;
+  reservedStock: number;
+  freeStock: number;
+  hasZeroCostStock: boolean;
+  barcodes: string[];
+  oemCount: number;
+  applicabilityCount: number;
+  canBeMergedAsDuplicate: boolean;
+  blockedReason?: string;
+}
 
 export interface SplitLocation {
   key: string;
@@ -148,6 +169,18 @@ export type ProductEditRequest =
     linkChain: boolean;
     copyOemAndApplicability: boolean;
     items: SplitItemInput[];
+  }
+  | { action: "mergeContext"; productIds: string[] }
+  | {
+    action: "mergeProducts";
+    targetId: string;
+    sourceIds: string[];
+    actionId: string;
+    transferBarcodes: boolean;
+    transferOemAndApplicability: boolean;
+    transferReplacements: boolean;
+    markForDeletion: boolean;
+    zeroCostPrices?: Record<string, number>;
   };
 
 export type ProductEditResult =
@@ -219,6 +252,27 @@ export type ProductEditResult =
     sourceBrandId?: string | null;
     linkedCount?: number;
     createdOrUpdated?: SplitResultItem[];
+    replacements?: ReplacementItem[];
+    stock?: number;
+    stockDetails?: StockDetails;
+  }
+  | {
+    action: "mergeContext";
+    ok: boolean;
+    error?: string;
+    items?: MergeContextItem[];
+  }
+  | {
+    action: "mergeProducts";
+    targetId: string;
+    ok: boolean;
+    error?: string;
+    resortingDocumentNumbers?: string[];
+    movedQuantity?: number;
+    mergedCount?: number;
+    transferredBarcodesCount?: number;
+    transferredReplacementsCount?: number;
+    targetName?: string;
     replacements?: ReplacementItem[];
     stock?: number;
     stockDetails?: StockDetails;
@@ -568,6 +622,99 @@ export function parseSplitProductInput(productId: string, body: unknown): {
   };
 }
 
+export function parseMergeContextInput(body: unknown): { productIds: string[] } {
+  const fields = objectFields(body, ["productIds"]);
+  if (!Array.isArray(fields.productIds)) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите список карточек для объединения.");
+  }
+  const seen = new Set<string>();
+  const productIds: string[] = [];
+  for (const item of fields.productIds) {
+    const id = parseUuid(item);
+    if (!seen.has(id)) {
+      seen.add(id);
+      productIds.push(id);
+    }
+  }
+  if (productIds.length < 1 || productIds.length > mergeMaxItems) {
+    throw new NomenclatureError(400, "invalid_product_edit", `Укажите от 1 до ${mergeMaxItems} карточек для объединения.`);
+  }
+  return { productIds };
+}
+
+export function parseMergeProductsInput(body: unknown): {
+  targetId: string;
+  sourceIds: string[];
+  transferBarcodes: boolean;
+  transferOemAndApplicability: boolean;
+  transferReplacements: boolean;
+  markForDeletion: boolean;
+  zeroCostPrices?: Record<string, number>;
+} {
+  const fields = objectFields(body, [
+    "targetId", "sourceIds", "transferBarcodes", "transferOemAndApplicability",
+    "transferReplacements", "markForDeletion", "zeroCostPrices",
+  ]);
+  const targetId = parseUuid(fields.targetId);
+  if (!Array.isArray(fields.sourceIds)) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите объединяемые карточки.");
+  }
+  const seen = new Set<string>();
+  const sourceIds: string[] = [];
+  for (const item of fields.sourceIds) {
+    const id = parseUuid(item);
+    if (id === targetId) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Основная карточка не может быть среди объединяемых.");
+    }
+    if (!seen.has(id)) {
+      seen.add(id);
+      sourceIds.push(id);
+    }
+  }
+  if (sourceIds.length < 1 || sourceIds.length > mergeMaxItems - 1) {
+    throw new NomenclatureError(400, "invalid_product_edit", `Выберите от 1 до ${mergeMaxItems - 1} объединяемых карточек.`);
+  }
+  const transferBarcodes = fields.transferBarcodes === undefined ? true : fields.transferBarcodes;
+  const transferOemAndApplicability = fields.transferOemAndApplicability === undefined ? true : fields.transferOemAndApplicability;
+  const transferReplacements = fields.transferReplacements === undefined ? true : fields.transferReplacements;
+  const markForDeletion = fields.markForDeletion === undefined ? false : fields.markForDeletion;
+  if (typeof transferBarcodes !== "boolean" || typeof transferOemAndApplicability !== "boolean"
+    || typeof transferReplacements !== "boolean" || typeof markForDeletion !== "boolean") {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректные параметры объединения карточек.");
+  }
+  let zeroCostPrices: Record<string, number> | undefined;
+  if (fields.zeroCostPrices !== undefined && fields.zeroCostPrices !== null) {
+    if (typeof fields.zeroCostPrices !== "object" || Array.isArray(fields.zeroCostPrices)) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Некорректные цены оприходования.");
+    }
+    const entries = Object.entries(fields.zeroCostPrices as Record<string, unknown>);
+    if (entries.length > mergeMaxItems) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Слишком много цен оприходования.");
+    }
+    const map: Record<string, number> = {};
+    for (const [key, rawPrice] of entries) {
+      const id = parseUuid(key);
+      if (!seen.has(id)) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Цена оприходования указана для карточки вне списка объединения.");
+      }
+      if (typeof rawPrice !== "number" || !Number.isFinite(rawPrice) || rawPrice <= 0 || rawPrice > 1e12) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Цена оприходования должна быть больше нуля.");
+      }
+      map[id] = Math.round(rawPrice * 100) / 100;
+    }
+    if (Object.keys(map).length > 0) zeroCostPrices = map;
+  }
+  return {
+    targetId,
+    sourceIds,
+    transferBarcodes,
+    transferOemAndApplicability,
+    transferReplacements,
+    markForDeletion,
+    ...(zeroCostPrices === undefined ? {} : { zeroCostPrices }),
+  };
+}
+
 function parseCategoryRuleList(value: unknown): CategoryRule[] {
   if (!Array.isArray(value) || value.length > categoryRulesMaxCount) return invalid();
   return value.map((item) => {
@@ -732,6 +879,39 @@ function parseSplitResultItem(value: unknown): SplitResultItem {
   };
 }
 
+function parseMergeContextItem(value: unknown): MergeContextItem {
+  const row = objectFields(value, [
+    "id", "name", "article", "brand", "brandId", "category", "unit", "unitId",
+    "physicalStock", "reservedStock", "freeStock", "hasZeroCostStock",
+    "barcodes", "oemCount", "applicabilityCount", "canBeMergedAsDuplicate", "blockedReason",
+  ]);
+  if (typeof row.hasZeroCostStock !== "boolean" || typeof row.canBeMergedAsDuplicate !== "boolean") return invalid();
+  if (!Array.isArray(row.barcodes) || row.barcodes.length > 50) return invalid();
+  if (!Number.isSafeInteger(row.oemCount) || Number(row.oemCount) < 0 || Number(row.oemCount) > 100000) return invalid();
+  if (!Number.isSafeInteger(row.applicabilityCount) || Number(row.applicabilityCount) < 0 || Number(row.applicabilityCount) > 100000) return invalid();
+  const blockedReason = row.blockedReason === undefined || row.blockedReason === null || row.blockedReason === ""
+    ? undefined : text(row.blockedReason, 500, true);
+  return {
+    id: parseUuid(row.id),
+    name: text(row.name, 500, false),
+    article: text(row.article, 100, true),
+    brand: text(row.brand, 150, true),
+    brandId: nullableUuid(row.brandId),
+    category: text(row.category, 150, true),
+    unit: text(row.unit, 100, true),
+    unitId: nullableUuid(row.unitId),
+    physicalStock: nonNegativeNumber(row.physicalStock),
+    reservedStock: nonNegativeNumber(row.reservedStock),
+    freeStock: nonNegativeNumber(row.freeStock),
+    hasZeroCostStock: row.hasZeroCostStock,
+    barcodes: row.barcodes.map((code) => text(code, 200, false)),
+    oemCount: row.oemCount as number,
+    applicabilityCount: row.applicabilityCount as number,
+    canBeMergedAsDuplicate: row.canBeMergedAsDuplicate,
+    ...(blockedReason === undefined ? {} : { blockedReason }),
+  };
+}
+
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
@@ -740,6 +920,8 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "product", "barcodes", "locations", "barcode", "status", "candidates",
     "duplicateConflict", "resortingDocumentNumber", "movedQuantity", "sourceRemainingStock",
     "sourceName", "sourceBrand", "sourceBrandId", "linkedCount", "createdOrUpdated",
+    "targetId", "resortingDocumentNumbers", "mergedCount", "transferredBarcodesCount",
+    "transferredReplacementsCount", "targetName",
   ]);
   const action = fields.action;
   if (action === "categoryRules") {
@@ -1017,6 +1199,62 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       stockDetails,
     };
   }
+  if (action === "mergeContext") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "mergeContext", ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    if (!Array.isArray(fields.items) || fields.items.length > mergeMaxItems) return invalid();
+    return { action: "mergeContext", ok: true, items: fields.items.map(parseMergeContextItem) };
+  }
+  if (action === "mergeProducts") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const targetId = parseUuid(fields.targetId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "mergeProducts", targetId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    if (!Array.isArray(fields.resortingDocumentNumbers) || fields.resortingDocumentNumbers.length > 200) return invalid();
+    const resortingDocumentNumbers = fields.resortingDocumentNumbers.map((num) => text(num, 100, false));
+    const movedQuantity = nonNegativeNumber(fields.movedQuantity);
+    if (!Number.isSafeInteger(fields.mergedCount) || Number(fields.mergedCount) < 1 || Number(fields.mergedCount) > mergeMaxItems) {
+      return invalid();
+    }
+    if (!Number.isSafeInteger(fields.transferredBarcodesCount) || Number(fields.transferredBarcodesCount) < 0 || Number(fields.transferredBarcodesCount) > 10000) {
+      return invalid();
+    }
+    if (!Number.isSafeInteger(fields.transferredReplacementsCount) || Number(fields.transferredReplacementsCount) < 0 || Number(fields.transferredReplacementsCount) > 100000) {
+      return invalid();
+    }
+    const targetName = text(fields.targetName, 500, false);
+    if (!Array.isArray(fields.replacements) || fields.replacements.length > 10000) return invalid();
+    const seen = new Set<string>();
+    const replacements = fields.replacements.map((item) => {
+      const parsed = parseReplacementRow(item);
+      if (seen.has(parsed.id) || parsed.id === targetId) return invalid();
+      seen.add(parsed.id);
+      return parsed;
+    });
+    const stock = nonNegativeNumber(fields.stock);
+    const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
+    return {
+      action: "mergeProducts",
+      targetId,
+      ok: true,
+      resortingDocumentNumbers,
+      movedQuantity,
+      mergedCount: fields.mergedCount as number,
+      transferredBarcodesCount: fields.transferredBarcodesCount as number,
+      transferredReplacementsCount: fields.transferredReplacementsCount as number,
+      targetName,
+      replacements,
+      stock,
+      stockDetails,
+    };
+  }
   return invalid();
 }
 
@@ -1029,6 +1267,9 @@ export function validateProductEditResponse(request: ProductEditRequest, result:
     || request.action === "splitProduct" && result.action === "splitProduct")
     && result.productId !== request.productId) {
     throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С относится к другой карточке товара.");
+  }
+  if (request.action === "mergeProducts" && result.action === "mergeProducts" && result.targetId !== request.targetId) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С относится к другой основной карточке товара.");
   }
   if ((request.action === "getBrand" && result.action === "getBrand"
     || request.action === "updateBrand" && result.action === "updateBrand")

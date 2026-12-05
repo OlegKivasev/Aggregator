@@ -90,8 +90,10 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
   const pSource = randomUUID();
   const pExistingBosch = randomUUID();
   const pZeroCost = randomUUID();
+  const pDuplicateCard = randomUUID();
   const pCreatedFiltron = randomUUID();
   const pCreatedBosch = randomUUID();
+  const unitPcs = randomUUID();
 
   const brands = [
     { id: brandMann, name: "MANN", synonyms: "Mann Filter", normalizeName: false },
@@ -102,6 +104,8 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
   let cardFetchCalls = 0;
   let splitAttempts = 0;
   let lastZeroCostPayload = null;
+  const mergePayloads = [];
+  let duplicateMergedAway = false;
   let stopWorker = false;
 
   const browser = await chromium.launch({ headless: true });
@@ -109,11 +113,11 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     const keyRes = await fetch(`${origin}/api/nomenclature/connection`, { method: "POST", ...json({}) });
     const { token } = await keyRes.json();
     const workerHeaders = { Authorization: `Bearer ${token}` };
-    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=23`, { headers: workerHeaders });
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=24`, { headers: workerHeaders });
 
     const workerLoop = (async () => {
       while (!stopWorker) {
-        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=23`, { headers: workerHeaders }).catch(() => null);
+        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=24`, { headers: workerHeaders }).catch(() => null);
         if (!res || !res.ok || stopWorker) break;
         const { request: job } = await res.json();
         if (!job) continue;
@@ -126,6 +130,91 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
             body.productEdit = {
               action: "brands",
               items: brands.filter((b) => !q || b.name.toLowerCase().includes(q)),
+            };
+          } else if (req.action === "mergeContext") {
+            const contextMap = {
+              [pSource]: {
+                id: pSource,
+                name: "Фильтр масляный | MANN",
+                article: "W712/75",
+                brand: "MANN",
+                brandId: brandMann,
+                category: "Фильтры",
+                unit: "шт",
+                unitId: unitPcs,
+                physicalStock: 3,
+                reservedStock: 0,
+                freeStock: 3,
+                hasZeroCostStock: false,
+                barcodes: ["2000000000100"],
+                oemCount: 1,
+                applicabilityCount: 1,
+                canBeMergedAsDuplicate: true,
+                blockedReason: "",
+              },
+              [pDuplicateCard]: {
+                id: pDuplicateCard,
+                name: "Фильтр масляный MANN (старый дубль)",
+                article: "W712/75",
+                brand: "MANN",
+                brandId: brandMann,
+                category: "Фильтры",
+                unit: "шт",
+                unitId: unitPcs,
+                physicalStock: 2,
+                reservedStock: 0,
+                freeStock: 2,
+                hasZeroCostStock: false,
+                barcodes: ["4011558712754"],
+                oemCount: 0,
+                applicabilityCount: 0,
+                canBeMergedAsDuplicate: true,
+                blockedReason: "",
+              },
+              [pZeroCost]: {
+                id: pZeroCost,
+                name: "Сайлентблок передний",
+                article: "SB-100",
+                brand: "MANN",
+                brandId: brandMann,
+                category: "Подвеска",
+                unit: "шт",
+                unitId: unitPcs,
+                physicalStock: 2,
+                reservedStock: 0,
+                freeStock: 2,
+                hasZeroCostStock: false,
+                barcodes: [],
+                oemCount: 0,
+                applicabilityCount: 0,
+                canBeMergedAsDuplicate: true,
+                blockedReason: "",
+              },
+            };
+            body.productEdit = {
+              action: "mergeContext",
+              ok: true,
+              items: req.productIds.map((id) => contextMap[id]).filter(Boolean),
+            };
+          } else if (req.action === "mergeProducts") {
+            mergePayloads.push(req);
+            if (req.sourceIds.includes(pDuplicateCard)) duplicateMergedAway = true;
+            body.productEdit = {
+              action: "mergeProducts",
+              ok: true,
+              targetId: req.targetId,
+              targetName: req.targetId === pSource ? "Фильтр масляный | MANN" : "Сайлентблок передний",
+              mergedCount: req.sourceIds.length,
+              movedQuantity: 2,
+              resortingDocumentNumbers: ["УНФ-000909"],
+              transferredBarcodesCount: 1,
+              transferredReplacementsCount: 0,
+              replacements: [
+                { id: pExistingBosch, name: "Фильтр масляный | Bosch", article: "0451103316", brand: "Bosch", automatic: false },
+                { id: pCreatedFiltron, name: "Фильтр масляный | Filtron", article: "OP575", brand: "Filtron", automatic: false },
+              ],
+              stock: 5,
+              stockDetails: { original: 5, replacements: [] },
             };
           } else if (req.action === "splitContext") {
             if (req.productId === pSource) {
@@ -280,6 +369,13 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
               };
             }
           }
+        } else if (job.options?.replacements) {
+          body.replacements = {
+            action: "search",
+            items: [
+              { id: pDuplicateCard, name: "Фильтр масляный MANN (старый дубль)", article: "W712/75", brand: "MANN" },
+            ],
+          };
         } else if (job.options?.productCard) {
           const req = job.options.productCard;
           if (req.view === "preview" || req.view === "card") {
@@ -317,11 +413,15 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
             };
           }
         } else {
-          body.products = [
-            { id: pSource, name: "Фильтр масляный | MANN", article: "W712/75", quantity: 3, incoming: { original: 0, replacement: 0 }, stockDetails: { original: 3, replacements: [] } },
+          const list = [
+            { id: pSource, name: "Фильтр масляный | MANN", article: "W712/75", quantity: duplicateMergedAway ? 5 : 3, incoming: { original: 0, replacement: 0 }, stockDetails: { original: duplicateMergedAway ? 5 : 3, replacements: [] } },
             { id: pZeroCost, name: "Сайлентблок передний", article: "SB-100", quantity: 2, incoming: { original: 0, replacement: 0 }, stockDetails: { original: 2, replacements: [] } },
           ];
-          body.totalCount = 2;
+          if (!duplicateMergedAway) {
+            list.push({ id: pDuplicateCard, name: "Фильтр масляный MANN (старый дубль)", article: "W712/75", quantity: 2, incoming: { original: 0, replacement: 0 }, stockDetails: { original: 2, replacements: [] } });
+          }
+          body.products = list;
+          body.totalCount = list.length;
           body.priceTypes = [];
           if (job.options?.navigation) body.navigation = { categories: [], groups: [], oemBrands: [] };
         }
@@ -348,6 +448,14 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
 
     // Fill Item #1: Bosch 0451103316 (will trigger duplicateConflict on first submit)
     const firstItem = page.locator(".product-split-item").nth(0);
+    // Variant 1 check: inline scan button sits right next to barcode field on "Новая карточка", NOT big scan button on top
+    assert.equal(await firstItem.locator(".product-split-scan-btn").count(), 0);
+    assert.equal(await firstItem.locator(".product-split-barcode-row .product-split-barcode-scan").count(), 1);
+    // Switch to Existing tab -> big "Сканировать штрихкод карточки" appears, then switch back
+    await firstItem.locator(".product-split-mode-tab:has-text('Существующая')").click();
+    assert.equal(await firstItem.locator(".product-split-scan-btn").count(), 1);
+    await firstItem.locator(".product-split-mode-tab:has-text('Новая карточка')").click();
+
     await firstItem.locator('input[aria-label="Бренд для товара #1"]').fill("Bosch");
     await firstItem.locator(".product-card-brand-option:has-text('Bosch')").click();
     // Auto-copied name with new brand suffix!
@@ -379,34 +487,57 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     await page.waitForSelector(".product-card-replacements");
     assert.equal(cardFetchCalls, 1, "Must update source card in place with 0 extra GETs");
     assert.match(await page.locator(".product-card-replacements").textContent(), /Filtron/);
+
+    // Scenario 1B (Desktop 1440px): Merge duplicate from INSIDE the product card
+    await page.click(".product-card-merge-trigger");
+    await page.waitForSelector(".product-merge-form");
+    await page.locator(".product-merge-adder input[type='search']").fill("дубль");
+    await page.locator(".product-merge-adder .product-card-brand-option:has-text('старый дубль')").click();
+    await page.waitForSelector(`.product-merge-card[data-merge-product-id="${pDuplicateCard}"]`);
+    await page.click('.product-merge-form button[type="submit"]');
+    await page.waitForSelector(".product-split-result");
+    assert.match(await page.locator(".product-split-result").textContent(), /УНФ-000909/);
+    assert.equal(mergePayloads.length, 1);
+    assert.equal(mergePayloads[0].targetId, pSource);
+    assert.deepEqual(mergePayloads[0].sourceIds, [pDuplicateCard]);
+    await page.click(".product-split-result button:has-text('Готово')");
+    await page.waitForSelector(".product-card-toolbar");
+    assert.equal(cardFetchCalls, 1, "Merging into current card must update card in place with 0 extra GETs");
     await page.click(".product-card-header button:has-text('Закрыть')");
 
-    // Scenario 2 (Mobile phone 390px): long title header layout + zero-cost + quick pricing + assigning empty source brand
+    // Scenario 2 (Mobile phone 390px): redesigned 1-row header + toolbar + zero-cost + quick pricing + assigning empty source brand
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForSelector(`button.product-card-link:has-text("Сайлентблок передний")`);
     await page.click(`button.product-card-link:has-text("Сайлентблок передний")`);
     await page.waitForSelector(".product-card-split-trigger:not([hidden])");
 
-    // Verify mobile card header never crushes title into vertical 1-letter column
+    // Verify mobile card header stays 1 clean row (h2 + Закрыть) and toolbar sits cleanly below
     const mobileHeaderGeometry = await page.evaluate(() => {
       const h2 = document.querySelector(".product-card-header h2");
-      const actions = document.querySelector(".product-card-header-actions");
+      const header = document.querySelector(".product-card-header");
+      const toolbar = document.querySelector(".product-card-toolbar");
       const dialog = document.querySelector("dialog.product-card");
       const h2Rect = h2.getBoundingClientRect();
-      const actRect = actions.getBoundingClientRect();
+      const headerRect = header.getBoundingClientRect();
+      const toolbarRect = toolbar.getBoundingClientRect();
+      const toolbarButtons = [...toolbar.querySelectorAll("button")];
       return {
         h2Width: h2Rect.width,
         h2Height: h2Rect.height,
-        stackedBelow: actRect.top >= h2Rect.bottom - 1,
+        toolbarBelowHeader: toolbarRect.top >= headerRect.bottom - 1,
+        toolbarCount: toolbarButtons.length,
+        toolbarButtonOverflow: Math.max(...toolbarButtons.map((b) => b.scrollWidth - b.clientWidth)),
         dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
       };
     });
-    assert.ok(mobileHeaderGeometry.h2Width >= 260, `Expected full-width mobile title, got ${mobileHeaderGeometry.h2Width}px`);
+    assert.ok(mobileHeaderGeometry.h2Width >= 220, `Expected wide readable mobile title, got ${mobileHeaderGeometry.h2Width}px`);
     assert.ok(mobileHeaderGeometry.h2Height <= 90, `Title wrapped too tall on mobile: ${mobileHeaderGeometry.h2Height}px`);
-    assert.equal(mobileHeaderGeometry.stackedBelow, true, "Header action buttons must stack below title on 390px phone");
+    assert.equal(mobileHeaderGeometry.toolbarBelowHeader, true, "Card action toolbar must sit below sticky header");
+    assert.equal(mobileHeaderGeometry.toolbarCount, 3, "Toolbar must show Edit, Split, Merge");
+    assert.ok(mobileHeaderGeometry.toolbarButtonOverflow <= 1, `Toolbar button text/icon clipped: ${mobileHeaderGeometry.toolbarButtonOverflow}px`);
     assert.ok(mobileHeaderGeometry.dialogOverflow <= 2, `Unexpected horizontal overflow on card: ${mobileHeaderGeometry.dialogOverflow}px`);
     if (process.env.SPLIT_SCREENSHOT_DIR) {
-      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-card-header.png") });
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-card-redesigned.png") });
     }
 
     await page.click(".product-card-split-trigger");
@@ -441,6 +572,11 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
 
     await mobileItem.locator("button:has-text('Взять «SB-100»')").click();
 
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await mobileItem.locator(".product-split-barcode-row").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-split-barcode-v1.png") });
+    }
+
     // Run quick pricing and apply min price (495 ₽ for Bosch, excluding 310 ₽ OtherBrand by default)
     await mobileItem.locator(".product-split-quick-price-btn").click();
     await mobileItem.locator(".product-split-pricing-summary").waitFor();
@@ -466,6 +602,37 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.equal(lastZeroCostPayload.sourceBrandId, brandMann);
     assert.equal(lastZeroCostPayload.items[0].costPrice, 495);
     assert.equal(searchCalls.length, 1);
+    await page.click(".product-card-header button:has-text('Закрыть')");
+
+    // Scenario 3 (Mobile phone 390px): Touch multi-select in nomenclature list + Merge dialog
+    await page.waitForSelector("#nomenclature-select-mode");
+    await page.click("#nomenclature-select-mode");
+    assert.equal(await page.locator("#nomenclature-select-mode").getAttribute("aria-pressed"), "true");
+    // Tap directly on product names in select mode -> selects rows without opening product card!
+    await page.click(`button.product-card-link:has-text("Фильтр масляный | MANN")`);
+    await page.click(`button.product-card-link:has-text("Сайлентблок передний")`);
+    assert.equal(await page.locator("dialog.product-card[open]").count(), 0, "Select mode tap must not open card");
+    await page.waitForSelector("#nomenclature-merge-products:not([disabled])");
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-list-multiselect.png") });
+    }
+
+    await page.click("#nomenclature-merge-products");
+    await page.waitForSelector("#nomenclature-merge-dialog[open] .product-merge-form");
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-merge-dialog.png") });
+    }
+    const mergeDialogOverflow = await page.evaluate(() => {
+      const dialog = document.getElementById("nomenclature-merge-dialog");
+      return dialog.scrollWidth - dialog.clientWidth;
+    });
+    assert.ok(mergeDialogOverflow <= 2, `Unexpected horizontal overflow on mobile merge dialog: ${mergeDialogOverflow}px`);
+    await page.click('#nomenclature-merge-dialog .product-merge-form button[type="submit"]');
+    await page.waitForSelector("#nomenclature-merge-dialog .product-split-result");
+    assert.equal(mergePayloads.length, 2);
+    await page.click("#nomenclature-merge-dialog button:has-text('Готово')");
+    await page.waitForSelector("#nomenclature-merge-dialog", { state: "hidden" });
+    assert.equal(await page.locator("#nomenclature-select-mode").getAttribute("aria-pressed"), "false");
 
     stopWorker = true;
     await workerLoop;

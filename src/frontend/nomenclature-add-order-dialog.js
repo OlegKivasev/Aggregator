@@ -20,10 +20,11 @@ function formatDate(date) {
   return date ? date.slice(0, 10).split("-").reverse().join(".") : "—";
 }
 
-export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable } = {}) {
+export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onMergeProducts } = {}) {
   const menu = document.getElementById("nomenclature-context-menu");
   const menuButton = document.getElementById("nomenclature-context-add-order");
   const linkMenuButton = document.getElementById("nomenclature-context-make-interchangeable");
+  const mergeMenuButton = document.getElementById("nomenclature-context-merge-products");
   const dialog = document.getElementById("nomenclature-add-order-dialog");
   const form = document.getElementById("nomenclature-add-order-form");
   const productLabel = document.getElementById("nomenclature-add-order-product");
@@ -72,6 +73,13 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable } = 
       linkMenuButton.textContent = canLink
         ? `Сделать взаимозаменяемыми (${menuSelectedProducts.length})`
         : "Сделать взаимозаменяемыми";
+    }
+    if (mergeMenuButton) {
+      const canMerge = menuSelectedProducts.length >= 2 && typeof onMergeProducts === "function";
+      mergeMenuButton.hidden = !canMerge;
+      mergeMenuButton.textContent = canMerge
+        ? `Объединить в одну карточку (${menuSelectedProducts.length})`
+        : "Объединить в одну карточку";
     }
     menu.hidden = false;
     const width = menu.offsetWidth || 240;
@@ -241,6 +249,12 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable } = 
     const products = menuSelectedProducts;
     closeMenu();
     if (products.length >= 2) onMakeInterchangeable?.(products);
+  });
+
+  mergeMenuButton?.addEventListener("click", () => {
+    const products = menuSelectedProducts;
+    closeMenu();
+    if (products.length >= 2) onMergeProducts?.(products);
   });
 
   list.addEventListener("click", (event) => {

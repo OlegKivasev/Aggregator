@@ -332,7 +332,7 @@ export function renderProductSplitView({
         sourceBrandStatus.textContent = "";
         sourceBrandList.replaceChildren();
         sourceBrandCreator.reset();
-      }, "product-card-brand-clear");
+      }, "product-card-action product-card-brand-clear");
       sourceBrandClear.hidden = true;
       sourceBrandClear.title = "Очистить бренд";
       sourceBrandWrap.append(sourceBrandInput, sourceBrandClear);
@@ -805,26 +805,6 @@ export function renderProductSplitView({
         qtyBlock.append(qtyCaption, stepperWrap);
         cardNode.append(qtyBlock);
 
-        // Scan box barcode CTA (works in both modes)
-        const scanBoxBtn = btn("", () => {
-          void openBarcodeScanner({
-            isActive: () => !viewAbort.signal.aborted && isCurrent(),
-            canReturnFocus: () => !viewAbort.signal.aborted && isCurrent(),
-            returnFocusTo: scanBoxBtn,
-            onBusyChange: (scanning) => { scanBoxBtn.disabled = scanning; },
-            onFeedback: (msg, tone) => {
-              if (tone === "error") showFeedback(msg, true);
-            },
-            onResult: (barcode) => {
-              void handleScannedBarcode(row, barcode);
-            },
-            onCancel: () => {},
-          });
-        }, "product-card-action product-split-scan-btn");
-        scanBoxBtn.append(createBarcodeIcon(), el("span", "Сканировать коробку"));
-        scanBoxBtn.title = "Наведите камеру на штрихкод коробки — 1С найдёт существующую карточку или подставит штрихкод новой";
-        cardNode.append(scanBoxBtn);
-
         // Duplicate conflict banner (from 1C 409)
         if (row.duplicateConflict) {
           const conflictBox = el("div", undefined, "product-split-conflict");
@@ -880,14 +860,33 @@ export function renderProductSplitView({
             picked.append(pickedInfo, changeBtn);
             existingBox.append(picked);
           } else {
+            const scanExistingBtn = btn("", () => {
+              void openBarcodeScanner({
+                isActive: () => !viewAbort.signal.aborted && isCurrent(),
+                canReturnFocus: () => !viewAbort.signal.aborted && isCurrent(),
+                returnFocusTo: scanExistingBtn,
+                onBusyChange: (scanning) => { scanExistingBtn.disabled = scanning; },
+                onFeedback: (msg, tone) => {
+                  if (tone === "error") showFeedback(msg, true);
+                },
+                onResult: (barcode) => {
+                  void handleScannedBarcode(row, barcode);
+                },
+                onCancel: () => {},
+              });
+            }, "product-card-action product-split-scan-btn");
+            scanExistingBtn.append(createBarcodeIcon(), el("span", "Сканировать штрихкод карточки"));
+            scanExistingBtn.title = "Найти существующую карточку в 1С по штрихкоду";
+            existingBox.append(scanExistingBtn);
+
             const searchLabel = el("label", undefined, "product-card-edit-field");
-            searchLabel.append(el("span", "Поиск существующей карточки в 1С", "product-card-edit-label"));
+            searchLabel.append(el("span", "Или найдите по названию / артикулу", "product-card-edit-label"));
             const searchInput = el("input");
             searchInput.type = "search";
             searchInput.maxLength = 100;
             searchInput.autocomplete = "off";
             searchInput.placeholder = "Название или артикул…";
-            const searchStatus = el("p", "Введите название или артикул либо нажмите «Сканировать коробку».", "product-card-muted product-card-edit-hint");
+            const searchStatus = el("p", "Введите название или артикул либо отсканируйте штрихкод.", "product-card-muted product-card-edit-hint");
             const searchList = el("div", undefined, "product-card-brand-list");
             let searchTimer = null;
             let searchCtrl = null;
@@ -967,7 +966,7 @@ export function renderProductSplitView({
             brandStatus.textContent = "";
             brandList.replaceChildren();
             brandCreator.reset();
-          }, "product-card-brand-clear");
+          }, "product-card-action product-card-brand-clear");
           brandClear.hidden = !row.brandQuery;
           brandClear.title = "Очистить бренд";
           brandWrap.append(brandInput, brandClear);
@@ -1082,16 +1081,37 @@ export function renderProductSplitView({
             nameInput.value = row.name;
           };
 
-          // Barcode
+          // Barcode (with compact inline scanner button right beside the input)
           const barcodeField = el("div", undefined, "product-card-edit-field");
           barcodeField.append(el("span", "Штрихкод", "product-card-edit-label"));
+          const barcodeRow = el("div", undefined, "product-split-barcode-row");
           const barcodeInput = el("input");
           barcodeInput.type = "text";
           barcodeInput.maxLength = 200;
           barcodeInput.autocomplete = "off";
-          barcodeInput.placeholder = "Оставьте пустым для авто-EAN-13";
+          barcodeInput.placeholder = "Пусто — создастся новый EAN-13";
           barcodeInput.value = row.barcode;
           barcodeInput.setAttribute("aria-label", `Штрихкод для товара #${index + 1}`);
+
+          const barcodeScanBtn = btn("", () => {
+            void openBarcodeScanner({
+              isActive: () => !viewAbort.signal.aborted && isCurrent(),
+              canReturnFocus: () => !viewAbort.signal.aborted && isCurrent(),
+              returnFocusTo: barcodeScanBtn,
+              onBusyChange: (scanning) => { barcodeScanBtn.disabled = scanning; },
+              onFeedback: (msg, tone) => {
+                if (tone === "error") showFeedback(msg, true);
+              },
+              onResult: (barcode) => {
+                void handleScannedBarcode(row, barcode);
+              },
+              onCancel: () => {},
+            });
+          }, "product-card-action product-split-barcode-scan");
+          barcodeScanBtn.append(createBarcodeIcon(), el("span", "Скан"));
+          barcodeScanBtn.title = "Считать заводской штрихкод с коробки камерой";
+          barcodeScanBtn.setAttribute("aria-label", `Сканировать штрихкод для товара #${index + 1}`);
+          barcodeRow.append(barcodeInput, barcodeScanBtn);
 
           const transferLabel = el("label", undefined, "product-split-transfer-check");
           const transferCheck = el("input");
@@ -1120,7 +1140,7 @@ export function renderProductSplitView({
             syncTransferVisibility();
           });
           syncTransferVisibility();
-          barcodeField.append(barcodeInput, transferLabel);
+          barcodeField.append(barcodeRow, transferLabel);
 
           if (row.barcodeNotice) {
             barcodeField.append(el("p", row.barcodeNotice, "product-card-muted product-card-edit-hint"));
