@@ -6465,6 +6465,174 @@ body:has(.settings-drawer:not([hidden])) {
   box-shadow: none !important;
 }
 
+.nomenclature-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.nomenclature-brands-dialog {
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+}
+
+.nomenclature-brands-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.nomenclature-brands-dialog__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nomenclature-brands-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nomenclature-brands-dialog__header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.nomenclature-brands-dialog__list-view,
+.nomenclature-brands-dialog__editor-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.nomenclature-brands-dialog__list-view[hidden],
+.nomenclature-brands-dialog__editor-view[hidden] {
+  display: none;
+}
+
+.nomenclature-brands-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.nomenclature-brands-toolbar input {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: #fff;
+}
+
+.nomenclature-brands-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: min(56dvh, 420px);
+  padding-right: 2px;
+}
+
+.nomenclature-brands-list:empty {
+  display: none;
+}
+
+.nomenclature-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nomenclature-brand-row:hover,
+.nomenclature-brand-row:focus-visible {
+  border-color: var(--accent);
+  background: #fff8f5;
+  outline: none;
+}
+
+.nomenclature-brand-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nomenclature-brand-row__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nomenclature-brand-row__name {
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.nomenclature-brand-row__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eef2f6;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.nomenclature-brand-row__synonyms {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.nomenclature-brand-row__action {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.nomenclature-brands-back {
+  align-self: flex-start;
+}
+
+@media (max-width: 620px) {
+  .nomenclature-brands-dialog__inner {
+    padding: 14px;
+  }
+  .nomenclature-brands-toolbar button {
+    width: 100%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .search-row,
   .auth-toolbar > .settings-button,

@@ -15,6 +15,7 @@ import {
   parseBulkEditProductsInput,
   parseCreateBrandInput,
   parseProductEditResult,
+  parseUpdateBrandInput,
   parseUpdateProductInput,
   validateProductEditResponse,
 } from "../src/backend/nomenclature/product-edit-contract.ts";
@@ -112,7 +113,7 @@ test("product edit & barcode replacement contracts validate inputs and 1C respon
     applyNameToReplacements: false, actionId: randomUUID(),
   }, updateResult));
 
-  // Create brand validation
+  // Create & update brand validation
   assert.deepEqual(parseCreateBrandInput({ name: "  kyb  ", synonyms: "Kayaba, KYB Corp", normalizeName: false }), {
     name: "kyb",
     synonyms: "Kayaba, KYB Corp",
@@ -122,6 +123,29 @@ test("product edit & barcode replacement contracts validate inputs and 1C respon
   assert.throws(() => parseCreateBrandInput({ name: "---" }));
   assert.throws(() => parseCreateBrandInput({ name: "A".repeat(101) }));
   assert.throws(() => parseCreateBrandInput({ name: "OK", synonyms: "S".repeat(501) }));
+
+  assert.deepEqual(parseUpdateBrandInput(brandId, { name: "  MANN-FILTER  ", synonyms: "MANN, Mann Filter", normalizeName: false }), {
+    brandId,
+    name: "MANN-FILTER",
+    synonyms: "MANN, Mann Filter",
+    normalizeName: false,
+  });
+  assert.throws(() => parseUpdateBrandInput("not-a-uuid", { name: "MANN" }));
+  assert.throws(() => parseUpdateBrandInput(brandId, { name: "   " }));
+
+  const updateBrandResult = parseProductEditResult({
+    action: "updateBrand",
+    brandId,
+    ok: true,
+    brand: { id: brandId, name: "MANN-FILTER", synonyms: "MANN", normalizeName: false },
+    previousName: "MANN",
+    updatedProductsCount: 12,
+  });
+  assert.equal(updateBrandResult.action, "updateBrand");
+  assert.equal(updateBrandResult.updatedProductsCount, 12);
+  assert.throws(() => validateProductEditResponse({
+    action: "updateBrand", brandId: randomUUID(), name: "MANN-FILTER", synonyms: "", normalizeName: false, actionId: randomUUID(),
+  }, updateBrandResult));
 
   // Worker capability versions
   const defaultSort = { field: "id", direction: "asc" };
@@ -141,6 +165,14 @@ test("product edit & barcode replacement contracts validate inputs and 1C respon
     availability: "all", priceType: null,
     productEdit: { action: "createBrand", name: "KYB", synonyms: "", normalizeName: false, actionId: randomUUID() },
   }), 20);
+  assert.equal(stockRequiredVersion("", defaultSort, {
+    availability: "all", priceType: null,
+    productEdit: { action: "getBrand", brandId },
+  }), 22);
+  assert.equal(stockRequiredVersion("", defaultSort, {
+    availability: "all", priceType: null,
+    productEdit: { action: "updateBrand", brandId, name: "KYB", synonyms: "", normalizeName: false, actionId: randomUUID() },
+  }), 22);
 
   // Repair card hides canEditProduct and brandId
   const cardResult = parseProductCardResult({
@@ -389,6 +421,106 @@ test("product edit & barcode replacement HTTP routes enforce v19 worker and comp
     );
     assert.equal(dupBrandRes.status, 400);
     assert.match((await dupBrandRes.json()).message, /уже указано в синонимах/);
+
+    // 8. Brand GET & PATCH require worker v22
+    const unsupportedGetBrand = await fetch(`${origin}/api/nomenclature/brands/${newBrandId}`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(unsupportedGetBrand.status, 503);
+    assert.equal((await unsupportedGetBrand.json()).code, "stock_unsupported");
+
+    const unsupportedPatchBrand = await fetch(`${origin}/api/nomenclature/brands/${newBrandId}`, {
+      method: "PATCH", ...json({ name: "KYB", synonyms: "Kayaba, KYB Corp", normalizeName: false }, { Cookie: cookie }),
+    });
+    assert.equal(unsupportedPatchBrand.status, 503);
+    assert.equal((await unsupportedPatchBrand.json()).code, "stock_unsupported");
+
+    // Register v22 worker and verify GET/PATCH brand end-to-end
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=22`, { headers: workerHeaders });
+    const runWithV22 = async (browserFetch, handleJob) => {
+      const browserPromise = browserFetch();
+      const pollRes = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=2&stock=22`, { headers: workerHeaders });
+      const { request: job } = await pollRes.json();
+      assert.ok(job, "v22 worker should claim job");
+      const resultPayload = handleJob(job);
+      const completeRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+        method: "POST",
+        ...json({ requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, ...resultPayload }, workerHeaders),
+      });
+      assert.equal(completeRes.status, 200);
+      return browserPromise;
+    };
+
+    const getBrandRes = await runWithV22(
+      () => fetch(`${origin}/api/nomenclature/brands/${newBrandId}`, { headers: { Cookie: cookie } }),
+      (job) => {
+        assert.deepEqual(job.options.productEdit, { action: "getBrand", brandId: newBrandId });
+        return {
+          productEdit: {
+            action: "getBrand",
+            brandId: newBrandId,
+            ok: true,
+            brand: { id: newBrandId, name: "KYB", synonyms: "Kayaba", normalizeName: false },
+          },
+        };
+      },
+    );
+    assert.equal(getBrandRes.status, 200);
+    assert.deepEqual(await getBrandRes.json(), {
+      ok: true,
+      brand: { id: newBrandId, name: "KYB", synonyms: "Kayaba", normalizeName: false },
+    });
+
+    const patchBrandRes = await runWithV22(
+      () => fetch(`${origin}/api/nomenclature/brands/${newBrandId}`, {
+        method: "PATCH",
+        ...json({ name: "KYB Japan", synonyms: "Kayaba, KYB Corp", normalizeName: false }, { Cookie: cookie }),
+      }),
+      (job) => {
+        assert.equal(job.options.productEdit.action, "updateBrand");
+        assert.equal(job.options.productEdit.brandId, newBrandId);
+        assert.equal(job.options.productEdit.name, "KYB Japan");
+        assert.equal(job.options.productEdit.synonyms, "Kayaba, KYB Corp");
+        assert.equal(job.options.productEdit.normalizeName, false);
+        // Verify extended 90s TTL for updateBrand
+        const expiresInMs = Date.parse(job.expiresAt) - Date.now();
+        assert.ok(expiresInMs > 60_000, `Expected extended TTL for updateBrand, got ${expiresInMs}ms`);
+        return {
+          productEdit: {
+            action: "updateBrand",
+            brandId: newBrandId,
+            ok: true,
+            brand: { id: newBrandId, name: "KYB Japan", synonyms: "Kayaba, KYB Corp", normalizeName: false },
+            previousName: "KYB",
+            updatedProductsCount: 7,
+          },
+        };
+      },
+    );
+    assert.equal(patchBrandRes.status, 200);
+    assert.deepEqual(await patchBrandRes.json(), {
+      ok: true,
+      brand: { id: newBrandId, name: "KYB Japan", synonyms: "Kayaba, KYB Corp", normalizeName: false },
+      previousName: "KYB",
+      updatedProductsCount: 7,
+    });
+
+    const dupSynRes = await runWithV22(
+      () => fetch(`${origin}/api/nomenclature/brands/${newBrandId}`, {
+        method: "PATCH",
+        ...json({ name: "KYB Japan", synonyms: "MANN-FILTER", normalizeName: false }, { Cookie: cookie }),
+      }),
+      () => ({
+        productEdit: {
+          action: "updateBrand",
+          brandId: newBrandId,
+          ok: false,
+          error: "Синоним «MANN-FILTER» совпадает с наименованием существующего бренда «MANN-FILTER».",
+        },
+      }),
+    );
+    assert.equal(dupSynRes.status, 400);
+    assert.match((await dupSynRes.json()).message, /совпадает с наименованием существующего бренда/);
   } finally {
     await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH;

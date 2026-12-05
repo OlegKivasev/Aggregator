@@ -20,6 +20,7 @@ import {
   parseBulkEditProductsInput,
   parseCreateBrandInput,
   parseSaveCategoryRulesInput,
+  parseUpdateBrandInput,
   parseUpdateProductInput,
 } from "../nomenclature/product-edit-contract.ts";
 import { parseAddProductToSupplierOrderInput, parseSupplierOrdersRequest, supplierListCursor } from "../purchasing/supplier-orders-contract.ts";
@@ -152,7 +153,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[01])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[0-2])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -164,7 +165,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[01])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-2])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -374,6 +375,64 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
             stock: result.stock,
             stockDetails: result.stockDetails,
           });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const brandRoute = /^\/api\/nomenclature\/brands\/([^/]+)$/.exec(url.pathname);
+    if (brandRoute) {
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      if (request.method === "PATCH") {
+        const input = parseUpdateBrandInput(brandRoute[1], await jsonBody());
+        ensureNomenclatureAccess();
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once("close", abort);
+        const started = performance.now();
+        try {
+          const result = await service.loadProductEdit({
+            action: "updateBrand",
+            brandId: input.brandId,
+            name: input.name,
+            synonyms: input.synonyms,
+            normalizeName: input.normalizeName,
+            actionId: randomUUID(),
+          }, controller.signal);
+          if (response.destroyed) return true;
+          ensureNomenclatureAccess();
+          if (result.action !== "updateBrand") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует сохранению бренда.");
+          response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="updateBrand"`);
+          if (!result.ok || !result.brand) {
+            serveJson(response, 400, { code: "brand_update_failed", message: result.error || "Не удалось сохранить бренд." });
+          } else {
+            serveJson(response, 200, {
+              ok: true,
+              brand: result.brand,
+              previousName: result.previousName ?? "",
+              updatedProductsCount: result.updatedProductsCount ?? 0,
+            });
+          }
+        } finally { response.removeListener("close", abort); }
+        return true;
+      }
+      onlyMethod("GET", "PATCH");
+      const brandId = parseUuid(brandRoute[1]);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "getBrand", brandId }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "getBrand") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению бренда.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="getBrand"`);
+        if (!result.ok || !result.brand) {
+          serveJson(response, 404, { code: "brand_not_found", message: result.error || "Бренд не найден в 1С." });
+        } else {
+          serveJson(response, 200, { ok: true, brand: result.brand });
         }
       } finally { response.removeListener("close", abort); }
       return true;

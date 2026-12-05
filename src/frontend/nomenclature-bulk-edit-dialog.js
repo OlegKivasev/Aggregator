@@ -1,5 +1,5 @@
 import { createCartToast } from "./cart-toast.js";
-import { createInlineBrandCreator } from "./brand-creator.js?v=edit-scan-4";
+import { createInlineBrandCreator, createInlineBrandEditor } from "./brand-creator.js?v=brand-edit-1";
 
 const maxBulkEditItems = 50;
 let cachedCategories = null;
@@ -10,20 +10,43 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
   const summary = document.getElementById("nomenclature-bulk-edit-summary");
   const list = document.getElementById("nomenclature-bulk-edit-list");
   const brandInput = document.getElementById("nomenclature-bulk-edit-brand");
+  const brandEdit = document.getElementById("nomenclature-bulk-edit-brand-edit");
   const brandClear = document.getElementById("nomenclature-bulk-edit-brand-clear");
   const brandStatus = document.getElementById("nomenclature-bulk-edit-brand-status");
   const brandList = document.getElementById("nomenclature-bulk-edit-brand-list");
+  let selectedBrandMeta = null;
+  let brandRenamedInSession = false;
   const brandCreator = createInlineBrandCreator({
     onCreated: (brand) => {
       selectedBrandId = brand.id;
       selectedBrandName = brand.name;
+      selectedBrandMeta = brand;
       brandInput.value = brand.name;
+      if (brandEdit) brandEdit.hidden = false;
       brandClear.hidden = false;
+      brandEditor.close();
       brandStatus.textContent = `Бренд «${brand.name}» создан и выбран.`;
       brandList.replaceChildren();
     },
   });
-  brandList?.after(brandCreator.triggerButton, brandCreator.panel);
+  const brandEditor = createInlineBrandEditor({
+    onUpdated: ({ brand, previousName, updatedProductsCount }) => {
+      selectedBrandId = brand.id;
+      selectedBrandName = brand.name;
+      selectedBrandMeta = brand;
+      brandInput.value = brand.name;
+      if (brandEdit) brandEdit.hidden = false;
+      brandClear.hidden = false;
+      if ((previousName && previousName !== brand.name) || updatedProductsCount > 0) {
+        brandRenamedInSession = true;
+      }
+      brandStatus.textContent = updatedProductsCount > 0
+        ? `Бренд «${brand.name}» сохранён. Обновлено товаров: ${updatedProductsCount.toLocaleString("ru-RU")}.`
+        : `Бренд «${brand.name}» сохранён.`;
+      brandList.replaceChildren();
+    },
+  });
+  brandList?.after(brandCreator.triggerButton, brandCreator.panel, brandEditor.panel);
   const categorySelect = document.getElementById("nomenclature-bulk-edit-category");
   const status = document.getElementById("nomenclature-bulk-edit-status");
   const cancelButton = document.getElementById("nomenclature-bulk-edit-cancel");
@@ -46,6 +69,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
   const setBusy = (busy) => {
     submitting = busy;
     brandInput.disabled = busy;
+    if (brandEdit) brandEdit.disabled = busy;
     brandClear.disabled = busy;
     categorySelect.disabled = busy;
     cancelButton.disabled = busy;
@@ -85,9 +109,12 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
       btn.addEventListener("click", () => {
         selectedBrandId = item.id;
         selectedBrandName = item.name;
+        selectedBrandMeta = item;
         brandInput.value = item.name;
+        if (brandEdit) brandEdit.hidden = false;
         brandClear.hidden = false;
         brandCreator.reset();
+        brandEditor.close();
         brandStatus.textContent = `Выбран бренд: ${item.name}`;
         brandList.replaceChildren();
       });
@@ -157,9 +184,13 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     selectedProducts = unique;
     selectedBrandId = "";
     selectedBrandName = "";
+    selectedBrandMeta = null;
+    brandRenamedInSession = false;
     brandInput.value = "";
+    if (brandEdit) brandEdit.hidden = true;
     brandClear.hidden = true;
     brandCreator.reset();
+    brandEditor.close();
     brandStatus.textContent = "";
     brandList.replaceChildren();
     categorySelect.replaceChildren(new Option("Не изменять", ""));
@@ -185,20 +216,32 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     const q = brandInput.value.trim();
     if (!q || q !== selectedBrandName) {
       selectedBrandId = "";
+      selectedBrandMeta = null;
       if (!q) selectedBrandName = "";
+      if (brandEdit) brandEdit.hidden = true;
       brandClear.hidden = true;
+      brandEditor.close();
     }
     brandTimer = setTimeout(() => void searchBrands(), q ? 250 : 0);
   });
   brandInput.addEventListener("focus", () => {
     if (!brandList.childElementCount) void searchBrands();
   });
+  brandEdit?.addEventListener("click", () => {
+    if (!selectedBrandId) return;
+    brandCreator.reset();
+    brandList.replaceChildren();
+    void brandEditor.open(selectedBrandMeta || { id: selectedBrandId, name: selectedBrandName });
+  });
   brandClear.addEventListener("click", () => {
     selectedBrandId = "";
     selectedBrandName = "";
+    selectedBrandMeta = null;
     brandInput.value = "";
+    if (brandEdit) brandEdit.hidden = true;
     brandClear.hidden = true;
     brandCreator.reset();
+    brandEditor.close();
     brandStatus.textContent = "";
     brandList.replaceChildren();
     brandInput.focus();
@@ -206,19 +249,23 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
 
   cancelButton.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => {
-    if (submitting) event.preventDefault();
+    if (submitting || brandEditor.isSaving()) event.preventDefault();
   });
   dialog.addEventListener("close", () => {
     clearTimeout(brandTimer);
     brandController?.abort();
     categoryController?.abort();
+    brandEditor.close();
     selectedProducts = [];
     list.replaceChildren();
     brandList.replaceChildren();
     status.textContent = "";
     delete status.dataset.tone;
+    const renamed = brandRenamedInSession;
+    brandRenamedInSession = false;
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     opener = null;
+    if (renamed) document.dispatchEvent(new CustomEvent("aggregator-replacements-changed"));
   });
 
   form.addEventListener("submit", async (event) => {

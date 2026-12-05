@@ -14,8 +14,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=cart-actions-1" />
-    <link rel="stylesheet" href="/product-card.css?v=edit-scan-4" />
+    <link rel="stylesheet" href="/styles.css?v=brand-edit-1" />
+    <link rel="stylesheet" href="/product-card.css?v=brand-edit-1" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=split-stock-1" />
@@ -466,8 +466,9 @@
         </div>
       </section>
       <section id="nomenclature-function" class="nomenclature-function card border-0 shadow-sm" aria-labelledby="nomenclature-title" hidden>
-        <header>
+        <header class="nomenclature-header">
           <h2 id="nomenclature-title">Номенклатура</h2>
+          <button type="button" class="btn btn-light nomenclature-brands-button" id="nomenclature-brands-open">Бренды</button>
         </header>
         <div class="nomenclature-workspace">
         <div class="nomenclature-main">
@@ -732,6 +733,7 @@
           <label class="product-card-edit-label" for="nomenclature-bulk-edit-brand">Бренд</label>
           <div class="product-card-brand-row">
             <input id="nomenclature-bulk-edit-brand" type="search" maxlength="100" autocomplete="off" placeholder="Не изменять">
+            <button type="button" class="btn btn-light" id="nomenclature-bulk-edit-brand-edit" hidden>Изменить</button>
             <button type="button" class="btn btn-light" id="nomenclature-bulk-edit-brand-clear" hidden>Очистить</button>
           </div>
           <p id="nomenclature-bulk-edit-brand-status" class="product-card-muted product-card-edit-hint"></p>
@@ -747,6 +749,27 @@
           <button type="submit" class="btn btn-primary" id="nomenclature-bulk-edit-submit">Применить</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog class="supplier-note-dialog nomenclature-brands-dialog" id="nomenclature-brands-dialog" aria-labelledby="nomenclature-brands-title">
+      <div class="nomenclature-brands-dialog__inner">
+        <header class="nomenclature-brands-dialog__header">
+          <h2 id="nomenclature-brands-title">Бренды товаров</h2>
+          <button type="button" class="btn btn-light" id="nomenclature-brands-close">Закрыть</button>
+        </header>
+        <div id="nomenclature-brands-list-view" class="nomenclature-brands-dialog__list-view">
+          <div class="nomenclature-brands-toolbar">
+            <input id="nomenclature-brands-search" type="search" maxlength="100" autocomplete="off" placeholder="Поиск по названию или синониму…" aria-label="Поиск бренда">
+            <button type="button" class="btn btn-primary" id="nomenclature-brands-create">+ Новый бренд</button>
+          </div>
+          <p id="nomenclature-brands-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
+          <div id="nomenclature-brands-list" class="nomenclature-brands-list" role="list" aria-label="Список брендов 1С"></div>
+        </div>
+        <div id="nomenclature-brands-editor-view" class="nomenclature-brands-dialog__editor-view" hidden>
+          <button type="button" class="product-card-action nomenclature-brands-back" id="nomenclature-brands-back">← К списку брендов</button>
+          <div id="nomenclature-brands-editor-host"></div>
+        </div>
+      </div>
     </dialog>
 
     <dialog class="supplier-note-dialog nomenclature-add-order-dialog" id="nomenclature-add-order-dialog" aria-labelledby="nomenclature-add-order-title" aria-describedby="nomenclature-add-order-product">
@@ -1913,7 +1936,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=cart-actions-1"></script>
-    <script type="module" src="/applicability.js?v=split-stock-1"></script>
+    <script type="module" src="/applicability.js?v=brand-edit-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>

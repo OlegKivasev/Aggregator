@@ -2,7 +2,7 @@ import { NomenclatureError, objectFields, parseUuid } from "./contract.ts";
 import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 import type { ReplacementItem } from "./replacements-contract.ts";
 
-export const brandSearchMaxResults = 30;
+export const brandSearchMaxResults = 50;
 export const categoriesMaxResults = 500;
 export const categoryRulesMaxCount = 500;
 export const bulkEditMaxItems = 50;
@@ -10,6 +10,16 @@ export const bulkEditMaxItems = 50;
 export interface ReferenceOption {
   id: string;
   name: string;
+}
+
+export interface BrandOption extends ReferenceOption {
+  synonyms?: string;
+  normalizeName?: boolean;
+}
+
+export interface BrandDetails extends ReferenceOption {
+  synonyms: string;
+  normalizeName: boolean;
 }
 
 export interface CategoryRule {
@@ -27,7 +37,9 @@ export interface CategoryRuleInput {
 
 export type ProductEditRequest =
   | { action: "brands"; query: string }
+  | { action: "getBrand"; brandId: string }
   | { action: "createBrand"; name: string; synonyms: string; normalizeName: boolean; actionId: string }
+  | { action: "updateBrand"; brandId: string; name: string; synonyms: string; normalizeName: boolean; actionId: string }
   | { action: "categories" }
   | { action: "categoryRules" }
   | { action: "saveCategoryRules"; rules: CategoryRuleInput[]; actionId: string }
@@ -51,8 +63,18 @@ export type ProductEditRequest =
   };
 
 export type ProductEditResult =
-  | { action: "brands"; items: ReferenceOption[] }
-  | { action: "createBrand"; ok: boolean; error?: string; brand?: ReferenceOption }
+  | { action: "brands"; items: BrandOption[] }
+  | { action: "getBrand"; brandId: string; ok: boolean; error?: string; brand?: BrandDetails }
+  | { action: "createBrand"; ok: boolean; error?: string; brand?: BrandOption }
+  | {
+    action: "updateBrand";
+    brandId: string;
+    ok: boolean;
+    error?: string;
+    brand?: BrandDetails;
+    previousName?: string;
+    updatedProductsCount?: number;
+  }
   | { action: "categories"; items: ReferenceOption[] }
   | { action: "categoryRules"; rules: CategoryRule[] }
   | { action: "saveCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[] }
@@ -148,6 +170,17 @@ export function parseCreateBrandInput(body: unknown): {
     throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр нормализации наименования бренда.");
   }
   return { name, synonyms, normalizeName };
+}
+
+export function parseUpdateBrandInput(brandId: string, body: unknown): {
+  brandId: string;
+  name: string;
+  synonyms: string;
+  normalizeName: boolean;
+} {
+  const normalizedId = parseUuid(brandId);
+  const parsed = parseCreateBrandInput(body);
+  return { brandId: normalizedId, ...parsed };
 }
 
 export function parseUpdateProductInput(productId: string, body: unknown): {
@@ -260,6 +293,47 @@ function parseCategoryRuleList(value: unknown): CategoryRule[] {
   });
 }
 
+function parseBrandOption(value: unknown, requireDetails: true): BrandDetails;
+function parseBrandOption(value: unknown, requireDetails: false): BrandOption;
+function parseBrandOption(value: unknown, requireDetails: boolean): BrandOption | BrandDetails {
+  const row = objectFields(value, ["id", "name", "synonyms", "normalizeName"]);
+  const id = parseUuid(row.id);
+  const name = text(row.name, 150, false);
+  let synonyms: string | undefined;
+  if (row.synonyms !== undefined) {
+    synonyms = text(row.synonyms, 500, true);
+  } else if (requireDetails) {
+    return invalid();
+  }
+  let normalizeName: boolean | undefined;
+  if (row.normalizeName !== undefined) {
+    if (typeof row.normalizeName !== "boolean") return invalid();
+    normalizeName = row.normalizeName;
+  } else if (requireDetails) {
+    return invalid();
+  }
+  if (requireDetails) {
+    return { id, name, synonyms: synonyms!, normalizeName: normalizeName! };
+  }
+  return {
+    id,
+    name,
+    ...(synonyms === undefined ? {} : { synonyms }),
+    ...(normalizeName === undefined ? {} : { normalizeName }),
+  };
+}
+
+function parseBrandList(value: unknown, limit: number): BrandOption[] {
+  if (!Array.isArray(value) || value.length > limit) return invalid();
+  const seen = new Set<string>();
+  return value.map((item) => {
+    const parsed = parseBrandOption(item, false);
+    if (seen.has(parsed.id)) return invalid();
+    seen.add(parsed.id);
+    return parsed;
+  });
+}
+
 function parseReferenceList(value: unknown, limit: number): ReferenceOption[] {
   if (!Array.isArray(value) || value.length > limit) return invalid();
   const seen = new Set<string>();
@@ -291,6 +365,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
     "category", "categoryId", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
+    "previousName", "updatedProductsCount",
   ]);
   const action = fields.action;
   if (action === "categoryRules") {
@@ -319,20 +394,41 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       || fields.name !== undefined || fields.article !== undefined || fields.brand !== undefined
       || fields.brandId !== undefined || fields.category !== undefined || fields.categoryId !== undefined
       || fields.renamedReplacementsCount !== undefined || fields.replacements !== undefined
-      || fields.stock !== undefined || fields.stockDetails !== undefined || fields.updatedCount !== undefined) {
+      || fields.stock !== undefined || fields.stockDetails !== undefined || fields.updatedCount !== undefined
+      || fields.previousName !== undefined || fields.updatedProductsCount !== undefined) {
       return invalid();
     }
-    return {
-      action,
-      items: parseReferenceList(fields.items, action === "brands" ? brandSearchMaxResults : categoriesMaxResults),
-    };
+    return action === "brands"
+      ? { action: "brands", items: parseBrandList(fields.items, brandSearchMaxResults) }
+      : { action: "categories", items: parseReferenceList(fields.items, categoriesMaxResults) };
+  }
+  if (action === "getBrand") {
+    if (fields.items !== undefined || fields.productId !== undefined || fields.name !== undefined
+      || fields.article !== undefined || fields.category !== undefined || fields.categoryId !== undefined
+      || fields.renamedReplacementsCount !== undefined || fields.replacements !== undefined
+      || fields.stock !== undefined || fields.stockDetails !== undefined || fields.updatedCount !== undefined
+      || fields.previousName !== undefined || fields.updatedProductsCount !== undefined
+      || typeof fields.ok !== "boolean") {
+      return invalid();
+    }
+    const brandId = parseUuid(fields.brandId);
+    if (!fields.ok) {
+      if (fields.brand !== undefined) return invalid();
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "getBrand", brandId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const brand = parseBrandOption(fields.brand, true);
+    if (brand.id !== brandId) return invalid();
+    return { action: "getBrand", brandId, ok: true, brand };
   }
   if (action === "createBrand") {
     if (fields.items !== undefined || fields.productId !== undefined || fields.name !== undefined
       || fields.article !== undefined || fields.brandId !== undefined || fields.category !== undefined
       || fields.categoryId !== undefined || fields.renamedReplacementsCount !== undefined
       || fields.replacements !== undefined || fields.stock !== undefined || fields.stockDetails !== undefined
-      || fields.updatedCount !== undefined || typeof fields.ok !== "boolean") {
+      || fields.updatedCount !== undefined || fields.previousName !== undefined || fields.updatedProductsCount !== undefined
+      || typeof fields.ok !== "boolean") {
       return invalid();
     }
     if (!fields.ok) {
@@ -341,11 +437,42 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       return { action: "createBrand", ok: false, ...(error ? { error } : {}) };
     }
     if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
-    const row = objectFields(fields.brand, ["id", "name"]);
     return {
       action: "createBrand",
       ok: true,
-      brand: { id: parseUuid(row.id), name: text(row.name, 150, false) },
+      brand: parseBrandOption(fields.brand, false),
+    };
+  }
+  if (action === "updateBrand") {
+    if (fields.items !== undefined || fields.productId !== undefined || fields.name !== undefined
+      || fields.article !== undefined || fields.category !== undefined || fields.categoryId !== undefined
+      || fields.renamedReplacementsCount !== undefined || fields.replacements !== undefined
+      || fields.stock !== undefined || fields.stockDetails !== undefined || fields.updatedCount !== undefined
+      || typeof fields.ok !== "boolean") {
+      return invalid();
+    }
+    const brandId = parseUuid(fields.brandId);
+    if (!fields.ok) {
+      if (fields.brand !== undefined || fields.previousName !== undefined || fields.updatedProductsCount !== undefined) {
+        return invalid();
+      }
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "updateBrand", brandId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const brand = parseBrandOption(fields.brand, true);
+    if (brand.id !== brandId) return invalid();
+    const previousName = fields.previousName === undefined ? "" : text(fields.previousName, 150, true);
+    if (!Number.isSafeInteger(fields.updatedProductsCount) || Number(fields.updatedProductsCount) < 0 || Number(fields.updatedProductsCount) > 1_000_000) {
+      return invalid();
+    }
+    return {
+      action: "updateBrand",
+      brandId,
+      ok: true,
+      brand,
+      previousName,
+      updatedProductsCount: fields.updatedProductsCount as number,
     };
   }
   if (action === "update") {
@@ -427,5 +554,10 @@ export function validateProductEditResponse(request: ProductEditRequest, result:
   }
   if (request.action === "update" && result.action === "update" && result.productId !== request.productId) {
     throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С относится к другой карточке товара.");
+  }
+  if ((request.action === "getBrand" && result.action === "getBrand"
+    || request.action === "updateBrand" && result.action === "updateBrand")
+    && result.brandId !== request.brandId) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С относится к другому бренду.");
   }
 }

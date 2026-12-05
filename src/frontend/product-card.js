@@ -2,7 +2,12 @@ import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
 import { openSearchStream } from "./search-stream.js";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
-import { createInlineBrandCreator } from "./brand-creator.js?v=edit-scan-4";
+import {
+  createBrandEditorForm,
+  createInlineBrandCreator,
+  createInlineBrandEditor,
+  replaceBrandSuffix,
+} from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
 
 let cachedCategories = null;
@@ -309,6 +314,79 @@ function createView() {
     body.append(form);
   }
 
+  function applyBrandRenameToCard(card, brand, previousName) {
+    if (!brand?.id) return;
+    if (card.brandId === brand.id) {
+      card.brand = brand.name;
+      if (previousName && previousName !== brand.name) {
+        card.name = replaceBrandSuffix(card.name, previousName, brand.name, 100);
+      }
+    }
+    if (previousName && previousName !== brand.name) {
+      if (Array.isArray(card.replacements)) {
+        card.replacements = card.replacements.map((item) => (
+          item.brand === previousName
+            ? { ...item, brand: brand.name, name: replaceBrandSuffix(item.name, previousName, brand.name, 100) }
+            : item
+        ));
+      }
+      if (Array.isArray(card.stockDetails?.replacements)) {
+        card.stockDetails = {
+          ...card.stockDetails,
+          replacements: card.stockDetails.replacements.map((item) => ({
+            ...item,
+            name: replaceBrandSuffix(item.name, previousName, brand.name, 100),
+          })),
+        };
+      }
+    }
+  }
+
+  function showBrandEdit(page, card, brandId, brandName, trigger) {
+    const body = subview(page, "Редактирование бренда", trigger);
+    const editAbort = new AbortController();
+    page.editRequest?.abort();
+    page.editRequest = editAbort;
+    const combinedSignal = () => AbortSignal.any([page.controller.signal, editAbort.signal]);
+    body.replaceChildren(status(`Загружаем данные бренда «${brandName}» из 1С…`));
+
+    void read(`/api/nomenclature/brands/${encodeURIComponent(brandId)}`, combinedSignal())
+      .then((payload) => {
+        if (editAbort.signal.aborted || current !== page) return;
+        if (!payload?.ok || !payload?.brand) {
+          throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить бренд из 1С.");
+        }
+        const form = createBrandEditorForm({
+          mode: "edit",
+          initialBrand: payload.brand,
+          classPrefix: "brand-editor",
+          getSignal: combinedSignal,
+          onSaved: ({ brand, previousName, updatedProductsCount }) => {
+            if (current !== page || page.controller.signal.aborted) return;
+            applyBrandRenameToCard(card, brand, previousName);
+            sessionReplacementsChanged = true;
+            editAbort.abort();
+            const notice = updatedProductsCount > 0
+              ? `Бренд «${brand.name}» сохранён. Обновлено товаров: ${updatedProductsCount.toLocaleString("ru-RU")}.`
+              : `Бренд «${brand.name}» сохранён в 1С.`;
+            render(page, card, notice);
+          },
+          onCancel: () => goBack(page, trigger),
+        });
+        body.replaceChildren(form.element);
+        form.focus();
+      })
+      .catch((error) => {
+        if (editAbort.signal.aborted || current !== page) return;
+        body.replaceChildren(
+          status(error?.name === "TimeoutError"
+            ? "1С не ответила вовремя. Повторите попытку."
+            : error instanceof Error ? error.message : "Не удалось загрузить бренд из 1С.", true),
+          button("Повторить", () => showBrandEdit(page, card, brandId, brandName, trigger)),
+        );
+      });
+  }
+
   function showProductEdit(page, card, productId, trigger) {
     const body = subview(page, "Редактирование товара", trigger);
     const form = element("form", undefined, "product-card-edit-form");
@@ -334,6 +412,7 @@ function createView() {
 
     let selectedBrandId = card.brandId ?? null;
     let selectedBrandName = card.brand || "";
+    let selectedBrandMeta = null;
     let previousBrandName = selectedBrandName;
     const syncNameWithBrand = (nextBrandName) => {
       const updated = formatNameWithBrand(nameInput.value, nextBrandName, previousBrandName, 100);
@@ -350,19 +429,30 @@ function createView() {
     brandInput.placeholder = "Начните вводить бренд или синоним";
     brandInput.setAttribute("aria-label", "Бренд");
     brandInput.value = selectedBrandName;
+    const brandEditBtn = button("Изменить", () => {
+      if (!selectedBrandId) return;
+      brandCreator.reset();
+      brandList.replaceChildren();
+      void brandEditor.open(selectedBrandMeta || { id: selectedBrandId, name: selectedBrandName });
+    }, "product-card-action product-card-brand-edit");
+    brandEditBtn.hidden = !selectedBrandId;
+    brandEditBtn.title = "Редактировать выбранный бренд в 1С";
     const brandClear = button("Очистить", () => {
       selectedBrandId = null;
       selectedBrandName = "";
+      selectedBrandMeta = null;
       brandInput.value = "";
+      brandEditBtn.hidden = true;
       brandClear.hidden = true;
       brandList.replaceChildren();
       brandCreator.reset();
+      brandEditor.close();
       syncNameWithBrand("");
       brandStatus.textContent = "Бренд очищен.";
       brandInput.focus();
     }, "product-card-action product-card-brand-clear");
     brandClear.hidden = !selectedBrandId;
-    brandRow.append(brandInput, brandClear);
+    brandRow.append(brandInput, brandEditBtn, brandClear);
     const brandStatus = element("p", "", "product-card-muted product-card-edit-hint");
     const brandList = element("div", undefined, "product-card-brand-list");
     const brandCreator = createInlineBrandCreator({
@@ -370,14 +460,37 @@ function createView() {
       onCreated: (brand) => {
         selectedBrandId = brand.id;
         selectedBrandName = brand.name;
+        selectedBrandMeta = brand;
         brandInput.value = brand.name;
+        brandEditBtn.hidden = false;
         brandClear.hidden = false;
+        brandEditor.close();
         syncNameWithBrand(brand.name);
         brandStatus.textContent = `Бренд «${brand.name}» создан и выбран.`;
         brandList.replaceChildren();
       },
     });
-    brandField.append(brandRow, brandStatus, brandList, brandCreator.triggerButton, brandCreator.panel);
+    const brandEditor = createInlineBrandEditor({
+      getSignal: () => combinedSignal(),
+      onUpdated: ({ brand, previousName, updatedProductsCount }) => {
+        selectedBrandId = brand.id;
+        selectedBrandName = brand.name;
+        selectedBrandMeta = brand;
+        brandInput.value = brand.name;
+        brandEditBtn.hidden = false;
+        brandClear.hidden = false;
+        syncNameWithBrand(brand.name);
+        applyBrandRenameToCard(card, brand, previousName);
+        if ((previousName && previousName !== brand.name) || updatedProductsCount > 0) {
+          sessionReplacementsChanged = true;
+        }
+        brandStatus.textContent = updatedProductsCount > 0
+          ? `Бренд «${brand.name}» сохранён. Обновлено товаров: ${updatedProductsCount.toLocaleString("ru-RU")}.`
+          : `Бренд «${brand.name}» сохранён.`;
+        brandList.replaceChildren();
+      },
+    });
+    brandField.append(brandRow, brandStatus, brandList, brandCreator.triggerButton, brandCreator.panel, brandEditor.panel);
 
     const categoryField = element("div", undefined, "product-card-edit-field");
     const categoryLabel = element("label", "Категория", "product-card-edit-label");
@@ -552,9 +665,12 @@ function createView() {
         const optionBtn = button(item.name, () => {
           selectedBrandId = item.id;
           selectedBrandName = item.name;
+          selectedBrandMeta = item;
           brandInput.value = item.name;
+          brandEditBtn.hidden = false;
           brandClear.hidden = false;
           brandCreator.reset();
+          brandEditor.close();
           syncNameWithBrand(item.name);
           brandStatus.textContent = `Выбран бренд: ${item.name}`;
           brandList.replaceChildren();
@@ -593,10 +709,16 @@ function createView() {
       if (!q) {
         selectedBrandId = null;
         selectedBrandName = "";
+        selectedBrandMeta = null;
+        brandEditBtn.hidden = true;
         brandClear.hidden = true;
+        brandEditor.close();
       } else if (q !== selectedBrandName) {
         selectedBrandId = null;
+        selectedBrandMeta = null;
+        brandEditBtn.hidden = true;
         brandClear.hidden = true;
+        brandEditor.close();
       }
       brandTimer = setTimeout(() => void searchBrands(), q ? 250 : 0);
     });
@@ -607,6 +729,7 @@ function createView() {
     editAbort.signal.addEventListener("abort", () => {
       clearTimeout(brandTimer);
       brandController?.abort();
+      brandEditor.close();
     }, { once: true });
 
     // Load categories list and auto-category rules asynchronously (cached after first load).
@@ -1109,7 +1232,16 @@ function createView() {
     page.openEdit = page.canEdit ? (trigger) => showProductEdit(page, card, productId, trigger) : null;
     editButton.hidden = !page.canEdit;
     const offers = element("div", undefined, "product-card-column");
-    const identity = facts([["Категория", card.category], ["Бренд", card.brand], ["Артикул", card.article]]);
+    const brandFact = page.canEdit && card.brandId && card.brand
+      ? (() => {
+        const trigger = button(`${card.brand} ✎`, () => showBrandEdit(page, card, card.brandId, card.brand, trigger),
+          "product-card-link product-card-brand-edit-link");
+        trigger.title = "Редактировать бренд в 1С";
+        trigger.setAttribute("aria-label", `Редактировать бренд ${card.brand}`);
+        return trigger;
+      })()
+      : card.brand;
+    const identity = facts([["Категория", card.category], ["Бренд", brandFact], ["Артикул", card.article]]);
     const stock = element("div", undefined, "stock-detail-groups");
     stock.id = "product-card-stock";
     const renderProduct = (row) => {

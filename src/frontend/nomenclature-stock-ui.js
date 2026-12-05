@@ -1,7 +1,8 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=edit-scan-5";
+import { createStockTable } from "./nomenclature-stock-table.js?v=brand-edit-1";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
-import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=edit-scan-4";
+import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
+import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -25,6 +26,7 @@ export function bootstrapNomenclatureStock() {
   const makeInterchangeableButton = document.querySelector("#nomenclature-make-interchangeable");
   const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
+  const brandsOpenButton = document.querySelector("#nomenclature-brands-open");
   const availabilityEnabled = document.querySelector("#nomenclature-availability-enabled");
   const availability = document.querySelector("#nomenclature-availability");
   const receipts = readPeriod("receipt");
@@ -100,6 +102,19 @@ export function bootstrapNomenclatureStock() {
         restart();
       }
     },
+  });
+  const brandsDialog = createNomenclatureBrandsDialog({
+    onBrandRenamed() {
+      if (active && loaded) {
+        query = normalize(input.value);
+        restart();
+      } else if (!active) {
+        loaded = false;
+      }
+    },
+  });
+  brandsOpenButton?.addEventListener("click", () => {
+    brandsDialog.open(brandsOpenButton);
   });
   makeInterchangeableButton?.addEventListener("click", () => {
     const selectedProducts = renderer.getSelectedProducts();
