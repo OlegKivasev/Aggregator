@@ -9,6 +9,7 @@ import {
   replaceBrandSuffix,
 } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
+import { renderProductSplitView } from "./product-split-ui.js?v=split-1";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -200,9 +201,11 @@ function createView() {
   const headerActions = element("div", undefined, "product-card-header-actions");
   const editButton = button("Редактировать", () => current?.openEdit?.(editButton), "product-card-action product-card-edit-trigger");
   editButton.hidden = true;
+  const splitButton = button("Разделить", () => current?.openSplit?.(splitButton), "product-card-action product-card-split-trigger");
+  splitButton.hidden = true;
   const close = button("Закрыть", () => dialog.close());
   close.autofocus = true;
-  headerActions.append(editButton, close);
+  headerActions.append(splitButton, editButton, close);
   header.append(heading, headerActions);
   const content = element("div", undefined, "product-card-content");
   dialog.append(header, content);
@@ -224,14 +227,23 @@ function createView() {
   const goBack = (page, trigger) => {
     page.historyRequest?.abort();
     page.editRequest?.abort();
+    page.splitView?.abort();
+    page.splitView = null;
     editButton.hidden = !page.canEdit;
-    changeContent(page.main);
+    splitButton.hidden = !page.canSplit;
+    if (page.needsRenderAfterSplit && page.cardData) {
+      page.needsRenderAfterSplit = false;
+      render(page, page.cardData);
+    } else {
+      changeContent(page.main);
+    }
     dialog.scrollTop = page.scroll;
     trigger?.focus();
   };
   const subview = (page, title, trigger) => {
     page.scroll = dialog.scrollTop;
     editButton.hidden = true;
+    splitButton.hidden = true;
     const back = button("К карточке товара", () => goBack(page, trigger));
     const body = element("div");
     changeContent(back, section(title, body));
@@ -856,6 +868,37 @@ function createView() {
     nameInput.focus();
   }
 
+  function showProductSplit(page, card, productId, trigger) {
+    const body = subview(page, "Разделить товар", trigger);
+    page.splitView?.abort();
+    page.splitView = renderProductSplitView({
+      body,
+      productId,
+      card,
+      read,
+      signal: page.controller.signal,
+      isCurrent: () => current === page,
+      openRelatedCard: (relatedProduct) => {
+        openProductCard(relatedProduct, trigger, catalogueUrl(relatedProduct));
+      },
+      onCompleted: (result) => {
+        if (result.sourceName) card.name = result.sourceName;
+        if (typeof result.sourceBrand === "string") card.brand = result.sourceBrand;
+        if (result.sourceBrandId !== undefined) card.brandId = result.sourceBrandId;
+        if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+        if (typeof result.stock === "number" && result.stockDetails) {
+          card.stock = result.stock;
+          card.stockDetails = result.stockDetails;
+        }
+        heading.textContent = card.name || "Карточка товара";
+        sessionReplacementsChanged = true;
+        page.cardData = card;
+        page.needsRenderAfterSplit = true;
+      },
+      onCancel: () => goBack(page, trigger),
+    });
+  }
+
   function buildReplacementsSection(page, card, productId, renderProduct, onUpdated) {
     const editable = page.url.startsWith("/api/nomenclature/") && card.canEditReplacements === true;
     let rows = [...card.replacements];
@@ -1226,11 +1269,15 @@ function createView() {
   function render(page, card, noticeText = "") {
     heading.textContent = card.name || "Карточка товара";
     page.period = card.period;
+    page.cardData = card;
     const productUrl = new URL(page.url, location.origin);
     const productId = decodeURIComponent(productUrl.pathname.split("/").at(-1) ?? "");
     page.canEdit = page.url.startsWith("/api/nomenclature/") && card.canEditProduct === true;
+    page.canSplit = page.canEdit && card.canEditReplacements === true;
     page.openEdit = page.canEdit ? (trigger) => showProductEdit(page, card, productId, trigger) : null;
+    page.openSplit = page.canSplit ? (trigger) => showProductSplit(page, card, productId, trigger) : null;
     editButton.hidden = !page.canEdit;
+    splitButton.hidden = !page.canSplit;
     const offers = element("div", undefined, "product-card-column");
     const brandFact = page.canEdit && card.brandId && card.brand
       ? (() => {
@@ -1445,8 +1492,10 @@ function createView() {
     incomingPopover.close();
     current?.detailsStream?.close();
     current?.editRequest?.abort();
+    current?.splitView?.abort();
     current?.controller.abort();
     editButton.hidden = true;
+    splitButton.hidden = true;
   };
   dialog.addEventListener("close", () => {
     if (dialog.open) return;

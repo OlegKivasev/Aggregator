@@ -630,7 +630,285 @@
   justify-content: flex-end;
   gap: .45rem;
 }
+.product-split-form {
+  display: grid;
+  gap: .85rem;
+}
+.product-split-summary {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: .45rem;
+  padding: .75rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.product-split-summary-title {
+  display: grid;
+  gap: .15rem;
+}
+.product-split-location-text {
+  margin: 0;
+  font-size: .88rem;
+  color: var(--ink);
+}
+.product-split-distribution {
+  padding: .45rem .65rem;
+  border-radius: 8px;
+  background: #eef2f6;
+  font-size: .88rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.product-split-distribution.is-ok {
+  background: #ecfdf5;
+  color: #065f46;
+}
+.product-split-distribution.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.product-split-warning {
+  margin: 0;
+  padding: .55rem .7rem;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: .86rem;
+}
+.product-split-source {
+  display: grid;
+  gap: .55rem;
+  padding: .7rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.product-split-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.product-split-source-remaining {
+  font-size: 1rem;
+  color: var(--ink);
+}
+.product-split-source-remaining.is-error {
+  color: #b91c1c;
+}
+.product-split-items {
+  display: grid;
+  gap: .75rem;
+}
+.product-split-item {
+  display: grid;
+  gap: .65rem;
+  padding: .8rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.product-split-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+.product-split-item-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.product-split-qty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+}
+.product-split-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+}
+.product-split-stepper input[type="number"] {
+  width: 5rem;
+  text-align: center;
+  padding: .35rem .4rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 700;
+}
+.product-split-step-btn {
+  min-width: 2.25rem;
+  font-weight: 700;
+}
+.product-split-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.product-split-inline-link {
+  font-size: .82rem;
+}
+.product-split-transfer-check {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  font-size: .86rem;
+  cursor: pointer;
+}
+.product-split-barcode-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem;
+  font-size: .82rem;
+}
+.product-split-existing-picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .55rem .7rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+}
+.product-split-existing-picked > div {
+  display: grid;
+  gap: .1rem;
+}
+.product-split-conflict {
+  display: grid;
+  gap: .45rem;
+  padding: .65rem .75rem;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  background: #fffbeb;
+}
+.product-split-conflict p {
+  margin: 0;
+  font-size: .88rem;
+  font-weight: 600;
+}
+.product-split-price-area {
+  display: grid;
+  gap: .5rem;
+}
+.product-split-row-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+.product-split-pricing {
+  display: grid;
+  gap: .5rem;
+  padding: .65rem .75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.product-split-pricing-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.product-split-pricing-head input {
+  flex: 1 1 9rem;
+  min-width: 0;
+  padding: .35rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+.product-split-pricing-status {
+  margin: 0;
+  font-size: .84rem;
+}
+.product-split-pricing-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem .85rem;
+  font-size: .86rem;
+  font-weight: 600;
+}
+.product-split-pricing-list {
+  display: grid;
+  gap: .35rem;
+}
+.product-split-pricing-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .45rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.product-split-pricing-offer-info {
+  display: grid;
+  gap: .1rem;
+  min-width: 0;
+  font-size: .85rem;
+}
+.product-split-add-row {
+  justify-self: start;
+}
+.product-split-options {
+  display: grid;
+  gap: .55rem;
+  padding: .75rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.product-split-option-nested {
+  margin-left: 1.4rem;
+}
+.product-split-result {
+  display: grid;
+  gap: .75rem;
+}
+.product-split-result-list {
+  display: grid;
+  gap: .5rem;
+}
+.product-split-result-item {
+  display: grid;
+  gap: .2rem;
+  padding: .65rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.product-split-barcode-badge {
+  display: inline-block;
+  justify-self: start;
+  padding: .18rem .5rem;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .82rem;
+  font-weight: 600;
+}
 @media (max-width: 620px) {
+  .product-split-option-nested { margin-left: .75rem; }
+  .product-split-add-row { width: 100%; }
+  .product-split-pricing-offer { flex-direction: column; align-items: stretch; }
+  .product-split-pricing-offer button { width: 100%; }
   .category-rule-row {
     grid-template-columns: auto minmax(0, 1fr);
   }
@@ -658,7 +936,9 @@
 }
 @media (pointer: coarse) {
   .product-card-action, .product-card-period input, .product-card-link, .product-card-picker-search input,
-  .product-card-edit-field input[type="text"], .product-card-edit-field input[type="search"], .product-card-edit-field select { min-height: 44px; }
+  .product-card-edit-field input[type="text"], .product-card-edit-field input[type="search"],
+  .product-card-edit-field input[type="number"], .product-card-edit-field select,
+  .product-split-stepper input[type="number"], .product-split-pricing-head input { min-height: 44px; }
   .product-card-replacement-remove { width: 44px; height: 44px; }
   .product-card-price-settings { width: 44px; }
   .product-card-price-form select { min-height: 44px; }

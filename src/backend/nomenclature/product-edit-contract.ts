@@ -1,4 +1,4 @@
-import { NomenclatureError, objectFields, parseUuid } from "./contract.ts";
+import { NomenclatureError, objectFields, parseBarcode, parseUuid } from "./contract.ts";
 import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 import type { ReplacementItem } from "./replacements-contract.ts";
 
@@ -6,6 +6,80 @@ export const brandSearchMaxResults = 50;
 export const categoriesMaxResults = 500;
 export const categoryRulesMaxCount = 500;
 export const bulkEditMaxItems = 50;
+export const splitMaxItems = 20;
+
+export interface SplitLocation {
+  key: string;
+  organizationId: string;
+  organizationName: string;
+  warehouseId: string;
+  warehouseName: string;
+  cellId: string | null;
+  cellName: string;
+  physicalStock: number;
+  reservedStock: number;
+  freeStock: number;
+  costAmount: number;
+  zeroCost: boolean;
+  isOrderWarehouse: boolean;
+}
+
+export interface SplitProductMeta {
+  id: string;
+  name: string;
+  baseName: string;
+  article: string;
+  brand: string;
+  brandId: string | null;
+  category: string;
+  categoryId: string | null;
+  unit: string;
+  integerOnly: boolean;
+  hasOemOrApplicability: boolean;
+  canSplit: boolean;
+  blockedReason?: string;
+}
+
+export interface SplitBarcodeCandidate {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+}
+
+export type SplitItemInput =
+  | {
+    mode: "new";
+    quantity: number;
+    name: string;
+    article: string;
+    brandId: string | null;
+    barcode: string;
+    transferBarcodeFromSource: boolean;
+    costPrice?: number;
+  }
+  | {
+    mode: "existing";
+    targetId: string;
+    quantity: number;
+    costPrice?: number;
+  };
+
+export interface SplitResultItem {
+  id: string;
+  mode: "new" | "existing";
+  name: string;
+  article: string;
+  brand: string;
+  quantityMoved: number;
+  barcode: string;
+  barcodeGenerated: boolean;
+}
+
+export interface SplitDuplicateConflict {
+  itemIndex: number;
+  existingProduct: SplitBarcodeCandidate;
+}
 
 export interface ReferenceOption {
   id: string;
@@ -60,6 +134,20 @@ export type ProductEditRequest =
     brandId?: string;
     categoryId?: string;
     actionId: string;
+  }
+  | { action: "splitContext"; productId: string }
+  | { action: "checkSplitBarcode"; sourceId: string; barcode: string }
+  | {
+    action: "splitProduct";
+    productId: string;
+    actionId: string;
+    locationKey: string | null;
+    expectedFreeStock: number;
+    sourceBrandId?: string | null;
+    linkInterchangeable: boolean;
+    linkChain: boolean;
+    copyOemAndApplicability: boolean;
+    items: SplitItemInput[];
   };
 
 export type ProductEditResult =
@@ -100,6 +188,40 @@ export type ProductEditResult =
     ok: boolean;
     error?: string;
     updatedCount?: number;
+  }
+  | {
+    action: "splitContext";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    product?: SplitProductMeta;
+    barcodes?: string[];
+    locations?: SplitLocation[];
+  }
+  | {
+    action: "checkSplitBarcode";
+    barcode: string;
+    status: "free" | "source" | "existing" | "multiple";
+    product?: SplitBarcodeCandidate;
+    candidates?: SplitBarcodeCandidate[];
+  }
+  | {
+    action: "splitProduct";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    duplicateConflict?: SplitDuplicateConflict;
+    resortingDocumentNumber?: string;
+    movedQuantity?: number;
+    sourceRemainingStock?: number;
+    sourceName?: string;
+    sourceBrand?: string;
+    sourceBrandId?: string | null;
+    linkedCount?: number;
+    createdOrUpdated?: SplitResultItem[];
+    replacements?: ReplacementItem[];
+    stock?: number;
+    stockDetails?: StockDetails;
   };
 
 const invalid = (message = "Некорректные данные редактирования товара."): never => {
@@ -281,6 +403,171 @@ export function parseSaveCategoryRulesInput(body: unknown): { rules: CategoryRul
   return { rules };
 }
 
+export function parseCheckSplitBarcodeRequest(params: URLSearchParams): Extract<ProductEditRequest, { action: "checkSplitBarcode" }> {
+  const allowed = ["sourceId", "barcode"];
+  if ([...params.keys()].some((key) => !allowed.includes(key))
+    || allowed.some((key) => params.getAll(key).length !== 1)) {
+    throw new NomenclatureError(400, "query", "Укажите исходный товар и штрихкод.");
+  }
+  return {
+    action: "checkSplitBarcode",
+    sourceId: parseUuid(params.get("sourceId")),
+    barcode: parseBarcode(params.get("barcode")),
+  };
+}
+
+function parseSplitLocationKey(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string" || value.length > 120) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректный ключ склада или ячейки.");
+  }
+  const parts = value.split("|");
+  if (parts.length !== 3) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректный ключ склада или ячейки.");
+  }
+  const orgId = parseUuid(parts[0]);
+  const warehouseId = parseUuid(parts[1]);
+  const cellId = parts[2] ? parseUuid(parts[2]) : "";
+  return `${orgId}|${warehouseId}|${cellId}`;
+}
+
+export function parseSplitProductInput(productId: string, body: unknown): {
+  productId: string;
+  locationKey: string | null;
+  expectedFreeStock: number;
+  sourceBrandId?: string | null;
+  linkInterchangeable: boolean;
+  linkChain: boolean;
+  copyOemAndApplicability: boolean;
+  items: SplitItemInput[];
+} {
+  const normalizedId = parseUuid(productId);
+  const fields = objectFields(body, [
+    "locationKey", "expectedFreeStock", "sourceBrandId",
+    "linkInterchangeable", "linkChain", "copyOemAndApplicability", "items",
+  ]);
+  const locationKey = parseSplitLocationKey(fields.locationKey);
+  const expectedFreeStock = fields.expectedFreeStock === undefined ? 0 : fields.expectedFreeStock;
+  if (typeof expectedFreeStock !== "number" || !Number.isFinite(expectedFreeStock) || expectedFreeStock < 0 || expectedFreeStock > 1e12) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректный свободный остаток исходного товара.");
+  }
+  const sourceBrandId = fields.sourceBrandId === undefined ? undefined : nullableUuid(fields.sourceBrandId);
+  const linkInterchangeable = fields.linkInterchangeable === undefined ? true : fields.linkInterchangeable;
+  const linkChain = fields.linkChain === undefined ? true : fields.linkChain;
+  const copyOemAndApplicability = fields.copyOemAndApplicability === undefined ? true : fields.copyOemAndApplicability;
+  if (typeof linkInterchangeable !== "boolean" || typeof linkChain !== "boolean" || typeof copyOemAndApplicability !== "boolean") {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректные параметры разделения товара.");
+  }
+  if (!Array.isArray(fields.items) || fields.items.length < 1 || fields.items.length > splitMaxItems) {
+    throw new NomenclatureError(400, "invalid_product_edit", `Укажите от 1 до ${splitMaxItems} отделяемых позиций.`);
+  }
+  const seenTargets = new Set<string>();
+  const seenBarcodes = new Set<string>();
+  let totalQuantity = 0;
+  const items: SplitItemInput[] = fields.items.map((raw): SplitItemInput => {
+    const row = objectFields(raw, [
+      "mode", "quantity", "targetId", "name", "article", "brandId", "barcode", "transferBarcodeFromSource", "costPrice",
+    ]);
+    if (row.mode !== "new" && row.mode !== "existing") {
+      throw new NomenclatureError(400, "invalid_product_edit", "Некорректный режим отделяемой позиции.");
+    }
+    if (typeof row.quantity !== "number" || !Number.isFinite(row.quantity) || row.quantity < 0 || row.quantity > 1e9) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Количество должно быть неотрицательным числом.");
+    }
+    const quantity = Math.round(row.quantity * 1000) / 1000;
+    totalQuantity = Math.round((totalQuantity + quantity) * 1000) / 1000;
+    let costPrice: number | undefined;
+    if (row.costPrice !== undefined && row.costPrice !== null) {
+      if (typeof row.costPrice !== "number" || !Number.isFinite(row.costPrice) || row.costPrice <= 0 || row.costPrice > 1e12) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Цена оприходования должна быть больше нуля.");
+      }
+      costPrice = Math.round(row.costPrice * 100) / 100;
+    }
+    if (row.mode === "existing") {
+      if (row.name !== undefined || row.article !== undefined || row.brandId !== undefined
+        || row.barcode !== undefined || row.transferBarcodeFromSource !== undefined) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Лишние поля для существующей карточки товара.");
+      }
+      const targetId = parseUuid(row.targetId);
+      if (targetId === normalizedId) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Нельзя перенести остаток на саму исходную карточку.");
+      }
+      if (seenTargets.has(targetId)) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Одна и та же существующая карточка указана дважды.");
+      }
+      seenTargets.add(targetId);
+      return {
+        mode: "existing",
+        targetId,
+        quantity,
+        ...(costPrice === undefined ? {} : { costPrice }),
+      };
+    }
+    if (row.targetId !== undefined) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Лишнее поле targetId для новой карточки.");
+    }
+    if (typeof row.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(row.name)) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование новой карточки длиной до 100 символов.");
+    }
+    const name = row.name.trim();
+    if (!name || name.length > 100) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование новой карточки длиной до 100 символов.");
+    }
+    let article = "";
+    if (row.article !== undefined && row.article !== null) {
+      if (typeof row.article !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(row.article)) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Артикул должен содержать не более 50 символов.");
+      }
+      article = row.article.trim();
+      if (article.length > 50) {
+        throw new NomenclatureError(400, "invalid_product_edit", "Артикул должен содержать не более 50 символов.");
+      }
+    }
+    const brandId = nullableUuid(row.brandId);
+    if (article && !brandId) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Для новой карточки с артикулом обязательно выберите бренд.");
+    }
+    let barcode = "";
+    if (row.barcode !== undefined && row.barcode !== null && row.barcode !== "") {
+      barcode = parseBarcode(row.barcode);
+      if (seenBarcodes.has(barcode)) {
+        throw new NomenclatureError(400, "invalid_product_edit", `Штрихкод «${barcode}» указан для нескольких новых карточек.`);
+      }
+      seenBarcodes.add(barcode);
+    }
+    const transferBarcodeFromSource = row.transferBarcodeFromSource === undefined ? false : row.transferBarcodeFromSource;
+    if (typeof transferBarcodeFromSource !== "boolean") {
+      throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр переноса штрихкода.");
+    }
+    return {
+      mode: "new",
+      quantity,
+      name,
+      article,
+      brandId,
+      barcode,
+      transferBarcodeFromSource: barcode ? transferBarcodeFromSource : false,
+      ...(costPrice === undefined ? {} : { costPrice }),
+    };
+  });
+  if (totalQuantity > 0 && !locationKey) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Выберите склад/ячейку для переноса остатков.");
+  }
+  if (totalQuantity > 0 && totalQuantity > expectedFreeStock) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Суммарное переносимое количество превышает свободный остаток.");
+  }
+  return {
+    productId: normalizedId,
+    locationKey,
+    expectedFreeStock,
+    ...(sourceBrandId === undefined ? {} : { sourceBrandId }),
+    linkInterchangeable,
+    linkChain,
+    copyOemAndApplicability,
+    items,
+  };
+}
+
 function parseCategoryRuleList(value: unknown): CategoryRule[] {
   if (!Array.isArray(value) || value.length > categoryRulesMaxCount) return invalid();
   return value.map((item) => {
@@ -361,11 +648,98 @@ function parseReplacementRow(value: unknown): ReplacementItem {
   return { id, name, article, brand, ...(automatic === undefined ? {} : { automatic }) };
 }
 
+function parseSplitCandidate(value: unknown): SplitBarcodeCandidate {
+  const row = objectFields(value, ["id", "name", "article", "brand"]);
+  return {
+    id: parseUuid(row.id),
+    name: text(row.name, 500, false),
+    article: text(row.article, 100, true),
+    brand: text(row.brand, 150, true),
+  };
+}
+
+function parseSplitLocation(value: unknown): SplitLocation {
+  const row = objectFields(value, [
+    "key", "organizationId", "organizationName", "warehouseId", "warehouseName",
+    "cellId", "cellName", "physicalStock", "reservedStock", "freeStock",
+    "costAmount", "zeroCost", "isOrderWarehouse",
+  ]);
+  const key = parseSplitLocationKey(row.key);
+  if (!key) return invalid();
+  if (typeof row.zeroCost !== "boolean" || typeof row.isOrderWarehouse !== "boolean") return invalid();
+  return {
+    key,
+    organizationId: parseUuid(row.organizationId),
+    organizationName: text(row.organizationName, 150, true),
+    warehouseId: parseUuid(row.warehouseId),
+    warehouseName: text(row.warehouseName, 150, true),
+    cellId: nullableUuid(row.cellId),
+    cellName: text(row.cellName, 150, true),
+    physicalStock: nonNegativeNumber(row.physicalStock),
+    reservedStock: nonNegativeNumber(row.reservedStock),
+    freeStock: nonNegativeNumber(row.freeStock),
+    costAmount: nonNegativeNumber(row.costAmount),
+    zeroCost: row.zeroCost,
+    isOrderWarehouse: row.isOrderWarehouse,
+  };
+}
+
+function parseSplitProductMeta(value: unknown): SplitProductMeta {
+  const row = objectFields(value, [
+    "id", "name", "baseName", "article", "brand", "brandId",
+    "category", "categoryId", "unit", "integerOnly", "hasOemOrApplicability",
+    "canSplit", "blockedReason",
+  ]);
+  if (typeof row.integerOnly !== "boolean" || typeof row.hasOemOrApplicability !== "boolean"
+    || typeof row.canSplit !== "boolean") {
+    return invalid();
+  }
+  const blockedReason = row.blockedReason === undefined || row.blockedReason === null || row.blockedReason === ""
+    ? undefined : text(row.blockedReason, 500, true);
+  return {
+    id: parseUuid(row.id),
+    name: text(row.name, 500, false),
+    baseName: text(row.baseName, 100, true),
+    article: text(row.article, 100, true),
+    brand: text(row.brand, 150, true),
+    brandId: nullableUuid(row.brandId),
+    category: text(row.category, 150, true),
+    categoryId: nullableUuid(row.categoryId),
+    unit: text(row.unit, 100, true),
+    integerOnly: row.integerOnly,
+    hasOemOrApplicability: row.hasOemOrApplicability,
+    canSplit: row.canSplit,
+    ...(blockedReason === undefined ? {} : { blockedReason }),
+  };
+}
+
+function parseSplitResultItem(value: unknown): SplitResultItem {
+  const row = objectFields(value, [
+    "id", "mode", "name", "article", "brand", "quantityMoved", "barcode", "barcodeGenerated",
+  ]);
+  if ((row.mode !== "new" && row.mode !== "existing") || typeof row.barcodeGenerated !== "boolean") {
+    return invalid();
+  }
+  return {
+    id: parseUuid(row.id),
+    mode: row.mode,
+    name: text(row.name, 500, false),
+    article: text(row.article, 100, true),
+    brand: text(row.brand, 150, true),
+    quantityMoved: nonNegativeNumber(row.quantityMoved),
+    barcode: text(row.barcode, 200, true),
+    barcodeGenerated: row.barcodeGenerated,
+  };
+}
+
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
     "category", "categoryId", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
     "previousName", "updatedProductsCount",
+    "product", "barcodes", "locations", "barcode", "status", "candidates",
+    "duplicateConflict", "resortingDocumentNumber", "movedQuantity", "sourceRemainingStock",
+    "sourceName", "sourceBrand", "sourceBrandId", "linkedCount", "createdOrUpdated",
   ]);
   const action = fields.action;
   if (action === "categoryRules") {
@@ -545,6 +919,104 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     }
     return { action: "bulkUpdate", ok: true, updatedCount: fields.updatedCount as number };
   }
+  if (action === "splitContext") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "splitContext", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const product = parseSplitProductMeta(fields.product);
+    if (product.id !== productId) return invalid();
+    if (!Array.isArray(fields.barcodes) || fields.barcodes.length > 50) return invalid();
+    const barcodes = fields.barcodes.map((code) => text(code, 200, false));
+    if (!Array.isArray(fields.locations) || fields.locations.length > 200) return invalid();
+    const locations = fields.locations.map(parseSplitLocation);
+    return { action: "splitContext", productId, ok: true, product, barcodes, locations };
+  }
+  if (action === "checkSplitBarcode") {
+    const barcode = text(fields.barcode, 200, false);
+    const status = fields.status;
+    if (status !== "free" && status !== "source" && status !== "existing" && status !== "multiple") {
+      return invalid();
+    }
+    if (status === "existing") {
+      return { action: "checkSplitBarcode", barcode, status, product: parseSplitCandidate(fields.product) };
+    }
+    if (status === "multiple") {
+      if (!Array.isArray(fields.candidates) || fields.candidates.length === 0 || fields.candidates.length > 20) {
+        return invalid();
+      }
+      return { action: "checkSplitBarcode", barcode, status, candidates: fields.candidates.map(parseSplitCandidate) };
+    }
+    return { action: "checkSplitBarcode", barcode, status };
+  }
+  if (action === "splitProduct") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      let duplicateConflict: SplitDuplicateConflict | undefined;
+      if (fields.duplicateConflict !== undefined && fields.duplicateConflict !== null) {
+        const conflict = objectFields(fields.duplicateConflict, ["itemIndex", "existingProduct"]);
+        if (!Number.isSafeInteger(conflict.itemIndex) || Number(conflict.itemIndex) < 0 || Number(conflict.itemIndex) >= splitMaxItems) {
+          return invalid();
+        }
+        duplicateConflict = {
+          itemIndex: conflict.itemIndex as number,
+          existingProduct: parseSplitCandidate(conflict.existingProduct),
+        };
+      }
+      return {
+        action: "splitProduct",
+        productId,
+        ok: false,
+        ...(error ? { error } : {}),
+        ...(duplicateConflict ? { duplicateConflict } : {}),
+      };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const resortingDocumentNumber = fields.resortingDocumentNumber === undefined ? "" : text(fields.resortingDocumentNumber, 100, true);
+    const movedQuantity = nonNegativeNumber(fields.movedQuantity);
+    const sourceRemainingStock = nonNegativeNumber(fields.sourceRemainingStock);
+    const sourceName = text(fields.sourceName, 500, false);
+    const sourceBrand = text(fields.sourceBrand, 150, true);
+    const sourceBrandId = nullableUuid(fields.sourceBrandId);
+    if (!Number.isSafeInteger(fields.linkedCount) || Number(fields.linkedCount) < 0 || Number(fields.linkedCount) > 100000) {
+      return invalid();
+    }
+    if (!Array.isArray(fields.createdOrUpdated) || fields.createdOrUpdated.length < 1 || fields.createdOrUpdated.length > splitMaxItems) {
+      return invalid();
+    }
+    const createdOrUpdated = fields.createdOrUpdated.map(parseSplitResultItem);
+    if (!Array.isArray(fields.replacements) || fields.replacements.length > 10000) return invalid();
+    const seen = new Set<string>();
+    const replacements = fields.replacements.map((item) => {
+      const parsed = parseReplacementRow(item);
+      if (seen.has(parsed.id) || parsed.id === productId) return invalid();
+      seen.add(parsed.id);
+      return parsed;
+    });
+    const stock = nonNegativeNumber(fields.stock);
+    const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
+    return {
+      action: "splitProduct",
+      productId,
+      ok: true,
+      resortingDocumentNumber,
+      movedQuantity,
+      sourceRemainingStock,
+      sourceName,
+      sourceBrand,
+      sourceBrandId,
+      linkedCount: fields.linkedCount as number,
+      createdOrUpdated,
+      replacements,
+      stock,
+      stockDetails,
+    };
+  }
   return invalid();
 }
 
@@ -552,7 +1024,10 @@ export function validateProductEditResponse(request: ProductEditRequest, result:
   if (request.action !== result.action) {
     throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С не соответствует запросу редактирования товара.");
   }
-  if (request.action === "update" && result.action === "update" && result.productId !== request.productId) {
+  if ((request.action === "update" && result.action === "update"
+    || request.action === "splitContext" && result.action === "splitContext"
+    || request.action === "splitProduct" && result.action === "splitProduct")
+    && result.productId !== request.productId) {
     throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С относится к другой карточке товара.");
   }
   if ((request.action === "getBrand" && result.action === "getBrand"
