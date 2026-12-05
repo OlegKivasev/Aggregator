@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=split-stock-1" />
+    <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/ny-theme.css?v=cart-actions-1" />
   </head>
   <body>
@@ -102,6 +103,7 @@
         <button type="button" class="function-tab" id="applicability-function-tab" aria-controls="applicability-function" aria-selected="false">Применимость</button>
         <button type="button" class="function-tab" id="nomenclature-function-tab" aria-controls="nomenclature-function" aria-selected="false" hidden>Номенклатура</button>
         <button type="button" class="function-tab" id="purchasing-function-tab" aria-controls="purchasing-function" aria-selected="false" hidden>Закупки</button>
+        <button type="button" class="function-tab" id="personnel-function-tab" aria-controls="personnel-function" aria-selected="false" hidden>Персонал</button>
         <button type="button" class="function-tab" id="repairs-function-tab" aria-controls="repairs-function" aria-selected="false" hidden>Заказ-наряды</button>
       </nav>
       <div class="function-content">
@@ -653,6 +655,158 @@
         </div>
         <p class="supplier-orders-feedback" id="supplier-orders-status" role="status" aria-live="polite"></p>
         <div class="supplier-orders-pagination" id="supplier-orders-pagination" hidden><button type="button" class="btn btn-light" id="supplier-orders-more">Показать ещё</button></div>
+      </section>
+      <section id="personnel-function" class="card border-0 shadow-sm" aria-labelledby="personnel-title" hidden>
+        <header class="personnel-header">
+          <div class="personnel-header__brand">
+            <h2 id="personnel-title">Персонал</h2>
+            <nav class="personnel-menu" role="tablist" aria-label="Разделы персонала">
+              <button type="button" role="tab" class="personnel-menu__item" data-personnel-section="gross-profit" aria-selected="true" aria-controls="personnel-panel-gross-profit">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M3 15.5h14" stroke-linecap="round"/>
+                  <path d="M5.5 12.5v-3.5M10 12.5V5.5M14.5 12.5V8" stroke-linecap="round"/>
+                </svg>
+                <span>Валовая прибыль</span>
+              </button>
+            </nav>
+          </div>
+        </header>
+
+        <div id="personnel-panel-gross-profit" data-personnel-panel="gross-profit" role="tabpanel">
+          <div class="personnel-controls">
+            <div class="personnel-controls__group">
+              <div class="personnel-period">
+                <label class="personnel-date-field" for="personnel-date-from">
+                  <span>С</span>
+                  <input id="personnel-date-from" type="date" aria-label="Начало периода">
+                </label>
+                <label class="personnel-date-field" for="personnel-date-to">
+                  <span>По</span>
+                  <input id="personnel-date-to" type="date" aria-label="Конец периода">
+                </label>
+              </div>
+              <div class="personnel-presets" role="group" aria-label="Быстрый выбор периода">
+                <button type="button" class="personnel-preset" data-personnel-preset="current-month">Текущий месяц</button>
+                <button type="button" class="personnel-preset" data-personnel-preset="prev-month">Прошлый месяц</button>
+                <button type="button" class="personnel-preset" data-personnel-preset="quarter">Квартал</button>
+              </div>
+            </div>
+            <div class="personnel-controls__right">
+              <div class="personnel-segmented" role="group" aria-label="Тип клиентов">
+                <button type="button" class="personnel-segmented__btn" data-personnel-client-type="all" aria-pressed="true">Все</button>
+                <button type="button" class="personnel-segmented__btn" data-personnel-client-type="individual" aria-pressed="false">Физ. лица</button>
+                <button type="button" class="personnel-segmented__btn" data-personnel-client-type="legal" aria-pressed="false">Юр. лица</button>
+              </div>
+              <button type="button" class="personnel-refresh" id="personnel-refresh" aria-label="Обновить рейтинг" title="Обновить рейтинг">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M20 7v5h-5M4 17v-5h5"/>
+                  <path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="personnel-ledger" id="personnel-ledger" hidden>
+            <div class="personnel-ledger__cell">
+              <span class="personnel-ledger__label">Валовая прибыль</span>
+              <div class="personnel-ledger__value-row">
+                <strong class="personnel-ledger__value personnel-ledger__value--profit" id="personnel-total-profit">0 ₽</strong>
+                <span class="personnel-margin-pill" id="personnel-total-margin">0,0%</span>
+              </div>
+              <div class="personnel-ledger__sub">
+                <span>Розница <strong id="personnel-total-retail">0 ₽</strong></span>
+                <span>Закупка <strong id="personnel-total-purchase">0 ₽</strong></span>
+              </div>
+            </div>
+            <div class="personnel-ledger__cell">
+              <span class="personnel-ledger__label">Живые клиенты</span>
+              <div class="personnel-ledger__value-row">
+                <strong class="personnel-ledger__value" id="personnel-total-clients">0</strong>
+              </div>
+              <div class="personnel-ledger__sub"><span>уникальных за период</span></div>
+            </div>
+            <div class="personnel-ledger__cell">
+              <span class="personnel-ledger__label">Продано товаров</span>
+              <div class="personnel-ledger__value-row">
+                <strong class="personnel-ledger__value" id="personnel-total-sold">0 шт.</strong>
+              </div>
+              <div class="personnel-ledger__sub"><span id="personnel-total-employees">0 сотрудников</span></div>
+            </div>
+          </div>
+
+          <div class="personnel-feedback" id="personnel-feedback" role="status" aria-live="polite" hidden></div>
+
+          <div class="personnel-ranking-frame" id="personnel-ranking-frame">
+            <table class="personnel-ranking-table" aria-labelledby="personnel-title">
+              <thead>
+                <tr>
+                  <th scope="col" class="personnel-col-rank">№</th>
+                  <th scope="col" aria-sort="none">
+                    <button type="button" class="personnel-sort-btn" data-personnel-sort="name"><span>Сотрудник</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-num" aria-sort="none">
+                    <button type="button" class="personnel-sort-btn" data-personnel-sort="liveClients"><span>Живые клиенты</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-num" aria-sort="none">
+                    <button type="button" class="personnel-sort-btn" data-personnel-sort="soldQuantity"><span>Продано</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-profit" aria-sort="descending">
+                    <button type="button" class="personnel-sort-btn is-active" data-personnel-sort="grossProfit"><span>Валовая прибыль</span><span class="personnel-sort-btn__dir" aria-hidden="true">▼</span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-arrow" aria-label="Подробнее"></th>
+                </tr>
+              </thead>
+              <tbody id="personnel-ranking-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="personnel-profit-popover" id="personnel-profit-popover" role="tooltip" hidden></div>
+
+        <dialog class="personnel-dialog" id="personnel-employee-dialog" aria-labelledby="personnel-dialog-title">
+          <header class="personnel-dialog__header">
+            <div class="personnel-dialog__heading">
+              <h2 id="personnel-dialog-title">Сотрудник</h2>
+              <p class="personnel-dialog__meta" id="personnel-dialog-meta"></p>
+            </div>
+            <button type="button" class="personnel-dialog__close" id="personnel-dialog-close" aria-label="Закрыть детализацию">×</button>
+          </header>
+          <div class="personnel-dialog__summary" id="personnel-dialog-summary"></div>
+          <div class="personnel-dialog__toolbar">
+            <div class="personnel-dialog__search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6"/>
+                <path d="m15.5 15.5 4.5 4.5" stroke-linecap="round"/>
+              </svg>
+              <input id="personnel-detail-search" class="personnel-dialog__search" type="search" placeholder="Поиск по товару, артикулу, клиенту, документу или продавцу" aria-label="Поиск проданных товаров" autocomplete="off">
+            </div>
+            <label class="personnel-dialog__handoff-filter" id="personnel-detail-handoff-wrap" hidden>
+              <input type="checkbox" id="personnel-detail-handoff">
+              <span>Только другой продавец</span>
+            </label>
+            <span class="personnel-dialog__count" id="personnel-detail-count"></span>
+          </div>
+          <div class="personnel-dialog__body">
+            <p class="personnel-empty" id="personnel-dialog-status" role="status" aria-live="polite" hidden></p>
+            <div id="personnel-detail-table-wrap" hidden>
+              <table class="personnel-detail-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Дата и документ</th>
+                    <th scope="col">Клиент</th>
+                    <th scope="col">Товар</th>
+                    <th scope="col" class="personnel-col-num">Кол-во</th>
+                    <th scope="col" class="personnel-col-num">Цена</th>
+                    <th scope="col" class="personnel-col-num">Сумма и прибыль</th>
+                    <th scope="col">Продавец</th>
+                  </tr>
+                </thead>
+                <tbody id="personnel-detail-rows"></tbody>
+              </table>
+            </div>
+          </div>
+          <footer class="personnel-dialog__footer" id="personnel-dialog-footer" hidden></footer>
+        </dialog>
       </section>
       <section id="repairs-function" class="repairs-function results-panel card border-0 shadow-sm overflow-hidden" aria-labelledby="repairs-title" hidden>
         <header class="results-panel__header card-header bg-white border-0">
@@ -1494,6 +1648,7 @@
           <label><input type="checkbox" value="applicability"><span>Применимость</span></label>
           <label><input type="checkbox" value="nomenclature"><span>Номенклатура</span></label>
           <label><input type="checkbox" value="purchasing"><span>Закупки</span></label>
+          <label><input type="checkbox" value="personnel"><span>Персонал</span></label>
           <label><input type="checkbox" value="repairs"><span>Заказ-наряды</span></label>
         </fieldset>
         <p class="auth-feedback" id="user-create-feedback" role="status" aria-live="polite"></p>

@@ -7,13 +7,14 @@ import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 import { parseProductCardResult, type ProductCardResult } from "./product-card-contract.ts";
 import { parseReplacementsResult, type ReplacementsResult } from "./replacements-contract.ts";
 import { parseProductEditResult, type ProductEditResult } from "./product-edit-contract.ts";
+import { parsePersonnelResult, type PersonnelResult } from "../personnel/personnel-contract.ts";
 
 export const stockPageSize = 100;
 export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
 export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails }
-export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult }
+export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
   products: StockProduct[]; hasMore: boolean;
@@ -27,6 +28,7 @@ export interface StockResult {
   productCard?: ProductCardResult;
   replacements?: ReplacementsResult;
   productEdit?: ProductEditResult;
+  personnel?: PersonnelResult;
 }
 
 export function parseStockQuery(value: unknown, preserveOrder = false): string {
@@ -41,7 +43,7 @@ export function parseStockQuery(value: unknown, preserveOrder = false): string {
 }
 
 export function parseStockResult(value: unknown, signed = false): StockResult {
-  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard", "pricingStock", "replacements", "productEdit"]);
+  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard", "pricingStock", "replacements", "productEdit", "personnel"]);
   if (!["completed", "error"].includes(data.status as string) || !Array.isArray(data.products)
     || data.products.length > stockPageSize || typeof data.hasMore !== "boolean"
     || data.status === "error" && (data.products.length !== 0 || data.hasMore)
@@ -129,5 +131,6 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     ...(data.productCard === undefined ? {} : { productCard: parseProductCardResult(data.productCard) }),
     ...(data.replacements === undefined ? {} : { replacements: parseReplacementsResult(data.replacements) }),
     ...(data.productEdit === undefined ? {} : { productEdit: parseProductEditResult(data.productEdit) }),
+    ...(data.personnel === undefined ? {} : { personnel: parsePersonnelResult(data.personnel) }),
     ...(data.totalCount === undefined ? {} : { totalCount: data.totalCount as number }), ...(priceTypes === undefined ? {} : { priceTypes }) };
 }

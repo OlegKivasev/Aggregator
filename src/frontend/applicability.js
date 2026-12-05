@@ -8,6 +8,7 @@ import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=split-stock-1";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=split-5";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=split-5";
+import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -34,6 +35,9 @@ const nomenclatureUi = bootstrapNomenclature();
 const purchasingFunction = document.querySelector("#purchasing-function");
 const purchasingTab = document.querySelector("#purchasing-function-tab");
 const supplierOrdersUi = bootstrapSupplierOrders(purchasingFunction, productPricing);
+const personnelFunction = document.querySelector("#personnel-function");
+const personnelTab = document.querySelector("#personnel-function-tab");
+const personnelUi = bootstrapPersonnel(personnelFunction);
 const applicabilityTabsList = document.querySelector("#applicability-tabs-list");
 const applicabilityTabs = applicabilityTabsList.closest(".applicability-tabs");
 const tabUngroupDrop = document.querySelector("#applicability-tab-ungroup-drop");
@@ -200,7 +204,7 @@ const getActiveTab = () => tabs.find((tab) => tab.id === activeTabId);
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", personnel: "personnel" };
   if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
     name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
   }
@@ -210,6 +214,7 @@ const setActiveFunction = (name) => {
     ["markup", markupFunction, markupTab], ["applicability", applicabilityFunction, applicabilityTab], ["repairs", repairsFunction, repairsTab],
     ["nomenclature", nomenclatureFunction, nomenclatureTab],
     ["purchasing", purchasingFunction, purchasingTab],
+    ["personnel", personnelFunction, personnelTab],
   ]) {
     section.hidden = name !== key;
     button.classList.toggle("active", name === key);
@@ -227,6 +232,7 @@ const setActiveFunction = (name) => {
   repairsUi.setActive(name);
   nomenclatureUi.setActive(name);
   supplierOrdersUi.setActive(name);
+  personnelUi.setActive(name);
 };
 
 const setFeedback = (message, tone = "error") => {
@@ -1536,6 +1542,7 @@ applicabilityTab.addEventListener("click", () => setActiveFunction("applicabilit
 repairsTab.addEventListener("click", () => setActiveFunction("repairs"));
 nomenclatureTab.addEventListener("click", () => setActiveFunction("nomenclature"));
 purchasingTab.addEventListener("click", () => setActiveFunction("purchasing"));
+personnelTab.addEventListener("click", () => setActiveFunction("personnel"));
 newApplicabilityTabButton.addEventListener("click", addTab);
 listButton.addEventListener("click", () => openDocumentModal());
 multiListButton.addEventListener("click", openGroupDocument);
@@ -2081,7 +2088,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }

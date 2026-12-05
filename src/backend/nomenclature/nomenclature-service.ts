@@ -12,6 +12,7 @@ import type { StockOptions } from "./stock-options.ts";
 import type { SupplierOrdersRequest } from "../purchasing/supplier-orders-contract.ts";
 import type { ReplacementsRequest } from "./replacements-contract.ts";
 import type { ProductEditRequest } from "./product-edit-contract.ts";
+import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
 
 interface SourceRow { id: string; token_hash: string | null; last_seen: number | null }
 interface LookupRow {
@@ -143,7 +144,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit?.action === "mergeContext"
+        const list = options?.personnel ? "аналитику персонала"
+          : options?.productEdit?.action === "mergeContext"
           || options?.productEdit?.action === "mergeProducts" ? "объединение карточек номенклатуры"
           : options?.productEdit?.action === "splitContext"
           || options?.productEdit?.action === "checkSplitBarcode"
@@ -187,6 +189,12 @@ export class NomenclatureService {
     const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, productEdit: request });
     if (!page.productEdit) throw new NomenclatureError(503, "stock_failed", "Не удалось получить ответ 1С по редактированию товара.");
     return page.productEdit;
+  }
+
+  async loadPersonnel(request: PersonnelRequest, signal: AbortSignal) {
+    const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, personnel: request });
+    if (!page.personnel) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные персонала из 1С.");
+    return page.personnel;
   }
 
   completeStock(token: string | undefined, result: StockResult): void {
