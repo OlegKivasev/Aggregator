@@ -14,8 +14,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=split-3" />
-    <link rel="stylesheet" href="/product-card.css?v=split-3" />
+    <link rel="stylesheet" href="/styles.css?v=split-5" />
+    <link rel="stylesheet" href="/product-card.css?v=split-5" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=split-stock-1" />
@@ -563,6 +563,7 @@
           </dl>
         </article>
         <button type="button" class="btn btn-light" id="nomenclature-lookup-retry" hidden>Повторить поиск</button>
+        <section class="nomenclature-card-dock" id="nomenclature-card-dock" aria-label="Свёрнутые карточки номенклатуры" hidden></section>
         <section class="nomenclature-stock" aria-labelledby="nomenclature-stock-title">
           <h3 id="nomenclature-stock-title" class="visually-hidden">Номенклатура</h3>
           <div class="nomenclature-stock-bar" id="nomenclature-stock-bar">
@@ -759,7 +760,10 @@
     <dialog class="nomenclature-merge-dialog" id="nomenclature-merge-dialog" aria-labelledby="nomenclature-merge-title">
       <header class="nomenclature-merge-dialog__header">
         <h2 id="nomenclature-merge-title">Объединить карточки</h2>
-        <button type="button" class="product-card-action product-card-close-trigger" id="nomenclature-merge-close">Закрыть</button>
+        <div class="product-card-header-controls">
+          <button type="button" class="product-card-action nomenclature-merge-minimize-trigger" id="nomenclature-merge-minimize" aria-label="Свернуть объединение" title="Свернуть в панель номенклатуры (черновик сохранится)"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 11.5h10"/></svg><span class="product-card-minimize-label">Свернуть</span></button>
+          <button type="button" class="product-card-action product-card-close-trigger" id="nomenclature-merge-close">Закрыть</button>
+        </div>
       </header>
       <div class="product-card-content" id="nomenclature-merge-body"></div>
     </dialog>
@@ -1949,7 +1953,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=cart-actions-1"></script>
-    <script type="module" src="/applicability.js?v=split-4"></script>
+    <script type="module" src="/applicability.js?v=split-5"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>

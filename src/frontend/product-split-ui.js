@@ -1481,6 +1481,10 @@ export function renderProductSplitView({
   void loadContext();
 
   return {
+    pause() {
+      cancelBarcodeScanner();
+      closeAllStreams();
+    },
     abort() {
       cancelBarcodeScanner();
       closeAllStreams();

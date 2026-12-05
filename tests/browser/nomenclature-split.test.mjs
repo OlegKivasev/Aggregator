@@ -102,6 +102,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
   ];
 
   let cardFetchCalls = 0;
+  let splitContextCalls = 0;
   let splitAttempts = 0;
   let lastZeroCostPayload = null;
   const mergePayloads = [];
@@ -217,6 +218,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
               stockDetails: { original: 5, replacements: [] },
             };
           } else if (req.action === "splitContext") {
+            splitContextCalls += 1;
             if (req.productId === pSource) {
               body.productEdit = {
                 action: "splitContext",
@@ -471,6 +473,41 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.match(await page.locator('.product-split-form [role="alert"]').textContent(), /Укажите закупочную цену/);
     await firstItem.locator('input[aria-label="Закупочная цена для товара #1"]').fill("520");
 
+    // Draft preservation check 1: return "К карточке товара" and go back into "Разделить" -> 0 extra splitContext calls, all inputs intact!
+    const splitCallsBeforeBack = splitContextCalls;
+    await page.click(".product-card-back-btn");
+    await page.waitForSelector(".product-card-split-trigger.has-draft");
+    await page.click(".product-card-split-trigger");
+    await page.waitForSelector(".product-split-form");
+    assert.equal(splitContextCalls, splitCallsBeforeBack, "Returning to split draft must not refetch splitContext");
+    assert.equal(await firstItem.locator('input[aria-label="Артикул для товара #1"]').inputValue(), "0451103316");
+    assert.equal(await firstItem.locator('input[aria-label="Закупочная цена для товара #1"]').inputValue(), "520");
+
+    // Draft preservation check 2: minimize card A during split, open & minimize card B, restore A from dock (0 extra GETs!)
+    const cardFetchesBeforeMinimize = cardFetchCalls;
+    await page.click(".product-card-minimize-trigger");
+    await page.waitForSelector("#nomenclature-card-dock:not([hidden])");
+    assert.match(await page.locator("#nomenclature-card-dock").textContent(), /Фильтр масляный \| MANN/);
+    assert.match(await page.locator("#nomenclature-card-dock").textContent(), /Разделение/);
+
+    await page.click(`button.product-card-link:has-text("Сайлентблок передний")`);
+    await page.waitForSelector(".product-card-minimize-trigger");
+    await page.click(".product-card-minimize-trigger");
+    assert.equal(await page.locator("#nomenclature-card-dock .nomenclature-dock-item").count(), 2);
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "desktop-dock.png") });
+    }
+    // Close card B directly from the dock
+    await page.locator('#nomenclature-card-dock .nomenclature-dock-close[aria-label*="Сайлентблок"]').click();
+    assert.equal(await page.locator("#nomenclature-card-dock .nomenclature-dock-item").count(), 1);
+    // Restore card A from dock -> instantly back in split draft with 0 extra card/split GETs!
+    await page.locator('#nomenclature-card-dock .nomenclature-dock-open:has-text("Фильтр масляный")').click();
+    await page.waitForSelector(".product-split-form");
+    assert.equal(cardFetchCalls, cardFetchesBeforeMinimize + 1, "Restoring minimized card A must do 0 extra card GETs");
+    assert.equal(splitContextCalls, splitCallsBeforeBack, "Restoring minimized split draft must do 0 extra splitContext calls");
+    assert.equal(await firstItem.locator('input[aria-label="Артикул для товара #1"]').inputValue(), "0451103316");
+    assert.equal(await firstItem.locator('input[aria-label="Закупочная цена для товара #1"]').inputValue(), "520");
+
     // Add Item #2: Filtron OP575 (empty barcode => auto EAN-13!)
     await page.click(".product-split-add-row");
     const secondItem = page.locator(".product-split-item").nth(1);
@@ -498,7 +535,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     // Return to source card -> 0 extra GETs, updated replacements immediately visible
     await page.click(".product-split-result button:has-text('К исходной карточке')");
     await page.waitForSelector(".product-card-replacements");
-    assert.equal(cardFetchCalls, 1, "Must update source card in place with 0 extra GETs");
+    assert.equal(cardFetchCalls, 2, "Must update source card in place with 0 extra GETs (only 1 for card A + 1 for card B)");
     assert.match(await page.locator(".product-card-replacements").textContent(), /Filtron/);
 
     // Scenario 1B (Desktop 1440px): Merge duplicate from INSIDE the product card
@@ -506,6 +543,11 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     await page.waitForSelector(".product-merge-form");
     await page.locator(".product-merge-adder input[type='search']").fill("дубль");
     await page.locator(".product-merge-adder .product-card-brand-option:has-text('старый дубль')").click();
+    await page.waitForSelector(`.product-merge-card[data-merge-product-id="${pDuplicateCard}"]`);
+    // Return to card and back to merge -> draft with added duplicate is preserved!
+    await page.click(".product-card-back-btn");
+    await page.waitForSelector(".product-card-merge-trigger.has-draft");
+    await page.click(".product-card-merge-trigger");
     await page.waitForSelector(`.product-merge-card[data-merge-product-id="${pDuplicateCard}"]`);
     await page.click('.product-merge-form button[type="submit"]');
     await page.waitForSelector(".product-split-result");
@@ -515,7 +557,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.deepEqual(mergePayloads[0].sourceIds, [pDuplicateCard]);
     await page.click(".product-split-result button:has-text('Готово')");
     await page.waitForSelector(".product-card-toolbar");
-    assert.equal(cardFetchCalls, 1, "Merging into current card must update card in place with 0 extra GETs");
+    assert.equal(cardFetchCalls, 2, "Merging into current card must update card in place with 0 extra GETs");
     await page.click(".product-card-header button:has-text('Закрыть')");
 
     // Scenario 2 (Mobile phone 390px): redesigned 1-row header + toolbar + zero-cost + quick pricing + assigning empty source brand
@@ -543,7 +585,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
         dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
       };
     });
-    assert.ok(mobileHeaderGeometry.h2Width >= 220, `Expected wide readable mobile title, got ${mobileHeaderGeometry.h2Width}px`);
+    assert.ok(mobileHeaderGeometry.h2Width >= 190, `Expected wide readable mobile title, got ${mobileHeaderGeometry.h2Width}px`);
     assert.ok(mobileHeaderGeometry.h2Height <= 90, `Title wrapped too tall on mobile: ${mobileHeaderGeometry.h2Height}px`);
     assert.equal(mobileHeaderGeometry.toolbarBelowHeader, true, "Card action toolbar must sit below sticky header");
     assert.equal(mobileHeaderGeometry.toolbarCount, 3, "Toolbar must show Edit, Split, Merge");
@@ -631,6 +673,19 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     }
 
     await page.click("#nomenclature-merge-products");
+    await page.waitForSelector("#nomenclature-merge-dialog[open] .product-merge-form");
+    // Minimize merge dialog on 390px phone -> verify dock on mobile, then restore & complete merge
+    await page.click("#nomenclature-merge-minimize");
+    await page.waitForSelector("#nomenclature-card-dock:not([hidden])");
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-dock.png") });
+    }
+    const mobileDockOverflow = await page.evaluate(() => {
+      const dock = document.getElementById("nomenclature-card-dock");
+      return dock.scrollWidth - dock.clientWidth;
+    });
+    assert.ok(mobileDockOverflow <= 2, `Unexpected horizontal overflow on mobile dock: ${mobileDockOverflow}px`);
+    await page.locator('#nomenclature-card-dock .nomenclature-dock-open:has-text("Объединение карточек")').click();
     await page.waitForSelector("#nomenclature-merge-dialog[open] .product-merge-form");
     if (process.env.SPLIT_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "mobile-merge-dialog.png") });

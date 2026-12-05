@@ -693,6 +693,10 @@ export function renderProductMergeView({
   void loadInitial();
 
   return {
+    pause() {
+      cancelBarcodeScanner();
+      closeAllStreams();
+    },
     abort() {
       cancelBarcodeScanner();
       closeAllStreams();

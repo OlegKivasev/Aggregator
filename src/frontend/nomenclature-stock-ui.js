@@ -1,9 +1,10 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=split-4";
+import { createStockTable } from "./nomenclature-stock-table.js?v=split-5";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
-import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=split-3";
+import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=split-5";
+import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -472,6 +473,7 @@ export function bootstrapNomenclatureStock() {
     if (entries.some((entry) => entry.isIntersecting)) void load();
   }, { rootMargin: `${preloadDistance}px 0px` }).observe(sentinel);
   const clear = () => {
+    clearAllDockedCards();
     loaded = false;
     savedScrollY = 0;
     navigationLoaded = false;
