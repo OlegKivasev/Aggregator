@@ -715,7 +715,7 @@ test("cart refresh uses the current PartKOM price for equivalent offers with suf
     await cart.order(refreshed.revision, "part-kom", [item.id], { partKom: { deliveryId: "regular" } }, signal);
     assert.equal(submissions[0].result.price, 136.38);
     assert.deepEqual(submissions[0].reference, reference("part-kom"));
-    assert.deepEqual(searches, [{ article: "64193", suppliers: ["part-kom"], preserveArticleSuffix: true }]);
+    assert.deepEqual(searches, [{ article: "64193", suppliers: ["part-kom"], preserveArticleSuffix: true, brands: ["Osram"], partKomMakerId: "101" }]);
   }, gateway);
 });
 
@@ -1200,5 +1200,88 @@ test("uncertain PartKOM item does not interrupt subsequent PartKOM or other supp
     assert.equal(response.cart.items.length, 1);
     assert.equal(response.cart.items[0].result.article, "PK-FAIL");
     assert.deepEqual(response.cart.pendingIds, [response.cart.items[0].id]);
+  }, gateway);
+});
+
+test("partial cart refreshes retain per-item verification across revision bumps with independent expiry", async (t) => {
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  let partKomPrice = 100;
+  let failSecond = false;
+  const gateway = {
+    refresh: async (lines) => lines.map((item) => {
+      if (failSecond && item.reference.supplier === "part-kom") {
+        return { ...item, refreshIssue: { reason: "not_found", message: "Товара больше нет." } };
+      }
+      if (item.reference.supplier === "part-kom") {
+        return { ...item, result: { ...item.result, price: partKomPrice } };
+      }
+      return item;
+    }),
+    choices: async () => ({}),
+    prepare: async (_supplier, lines) => async () => ({
+      confirmed: lines.map((item) => ({ id: item.id, acceptedQuantity: item.quantity, orderIds: [`ord-${item.id}`] })),
+      rejected: [],
+    }),
+  };
+  await withCart(async (cart, _reopen, dbPath) => {
+    const id1 = randomUUID();
+    const id2 = randomUUID();
+    const id3 = randomUUID();
+    cart.registerOffer(id1, result("armtek", 3));
+    cart.registerOffer(id2, result("part-kom", 3));
+    cart.registerOffer(id3, result("forum-auto", 3));
+    let state = cart.mutate("add", { offerId: id1, quantity: 1, revision: 0 });
+    state = cart.mutate("add", { offerId: id2, quantity: 1, revision: state.revision });
+    state = cart.mutate("add", { offerId: id3, quantity: 1, revision: state.revision });
+    const [armtekItem, partKomItem, forumItem] = state.items;
+    const signal = new AbortController().signal;
+
+    // Refresh only armtek at t=0
+    const afterArmtek = await cart.refreshForOrder(state.revision, "all", signal, [armtekItem.id]);
+    assert.equal(afterArmtek.revision, state.revision);
+
+    // Forum Auto was never refreshed -> order rejected
+    await assert.rejects(cart.order(afterArmtek.revision, "all", [forumItem.id], {}, signal), /Сначала обновите/);
+
+    // Advance 90s and refresh part-kom with a price change (bumps revision)
+    now += 90_000;
+    partKomPrice = 125;
+    const afterPartKom = await cart.refreshForOrder(afterArmtek.revision, "all", signal, [partKomItem.id]);
+    assert.equal(afterPartKom.revision, afterArmtek.revision + 1);
+
+    // Armtek is still valid (90s < 120s) even though revision bumped when part-kom changed!
+    const armtekOrdered = await cart.order(afterPartKom.revision, "armtek", [armtekItem.id], {}, signal);
+    assert.equal(armtekOrdered.results[0].status, "confirmed");
+
+    // Re-add armtek and refresh both armtek and part-kom at different times to verify independent expiry
+    const id4 = randomUUID();
+    cart.registerOffer(id4, result("armtek", 3));
+    state = cart.mutate("add", { offerId: id4, quantity: 1, revision: armtekOrdered.cart.revision });
+    const newArmtek = state.items.find((item) => item.result.supplier === "armtek");
+    await cart.refreshForOrder(state.revision, "all", signal, [newArmtek.id]);
+    now += 90_000;
+    await cart.refreshForOrder(state.revision, "all", signal, [partKomItem.id]);
+    // At +130s from newArmtek refresh, newArmtek is expired while partKomItem (40s old) is still valid
+    now += 40_000;
+    await assert.rejects(cart.order(state.revision, "all", [newArmtek.id], {}, signal), /Сначала обновите/);
+    const pkOrdered = await cart.order(state.revision, "part-kom", [partKomItem.id], { partKom: { deliveryId: "regular" } }, signal);
+    assert.equal(pkOrdered.results[0].status, "confirmed");
+
+    // Concurrent external SQLite revision bump during unchanged refresh must be rejected
+    const concurrentGateway = {
+      ...gateway,
+      refresh: async (lines) => {
+        const db = new DatabaseSync(dbPath);
+        try { db.prepare("UPDATE purchase_cart SET revision = revision + 1 WHERE id = 1").run(); }
+        finally { db.close(); }
+        return lines;
+      },
+    };
+    const concurrentCart = new CartApplicationService(new SqliteCartRepository(dbPath), concurrentGateway);
+    try {
+      const current = concurrentCart.view();
+      await assert.rejects(concurrentCart.refreshForOrder(current.revision, "all", signal, [forumItem.id]), /Корзина изменилась/);
+    } finally { concurrentCart.close(); }
   }, gateway);
 });

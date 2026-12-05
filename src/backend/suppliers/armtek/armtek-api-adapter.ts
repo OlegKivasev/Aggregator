@@ -74,6 +74,7 @@ export interface ArmtekResolvedConfig {
 }
 
 const armtekStoreNamesByAccount = new Map<string, Map<string, string>>();
+const armtekStoreNamesInFlight = new Map<string, Promise<Map<string, string>>>();
 const armtekStoreListMaxResponseBytes = 16 * 1024 * 1024;
 
 export function getArmtekResponseMaxBytes(path: string): number {
@@ -368,6 +369,18 @@ async function getArmtekStoreNames(credentials: ArmtekCredentials, vkorg: string
     .map((store) => [store.KEYZAK, store.SKLNAME]));
 }
 
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 function getCachedArmtekStoreNames(credentials: ArmtekCredentials, vkorg: string, signal: AbortSignal): Promise<Map<string, string>> {
   const cacheKey = `${credentials.login}\u0000${vkorg}`;
   const existing = armtekStoreNamesByAccount.get(cacheKey);
@@ -376,10 +389,18 @@ function getCachedArmtekStoreNames(credentials: ArmtekCredentials, vkorg: string
     return Promise.resolve(existing);
   }
 
-  return getArmtekStoreNames(credentials, vkorg, signal).then((stores) => {
-    armtekStoreNamesByAccount.set(cacheKey, stores);
-    return stores;
-  });
+  let inFlight = armtekStoreNamesInFlight.get(cacheKey);
+  if (!inFlight) {
+    inFlight = getArmtekStoreNames(credentials, vkorg, AbortSignal.timeout(armtekRequestTimeoutMs))
+      .then((stores) => {
+        armtekStoreNamesByAccount.set(cacheKey, stores);
+        return stores;
+      })
+      .finally(() => { armtekStoreNamesInFlight.delete(cacheKey); });
+    inFlight.catch(() => {});
+    armtekStoreNamesInFlight.set(cacheKey, inFlight);
+  }
+  return awaitWithSignal(inFlight, signal);
 }
 
 function hasArmtekWarehouseName(item: ArmtekSearchItem): boolean {
@@ -549,12 +570,13 @@ export class ArmtekApiAdapter implements SupplierAdapter {
 
     const resolved = await resolveArmtekConfig(credentials, searchContext.signal);
     const article = query.article.trim();
+    const singleBrand = query.brands?.length === 1 ? query.brands[0].trim() : "";
 
     let searchResponse: { ARRAY?: ArmtekSearchItem | ArmtekSearchItem[] } | ArmtekSearchItem[];
     try {
       searchResponse = await requestArmtek("ws_search/search", credentials, {
         method: "POST",
-        params: buildArmtekSearchParams(resolved, article, "1"),
+        params: buildArmtekSearchParams(resolved, article, "1", singleBrand || undefined),
         signal: searchContext.signal,
       });
     } catch (error) {

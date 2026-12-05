@@ -387,9 +387,13 @@ export class PartKomApiAdapter implements SupplierAdapter {
       throw new SupplierAuthError("PartKOM API credentials are not configured");
     }
     const article = query.article.trim();
+    const params = new URLSearchParams({ number: article, find_substitutes: "0" });
+    if (query.partKomMakerId && /^[1-9]\d{0,19}$/.test(query.partKomMakerId)) {
+      params.set("maker_id", query.partKomMakerId);
+    }
     const payload = await this.request(
       "search/offers",
-      new URLSearchParams({ number: article, find_substitutes: "0" }),
+      params,
       context.signal,
       context.timeoutMs,
       credentials,

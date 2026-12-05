@@ -65,6 +65,10 @@ let cachedDeliverySelection: {
   credentialsHash: string;
   selection: RosskoDeliverySelection;
 } | null = null;
+let deliverySelectionInFlight: {
+  credentialsHash: string;
+  promise: Promise<RosskoDeliverySelection>;
+} | null = null;
 
 function localName(name: string): string {
   return name.split(":").at(-1)?.toLowerCase() || "";
@@ -466,7 +470,7 @@ function isRosskoNotFoundMessage(message: string | null): boolean {
   return message !== null && /^ничего\s+не\s+найдено$/iu.test(message);
 }
 
-export function parseRosskoSearchParts(xml: string): RosskoPart[] {
+export function parseRosskoSearchParts(xml: string, includeCrosses = true): RosskoPart[] {
   const result = findDescendant(parseRosskoXml(xml), "SearchResult");
   if (!result) {
     throw new SupplierIntegrationError("Rossko API did not return a search result");
@@ -484,7 +488,7 @@ export function parseRosskoSearchParts(xml: string): RosskoPart[] {
     return [];
   }
   return parts
-    .map((part) => parseRosskoPart(part, true))
+    .map((part) => parseRosskoPart(part, includeCrosses))
     .filter((part): part is RosskoPart => part !== null);
 }
 
@@ -667,13 +671,42 @@ async function resolveDeliverySelection(
     signal.throwIfAborted();
     return cachedDeliverySelection.selection;
   }
-  const xml = await callRosskoApi("GetCheckoutDetails", {
-    KEY1: credentials.key1,
-    KEY2: credentials.key2,
-  }, signal);
-  const selection = parseRosskoCheckoutDetails(xml);
-  cachedDeliverySelection = { credentialsHash: hash, selection };
-  return selection;
+  if (!forceRefresh && deliverySelectionInFlight?.credentialsHash === hash) {
+    signal.throwIfAborted();
+    const shared = deliverySelectionInFlight.promise;
+    return new Promise<RosskoDeliverySelection>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      shared.then(
+        (selection) => { signal.removeEventListener("abort", onAbort); resolve(selection); },
+        (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+      );
+    });
+  }
+  const load = (async () => {
+    const xml = await callRosskoApi("GetCheckoutDetails", {
+      KEY1: credentials.key1,
+      KEY2: credentials.key2,
+    }, forceRefresh ? signal : AbortSignal.timeout(rosskoConfig.requestTimeoutMs));
+    const selection = parseRosskoCheckoutDetails(xml);
+    cachedDeliverySelection = { credentialsHash: hash, selection };
+    return selection;
+  })();
+  if (forceRefresh) return load;
+  const tracked = load.finally(() => {
+    if (deliverySelectionInFlight?.promise === tracked) deliverySelectionInFlight = null;
+  });
+  tracked.catch(() => {});
+  deliverySelectionInFlight = { credentialsHash: hash, promise: tracked };
+  return new Promise<RosskoDeliverySelection>((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    tracked.then(
+      (selection) => { signal.removeEventListener("abort", onAbort); resolve(selection); },
+      (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
 }
 
 export async function verifyRosskoApiCredentials(credentials: RosskoApiCredentials, signal: AbortSignal): Promise<void> {
@@ -682,12 +715,14 @@ export async function verifyRosskoApiCredentials(credentials: RosskoApiCredentia
 
 export function clearRosskoApiState(): void {
   cachedDeliverySelection = null;
+  deliverySelectionInFlight = null;
 }
 
 async function searchRosskoParts(
   credentials: RosskoApiCredentials,
   searchText: string,
   signal: AbortSignal,
+  includeCrosses = true,
 ): Promise<RosskoPart[]> {
   const selection = await resolveDeliverySelection(credentials, signal);
   const xml = await callRosskoApi("GetSearch", {
@@ -697,7 +732,7 @@ async function searchRosskoParts(
     delivery_id: selection.deliveryId,
     address_id: selection.addressId,
   }, signal);
-  return parseRosskoSearchParts(xml);
+  return parseRosskoSearchParts(xml, includeCrosses);
 }
 
 export class RosskoApiAdapter implements SupplierAdapter {
@@ -729,7 +764,7 @@ export class RosskoApiAdapter implements SupplierAdapter {
     if (!credentials) {
       throw new SupplierAuthError("Rossko API keys are missing");
     }
-    const parts = await searchRosskoParts(credentials, query.article.trim(), context.signal);
+    const parts = await searchRosskoParts(credentials, query.article.trim(), context.signal, false);
     for (const result of normalizeRosskoApiSearchResults(parts, query.article)) {
       context.signal.throwIfAborted();
       onResult(result);
@@ -764,7 +799,7 @@ export class RosskoApiAdapter implements SupplierAdapter {
       throw new SupplierAuthError("Rossko API keys are missing");
     }
     const target = normalizedArticle(query.article);
-    const parts = await searchRosskoParts(credentials, query.article.trim(), context.signal);
+    const parts = await searchRosskoParts(credentials, query.article.trim(), context.signal, false);
     onBrands([...new Set(parts
       .filter((part) => normalizedArticle(part.article) === target)
       .map((part) => part.brand.trim())

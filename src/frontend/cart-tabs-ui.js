@@ -103,7 +103,7 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
     })().finally(() => { loading = null; onChange(); });
     return loading;
   };
-  const persist = () => {
+  const persist = ({ tabActivated = false } = {}) => {
     saving = true;
     const tabs = customTabs;
     onChange();
@@ -113,7 +113,7 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
         try { applyState(await request()); }
         catch { customTabs = confirmedTabs; loaded = false; /* Reload is required before further edits. */ }
         notify(error.name === "TimeoutError" ? "Сервер не ответил. Проверьте вкладки после обновления корзины." : error.message, true);
-      } finally { saving = false; onChange(); }
+      } finally { saving = false; onChange(tabActivated ? { tabActivated: true } : undefined); }
     })();
   };
   const hideMenu = (restoreFocus = false) => {
@@ -124,12 +124,15 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
   };
   const closeTabs = (ids) => {
     if (locked()) return;
-    ids = ids.filter((id) => customTabs.some((tab) => tab.id === id));
-    if (!ids.length) return;
-    customTabs = customTabs.filter((tab) => !ids.includes(tab.id));
-    if (ids.includes(activeId)) activeId = "all";
+    const closing = customTabs.filter((tab) => ids.includes(tab.id));
+    if (!closing.length) return;
+    const closedIds = closing.map((tab) => tab.id);
+    const revealedHidden = closing.some((tab) => tab.excludeFromAll && tab.itemIds.length > 0);
+    const activeChanged = closedIds.includes(activeId);
+    customTabs = customTabs.filter((tab) => !closedIds.includes(tab.id));
+    if (activeChanged) activeId = "all";
     hideMenu();
-    persist();
+    persist({ tabActivated: activeChanged || revealedHidden });
     onChange();
     focusActive();
   };
@@ -177,6 +180,7 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
     if (locked()) return;
     const close = event.target.closest("[data-cart-close-tab]");
     if (close) return closeTabs([close.dataset.cartCloseTab]);
+    let tabActivated = false;
     if (event.target.closest("#cart-new-tab")) {
       if (customTabs.length >= 100) return notify("Можно создать не более 100 вкладок корзины.", true);
       let number = 1;
@@ -187,10 +191,11 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
     } else {
       const tab = event.target.closest(".cart-tab");
       if (!tab) return;
+      tabActivated = tab.dataset.cartSupplier !== activeId;
       activeId = tab.dataset.cartSupplier;
     }
     hideMenu();
-    onChange();
+    onChange(tabActivated ? { tabActivated: true } : undefined);
     focusActive();
     strip.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
@@ -220,9 +225,11 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
     const current = buttons.indexOf(tab);
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
       : (current + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
-    activeId = buttons[next].dataset.cartSupplier;
+    const nextId = buttons[next].dataset.cartSupplier;
+    const tabActivated = nextId !== activeId;
+    activeId = nextId;
     hideMenu();
-    onChange();
+    onChange(tabActivated ? { tabActivated: true } : undefined);
     focusActive();
     strip.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });

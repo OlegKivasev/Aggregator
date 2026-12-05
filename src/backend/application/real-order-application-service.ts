@@ -206,33 +206,112 @@ export class RealOrderApplicationService implements RealOrderGateway {
   }
 
   async refresh(lines: PurchaseLine[], signal: AbortSignal): Promise<RefreshedPurchaseLine[]> {
+    signal.throwIfAborted();
     const found = new Map<string, { offers: RefreshedOffer[]; issue?: CartRefreshIssue }>();
+    interface RefreshJob {
+      key: string;
+      supplier: OrderSupplier;
+      article: string;
+      lines: PurchaseLine[];
+    }
+    const jobsByKey = new Map<string, RefreshJob>();
+    const groupsBySupplier = new Map<OrderSupplier, { supplier: OrderSupplier; jobs: RefreshJob[]; next: number; active: number }>();
     for (const line of lines) {
-      const key = JSON.stringify([line.reference.supplier, line.result.article]);
-      if (found.has(key)) continue;
+      const supplier = line.reference.supplier;
+      const key = JSON.stringify([supplier, line.result.article]);
+      let job = jobsByKey.get(key);
+      if (!job) {
+        job = { key, supplier, article: line.result.article, lines: [] };
+        jobsByKey.set(key, job);
+        let group = groupsBySupplier.get(supplier);
+        if (!group) {
+          group = { supplier, jobs: [], next: 0, active: 0 };
+          groupsBySupplier.set(supplier, group);
+        }
+        group.jobs.push(job);
+      }
+      job.lines.push(line);
+    }
+    const groups = [...groupsBySupplier.values()];
+    let cursor = 0;
+    const takeNext = () => {
+      for (let checked = 0; checked < groups.length; checked++) {
+        const group = groups[cursor];
+        cursor = (cursor + 1) % groups.length;
+        // Autopiter already sends up to four price requests inside one search and owns session recovery.
+        const limit = group.supplier === "autopiter" ? 1 : 2;
+        if (group.next >= group.jobs.length || group.active >= limit) continue;
+        group.active++;
+        return { group, job: group.jobs[group.next++] };
+      }
+      return null;
+    };
+    const controller = new AbortController();
+    const refreshSignal = AbortSignal.any([signal, controller.signal]);
+    const lookup = async (job: RefreshJob) => {
       const offers: RefreshedOffer[] = [];
       let status: string | null = null;
-      const failed = (message: string): void => { found.set(key, { offers: [], issue: { reason: "check_failed", message } }); };
+      const failed = (message: string): void => { found.set(job.key, { offers: [], issue: { reason: "check_failed", message } }); };
+      const brandMap = new Map<string, string>();
+      for (const item of job.lines) {
+        const trimmed = item.result.brand.trim();
+        if (!trimmed) continue;
+        const normalized = trimmed.toLocaleUpperCase();
+        if (!brandMap.has(normalized)) brandMap.set(normalized, trimmed);
+      }
+      const brands = [...brandMap.values()];
+      let partKomMakerId: string | undefined;
+      if (job.supplier === "part-kom") {
+        const makerIds = new Set(job.lines
+          .map((item) => item.reference.supplier === "part-kom" ? item.reference.makerId : "")
+          .filter(Boolean));
+        if (makerIds.size === 1) partKomMakerId = [...makerIds][0];
+      }
       try {
-        await this.search({ article: line.result.article, suppliers: [line.reference.supplier], preserveArticleSuffix: true }, (event) => {
+        await this.search({
+          article: job.article,
+          suppliers: [job.supplier],
+          preserveArticleSuffix: true,
+          ...(brands.length ? { brands } : {}),
+          ...(partKomMakerId ? { partKomMakerId } : {}),
+        }, (event) => {
           if (event.type === "result") {
             const reference = getPurchaseReference(event.result);
             if (reference) offers.push({ result: event.result, reference });
-          } else if (event.type === "supplier_status" && event.supplier === line.reference.supplier) status = event.status;
-        }, signal);
-        signal.throwIfAborted();
-        if (status === "completed") found.set(key, { offers });
-        else if (status === "auth_error") failed(`Не удалось проверить товар: требуется авторизация ${supplierNames[line.reference.supplier]}.`);
+          } else if (event.type === "supplier_status" && event.supplier === job.supplier) status = event.status;
+        }, refreshSignal);
+        refreshSignal.throwIfAborted();
+        if (status === "completed") found.set(job.key, { offers });
+        else if (status === "auth_error") failed(`Не удалось проверить товар: требуется авторизация ${supplierNames[job.supplier]}.`);
         else if (status === "timeout") failed("Не удалось проверить товар: поставщик не ответил вовремя.");
         else failed("Не удалось проверить товар у поставщика.");
       } catch (error) {
-        signal.throwIfAborted();
-        if (error instanceof SupplierAuthError) failed(`Не удалось проверить товар: требуется авторизация ${supplierNames[line.reference.supplier]}.`);
+        refreshSignal.throwIfAborted();
+        if (error instanceof SupplierAuthError) failed(`Не удалось проверить товар: требуется авторизация ${supplierNames[job.supplier]}.`);
         else if (error instanceof SupplierTimeoutError) failed("Не удалось проверить товар: поставщик не ответил вовремя.");
         else if (error instanceof SupplierIntegrationError) failed("Не удалось проверить товар у поставщика.");
         else throw error;
       }
+    };
+    // A shared bounded pool lets all suppliers make progress concurrently while capping per-supplier concurrency.
+    const workers = Array.from({ length: Math.min(6, jobsByKey.size) }, async () => {
+      while (true) {
+        refreshSignal.throwIfAborted();
+        const next = takeNext();
+        if (!next) return;
+        try { await lookup(next.job); }
+        catch (error) { controller.abort(error); throw error; }
+        finally { next.group.active--; }
+      }
+    });
+    try { await Promise.all(workers); }
+    catch (error) {
+      controller.abort(error);
+      await Promise.allSettled(workers);
+      signal.throwIfAborted();
+      throw error;
     }
+    refreshSignal.throwIfAborted();
     return lines.map((line) => {
       const lookup = found.get(JSON.stringify([line.reference.supplier, line.result.article]));
       if (!lookup) throw new Error("Cart offer refresh result is missing");

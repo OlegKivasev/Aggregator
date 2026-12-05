@@ -416,7 +416,14 @@ export class AutopiterApiAdapter implements SupplierAdapter {
       const recovery: AutopiterSessionRecovery = {};
       const catalogs = await this.requestWithSession("FindCatalog", { Number: query.article }, searchContext, manager, (response) => parseCatalogs(response, query.article), recovery);
       searchContext.signal.throwIfAborted();
-      const catalogIds = catalogs.filter(({ brand }) => analogBrand === undefined || brandKey(brand) === brandKey(analogBrand)).map(({ id }) => id);
+      const allowedBrands = analogBrand === undefined && query.brands?.length
+        ? new Set(query.brands.map(brandKey).filter(Boolean))
+        : null;
+      const catalogIds = catalogs
+        .filter(({ brand }) => analogBrand !== undefined
+          ? brandKey(brand) === brandKey(analogBrand)
+          : !allowedBrands?.size || allowedBrands.has(brandKey(brand)))
+        .map(({ id }) => id);
       catalogCount = catalogIds.length;
       const emittedAnalogs = new Set<string>();
       const loadPrices = (id: string): Promise<PriceOutcome> => this.requestWithSession(

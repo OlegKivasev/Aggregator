@@ -13,6 +13,9 @@ export interface SearchQuery {
   suppliers?: SupplierId[];
   // Offer refresh uses the exact suffix stored with the supplier's offer.
   preserveArticleSuffix?: boolean;
+  // Optional narrow hints used by cart offer refresh to avoid querying unrelated brands/makers.
+  brands?: string[];
+  partKomMakerId?: string;
 }
 
 export interface AnalogSearchQuery extends SearchQuery {
