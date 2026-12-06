@@ -319,11 +319,20 @@ test("Sales -> Certificates UI supports full admin CRUD, statistics, read-only e
   await page.waitForSelector('#sales-cert-rows tr:has-text("AC-7777-8888"):has-text("5 000")');
   assert.equal(listRequestsCount, 1, "Top-up updates list in place with 0 extra GET");
 
-  // Open statistics on used certificate (AC-4829-7315)
+  // Open statistics on used certificate (AC-4829-7315): unified balance history + hover popover on debit row
   await page.locator('#sales-cert-rows tr:has-text("AC-4829-7315")').click();
   await page.waitForSelector("#sales-cert-detail-dialog[open]");
-  await page.waitForSelector('#sales-cert-detail-body:has-text("Заказ-наряд № 000412")');
-  await page.waitForSelector('#sales-cert-detail-body:has-text("Масло моторное 5W-30 4л")');
+  await page.waitForSelector('#sales-cert-detail-body:has-text("История баланса")');
+  await page.waitForSelector('#sales-cert-detail-body:has-text("Списание")');
+  await page.waitForSelector('#sales-cert-detail-body:has-text("Было 5 000")');
+  assert.equal(await page.locator('#sales-cert-detail-body:has-text("Масло моторное")').count(), 0, "Product items are not shown");
+  await page.locator(".sales-history-row--usage").first().hover();
+  await page.waitForSelector("#sales-cert-usage-popover:not([hidden])");
+  await page.waitForSelector('#sales-cert-usage-popover:has-text("Заказ-наряд № 000412")');
+  await page.waitForSelector('#sales-cert-usage-popover:has-text("Toyota Camry А123ВС163")');
+  await page.waitForSelector('#sales-cert-usage-popover:has-text("+7 927 111-22-33")');
+  await page.waitForSelector('#sales-cert-usage-popover:has-text("Осталось к оплате")');
+  await page.waitForSelector('#sales-cert-usage-popover:has-text("4 200")');
   assert.equal(await page.locator('#sales-cert-detail-body button:has-text("Удалить")').isDisabled(), true);
   await page.click("#sales-cert-detail-close");
   assert.equal(listRequestsCount, 1, "Closing statistics dialog makes 0 extra GETs");

@@ -573,6 +573,116 @@ export function bootstrapSales(section) {
     }
   }
 
+  function buildUsageDetailFragment(usage) {
+    const frag = document.createDocumentFragment();
+
+    const head = document.createElement("div");
+    head.className = "sales-usage-popover__head";
+    head.textContent = `${docTypeLabel(usage.documentType)} № ${usage.documentNumber || "—"}`;
+    frag.append(head);
+
+    if (usage.documentDate) {
+      const sub = document.createElement("div");
+      sub.className = "sales-usage-popover__sub";
+      sub.textContent = `Документ от ${formatDateTime(usage.documentDate)}`;
+      frag.append(sub);
+    }
+
+    const amounts = document.createElement("div");
+    amounts.className = "sales-usage-popover__amounts";
+
+    const spentBox = document.createElement("div");
+    const spentLbl = document.createElement("div");
+    spentLbl.className = "sales-usage-popover__amt-label";
+    spentLbl.textContent = "Списано";
+    const spentVal = document.createElement("div");
+    spentVal.className = "sales-usage-popover__amt-val sales-usage-popover__amt-val--neg";
+    spentVal.textContent = `−${formatMoney(usage.certAmount)}`;
+    spentBox.append(spentLbl, spentVal);
+
+    const dueBox = document.createElement("div");
+    const dueLbl = document.createElement("div");
+    dueLbl.className = "sales-usage-popover__amt-label";
+    dueLbl.textContent = "Осталось к оплате";
+    const dueVal = document.createElement("div");
+    dueVal.className = "sales-usage-popover__amt-val";
+    dueVal.textContent = formatMoney(usage.documentTotal);
+    dueBox.append(dueLbl, dueVal);
+
+    amounts.append(spentBox, dueBox);
+    frag.append(amounts);
+
+    const dl = document.createElement("dl");
+    dl.className = "sales-usage-popover__dl";
+    const addField = (label, value) => {
+      if (!value) return;
+      const dt = document.createElement("dt");
+      dt.textContent = `${label}:`;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      dl.append(dt, dd);
+    };
+
+    const seller = usage.actorName || usage.responsibleName;
+    addField("Кто списал", seller);
+    addField("Когда списано", formatDateTime(usage.usedAt || usage.documentDate));
+    const vehicleText = usage.vehicle || usage.counterpartyName;
+    addField("Машина / клиент", vehicleText);
+    if (usage.clientName && usage.clientName !== vehicleText) {
+      addField("Клиент", usage.clientName);
+    }
+    if (usage.clientPhone) {
+      addField("Телефон", usage.clientPhone);
+    }
+    if (usage.responsibleName && usage.responsibleName !== seller) {
+      addField("Ответственный", usage.responsibleName);
+    }
+
+    if (dl.childElementCount > 0) frag.append(dl);
+    return frag;
+  }
+
+  function buildBalanceTimeline(cert, usages, history) {
+    const raw = [
+      ...history.map((entry, idx) => ({
+        kind: "balance",
+        sortKey: entry.date || "",
+        orderBias: 0,
+        idx,
+        entry,
+      })),
+      ...usages.map((usage, idx) => ({
+        kind: "usage",
+        sortKey: usage.usedAt || usage.documentDate || "",
+        orderBias: 1,
+        idx,
+        usage,
+      })),
+    ];
+
+    raw.sort((a, b) => {
+      const cmp = (a.sortKey || "").localeCompare(b.sortKey || "");
+      if (cmp !== 0) return cmp;
+      if (a.orderBias !== b.orderBias) return a.orderBias - b.orderBias;
+      return a.idx - b.idx;
+    });
+
+    const totalCreditDelta = history.reduce((sum, e) => sum + Number(e.delta || 0), 0);
+    let running = Math.max(0, Math.round((Number(cert.totalAmount || 0) - totalCreditDelta) * 100) / 100);
+
+    const computed = raw.map((item) => {
+      const before = running;
+      if (item.kind === "balance") {
+        running = Math.max(0, Math.round((running + Number(item.entry.delta || 0)) * 100) / 100);
+        return { ...item, before, after: running };
+      }
+      running = Math.max(0, Math.round((running - Number(item.usage.certAmount || 0)) * 100) / 100);
+      return { ...item, before, after: running };
+    });
+
+    return computed.reverse();
+  }
+
   function renderDetailContent(cert, usages, history) {
     const admin = isAdminUser();
     detailTitle.textContent = `Сертификат ${cert.code}`;
@@ -667,170 +777,169 @@ export function bootstrapSales(section) {
       pass.append(actions);
     }
 
-    const tabs = document.createElement("div");
-    tabs.className = "sales-segmented sales-detail-tabs";
-    tabs.setAttribute("role", "tablist");
+    const timeline = buildBalanceTimeline(cert, usages, history);
 
-    const tabUsages = document.createElement("button");
-    tabUsages.type = "button";
-    tabUsages.className = "sales-segmented__btn";
-    tabUsages.setAttribute("aria-pressed", String(state.detailTab === "usages"));
-    tabUsages.textContent = `Использования (${usages.length})`;
+    const historyHeader = document.createElement("div");
+    historyHeader.className = "sales-history-header";
+    const headerTitle = document.createElement("div");
+    headerTitle.className = "sales-history-header__title";
+    headerTitle.append(document.createTextNode("История баланса"));
+    const headerCount = document.createElement("span");
+    headerCount.className = "sales-history-header__count";
+    headerCount.textContent = String(timeline.length);
+    headerTitle.append(headerCount);
+    historyHeader.append(headerTitle);
+    if (usages.length > 0) {
+      const hint = document.createElement("span");
+      hint.className = "sales-history-header__hint";
+      hint.textContent = "Наведите на списание для подробностей";
+      historyHeader.append(hint);
+    }
 
-    const tabHistory = document.createElement("button");
-    tabHistory.type = "button";
-    tabHistory.className = "sales-segmented__btn";
-    tabHistory.setAttribute("aria-pressed", String(state.detailTab === "history"));
-    tabHistory.textContent = `История баланса (${history.length})`;
+    const popover = document.createElement("div");
+    popover.className = "sales-usage-popover";
+    popover.id = "sales-cert-usage-popover";
+    popover.setAttribute("role", "tooltip");
+    popover.hidden = true;
 
-    const tabContent = document.createElement("div");
+    let activeRow = null;
+    const hidePopover = () => {
+      popover.hidden = true;
+      if (activeRow) {
+        activeRow.classList.remove("is-active");
+        activeRow = null;
+      }
+    };
 
-    const renderTabBody = () => {
-      tabUsages.setAttribute("aria-pressed", String(state.detailTab === "usages"));
-      tabHistory.setAttribute("aria-pressed", String(state.detailTab === "history"));
-      tabContent.replaceChildren();
-
-      if (state.detailTab === "usages") {
-        if (usages.length === 0) {
-          const empty = document.createElement("p");
-          empty.className = "sales-feedback";
-          empty.dataset.tone = "info";
-          empty.textContent = "Этим сертификатом ещё не оплачивали заказы, заказ-наряды или чеки РМК.";
-          tabContent.append(empty);
-          return;
-        }
-        for (const usage of usages) {
-          const card = document.createElement("article");
-          card.className = "sales-usage-card";
-
-          const head = document.createElement("div");
-          head.className = "sales-usage-card__head";
-
-          const headLeft = document.createElement("div");
-          const title = document.createElement("div");
-          title.className = "sales-usage-card__title";
-          title.textContent = `${docTypeLabel(usage.documentType)} № ${usage.documentNumber || "—"} от ${formatDateTime(usage.documentDate || usage.usedAt)}`;
-
-          const subParts = [];
-          const who = usage.clientName && usage.clientName !== usage.counterpartyName
-            ? `${usage.counterpartyName} (${usage.clientName})`
-            : (usage.counterpartyName || usage.clientName);
-          if (who) subParts.push(`Кто воспользовался: ${who}`);
-          if (usage.vehicle && usage.vehicle !== usage.counterpartyName) subParts.push(`Авто: ${usage.vehicle}`);
-          if (usage.clientPhone) subParts.push(`Тел.: ${usage.clientPhone}`);
-          if (usage.responsibleName) subParts.push(`Ответственный: ${usage.responsibleName}`);
-
-          const sub = document.createElement("div");
-          sub.className = "sales-usage-card__sub";
-          sub.textContent = subParts.join(" — ") || "Розничная оплата";
-          headLeft.append(title, sub);
-
-          const headRight = document.createElement("div");
-          headRight.className = "sales-usage-card__amount";
-          const certAmt = document.createElement("div");
-          certAmt.className = "sales-usage-card__cert";
-          certAmt.textContent = `−${formatMoney(usage.certAmount)}`;
-          const docTot = document.createElement("div");
-          docTot.className = "sales-usage-card__doc-total";
-          docTot.textContent = `К оплате по док.: ${formatMoney(usage.documentTotal)}`;
-          headRight.append(certAmt, docTot);
-          head.append(headLeft, headRight);
-          card.append(head);
-
-          if (usage.items.length > 0) {
-            const table = document.createElement("table");
-            table.className = "sales-usage-lines";
-            const thead = document.createElement("thead");
-            thead.innerHTML = '<tr><th>Оплаченные позиции</th><th class="is-num">Кол-во</th><th class="is-num">Сертификатом</th><th class="is-num">Итого</th></tr>';
-            const tb = document.createElement("tbody");
-            for (const line of usage.items) {
-              const row = document.createElement("tr");
-              const nameTd = document.createElement("td");
-              const badge = document.createElement("span");
-              badge.className = `sales-kind-badge${line.kind === "work" ? " sales-kind-badge--work" : ""}`;
-              badge.textContent = line.kind === "work" ? "Работа" : "Товар";
-              nameTd.append(badge, document.createTextNode(line.name + (line.article ? ` (${line.article})` : "")));
-
-              const qtyTd = document.createElement("td");
-              qtyTd.className = "is-num";
-              qtyTd.textContent = `${line.quantity}${line.unit ? ` ${line.unit}` : ""}`;
-
-              const certTd = document.createElement("td");
-              certTd.className = "is-num";
-              certTd.textContent = line.certAmount > 0 ? `−${formatMoney(line.certAmount)}` : "—";
-
-              const totalTd = document.createElement("td");
-              totalTd.className = "is-num";
-              totalTd.textContent = formatMoney(line.amountAfterCert);
-
-              row.append(nameTd, qtyTd, certTd, totalTd);
-              tb.append(row);
-            }
-            table.append(thead, tb);
-            card.append(table);
-          }
-
-          tabContent.append(card);
-        }
-        return;
+    const showPopoverForRow = (rowEl, usage) => {
+      const dialogRect = detailDialog.getBoundingClientRect();
+      const rowRect = rowEl.getBoundingClientRect();
+      const popWidth = 316;
+      const gap = 12;
+      const fitsRight = dialogRect.right + gap + popWidth <= window.innerWidth - 12;
+      const fitsLeft = dialogRect.left - gap - popWidth >= 12;
+      if (!fitsRight && !fitsLeft) {
+        hidePopover();
+        return false;
       }
 
-      if (history.length === 0) {
-        const empty = document.createElement("p");
-        empty.className = "sales-feedback";
-        empty.dataset.tone = "info";
-        empty.textContent = "История изменений баланса пуста.";
-        tabContent.append(empty);
-        return;
-      }
+      popover.replaceChildren(buildUsageDetailFragment(usage));
+      popover.hidden = false;
+
+      const leftPos = fitsRight ? dialogRect.right + gap : dialogRect.left - gap - popWidth;
+      const popHeight = popover.offsetHeight || 220;
+      const topPos = Math.max(12, Math.min(rowRect.top, window.innerHeight - popHeight - 12));
+
+      popover.style.left = `${Math.round(leftPos)}px`;
+      popover.style.top = `${Math.round(topPos)}px`;
+
+      if (activeRow && activeRow !== rowEl) activeRow.classList.remove("is-active");
+      activeRow = rowEl;
+      rowEl.classList.add("is-active");
+      return true;
+    };
+
+    const historySection = document.createElement("section");
+    historySection.append(historyHeader);
+
+    if (timeline.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "sales-feedback";
+      empty.dataset.tone = "info";
+      empty.textContent = "История операций по сертификату пуста.";
+      historySection.append(empty);
+    } else {
       const list = document.createElement("div");
       list.className = "sales-history-list";
-      for (const entry of history) {
+
+      for (const itemEntry of timeline) {
+        const wrapper = document.createElement("div");
         const row = document.createElement("div");
-        row.className = "sales-history-row";
+        row.className = itemEntry.kind === "usage"
+          ? "sales-history-row sales-history-row--usage"
+          : "sales-history-row";
 
         const main = document.createElement("div");
         main.className = "sales-history-row__main";
         const title = document.createElement("div");
         title.className = "sales-history-row__title";
-        title.textContent = operationLabel(entry.operationType);
         const metaLine = document.createElement("div");
         metaLine.className = "sales-history-row__meta";
-        const parts = [formatDateTime(entry.date)];
-        if (entry.actor) parts.push(entry.actor);
-        if (entry.source) parts.push(entry.source);
-        if (entry.comment) parts.push(entry.comment);
-        metaLine.textContent = parts.join(" — ");
-        main.append(title, metaLine);
 
         const deltaBox = document.createElement("div");
         deltaBox.className = "sales-history-row__delta";
         const deltaVal = document.createElement("div");
-        deltaVal.className = `sales-history-row__delta-val${entry.delta < 0 ? " sales-history-row__delta-val--neg" : ""}`;
-        deltaVal.textContent = `${entry.delta >= 0 ? "+" : ""}${formatMoney(entry.delta)}`;
         const afterEl = document.createElement("div");
         afterEl.className = "sales-history-row__after";
-        afterEl.textContent = `Номинал: ${formatMoney(entry.totalAfter)}`;
-        deltaBox.append(deltaVal, afterEl);
 
-        row.append(main, deltaBox);
-        list.append(row);
+        if (itemEntry.kind === "usage") {
+          const u = itemEntry.usage;
+          row.tabIndex = 0;
+          row.dataset.usageDoc = u.documentNumber || "";
+
+          title.append(document.createTextNode("Списание"));
+          const docPill = document.createElement("span");
+          docPill.className = "sales-history-row__doc-pill";
+          docPill.textContent = `${docTypeLabel(u.documentType)} № ${u.documentNumber || "—"}`;
+          title.append(docPill);
+
+          const parts = [formatDateTime(u.usedAt || u.documentDate)];
+          const seller = u.actorName || u.responsibleName;
+          if (seller) parts.push(`Списал: ${seller}`);
+          metaLine.textContent = parts.join(" — ");
+
+          deltaVal.className = "sales-history-row__delta-val sales-history-row__delta-val--neg";
+          deltaVal.textContent = `−${formatMoney(u.certAmount)}`;
+          afterEl.textContent = `Было ${formatMoney(itemEntry.before)} → ${formatMoney(itemEntry.after)}`;
+
+          const inlineBox = document.createElement("div");
+          inlineBox.className = "sales-usage-inline";
+          inlineBox.hidden = true;
+          inlineBox.append(buildUsageDetailFragment(u));
+
+          row.addEventListener("mouseenter", () => showPopoverForRow(row, u));
+          row.addEventListener("mouseleave", hidePopover);
+          row.addEventListener("focus", () => showPopoverForRow(row, u));
+          row.addEventListener("blur", hidePopover);
+          row.addEventListener("click", () => {
+            const showedFloat = showPopoverForRow(row, u);
+            if (!showedFloat) {
+              inlineBox.hidden = !inlineBox.hidden;
+              row.classList.toggle("is-active", !inlineBox.hidden);
+            }
+          });
+
+          main.append(title, metaLine);
+          deltaBox.append(deltaVal, afterEl);
+          row.append(main, deltaBox);
+          wrapper.append(row, inlineBox);
+        } else {
+          const entry = itemEntry.entry;
+          title.textContent = operationLabel(entry.operationType);
+          const parts = [formatDateTime(entry.date)];
+          if (entry.actor) parts.push(`Зачислил: ${entry.actor}`);
+          if (entry.source) parts.push(entry.source);
+          if (entry.comment) parts.push(entry.comment);
+          metaLine.textContent = parts.join(" — ");
+
+          deltaVal.className = `sales-history-row__delta-val${entry.delta < 0 ? " sales-history-row__delta-val--neg" : ""}`;
+          deltaVal.textContent = `${entry.delta >= 0 ? "+" : ""}${formatMoney(entry.delta)}`;
+          afterEl.textContent = `Было ${formatMoney(itemEntry.before)} → ${formatMoney(itemEntry.after)}`;
+
+          main.append(title, metaLine);
+          deltaBox.append(deltaVal, afterEl);
+          row.append(main, deltaBox);
+          wrapper.append(row);
+        }
+
+        list.append(wrapper);
       }
-      tabContent.append(list);
-    };
 
-    tabUsages.addEventListener("click", () => {
-      state.detailTab = "usages";
-      renderTabBody();
-    });
-    tabHistory.addEventListener("click", () => {
-      state.detailTab = "history";
-      renderTabBody();
-    });
+      historySection.append(list);
+    }
 
-    tabs.append(tabUsages, tabHistory);
-    renderTabBody();
-    detailBody.replaceChildren(pass, tabs, tabContent);
+    detailBody.onscroll = hidePopover;
+    detailBody.replaceChildren(pass, historySection, popover);
   }
 
   // --- Create / Edit Dialog ---
