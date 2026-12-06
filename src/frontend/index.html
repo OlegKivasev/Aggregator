@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=split-stock-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
+    <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/ny-theme.css?v=cart-actions-1" />
   </head>
   <body>
@@ -103,6 +104,7 @@
         <button type="button" class="function-tab" id="applicability-function-tab" aria-controls="applicability-function" aria-selected="false">Применимость</button>
         <button type="button" class="function-tab" id="nomenclature-function-tab" aria-controls="nomenclature-function" aria-selected="false" hidden>Номенклатура</button>
         <button type="button" class="function-tab" id="purchasing-function-tab" aria-controls="purchasing-function" aria-selected="false" hidden>Закупки</button>
+        <button type="button" class="function-tab" id="sales-function-tab" aria-controls="sales-function" aria-selected="false" hidden>Продажи</button>
         <button type="button" class="function-tab" id="personnel-function-tab" aria-controls="personnel-function" aria-selected="false" hidden>Персонал</button>
         <button type="button" class="function-tab" id="repairs-function-tab" aria-controls="repairs-function" aria-selected="false" hidden>Заказ-наряды</button>
       </nav>
@@ -868,6 +870,210 @@
             </div>
           </div>
           <footer class="personnel-dialog__footer" id="personnel-dialog-footer" hidden></footer>
+        </dialog>
+      </section>
+      <section id="sales-function" class="card border-0 shadow-sm" aria-labelledby="sales-title" hidden>
+        <header class="sales-header">
+          <div class="sales-header__brand">
+            <h2 id="sales-title">Продажи</h2>
+            <nav class="sales-menu" role="tablist" aria-label="Разделы продаж">
+              <button type="button" role="tab" class="sales-menu__item" data-sales-section="certificates" aria-selected="true" aria-controls="sales-panel-certificates">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <rect x="2.5" y="4.5" width="15" height="11" rx="2"/>
+                  <path d="M2.5 8.5h15M9 4.5v11" stroke-linecap="round"/>
+                </svg>
+                <span>Сертификаты</span>
+              </button>
+            </nav>
+          </div>
+          <div class="sales-header__actions">
+            <button type="button" class="sales-btn sales-btn--primary" id="sales-cert-create-btn">Создать сертификат</button>
+            <button type="button" class="sales-btn sales-btn--icon" id="sales-cert-refresh-btn" aria-label="Обновить сертификаты" title="Обновить сертификаты">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M20 7v5h-5M4 17v-5h5"/>
+                <path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="sales-panel-certificates" data-sales-panel="certificates" role="tabpanel">
+          <div class="sales-certs-toolbar">
+            <div class="sales-segmented" role="group" aria-label="Фильтр сертификатов">
+              <button type="button" class="sales-segmented__btn" data-cert-filter="active" aria-pressed="true">
+                <span>Действующие</span>
+                <span class="sales-segmented__count">0</span>
+              </button>
+              <button type="button" class="sales-segmented__btn" data-cert-filter="archive" aria-pressed="false">
+                <span>Архив (истекли / 0 ₽)</span>
+                <span class="sales-segmented__count">0</span>
+              </button>
+              <button type="button" class="sales-segmented__btn" data-cert-filter="all" aria-pressed="false">
+                <span>Все</span>
+                <span class="sales-segmented__count">0</span>
+              </button>
+            </div>
+            <div class="sales-certs-search">
+              <svg class="sales-certs-search__icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.5"/>
+                <path d="M13.5 13.5L17 17" stroke-linecap="round"/>
+              </svg>
+              <input id="sales-cert-search" type="search" autocomplete="off" placeholder="Поиск по коду, имени, телефону…">
+              <button type="button" class="sales-certs-search__clear" id="sales-cert-search-clear" aria-label="Очистить поиск" hidden>×</button>
+            </div>
+          </div>
+
+          <div class="sales-ledger" id="sales-cert-ledger" hidden>
+            <div class="sales-ledger__item">
+              <span class="sales-ledger__label">Свободно на действующих</span>
+              <span class="sales-ledger__value sales-ledger__value--active" id="sales-ledger-available">0 ₽</span>
+            </div>
+            <div class="sales-ledger__item">
+              <span class="sales-ledger__label">Оплачено сертификатами</span>
+              <span class="sales-ledger__value" id="sales-ledger-spent">0 ₽</span>
+            </div>
+            <div class="sales-ledger__item">
+              <span class="sales-ledger__label">Всего начислено</span>
+              <span class="sales-ledger__value" id="sales-ledger-credited">0 ₽</span>
+            </div>
+          </div>
+
+          <p class="sales-feedback" id="sales-cert-feedback" role="status" aria-live="polite" hidden></p>
+
+          <div class="sales-certs-table-wrap" id="sales-cert-table-wrap" hidden>
+            <table class="sales-certs-table">
+              <thead>
+                <tr>
+                  <th><button type="button" class="sales-sort-btn" data-cert-sort="code">Код и статус</button></th>
+                  <th><button type="button" class="sales-sort-btn" data-cert-sort="availableAmount">Баланс (свободно / всего)</button></th>
+                  <th><button type="button" class="sales-sort-btn" data-cert-sort="expiresAt">Срок действия</button></th>
+                  <th>Контакты</th>
+                  <th class="is-num">Действия</th>
+                </tr>
+              </thead>
+              <tbody id="sales-cert-rows"></tbody>
+            </table>
+          </div>
+
+          <div class="sales-empty" id="sales-cert-empty" hidden>
+            <h3 class="sales-empty__title" id="sales-cert-empty-title">Действующих сертификатов пока нет</h3>
+            <p class="sales-empty__text" id="sales-cert-empty-text">Создайте первый подарочный сертификат.</p>
+            <button type="button" class="sales-btn sales-btn--primary" id="sales-cert-empty-action">Создать сертификат</button>
+          </div>
+        </div>
+
+        <dialog class="sales-dialog" id="sales-cert-detail-dialog" aria-labelledby="sales-cert-detail-title">
+          <header class="sales-dialog__header">
+            <h3 id="sales-cert-detail-title">Сертификат</h3>
+            <button type="button" class="sales-dialog__close" id="sales-cert-detail-close" aria-label="Закрыть статистику">×</button>
+          </header>
+          <div class="sales-dialog__body" id="sales-cert-detail-body"></div>
+        </dialog>
+
+        <dialog class="sales-dialog sales-dialog--narrow" id="sales-cert-form-dialog" aria-labelledby="sales-cert-form-title">
+          <header class="sales-dialog__header">
+            <h3 id="sales-cert-form-title">Новый подарочный сертификат</h3>
+            <button type="button" class="sales-dialog__close" id="sales-cert-form-close" aria-label="Закрыть форму">×</button>
+          </header>
+          <form id="sales-cert-form">
+            <div class="sales-dialog__body">
+              <div class="sales-form-grid">
+                <div class="sales-field">
+                  <label class="sales-field__label" for="sales-cert-code">Код сертификата</label>
+                  <div class="sales-input-row">
+                    <input id="sales-cert-code" type="text" maxlength="50" autocomplete="off" placeholder="Например: AC-4829-7315">
+                    <button type="button" class="sales-btn sales-btn--secondary" id="sales-cert-gen-code">Сгенерировать</button>
+                  </div>
+                </div>
+                <div class="sales-field">
+                  <label class="sales-field__label" for="sales-cert-amount">Сумма сертификата, ₽</label>
+                  <input id="sales-cert-amount" type="number" step="0.01" min="0.01" required placeholder="5000">
+                  <span class="sales-field__hint" id="sales-cert-amount-hint"></span>
+                </div>
+                <div class="sales-field">
+                  <label class="sales-checkbox-row">
+                    <input id="sales-cert-perpetual" type="checkbox" checked>
+                    <span>Бессрочный сертификат</span>
+                  </label>
+                  <div id="sales-cert-expires-group" hidden>
+                    <label class="sales-field__label" for="sales-cert-expires">Действует до (включительно)</label>
+                    <input id="sales-cert-expires" type="date">
+                    <div class="sales-quick-chips">
+                      <button type="button" class="sales-chip-btn" data-cert-months="3">+3 мес</button>
+                      <button type="button" class="sales-chip-btn" data-cert-months="6">+6 мес</button>
+                      <button type="button" class="sales-chip-btn" data-cert-months="12">+1 год</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="sales-two-col">
+                  <div class="sales-field">
+                    <label class="sales-field__label" for="sales-cert-contact-name">Имя контакта</label>
+                    <input id="sales-cert-contact-name" type="text" maxlength="150" placeholder="Необязательно, но желательно">
+                  </div>
+                  <div class="sales-field">
+                    <label class="sales-field__label" for="sales-cert-contact-phone">Телефон</label>
+                    <input id="sales-cert-contact-phone" type="tel" maxlength="50" placeholder="+7 900 123-45-67">
+                  </div>
+                </div>
+                <div class="sales-field">
+                  <label class="sales-field__label" for="sales-cert-comment">Комментарий</label>
+                  <textarea id="sales-cert-comment" rows="2" maxlength="500" placeholder="Кому выдан, повод, автомобиль…"></textarea>
+                </div>
+                <p class="sales-feedback" id="sales-cert-form-feedback" role="status" aria-live="polite" hidden></p>
+              </div>
+            </div>
+            <footer class="sales-dialog__footer">
+              <button type="button" class="sales-btn sales-btn--secondary" id="sales-cert-form-cancel">Отмена</button>
+              <button type="submit" class="sales-btn sales-btn--primary" id="sales-cert-form-submit">Создать сертификат</button>
+            </footer>
+          </form>
+        </dialog>
+
+        <dialog class="sales-dialog sales-dialog--narrow" id="sales-cert-topup-dialog" aria-labelledby="sales-cert-topup-title">
+          <header class="sales-dialog__header">
+            <h3 id="sales-cert-topup-title">Пополнение сертификата</h3>
+            <button type="button" class="sales-dialog__close" id="sales-cert-topup-close" aria-label="Закрыть пополнение">×</button>
+          </header>
+          <form id="sales-cert-topup-form">
+            <div class="sales-dialog__body">
+              <div class="sales-form-grid">
+                <div class="sales-topup-preview" id="sales-cert-topup-preview"></div>
+                <div class="sales-field">
+                  <label class="sales-field__label" for="sales-cert-topup-amount">Прибавить сумму, ₽</label>
+                  <input id="sales-cert-topup-amount" type="number" step="0.01" min="0.01" required placeholder="1000">
+                  <div class="sales-quick-chips">
+                    <button type="button" class="sales-chip-btn" data-topup-add="1000">+1 000 ₽</button>
+                    <button type="button" class="sales-chip-btn" data-topup-add="3000">+3 000 ₽</button>
+                    <button type="button" class="sales-chip-btn" data-topup-add="5000">+5 000 ₽</button>
+                  </div>
+                </div>
+                <div class="sales-field">
+                  <label class="sales-field__label" for="sales-cert-topup-comment">Комментарий</label>
+                  <input id="sales-cert-topup-comment" type="text" maxlength="250" placeholder="Например: доплата клиентом">
+                </div>
+                <p class="sales-feedback" id="sales-cert-topup-feedback" role="status" aria-live="polite" hidden></p>
+              </div>
+            </div>
+            <footer class="sales-dialog__footer">
+              <button type="button" class="sales-btn sales-btn--secondary" id="sales-cert-topup-cancel">Отмена</button>
+              <button type="submit" class="sales-btn sales-btn--primary" id="sales-cert-topup-submit">Пополнить баланс</button>
+            </footer>
+          </form>
+        </dialog>
+
+        <dialog class="sales-dialog sales-dialog--narrow" id="sales-cert-delete-dialog" aria-labelledby="sales-cert-delete-title">
+          <header class="sales-dialog__header">
+            <h3 id="sales-cert-delete-title">Удаление сертификата</h3>
+            <button type="button" class="sales-dialog__close" id="sales-cert-delete-close" aria-label="Закрыть подтверждение">×</button>
+          </header>
+          <div class="sales-dialog__body">
+            <p id="sales-cert-delete-text"></p>
+            <p class="sales-feedback" id="sales-cert-delete-feedback" role="status" aria-live="polite" hidden></p>
+          </div>
+          <footer class="sales-dialog__footer">
+            <button type="button" class="sales-btn sales-btn--secondary" id="sales-cert-delete-cancel">Отмена</button>
+            <button type="button" class="sales-btn sales-btn--danger" id="sales-cert-delete-confirm">Удалить сертификат</button>
+          </footer>
         </dialog>
       </section>
       <section id="repairs-function" class="repairs-function results-panel card border-0 shadow-sm overflow-hidden" aria-labelledby="repairs-title" hidden>
@@ -1710,6 +1916,7 @@
           <label><input type="checkbox" value="applicability"><span>Применимость</span></label>
           <label><input type="checkbox" value="nomenclature"><span>Номенклатура</span></label>
           <label><input type="checkbox" value="purchasing"><span>Закупки</span></label>
+          <label><input type="checkbox" value="sales"><span>Продажи</span></label>
           <label><input type="checkbox" value="personnel"><span>Персонал</span></label>
           <label><input type="checkbox" value="repairs"><span>Заказ-наряды</span></label>
         </fieldset>

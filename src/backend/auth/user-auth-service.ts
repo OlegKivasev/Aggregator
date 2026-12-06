@@ -7,7 +7,7 @@ import { readJsonBody, RequestBodyError } from "../http/request-body.ts";
 import { serveJson } from "../http/responses.ts";
 import { parsePositionId, storedRepairSettings, UserPositionStore, type RepairPositionSettings, type RepairVisibility } from "./user-position-store.ts";
 
-export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel"] as const;
+export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales"] as const;
 export type UserPermission = typeof userPermissions[number];
 
 export interface AuthenticatedUser {

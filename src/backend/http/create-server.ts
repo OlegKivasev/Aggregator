@@ -56,6 +56,7 @@ import { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
+import { serveSalesCertificates } from "./sales-certificates.ts";
 import { serveSupplierCounterparties } from "./supplier-counterparties.ts";
 import { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
 import { ImportedSupplierOrders } from "../purchasing/imported-supplier-orders.ts";
@@ -134,6 +135,7 @@ function requiredPermission(url: URL): UserPermission | "admin" | null {
   if (pathname.startsWith("/api/nomenclature/")) return "nomenclature";
   if (pathname.startsWith("/api/purchasing/")) return "purchasing";
   if (pathname.startsWith("/api/personnel/")) return "personnel";
+  if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname.startsWith("/api/")) return "markup";
   return null;
 }
@@ -331,6 +333,18 @@ export function createAggregatorServer({
           return Boolean(current && (current.isAdmin || current.permissions.includes("personnel")));
         },
         () => reportError({ operation: "personnel", category: "internal" }));
+      return;
+    }
+    if (url.pathname.startsWith("/api/sales/certificates")) {
+      await serveSalesCertificates(request, response, url, nomenclature,
+        authenticatedUser?.fio ?? "Администратор",
+        (requireAdmin) => {
+          if (!auth?.enabled) return true;
+          const current = readCurrentUser?.();
+          if (!current) return false;
+          return requireAdmin ? current.isAdmin : (current.isAdmin || current.permissions.includes("sales"));
+        },
+        () => reportError({ operation: "sales-certificates", category: "internal" }));
       return;
     }
 
