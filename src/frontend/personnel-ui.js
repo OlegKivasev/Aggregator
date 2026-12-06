@@ -86,6 +86,99 @@ function el(tag, className, text) {
   return node;
 }
 
+function parseCarFromClientName(name) {
+  const clean = typeof name === "string" ? name.trim() : "";
+  if (!clean || !clean.includes("|")) {
+    return { brand: "", model: "", plate: "" };
+  }
+  const [leftRaw, ...rightParts] = clean.split("|");
+  const plate = rightParts.join("|").trim();
+  const left = leftRaw.trim();
+  if (!left) {
+    return { brand: "", model: "", plate };
+  }
+  const spaceIdx = left.indexOf(" ");
+  if (spaceIdx === -1) {
+    return { brand: left, model: "", plate };
+  }
+  return {
+    brand: left.slice(0, spaceIdx).trim(),
+    model: left.slice(spaceIdx + 1).trim(),
+    plate,
+  };
+}
+
+function normalizePhoneHref(phone) {
+  if (!phone) return "";
+  const cleaned = phone.replace(/[^\d+]/g, "");
+  const digits = cleaned.replace(/\D/g, "");
+  if (digits.length < 5) return "";
+  return cleaned.startsWith("+") ? `tel:${cleaned}` : `tel:${digits}`;
+}
+
+function prepareClientRow(raw) {
+  const name = (raw.name || "").trim();
+  let brand = (raw.brand || "").trim();
+  let model = (raw.model || "").trim();
+  let plate = (raw.plate || "").trim();
+  const phone = (raw.phone || "").trim();
+
+  if (!brand && !model && !plate && name.includes("|")) {
+    const parsed = parseCarFromClientName(name);
+    brand = parsed.brand;
+    model = parsed.model;
+    plate = parsed.plate;
+  }
+
+  const fallbackName = !brand && !model ? name : "";
+  const phoneDigits = phone.replace(/\D+/g, "");
+  const haystack = `${brand} ${model} ${plate} ${phone} ${name}`.toLocaleLowerCase("ru-RU");
+
+  return {
+    id: raw.id || name,
+    name,
+    clientType: raw.clientType === "legal" ? "legal" : "individual",
+    brand,
+    model,
+    plate,
+    phone,
+    phoneDigits,
+    fallbackName,
+    haystack,
+  };
+}
+
+function buildUniqueClients(payload) {
+  if (Array.isArray(payload.clients)) {
+    return payload.clients.map((entry) => prepareClientRow(entry));
+  }
+  // Fallback for older 1C extensions that do not return `clients` yet.
+  const grouped = new Map();
+  for (const item of payload.items || []) {
+    const name = (item.clientName || "").trim();
+    if (!name || name === "Розничный покупатель") continue;
+    let entry = grouped.get(name);
+    if (!entry) {
+      entry = { name, clientType: item.clientType, quantity: 0, retailAmount: 0 };
+      grouped.set(name, entry);
+    }
+    entry.quantity += item.quantity;
+    entry.retailAmount += item.retailAmount;
+  }
+  return [...grouped.values()]
+    .filter((entry) => entry.quantity > 0 || entry.retailAmount > 0)
+    .sort((a, b) => a.name.localeCompare(b.name, "ru-RU"))
+    .map((entry) => prepareClientRow({
+      id: entry.name,
+      name: entry.name,
+      clientType: entry.clientType,
+      brand: "",
+      model: "",
+      plate: "",
+      phone: "",
+    }));
+}
+
 function chevronSvg() {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 20 20");
@@ -137,6 +230,7 @@ export function bootstrapPersonnel(section) {
   const dialogPresetButtons = [...dialog.querySelectorAll("[data-personnel-detail-preset]")];
   const dialogClientTypeButtons = [...dialog.querySelectorAll("[data-personnel-detail-client-type]")];
   const dialogRefresh = byId("personnel-detail-refresh");
+  const dialogTabButtons = [...dialog.querySelectorAll("[data-personnel-detail-tab]")];
   const dialogSearch = byId("personnel-detail-search");
   const dialogHandoffWrap = byId("personnel-detail-handoff-wrap");
   const dialogHandoffInput = byId("personnel-detail-handoff");
@@ -144,6 +238,8 @@ export function bootstrapPersonnel(section) {
   const dialogStatus = byId("personnel-dialog-status");
   const dialogTableWrap = byId("personnel-detail-table-wrap");
   const dialogRows = byId("personnel-detail-rows");
+  const dialogClientsWrap = byId("personnel-detail-clients-wrap");
+  const dialogClientsRows = byId("personnel-detail-clients-rows");
   const dialogFooter = byId("personnel-dialog-footer");
 
   let active = false;
@@ -156,8 +252,10 @@ export function bootstrapPersonnel(section) {
   let rankingController = null;
   let detailController = null;
   let detailData = null;
+  let detailClients = [];
   let detailEmployee = null;
   let detailClientType = "all";
+  let detailTab = "items";
   let popoverAnchor = null;
 
   const initialPeriod = currentMonthRange();
@@ -536,8 +634,161 @@ export function bootstrapPersonnel(section) {
     }
   }
 
+  function syncDialogTabState() {
+    for (const button of dialogTabButtons) {
+      const tab = button.dataset.personnelDetailTab;
+      button.setAttribute("aria-selected", String(tab === detailTab));
+      if (tab === "items") {
+        button.textContent = detailData
+          ? `Товары (${integerFormatter.format(detailData.items.length)})`
+          : "Товары";
+      } else if (tab === "clients") {
+        button.textContent = detailData
+          ? `Уникальные клиенты (${integerFormatter.format(detailClients.length)})`
+          : "Уникальные клиенты";
+      }
+    }
+    if (detailTab === "clients") {
+      dialogSearch.placeholder = "Поиск по марке, модели, госномеру или телефону";
+      dialogSearch.setAttribute("aria-label", "Поиск уникальных клиентов");
+      dialogHandoffWrap.hidden = true;
+    } else {
+      dialogSearch.placeholder = "Поиск по товару, артикулу, клиенту, документу или продавцу";
+      dialogSearch.setAttribute("aria-label", "Поиск проданных товаров");
+      const hasHandoffs = Boolean(detailData?.items?.some((item) => item.sellerDiffers));
+      dialogHandoffWrap.hidden = !hasHandoffs;
+      if (!hasHandoffs) dialogHandoffInput.checked = false;
+    }
+  }
+
+  function renderDetailClients() {
+    if (!detailData) return;
+    dialogTableWrap.hidden = true;
+    const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+
+    const filtered = detailClients.filter((client) => {
+      if (!terms.length) return true;
+      return terms.every((term) => {
+        if (client.haystack.includes(term)) return true;
+        const termDigits = term.replace(/\D+/g, "");
+        return termDigits.length >= 3 && client.phoneDigits.includes(termDigits);
+      });
+    });
+
+    dialogCount.textContent = filtered.length === detailClients.length
+      ? `Клиентов: ${integerFormatter.format(detailClients.length)}`
+      : `Найдено ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(detailClients.length)}`;
+
+    dialogClientsRows.replaceChildren();
+    if (!filtered.length) {
+      dialogClientsWrap.hidden = true;
+      setDialogStatus(
+        detailClients.length
+          ? "По вашему запросу клиенты не найдены. Попробуйте изменить строку поиска."
+          : "За выбранный период нет уникальных клиентов.",
+      );
+      dialogFooter.hidden = true;
+      return;
+    }
+
+    setDialogStatus("");
+    dialogClientsWrap.hidden = false;
+    let withPhone = 0;
+
+    const fragment = document.createDocumentFragment();
+    filtered.forEach((client, index) => {
+      if (client.phone) withPhone += 1;
+      const tr = document.createElement("tr");
+
+      // Index
+      const idxTd = el("td", "personnel-clients-table__col-num");
+      idxTd.dataset.col = "index";
+      idxTd.append(el("span", "personnel-client-index", String(index + 1)));
+
+      // Brand (or client name fallback when vehicle fields are absent)
+      const brandTd = document.createElement("td");
+      brandTd.dataset.col = "brand";
+      brandTd.append(el("span", "personnel-mobile-label", "Марка"));
+      const brandText = client.brand || client.fallbackName;
+      brandTd.append(
+        brandText
+          ? el("span", "personnel-client-brand", brandText)
+          : el("span", "personnel-client-empty", "—"),
+      );
+      if (detailData.clientType === "all" && client.clientType === "legal") {
+        brandTd.append(el("span", "personnel-client-tag", "Юр. лицо"));
+      }
+
+      // Model
+      const modelTd = document.createElement("td");
+      modelTd.dataset.col = "model";
+      modelTd.append(el("span", "personnel-mobile-label", "Модель"));
+      modelTd.append(
+        client.model
+          ? el("span", "personnel-client-model", client.model)
+          : el("span", "personnel-client-empty", "—"),
+      );
+
+      // License plate
+      const plateTd = document.createElement("td");
+      plateTd.dataset.col = "plate";
+      plateTd.append(el("span", "personnel-mobile-label", "Госномер"));
+      plateTd.append(
+        client.plate
+          ? el("span", "personnel-client-plate", client.plate)
+          : el("span", "personnel-client-empty", "—"),
+      );
+
+      // Client phone
+      const phoneTd = document.createElement("td");
+      phoneTd.dataset.col = "phone";
+      phoneTd.append(el("span", "personnel-mobile-label", "Телефон клиента"));
+      if (client.phone) {
+        const href = normalizePhoneHref(client.phone);
+        if (href) {
+          const link = el("a", "personnel-client-phone", client.phone);
+          link.href = href;
+          phoneTd.append(link);
+        } else {
+          phoneTd.append(el("span", "personnel-client-phone", client.phone));
+        }
+      } else {
+        phoneTd.append(el("span", "personnel-client-empty", "—"));
+      }
+
+      tr.append(idxTd, brandTd, modelTd, plateTd, phoneTd);
+      fragment.append(tr);
+    });
+    dialogClientsRows.append(fragment);
+
+    dialogFooter.hidden = false;
+    dialogFooter.replaceChildren();
+    const totals = el("div", "personnel-dialog__footer-totals");
+    const addTotal = (label, value) => {
+      const span = el("span", "", `${label}: `);
+      span.append(el("strong", "", value));
+      totals.append(span);
+    };
+    addTotal("Уникальных клиентов", integerFormatter.format(filtered.length));
+    addTotal("С телефоном", integerFormatter.format(withPhone));
+    dialogFooter.append(totals);
+  }
+
+  function renderDetailView() {
+    syncDialogTabState();
+    if (!detailData) return;
+    if (detailTab === "clients") {
+      renderDetailClients();
+    } else {
+      dialogClientsWrap.hidden = true;
+      renderDetailItems();
+    }
+  }
+
   function renderDetailItems() {
     if (!detailData) return;
+    dialogClientsWrap.hidden = true;
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
     const onlyHandoff = dialogHandoffInput.checked;
@@ -673,12 +924,14 @@ export function bootstrapPersonnel(section) {
     if (!from || !to) {
       setDialogStatus("Укажите даты начала и окончания периода.");
       dialogTableWrap.hidden = true;
+      dialogClientsWrap.hidden = true;
       dialogFooter.hidden = true;
       return;
     }
     if (from > to) {
       setDialogStatus("Дата начала периода не может быть больше даты окончания.");
       dialogTableWrap.hidden = true;
+      dialogClientsWrap.hidden = true;
       dialogFooter.hidden = true;
       return;
     }
@@ -687,14 +940,18 @@ export function bootstrapPersonnel(section) {
     const controller = new AbortController();
     detailController = controller;
     detailData = null;
+    detailClients = [];
+    syncDialogTabState();
 
     dialogRefresh.disabled = true;
     dialogMeta.textContent = `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(detailClientType)}`;
     dialogCount.textContent = "";
     dialogRows.replaceChildren();
+    dialogClientsRows.replaceChildren();
     dialogTableWrap.hidden = true;
+    dialogClientsWrap.hidden = true;
     dialogFooter.hidden = true;
-    setDialogStatus("Загружаем проданные товары из 1С…");
+    setDialogStatus(detailTab === "clients" ? "Загружаем клиентов сотрудника из 1С…" : "Загружаем проданные товары из 1С…");
 
     try {
       const params = new URLSearchParams({ from, to, clientType: detailClientType });
@@ -708,16 +965,15 @@ export function bootstrapPersonnel(section) {
         throw new Error(payload?.message || "Не удалось загрузить детализацию продаж сотрудника.");
       }
       detailData = payload;
+      detailClients = buildUniqueClients(payload);
       dialogTitle.textContent = payload.employee.name || detailEmployee.name;
       renderDetailSummary(payload.employee);
-      const hasHandoffs = payload.items.some((item) => item.sellerDiffers);
-      dialogHandoffWrap.hidden = !hasHandoffs;
-      if (!hasHandoffs) dialogHandoffInput.checked = false;
-      renderDetailItems();
+      renderDetailView();
       if (focusSearch) dialogSearch.focus();
     } catch (error) {
       if (controller.signal.aborted || !dialog.open) return;
       dialogTableWrap.hidden = true;
+      dialogClientsWrap.hidden = true;
       dialogFooter.hidden = true;
       setDialogStatus(
         error instanceof Error ? error.message : "Не удалось загрузить проданные товары сотрудника.",
@@ -734,6 +990,8 @@ export function bootstrapPersonnel(section) {
     hidePopover();
     detailEmployee = employee;
     detailClientType = rankingData?.clientType ?? clientType;
+    detailTab = "items";
+    detailClients = [];
 
     const from = rankingData?.from ?? dateFromInput.value;
     const to = rankingData?.to ?? dateToInput.value;
@@ -745,6 +1003,7 @@ export function bootstrapPersonnel(section) {
     dialogSearch.value = "";
     dialogHandoffInput.checked = false;
     dialogHandoffWrap.hidden = true;
+    syncDialogTabState();
 
     if (!dialog.open) dialog.showModal();
     await loadEmployeeDetails(true);
@@ -828,7 +1087,9 @@ export function bootstrapPersonnel(section) {
     detailController?.abort();
     detailController = null;
     detailData = null;
+    detailClients = [];
     detailEmployee = null;
+    detailTab = "items";
   });
 
   for (const button of dialogPresetButtons) {
@@ -871,9 +1132,19 @@ export function bootstrapPersonnel(section) {
     });
   }
 
+  for (const button of dialogTabButtons) {
+    button.addEventListener("click", () => {
+      const nextTab = button.dataset.personnelDetailTab;
+      if (nextTab === detailTab) return;
+      detailTab = nextTab;
+      dialogSearch.value = "";
+      renderDetailView();
+    });
+  }
+
   dialogRefresh.addEventListener("click", () => loadEmployeeDetails(false));
-  dialogSearch.addEventListener("input", () => renderDetailItems());
-  dialogHandoffInput.addEventListener("change", () => renderDetailItems());
+  dialogSearch.addEventListener("input", () => renderDetailView());
+  dialogHandoffInput.addEventListener("change", () => renderDetailView());
 
   document.addEventListener("click", (event) => {
     if (popoverAnchor && !popover.hidden && !popoverAnchor.contains(event.target)) {

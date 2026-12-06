@@ -60,6 +60,16 @@ export interface PersonnelGrossProfitItem {
   sellerDiffers: boolean;
 }
 
+export interface PersonnelGrossProfitClient {
+  id: string;
+  name: string;
+  clientType: "individual" | "legal";
+  brand: string;
+  model: string;
+  plate: string;
+  phone: string;
+}
+
 export type PersonnelResult =
   | {
       view: "grossProfitRanking";
@@ -76,6 +86,7 @@ export type PersonnelResult =
       clientType: PersonnelClientType;
       employee: PersonnelEmployeeSummary;
       items: PersonnelGrossProfitItem[];
+      clients?: PersonnelGrossProfitClient[];
     };
 
 const detailsRoute = /^\/api\/personnel\/gross-profit\/employees\/([^/]+)$/;
@@ -196,7 +207,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
   }
 
   if (view === "grossProfitDetails") {
-    const data = objectFields(value, ["view", "from", "to", "clientType", "employee", "items"]);
+    const data = objectFields(value, ["view", "from", "to", "clientType", "employee", "items", "clients"]);
     if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
       throw new NomenclatureError(400, "invalid_personnel", "Некорректный период детализации.");
     }
@@ -256,7 +267,36 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         sellerDiffers: row.sellerDiffers,
       };
     });
-    return { view: "grossProfitDetails", from: data.from, to: data.to, clientType, employee, items };
+    let clients: PersonnelGrossProfitClient[] | undefined;
+    if (data.clients !== undefined) {
+      if (!Array.isArray(data.clients) || data.clients.length > 20_000) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный список уникальных клиентов.");
+      }
+      const seenClients = new Set<string>();
+      clients = data.clients.map((entry) => {
+        const row = objectFields(entry, ["id", "name", "clientType", "brand", "model", "plate", "phone"]);
+        const id = parseUuid(row.id);
+        if (seenClients.has(id)) {
+          throw new NomenclatureError(400, "invalid_personnel", "Повторяющийся клиент в списке.");
+        }
+        seenClients.add(id);
+        if (row.clientType !== "individual" && row.clientType !== "legal") {
+          throw new NomenclatureError(400, "invalid_personnel", "Некорректный тип уникального клиента.");
+        }
+        return {
+          id,
+          name: cleanString(row.name, "client.name", 300),
+          clientType: row.clientType,
+          brand: cleanString(row.brand, "client.brand", 120),
+          model: cleanString(row.model, "client.model", 120),
+          plate: cleanString(row.plate, "client.plate", 50),
+          phone: cleanString(row.phone, "client.phone", 60),
+        };
+      });
+    }
+    return clients === undefined
+      ? { view: "grossProfitDetails", from: data.from, to: data.to, clientType, employee, items }
+      : { view: "grossProfitDetails", from: data.from, to: data.to, clientType, employee, items, clients };
   }
 
   throw new NomenclatureError(400, "invalid_personnel", "Неизвестный вид ответа 1С по персоналу.");

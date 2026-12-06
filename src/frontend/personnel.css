@@ -1167,6 +1167,71 @@
   font-weight: 700;
 }
 
+.personnel-dialog__view-switch {
+  flex: 0 0 auto;
+}
+
+.personnel-dialog__view-switch .personnel-segmented__btn[aria-selected="true"] {
+  background: var(--p-ink);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+}
+
+.personnel-clients-table__col-num {
+  width: 54px;
+  text-align: center !important;
+}
+
+.personnel-client-index {
+  display: inline-block;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #64748b;
+}
+
+.personnel-client-brand {
+  display: block;
+  font-weight: 700;
+  color: #17202a;
+}
+
+.personnel-client-model {
+  display: block;
+  font-weight: 600;
+  color: #334155;
+}
+
+.personnel-client-plate {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid #d5dee8;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #17202a;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.personnel-client-phone {
+  display: inline-flex;
+  align-items: center;
+  color: #0f766e;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.personnel-client-phone:hover {
+  text-decoration: underline;
+}
+
+.personnel-client-empty {
+  color: #94a3b8;
+}
+
 .personnel-dialog__footer {
   display: flex;
   flex-wrap: wrap;
@@ -1265,6 +1330,21 @@
   .personnel-detail-table td[data-col="document"],
   .personnel-detail-table td[data-col="client"] {
     grid-column: 1 / -1;
+  }
+  .personnel-clients-table tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .personnel-clients-table td[data-col="index"] {
+    display: none;
+  }
+  .personnel-clients-table td[data-col="phone"] {
+    grid-column: 1 / -1;
+  }
+  .personnel-dialog__view-switch {
+    width: 100%;
+  }
+  .personnel-dialog__view-switch .personnel-segmented__btn {
+    flex: 1 1 0;
   }
   .personnel-detail-table .personnel-mobile-label {
     display: block;

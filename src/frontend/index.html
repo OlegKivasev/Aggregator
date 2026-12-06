@@ -804,6 +804,10 @@
               </div>
             </div>
             <div class="personnel-dialog__search-row">
+              <div class="personnel-segmented personnel-dialog__view-switch" role="tablist" aria-label="Режим просмотра детализации">
+                <button type="button" class="personnel-segmented__btn" role="tab" data-personnel-detail-tab="items" aria-selected="true">Товары</button>
+                <button type="button" class="personnel-segmented__btn" role="tab" data-personnel-detail-tab="clients" aria-selected="false">Уникальные клиенты</button>
+              </div>
               <div class="personnel-dialog__search-wrap">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
                   <circle cx="10.5" cy="10.5" r="6"/>
@@ -834,6 +838,20 @@
                   </tr>
                 </thead>
                 <tbody id="personnel-detail-rows"></tbody>
+              </table>
+            </div>
+            <div id="personnel-detail-clients-wrap" hidden>
+              <table class="personnel-detail-table personnel-clients-table">
+                <thead>
+                  <tr>
+                    <th scope="col" class="personnel-clients-table__col-num">№</th>
+                    <th scope="col">Марка</th>
+                    <th scope="col">Модель</th>
+                    <th scope="col">Госномер</th>
+                    <th scope="col">Телефон клиента</th>
+                  </tr>
+                </thead>
+                <tbody id="personnel-detail-clients-rows"></tbody>
               </table>
             </div>
           </div>

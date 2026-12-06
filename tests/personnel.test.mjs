@@ -131,6 +131,82 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
       },
     ],
   });
+  const clientId1 = randomUUID();
+  const detailsWithClients = parsePersonnelResult({
+    view: "grossProfitDetails",
+    from: "2026-12-01",
+    to: "2026-12-31",
+    clientType: "all",
+    employee: {
+      id: empId,
+      name: "Иванов Алексей",
+      liveClients: 1,
+      soldQuantity: 2,
+      retailAmount: 2500,
+      purchaseAmount: 1600,
+      grossProfit: 900,
+      marginPercent: 36,
+    },
+    items: [
+      {
+        date: "2026-12-04T11:30:00",
+        documentName: "Заказ-наряд 000101 от 04.12.2026",
+        documentKind: "workOrder",
+        clientName: "Lada Niva 2121 | А021УО163",
+        clientType: "individual",
+        productId,
+        productName: "Фильтр масляный | MANN",
+        article: "W712/95",
+        quantity: 2,
+        retailPrice: 1250,
+        retailAmount: 2500,
+        purchasePrice: 800,
+        purchaseAmount: 1600,
+        grossProfit: 900,
+        sellerName: "Петров Дмитрий",
+        sellerDiffers: true,
+      },
+    ],
+    clients: [
+      {
+        id: clientId1,
+        name: "Lada Niva 2121 | А021УО163",
+        clientType: "individual",
+        brand: "Lada",
+        model: "Niva 2121",
+        plate: "А021УО163",
+        phone: "+7 (999) 123-45-67",
+      },
+    ],
+  });
+  assert.equal(detailsWithClients.view, "grossProfitDetails");
+  assert.equal(detailsWithClients.clients?.length, 1);
+  assert.equal(detailsWithClients.clients?.[0]?.plate, "А021УО163");
+  assert.equal(detailsWithClients.clients?.[0]?.phone, "+7 (999) 123-45-67");
+
+  // Duplicate client IDs rejected
+  assert.throws(() => parsePersonnelResult({
+    view: "grossProfitDetails",
+    from: "2026-12-01",
+    to: "2026-12-31",
+    clientType: "all",
+    employee: {
+      id: empId,
+      name: "Иванов Алексей",
+      liveClients: 1,
+      soldQuantity: 0,
+      retailAmount: 0,
+      purchaseAmount: 0,
+      grossProfit: 0,
+      marginPercent: 0,
+    },
+    items: [],
+    clients: [
+      { id: clientId1, name: "A", clientType: "individual", brand: "Lada", model: "Granta", plate: "А001АА163", phone: "" },
+      { id: clientId1, name: "B", clientType: "individual", brand: "Kia", model: "Rio", plate: "В002ВВ163", phone: "" },
+    ],
+  }));
+
   validatePersonnelResponse(
     { view: "grossProfitDetails", employeeId: empId, from: "2026-12-01", to: "2026-12-31", clientType: "all" },
     details,

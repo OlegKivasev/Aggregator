@@ -144,6 +144,36 @@ function detailsFixture(from, to, clientType) {
         sellerDiffers: true,
       },
     ];
+  const allClients = [
+    {
+      id: randomUUID(),
+      name: "Toyota Camry | А123ВС163",
+      clientType: "individual",
+      brand: "Toyota",
+      model: "Camry",
+      plate: "А123ВС163",
+      phone: "+7 (927) 111-22-33",
+    },
+    {
+      id: randomUUID(),
+      name: "«Логистика Плюс» ООО",
+      clientType: "legal",
+      brand: "",
+      model: "",
+      plate: "",
+      phone: "+7 (846) 555-00-99",
+    },
+    {
+      id: randomUUID(),
+      name: "Kia Rio | Е777КХ163",
+      clientType: "individual",
+      brand: "Kia",
+      model: "Rio",
+      plate: "Е777КХ163",
+      phone: "+7 (937) 444-55-66",
+    },
+  ];
+  const clients = clientType === "all" ? allClients : allClients.filter((client) => client.clientType === clientType);
   const items = clientType === "all" ? allItems : allItems.filter((item) => item.clientType === clientType);
   const soldQuantity = items.reduce((acc, item) => acc + item.quantity, 0);
   const retailAmount = items.reduce((acc, item) => acc + item.retailAmount, 0);
@@ -165,6 +195,7 @@ function detailsFixture(from, to, clientType) {
       marginPercent: retailAmount > 0 ? Math.round((grossProfit / retailAmount) * 1000) / 10 : 0,
     },
     items,
+    clients,
   };
 }
 
@@ -320,11 +351,45 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
     assert.equal(await detailRows.count(), 2);
     await page.locator("#personnel-detail-handoff").uncheck();
 
-    // Filter inside modal by client type (Юрлица) and period preset (Прошлый)
+    // Switch to "Уникальные клиенты" tab with 0 extra network requests
+    const reqCountBeforeClientsTab = personnelRequests.length;
+    await page.locator('[data-personnel-detail-tab="clients"]').click();
+    const clientRows = page.locator("#personnel-detail-clients-rows tr");
+    await clientRows.first().waitFor({ state: "visible" });
+    assert.equal(await clientRows.count(), 3);
+    assert.equal(personnelRequests.length, reqCountBeforeClientsTab, "Switching to clients view must not trigger 1C requests");
+    const firstClientText = await clientRows.first().innerText();
+    assert.match(firstClientText, /Toyota/);
+    assert.match(firstClientText, /Camry/);
+    assert.match(firstClientText, /А123ВС163/);
+    assert.match(firstClientText, /\+7 \(927\) 111-22-33/);
+    const phoneHref = await clientRows.first().locator("a.personnel-client-phone").getAttribute("href");
+    assert.equal(phoneHref, "tel:+79271112233");
+
+    // Search unique clients by license plate and by phone digits
+    await page.locator("#personnel-detail-search").fill("Е777КХ163");
+    assert.equal(await clientRows.count(), 1);
+    assert.match(await clientRows.first().innerText(), /Kia/);
+    await page.locator("#personnel-detail-search").fill("927111");
+    assert.equal(await clientRows.count(), 1);
+    assert.match(await clientRows.first().innerText(), /Camry/);
+    await page.locator("#personnel-detail-search").fill("");
+    assert.equal(await clientRows.count(), 3);
+    assert.equal(personnelRequests.length, reqCountBeforeClientsTab);
+
+    // Filter inside modal while staying on "Уникальные клиенты" tab (Юрлица)
     await page.locator('[data-personnel-detail-client-type="legal"]').click();
-    await page.waitForFunction(() => document.querySelectorAll("#personnel-detail-rows tr").length === 1);
+    await page.waitForFunction(() => document.querySelectorAll("#personnel-detail-clients-rows tr").length === 1);
     assert.equal(processedJobs.at(-1).view, "grossProfitDetails");
     assert.equal(processedJobs.at(-1).clientType, "legal");
+    assert.match(await clientRows.first().innerText(), /Логистика Плюс/);
+
+    // Switch back to "Товары" tab (0 extra requests) and test period preset
+    const reqCountBeforeItemsTab = personnelRequests.length;
+    await page.locator('[data-personnel-detail-tab="items"]').click();
+    await detailRows.first().waitFor({ state: "visible" });
+    assert.equal(await detailRows.count(), 1);
+    assert.equal(personnelRequests.length, reqCountBeforeItemsTab);
     assert.match(await page.locator("#personnel-dialog-meta").innerText(), /Юр\. лица/);
 
     const reqCountBeforePreset = personnelRequests.length;
