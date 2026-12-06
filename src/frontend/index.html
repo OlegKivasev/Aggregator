@@ -806,6 +806,7 @@
             <div class="personnel-dialog__search-row">
               <div class="personnel-segmented personnel-dialog__view-switch" role="tablist" aria-label="Режим просмотра детализации">
                 <button type="button" class="personnel-segmented__btn" role="tab" data-personnel-detail-tab="items" aria-selected="true">Товары</button>
+                <button type="button" class="personnel-segmented__btn" role="tab" data-personnel-detail-tab="workOrders" aria-selected="false">Заказ-наряды</button>
                 <button type="button" class="personnel-segmented__btn" role="tab" data-personnel-detail-tab="clients" aria-selected="false">Уникальные клиенты</button>
               </div>
               <div class="personnel-dialog__search-wrap">
@@ -815,10 +816,6 @@
                 </svg>
                 <input id="personnel-detail-search" class="personnel-dialog__search" type="search" placeholder="Поиск по товару, артикулу, клиенту, документу или продавцу" aria-label="Поиск проданных товаров" autocomplete="off">
               </div>
-              <label class="personnel-dialog__handoff-filter" id="personnel-detail-handoff-wrap" hidden>
-                <input type="checkbox" id="personnel-detail-handoff">
-                <span>Только другой продавец</span>
-              </label>
               <span class="personnel-dialog__count" id="personnel-detail-count"></span>
             </div>
           </div>
@@ -838,6 +835,21 @@
                   </tr>
                 </thead>
                 <tbody id="personnel-detail-rows"></tbody>
+              </table>
+            </div>
+            <div id="personnel-detail-work-orders-wrap" hidden>
+              <table class="personnel-detail-table personnel-work-orders-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Дата и заказ-наряд</th>
+                    <th scope="col">Клиент</th>
+                    <th scope="col" class="personnel-col-num">Запчасти</th>
+                    <th scope="col" class="personnel-col-num">Закупка</th>
+                    <th scope="col" class="personnel-col-num">Розница</th>
+                    <th scope="col" class="personnel-col-num">Валовая прибыль</th>
+                  </tr>
+                </thead>
+                <tbody id="personnel-detail-work-orders-rows"></tbody>
               </table>
             </div>
             <div id="personnel-detail-clients-wrap" hidden>

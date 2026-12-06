@@ -41,10 +41,13 @@ export interface PersonnelEmployeeSummary {
   marginPercent: number;
 }
 
+export type PersonnelPaymentMode = "cash" | "card";
+
 export interface PersonnelGrossProfitItem {
   date: string;
   documentName: string;
   documentKind: PersonnelDocumentKind;
+  paymentMode?: PersonnelPaymentMode;
   clientName: string;
   clientType: "individual" | "legal";
   productId: string;
@@ -230,7 +233,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     }
     const items: PersonnelGrossProfitItem[] = data.items.map((entry) => {
       const row = objectFields(entry, [
-        "date", "documentName", "documentKind", "clientName", "clientType", "productId",
+        "date", "documentName", "documentKind", "paymentMode", "clientName", "clientType", "productId",
         "productName", "article", "quantity", "retailPrice", "retailAmount",
         "purchasePrice", "purchaseAmount", "grossProfit", "sellerName", "sellerDiffers",
       ]);
@@ -241,6 +244,13 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       if (row.documentKind !== "order" && row.documentKind !== "workOrder" && row.documentKind !== "retail") {
         throw new NomenclatureError(400, "invalid_personnel", "Некорректный вид документа.");
       }
+      let paymentMode: PersonnelPaymentMode | undefined;
+      if (row.paymentMode !== undefined) {
+        if (row.paymentMode !== "cash" && row.paymentMode !== "card") {
+          throw new NomenclatureError(400, "invalid_personnel", "Некорректный способ оплаты в позиции.");
+        }
+        paymentMode = row.paymentMode;
+      }
       if (row.clientType !== "individual" && row.clientType !== "legal") {
         throw new NomenclatureError(400, "invalid_personnel", "Некорректный тип клиента в позиции.");
       }
@@ -248,7 +258,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         throw new NomenclatureError(400, "invalid_personnel", "Некорректный признак отличия продавца.");
       }
       const productId = row.productId === "" ? "" : parseUuid(row.productId);
-      return {
+      const item: PersonnelGrossProfitItem = {
         date,
         documentName: cleanString(row.documentName, "documentName", 300),
         documentKind: row.documentKind,
@@ -266,6 +276,8 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         sellerName: cleanString(row.sellerName, "sellerName", 300),
         sellerDiffers: row.sellerDiffers,
       };
+      if (paymentMode !== undefined) item.paymentMode = paymentMode;
+      return item;
     });
     let clients: PersonnelGrossProfitClient[] | undefined;
     if (data.clients !== undefined) {

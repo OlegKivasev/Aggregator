@@ -148,6 +148,60 @@ function prepareClientRow(raw) {
   };
 }
 
+function buildWorkOrders(payload) {
+  const grouped = new Map();
+  for (const item of payload.items || []) {
+    if (item.documentKind !== "workOrder") continue;
+    const key = (item.documentName || "").trim() || `${item.date}|${item.clientName}`;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        date: item.date,
+        documentName: item.documentName || "Заказ-наряд",
+        clientName: item.clientName || "Розничный покупатель",
+        clientType: item.clientType === "legal" ? "legal" : "individual",
+        paymentMode: item.paymentMode || null,
+        itemsCount: 0,
+        quantity: 0,
+        purchaseAmount: 0,
+        retailAmount: 0,
+        grossProfit: 0,
+      };
+      grouped.set(key, entry);
+    }
+    if (item.date > entry.date) entry.date = item.date;
+    if (item.paymentMode === "card") entry.paymentMode = "card";
+    else if (!entry.paymentMode && item.paymentMode) entry.paymentMode = item.paymentMode;
+    entry.itemsCount += 1;
+    entry.quantity += item.quantity;
+    entry.purchaseAmount += item.purchaseAmount;
+    entry.retailAmount += item.retailAmount;
+    entry.grossProfit += item.grossProfit;
+  }
+
+  return [...grouped.values()]
+    .map((entry) => {
+      const quantity = Math.round(entry.quantity * 1000) / 1000;
+      const purchaseAmount = Math.round(entry.purchaseAmount * 100) / 100;
+      const retailAmount = Math.round(entry.retailAmount * 100) / 100;
+      const grossProfit = Math.round(entry.grossProfit * 100) / 100;
+      const marginPercent = retailAmount !== 0 ? Math.round((grossProfit / retailAmount) * 1000) / 10 : 0;
+      const paymentText = entry.paymentMode === "card" ? "карта" : entry.paymentMode === "cash" ? "наличные" : "";
+      const haystack = `${entry.documentName} ${entry.clientName} ${formatDisplayDate(entry.date)} ${paymentText}`
+        .toLocaleLowerCase("ru-RU");
+      return {
+        ...entry,
+        quantity,
+        purchaseAmount,
+        retailAmount,
+        grossProfit,
+        marginPercent,
+        haystack,
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || a.documentName.localeCompare(b.documentName, "ru-RU"));
+}
+
 function buildUniqueClients(payload) {
   if (Array.isArray(payload.clients)) {
     return payload.clients.map((entry) => prepareClientRow(entry));
@@ -232,12 +286,12 @@ export function bootstrapPersonnel(section) {
   const dialogRefresh = byId("personnel-detail-refresh");
   const dialogTabButtons = [...dialog.querySelectorAll("[data-personnel-detail-tab]")];
   const dialogSearch = byId("personnel-detail-search");
-  const dialogHandoffWrap = byId("personnel-detail-handoff-wrap");
-  const dialogHandoffInput = byId("personnel-detail-handoff");
   const dialogCount = byId("personnel-detail-count");
   const dialogStatus = byId("personnel-dialog-status");
   const dialogTableWrap = byId("personnel-detail-table-wrap");
   const dialogRows = byId("personnel-detail-rows");
+  const dialogWorkOrdersWrap = byId("personnel-detail-work-orders-wrap");
+  const dialogWorkOrdersRows = byId("personnel-detail-work-orders-rows");
   const dialogClientsWrap = byId("personnel-detail-clients-wrap");
   const dialogClientsRows = byId("personnel-detail-clients-rows");
   const dialogFooter = byId("personnel-dialog-footer");
@@ -252,6 +306,7 @@ export function bootstrapPersonnel(section) {
   let rankingController = null;
   let detailController = null;
   let detailData = null;
+  let detailWorkOrders = [];
   let detailClients = [];
   let detailEmployee = null;
   let detailClientType = "all";
@@ -642,6 +697,10 @@ export function bootstrapPersonnel(section) {
         button.textContent = detailData
           ? `Товары (${integerFormatter.format(detailData.items.length)})`
           : "Товары";
+      } else if (tab === "workOrders") {
+        button.textContent = detailData
+          ? `Заказ-наряды (${integerFormatter.format(detailWorkOrders.length)})`
+          : "Заказ-наряды";
       } else if (tab === "clients") {
         button.textContent = detailData
           ? `Уникальные клиенты (${integerFormatter.format(detailClients.length)})`
@@ -651,19 +710,139 @@ export function bootstrapPersonnel(section) {
     if (detailTab === "clients") {
       dialogSearch.placeholder = "Поиск по марке, модели, госномеру или телефону";
       dialogSearch.setAttribute("aria-label", "Поиск уникальных клиентов");
-      dialogHandoffWrap.hidden = true;
+    } else if (detailTab === "workOrders") {
+      dialogSearch.placeholder = "Поиск по номеру заказ-наряда, дате или клиенту";
+      dialogSearch.setAttribute("aria-label", "Поиск заказ-нарядов");
     } else {
       dialogSearch.placeholder = "Поиск по товару, артикулу, клиенту, документу или продавцу";
       dialogSearch.setAttribute("aria-label", "Поиск проданных товаров");
-      const hasHandoffs = Boolean(detailData?.items?.some((item) => item.sellerDiffers));
-      dialogHandoffWrap.hidden = !hasHandoffs;
-      if (!hasHandoffs) dialogHandoffInput.checked = false;
     }
+  }
+
+  function renderDetailWorkOrders() {
+    if (!detailData) return;
+    dialogTableWrap.hidden = true;
+    dialogClientsWrap.hidden = true;
+    const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+
+    const filtered = detailWorkOrders.filter((wo) => {
+      if (!terms.length) return true;
+      return terms.every((term) => wo.haystack.includes(term));
+    });
+
+    dialogCount.textContent = filtered.length === detailWorkOrders.length
+      ? `Заказ-нарядов: ${integerFormatter.format(detailWorkOrders.length)}`
+      : `Найдено ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(detailWorkOrders.length)}`;
+
+    dialogWorkOrdersRows.replaceChildren();
+    if (!filtered.length) {
+      dialogWorkOrdersWrap.hidden = true;
+      setDialogStatus(
+        detailWorkOrders.length
+          ? "По вашему запросу заказ-наряды не найдены. Попробуйте изменить строку поиска."
+          : "За выбранный период нет закрытых оплаченных заказ-нарядов.",
+      );
+      dialogFooter.hidden = true;
+      return;
+    }
+
+    setDialogStatus("");
+    dialogWorkOrdersWrap.hidden = false;
+    let visibleQty = 0;
+    let visiblePurchase = 0;
+    let visibleRetail = 0;
+    let visibleProfit = 0;
+
+    const fragment = document.createDocumentFragment();
+    for (const wo of filtered) {
+      visibleQty += wo.quantity;
+      visiblePurchase += wo.purchaseAmount;
+      visibleRetail += wo.retailAmount;
+      visibleProfit += wo.grossProfit;
+
+      const tr = document.createElement("tr");
+
+      // Date & work order
+      const docTd = document.createElement("td");
+      docTd.dataset.col = "document";
+      docTd.append(
+        el("span", "personnel-doc-date", formatDisplayDate(wo.date)),
+        el("span", "personnel-doc-name", wo.documentName),
+      );
+      if (wo.paymentMode === "card") {
+        docTd.append(el("span", "personnel-payment-badge personnel-payment-badge--card", "Карта (как нал.)"));
+      } else if (wo.paymentMode === "cash") {
+        docTd.append(el("span", "personnel-payment-badge", "Наличные"));
+      }
+
+      // Client
+      const clientTd = document.createElement("td");
+      clientTd.dataset.col = "client";
+      clientTd.append(el("span", "personnel-client-name", wo.clientName));
+      if (detailData.clientType === "all") {
+        clientTd.append(el("span", "personnel-client-tag", wo.clientType === "legal" ? "Юр. лицо" : "Физ. лицо"));
+      }
+
+      // Parts count & quantity
+      const partsTd = el("td", "personnel-col-num");
+      partsTd.append(
+        el("span", "personnel-mobile-label", "Запчасти"),
+        el("span", "personnel-price-main", `${quantityFormatter.format(wo.quantity)} шт.`),
+        el("span", "personnel-wo-sub", `поз.: ${integerFormatter.format(wo.itemsCount)}`),
+      );
+
+      // Purchase amount
+      const purchaseTd = el("td", "personnel-col-num");
+      purchaseTd.append(
+        el("span", "personnel-mobile-label", "Закупка"),
+        el("span", "personnel-price-main", formatMoney(wo.purchaseAmount)),
+      );
+
+      // Retail amount
+      const retailTd = el("td", "personnel-col-num");
+      retailTd.append(
+        el("span", "personnel-mobile-label", "Розница"),
+        el("span", "personnel-sum-retail", formatMoney(wo.retailAmount)),
+      );
+
+      // Gross profit
+      const profitTd = el("td", "personnel-col-num");
+      profitTd.append(
+        el("span", "personnel-mobile-label", "Валовая прибыль"),
+        el(
+          "span",
+          "personnel-wo-profit" + (wo.grossProfit < 0 ? " personnel-wo-profit--loss" : ""),
+          formatMoney(wo.grossProfit),
+        ),
+        el("span", "personnel-wo-margin", `${percentFormatter.format(wo.marginPercent)}%`),
+      );
+
+      tr.append(docTd, clientTd, partsTd, purchaseTd, retailTd, profitTd);
+      fragment.append(tr);
+    }
+    dialogWorkOrdersRows.append(fragment);
+
+    dialogFooter.hidden = false;
+    dialogFooter.replaceChildren();
+    const totals = el("div", "personnel-dialog__footer-totals");
+    const addTotal = (label, value, cls = "") => {
+      const span = el("span", "", `${label}: `);
+      span.append(el("strong", cls, value));
+      totals.append(span);
+    };
+    addTotal("Заказ-нарядов", integerFormatter.format(filtered.length));
+    addTotal("Кол-во", `${quantityFormatter.format(visibleQty)} шт.`);
+    addTotal("Закупка", formatMoney(visiblePurchase));
+    addTotal("Розница", formatMoney(visibleRetail));
+    addTotal("Валовая прибыль", formatMoney(visibleProfit), visibleProfit < 0 ? "is-loss" : "is-profit");
+    dialogFooter.append(totals);
   }
 
   function renderDetailClients() {
     if (!detailData) return;
     dialogTableWrap.hidden = true;
+    dialogWorkOrdersWrap.hidden = true;
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
 
@@ -780,7 +959,10 @@ export function bootstrapPersonnel(section) {
     if (!detailData) return;
     if (detailTab === "clients") {
       renderDetailClients();
+    } else if (detailTab === "workOrders") {
+      renderDetailWorkOrders();
     } else {
+      dialogWorkOrdersWrap.hidden = true;
       dialogClientsWrap.hidden = true;
       renderDetailItems();
     }
@@ -788,14 +970,13 @@ export function bootstrapPersonnel(section) {
 
   function renderDetailItems() {
     if (!detailData) return;
+    dialogWorkOrdersWrap.hidden = true;
     dialogClientsWrap.hidden = true;
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
-    const onlyHandoff = dialogHandoffInput.checked;
 
     const allItems = detailData.items;
     const filtered = allItems.filter((item) => {
-      if (onlyHandoff && !item.sellerDiffers) return false;
       if (!terms.length) return true;
       const haystack = `${item.productName} ${item.article} ${item.clientName} ${item.documentName} ${item.sellerName}`
         .toLocaleLowerCase("ru-RU");
@@ -889,11 +1070,7 @@ export function bootstrapPersonnel(section) {
       const sellerTd = document.createElement("td");
       sellerTd.append(
         el("span", "personnel-mobile-label", "Продавец"),
-        el(
-          "span",
-          "personnel-seller" + (item.sellerDiffers ? " personnel-seller--differs" : ""),
-          item.sellerName || "—",
-        ),
+        el("span", "personnel-seller", item.sellerName || "—"),
       );
 
       tr.append(docTd, clientTd, productTd, qtyTd, priceTd, sumTd, sellerTd);
@@ -924,6 +1101,7 @@ export function bootstrapPersonnel(section) {
     if (!from || !to) {
       setDialogStatus("Укажите даты начала и окончания периода.");
       dialogTableWrap.hidden = true;
+      dialogWorkOrdersWrap.hidden = true;
       dialogClientsWrap.hidden = true;
       dialogFooter.hidden = true;
       return;
@@ -931,6 +1109,7 @@ export function bootstrapPersonnel(section) {
     if (from > to) {
       setDialogStatus("Дата начала периода не может быть больше даты окончания.");
       dialogTableWrap.hidden = true;
+      dialogWorkOrdersWrap.hidden = true;
       dialogClientsWrap.hidden = true;
       dialogFooter.hidden = true;
       return;
@@ -940,6 +1119,7 @@ export function bootstrapPersonnel(section) {
     const controller = new AbortController();
     detailController = controller;
     detailData = null;
+    detailWorkOrders = [];
     detailClients = [];
     syncDialogTabState();
 
@@ -947,11 +1127,19 @@ export function bootstrapPersonnel(section) {
     dialogMeta.textContent = `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(detailClientType)}`;
     dialogCount.textContent = "";
     dialogRows.replaceChildren();
+    dialogWorkOrdersRows.replaceChildren();
     dialogClientsRows.replaceChildren();
     dialogTableWrap.hidden = true;
+    dialogWorkOrdersWrap.hidden = true;
     dialogClientsWrap.hidden = true;
     dialogFooter.hidden = true;
-    setDialogStatus(detailTab === "clients" ? "Загружаем клиентов сотрудника из 1С…" : "Загружаем проданные товары из 1С…");
+    setDialogStatus(
+      detailTab === "clients"
+        ? "Загружаем клиентов сотрудника из 1С…"
+        : detailTab === "workOrders"
+          ? "Загружаем заказ-наряды сотрудника из 1С…"
+          : "Загружаем проданные товары из 1С…",
+    );
 
     try {
       const params = new URLSearchParams({ from, to, clientType: detailClientType });
@@ -965,6 +1153,7 @@ export function bootstrapPersonnel(section) {
         throw new Error(payload?.message || "Не удалось загрузить детализацию продаж сотрудника.");
       }
       detailData = payload;
+      detailWorkOrders = buildWorkOrders(payload);
       detailClients = buildUniqueClients(payload);
       dialogTitle.textContent = payload.employee.name || detailEmployee.name;
       renderDetailSummary(payload.employee);
@@ -973,6 +1162,7 @@ export function bootstrapPersonnel(section) {
     } catch (error) {
       if (controller.signal.aborted || !dialog.open) return;
       dialogTableWrap.hidden = true;
+      dialogWorkOrdersWrap.hidden = true;
       dialogClientsWrap.hidden = true;
       dialogFooter.hidden = true;
       setDialogStatus(
@@ -991,6 +1181,7 @@ export function bootstrapPersonnel(section) {
     detailEmployee = employee;
     detailClientType = rankingData?.clientType ?? clientType;
     detailTab = "items";
+    detailWorkOrders = [];
     detailClients = [];
 
     const from = rankingData?.from ?? dateFromInput.value;
@@ -1001,8 +1192,6 @@ export function bootstrapPersonnel(section) {
     dialogTitle.textContent = employee.name;
     renderDetailSummary(employee);
     dialogSearch.value = "";
-    dialogHandoffInput.checked = false;
-    dialogHandoffWrap.hidden = true;
     syncDialogTabState();
 
     if (!dialog.open) dialog.showModal();
@@ -1087,6 +1276,7 @@ export function bootstrapPersonnel(section) {
     detailController?.abort();
     detailController = null;
     detailData = null;
+    detailWorkOrders = [];
     detailClients = [];
     detailEmployee = null;
     detailTab = "items";
@@ -1144,7 +1334,6 @@ export function bootstrapPersonnel(section) {
 
   dialogRefresh.addEventListener("click", () => loadEmployeeDetails(false));
   dialogSearch.addEventListener("input", () => renderDetailView());
-  dialogHandoffInput.addEventListener("change", () => renderDetailView());
 
   document.addEventListener("click", (event) => {
     if (popoverAnchor && !popover.hidden && !popoverAnchor.contains(event.target)) {

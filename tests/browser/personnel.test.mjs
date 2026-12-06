@@ -111,6 +111,7 @@ function detailsFixture(from, to, clientType) {
         date: "2026-12-03T10:05:00",
         documentName: "Заказ-наряд 000188 от 03.12.2026",
         documentKind: "workOrder",
+        paymentMode: "card",
         clientName: "«Логистика Плюс» ООО",
         clientType: "legal",
         productId: randomUUID(),
@@ -122,6 +123,25 @@ function detailsFixture(from, to, clientType) {
         purchasePrice: 2700,
         purchaseAmount: 10800,
         grossProfit: 6000,
+        sellerName: "Иванов Алексей",
+        sellerDiffers: false,
+      },
+      {
+        date: "2026-12-03T10:05:00",
+        documentName: "Заказ-наряд 000188 от 03.12.2026",
+        documentKind: "workOrder",
+        paymentMode: "card",
+        clientName: "«Логистика Плюс» ООО",
+        clientType: "legal",
+        productId: randomUUID(),
+        productName: "Диск тормозной передний | BREMBO",
+        article: "09.9772.11",
+        quantity: 2,
+        retailPrice: 3500,
+        retailAmount: 7000,
+        purchasePrice: 2500,
+        purchaseAmount: 5000,
+        grossProfit: 2000,
         sellerName: "Иванов Алексей",
         sellerDiffers: false,
       },
@@ -331,8 +351,12 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
     await dialog.waitFor({ state: "visible" });
     const detailRows = page.locator("#personnel-detail-rows tr");
     await detailRows.first().waitFor({ state: "visible" });
-    assert.equal(await detailRows.count(), 3);
+    assert.equal(await detailRows.count(), 4);
     assert.equal(personnelRequests.length, reqCountBeforeDetail + 1);
+
+    // "Только другой продавец" checkbox and yellow seller highlights are removed
+    assert.equal(await page.locator("#personnel-detail-handoff").count(), 0);
+    assert.equal(await page.locator(".personnel-seller--differs").count(), 0);
 
     if (process.env.PERSONNEL_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.PERSONNEL_SCREENSHOT_DIR, "personnel-desktop-modal.png"), fullPage: false });
@@ -344,12 +368,23 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
     assert.match(await detailRows.first().innerText(), /GDB1550/);
     assert.equal(personnelRequests.length, reqCountBeforeDetail + 1, "Search inside modal must not trigger 1C requests");
 
-    // Clear search and test "Только другой продавец" filter
+    // Clear search
     await page.locator("#personnel-detail-search").fill("");
-    assert.equal(await detailRows.count(), 3);
-    await page.locator("#personnel-detail-handoff").check();
-    assert.equal(await detailRows.count(), 2);
-    await page.locator("#personnel-detail-handoff").uncheck();
+    assert.equal(await detailRows.count(), 4);
+
+    // Switch to "Заказ-наряды" tab with 0 extra network requests (2 parts of WO 000188 grouped into 1 row)
+    const reqCountBeforeWorkOrdersTab = personnelRequests.length;
+    await page.locator('[data-personnel-detail-tab="workOrders"]').click();
+    const woRows = page.locator("#personnel-detail-work-orders-rows tr");
+    await woRows.first().waitFor({ state: "visible" });
+    assert.equal(await woRows.count(), 1);
+    assert.equal(personnelRequests.length, reqCountBeforeWorkOrdersTab, "Switching to workOrders tab must not trigger 1C requests");
+    const firstWoText = await woRows.first().innerText();
+    assert.match(firstWoText, /000188/);
+    assert.match(firstWoText, /Карта \(как нал\.\)/);
+    assert.match(firstWoText, /15\s?800/);
+    assert.match(firstWoText, /23\s?800/);
+    assert.match(firstWoText, /8\s?000/);
 
     // Switch to "Уникальные клиенты" tab with 0 extra network requests
     const reqCountBeforeClientsTab = personnelRequests.length;
@@ -388,7 +423,7 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
     const reqCountBeforeItemsTab = personnelRequests.length;
     await page.locator('[data-personnel-detail-tab="items"]').click();
     await detailRows.first().waitFor({ state: "visible" });
-    assert.equal(await detailRows.count(), 1);
+    assert.equal(await detailRows.count(), 2);
     assert.equal(personnelRequests.length, reqCountBeforeItemsTab);
     assert.match(await page.locator("#personnel-dialog-meta").innerText(), /Юр\. лица/);
 
@@ -398,7 +433,7 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
       const from = document.querySelector("#personnel-detail-date-from")?.value;
       return Boolean(from && from !== expected);
     }, fromVal);
-    await page.waitForFunction(() => document.querySelectorAll("#personnel-detail-rows tr").length === 1);
+    await page.waitForFunction(() => document.querySelectorAll("#personnel-detail-rows tr").length === 2);
     assert.equal(personnelRequests.length, reqCountBeforePreset + 1);
 
     // Close modal makes 0 extra ranking requests

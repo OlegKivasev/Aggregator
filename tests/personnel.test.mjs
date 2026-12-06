@@ -152,6 +152,7 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
         date: "2026-12-04T11:30:00",
         documentName: "Заказ-наряд 000101 от 04.12.2026",
         documentKind: "workOrder",
+        paymentMode: "card",
         clientName: "Lada Niva 2121 | А021УО163",
         clientType: "individual",
         productId,
@@ -180,6 +181,7 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
     ],
   });
   assert.equal(detailsWithClients.view, "grossProfitDetails");
+  assert.equal(detailsWithClients.items[0]?.paymentMode, "card");
   assert.equal(detailsWithClients.clients?.length, 1);
   assert.equal(detailsWithClients.clients?.[0]?.plate, "А021УО163");
   assert.equal(detailsWithClients.clients?.[0]?.phone, "+7 (999) 123-45-67");
