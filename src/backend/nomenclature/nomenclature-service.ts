@@ -13,6 +13,7 @@ import type { SupplierOrdersRequest } from "../purchasing/supplier-orders-contra
 import type { ReplacementsRequest } from "./replacements-contract.ts";
 import type { ProductEditRequest } from "./product-edit-contract.ts";
 import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
+import type { CertificatesRequest } from "../sales/certificates-contract.ts";
 
 interface SourceRow { id: string; token_hash: string | null; last_seen: number | null }
 interface LookupRow {
@@ -144,7 +145,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.personnel ? "аналитику персонала"
+        const list = options?.certificates ? "подарочные сертификаты"
+          : options?.personnel ? "аналитику персонала"
           : options?.productEdit?.action === "mergeContext"
           || options?.productEdit?.action === "mergeProducts" ? "объединение карточек номенклатуры"
           : options?.productEdit?.action === "splitContext"
@@ -195,6 +197,12 @@ export class NomenclatureService {
     const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, personnel: request });
     if (!page.personnel) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные персонала из 1С.");
     return page.personnel;
+  }
+
+  async loadCertificates(request: CertificatesRequest, signal: AbortSignal) {
+    const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, certificates: request });
+    if (!page.certificates) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные сертификатов из 1С.");
+    return page.certificates;
   }
 
   completeStock(token: string | undefined, result: StockResult): void {

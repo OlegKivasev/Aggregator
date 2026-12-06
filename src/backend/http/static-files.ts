@@ -10,6 +10,8 @@ const contentTypes = new Map<string, string>([
   [".json", "application/json; charset=utf-8"],
   [".png", "image/png"],
   [".svg", "image/svg+xml"],
+  [".ttf", "font/ttf"],
+  [".woff2", "font/woff2"],
 ]);
 
 export async function serveStatic(pathname: string, response: ServerResponse, publicDir: string): Promise<void> {
@@ -21,8 +23,13 @@ export async function serveStatic(pathname: string, response: ServerResponse, pu
 
   try {
     const content = await readFile(filePath);
-    const contentType = contentTypes.get(extname(filePath)) ?? "application/octet-stream";
-    response.writeHead(200, { ...securityHeaders, "Content-Type": contentType });
+    const ext = extname(filePath);
+    const contentType = contentTypes.get(ext) ?? "application/octet-stream";
+    const headers: Record<string, string> = { ...securityHeaders, "Content-Type": contentType };
+    if (ext === ".ttf" || ext === ".woff2") {
+      headers["Cache-Control"] = "public, max-age=31536000, immutable";
+    }
+    response.writeHead(200, headers);
     response.end(content);
   } catch {
     serveJson(response, 404, { message: "Not found" });

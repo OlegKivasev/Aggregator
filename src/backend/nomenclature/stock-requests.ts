@@ -9,6 +9,7 @@ import { validateSupplierOrdersResponse } from "../purchasing/supplier-orders-co
 import { validateReplacementsResponse } from "./replacements-contract.ts";
 import { validateProductEditResponse } from "./product-edit-contract.ts";
 import { validatePersonnelResponse } from "../personnel/personnel-contract.ts";
+import { validateCertificatesResponse } from "../sales/certificates-contract.ts";
 import type { ProductCardProgress } from "./product-card-contract.ts";
 
 interface Row {
@@ -29,7 +30,8 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
-  return options?.personnel ? 26
+  return options?.certificates ? 27
+    : options?.personnel ? 26
     : options?.productEdit?.action === "splitProduct" ? 25
     : options?.productEdit?.action === "mergeContext"
     || options?.productEdit?.action === "mergeProducts" ? 24
@@ -282,7 +284,19 @@ export class StockRequests {
     }
     const purchasing = options?.supplierOrders;
     const supplierOrders = data.supplierOrders;
-    if (options?.personnel || data.personnel) {
+    if (options?.certificates || data.certificates) {
+      const expected = options?.certificates;
+      const actual = data.certificates;
+      if (!expected || data.products.length || data.hasMore || data.lastSortValue != null
+        || data.totalCount !== undefined || data.priceTypes !== undefined || data.navigation !== undefined
+        || data.incomingDetails !== undefined || supplierOrders !== undefined || data.productCard !== undefined
+        || data.pricingStock !== undefined || data.replacements !== undefined || data.productEdit !== undefined
+        || data.personnel !== undefined
+        || (data.status === "completed") !== (actual !== undefined)) {
+        throw new NomenclatureError(400, "invalid_certificate", "Ответ не соответствует запросу сертификатов.");
+      }
+      if (actual) validateCertificatesResponse(expected, actual);
+    } else if (options?.personnel || data.personnel) {
       const expected = options?.personnel;
       const actual = data.personnel;
       if (!expected || data.products.length || data.hasMore || data.lastSortValue != null
@@ -377,6 +391,7 @@ export class StockRequests {
       ...(data.replacements === undefined ? {} : { replacements: data.replacements }),
       ...(data.productEdit === undefined ? {} : { productEdit: data.productEdit }),
       ...(data.personnel === undefined ? {} : { personnel: data.personnel }),
+      ...(data.certificates === undefined ? {} : { certificates: data.certificates }),
       ...(data.totalCount === undefined ? {} : { totalCount: data.totalCount }), ...(data.priceTypes === undefined ? {} : { priceTypes: data.priceTypes }) };
     // Keep the timestamp of an accepted result when an identical delivery is retried.
     if (row?.result_json) page.receivedAt = (JSON.parse(row.result_json) as StockPage).receivedAt;
