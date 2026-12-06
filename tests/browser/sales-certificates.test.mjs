@@ -320,7 +320,7 @@ test("Sales -> Certificates UI supports full admin CRUD, statistics, read-only e
   assert.equal(listRequestsCount, 1, "Top-up updates list in place with 0 extra GET");
 
   // Open statistics on used certificate (AC-4829-7315): unified balance history + hover popover on debit row
-  await page.locator('#sales-cert-rows tr:has-text("AC-4829-7315")').click();
+  await page.locator('#sales-cert-rows tr:has-text("AC-4829-7315") button:has-text("Статистика")').click();
   await page.waitForSelector("#sales-cert-detail-dialog[open]");
   await page.waitForSelector('#sales-cert-detail-body:has-text("История баланса")');
   await page.waitForSelector('#sales-cert-detail-body:has-text("Списание")');
@@ -337,8 +337,19 @@ test("Sales -> Certificates UI supports full admin CRUD, statistics, read-only e
   await page.click("#sales-cert-detail-close");
   assert.equal(listRequestsCount, 1, "Closing statistics dialog makes 0 extra GETs");
 
+  // Open print preview modal -> verify A4 blank, QR code SVG, stamp reminder, and 0 extra 1C GETs
+  await page.locator('#sales-cert-rows tr:has-text("AC-4829-7315") button:has-text("Печать")').click();
+  await page.waitForSelector("#sales-cert-print-dialog[open]");
+  await page.waitForSelector('#sales-cert-print-reminder:has-text("Поставить печать")');
+  await page.waitForSelector('#sales-cert-print-preview:has-text("Сертификат")');
+  await page.waitForSelector('#sales-cert-print-preview:has-text("Самарская область, г. Нефтегорск, ул. Промышленности, 6")');
+  await page.waitForSelector('#sales-cert-print-preview:has-text("Без оригинальной печати")');
+  await page.waitForSelector('#sales-cert-print-preview svg[aria-label="QR-код сертификата"]');
+  await page.click("#sales-cert-print-close");
+  assert.equal(listRequestsCount, 1, "Opening print preview makes 0 extra 1C GETs");
+
   // Delete unused certificate (AC-7777-8888) via details dialog
-  await page.locator('#sales-cert-rows tr:has-text("AC-7777-8888")').click();
+  await page.locator('#sales-cert-rows tr:has-text("AC-7777-8888") button:has-text("Статистика")').click();
   await page.waitForSelector('#sales-cert-detail-body button:has-text("Удалить"):not([disabled])');
   await page.click('#sales-cert-detail-body button:has-text("Удалить")');
   await page.waitForSelector("#sales-cert-delete-dialog[open]");

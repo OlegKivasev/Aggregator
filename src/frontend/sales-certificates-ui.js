@@ -1,3 +1,9 @@
+import {
+  downloadCertificateSheet,
+  printCertificateSheet,
+  renderCertificatePreview,
+} from "./sales-certificates-print.js";
+
 const moneyFormatter = new Intl.NumberFormat("ru-RU", {
   minimumFractionDigits: 0,
   maximumFractionDigits: 2,
@@ -172,6 +178,16 @@ export function bootstrapSales(section) {
   const deleteText = section.querySelector("#sales-cert-delete-text");
   const deleteFeedback = section.querySelector("#sales-cert-delete-feedback");
 
+  // Print preview modal
+  const printDialog = section.querySelector("#sales-cert-print-dialog");
+  const printTitle = section.querySelector("#sales-cert-print-title");
+  const printClose = section.querySelector("#sales-cert-print-close");
+  const printCancel = section.querySelector("#sales-cert-print-cancel");
+  const printDownloadBtn = section.querySelector("#sales-cert-print-download");
+  const printRunBtn = section.querySelector("#sales-cert-print-run");
+  const printPreview = section.querySelector("#sales-cert-print-preview");
+  const printReminder = section.querySelector("#sales-cert-print-reminder");
+
   const state = {
     activeFunction: false,
     activeSubSection: "certificates",
@@ -188,6 +204,8 @@ export function bootstrapSales(section) {
     editingCert: null,
     topUpCert: null,
     deleteCert: null,
+    printCert: null,
+    refitPrintPreview: null,
     detailCertId: null,
   };
 
@@ -464,6 +482,15 @@ export function bootstrapSales(section) {
         actionsWrap.append(topUpBtn, editBtn);
       }
 
+      const printBtn = document.createElement("button");
+      printBtn.type = "button";
+      printBtn.className = "sales-btn sales-btn--secondary sales-btn--sm";
+      printBtn.textContent = "Печать";
+      printBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openPrintDialog(item);
+      });
+
       const statsBtn = document.createElement("button");
       statsBtn.type = "button";
       statsBtn.className = "sales-btn sales-btn--secondary sales-btn--sm";
@@ -472,7 +499,7 @@ export function bootstrapSales(section) {
         event.stopPropagation();
         openDetailDialog(item);
       });
-      actionsWrap.append(statsBtn);
+      actionsWrap.append(printBtn, statsBtn);
       actionsTd.append(actionsWrap);
 
       tr.append(codeTd, balanceTd, validityTd, contactTd, actionsTd);
@@ -738,10 +765,19 @@ export function bootstrapSales(section) {
 
     pass.append(top, bar, meta);
 
-    if (admin) {
-      const actions = document.createElement("div");
-      actions.className = "sales-pass__actions";
+    const actions = document.createElement("div");
+    actions.className = "sales-pass__actions";
 
+    const passPrintBtn = document.createElement("button");
+    passPrintBtn.type = "button";
+    passPrintBtn.className = "sales-btn sales-btn--secondary sales-btn--sm";
+    passPrintBtn.textContent = "Бланк / Печать";
+    passPrintBtn.addEventListener("click", () => {
+      detailDialog.close();
+      openPrintDialog(cert);
+    });
+
+    if (admin) {
       const topUpBtn = document.createElement("button");
       topUpBtn.type = "button";
       topUpBtn.className = "sales-btn sales-btn--primary sales-btn--sm";
@@ -773,9 +809,11 @@ export function bootstrapSales(section) {
         openDeleteDialog(cert);
       });
 
-      actions.append(topUpBtn, editBtn, delBtn);
-      pass.append(actions);
+      actions.append(topUpBtn, editBtn, passPrintBtn, delBtn);
+    } else {
+      actions.append(passPrintBtn);
     }
+    pass.append(actions);
 
     const timeline = buildBalanceTimeline(cert, usages, history);
 
@@ -1240,6 +1278,45 @@ export function bootstrapSales(section) {
   emptyActionBtn?.addEventListener("click", () => openFormDialog(null));
   refreshButton?.addEventListener("click", () => loadCertificates(true));
 
+  // --- Print Preview Modal ---
+  function pulseStampReminder(messageText) {
+    if (printReminder) {
+      printReminder.classList.remove("is-pulsed");
+      void printReminder.offsetWidth;
+      printReminder.classList.add("is-pulsed");
+    }
+    if (messageText) {
+      showFeedback(messageText, "info");
+    }
+  }
+
+  function openPrintDialog(cert) {
+    if (!printDialog || !printPreview) return;
+    state.printCert = cert;
+    if (printTitle) printTitle.textContent = `Бланк сертификата ${cert.code} (А4, ч/б)`;
+    if (printReminder) printReminder.classList.remove("is-pulsed");
+    if (!printDialog.open) printDialog.showModal();
+    state.refitPrintPreview = renderCertificatePreview(printPreview, cert);
+  }
+
+  printRunBtn?.addEventListener("click", () => {
+    if (!state.printCert) return;
+    pulseStampReminder(`Поставить печать: не забудьте поставить оригинальную печать магазина на распечатанный сертификат ${state.printCert.code}!`);
+    printCertificateSheet(state.printCert);
+  });
+
+  printDownloadBtn?.addEventListener("click", () => {
+    if (!state.printCert) return;
+    downloadCertificateSheet(state.printCert);
+    pulseStampReminder(`Бланк сертификата ${state.printCert.code} сохранён. После печати обязательно поставьте оригинальную печать магазина!`);
+  });
+
+  window.addEventListener("resize", () => {
+    if (printDialog?.open && typeof state.refitPrintPreview === "function") {
+      state.refitPrintPreview();
+    }
+  });
+
   detailClose?.addEventListener("click", () => detailDialog.close());
   formClose?.addEventListener("click", () => formDialog.close());
   formCancel?.addEventListener("click", () => formDialog.close());
@@ -1247,6 +1324,8 @@ export function bootstrapSales(section) {
   topUpCancel?.addEventListener("click", () => topUpDialog.close());
   deleteClose?.addEventListener("click", () => deleteDialog.close());
   deleteCancel?.addEventListener("click", () => deleteDialog.close());
+  printClose?.addEventListener("click", () => printDialog.close());
+  printCancel?.addEventListener("click", () => printDialog.close());
 
   document.addEventListener("aggregator-auth-ready", () => {
     syncAdminVisibility();

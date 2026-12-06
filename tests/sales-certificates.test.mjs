@@ -4,6 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { QRCodeReader, BinaryBitmap, HybridBinarizer, RGBLuminanceSource } from "@zxing/library";
+import { encodeQrMatrix, buildStandaloneCertificateHtml } from "../src/frontend/sales-certificates-print.js";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import {
@@ -269,4 +271,39 @@ test("sales certificates enforce worker v27, permissions (admin vs read-only), d
   ]);
   assert.equal(delErrRes.status, 400);
   assert.match((await delErrRes.json()).message, /историей оплат/);
+});
+
+test("certificate QR encoder produces ISO/IEC 18004 matrices readable by ZXing and standalone A4 monochrome HTML", () => {
+  const reader = new QRCodeReader();
+  for (const code of ["AC-F738-6NDE", "AC-4829-7315", "CERT-2026-998877"]) {
+    const matrix = encodeQrMatrix(code);
+    const n = matrix.length;
+    const quiet = 4;
+    const scale = 6;
+    const size = (n + quiet * 2) * scale;
+    const luminances = new Uint8ClampedArray(size * size);
+    luminances.fill(255);
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c < n; c += 1) {
+        if (matrix[r][c]) {
+          for (let dy = 0; dy < scale; dy += 1) {
+            for (let dx = 0; dx < scale; dx += 1) {
+              luminances[((r + quiet) * scale + dy) * size + ((c + quiet) * scale + dx)] = 0;
+            }
+          }
+        }
+      }
+    }
+    const decoded = reader.decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(luminances, size, size)))).getText();
+    assert.equal(decoded, code);
+  }
+
+  const html = buildStandaloneCertificateHtml(sampleCert({ code: "AC-F738-6NDE", totalAmount: 10000, contactName: "Нестеров Павел" }), {
+    includePrintBar: true,
+  });
+  assert.match(html, /Сертификат<br>на покупку/);
+  assert.match(html, /AC-F738-6NDE/);
+  assert.match(html, /Самарская область, г\. Нефтегорск, ул\. Промышленности, 6/);
+  assert.match(html, /Без оригинальной печати/);
+  assert.match(html, /при утере сертификат аннулируется/i);
 });

@@ -1075,6 +1075,25 @@
             <button type="button" class="sales-btn sales-btn--danger" id="sales-cert-delete-confirm">Удалить сертификат</button>
           </footer>
         </dialog>
+
+        <dialog class="sales-dialog sales-dialog--print" id="sales-cert-print-dialog" aria-labelledby="sales-cert-print-title">
+          <header class="sales-dialog__header">
+            <h3 id="sales-cert-print-title">Бланк сертификата (А4, ч/б печать)</h3>
+            <button type="button" class="sales-dialog__close" id="sales-cert-print-close" aria-label="Закрыть предпросмотр печати">×</button>
+          </header>
+          <div class="sales-dialog__body">
+            <div class="sales-stamp-reminder" id="sales-cert-print-reminder" role="alert">
+              <strong>Поставить печать!</strong>
+              <span>После распечатки обязательно поставьте оригинальную печать магазина над надписью «Без оригинальной печати недействителен».</span>
+            </div>
+            <div id="sales-cert-print-preview"></div>
+          </div>
+          <footer class="sales-dialog__footer">
+            <button type="button" class="sales-btn sales-btn--secondary" id="sales-cert-print-cancel">Закрыть</button>
+            <button type="button" class="sales-btn sales-btn--secondary" id="sales-cert-print-download">Скачать бланк</button>
+            <button type="button" class="sales-btn sales-btn--primary" id="sales-cert-print-run">Распечатать (А4)</button>
+          </footer>
+        </dialog>
       </section>
       <section id="repairs-function" class="repairs-function results-panel card border-0 shadow-sm overflow-hidden" aria-labelledby="repairs-title" hidden>
         <header class="results-panel__header card-header bg-white border-0">
