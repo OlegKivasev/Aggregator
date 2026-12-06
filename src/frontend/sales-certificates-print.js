@@ -361,7 +361,7 @@ function buildCertificateSheetMarkup(cert) {
           ${buildLeftChamberArcSvg()}
           <div>
             <div class="cert-title-block">
-              <h1 class="cert-title">Сертификат<br>на покупку</h1>
+              <h1 class="cert-title">Подарочный<br>сертификат</h1>
             </div>
             <div class="cert-title-rule">
               <span class="cert-title-rule__line"></span>
@@ -870,7 +870,7 @@ export function buildStandaloneCertificateHtml(cert, { fontBaseUrl = "", include
   const code = String(cert.code || "").trim();
   const barMarkup = includePrintBar ? `
   <div class="standalone-bar">
-    <span>Сертификат на покупку ${escapeHtml(code)} · А4 альбомный, ч/б печать</span>
+    <span>Подарочный сертификат ${escapeHtml(code)} · А4 альбомный, ч/б печать</span>
     <button type="button" onclick="window.print()">Распечатать (А4)</button>
   </div>` : "";
 

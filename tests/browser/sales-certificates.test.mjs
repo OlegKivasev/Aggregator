@@ -341,7 +341,7 @@ test("Sales -> Certificates UI supports full admin CRUD, statistics, read-only e
   await page.locator('#sales-cert-rows tr:has-text("AC-4829-7315") button:has-text("Печать")').click();
   await page.waitForSelector("#sales-cert-print-dialog[open]");
   await page.waitForSelector('#sales-cert-print-reminder:has-text("Поставить печать")');
-  await page.waitForSelector('#sales-cert-print-preview:has-text("Сертификат")');
+  await page.waitForSelector('#sales-cert-print-preview:has-text("Подарочный")');
   await page.waitForSelector('#sales-cert-print-preview:has-text("Самарская область, г. Нефтегорск, ул. Промышленности, 6")');
   await page.waitForSelector('#sales-cert-print-preview:has-text("Без оригинальной печати")');
   await page.waitForSelector('#sales-cert-print-preview svg[aria-label="QR-код сертификата"]');

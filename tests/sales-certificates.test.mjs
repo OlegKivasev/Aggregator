@@ -301,7 +301,7 @@ test("certificate QR encoder produces ISO/IEC 18004 matrices readable by ZXing a
   const html = buildStandaloneCertificateHtml(sampleCert({ code: "AC-F738-6NDE", totalAmount: 10000, contactName: "Нестеров Павел" }), {
     includePrintBar: true,
   });
-  assert.match(html, /Сертификат<br>на покупку/);
+  assert.match(html, /Подарочный<br>сертификат/);
   assert.match(html, /AC-F738-6NDE/);
   assert.match(html, /Самарская область, г\. Нефтегорск, ул\. Промышленности, 6/);
   assert.match(html, /Без оригинальной печати/);
