@@ -403,6 +403,268 @@ test("PC USB-HID barcode scanner opens product cards on Nomenclature list like 1
   } finally {
     stopWorker = true;
     await browser.close();
+    server.closeAllConnections?.();
+    await new Promise((done) => server.close(done));
+    if (previous === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Product card HID scanner-receive button routes PC scans into interchangeable items instead of opening a new card", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nomenclature-browser-hid-repl-"));
+  const previous = process.env.GARAGE_DB_PATH;
+  process.env.GARAGE_DB_PATH = join(dir, "database.sqlite");
+
+  const server = createAggregatorServer({
+    application: {
+      listSupplierSessions: () => [],
+      getApplicabilityApiKeyState: () => ({ configured: false }),
+      getApplicabilityProxyState: () => ({ routes: [], selectedRouteId: null }),
+      streamSearch: async () => {},
+    },
+    publicDir: resolve("src/frontend"),
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+
+  const p1 = randomUUID();
+  const p2 = randomUUID();
+  const p3 = randomUUID();
+  const orgMain = randomUUID();
+  const whMain = randomUUID();
+
+  const productsById = {
+    [p1]: { id: p1, name: "Фильтр масляный OC 90 | KNECHT", article: "OC 90", brand: "KNECHT", stock: 2, purchase: 300, retail: 480 },
+    [p2]: { id: p2, name: "Фильтр масляный W712/75 | MANN-FILTER", article: "W712/75", brand: "MANN-FILTER", stock: 3, purchase: 420, retail: 680 },
+    [p3]: { id: p3, name: "Фильтр масляный P550 | BOSCH", article: "P550", brand: "BOSCH", stock: 4, purchase: 390, retail: 620 },
+  };
+  const replacementsByBarcode = {
+    "4607024123456": productsById[p2],
+    "4607024777777": productsById[p3],
+  };
+
+  let p1Replacements = [];
+  let cardFetches = 0;
+  const seenCardLookups = [];
+  const seenReplacementRequests = [];
+  let stopWorker = false;
+
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const keyRes = await fetch(`${origin}/api/nomenclature/connection`, { method: "POST", ...json({}) });
+    const { token } = await keyRes.json();
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=28`, { headers: workerHeaders });
+
+    const workerLoop = (async () => {
+      while (!stopWorker) {
+        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=28`, { headers: workerHeaders }).catch(() => null);
+        if (!res || !res.ok || stopWorker) break;
+        const { request: job } = await res.json();
+        if (!job) continue;
+
+        if (typeof job.barcode === "string") {
+          seenCardLookups.push(job.barcode);
+          const match = replacementsByBarcode[job.barcode];
+          await fetch(`${origin}/api/integration/1c/nomenclature/results`, {
+            method: "POST",
+            ...json(match ? {
+              requestId: job.id,
+              leaseId: job.leaseId,
+              status: "found",
+              products: [{
+                id: match.id,
+                name: match.name,
+                characteristicId: null,
+                characteristicName: null,
+                prices: {
+                  purchase: { amount: match.purchase, currency: "RUB" },
+                  retail: { amount: match.retail, currency: "RUB" },
+                  retailCashless: { amount: match.retail, currency: "RUB" },
+                },
+                statistics: { stockWithOrders: match.stock, unit: "шт", monthlySales: null },
+              }],
+            } : { requestId: job.id, leaseId: job.leaseId, status: "not_found", products: [] }, workerHeaders),
+          }).catch(() => null);
+          continue;
+        }
+
+        const body = { requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false };
+        if (job.options?.replacements) {
+          const req = job.options.replacements;
+          seenReplacementRequests.push(req);
+          if (req.action === "add" && req.barcode === "4609999999999") {
+            body.replacements = {
+              action: "add",
+              productId: req.productId,
+              ok: false,
+              error: "По штрихкоду найдено несколько товаров. Выберите нужный.",
+              candidates: [
+                { id: p2, name: productsById[p2].name, article: productsById[p2].article, brand: productsById[p2].brand },
+                { id: p3, name: productsById[p3].name, article: productsById[p3].article, brand: productsById[p3].brand },
+              ],
+            };
+          } else if (req.action === "add" && req.barcode && replacementsByBarcode[req.barcode]) {
+            const added = replacementsByBarcode[req.barcode];
+            if (!p1Replacements.some((item) => item.id === added.id)) {
+              p1Replacements = [...p1Replacements, { id: added.id, name: added.name, article: added.article, brand: added.brand, automatic: false }];
+            }
+            const totalStock = productsById[p1].stock + p1Replacements.reduce((sum, item) => sum + (productsById[item.id]?.stock ?? 0), 0);
+            body.replacements = {
+              action: "add",
+              productId: req.productId,
+              ok: true,
+              addedProduct: { id: added.id, name: added.name, article: added.article, brand: added.brand },
+              linkedCount: p1Replacements.length + 1,
+              replacements: p1Replacements,
+              stock: totalStock,
+              stockDetails: {
+                original: productsById[p1].stock,
+                replacements: p1Replacements.map((r) => ({ id: r.id, name: r.name, article: r.article, quantity: productsById[r.id]?.stock ?? 0 })),
+              },
+            };
+          }
+        } else if (job.options?.productEdit?.action === "receiptContext") {
+          const item = productsById[job.options.productEdit.productId];
+          body.productEdit = {
+            action: "receiptContext",
+            productId: item.id,
+            ok: true,
+            product: { id: item.id, name: item.name, article: item.article, brand: item.brand, unit: "шт", integerOnly: true, canReceipt: true },
+            purchasePrice: item.purchase,
+            canUpdatePurchasePrice: true,
+            defaultOrganizationId: orgMain,
+            defaultWarehouseId: whMain,
+            organizations: [{ id: orgMain, name: "ООО Автосервис" }],
+            warehouses: [{ id: whMain, name: "Основной склад", isOrderWarehouse: false, requiresIncomingOrder: false }],
+          };
+        } else if (job.options?.productCard) {
+          cardFetches += 1;
+          const item = productsById[job.options.productCard.id];
+          const view = job.options.productCard.view;
+          body.productCard = {
+            id: item.id,
+            view,
+            data: view === "preview" || view === "card" ? {
+              name: item.name,
+              article: item.article,
+              brand: item.brand,
+              brandId: null,
+              category: "Фильтры",
+              categoryId: null,
+              unit: "шт",
+              stock: item.stock,
+              stockDetails: { original: item.stock, replacements: [] },
+              image: null, incoming: null, monthlySales: null, average: null, recommendation: null,
+              period: { from: "2026-11-01", to: "2026-12-01" },
+              prices: [], oem: [], applicability: [],
+              replacements: item.id === p1 ? p1Replacements : [],
+              canEditReplacements: true,
+              canEditProduct: true,
+              detailsPending: false,
+              priceTypes: [],
+              defaultPriceTypes: [],
+            } : null,
+          };
+        } else {
+          body.products = [
+            { id: p1, name: productsById[p1].name, article: productsById[p1].article, quantity: 2, incoming: { original: 0, replacement: 0 }, stockDetails: { original: 2, replacements: [] } },
+          ];
+          body.totalCount = 1;
+          body.priceTypes = [];
+          if (job.options?.navigation) body.navigation = { categories: [], groups: [], oemBrands: [] };
+        }
+        await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+          method: "POST", ...json(body, workerHeaders),
+        }).catch(() => null);
+      }
+    })();
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (!url.pathname.startsWith("/api/") || url.pathname.startsWith("/api/nomenclature/")) return route.continue();
+      const responses = {
+        "/api/auth/session": { enabled: false, user: null },
+        "/api/repairs": { repairs: [] },
+        "/api/suppliers/sessions": { sessions: [] },
+        "/api/applicability/api-key": { configured: false },
+        "/api/applicability/proxies": { persistent: false, proxies: [], activeRouteId: null, directUsage: {}, usage: {} },
+      };
+      const body = responses[url.pathname];
+      if (!body) return route.continue();
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    });
+
+    await page.goto(origin);
+    await page.locator("#nomenclature-function-tab").click();
+    await page.locator("#nomenclature-stock-rows .product-card-link").first().click();
+
+    const cardDialog = page.locator("dialog.product-card");
+    const hidScanBtn = cardDialog.locator(".product-card-replacements-hid-scan");
+    await hidScanBtn.waitFor({ state: "visible" });
+    assert.equal(await hidScanBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(cardFetches, 1);
+
+    // 1. Arm scanner-receive mode; focus stays on the toggle button.
+    await hidScanBtn.click();
+    assert.equal(await hidScanBtn.getAttribute("aria-pressed"), "true");
+    assert.match(await cardDialog.locator(".product-card-replacements-feedback").textContent(), /Приём сканером включён/);
+
+    // 2. Scan first barcode (USB-HID Enter suffix) -> adds to replacements without clicking button or opening another card!
+    await simulateHidScan(page, [..."4607024123456", "Enter"], { gapMs: 8 });
+    await cardDialog.locator(".product-card-replacements-list").getByRole("cell", { name: "W712/75", exact: true }).waitFor({ state: "visible" });
+    assert.equal(seenCardLookups.length, 0, "Armed replacement scan must not run global card lookup");
+    assert.equal(cardFetches, 1, "Adding replacement by PC scan must update card in-place with 0 extra GETs");
+    assert.equal(await cardDialog.locator("#product-card-title").textContent(), productsById[p1].name);
+    assert.equal(await hidScanBtn.getAttribute("aria-pressed"), "true", "Scanner-receive mode stays armed for consecutive scans");
+    assert.deepEqual(
+      { action: seenReplacementRequests[0].action, productId: seenReplacementRequests[0].productId, barcode: seenReplacementRequests[0].barcode, chain: seenReplacementRequests[0].chain },
+      { action: "add", productId: p1, barcode: "4607024123456", chain: true },
+    );
+
+    // 3. Scan second barcode consecutively with 1C F7 prefix (no Enter) -> adds second replacement directly!
+    await simulateHidScan(page, ["F7", ..."4607024777777"], { gapMs: 8 });
+    await cardDialog.locator(".product-card-replacements-list").getByRole("cell", { name: "P550", exact: true }).waitFor({ state: "visible" });
+    assert.equal(seenCardLookups.length, 0);
+    assert.equal(await cardDialog.locator("#product-card-title").textContent(), productsById[p1].name);
+
+    // 4. Ambiguous barcode (409) opens candidate picker without closing the card.
+    await simulateHidScan(page, [..."4609999999999", "Enter"], { gapMs: 8 });
+    await cardDialog.locator('.product-card-picker-item:has-text("P550")').waitFor({ state: "visible" });
+    assert.equal(seenCardLookups.length, 0);
+
+    // 5. Verify responsive layout at 390px has no horizontal overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await cardDialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true, "Product card must not overflow at 390px");
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 6. Entering a subview (Оприходовать) automatically disarms scanner-receive mode.
+    await cardDialog.locator(".product-card-receipt-trigger").click();
+    await cardDialog.locator(".product-receipt-form").waitFor({ state: "visible" });
+    await cardDialog.locator(".product-card-back-btn").click();
+    await hidScanBtn.waitFor({ state: "visible" });
+    assert.equal(await hidScanBtn.getAttribute("aria-pressed"), "false");
+
+    // 7. Re-arm, then manually turn off -> next scan returns to normal behavior (opens p2's card).
+    await hidScanBtn.click();
+    assert.equal(await hidScanBtn.getAttribute("aria-pressed"), "true");
+    await hidScanBtn.click();
+    assert.equal(await hidScanBtn.getAttribute("aria-pressed"), "false");
+    await simulateHidScan(page, [..."4607024123456", "Enter"], { gapMs: 8 });
+    await page.waitForFunction(
+      () => document.querySelector("dialog.product-card #product-card-title")?.textContent?.includes("Фильтр масляный W712/75"),
+    );
+    assert.equal(seenCardLookups.at(-1), "4607024123456");
+
+    await context.close();
+  } finally {
+    stopWorker = true;
+    await browser.close();
+    server.closeAllConnections?.();
     await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previous;
     await rm(dir, { recursive: true, force: true });

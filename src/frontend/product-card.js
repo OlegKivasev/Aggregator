@@ -103,6 +103,7 @@ const ICONS = {
   merge: ["M2.5 4 6.5 8h7", "M2.5 12 6.5 8", "M10.8 5.3 13.5 8l-2.7 2.7"],
   back: ["M9.8 3.5 5.3 8l4.5 4.5"],
   minimize: ["M3 11.5h10"],
+  scanner: ["M2.5 3.5v9", "M5.5 3.5v9", "M8 3.5v9", "M11 3.5v9", "M13.5 3.5v9"],
 };
 
 function facts(entries) {
@@ -304,6 +305,7 @@ function createView() {
   };
   const destroyPage = (page, { flushIfClosed = false } = {}) => {
     if (!page) return;
+    page.disarmHidScan?.();
     if (page === current) {
       cancelBarcodeScanner();
       incomingPopover.close();
@@ -324,6 +326,7 @@ function createView() {
   };
   const suspendPage = (page) => {
     if (!page) return;
+    page.disarmHidScan?.();
     cancelBarcodeScanner();
     incomingPopover.close();
     page.drafts?.split?.view?.pause?.();
@@ -448,6 +451,7 @@ function createView() {
     trigger?.focus();
   };
   const createSubviewNodes = (page, title, trigger, subtitle = "", viewName = "subview") => {
+    page.disarmHidScan?.();
     page.scroll = dialog.scrollTop;
     page.activeView = viewName;
     const bar = element("div", undefined, "product-card-subview-bar");
@@ -615,6 +619,7 @@ function createView() {
 
   function showProductEdit(page, card, productId, trigger) {
     if (page.drafts.edit) {
+      page.disarmHidScan?.();
       page.scroll = dialog.scrollTop;
       page.activeView = "edit";
       content.replaceChildren(page.drafts.edit.bar, page.drafts.edit.body);
@@ -1100,6 +1105,7 @@ function createView() {
 
   function showProductReceipt(page, card, productId, trigger) {
     if (page.drafts.receipt) {
+      page.disarmHidScan?.();
       page.scroll = dialog.scrollTop;
       page.activeView = "receipt";
       content.replaceChildren(page.drafts.receipt.bar, page.drafts.receipt.body);
@@ -1151,6 +1157,7 @@ function createView() {
 
   function showProductSplit(page, card, productId, trigger) {
     if (page.drafts.split) {
+      page.disarmHidScan?.();
       page.scroll = dialog.scrollTop;
       page.activeView = "split";
       content.replaceChildren(page.drafts.split.bar, page.drafts.split.body);
@@ -1197,6 +1204,7 @@ function createView() {
 
   function showProductMerge(page, card, productId, trigger) {
     if (page.drafts.merge) {
+      page.disarmHidScan?.();
       page.scroll = dialog.scrollTop;
       page.activeView = "merge";
       content.replaceChildren(page.drafts.merge.bar, page.drafts.merge.body);
@@ -1527,8 +1535,51 @@ function createView() {
 
     if (editable) {
       const headActions = element("div", undefined, "product-card-section-actions");
+      let hidScanArmed = false;
+      const hidScanLabel = element("span", "Приём сканером");
+      const hidScanBtn = element("button", undefined, "product-card-action product-card-replacements-hid-scan");
+      hidScanBtn.type = "button";
+      hidScanBtn.setAttribute("aria-pressed", "false");
+      hidScanBtn.title = "Включить приём штрихкодов со сканера ПК во взаимозаменяемые товары";
+      hidScanBtn.append(iconSvg(ICONS.scanner), hidScanLabel);
+
+      const setHidScanArmed = (armed, { announce = false } = {}) => {
+        const next = Boolean(armed);
+        if (hidScanArmed === next) return;
+        hidScanArmed = next;
+        hidScanBtn.classList.toggle("is-armed", next);
+        hidScanBtn.setAttribute("aria-pressed", String(next));
+        hidScanLabel.textContent = next ? "Приём сканером · Стоп" : "Приём сканером";
+        hidScanBtn.title = next
+          ? "Выключить приём штрихкодов со сканера ПК"
+          : "Включить приём штрихкодов со сканера ПК во взаимозаменяемые товары";
+        if (next) {
+          cancelBarcodeScanner();
+          page.hidScanHandler = (barcode) => {
+            if (busy) {
+              showFeedback("Дождитесь завершения добавления предыдущего товара…");
+              return;
+            }
+            void addReplacementByBarcode(barcode);
+          };
+          page.disarmHidScan = () => setHidScanArmed(false);
+          if (announce) {
+            showFeedback("Приём сканером включён: отсканируйте штрихкод товара — он добавится во взаимозаменяемые. Повторное нажатие выключит режим.");
+          }
+        } else {
+          page.hidScanHandler = null;
+          page.disarmHidScan = null;
+          if (announce) showFeedback("Приём сканером выключен.");
+        }
+      };
+
+      hidScanBtn.addEventListener("click", () => {
+        setHidScanArmed(!hidScanArmed, { announce: true });
+      });
+
       const scanBtn = button("Сканировать", () => {
         if (busy) return;
+        setHidScanArmed(false);
         void openBarcodeScanner({
           isActive: () => current === page && dialog.open && !page.controller.signal.aborted,
           canReturnFocus: () => current === page && dialog.open,
@@ -1564,7 +1615,7 @@ function createView() {
         }
       }, "product-card-action product-card-replacements-toggle");
       toggleButton.setAttribute("aria-expanded", "false");
-      headActions.append(scanBtn, toggleButton);
+      headActions.append(hidScanBtn, scanBtn, toggleButton);
       head.append(headActions);
 
       const searchForm = element("form", undefined, "product-card-picker-search");
@@ -1606,6 +1657,7 @@ function createView() {
       });
 
       page.controller.signal.addEventListener("abort", () => {
+        setHidScanArmed(false);
         clearTimeout(searchTimer);
         searchController?.abort();
       }, { once: true });
@@ -1619,6 +1671,7 @@ function createView() {
   }
 
   function render(page, card, noticeText = "") {
+    page.disarmHidScan?.();
     heading.textContent = card.name || "Карточка товара";
     page.period = card.period;
     page.cardData = card;
@@ -1914,6 +1967,14 @@ function createView() {
     isIdleMain() {
       return dialog.open && Boolean(current) && current.activeView === "main";
     },
+    isHidScanArmed() {
+      return dialog.open && Boolean(current) && current.activeView === "main" && typeof current.hidScanHandler === "function";
+    },
+    consumeHidScan(barcode) {
+      if (!this.isHidScanArmed()) return false;
+      current.hidScanHandler(barcode);
+      return true;
+    },
     closeIfIdle() {
       if (!dialog.open || !current || current.activeView !== "main" || hasAnyDraft(current)) return false;
       dialog.close();
@@ -1967,6 +2028,14 @@ export function openProductCard(product, trigger, url = catalogueUrl(product)) {
 
 export function isProductCardIdleDialog(dialogElement) {
   return Boolean(view && dialogElement === view.dialog && view.isIdleMain());
+}
+
+export function isProductCardHidScanArmed() {
+  return Boolean(view?.isHidScanArmed());
+}
+
+export function consumeProductCardHidScan(barcode) {
+  return Boolean(view?.consumeHidScan(barcode));
 }
 
 export function closeProductCardIfIdle() {

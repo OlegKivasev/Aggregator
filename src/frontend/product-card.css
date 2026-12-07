@@ -503,6 +503,46 @@
 .product-card-replacements-scan:hover:not(:disabled) {
   background: #edf4fb;
 }
+.product-card-replacements-hid-scan {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  border-color: #94a3b8;
+  background: var(--surface);
+  color: var(--ink);
+}
+.product-card-replacements-hid-scan:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #fff5f0;
+  color: var(--accent-dark);
+}
+.product-card-replacements-hid-scan.is-armed {
+  border-color: #15803d;
+  background: #ecfdf3;
+  color: #14532d;
+  box-shadow: 0 0 0 2px rgba(21, 128, 61, .16);
+}
+.product-card-replacements-hid-scan.is-armed::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #16a34a;
+  flex-shrink: 0;
+  animation: product-card-hid-pulse 1.4s ease-in-out infinite;
+}
+.product-card-replacements-hid-scan.is-armed:hover:not(:disabled) {
+  border-color: #166534;
+  background: #dcfce7;
+  color: #14532d;
+}
+@keyframes product-card-hid-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .4; transform: scale(.82); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .product-card-replacements-hid-scan.is-armed::before { animation: none; }
+}
 .product-card-edit-form {
   display: grid;
   gap: .75rem;

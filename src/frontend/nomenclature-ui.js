@@ -1,6 +1,6 @@
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-1";
-import { isProductCardIdleDialog } from "./product-card.js?v=hid-scan-1";
+import { consumeProductCardHidScan, isProductCardHidScanArmed, isProductCardIdleDialog } from "./product-card.js?v=hid-scan-2";
 import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=hid-scan-1";
 import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=hid-scan-1";
 
@@ -23,6 +23,7 @@ export function bootstrapNomenclature() {
   };
 
   const handleScannedBarcode = (barcode) => {
+    if (consumeProductCardHidScan(barcode)) return;
     code.value = barcode;
     resultPanel.hidden = false;
     setFeedback("");
@@ -30,7 +31,7 @@ export function bootstrapNomenclature() {
   };
 
   const hidScanner = createHidBarcodeScanner({
-    isActive: () => active && !section.hidden,
+    isActive: () => (active && !section.hidden) || isProductCardHidScanArmed(),
     searchInput,
     canScanWhenDialogOpen: (dialogEl) => isProductCardIdleDialog(dialogEl),
     onCancelSearchInput: (previousValue) => stock.restoreSearchAfterScan(previousValue),

@@ -6,7 +6,7 @@ import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js"
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=hid-scan-1";
-import { bootstrapNomenclature } from "./nomenclature-ui.js?v=hid-scan-1";
+import { bootstrapNomenclature } from "./nomenclature-ui.js?v=hid-scan-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=hid-scan-1";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
