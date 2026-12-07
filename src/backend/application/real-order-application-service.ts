@@ -14,7 +14,7 @@ import { createBoundedAbortSignal } from "../abort.ts";
 import type { SupplierCredentialRepository, StoredSupplierCredentials } from "../session/encrypted-credential-store.ts";
 import { decodeRosskoApiCredentials } from "./supplier-session-service.ts";
 import { parseRosskoOrderSettings, RosskoOrderSettingsValidationError, type RosskoOrderSettings, type RosskoOrderSettingsState } from "../purchasing/rossko-order-settings.ts";
-import type { RosskoApiCredentials } from "../types.ts";
+import type { ArmtekCredentials, RosskoApiCredentials } from "../types.ts";
 import { AutopiterApiAdapter } from "../suppliers/autopiter/autopiter-api-adapter.ts";
 
 const validPhone = (value: unknown): value is string => typeof value === "string" && /^[+\d()\s-]{6,40}$/.test(value);
@@ -115,11 +115,19 @@ function selectedRosskoOrderDetails(options: RosskoOrderChoices, settings: Rossk
     companyId: settings.companyId, name: settings.contactName, phone: settings.contactPhone, deliveryParts: false };
 }
 
+interface ArmtekInFlightHistory {
+  waiters: number;
+  controller: AbortController;
+  promise: Promise<OrderHistory>;
+}
+
 export class RealOrderApplicationService implements RealOrderGateway {
   private readonly sessions: SupplierSessionManager;
   private readonly search: (query: SupplierSearchQuery, emit: (event: SearchStreamEvent) => void, signal: AbortSignal) => Promise<void>;
   private readonly credentialRepository: SupplierCredentialRepository | null;
   private readonly autopiter: AutopiterApiAdapter;
+  private readonly armtekHistoryInFlight = new Map<string, ArmtekInFlightHistory>();
+  private readonly armtekHistoryTail = new Map<string, Promise<void>>();
 
   constructor(sessions: SupplierSessionManager,
     search: (query: SupplierSearchQuery, emit: (event: SearchStreamEvent) => void, signal: AbortSignal) => Promise<void>,
@@ -181,6 +189,105 @@ export class RealOrderApplicationService implements RealOrderGateway {
     return listPartKomOrderHistory(credentials, archive, signal);
   }
 
+  private runArmtekHistorySerialized(
+    accountKey: string,
+    credentials: ArmtekCredentials,
+    from: string,
+    to: string,
+    signal: AbortSignal,
+  ): Promise<OrderHistory> {
+    const previous = this.armtekHistoryTail.get(accountKey) ?? Promise.resolve();
+    let releaseTurn!: () => void;
+    const turn = new Promise<void>((resolve) => { releaseTurn = resolve; });
+    const nextTail = previous.then(() => turn);
+    this.armtekHistoryTail.set(accountKey, nextTail);
+
+    const waitForTurn = () => {
+      if (signal.aborted) return Promise.reject(signal.reason);
+      return new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+        previous.then(() => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        });
+      });
+    };
+
+    return (async () => {
+      try {
+        await waitForTurn();
+        signal.throwIfAborted();
+        const bounded = createBoundedAbortSignal(signal, 35_000, "Supplier order history timed out");
+        try {
+          return await listArmtekOrderHistory(credentials, from, to, bounded.signal);
+        } catch (error) {
+          if (bounded.signal.aborted) throw bounded.signal.reason;
+          throw error;
+        } finally {
+          bounded.dispose();
+        }
+      } finally {
+        releaseTurn();
+        if (this.armtekHistoryTail.get(accountKey) === nextTail) {
+          this.armtekHistoryTail.delete(accountKey);
+        }
+      }
+    })();
+  }
+
+  private awaitArmtekHistory(entry: ArmtekInFlightHistory, signal: AbortSignal): Promise<OrderHistory> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    entry.waiters++;
+    let released = false;
+    const release = (abortReason?: unknown) => {
+      if (released) return;
+      released = true;
+      entry.waiters--;
+      if (entry.waiters === 0 && abortReason !== undefined && !entry.controller.signal.aborted) {
+        entry.controller.abort(abortReason);
+      }
+    };
+    return new Promise<OrderHistory>((resolve, reject) => {
+      const onAbort = () => {
+        release(signal.reason);
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      entry.promise.then(
+        (history) => {
+          signal.removeEventListener("abort", onAbort);
+          release();
+          resolve(structuredClone(history));
+        },
+        (error) => {
+          signal.removeEventListener("abort", onAbort);
+          release();
+          reject(error);
+        },
+      );
+    });
+  }
+
+  private loadArmtekOrderHistory(credentials: ArmtekCredentials, from: string, to: string, signal: AbortSignal): Promise<OrderHistory> {
+    const accountKey = JSON.stringify([credentials.login, credentials.password]);
+    const key = JSON.stringify([credentials.login, credentials.password, from, to]);
+    let entry = this.armtekHistoryInFlight.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const promise = this.runArmtekHistorySerialized(accountKey, credentials, from, to, controller.signal)
+        .finally(() => {
+          if (this.armtekHistoryInFlight.get(key) === entry) {
+            this.armtekHistoryInFlight.delete(key);
+          }
+        });
+      promise.catch(() => {});
+      entry = { waiters: 0, controller, promise };
+      this.armtekHistoryInFlight.set(key, entry);
+    }
+    return this.awaitArmtekHistory(entry, signal);
+  }
+
   async supplierOrderHistory(query: SupplierOrderHistoryQuery, signal: AbortSignal): Promise<OrderHistory> {
     signal.throwIfAborted();
     const bounded = createBoundedAbortSignal(signal, 35_000, "Supplier order history timed out");
@@ -189,7 +296,7 @@ export class RealOrderApplicationService implements RealOrderGateway {
       if (query.supplier === "armtek") {
         const credentials = this.sessions.getArmtekCredentials();
         if (!credentials) throw new SupplierAuthError("Armtek API credentials are missing");
-        return await listArmtekOrderHistory(credentials, query.from, query.to, bounded.signal);
+        return await this.loadArmtekOrderHistory(credentials, query.from, query.to, bounded.signal);
       }
       if (query.supplier === "forum-auto") {
         const credentials = this.sessions.getForumAutoCredentials();

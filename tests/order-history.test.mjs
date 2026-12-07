@@ -15,7 +15,7 @@ import { armtekRequestTimeoutMs, rosskoConfig } from "../src/backend/config.ts";
 const stateDirectory = mkdtempSync(join(tmpdir(), "aggregator-order-history-"));
 const previousStateDirectory = process.env.STATE_DIR;
 process.env.STATE_DIR = stateDirectory;
-const { listArmtekOrderHistory, parseArmtekOrderHistory } = await import("../src/backend/suppliers/armtek/armtek-order.ts");
+const { listArmtekOrderHistory, parseArmtekOrderHistory, placeArmtekOrder } = await import("../src/backend/suppliers/armtek/armtek-order.ts");
 const { RealOrderApplicationService } = await import("../src/backend/application/real-order-application-service.ts");
 after(() => {
   if (previousStateDirectory === undefined) delete process.env.STATE_DIR; else process.env.STATE_DIR = previousStateDirectory;
@@ -570,4 +570,237 @@ test("history body timeouts preserve typed timeout errors after headers have arr
     await rejection;
     mock.mock.restore();
   }
+});
+
+test("Armtek history retries transient upstream failures across reports and sequential invoices with safe diagnostics", async (t) => {
+  const sale1 = { ...armtekRow, BRAND: "LADA", ORDER: "0000000201", POSNR: 10, PIN: "A-RET-1", ORDER_DATE: "20261123", KWMENG: "1", Issued: "1" };
+  const sale2 = { ...armtekRow, BRAND: "LADA", ORDER: "0000000202", POSNR: 10, PIN: "A-RET-2", ORDER_DATE: "20261124", KWMENG: "1", Issued: "1" };
+  const ret1 = { ...sale1, ORDER: "0000000801", ORDER_DATE: "20261129", ORDER_TYPE: "Возврат", Issued: "0" };
+  const ret2 = { ...sale2, ORDER: "0000000802", ORDER_DATE: "20261129", ORDER_TYPE: "Возврат", Issued: "0" };
+  let positionsAttempts = 0;
+  let orderReportAttempts = 0;
+  let invoice456Attempts = 0;
+  let activeInvoices = 0;
+  let maxConcurrentInvoices = 0;
+  const credentials = { login: "retry-fixture", password: "fixture" };
+
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    const { pathname, searchParams } = new URL(url);
+    const method = pathname.split("/").at(-1);
+    request.signal.throwIfAborted();
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    if (method === "getOrderPositionsReportByDate2") {
+      positionsAttempts++;
+      if (positionsAttempts === 1) return new Response("<html>502 Bad Gateway</html>", { status: 502, headers: { "Content-Type": "text/html" } });
+      if (positionsAttempts === 2) return Response.json({ STATUS: 429, MESSAGES: [{ TEXT: "private limit text" }] }, { status: 429, headers: { "Retry-After": "0" } });
+      if (positionsAttempts === 3) return Response.json({ STATUS: 500, MESSAGES: [{ TEXT: "private sap error" }] });
+      if (positionsAttempts === 4) throw new TypeError("fetch failed");
+      if (positionsAttempts === 5) return Response.json({ STATUS: 200, RESP: {} });
+      return Response.json({ STATUS: 200, RESP: { DATA: [sale1, sale2, ret1, ret2] } });
+    }
+    if (method === "getOrderReportByDate") {
+      orderReportAttempts++;
+      if (orderReportAttempts === 1) return new Response("Service Unavailable", { status: 503, headers: { "Content-Type": "text/plain" } });
+      return Response.json({ STATUS: 200, RESP: { DATA: [
+        { ORDER: sale1.ORDER, INVOICE: "0000000456" },
+        { ORDER: sale2.ORDER, INVOICE: "0000000457" },
+      ] } });
+    }
+    assert.equal(method, "getInvoice");
+    activeInvoices++;
+    maxConcurrentInvoices = Math.max(maxConcurrentInvoices, activeInvoices);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    try {
+      const invoice = searchParams.get("INVOICE");
+      if (invoice === "0000000456") {
+        invoice456Attempts++;
+        if (invoice456Attempts === 1) return Response.json({ STATUS: 429, MESSAGES: [{ TEXT: "too many requests" }] });
+        return Response.json({ STATUS: 200, RESP: { ITEMS: [
+          { ORDER: "201", ORDER_POS: "10", POSNR: "10", PIN: sale1.PIN, BRAND: "LADA", RETMG: "1" },
+        ] } });
+      }
+      assert.equal(invoice, "0000000457");
+      return Response.json({ STATUS: 200, RESP: { ITEMS: [
+        { ORDER: "202", ORDER_POS: "10", POSNR: "10", PIN: sale2.PIN, BRAND: "LADA", RETMG: "1" },
+      ] } });
+    } finally {
+      activeInvoices--;
+    }
+  });
+
+  const history = await listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, {
+    retryDelaysMs: [0, 0, 0, 0, 0, 0],
+  });
+  assert.equal(positionsAttempts, 6);
+  assert.equal(orderReportAttempts, 2);
+  assert.equal(invoice456Attempts, 2);
+  assert.equal(maxConcurrentInvoices, 1, "Armtek invoice reads must stay sequential to avoid per-login concurrency errors");
+  assert.equal(history.orders.length, 2);
+  assert.deepEqual(history.orders.map((order) => order.items[0].fulfillment), ["returned", "returned"]);
+
+  // Exhausted retries preserve a clean non-sensitive diagnosticCode.
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    return new Response("<html>private upstream html</html>", { status: 502, headers: { "Content-Type": "text/html" } });
+  });
+  await assert.rejects(
+    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0] }),
+    (error) => {
+      assert.ok(error instanceof SupplierIntegrationError);
+      assert.equal(error.diagnosticCode, "armtek_http_502");
+      assert.doesNotMatch(`${error.message} ${error.diagnosticCode}`, /private/);
+      return true;
+    },
+  );
+});
+
+test("Armtek never retries auth errors, domain parse errors, aborts during backoff, or createOrder", async (t) => {
+  const credentials = { login: "no-retry-fixture", password: "fixture" };
+
+  // 1. Auth error (HTTP 401) stops on attempt 1.
+  let authAttempts = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    authAttempts++;
+    return new Response("Unauthorized", { status: 401 });
+  });
+  await assert.rejects(
+    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0] }),
+    SupplierAuthError,
+  );
+  assert.equal(authAttempts, 1);
+
+  // 2. Domain validation error (unsupported currency) is not retried.
+  let parseAttempts = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    parseAttempts++;
+    return Response.json({ STATUS: 200, RESP: { DATA: [{ ...armtekRow, CURRENCY: "EUR" }] } });
+  });
+  await assert.rejects(
+    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0] }),
+    SupplierIntegrationError,
+  );
+  assert.equal(parseAttempts, 1);
+
+  // 3. Aborting during retry backoff stops immediately without another attempt.
+  let backoffAttempts = 0;
+  const controller = new AbortController();
+  const abortReason = new Error("client disconnected during backoff");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    backoffAttempts++;
+    setTimeout(() => controller.abort(abortReason), 10);
+    return Response.json({ STATUS: 500 }, { status: 500 });
+  });
+  await assert.rejects(
+    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", controller.signal, { retryDelaysMs: [5_000] }),
+    (error) => error === abortReason,
+  );
+  assert.equal(backoffAttempts, 1);
+
+  // 4. Non-idempotent placeArmtekOrder (createOrder) must NEVER be retried.
+  let createOrderAttempts = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    createOrderAttempts++;
+    return new Response("Bad Gateway", { status: 502, headers: { "Content-Type": "text/html" } });
+  });
+  await assert.rejects(
+    placeArmtekOrder([{
+      id: "line-1",
+      quantity: 1,
+      result: { article: "A1", brand: "TEST", price: 100, supplier: "armtek", title: "Деталь", quantity: 5,
+        deliveryDate: null, deliveryDateTo: null, warehouse: null, deliveryDateApproximate: false, link: "https://etp.armtek.ru/" },
+      reference: { supplier: "armtek", keyzak: "KEY1" },
+    }], credentials, new AbortController().signal),
+    (error) => error instanceof SupplierIntegrationError && error.diagnosticCode === "armtek_http_502",
+  );
+  assert.equal(createOrderAttempts, 1);
+});
+
+test("RealOrderApplicationService deduplicates identical Armtek history requests and serializes different periods", async (t) => {
+  const sessions = new SupplierSessionManager();
+  sessions.setArmtekCredentials({ login: "dedupe-fixture", password: "fixture" });
+  const service = new RealOrderApplicationService(sessions, async () => { throw new Error("Search must not run"); });
+
+  let reportCalls = 0;
+  let activeReports = 0;
+  let maxConcurrentReports = 0;
+  let releaseFirst;
+  const firstStarted = new Promise((resolve) => {
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      const method = new URL(url).pathname.split("/").at(-1);
+      if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+      if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+      reportCalls++;
+      activeReports++;
+      maxConcurrentReports = Math.max(maxConcurrentReports, activeReports);
+      const from = options.body.get("SCRDATE");
+      try {
+        if (reportCalls === 1) {
+          resolve();
+          await new Promise((done) => { releaseFirst = done; });
+        } else {
+          await new Promise((done) => setTimeout(done, 15));
+        }
+        options.signal.throwIfAborted();
+        return Response.json({ STATUS: 200, RESP: { DATA: [{ ...armtekRow, ORDER: `ORD-${from}` }] } });
+      } finally {
+        activeReports--;
+      }
+    });
+  });
+
+  // 3 identical requests + 1 different-period request launched together.
+  const abortedCaller = new AbortController();
+  const same1 = service.supplierOrderHistory({ supplier: "armtek", from: "2026-11-08", to: "2026-12-07" }, abortedCaller.signal);
+  const same2 = service.supplierOrderHistory({ supplier: "armtek", from: "2026-11-08", to: "2026-12-07" }, new AbortController().signal);
+  const same3 = service.supplierOrderHistory({ supplier: "armtek", from: "2026-11-08", to: "2026-12-07" }, new AbortController().signal);
+  const other = service.supplierOrderHistory({ supplier: "armtek", from: "2026-11-07", to: "2026-12-08" }, new AbortController().signal);
+
+  await firstStarted;
+  // Aborting one waiter must NOT abort the shared request for the remaining waiters.
+  abortedCaller.abort(new Error("caller 1 left"));
+  await assert.rejects(same1, /caller 1 left/);
+  releaseFirst();
+
+  const [res2, res3, resOther] = await Promise.all([same2, same3, other]);
+  assert.equal(reportCalls, 2, "identical in-flight period runs once and different period runs once after it");
+  assert.equal(maxConcurrentReports, 1, "different Armtek periods for the same account must not overlap upstream");
+  assert.equal(res2.orders[0].number, "ORD-20261108");
+  assert.equal(res3.orders[0].number, "ORD-20261108");
+  assert.notEqual(res2, res3, "deduplicated waiters must receive isolated clones");
+  assert.equal(resOther.orders[0].number, "ORD-20261107");
+
+  // Aborting the sole waiter aborts the upstream fetch immediately.
+  let upstreamAborted = false;
+  let fetchEntered;
+  const entered = new Promise((resolve) => { fetchEntered = resolve; });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    fetchEntered();
+    return new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => { upstreamAborted = true; reject(options.signal.reason); }, { once: true });
+    });
+  });
+  const sole = new AbortController();
+  const pending = service.supplierOrderHistory({ supplier: "armtek", from: "2026-12-01", to: "2026-12-07" }, sole.signal);
+  await entered;
+  sole.abort(new Error("sole caller disconnected"));
+  await assert.rejects(pending, /sole caller disconnected/);
+  assert.equal(upstreamAborted, true);
 });

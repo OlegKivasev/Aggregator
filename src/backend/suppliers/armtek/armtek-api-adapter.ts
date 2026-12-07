@@ -11,7 +11,7 @@ import type {
   SupplierSessionState,
 } from "../../types.ts";
 import { SupplierAuthError, SupplierIntegrationError, SupplierTimeoutError } from "../errors.ts";
-import { readBoundedJsonResponse } from "../fetch-json.ts";
+import { isJsonContentType, readBoundedJsonResponse } from "../fetch-json.ts";
 import type { SupplierAdapter } from "../supplier-adapter.ts";
 import { attachPurchaseReference } from "../../purchasing/purchase-offer.ts";
 import { getArmtekApiAccountState, getArmtekApiAccountStateGeneration, invalidateArmtekApiAccountStateWrites, saveArmtekApiAccountState } from "./armtek-api-account-state.ts";
@@ -75,7 +75,32 @@ export interface ArmtekResolvedConfig {
 
 const armtekStoreNamesByAccount = new Map<string, Map<string, string>>();
 const armtekStoreNamesInFlight = new Map<string, Promise<Map<string, string>>>();
+const armtekRetryAfterByError = new WeakMap<Error, number>();
 const armtekStoreListMaxResponseBytes = 16 * 1024 * 1024;
+const armtekMaxRetryAfterMs = 3_000;
+
+export function getArmtekRetryAfterMs(error: unknown): number | undefined {
+  return error instanceof Error ? armtekRetryAfterByError.get(error) : undefined;
+}
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(armtekMaxRetryAfterMs, Number(trimmed) * 1_000);
+  }
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isFinite(timestamp)) return undefined;
+  return Math.min(armtekMaxRetryAfterMs, Math.max(0, timestamp - Date.now()));
+}
+
+function classifyArmtekReadError(error: SupplierIntegrationError): string {
+  if (error.message.includes("too large")) return "armtek_response_too_large";
+  if (error.message.includes("unexpected content type")) return "armtek_invalid_content_type";
+  if (error.message.includes("invalid JSON")) return "armtek_invalid_json";
+  if (error.message.includes("empty response")) return "armtek_empty_response";
+  return "armtek_response_invalid";
+}
 
 export function getArmtekResponseMaxBytes(path: string): number {
   return path === "ws_user/getStoreList" ? armtekStoreListMaxResponseBytes : supplierMaxResponseBytes;
@@ -280,23 +305,50 @@ export async function requestArmtek<T>(
       if (requestSignal.signal.aborted) {
         throw requestSignal.signal.reason;
       }
-      throw new SupplierIntegrationError("Armtek API request failed", { cause: error });
+      throw new SupplierIntegrationError("Armtek API request failed", { cause: error, diagnosticCode: "armtek_network_error" });
     }
 
     if (response.status === 401 || response.status === 403) {
       throw new SupplierAuthError("Armtek rejected login or password");
     }
 
-    const payload = await readBoundedJsonResponse(response, getArmtekResponseMaxBytes(path), "Armtek API") as ArmtekResponse<T>;
+    const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+    if (!response.ok && !isJsonContentType(response.headers.get("content-type"))) {
+      await response.body?.cancel().catch(() => undefined);
+      const error = new SupplierIntegrationError(`Armtek API returned HTTP ${response.status}`, {
+        diagnosticCode: `armtek_http_${response.status}`,
+      });
+      if (retryAfterMs !== undefined) armtekRetryAfterByError.set(error, retryAfterMs);
+      throw error;
+    }
+
+    let payload: ArmtekResponse<T>;
+    try {
+      payload = await readBoundedJsonResponse(response, getArmtekResponseMaxBytes(path), "Armtek API") as ArmtekResponse<T>;
+    } catch (error) {
+      if (error instanceof SupplierIntegrationError && !error.diagnosticCode) {
+        const wrapped = new SupplierIntegrationError(error.message, {
+          cause: error,
+          diagnosticCode: classifyArmtekReadError(error),
+        });
+        if (retryAfterMs !== undefined) armtekRetryAfterByError.set(wrapped, retryAfterMs);
+        throw wrapped;
+      }
+      throw error;
+    }
 
     if (payload.STATUS === 401 || payload.STATUS === 403) {
       throw new SupplierAuthError("Armtek rejected login or password");
     }
     if (!response.ok || (payload.STATUS && payload.STATUS >= 400)) {
-      throw new SupplierIntegrationError(getArmtekMessage(payload));
+      const error = new SupplierIntegrationError(getArmtekMessage(payload), {
+        diagnosticCode: !response.ok ? `armtek_http_${response.status}` : `armtek_status_${payload.STATUS}`,
+      });
+      if (retryAfterMs !== undefined) armtekRetryAfterByError.set(error, retryAfterMs);
+      throw error;
     }
     if (payload.RESP === undefined) {
-      throw new SupplierIntegrationError("Armtek API returned an empty response");
+      throw new SupplierIntegrationError("Armtek API returned an empty response", { diagnosticCode: "armtek_empty_response" });
     }
 
     return payload.RESP;

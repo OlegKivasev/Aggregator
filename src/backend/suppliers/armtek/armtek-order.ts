@@ -1,9 +1,10 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { PurchaseLine } from "../../purchasing/purchase-offer.ts";
 import type { ArmtekOrderReceipt, OrderGroupResult } from "../../purchasing/order-contract.ts";
 import type { ArmtekCredentials } from "../../types.ts";
 import { createBoundedAbortSignal } from "../../abort.ts";
 import { SupplierIntegrationError } from "../errors.ts";
-import { requestArmtek, resolveArmtekConfig } from "./armtek-api-adapter.ts";
+import { getArmtekRetryAfterMs, requestArmtek, resolveArmtekConfig } from "./armtek-api-adapter.ts";
 import type { OrderHistory, OrderHistoryItem, OrderHistoryOrder } from "../../purchasing/order-history-contract.ts";
 import { finishOrderHistory, historyDate, historyNumber, historyText } from "../../purchasing/order-history-values.ts";
 
@@ -72,11 +73,15 @@ function armtekPosition(value: unknown): string | undefined {
 }
 
 function armtekReportRows(payload: unknown): Record<string, unknown>[] {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new SupplierIntegrationError("Armtek order history is invalid");
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new SupplierIntegrationError("Armtek order history is invalid", { diagnosticCode: "armtek_history_invalid" });
+  }
   const data = (payload as { DATA?: unknown }).DATA;
-  if (!Array.isArray(data)) throw new SupplierIntegrationError("Armtek order history data is invalid");
+  if (!Array.isArray(data)) {
+    throw new SupplierIntegrationError("Armtek order history data is invalid", { diagnosticCode: "armtek_history_data_invalid" });
+  }
   if (data.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
-    throw new SupplierIntegrationError("Armtek order history item is invalid");
+    throw new SupplierIntegrationError("Armtek order history item is invalid", { diagnosticCode: "armtek_history_item_invalid" });
   }
   return data;
 }
@@ -133,15 +138,55 @@ function applyArmtekReturn(item: OrderHistoryItem, returned: number) {
   delete item.fulfillmentQuantities;
 }
 
-export async function listArmtekOrderHistory(credentials: ArmtekCredentials, from: string, to: string, signal: AbortSignal): Promise<OrderHistory> {
+const defaultArmtekHistoryRetryDelaysMs = [150, 250, 400, 600, 850, 1150];
+
+function isRetryableArmtekHistoryError(error: unknown): boolean {
+  return error instanceof SupplierIntegrationError && error.diagnosticCode !== "armtek_response_too_large";
+}
+
+async function withArmtekHistoryRetry<T>(
+  operation: () => Promise<T>,
+  signal: AbortSignal,
+  retryDelaysMs: readonly number[],
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await operation();
+    } catch (error) {
+      if (signal.aborted || attempt >= retryDelaysMs.length || !isRetryableArmtekHistoryError(error)) {
+        throw error;
+      }
+      const retryAfterMs = getArmtekRetryAfterMs(error);
+      const waitMs = retryAfterMs !== undefined ? Math.max(retryDelaysMs[attempt], retryAfterMs) : retryDelaysMs[attempt];
+      if (waitMs > 0) {
+        try {
+          await delay(waitMs, undefined, { signal });
+        } catch (delayError) {
+          if (signal.aborted) throw signal.reason;
+          throw delayError;
+        }
+      }
+    }
+  }
+}
+
+export async function listArmtekOrderHistory(
+  credentials: ArmtekCredentials,
+  from: string,
+  to: string,
+  signal: AbortSignal,
+  options?: { retryDelaysMs?: readonly number[] },
+): Promise<OrderHistory> {
   signal.throwIfAborted();
-  const { vkorg, kunnrRg } = await resolveArmtekConfig(credentials, signal);
+  const retryDelaysMs = options?.retryDelaysMs ?? defaultArmtekHistoryRetryDelaysMs;
+  const { vkorg, kunnrRg } = await withArmtekHistoryRetry(() => resolveArmtekConfig(credentials, signal), signal, retryDelaysMs);
   const reportParams = { VKORG: vkorg, KUNNR_RG: kunnrRg, SCRDATE: from.replaceAll("-", ""), ECRDATE: to.replaceAll("-", ""),
     TYPEZK_SALE: "1", KURR_LOGIN: "1" };
   const report = (path: string, includeReturns: "0" | "1") => requestArmtek<unknown>(`ws_reports/${path}`, credentials, {
     method: "POST", signal, params: new URLSearchParams({ ...reportParams, TYPEZK_RETN: includeReturns }),
   });
-  const rows = armtekReportRows(await report("getOrderPositionsReportByDate2", "1"));
+  const rows = await withArmtekHistoryRetry(async () => armtekReportRows(await report("getOrderPositionsReportByDate2", "1")), signal, retryDelaysMs);
   const history = parseArmtekHistoryRows(rows);
   const returnParts = new Set(rows.filter(armtekReturnDocument).map((row) => armtekPartKey(row.PIN, row.BRAND)));
   if (!returnParts.size) return history;
@@ -164,41 +209,42 @@ export async function listArmtekOrderHistory(credentials: ArmtekCredentials, fro
   if (!candidates.size) return history;
 
   const invoiceNumbers = new Set<string>();
-  for (const row of armtekReportRows(await report("getOrderReportByDate", "0"))) {
+  const orderReportRows = await withArmtekHistoryRetry(async () => armtekReportRows(await report("getOrderReportByDate", "0")), signal, retryDelaysMs);
+  for (const row of orderReportRows) {
     const number = armtekPosition(row.ORDER);
     const invoice = historyText(row.INVOICE, 10);
     if (number && candidates.has(number) && invoice && /^\d{1,10}$/.test(invoice) && Number(invoice) > 0) invoiceNumbers.add(invoice.padStart(10, "0"));
   }
   const returnedByItem = new Map<OrderHistoryItem, number>();
-  const invoices = [...invoiceNumbers];
-  // Bound parallel invoice reads and reuse invoices shared by several orders or deliveries.
-  for (let offset = 0; offset < invoices.length; offset += 4) {
+  // Read relevant invoices sequentially to avoid triggering Armtek per-login concurrent request limits.
+  for (const invoice of invoiceNumbers) {
     signal.throwIfAborted();
-    const batch = await Promise.allSettled(invoices.slice(offset, offset + 4).map(async (invoice) => {
+    const items = await withArmtekHistoryRetry(async () => {
       const response = await requestArmtek<{ ITEMS?: unknown }>("ws_invoice/getInvoice", credentials, { method: "GET", signal,
         params: new URLSearchParams({ VKORG: vkorg, KUNRG: kunnrRg, INVOICE: invoice, REFLAG: "1" }) });
-      if (!response || !Array.isArray(response.ITEMS)) throw new SupplierIntegrationError("Armtek invoice items are invalid");
-      const seen = new Map<string, { item: OrderHistoryItem; returned: number }>();
-      for (const row of response.ITEMS) {
-        const number = armtekPosition(row?.ORDER);
-        const position = armtekPosition(row?.ORDER_POS);
-        const item = number && position ? candidates.get(number)?.get(position) : null;
-        if (!item || armtekPartKey(item.article, item.brand) !== armtekPartKey(row.PIN, row.BRAND)) continue;
-        const returned = historyNumber(row.RETMG);
-        if (returned === null) throw new SupplierIntegrationError("Armtek invoice returned quantity is invalid");
-        const invoicePosition = armtekPosition(row.POSNR);
-        if (!invoicePosition) throw new SupplierIntegrationError("Armtek invoice return position is invalid");
-        const previous = seen.get(invoicePosition);
-        if (previous) {
-          if (previous.item !== item || previous.returned !== returned) throw new SupplierIntegrationError("Armtek invoice return rows conflict");
-          continue;
-        }
-        seen.set(invoicePosition, { item, returned });
-        if (returned > 0) returnedByItem.set(item, (returnedByItem.get(item) ?? 0) + returned);
+      if (!response || !Array.isArray(response.ITEMS)) {
+        throw new SupplierIntegrationError("Armtek invoice items are invalid", { diagnosticCode: "armtek_invoice_invalid" });
       }
-    }));
-    const failed = batch.find((result) => result.status === "rejected");
-    if (failed) throw failed.reason;
+      return response.ITEMS;
+    }, signal, retryDelaysMs);
+    const seen = new Map<string, { item: OrderHistoryItem; returned: number }>();
+    for (const row of items) {
+      const number = armtekPosition(row?.ORDER);
+      const position = armtekPosition(row?.ORDER_POS);
+      const item = number && position ? candidates.get(number)?.get(position) : null;
+      if (!item || armtekPartKey(item.article, item.brand) !== armtekPartKey(row.PIN, row.BRAND)) continue;
+      const returned = historyNumber(row.RETMG);
+      if (returned === null) throw new SupplierIntegrationError("Armtek invoice returned quantity is invalid");
+      const invoicePosition = armtekPosition(row.POSNR);
+      if (!invoicePosition) throw new SupplierIntegrationError("Armtek invoice return position is invalid");
+      const previous = seen.get(invoicePosition);
+      if (previous) {
+        if (previous.item !== item || previous.returned !== returned) throw new SupplierIntegrationError("Armtek invoice return rows conflict");
+        continue;
+      }
+      seen.set(invoicePosition, { item, returned });
+      if (returned > 0) returnedByItem.set(item, (returnedByItem.get(item) ?? 0) + returned);
+    }
   }
   for (const [item, returned] of returnedByItem) {
     if (returned > item.quantity) throw new SupplierIntegrationError("Armtek returned quantity exceeds ordered quantity");

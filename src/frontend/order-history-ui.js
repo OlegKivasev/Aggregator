@@ -439,9 +439,13 @@ export function bootstrapOrderHistory() {
     void readCancellations(signal);
     const loads = suppliers.map(([supplier, name]) => {
       const params = new URLSearchParams(supplier === "armtek" || supplier === "autopiter" ? defaultPeriod() : {});
+      const key = `${supplier}?${params}`;
       const promise = fetchHistory(supplier, params, signal);
-      sharedHistoryRequests.set(`${supplier}?${params}`, promise);
-      return promise.then(() => null, () => name);
+      sharedHistoryRequests.set(key, promise);
+      const release = () => {
+        if (sharedHistoryRequests.get(key) === promise) sharedHistoryRequests.delete(key);
+      };
+      return promise.then(() => { release(); return null; }, () => { release(); return name; });
     });
     void Promise.all(loads).then(async (failures) => {
       if (signal.aborted || epoch !== cancellationEpoch) return;
@@ -533,7 +537,7 @@ export function bootstrapOrderHistory() {
   }
   toggle.addEventListener("click", () => {
     showFilters(); document.body.append(dialog); dialog.showModal();
-    scanCancellations(); load(); sharedHistoryRequests.clear();
+    scanCancellations(); load();
   });
   dialog.querySelector("#history-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
@@ -572,7 +576,7 @@ export function bootstrapOrderHistory() {
   for (const input of [from, to]) input.addEventListener("change", applyFilters);
   search.addEventListener("input", () => { filters.get(selected).query = search.value; updateControls(); render(); });
   search.addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); });
-  dialog.querySelector("#history-reload").addEventListener("click", () => { scanCancellations(); load(); sharedHistoryRequests.clear(); });
+  dialog.querySelector("#history-reload").addEventListener("click", () => { scanCancellations(); load(); });
   async function acknowledgeCancellations() {
     if (acknowledgingCancellations || !cancellationPage.notices.length) return;
     let notices = cancellationPage.notices;
