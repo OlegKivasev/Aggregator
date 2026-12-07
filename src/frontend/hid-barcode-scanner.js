@@ -169,6 +169,9 @@ export function createHidBarcodeScanner({
   const onKeyDown = (event) => {
     const ctx = isContextAllowed(event.target);
     if (!ctx.allowed) {
+      if (isActive() && event.key === "F7" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        event.preventDefault();
+      }
       if (buffer) reset();
       return;
     }
