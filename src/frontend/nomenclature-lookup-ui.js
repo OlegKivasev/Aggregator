@@ -1,4 +1,6 @@
-import { openProductCard } from "./product-card.js?v=receipt-1";
+import { closeProductCardIfIdle, openProductCard } from "./product-card.js?v=hid-scan-1";
+
+const POLL_DELAYS_MS = [150, 250, 400, 650];
 
 const message = async (response, fallback) => {
   try { const value = await response.json(); return typeof value?.message === "string" ? value.message : fallback; } catch { return fallback; }
@@ -120,11 +122,14 @@ export function bootstrapNomenclatureLookup() {
       if (attempt !== generation) return;
       requestId = lookup.id;
       const deadline = Math.min(Date.parse(lookup.expiresAt) + 2000, Date.now() + 35_000);
+      let pollStep = 0;
       while (lookup.status === "pending") {
         if (Date.now() >= deadline) throw new Error("1С не ответила вовремя. Проверьте подключение и повторите поиск.");
+        const waitMs = POLL_DELAYS_MS[Math.min(pollStep, POLL_DELAYS_MS.length - 1)];
+        pollStep += 1;
         await new Promise((resolve, reject) => {
           const stopped = () => { clearTimeout(timer); reject(abort.signal.reason); };
-          const timer = setTimeout(() => { abort.signal.removeEventListener("abort", stopped); resolve(); }, 650);
+          const timer = setTimeout(() => { abort.signal.removeEventListener("abort", stopped); resolve(); }, waitMs);
           if (abort.signal.aborted) stopped(); else abort.signal.addEventListener("abort", stopped, { once: true });
         });
         const poll = await fetch(`/api/nomenclature/lookups/${lookup.id}`, { cache: "no-store",
@@ -136,6 +141,7 @@ export function bootstrapNomenclatureLookup() {
       requestId = undefined;
       if (lookup.status === "found" && lookup.products.length === 1) showProduct(lookup.products[0]);
       else if (lookup.status === "found" && lookup.products.length > 1) {
+        closeProductCardIfIdle();
         feedback("По коду найдено несколько товаров. Выберите нужный.");
         choices.hidden = false;
         for (const product of lookup.products) {
@@ -147,13 +153,18 @@ export function bootstrapNomenclatureLookup() {
           choices.append(button);
         }
         choices.scrollIntoView({ block: "nearest" });
-      } else if (lookup.status === "not_found") feedback("Товар с таким кодом в 1С не найден.");
-      else throw new Error(lookup.status === "expired" ? "1С не ответила вовремя. Повторите поиск." : "1С не смогла получить карточку товара. Проверьте настройки и повторите поиск.");
+      } else if (lookup.status === "not_found") {
+        closeProductCardIfIdle();
+        feedback("Товар с таким кодом в 1С не найден.");
+        lookupStatus.scrollIntoView({ block: "nearest" });
+      } else throw new Error(lookup.status === "expired" ? "1С не ответила вовремя. Повторите поиск." : "1С не смогла получить карточку товара. Проверьте настройки и повторите поиск.");
       retry.hidden = false;
     } catch (error) {
       if (attempt !== generation || !active) return;
+      closeProductCardIfIdle();
       feedback(error?.name === "TimeoutError" || abort.signal.reason?.name === "TimeoutError" ? "1С не ответила вовремя. Повторите поиск."
         : error instanceof Error ? error.message : "Не удалось получить карточку товара.", "error");
+      lookupStatus.scrollIntoView({ block: "nearest" });
       retry.hidden = false;
     } finally { clearTimeout(timeout); }
   };

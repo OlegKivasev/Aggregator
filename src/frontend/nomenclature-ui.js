@@ -1,6 +1,8 @@
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
-import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=receipt-1";
-import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=receipt-1";
+import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-1";
+import { isProductCardIdleDialog } from "./product-card.js?v=hid-scan-1";
+import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=hid-scan-1";
+import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=hid-scan-1";
 
 export function bootstrapNomenclature() {
   const lookup = bootstrapNomenclatureLookup();
@@ -8,6 +10,7 @@ export function bootstrapNomenclature() {
   bootstrapNomenclatureSettings();
   const section = document.querySelector("#nomenclature-function");
   const scanButton = document.querySelector("#nomenclature-scan");
+  const searchInput = document.querySelector("#nomenclature-stock-query");
   const feedback = document.querySelector("#nomenclature-feedback");
   const resultPanel = document.querySelector("#nomenclature-result");
   const code = document.querySelector("#nomenclature-code");
@@ -19,7 +22,23 @@ export function bootstrapNomenclature() {
     feedback.dataset.tone = tone;
   };
 
+  const handleScannedBarcode = (barcode) => {
+    code.value = barcode;
+    resultPanel.hidden = false;
+    setFeedback("");
+    void lookup.start(barcode);
+  };
+
+  const hidScanner = createHidBarcodeScanner({
+    isActive: () => active && !section.hidden,
+    searchInput,
+    canScanWhenDialogOpen: (dialogEl) => isProductCardIdleDialog(dialogEl),
+    onCancelSearchInput: (previousValue) => stock.restoreSearchAfterScan(previousValue),
+    onScan: handleScannedBarcode,
+  });
+
   scanButton.addEventListener("click", () => {
+    hidScanner.reset();
     void openBarcodeScanner({
       isActive: () => active,
       canReturnFocus: () => active && !section.hidden,
@@ -35,12 +54,7 @@ export function bootstrapNomenclature() {
       onFeedback: (message, tone) => {
         setFeedback(message, tone);
       },
-      onResult: (barcode) => {
-        code.value = barcode;
-        resultPanel.hidden = false;
-        setFeedback("");
-        void lookup.start(barcode);
-      },
+      onResult: handleScannedBarcode,
       onCancel: () => {
         setFeedback("Сканирование остановлено. Можно начать снова.");
       },
@@ -64,6 +78,7 @@ export function bootstrapNomenclature() {
   document.addEventListener("aggregator-auth-ready", (event) => {
     if (!event.detail?.isAdmin && !event.detail?.permissions?.includes("nomenclature")) {
       active = false;
+      hidScanner.reset();
       lookup.setActive(null);
       stock.setActive(null);
       lookup.clear();
@@ -77,6 +92,7 @@ export function bootstrapNomenclature() {
   return {
     setActive(name) {
       active = name === "nomenclature" && !section.hidden;
+      if (!active) hidScanner.reset();
       lookup.setActive(active ? name : null);
       stock.setActive(active ? name : null);
       if (!active) cancelBarcodeScanner();

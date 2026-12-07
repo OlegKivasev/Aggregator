@@ -1910,6 +1910,15 @@ function createView() {
     flushDirtyList();
   });
   return {
+    dialog,
+    isIdleMain() {
+      return dialog.open && Boolean(current) && current.activeView === "main";
+    },
+    closeIfIdle() {
+      if (!dialog.open || !current || current.activeView !== "main" || hasAnyDraft(current)) return false;
+      dialog.close();
+      return true;
+    },
     open(product, trigger, url) {
       if (dialog.open && current?.url === url) { dialog.scrollTop = 0; close.focus(); return; }
       if (suspendedPages.has(url)) {
@@ -1954,6 +1963,14 @@ function createView() {
 export function openProductCard(product, trigger, url = catalogueUrl(product)) {
   view ??= createView();
   view.open(product, trigger, url);
+}
+
+export function isProductCardIdleDialog(dialogElement) {
+  return Boolean(view && dialogElement === view.dialog && view.isIdleMain());
+}
+
+export function closeProductCardIfIdle() {
+  return Boolean(view?.closeIfIdle());
 }
 
 export function productCardButton(product, url = catalogueUrl(product), beforeOpen) {

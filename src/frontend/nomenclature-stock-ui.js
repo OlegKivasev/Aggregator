@@ -1,9 +1,9 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=receipt-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=hid-scan-1";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
-import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=split-5";
+import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -525,6 +525,17 @@ export function bootstrapNomenclatureStock() {
   });
   return {
     clear,
+    restoreSearchAfterScan(previousValue) {
+      clearTimeout(timer);
+      timer = undefined;
+      const restored = typeof previousValue === "string" ? previousValue : "";
+      input.value = restored;
+      const normalized = normalize(restored);
+      if (active && !loaded) {
+        query = normalized;
+        restart();
+      }
+    },
     setActive(name) {
       const selected = name === "nomenclature";
       if (active === selected) return;
