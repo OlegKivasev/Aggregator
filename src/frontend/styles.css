@@ -1227,6 +1227,10 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   background: #fef3c7;
   color: #92400e;
 }
+.nomenclature-dock-badge.is-receipt {
+  background: #d1fae5;
+  color: #065f46;
+}
 .nomenclature-dock-badge.is-done {
   background: #dcfce7;
   color: #166534;

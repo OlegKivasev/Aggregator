@@ -22,6 +22,7 @@ import {
   parseCreateBrandInput,
   parseMergeContextInput,
   parseMergeProductsInput,
+  parseReceiptProductInput,
   parseSaveCategoryRulesInput,
   parseSplitProductInput,
   parseUpdateBrandInput,
@@ -157,7 +158,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[0-7])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[0-8])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -169,7 +170,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-7])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-8])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -690,6 +691,90 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           ...(result.product ? { product: result.product } : {}),
           ...(result.candidates ? { candidates: result.candidates } : {}),
         });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productReceiptContextRoute = /^\/api\/nomenclature\/products\/([^/]+)\/receipt-context$/.exec(url.pathname);
+    if (productReceiptContextRoute) {
+      onlyMethod("GET");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const productId = parseUuid(productReceiptContextRoute[1]);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "receiptContext", productId }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "receiptContext") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению данных для оприходования.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="receiptContext"`);
+        if (!result.ok) {
+          serveJson(response, 404, { code: "product_not_found", message: result.error || "Карточка товара недоступна в 1С." });
+        } else {
+          serveJson(response, 200, {
+            product: result.product,
+            purchasePrice: result.purchasePrice ?? null,
+            canUpdatePurchasePrice: result.canUpdatePurchasePrice ?? false,
+            defaultOrganizationId: result.defaultOrganizationId ?? null,
+            defaultWarehouseId: result.defaultWarehouseId ?? null,
+            organizations: result.organizations ?? [],
+            warehouses: result.warehouses ?? [],
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productReceiptRoute = /^\/api\/nomenclature\/products\/([^/]+)\/receipt$/.exec(url.pathname);
+    if (productReceiptRoute) {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseReceiptProductInput(productReceiptRoute[1], await jsonBody(16 * 1024));
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "receiptProduct",
+          productId: input.productId,
+          actionId: randomUUID(),
+          organizationId: input.organizationId,
+          warehouseId: input.warehouseId,
+          quantity: input.quantity,
+          price: input.price,
+          updatePurchasePrice: input.updatePurchasePrice,
+          comment: input.comment,
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "receiptProduct") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует оприходованию товара.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="receiptProduct"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "receipt_failed", message: result.error || "Не удалось провести оприходование в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            productId: result.productId,
+            receiptDocumentNumber: result.receiptDocumentNumber ?? "",
+            ...(result.priceDocumentNumber ? { priceDocumentNumber: result.priceDocumentNumber } : {}),
+            quantity: result.quantity ?? input.quantity,
+            price: result.price ?? input.price,
+            amount: result.amount ?? Math.round(input.quantity * input.price * 100) / 100,
+            organizationName: result.organizationName ?? "",
+            warehouseName: result.warehouseName ?? "",
+            ...(result.purchasePrice === undefined ? {} : { purchasePrice: result.purchasePrice }),
+            ...(result.retailPrice === undefined ? {} : { retailPrice: result.retailPrice }),
+            ...(result.prices === undefined ? {} : { prices: result.prices }),
+            replacements: result.replacements ?? [],
+            stock: result.stock ?? 0,
+            stockDetails: result.stockDetails,
+          });
+        }
       } finally { response.removeListener("close", abort); }
       return true;
     }

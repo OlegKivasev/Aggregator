@@ -588,7 +588,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.ok(mobileHeaderGeometry.h2Width >= 190, `Expected wide readable mobile title, got ${mobileHeaderGeometry.h2Width}px`);
     assert.ok(mobileHeaderGeometry.h2Height <= 90, `Title wrapped too tall on mobile: ${mobileHeaderGeometry.h2Height}px`);
     assert.equal(mobileHeaderGeometry.toolbarBelowHeader, true, "Card action toolbar must sit below sticky header");
-    assert.equal(mobileHeaderGeometry.toolbarCount, 3, "Toolbar must show Edit, Split, Merge");
+    assert.equal(mobileHeaderGeometry.toolbarCount, 4, "Toolbar must show Edit, Receipt, Split, Merge");
     assert.ok(mobileHeaderGeometry.toolbarButtonOverflow <= 1, `Toolbar button text/icon clipped: ${mobileHeaderGeometry.toolbarButtonOverflow}px`);
     assert.ok(mobileHeaderGeometry.dialogOverflow <= 2, `Unexpected horizontal overflow on card: ${mobileHeaderGeometry.dialogOverflow}px`);
     if (process.env.SPLIT_SCREENSHOT_DIR) {

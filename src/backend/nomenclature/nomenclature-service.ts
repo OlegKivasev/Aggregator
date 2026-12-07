@@ -145,7 +145,9 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.certificates ? "подарочные сертификаты"
+        const list = options?.productEdit?.action === "receiptContext"
+          || options?.productEdit?.action === "receiptProduct" ? "оприходование товаров"
+          : options?.certificates ? "подарочные сертификаты"
           : options?.personnel ? "аналитику персонала"
           : options?.productEdit?.action === "mergeContext"
           || options?.productEdit?.action === "mergeProducts" ? "объединение карточек номенклатуры"

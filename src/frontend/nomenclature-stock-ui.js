@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=split-5";
+import { createStockTable } from "./nomenclature-stock-table.js?v=receipt-1";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";

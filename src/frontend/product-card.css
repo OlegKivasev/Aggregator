@@ -1258,7 +1258,52 @@
   font-size: .82rem;
   font-weight: 600;
 }
+.product-receipt-form {
+  display: grid;
+  gap: .95rem;
+}
+.product-receipt-card {
+  display: grid;
+  gap: .8rem;
+  padding: .9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.product-receipt-stepper {
+  max-width: 240px;
+}
+.product-receipt-quick-btn {
+  padding: .25rem .65rem;
+  font-size: .82rem;
+}
+.product-receipt-price-check {
+  margin: .1rem 0 0;
+  padding: .6rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.product-receipt-price-check[hidden] { display: none; }
+.product-receipt-place-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+.product-receipt-result-facts {
+  margin: .5rem 0 .85rem;
+}
 @media (max-width: 620px) {
+  .product-receipt-card {
+    padding: .75rem .8rem;
+  }
+  .product-receipt-stepper {
+    max-width: none;
+    width: 100%;
+  }
+  .product-receipt-place-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .product-card-header {
     padding: .75rem .85rem;
     gap: .55rem;
@@ -1279,7 +1324,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: .45rem;
   }
-  .product-card-toolbar:has(> :nth-child(3)) > .product-card-edit-trigger {
+  .product-card-toolbar:has(> :nth-child(3)):not(:has(> :nth-child(4))) > .product-card-edit-trigger {
     grid-column: 1 / -1;
   }
   .product-card-toolbar:not(:has(> :nth-child(2))) > .product-card-tool {

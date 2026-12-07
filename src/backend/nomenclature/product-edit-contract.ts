@@ -104,6 +104,44 @@ export interface SplitDuplicateConflict {
   existingProduct: SplitBarcodeCandidate;
 }
 
+export interface ReceiptProductMeta {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+  unit: string;
+  integerOnly: boolean;
+  canReceipt: boolean;
+  blockedReason?: string;
+}
+
+export interface ReceiptWarehouseOption {
+  id: string;
+  name: string;
+  isOrderWarehouse: boolean;
+  requiresIncomingOrder: boolean;
+}
+
+export interface ReceiptPriceRow {
+  typeId?: string;
+  name: string;
+  characteristic: string;
+  unit: string;
+  amount: number;
+  currency: string;
+  primary: boolean;
+}
+
+export interface ReceiptProductInput {
+  productId: string;
+  organizationId: string;
+  warehouseId: string;
+  quantity: number;
+  price: number;
+  updatePurchasePrice: boolean;
+  comment: string;
+}
+
 export interface ReferenceOption {
   id: string;
   name: string;
@@ -183,6 +221,18 @@ export type ProductEditRequest =
     transferReplacements: boolean;
     markForDeletion: boolean;
     zeroCostPrices?: Record<string, number>;
+  }
+  | { action: "receiptContext"; productId: string }
+  | {
+    action: "receiptProduct";
+    productId: string;
+    actionId: string;
+    organizationId: string;
+    warehouseId: string;
+    quantity: number;
+    price: number;
+    updatePurchasePrice: boolean;
+    comment: string;
   };
 
 export type ProductEditResult =
@@ -276,6 +326,38 @@ export type ProductEditResult =
     transferredBarcodesCount?: number;
     transferredReplacementsCount?: number;
     targetName?: string;
+    replacements?: ReplacementItem[];
+    stock?: number;
+    stockDetails?: StockDetails;
+  }
+  | {
+    action: "receiptContext";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    product?: ReceiptProductMeta;
+    purchasePrice?: number | null;
+    canUpdatePurchasePrice?: boolean;
+    defaultOrganizationId?: string | null;
+    defaultWarehouseId?: string | null;
+    organizations?: ReferenceOption[];
+    warehouses?: ReceiptWarehouseOption[];
+  }
+  | {
+    action: "receiptProduct";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    receiptDocumentNumber?: string;
+    priceDocumentNumber?: string;
+    quantity?: number;
+    price?: number;
+    amount?: number;
+    organizationName?: string;
+    warehouseName?: string;
+    purchasePrice?: number | null;
+    retailPrice?: number | null;
+    prices?: ReceiptPriceRow[];
     replacements?: ReplacementItem[];
     stock?: number;
     stockDetails?: StockDetails;
@@ -927,6 +1009,82 @@ function parseMergeContextItem(value: unknown): MergeContextItem {
   };
 }
 
+export function parseReceiptProductInput(productIdParam: string, body: unknown): ReceiptProductInput {
+  const productId = parseUuid(productIdParam);
+  const fields = objectFields(body, [
+    "organizationId", "warehouseId", "quantity", "price", "updatePurchasePrice", "comment",
+  ]);
+  const organizationId = parseUuid(fields.organizationId);
+  const warehouseId = parseUuid(fields.warehouseId);
+  if (typeof fields.quantity !== "number" || !Number.isFinite(fields.quantity) || fields.quantity <= 0 || fields.quantity > 1e9) {
+    return invalid("Укажите количество оприходования больше нуля.");
+  }
+  const quantity = Math.round(fields.quantity * 1000) / 1000;
+  if (quantity <= 0) return invalid("Укажите количество оприходования больше нуля.");
+  if (typeof fields.price !== "number" || !Number.isFinite(fields.price) || fields.price <= 0 || fields.price > 1e12) {
+    return invalid("Укажите цену оприходования больше нуля.");
+  }
+  const price = Math.round(fields.price * 100) / 100;
+  if (price <= 0) return invalid("Укажите цену оприходования больше нуля.");
+  const updatePurchasePrice = fields.updatePurchasePrice === undefined ? false : fields.updatePurchasePrice;
+  if (typeof updatePurchasePrice !== "boolean") return invalid();
+  const comment = fields.comment === undefined || fields.comment === null ? "" : text(fields.comment, 300, true);
+  return {
+    productId,
+    organizationId,
+    warehouseId,
+    quantity,
+    price,
+    updatePurchasePrice,
+    comment,
+  };
+}
+
+function parseReceiptProductMeta(value: unknown): ReceiptProductMeta {
+  const row = objectFields(value, [
+    "id", "name", "article", "brand", "unit", "integerOnly", "canReceipt", "blockedReason",
+  ]);
+  if (typeof row.integerOnly !== "boolean" || typeof row.canReceipt !== "boolean") return invalid();
+  const blockedReason = row.blockedReason === undefined || row.blockedReason === null || row.blockedReason === ""
+    ? undefined : text(row.blockedReason, 500, true);
+  return {
+    id: parseUuid(row.id),
+    name: text(row.name, 500, false),
+    article: text(row.article, 100, true),
+    brand: text(row.brand, 150, true),
+    unit: text(row.unit, 100, true),
+    integerOnly: row.integerOnly,
+    canReceipt: row.canReceipt,
+    ...(blockedReason === undefined ? {} : { blockedReason }),
+  };
+}
+
+function parseReceiptWarehouseOption(value: unknown): ReceiptWarehouseOption {
+  const row = objectFields(value, ["id", "name", "isOrderWarehouse", "requiresIncomingOrder"]);
+  if (typeof row.isOrderWarehouse !== "boolean" || typeof row.requiresIncomingOrder !== "boolean") return invalid();
+  return {
+    id: parseUuid(row.id),
+    name: text(row.name, 150, false),
+    isOrderWarehouse: row.isOrderWarehouse,
+    requiresIncomingOrder: row.requiresIncomingOrder,
+  };
+}
+
+function parseReceiptPriceRow(value: unknown): ReceiptPriceRow {
+  const row = objectFields(value, ["typeId", "name", "characteristic", "unit", "amount", "currency", "primary"]);
+  const currency = text(row.currency, 3, false);
+  if (!/^[A-Z]{3}$/.test(currency) || typeof row.primary !== "boolean") return invalid();
+  return {
+    ...(row.typeId === undefined ? {} : { typeId: parseUuid(row.typeId) }),
+    name: text(row.name, 150, false),
+    characteristic: text(row.characteristic, 150, true),
+    unit: text(row.unit, 100, true),
+    amount: nonNegativeNumber(row.amount, 1e12),
+    currency,
+    primary: row.primary,
+  };
+}
+
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
@@ -937,6 +1095,9 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "sourceName", "sourceBrand", "sourceBrandId", "linkedCount", "createdOrUpdated",
     "targetId", "resortingDocumentNumbers", "mergedCount", "transferredBarcodesCount",
     "transferredReplacementsCount", "targetName",
+    "purchasePrice", "retailPrice", "canUpdatePurchasePrice", "defaultOrganizationId", "defaultWarehouseId",
+    "organizations", "warehouses", "receiptDocumentNumber", "quantity", "price", "amount",
+    "organizationName", "warehouseName", "prices",
   ]);
   const action = fields.action;
   if (action === "categoryRules") {
@@ -1272,6 +1433,96 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       stockDetails,
     };
   }
+  if (action === "receiptContext") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "receiptContext", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const product = parseReceiptProductMeta(fields.product);
+    if (product.id !== productId) return invalid();
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? null : nonNegativeNumber(fields.purchasePrice, 1e12);
+    if (typeof fields.canUpdatePurchasePrice !== "boolean") return invalid();
+    const defaultOrganizationId = nullableUuid(fields.defaultOrganizationId);
+    const defaultWarehouseId = nullableUuid(fields.defaultWarehouseId);
+    if (!Array.isArray(fields.organizations) || fields.organizations.length > 200) return invalid();
+    const organizations = fields.organizations.map((item) => {
+      const row = objectFields(item, ["id", "name"]);
+      return { id: parseUuid(row.id), name: text(row.name, 150, false) };
+    });
+    if (!Array.isArray(fields.warehouses) || fields.warehouses.length > 500) return invalid();
+    const warehouses = fields.warehouses.map(parseReceiptWarehouseOption);
+    return {
+      action: "receiptContext",
+      productId,
+      ok: true,
+      product,
+      purchasePrice,
+      canUpdatePurchasePrice: fields.canUpdatePurchasePrice,
+      defaultOrganizationId,
+      defaultWarehouseId,
+      organizations,
+      warehouses,
+    };
+  }
+  if (action === "receiptProduct") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "receiptProduct", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const receiptDocumentNumber = text(fields.receiptDocumentNumber, 100, false);
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined || fields.priceDocumentNumber === null
+      ? "" : text(fields.priceDocumentNumber, 100, true);
+    const quantity = nonNegativeNumber(fields.quantity, 1e9);
+    const price = nonNegativeNumber(fields.price, 1e12);
+    const amount = nonNegativeNumber(fields.amount, 1e15);
+    if (quantity <= 0 || price <= 0 || amount <= 0) return invalid();
+    const organizationName = text(fields.organizationName, 150, false);
+    const warehouseName = text(fields.warehouseName, 150, false);
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? undefined : nonNegativeNumber(fields.purchasePrice, 1e12);
+    const retailPrice = fields.retailPrice === undefined || fields.retailPrice === null
+      ? undefined : nonNegativeNumber(fields.retailPrice, 1e12);
+    let prices: ReceiptPriceRow[] | undefined;
+    if (fields.prices !== undefined && fields.prices !== null) {
+      if (!Array.isArray(fields.prices) || fields.prices.length > 5000) return invalid();
+      prices = fields.prices.map(parseReceiptPriceRow);
+    }
+    if (!Array.isArray(fields.replacements) || fields.replacements.length > 10000) return invalid();
+    const seen = new Set<string>();
+    const replacements = fields.replacements.map((item) => {
+      const parsed = parseReplacementRow(item);
+      if (seen.has(parsed.id) || parsed.id === productId) return invalid();
+      seen.add(parsed.id);
+      return parsed;
+    });
+    const stock = nonNegativeNumber(fields.stock);
+    const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
+    return {
+      action: "receiptProduct",
+      productId,
+      ok: true,
+      receiptDocumentNumber,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+      quantity,
+      price,
+      amount,
+      organizationName,
+      warehouseName,
+      ...(purchasePrice === undefined ? {} : { purchasePrice }),
+      ...(retailPrice === undefined ? {} : { retailPrice }),
+      ...(prices === undefined ? {} : { prices }),
+      replacements,
+      stock,
+      stockDetails,
+    };
+  }
   return invalid();
 }
 
@@ -1281,7 +1532,9 @@ export function validateProductEditResponse(request: ProductEditRequest, result:
   }
   if ((request.action === "update" && result.action === "update"
     || request.action === "splitContext" && result.action === "splitContext"
-    || request.action === "splitProduct" && result.action === "splitProduct")
+    || request.action === "splitProduct" && result.action === "splitProduct"
+    || request.action === "receiptContext" && result.action === "receiptContext"
+    || request.action === "receiptProduct" && result.action === "receiptProduct")
     && result.productId !== request.productId) {
     throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С относится к другой карточке товара.");
   }

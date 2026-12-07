@@ -23,14 +23,17 @@ const brandUpdateTtl = 90_000;
 const stockRequestTtl = (options?: StockOptions | null): number =>
   options?.productEdit?.action === "updateBrand" ? brandUpdateTtl
     : options?.productEdit?.action === "splitProduct"
-      || options?.productEdit?.action === "mergeProducts" ? splitProductTtl
+      || options?.productEdit?.action === "mergeProducts"
+      || options?.productEdit?.action === "receiptProduct" ? splitProductTtl
     : ttl;
 
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
-  return options?.certificates ? 27
+  return options?.productEdit?.action === "receiptContext"
+    || options?.productEdit?.action === "receiptProduct" ? 28
+    : options?.certificates ? 27
     : options?.personnel ? 26
     : options?.productEdit?.action === "splitProduct" ? 25
     : options?.productEdit?.action === "mergeContext"

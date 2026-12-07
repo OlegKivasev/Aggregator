@@ -11,6 +11,7 @@ import {
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
 import { renderProductSplitView } from "./product-split-ui.js?v=split-5";
 import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
+import { renderProductReceiptView } from "./product-receipt-ui.js?v=receipt-1";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=split-5";
 
 let cachedCategories = null;
@@ -97,6 +98,7 @@ function iconButton(text, paths, action, className = "product-card-action") {
 
 const ICONS = {
   edit: ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 7.6-7.6Z", "M10.2 4 12.6 6.4"],
+  receipt: ["M2.5 5.2 8 2.4l5.5 2.8v5.6L8 13.6l-5.5-2.8V5.2Z", "M8 7.2v3.6", "M6.2 9h3.6"],
   split: ["M2.5 8h4l4.5-4.5", "M11 3.5H8.5", "M11 3.5V6", "M6.5 8l4.5 4.5", "M11 12.5H8.5", "M11 12.5V10"],
   merge: ["M2.5 4 6.5 8h7", "M2.5 12 6.5 8", "M10.8 5.3 13.5 8l-2.7 2.7"],
   back: ["M9.8 3.5 5.3 8l4.5 4.5"],
@@ -257,9 +259,14 @@ function createView() {
   let closingForMinimize = false;
   let pendingListRefresh = false;
 
-  const hasAnyDraft = (page) => Boolean(page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit));
+  const hasAnyDraft = (page) => Boolean(page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit || page.drafts.receipt));
   const computePageBadge = (page) => {
     if (!page) return null;
+    if (page.activeView === "receipt" || page.drafts?.receipt) {
+      return page.drafts?.receipt?.completed
+        ? { text: "Оприходование · готово", tone: "done" }
+        : { text: "Оприходование", tone: "receipt" };
+    }
     if (page.activeView === "split" || page.drafts?.split) {
       return page.drafts?.split?.completed
         ? { text: "Разделение · готово", tone: "done" }
@@ -286,6 +293,7 @@ function createView() {
       else delete btn.dataset.draftHint;
     };
     sync(".product-card-edit-trigger", Boolean(page.drafts?.edit), "Есть сохранённый черновик редактирования");
+    sync(".product-card-receipt-trigger", Boolean(page.drafts?.receipt && !page.drafts.receipt.completed), "Есть сохранённый черновик оприходования");
     sync(".product-card-split-trigger", Boolean(page.drafts?.split && !page.drafts.split.completed), "Есть сохранённый черновик разделения");
     sync(".product-card-merge-trigger", Boolean(page.drafts?.merge && !page.drafts.merge.completed), "Есть сохранённый черновик объединения");
   };
@@ -305,6 +313,7 @@ function createView() {
     page.editRequest?.abort();
     page.drafts?.split?.view?.abort();
     page.drafts?.merge?.view?.abort();
+    page.drafts?.receipt?.view?.abort();
     page.drafts?.edit?.controller?.abort();
     page.controller.abort();
     if (page.dirtyList) {
@@ -319,6 +328,7 @@ function createView() {
     incomingPopover.close();
     page.drafts?.split?.view?.pause?.();
     page.drafts?.merge?.view?.pause?.();
+    page.drafts?.receipt?.view?.pause?.();
     if (page === current) {
       if (page.activeView === "main") page.scroll = dialog.scrollTop;
       else page.subviewScroll = dialog.scrollTop;
@@ -406,6 +416,14 @@ function createView() {
       } else {
         page.drafts.merge.view?.pause?.();
         page.drafts.merge.scroll = dialog.scrollTop;
+      }
+    } else if (page.activeView === "receipt" && page.drafts?.receipt) {
+      if (discardDraft || page.drafts.receipt.completed) {
+        page.drafts.receipt.view?.abort();
+        page.drafts.receipt = null;
+      } else {
+        page.drafts.receipt.view?.pause?.();
+        page.drafts.receipt.scroll = dialog.scrollTop;
       }
     } else if (page.activeView === "edit" && page.drafts?.edit) {
       if (discardDraft) {
@@ -1080,6 +1098,57 @@ function createView() {
     nameInput.focus();
   }
 
+  function showProductReceipt(page, card, productId, trigger) {
+    if (page.drafts.receipt) {
+      page.scroll = dialog.scrollTop;
+      page.activeView = "receipt";
+      content.replaceChildren(page.drafts.receipt.bar, page.drafts.receipt.body);
+      dialog.scrollTop = page.drafts.receipt.scroll ?? 0;
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Оприходовать товар",
+      trigger,
+      "Проведите документ «Оприходование запасов» в 1С — остатки в карточке обновятся сразу после проведения.",
+      "receipt",
+    );
+    const draft = { bar, body, view: null, completed: false, scroll: 0 };
+    page.drafts.receipt = draft;
+    draft.view = renderProductReceiptView({
+      body,
+      productId,
+      card,
+      read,
+      signal: page.controller.signal,
+      isCurrent: () => !page.controller.signal.aborted,
+      onCompleted: (result) => {
+        draft.completed = true;
+        if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+        if (typeof result.stock === "number" && result.stockDetails) {
+          card.stock = result.stock;
+          card.stockDetails = result.stockDetails;
+        }
+        if (Array.isArray(result.prices) && result.prices.length) {
+          card.prices = result.prices;
+        }
+        page.dirtyList = true;
+        page.cardData = card;
+        page.needsRenderAfterMutation = true;
+        document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
+          detail: {
+            productId,
+            stock: result.stock,
+            unit: card.unit || "",
+            purchasePrice: result.purchasePrice,
+            retailPrice: result.retailPrice,
+          },
+        }));
+      },
+      onCancel: () => goBack(page, trigger, { discardDraft: true }),
+    });
+  }
+
   function showProductSplit(page, card, productId, trigger) {
     if (page.drafts.split) {
       page.scroll = dialog.scrollTop;
@@ -1556,6 +1625,7 @@ function createView() {
     const productUrl = new URL(page.url, location.origin);
     const productId = decodeURIComponent(productUrl.pathname.split("/").at(-1) ?? "");
     page.canEdit = page.url.startsWith("/api/nomenclature/") && card.canEditProduct === true;
+    page.canReceipt = page.canEdit;
     page.canSplit = page.canEdit && card.canEditReplacements === true;
     page.canMerge = page.canSplit;
     const offers = element("div", undefined, "product-card-column");
@@ -1628,7 +1698,7 @@ function createView() {
     const grid = element("div", undefined, "product-card-grid");
     grid.append(offers, catalog);
     const main = element("div", undefined, "product-card-main");
-    if (page.canEdit || page.canSplit || page.canMerge) {
+    if (page.canEdit || page.canReceipt || page.canSplit || page.canMerge) {
       const toolbar = element("div", undefined, "product-card-toolbar");
       toolbar.setAttribute("role", "toolbar");
       toolbar.setAttribute("aria-label", "Действия с карточкой");
@@ -1640,6 +1710,16 @@ function createView() {
           "product-card-action product-card-tool product-card-edit-trigger",
         );
         toolbar.append(editTrigger);
+      }
+      if (page.canReceipt) {
+        const receiptTrigger = iconButton(
+          "Оприходовать",
+          ICONS.receipt,
+          () => showProductReceipt(page, card, productId, receiptTrigger),
+          "product-card-action product-card-tool product-card-receipt-trigger",
+        );
+        receiptTrigger.title = "Оформить документ «Оприходование запасов» в 1С";
+        toolbar.append(receiptTrigger);
       }
       if (page.canSplit) {
         const splitTrigger = iconButton(
@@ -1856,7 +1936,7 @@ function createView() {
         activeView: "main",
         scroll: 0,
         subviewScroll: 0,
-        drafts: { split: null, merge: null, edit: null },
+        drafts: { split: null, merge: null, edit: null, receipt: null },
         dirtyList: false,
       };
       heading.textContent = product.name;

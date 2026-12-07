@@ -1,4 +1,4 @@
-import { openProductCard } from "./product-card.js?v=split-5";
+import { openProductCard } from "./product-card.js?v=receipt-1";
 
 const message = async (response, fallback) => {
   try { const value = await response.json(); return typeof value?.message === "string" ? value.message : fallback; } catch { return fallback; }
@@ -30,6 +30,7 @@ export function bootstrapNomenclatureLookup() {
   let controller;
   let requestId;
   let lastBarcode = "";
+  let currentProductId = null;
   let sourcesPromise;
 
   const feedback = (text, tone = "notice") => { lookupStatus.textContent = text; lookupStatus.dataset.tone = tone; };
@@ -47,6 +48,7 @@ export function bootstrapNomenclatureLookup() {
     controller = undefined;
     if (requestId) void fetch(`/api/nomenclature/lookups/${requestId}`, { method: "DELETE", keepalive: true }).catch(() => {});
     requestId = undefined;
+    currentProductId = null;
     card.hidden = true;
     choices.replaceChildren();
     choices.hidden = true;
@@ -54,6 +56,7 @@ export function bootstrapNomenclatureLookup() {
     feedback("");
   };
   const showProduct = (product) => {
+    currentProductId = product.id ?? null;
     title.textContent = product.name;
     characteristic.textContent = product.characteristicName ?? "";
     characteristic.hidden = !product.characteristicName;
@@ -155,6 +158,20 @@ export function bootstrapNomenclatureLookup() {
     } finally { clearTimeout(timeout); }
   };
   retry.addEventListener("click", () => { void loadSources(); if (lastBarcode) void start(lastBarcode); });
+  document.addEventListener("aggregator-product-stock-updated", (event) => {
+    const detail = event.detail;
+    if (!detail || !currentProductId || detail.productId !== currentProductId || card.hidden) return;
+    if (typeof detail.stock === "number") {
+      const suffix = detail.unit ? ` ${detail.unit}` : "";
+      document.querySelector("#nomenclature-stock-with-orders").textContent = quantityFormat.format(detail.stock) + suffix;
+    }
+    if (typeof detail.purchasePrice === "number") {
+      document.querySelector('[data-nomenclature-price="purchase"]').textContent = priceText({ amount: detail.purchasePrice, currency: "RUB" });
+    }
+    if (typeof detail.retailPrice === "number") {
+      document.querySelector('[data-nomenclature-price="retail"]').textContent = priceText({ amount: detail.retailPrice, currency: "RUB" });
+    }
+  });
   return {
     start,
     clear() { lastBarcode = ""; clear(); },
