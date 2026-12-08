@@ -5,7 +5,7 @@ import { hasOfferDeliveryWarning } from "./order-notices.js";
 import { supplierNames, orderReceiptCard, partKomReceiptNode, forumAutoReceiptNode, supplierOrderReceiptNode } from "./order-receipts.js";
 import { setupCartTabs } from "./cart-tabs-ui.js?v=cart-actions-1";
 import { createCartToast } from "./cart-toast.js";
-import { createOrderCopyControls } from "./order-copy.js";
+import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
 import { latestDeliveryDay } from "./order-date-formatting.js";
 import { confirmAutopiterCartAdd } from "./autopiter-return-memo.js?v=edit-scan-2";
 
