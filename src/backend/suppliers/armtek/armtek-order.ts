@@ -80,7 +80,8 @@ function armtekReportRows(payload: unknown): Record<string, unknown>[] {
   if (!Array.isArray(data)) {
     throw new SupplierIntegrationError("Armtek order history data is invalid", { diagnosticCode: "armtek_history_data_invalid" });
   }
-  if (data.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+  if (data.some((row) => !row || typeof row !== "object" || Array.isArray(row)
+    || !historyText((row as Record<string, unknown>).ORDER, 100))) {
     throw new SupplierIntegrationError("Armtek order history item is invalid", { diagnosticCode: "armtek_history_item_invalid" });
   }
   return data;
@@ -98,9 +99,13 @@ function parseArmtekHistoryRows(rows: Record<string, unknown>[]): OrderHistory {
     const number = historyText(row.ORDER, 100);
     const article = historyText(row.PIN, 128);
     const quantity = historyNumber(row.ZZKWMENG ?? row.KWMENG);
-    if (!number || !article || quantity === null || quantity <= 0) throw new SupplierIntegrationError("Armtek order history item is incomplete");
+    if (!number || !article || quantity === null || quantity <= 0) {
+      throw new SupplierIntegrationError("Armtek order history item is incomplete", { diagnosticCode: "armtek_history_item_incomplete" });
+    }
     const currency = historyText(row.CURRENCY, 4);
-    if (currency && currency !== "RUB" && currency !== "RUR") throw new SupplierIntegrationError("Armtek history currency is unsupported");
+    if (currency && currency !== "RUB" && currency !== "RUR") {
+      throw new SupplierIntegrationError("Armtek history currency is unsupported", { diagnosticCode: "armtek_history_currency_unsupported" });
+    }
     const positionId = armtekPosition(row.POSNR);
     const item = { article, brand: historyText(row.BRAND, 200), title: historyText(row.NAME), quantity,
       ...(positionId ? { positionId } : {}),
@@ -138,7 +143,7 @@ function applyArmtekReturn(item: OrderHistoryItem, returned: number) {
   delete item.fulfillmentQuantities;
 }
 
-const defaultArmtekHistoryRetryDelaysMs = [150, 250, 400, 600, 850, 1150];
+const defaultArmtekHistoryRetryDelaysMs = [120, 180, 250, 350, 450, 600, 750, 900, 1050, 1200, 1400];
 
 function isRetryableArmtekHistoryError(error: unknown): boolean {
   return error instanceof SupplierIntegrationError && error.diagnosticCode !== "armtek_response_too_large";
@@ -234,12 +239,18 @@ export async function listArmtekOrderHistory(
       const item = number && position ? candidates.get(number)?.get(position) : null;
       if (!item || armtekPartKey(item.article, item.brand) !== armtekPartKey(row.PIN, row.BRAND)) continue;
       const returned = historyNumber(row.RETMG);
-      if (returned === null) throw new SupplierIntegrationError("Armtek invoice returned quantity is invalid");
+      if (returned === null) {
+        throw new SupplierIntegrationError("Armtek invoice returned quantity is invalid", { diagnosticCode: "armtek_invoice_return_invalid" });
+      }
       const invoicePosition = armtekPosition(row.POSNR);
-      if (!invoicePosition) throw new SupplierIntegrationError("Armtek invoice return position is invalid");
+      if (!invoicePosition) {
+        throw new SupplierIntegrationError("Armtek invoice return position is invalid", { diagnosticCode: "armtek_invoice_return_position_invalid" });
+      }
       const previous = seen.get(invoicePosition);
       if (previous) {
-        if (previous.item !== item || previous.returned !== returned) throw new SupplierIntegrationError("Armtek invoice return rows conflict");
+        if (previous.item !== item || previous.returned !== returned) {
+          throw new SupplierIntegrationError("Armtek invoice return rows conflict", { diagnosticCode: "armtek_invoice_return_conflict" });
+        }
         continue;
       }
       seen.set(invoicePosition, { item, returned });
@@ -247,7 +258,9 @@ export async function listArmtekOrderHistory(
     }
   }
   for (const [item, returned] of returnedByItem) {
-    if (returned > item.quantity) throw new SupplierIntegrationError("Armtek returned quantity exceeds ordered quantity");
+    if (returned > item.quantity) {
+      throw new SupplierIntegrationError("Armtek returned quantity exceeds ordered quantity", { diagnosticCode: "armtek_return_exceeds_order" });
+    }
     applyArmtekReturn(item, returned);
   }
   return history;

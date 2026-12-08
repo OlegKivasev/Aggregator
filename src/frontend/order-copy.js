@@ -74,14 +74,42 @@ function orderCopyIssue(order, supplier) {
   return "";
 }
 
+const resolvedOrderIdentities = new Map();
+const pendingOrderIdentities = new Map();
+const maxOrderIdentityCache = 5000;
+
+function orderIdentityCacheKey(supplier, orderNumber) {
+  return JSON.stringify([supplier, orderNumber]);
+}
+
+function getCachedOrderIdentity(supplier, orderNumber) {
+  return resolvedOrderIdentities.get(orderIdentityCacheKey(supplier, orderNumber)) ?? null;
+}
+
 async function computeOrderIdentity(supplier, orderNumber) {
-  const key = new TextEncoder().encode(JSON.stringify([supplier, orderNumber]));
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", key)).slice(0, 16);
-  bytes[6] = (bytes[6] & 0x0f) | 0x80;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  return { id, hex };
+  const cacheKey = orderIdentityCacheKey(supplier, orderNumber);
+  const cached = resolvedOrderIdentities.get(cacheKey);
+  if (cached) return cached;
+  const inflight = pendingOrderIdentities.get(cacheKey);
+  if (inflight) return inflight;
+  const promise = (async () => {
+    const key = new TextEncoder().encode(cacheKey);
+    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", key)).slice(0, 16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const result = {
+      id: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`,
+      hex,
+    };
+    if (resolvedOrderIdentities.size >= maxOrderIdentityCache) resolvedOrderIdentities.clear();
+    resolvedOrderIdentities.set(cacheKey, result);
+    return result;
+  })().finally(() => {
+    pendingOrderIdentities.delete(cacheKey);
+  });
+  pendingOrderIdentities.set(cacheKey, promise);
+  return promise;
 }
 
 async function orderImportPayload(order, supplier, counterpartyId) {
@@ -123,6 +151,7 @@ async function copyPromiseText(textPromise) {
 export function createOrderCopyControls(dialog) {
   const controls = new Map();
   const bulkControls = new Set();
+  const checkedIds = new Set();
   const toastContainer = dialog.querySelector(":scope > .cart-footer") ?? dialog;
   let stopWatching;
   let notify;
@@ -204,28 +233,35 @@ export function createOrderCopyControls(dialog) {
       pendingCheckScheduled = false;
       const promises = pendingIdentityPromises;
       pendingIdentityPromises = [];
-      await Promise.allSettled(promises);
-      if (checkRevision !== revision) return;
+      let hadImportedIdentity = false;
+      if (promises.length) {
+        await Promise.allSettled(promises);
+        if (checkRevision !== revision) return;
+      }
       const toCheck = new Set();
       for (const entry of controls.values()) {
-        if (entry.orderId && !importedIds.has(entry.orderId)) toCheck.add(entry.orderId);
+        if (!entry.orderId) continue;
+        if (importedIds.has(entry.orderId)) hadImportedIdentity = true;
+        else if (!checkedIds.has(entry.orderId)) toCheck.add(entry.orderId);
       }
       for (const bulk of bulkControls) {
         for (const item of bulk.items) {
-          if (item.orderId && !importedIds.has(item.orderId)) toCheck.add(item.orderId);
+          if (!item.orderId) continue;
+          if (importedIds.has(item.orderId)) hadImportedIdentity = true;
+          else if (!checkedIds.has(item.orderId)) toCheck.add(item.orderId);
         }
       }
-      if (!toCheck.size) {
-        updateAll();
-        return;
-      }
+      if (hadImportedIdentity) updateAll();
+      if (!toCheck.size) return;
+      const batch = [...toCheck].slice(0, 500);
       try {
         const response = await fetch("/api/order-history/imported-orders/check", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids: [...toCheck].slice(0, 500) }),
+          body: JSON.stringify({ ids: batch }),
         });
         if (!response.ok || checkRevision !== revision) return;
+        for (const id of batch) checkedIds.add(id);
         const payload = await response.json();
         if (Array.isArray(payload?.importedIds)) {
           let changed = false;
@@ -237,12 +273,19 @@ export function createOrderCopyControls(dialog) {
           }
           if (changed && checkRevision === revision) updateAll();
         }
+        if (toCheck.size > batch.length && checkRevision === revision) scheduleImportedCheck();
       } catch { /* Imported status check is optional if offline. */ }
     });
   };
 
   const registerIdentity = (target, supplier, orderNumber) => {
     if (!crypto.subtle || !orderNumber?.trim()) return;
+    const cached = getCachedOrderIdentity(supplier, orderNumber);
+    if (cached) {
+      target.orderId = cached.id;
+      if (!importedIds.has(cached.id) && !checkedIds.has(cached.id)) scheduleImportedCheck();
+      return;
+    }
     const currentRevision = revision;
     const promise = computeOrderIdentity(supplier, orderNumber).then(({ id }) => {
       if (currentRevision !== revision) return;
@@ -256,6 +299,7 @@ export function createOrderCopyControls(dialog) {
     revision++;
     controls.clear();
     bulkControls.clear();
+    checkedIds.clear();
     pendingIdentityPromises = [];
     stopWatching?.();
     stopWatching = undefined;
@@ -268,6 +312,13 @@ export function createOrderCopyControls(dialog) {
       controls.clear();
       bulkControls.clear();
       pendingIdentityPromises = [];
+    },
+    resetChecked() {
+      checkedIds.clear();
+    },
+    remove(wrap) {
+      const button = wrap?.querySelector?.(".cart-copy-order");
+      if (button) controls.delete(button);
     },
     add(order, supplier, { shownItemsOnly = false, issue = orderCopyIssue(order, supplier) } = {}) {
       const wrap = document.createElement("div");

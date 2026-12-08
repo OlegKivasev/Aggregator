@@ -3982,6 +3982,126 @@ test("history search filters loaded orders by number and parts across supplier v
     supplierOrderHistory: async (query) => { calls.push(query.supplier); return history(query.supplier); } });
 });
 
+test("history search ignores article punctuation symbols, batches large lists and avoids redundant imported checks", async () => {
+  const part = (article, brand, title, fulfillment = "processing") => ({
+    article, brand, title, fulfillment, quantity: 1, price: 2406,
+    status: "Обработка заказа", expectedDate: null, guaranteedDate: null, warehouse: "Нижний Новгород",
+  });
+  const makeSupplierHistory = (supplier, count) => ({
+    limited: false,
+    orders: Array.from({ length: count }, (_, index) => {
+      const day = String(1 + (index % 17)).padStart(2, "0");
+      if (supplier === "autopiter" && index === count - 1) {
+        return { number: "96159213", date: "2026-10-01 08:40", items: [part("316300376962010", "Уаз", "Блок управления уаз 3163 патриот")] };
+      }
+      if (supplier === "part-kom" && index === count - 1) {
+        return { number: "PK-DASHED", date: "2026-10-01 08:30", items: [part("W 712/95-00", "MANN-FILTER", "Фильтр масляный")] };
+      }
+      return {
+        number: `${supplier.toUpperCase()}-${1000 + index}`,
+        date: `2026-10-${day} 10:${String(index % 60).padStart(2, "0")}`,
+        items: [part(`ART-${index}`, "BOSCH", `Тестовая запчасть ${index}`)],
+      };
+    }),
+  });
+  const datasets = new Map(["part-kom", "armtek", "forum-auto", "rossko", "autopiter"].map((supplier) => [supplier, makeSupplierHistory(supplier, 25)]));
+  let importedCheckCalls = 0;
+  await withCartPage(async (page) => {
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/order-history/imported-orders/check") importedCheckCalls++;
+    });
+    await page.locator("#history-toggle").click();
+    await page.locator("#history-tab-all").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 60);
+    assert.match(await page.locator(".history-more__count").textContent(), /Показано 60 из 125 заказов/);
+    await page.locator(".history-more__button").click();
+    await page.waitForFunction(() => document.querySelectorAll(".history-card").length === 120);
+    assert.match(await page.locator(".history-more__count").textContent(), /Показано 120 из 125 заказов/);
+
+    const search = page.getByRole("searchbox", { name: "Поиск в истории заказов", exact: true });
+    for (const query of ["3163003769620-10", "3163-00-3769620-10", "316300 3769620 - 10", "УАЗ 3163003769620-10", "316300376962010"]) {
+      await search.fill(query);
+      assert.equal(await page.locator(".history-card").count(), 1, `expected "${query}" to match the UAZ order`);
+      assert.equal(await page.locator(".history-card h3").textContent(), "Заказ № 96159213");
+    }
+    for (const query of ["W7129500", "w712-95", "w 712 / 95"]) {
+      await search.fill(query);
+      assert.equal(await page.locator(".history-card").count(), 1, `expected "${query}" to match dashed article`);
+      assert.equal(await page.locator(".history-card h3").textContent(), "Заказ № PK-DASHED");
+    }
+
+    await page.waitForTimeout(80);
+    const checksAfterReveal = importedCheckCalls;
+    for (const query of ["3163003769620-10", "316300376962010", "W7129500", "", "ART", ""]) {
+      await search.fill(query);
+    }
+    await page.locator("#history-bulk-import").click();
+    assert.equal(await page.locator(".history-card__select input[type='checkbox']").count(), 60);
+    await page.locator(".history-card__select input[type='checkbox']").first().check();
+    assert.equal(await page.locator("#history-bulk-count").textContent(), "Выбрано заказов: 1");
+    await page.locator("#history-bulk-clear").click();
+    assert.equal(await page.locator("#history-bulk-count").textContent(), "Выбрано заказов: 0");
+    await page.locator("#history-bulk-cancel").click();
+    await page.waitForTimeout(80);
+    assert.equal(importedCheckCalls, checksAfterReveal, "re-searching cached orders and toggling bulk mode must not re-check imported status");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertMobileDialogFits(page, "#history-modal");
+  }, {
+    fixedTime: "2026-10-18T12:00:00Z", allSuppliers: true, autopiter: true,
+    partKomOrderHistory: async () => datasets.get("part-kom"),
+    supplierOrderHistory: async (query) => datasets.get(query.supplier),
+  });
+});
+
+test("history clears stale Armtek warning after recovery and reuses loaded tab payloads until reload", async () => {
+  let armtekCalls = 0;
+  let failArmtek = true;
+  const armtekHistory = {
+    limited: false,
+    orders: [{
+      number: "0498977919",
+      date: "2026-10-18 09:00",
+      items: [{
+        article: "BM FA 2201", brand: "BIG FILTER", title: "Фильтр воздушный",
+        fulfillment: "in_transit", quantity: 1, price: 491, status: "В работе",
+        expectedDate: "2026-10-19", guaranteedDate: null, warehouse: null,
+      }],
+    }],
+  };
+  await withCartPage(async (page) => {
+    await page.locator("#history-toggle").click();
+    await page.waitForFunction(() => document.querySelector("#history-cancellation-error").textContent.includes("Не удалось проверить: Armtek"));
+    failArmtek = false;
+    const callsBeforeArmtek = armtekCalls;
+    await page.locator("#history-tab-armtek").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    assert.equal(armtekCalls, callsBeforeArmtek + 1);
+    assert.equal(await page.locator("#history-cancellation-error").isHidden(), true, "successful Armtek load clears stale unchecked warning");
+
+    // Switching to All and back to Armtek reuses the already loaded session payload without hitting Armtek again.
+    await page.locator("#history-tab-all").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    await page.locator("#history-tab-armtek").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    assert.equal(armtekCalls, callsBeforeArmtek + 1, "tab switching in an open modal must reuse loaded Armtek history");
+
+    // Explicit reload fetches fresh data from Armtek.
+    await page.locator("#history-reload").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    assert.equal(armtekCalls, callsBeforeArmtek + 2, "explicit reload must request fresh Armtek history");
+  }, {
+    fixedTime: "2026-10-18T12:00:00Z", allSuppliers: true, autopiter: true,
+    partKomOrderHistory: async () => ({ limited: false, orders: [] }),
+    supplierOrderHistory: async (query) => {
+      if (query.supplier !== "armtek") return { limited: false, orders: [] };
+      armtekCalls++;
+      if (failArmtek) throw new SupplierIntegrationError("fixture 502", { diagnosticCode: "armtek_http_502" });
+      return armtekHistory;
+    },
+  });
+});
+
 test("arriving today tab uses local delivery dates, excludes finished items and works across suppliers", async () => {
   const calls = [];
   const item = (expectedDate, fulfillment = "in_transit", guaranteedDate = null) => ({

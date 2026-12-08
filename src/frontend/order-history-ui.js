@@ -1,7 +1,15 @@
 import { formatOrderDate } from "./order-date-formatting.js";
 import { armtekReturnSource, formatArmtekReturnDays, hasSupplierWeekendDelivery } from "./order-notices.js";
-import { historyItemRows } from "./order-history-presentation.js";
-import { createOrderCopyControls } from "./order-copy.js";
+import {
+  compareHistoryEntries,
+  compileHistorySearchQuery,
+  entryMatchesHistoryFilters,
+  prepareHistoryOrderEntry,
+} from "./order-history-search.js?v=history-search-1";
+import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
+
+const INITIAL_RENDER_BATCH = 60;
+const LOAD_MORE_BATCH = 60;
 
 const suppliers = [
   ["part-kom", "PartKOM"], ["armtek", "Armtek"], ["forum-auto", "Forum Auto"], ["rossko", "Rossko"], ["autopiter", "Автопитер"],
@@ -29,28 +37,6 @@ const statusGroups = new Map([
 ]);
 
 const dateValue = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-
-function orderMatchesFilters(order, values, today) {
-  const terms = values.query.trim().toLocaleLowerCase("ru-RU").split(/\s+/).filter(Boolean);
-  if (terms.length) {
-    const text = [order.number, order.documentNumber, ...order.items.flatMap((item) => [item.article, item.brand, item.title])]
-      .filter((value) => typeof value === "string").join(" ").toLocaleLowerCase("ru-RU");
-    if (!terms.every((term) => text.includes(term))) return false;
-  }
-  const rows = order.items.flatMap(historyItemRows);
-  const states = statusGroups.get(values.status).states;
-  if (states.length && !rows.some((item) => states.includes(item.fulfillment))) return false;
-  if (values.status === "today" && !rows.some((item) => {
-    if (["delivered", "cancelled", "returned"].includes(item.fulfillment)) return false;
-    const date = /^(\d{4}-\d{2}-\d{2})(?:[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$/.exec(item.expectedDate ?? "")?.[1];
-    return date === today;
-  })) return false;
-  if (!values.from && !values.to) return true;
-  const date = order.date?.slice(0, 10);
-  const parsed = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
-  return parsed && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date
-    && (!values.from || date >= values.from) && (!values.to || date <= values.to);
-}
 
 function element(tag, className, value) {
   const node = document.createElement(tag);
@@ -115,18 +101,14 @@ function fulfillmentBadge(fulfillment, count, supplier) {
   return badge;
 }
 
-function renderOrder(order, limited, supplierName, supplier, copyControls, bulkSelection) {
+function renderOrder(entry, copyControls, bulkSelection) {
+  const { order, limited, name: supplierName, supplier, rows, key: orderKey } = entry;
   const card = element("article", "history-card");
-  const orderKey = JSON.stringify([supplier, order.number]);
-  if (bulkSelection?.active && bulkSelection.selectedKeys.has(orderKey)) {
-    card.classList.add("is-bulk-selected");
-  }
   const header = element("header", "history-card__header");
   const heading = element("div", "history-card__identity");
   heading.append(element("small", "", supplierName), element("h3", "", `Заказ № ${order.number}`));
   if (order.documentNumber) heading.append(element("small", "history-document-number", `Документ № ${order.documentNumber}`));
   const states = new Map();
-  const rows = order.items.flatMap(historyItemRows);
   for (const item of rows) states.set(item.fulfillment, (states.get(item.fulfillment) ?? 0) + 1);
   card.dataset.fulfillment = states.size === 1 ? states.keys().next().value : "mixed";
   card.classList.toggle("has-cancelled-items", states.has("cancelled"));
@@ -202,21 +184,40 @@ function renderOrder(order, limited, supplierName, supplier, copyControls, bulkS
   table.append(columns, thead, tbody);
   wrap.append(table);
   const actions = element("footer", "history-card__actions");
-  if (bulkSelection?.active) {
-    const label = element("label", "history-card__select");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = bulkSelection.selectedKeys.has(orderKey);
-    checkbox.setAttribute("aria-label", `Выбрать заказ ${order.number} для массового импорта в 1С`);
-    checkbox.addEventListener("change", () => {
-      bulkSelection.onToggle(orderKey, { order, supplier }, checkbox.checked);
-      card.classList.toggle("is-bulk-selected", checkbox.checked);
-    });
-    label.append(checkbox, document.createTextNode("Выбрать для импорта"));
-    actions.append(label);
-  }
-  actions.append(copyControls.add(order, supplier, { shownItemsOnly: supplier === "part-kom" && limited }));
+  let bulkLabel = null;
+  let bulkCheckbox = null;
+  const syncBulk = (active, checked) => {
+    if (active) {
+      if (!bulkLabel) {
+        bulkLabel = element("label", "history-card__select");
+        bulkCheckbox = document.createElement("input");
+        bulkCheckbox.type = "checkbox";
+        bulkCheckbox.setAttribute("aria-label", `Выбрать заказ ${order.number} для массового импорта в 1С`);
+        bulkCheckbox.addEventListener("change", () => {
+          bulkSelection.onToggle(orderKey, { order, supplier }, bulkCheckbox.checked);
+          card.classList.toggle("is-bulk-selected", bulkCheckbox.checked);
+        });
+        bulkLabel.append(bulkCheckbox, document.createTextNode("Выбрать для импорта"));
+        actions.prepend(bulkLabel);
+      }
+      bulkCheckbox.checked = checked;
+      card.classList.toggle("is-bulk-selected", checked);
+    } else {
+      if (bulkLabel) {
+        bulkLabel.remove();
+        bulkLabel = null;
+        bulkCheckbox = null;
+      }
+      card.classList.remove("is-bulk-selected");
+    }
+  };
+  const copyWrap = copyControls.add(order, supplier, { shownItemsOnly: supplier === "part-kom" && limited });
+  actions.append(copyWrap);
   card.append(wrap, actions);
+  entry.card = card;
+  entry.copyWrap = copyWrap;
+  entry.syncBulk = syncBulk;
+  syncBulk(Boolean(bulkSelection?.active), Boolean(bulkSelection?.active && bulkSelection.selectedKeys.has(orderKey)));
   return card;
 }
 
@@ -249,9 +250,11 @@ export function bootstrapOrderHistory() {
           <button type="button" class="btn btn-light" id="history-bulk-cancel">Отмена</button>
         </div>
       </div>
-      <div id="history-results" role="tabpanel" aria-live="polite"></div></div>`;
+      <p class="visually-hidden" id="history-live-status" role="status" aria-live="polite"></p>
+      <div id="history-results" role="tabpanel"></div></div>`;
   const tabs = dialog.querySelector("#history-tabs");
   const results = dialog.querySelector("#history-results");
+  const liveStatus = dialog.querySelector("#history-live-status");
   const from = dialog.querySelector("#history-from");
   const to = dialog.querySelector("#history-to");
   const search = dialog.querySelector("#history-search");
@@ -339,9 +342,92 @@ export function bootstrapOrderHistory() {
     updateControls();
   };
 
+  let currentMatched = [];
+  let currentRenderedEntries = [];
+  let currentStatusKey = null;
+  let loadMoreNode = null;
+  let loadMoreCountNode = null;
+  let loadMoreObserver = null;
+  const bulkSelection = {
+    get active() { return bulkMode; },
+    selectedKeys: selectedBulkOrders,
+    onToggle(key, entry, checked) {
+      if (checked) selectedBulkOrders.set(key, entry);
+      else selectedBulkOrders.delete(key);
+      updateBulkBar();
+    },
+  };
+  const disconnectLoadMore = () => {
+    loadMoreObserver?.disconnect();
+    loadMoreObserver = null;
+    loadMoreNode?.remove();
+    loadMoreNode = null;
+    loadMoreCountNode = null;
+  };
+  const disposeHistoryEntries = (history) => {
+    if (!history?.entries) return;
+    for (const entry of history.entries) {
+      if (entry.copyWrap) copyControls.remove(entry.copyWrap);
+      entry.card = null;
+      entry.copyWrap = null;
+      entry.syncBulk = null;
+    }
+  };
+  const ensureCard = (entry) => {
+    if (!entry.card) return renderOrder(entry, copyControls, bulkSelection);
+    entry.syncBulk(bulkMode, selectedBulkOrders.has(entry.key));
+    return entry.card;
+  };
+  const updateLoadMore = () => {
+    if (currentRenderedEntries.length >= currentMatched.length) {
+      disconnectLoadMore();
+      return;
+    }
+    const label = `Показано ${currentRenderedEntries.length} из ${currentMatched.length} заказов`;
+    if (loadMoreCountNode) {
+      loadMoreCountNode.textContent = label;
+      return;
+    }
+    const wrap = element("div", "history-more");
+    const count = element("span", "history-more__count", label);
+    const button = element("button", "btn btn-light history-more__button", "Показать ещё");
+    button.type = "button";
+    button.addEventListener("click", appendMoreCards);
+    wrap.append(count, button);
+    loadMoreNode = wrap;
+    loadMoreCountNode = count;
+    results.append(wrap);
+    if (typeof IntersectionObserver === "function") {
+      loadMoreObserver = new IntersectionObserver((entries) => {
+        if (entries.some((item) => item.isIntersecting)) appendMoreCards();
+      }, { root: dialog, rootMargin: "400px 0px" });
+      loadMoreObserver.observe(wrap);
+    }
+  };
+  function appendMoreCards() {
+    if (!dialog.open || currentRenderedEntries.length >= currentMatched.length) return;
+    const nextBatch = currentMatched.slice(currentRenderedEntries.length, currentRenderedEntries.length + LOAD_MORE_BATCH);
+    if (!nextBatch.length) return;
+    const fragment = document.createDocumentFragment();
+    for (const entry of nextBatch) {
+      fragment.append(ensureCard(entry));
+      currentRenderedEntries.push(entry);
+    }
+    if (loadMoreNode && loadMoreNode.parentNode === results) {
+      results.insertBefore(fragment, loadMoreNode);
+    } else {
+      results.append(fragment);
+    }
+    updateLoadMore();
+  }
+
   const message = (value, error = false) => {
-    copyControls.clear();
+    disconnectLoadMore();
+    currentMatched = [];
+    currentRenderedEntries = [];
+    currentStatusKey = null;
     results.replaceChildren(element("p", `history-message${error ? " is-error" : ""}`, value));
+    liveStatus.textContent = value;
   };
   const filterError = () => {
     const values = filters.get(selected);
@@ -354,54 +440,65 @@ export function bootstrapOrderHistory() {
   const render = () => {
     if (!dialog.open) return;
     paintCancellations();
-    results.setAttribute("aria-labelledby", `history-tab-${selected} history-status-${filters.get(selected).status || "all"}`);
+    const values = filters.get(selected);
+    results.setAttribute("aria-labelledby", `history-tab-${selected} history-status-${values.status || "all"}`);
     const error = filterError();
     if (error) { message(error, true); return; }
-    const values = filters.get(selected);
-    const fragment = document.createDocumentFragment();
     const today = dateValue(new Date());
+    const compiledQuery = compileHistorySearchQuery(values.query);
+    const statusStates = statusGroups.get(values.status).states;
     const orders = [];
     const loading = [];
-    let failures = 0;
+    const errors = [];
     let total = 0;
     for (const [supplier, history] of histories) {
       const name = suppliers.find(([id]) => id === supplier)[1];
       if (history.loading) loading.push(name);
-      if (history.error) { fragment.append(element("p", "history-message is-error", `${name}: ${history.error}`)); failures++; }
-      if (!history.payload) continue;
-      total += history.payload.orders.length;
-      for (const order of history.payload.orders) {
-        if (orderMatchesFilters(order, values, today)) orders.push({ order, name, supplier, limited: history.payload.limited });
+      if (history.error) errors.push(`${name}: ${history.error}`);
+      if (!history.entries) continue;
+      total += history.entries.length;
+      for (const entry of history.entries) {
+        if (entryMatchesHistoryFilters(entry, values, compiledQuery, statusStates, today)) orders.push(entry);
       }
     }
+    orders.sort((a, b) => compareHistoryEntries(a, b, values.status));
+    const emptyText = !orders.length && !loading.length && !errors.length
+      ? (total ? "По выбранным фильтрам заказов нет."
+        : selected === "all" ? "В выбранной истории заказов нет."
+          : `В выбранной истории ${suppliers.find(([id]) => id === selected)[1]} заказов нет.`)
+      : "";
+    const statusKey = JSON.stringify([loading, errors, emptyText]);
+    const initialCount = Math.min(orders.length, INITIAL_RENDER_BATCH);
+    const canReuseVisible = currentStatusKey === statusKey
+      && (orders.length === 0
+        ? currentRenderedEntries.length === 0
+        : currentRenderedEntries.length >= initialCount
+          && currentRenderedEntries.length <= orders.length
+          && currentRenderedEntries.every((entry, index) => entry === orders[index]));
+    if (canReuseVisible) {
+      currentMatched = orders;
+      for (const entry of currentRenderedEntries) {
+        entry.syncBulk?.(bulkMode, selectedBulkOrders.has(entry.key));
+      }
+      updateLoadMore();
+      liveStatus.textContent = emptyText || (compiledQuery ? `Найдено заказов: ${orders.length}` : "");
+      return;
+    }
+    disconnectLoadMore();
+    const fragment = document.createDocumentFragment();
+    for (const text of errors) fragment.append(element("p", "history-message is-error", text));
     if (loading.length) fragment.append(element("p", "history-loading", `Загружаем заказы: ${loading.join(", ")}…`));
-    orders.sort((a, b) => {
-      if (values.status === "cancelled") {
-        const cancellationOrder = (Date.parse(b.order.cancellationDetectedAt ?? "") || 0)
-          - (Date.parse(a.order.cancellationDetectedAt ?? "") || 0);
-        if (cancellationOrder) return cancellationOrder;
-      }
-      return (b.order.date ?? "").localeCompare(a.order.date ?? "");
-    });
-    copyControls.clear();
-    const bulkSelection = {
-      active: bulkMode,
-      selectedKeys: selectedBulkOrders,
-      onToggle(key, entry, checked) {
-        if (checked) selectedBulkOrders.set(key, entry);
-        else selectedBulkOrders.delete(key);
-        updateBulkBar();
-      },
-    };
-    for (const { order, name, supplier, limited } of orders) {
-      fragment.append(renderOrder(order, limited, name, supplier, copyControls, bulkSelection));
+    const initialEntries = orders.slice(0, initialCount);
+    for (const entry of initialEntries) {
+      fragment.append(ensureCard(entry));
     }
-    if (!orders.length && !loading.length && !failures) {
-      const empty = selected === "all" ? "В выбранной истории заказов нет."
-        : `В выбранной истории ${suppliers.find(([id]) => id === selected)[1]} заказов нет.`;
-      fragment.append(element("p", "history-message", total ? "По выбранным фильтрам заказов нет." : empty));
-    }
+    if (emptyText) fragment.append(element("p", "history-message", emptyText));
     results.replaceChildren(fragment);
+    currentMatched = orders;
+    currentRenderedEntries = initialEntries;
+    currentStatusKey = statusKey;
+    updateLoadMore();
+    liveStatus.textContent = emptyText || (compiledQuery ? `Найдено заказов: ${orders.length}` : "");
   };
   const fetchHistory = async (supplier, params, signal) => {
     const response = await fetch(`/api/order-history/${supplier}${params.size ? `?${params}` : ""}`, { signal });
@@ -445,11 +542,22 @@ export function bootstrapOrderHistory() {
       const release = () => {
         if (sharedHistoryRequests.get(key) === promise) sharedHistoryRequests.delete(key);
       };
-      return promise.then(() => { release(); return null; }, () => { release(); return name; });
+      return promise.then(
+        () => {
+          if (!dialog.open) release();
+          return null;
+        },
+        () => {
+          release();
+          return { id: supplier, name };
+        },
+      );
     });
     void Promise.all(loads).then(async (failures) => {
       if (signal.aborted || epoch !== cancellationEpoch) return;
-      uncheckedSuppliers = failures.filter(Boolean);
+      uncheckedSuppliers = failures
+        .filter((failure) => failure && !histories.get(failure.id)?.payload)
+        .map((failure) => failure.name);
       checkingCancellations = false;
       await readCancellations(signal);
       if (!signal.aborted && epoch === cancellationEpoch) paintCancellations();
@@ -474,15 +582,22 @@ export function bootstrapOrderHistory() {
     const previous = histories.get(supplier);
     if (!force && previous?.key === key) return;
     previous?.controller?.abort();
+    disposeHistoryEntries(previous);
     const controller = new AbortController();
-    const history = { controller, key, payload: null, error: queryError, loading: !queryError };
+    const history = { controller, key, payload: null, entries: null, error: queryError, loading: !queryError };
     histories.set(supplier, history);
     render();
     if (queryError) return;
     try {
-      const payload = await (sharedHistoryRequests.get(`${supplier}?${params}`) ?? fetchHistory(supplier, params, controller.signal));
+      const requestKey = `${supplier}?${params}`;
+      const shared = sharedHistoryRequests.get(requestKey);
+      const payload = await (shared ?? fetchHistory(supplier, params, controller.signal));
       if (controller.signal.aborted || histories.get(supplier) !== history || !dialog.open) return;
+      const supplierName = suppliers.find(([id]) => id === supplier)[1];
+      if (!shared) sharedHistoryRequests.set(requestKey, Promise.resolve(payload));
+      uncheckedSuppliers = uncheckedSuppliers.filter((item) => item !== supplierName);
       history.payload = payload;
+      history.entries = payload.orders.map((order) => prepareHistoryOrderEntry(order, supplier, supplierName, payload.limited));
       if (!checkingCancellations && cancellationController) void readCancellations(cancellationController.signal);
     } catch (error) {
       if (!controller.signal.aborted) history.error = error.message || "Не удалось получить историю заказов.";
@@ -493,6 +608,12 @@ export function bootstrapOrderHistory() {
   const abortLoads = () => { for (const history of histories.values()) history.controller?.abort(); };
   const load = () => {
     abortLoads();
+    for (const history of histories.values()) disposeHistoryEntries(history);
+    copyControls.clear();
+    disconnectLoadMore();
+    currentMatched = [];
+    currentRenderedEntries = [];
+    currentStatusKey = null;
     histories = new Map();
     const error = filterError();
     if (error) { message(error, true); return; }
@@ -537,11 +658,16 @@ export function bootstrapOrderHistory() {
   }
   toggle.addEventListener("click", () => {
     showFilters(); document.body.append(dialog); dialog.showModal();
-    scanCancellations(); load();
+    if (!checkingCancellations) scanCancellations();
+    load();
   });
   dialog.querySelector("#history-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
     abortLoads(); cancellationController?.abort(); acknowledgmentController?.abort();
+    checkingCancellations = false;
+    disconnectLoadMore();
+    for (const history of histories.values()) disposeHistoryEntries(history);
+    currentMatched = []; currentRenderedEntries = []; currentStatusKey = null;
     cancellationEpoch++; cancellationRead++;
     bulkMode = false; selectedBulkOrders.clear(); updateBulkBar();
     histories.clear(); sharedHistoryRequests.clear(); dialog.remove(); toggle.focus();
@@ -576,7 +702,7 @@ export function bootstrapOrderHistory() {
   for (const input of [from, to]) input.addEventListener("change", applyFilters);
   search.addEventListener("input", () => { filters.get(selected).query = search.value; updateControls(); render(); });
   search.addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); });
-  dialog.querySelector("#history-reload").addEventListener("click", () => { scanCancellations(); load(); });
+  dialog.querySelector("#history-reload").addEventListener("click", () => { copyControls.resetChecked(); scanCancellations(); load(); });
   async function acknowledgeCancellations() {
     if (acknowledgingCancellations || !cancellationPage.notices.length) return;
     let notices = cancellationPage.notices;
@@ -625,7 +751,6 @@ export function bootstrapOrderHistory() {
   const checkBackgroundCancellations = () => {
     if (dialog.open || document.hidden || Date.now() - lastCancellationScan < 60_000) return;
     scanCancellations();
-    sharedHistoryRequests.clear();
   };
   window.addEventListener("focus", checkBackgroundCancellations);
   document.addEventListener("visibilitychange", checkBackgroundCancellations);
