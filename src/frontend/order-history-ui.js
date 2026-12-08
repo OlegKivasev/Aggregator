@@ -542,11 +542,22 @@ export function bootstrapOrderHistory() {
       const release = () => {
         if (sharedHistoryRequests.get(key) === promise) sharedHistoryRequests.delete(key);
       };
-      return promise.then(() => { release(); return null; }, () => { release(); return name; });
+      return promise.then(
+        () => {
+          if (!dialog.open) release();
+          return null;
+        },
+        () => {
+          release();
+          return { id: supplier, name };
+        },
+      );
     });
     void Promise.all(loads).then(async (failures) => {
       if (signal.aborted || epoch !== cancellationEpoch) return;
-      uncheckedSuppliers = failures.filter(Boolean);
+      uncheckedSuppliers = failures
+        .filter((failure) => failure && !histories.get(failure.id)?.payload)
+        .map((failure) => failure.name);
       checkingCancellations = false;
       await readCancellations(signal);
       if (!signal.aborted && epoch === cancellationEpoch) paintCancellations();
@@ -578,9 +589,13 @@ export function bootstrapOrderHistory() {
     render();
     if (queryError) return;
     try {
-      const payload = await (sharedHistoryRequests.get(`${supplier}?${params}`) ?? fetchHistory(supplier, params, controller.signal));
+      const requestKey = `${supplier}?${params}`;
+      const shared = sharedHistoryRequests.get(requestKey);
+      const payload = await (shared ?? fetchHistory(supplier, params, controller.signal));
       if (controller.signal.aborted || histories.get(supplier) !== history || !dialog.open) return;
       const supplierName = suppliers.find(([id]) => id === supplier)[1];
+      if (!shared) sharedHistoryRequests.set(requestKey, Promise.resolve(payload));
+      uncheckedSuppliers = uncheckedSuppliers.filter((item) => item !== supplierName);
       history.payload = payload;
       history.entries = payload.orders.map((order) => prepareHistoryOrderEntry(order, supplier, supplierName, payload.limited));
       if (!checkingCancellations && cancellationController) void readCancellations(cancellationController.signal);
@@ -643,11 +658,13 @@ export function bootstrapOrderHistory() {
   }
   toggle.addEventListener("click", () => {
     showFilters(); document.body.append(dialog); dialog.showModal();
-    scanCancellations(); load();
+    if (!checkingCancellations) scanCancellations();
+    load();
   });
   dialog.querySelector("#history-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
     abortLoads(); cancellationController?.abort(); acknowledgmentController?.abort();
+    checkingCancellations = false;
     disconnectLoadMore();
     for (const history of histories.values()) disposeHistoryEntries(history);
     currentMatched = []; currentRenderedEntries = []; currentStatusKey = null;
@@ -734,7 +751,6 @@ export function bootstrapOrderHistory() {
   const checkBackgroundCancellations = () => {
     if (dialog.open || document.hidden || Date.now() - lastCancellationScan < 60_000) return;
     scanCancellations();
-    sharedHistoryRequests.clear();
   };
   window.addEventListener("focus", checkBackgroundCancellations);
   document.addEventListener("visibilitychange", checkBackgroundCancellations);

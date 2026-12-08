@@ -4054,6 +4054,54 @@ test("history search ignores article punctuation symbols, batches large lists an
   });
 });
 
+test("history clears stale Armtek warning after recovery and reuses loaded tab payloads until reload", async () => {
+  let armtekCalls = 0;
+  let failArmtek = true;
+  const armtekHistory = {
+    limited: false,
+    orders: [{
+      number: "0498977919",
+      date: "2026-10-18 09:00",
+      items: [{
+        article: "BM FA 2201", brand: "BIG FILTER", title: "Фильтр воздушный",
+        fulfillment: "in_transit", quantity: 1, price: 491, status: "В работе",
+        expectedDate: "2026-10-19", guaranteedDate: null, warehouse: null,
+      }],
+    }],
+  };
+  await withCartPage(async (page) => {
+    await page.locator("#history-toggle").click();
+    await page.waitForFunction(() => document.querySelector("#history-cancellation-error").textContent.includes("Не удалось проверить: Armtek"));
+    failArmtek = false;
+    const callsBeforeArmtek = armtekCalls;
+    await page.locator("#history-tab-armtek").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    assert.equal(armtekCalls, callsBeforeArmtek + 1);
+    assert.equal(await page.locator("#history-cancellation-error").isHidden(), true, "successful Armtek load clears stale unchecked warning");
+
+    // Switching to All and back to Armtek reuses the already loaded session payload without hitting Armtek again.
+    await page.locator("#history-tab-all").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    await page.locator("#history-tab-armtek").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    assert.equal(armtekCalls, callsBeforeArmtek + 1, "tab switching in an open modal must reuse loaded Armtek history");
+
+    // Explicit reload fetches fresh data from Armtek.
+    await page.locator("#history-reload").click();
+    await page.waitForFunction(() => !document.querySelector(".history-loading") && document.querySelectorAll(".history-card").length === 1);
+    assert.equal(armtekCalls, callsBeforeArmtek + 2, "explicit reload must request fresh Armtek history");
+  }, {
+    fixedTime: "2026-10-18T12:00:00Z", allSuppliers: true, autopiter: true,
+    partKomOrderHistory: async () => ({ limited: false, orders: [] }),
+    supplierOrderHistory: async (query) => {
+      if (query.supplier !== "armtek") return { limited: false, orders: [] };
+      armtekCalls++;
+      if (failArmtek) throw new SupplierIntegrationError("fixture 502", { diagnosticCode: "armtek_http_502" });
+      return armtekHistory;
+    },
+  });
+});
+
 test("arriving today tab uses local delivery dates, excludes finished items and works across suppliers", async () => {
   const calls = [];
   const item = (expectedDate, fulfillment = "in_transit", guaranteedDate = null) => ({

@@ -597,6 +597,7 @@ test("Armtek history retries transient upstream failures across reports and sequ
       if (positionsAttempts === 3) return Response.json({ STATUS: 500, MESSAGES: [{ TEXT: "private sap error" }] });
       if (positionsAttempts === 4) throw new TypeError("fetch failed");
       if (positionsAttempts === 5) return Response.json({ STATUS: 200, RESP: {} });
+      if (positionsAttempts === 6) return Response.json({ STATUS: 200, RESP: { DATA: [{ MSG: "temporary sap throttle" }] } });
       return Response.json({ STATUS: 200, RESP: { DATA: [sale1, sale2, ret1, ret2] } });
     }
     if (method === "getOrderReportByDate") {
@@ -630,9 +631,9 @@ test("Armtek history retries transient upstream failures across reports and sequ
   });
 
   const history = await listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, {
-    retryDelaysMs: [0, 0, 0, 0, 0, 0],
+    retryDelaysMs: [0, 0, 0, 0, 0, 0, 0],
   });
-  assert.equal(positionsAttempts, 6);
+  assert.equal(positionsAttempts, 7);
   assert.equal(orderReportAttempts, 2);
   assert.equal(invoice456Attempts, 2);
   assert.equal(maxConcurrentInvoices, 1, "Armtek invoice reads must stay sequential to avoid per-login concurrency errors");
@@ -686,7 +687,7 @@ test("Armtek never retries auth errors, domain parse errors, aborts during backo
   });
   await assert.rejects(
     listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0] }),
-    SupplierIntegrationError,
+    (error) => error instanceof SupplierIntegrationError && error.diagnosticCode === "armtek_history_currency_unsupported",
   );
   assert.equal(parseAttempts, 1);
 

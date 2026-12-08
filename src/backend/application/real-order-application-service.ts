@@ -218,7 +218,7 @@ export class RealOrderApplicationService implements RealOrderGateway {
       try {
         await waitForTurn();
         signal.throwIfAborted();
-        const bounded = createBoundedAbortSignal(signal, 35_000, "Supplier order history timed out");
+        const bounded = createBoundedAbortSignal(signal, 45_000, "Supplier order history timed out");
         try {
           return await listArmtekOrderHistory(credentials, from, to, bounded.signal);
         } catch (error) {
@@ -290,7 +290,8 @@ export class RealOrderApplicationService implements RealOrderGateway {
 
   async supplierOrderHistory(query: SupplierOrderHistoryQuery, signal: AbortSignal): Promise<OrderHistory> {
     signal.throwIfAborted();
-    const bounded = createBoundedAbortSignal(signal, 35_000, "Supplier order history timed out");
+    const timeoutMs = query.supplier === "armtek" ? 45_000 : 35_000;
+    const bounded = createBoundedAbortSignal(signal, timeoutMs, "Supplier order history timed out");
     try {
       if (query.supplier === "autopiter") return await this.autopiter.orderHistory(query.from, query.to, bounded.signal, this.sessions);
       if (query.supplier === "armtek") {
