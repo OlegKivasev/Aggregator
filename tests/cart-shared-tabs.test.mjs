@@ -9,7 +9,7 @@ import { attachPurchaseReference } from "../src/backend/purchasing/purchase-offe
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const tab = (n, itemIds = [], excludeFromAll = false) => ({ id: `custom-${id(n)}`, name: `Вкладка ${n}`, excludeFromAll, itemIds });
+const tab = (n, itemIds = [], excludeFromAll = false, excludeFromIndicator = false) => ({ id: `custom-${id(n)}`, name: `Вкладка ${n}`, excludeFromAll, excludeFromIndicator, itemIds });
 const withCart = async (check) => {
   const directory = mkdtempSync(join(tmpdir(), "shared-cart-tabs-"));
   const path = join(directory, "cart.sqlite");
@@ -96,19 +96,20 @@ test("shared cart tab HTTP endpoints validate requests, guard revisions and reta
     let url = await start();
     const send = (method, value, suffix = "") => fetch(url + suffix, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
     assert.deepEqual(await (await fetch(url)).json(), { revision: 0, tabs: [] });
-    const saved = await send("PUT", { revision: 0, tabs: [tab(2)] });
+    const saved = await send("PUT", { revision: 0, tabs: [tab(2, [], false, true)] });
     assert.equal(saved.status, 200);
     assert.equal(saved.headers.get("cache-control"), "no-store");
     assert.equal((await send("PUT", { revision: 0, tabs: [] })).status, 409);
     assert.equal((await send("PUT", null)).status, 400);
     assert.equal((await send("PUT", { revision: 1, tabs: [tab(2, ["invalid"])] })).status, 400);
+    assert.equal((await send("PUT", { revision: 1, tabs: [{ ...tab(2), excludeFromIndicator: "yes" }] })).status, 400);
     assert.equal((await send("POST", { version: 1, tabs: [tab(3)] }, "/import")).status, 200);
     assert.equal((await fetch(url, { method: "DELETE" })).status, 405);
     assert.equal((await fetch(url, { method: "PUT", body: "{" })).status, 400);
     assert.equal((await send("PUT", { large: "x".repeat(256 * 1024) })).status, 413);
     await stop();
     url = await start();
-    assert.deepEqual((await (await fetch(url)).json()).tabs, [tab(2), tab(3)]);
+    assert.deepEqual((await (await fetch(url)).json()).tabs, [tab(2, [], false, true), tab(3)]);
   } finally {
     if (server?.listening) await stop();
     if (previous === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previous;

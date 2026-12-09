@@ -128,8 +128,25 @@ export function bootstrapOrderNotifications() {
       for (const item of visibleItems) {
         const product = element("li");
         const description = element("div");
-        description.append(element("strong", "", [item.brand, item.article || "Артикул не указан"].filter(Boolean).join(" ")));
-        if (item.title) description.append(element("span", "order-notification-products__title", item.title));
+        const headerText = [item.brand, item.article || "Артикул не указан"].filter(Boolean).join(" ");
+        const partBtn = element("button", "part-card-link order-notification-products__link", headerText);
+        partBtn.type = "button";
+        partBtn.dataset.openNomenclaturePart = "";
+        partBtn.dataset.partArticle = item.article || "";
+        partBtn.dataset.partBrand = item.brand || "";
+        partBtn.dataset.partTitle = item.title || "";
+        partBtn.title = "Открыть карточку товара в 1С";
+        description.append(partBtn);
+        if (item.title) {
+          const titleBtn = element("button", "part-card-link order-notification-products__title", item.title);
+          titleBtn.type = "button";
+          titleBtn.dataset.openNomenclaturePart = "";
+          titleBtn.dataset.partArticle = item.article || "";
+          titleBtn.dataset.partBrand = item.brand || "";
+          titleBtn.dataset.partTitle = item.title || "";
+          titleBtn.title = "Открыть карточку товара в 1С";
+          description.append(titleBtn);
+        }
         const amount = element("div", "order-notification-products__amount");
         amount.append(element("strong", "", `${item.quantity.toLocaleString("ru-RU")} шт.`));
         if (item.price !== null) amount.append(element("span", "", money.format(item.quantity * item.price)));

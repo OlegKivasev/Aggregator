@@ -666,6 +666,41 @@ export function bootstrapSales(section) {
     }
 
     if (dl.childElementCount > 0) frag.append(dl);
+
+    if (Array.isArray(usage.items) && usage.items.length > 0) {
+      const itemsWrap = document.createElement("div");
+      itemsWrap.className = "sales-usage-popover__items";
+      const itemsHead = document.createElement("div");
+      itemsHead.className = "sales-usage-popover__items-head";
+      itemsHead.textContent = "Состав документа";
+      const ul = document.createElement("ul");
+      ul.className = "sales-usage-popover__items-list";
+      for (const line of usage.items) {
+        const li = document.createElement("li");
+        if (line.kind === "product") {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "part-card-link sales-usage-popover__item-link";
+          btn.textContent = line.name;
+          btn.dataset.openNomenclaturePart = "";
+          if (line.productId) btn.dataset.partProductId = line.productId;
+          btn.dataset.partTitle = line.name;
+          btn.title = "Открыть карточку товара в 1С";
+          li.append(btn);
+        } else {
+          const span = document.createElement("span");
+          span.textContent = line.name;
+          li.append(span);
+        }
+        const meta = document.createElement("span");
+        meta.className = "sales-usage-popover__item-meta";
+        meta.textContent = `${line.quantity} × ${formatMoney(line.amount)}`;
+        li.append(meta);
+        ul.append(li);
+      }
+      itemsWrap.append(itemsHead, ul);
+      frag.append(itemsWrap);
+    }
     return frag;
   }
 

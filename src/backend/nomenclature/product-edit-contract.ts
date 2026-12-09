@@ -233,7 +233,70 @@ export type ProductEditRequest =
     price: number;
     updatePurchasePrice: boolean;
     comment: string;
-  };
+  }
+  | { action: "writeOffContext"; productId: string }
+  | {
+    action: "writeOffProduct";
+    productId: string;
+    actionId: string;
+    organizationId: string;
+    warehouseId: string;
+    cellId?: string | null;
+    quantity: number;
+    reasonId: string;
+    supplierId?: string | null;
+    comment: string;
+  }
+  | { action: "serviceExpenseContext"; productId: string }
+  | {
+    action: "serviceExpenseProduct";
+    productId: string;
+    actionId: string;
+    organizationId: string;
+    warehouseId: string;
+    cellId?: string | null;
+    quantity: number;
+    expenseAccountId: string;
+    directionId?: string | null;
+    comment: string;
+  }
+  | { action: "lookupByPart"; article: string; brand: string; title: string };
+
+export interface WriteOffReasonOption {
+  id: string;
+  name: string;
+  requiresSupplier: boolean;
+}
+
+export interface WriteOffProductMeta {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+  unit: string;
+  integerOnly: boolean;
+  canWriteOff: boolean;
+  blockedReason?: string;
+}
+
+export interface ServiceExpenseProductMeta {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+  unit: string;
+  integerOnly: boolean;
+  canTransfer: boolean;
+  blockedReason?: string;
+}
+
+export interface LookupByPartCandidate {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+  brandMatch: boolean;
+}
 
 export type ProductEditResult =
   | { action: "brands"; items: BrandOption[] }
@@ -361,6 +424,63 @@ export type ProductEditResult =
     replacements?: ReplacementItem[];
     stock?: number;
     stockDetails?: StockDetails;
+  }
+  | {
+    action: "writeOffContext";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    product?: WriteOffProductMeta;
+    locations?: SplitLocation[];
+    reasons?: WriteOffReasonOption[];
+    defaultReasonId?: string | null;
+    suppliers?: ReferenceOption[];
+  }
+  | {
+    action: "writeOffProduct";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    documentNumber?: string;
+    quantity?: number;
+    reasonName?: string;
+    organizationName?: string;
+    warehouseName?: string;
+    replacements?: ReplacementItem[];
+    stock?: number;
+    stockDetails?: StockDetails;
+  }
+  | {
+    action: "serviceExpenseContext";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    product?: ServiceExpenseProductMeta;
+    locations?: SplitLocation[];
+    expenseAccounts?: ReferenceOption[];
+    defaultExpenseAccountId?: string | null;
+    directions?: ReferenceOption[];
+    defaultDirectionId?: string | null;
+  }
+  | {
+    action: "serviceExpenseProduct";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    documentNumber?: string;
+    quantity?: number;
+    expenseAccountName?: string;
+    directionName?: string;
+    organizationName?: string;
+    warehouseName?: string;
+    replacements?: ReplacementItem[];
+    stock?: number;
+    stockDetails?: StockDetails;
+  }
+  | {
+    action: "lookupByPart";
+    ok: boolean;
+    items: LookupByPartCandidate[];
   };
 
 const invalid = (message = "Некорректные данные редактирования товара."): never => {
@@ -1085,6 +1205,72 @@ function parseReceiptPriceRow(value: unknown): ReceiptPriceRow {
   };
 }
 
+export function parseWriteOffProductInput(productIdParam: string, body: unknown): {
+  productId: string;
+  organizationId: string;
+  warehouseId: string;
+  cellId: string | null;
+  quantity: number;
+  reasonId: string;
+  supplierId: string | null;
+  comment: string;
+} {
+  const productId = parseUuid(productIdParam);
+  const fields = objectFields(body, ["organizationId", "warehouseId", "cellId", "quantity", "reasonId", "supplierId", "comment"]);
+  const organizationId = parseUuid(fields.organizationId);
+  const warehouseId = parseUuid(fields.warehouseId);
+  const cellId = fields.cellId === undefined || fields.cellId === null || fields.cellId === "" ? null : parseUuid(fields.cellId);
+  const reasonId = parseUuid(fields.reasonId);
+  const supplierId = fields.supplierId === undefined || fields.supplierId === null || fields.supplierId === "" ? null : parseUuid(fields.supplierId);
+  if (typeof fields.quantity !== "number" || !Number.isFinite(fields.quantity) || fields.quantity <= 0 || fields.quantity > 1_000_000_000) {
+    throw new NomenclatureError(400, "invalid_write_off", "Укажите количество списания больше нуля.");
+  }
+  const quantity = Math.round(fields.quantity * 1000) / 1000;
+  if (quantity <= 0) throw new NomenclatureError(400, "invalid_write_off", "Укажите количество списания больше нуля.");
+  const comment = fields.comment === undefined || fields.comment === null ? "" : text(fields.comment, 300, true);
+  return { productId, organizationId, warehouseId, cellId, quantity, reasonId, supplierId, comment };
+}
+
+export function parseServiceExpenseProductInput(productIdParam: string, body: unknown): {
+  productId: string;
+  organizationId: string;
+  warehouseId: string;
+  cellId: string | null;
+  quantity: number;
+  expenseAccountId: string;
+  directionId: string | null;
+  comment: string;
+} {
+  const productId = parseUuid(productIdParam);
+  const fields = objectFields(body, ["organizationId", "warehouseId", "cellId", "quantity", "expenseAccountId", "directionId", "comment"]);
+  const organizationId = parseUuid(fields.organizationId);
+  const warehouseId = parseUuid(fields.warehouseId);
+  const cellId = fields.cellId === undefined || fields.cellId === null || fields.cellId === "" ? null : parseUuid(fields.cellId);
+  const expenseAccountId = parseUuid(fields.expenseAccountId);
+  const directionId = fields.directionId === undefined || fields.directionId === null || fields.directionId === "" ? null : parseUuid(fields.directionId);
+  if (typeof fields.quantity !== "number" || !Number.isFinite(fields.quantity) || fields.quantity <= 0 || fields.quantity > 1_000_000_000) {
+    throw new NomenclatureError(400, "invalid_service_expense", "Укажите количество больше нуля.");
+  }
+  const quantity = Math.round(fields.quantity * 1000) / 1000;
+  if (quantity <= 0) throw new NomenclatureError(400, "invalid_service_expense", "Укажите количество больше нуля.");
+  const comment = fields.comment === undefined || fields.comment === null ? "" : text(fields.comment, 300, true);
+  return { productId, organizationId, warehouseId, cellId, quantity, expenseAccountId, directionId, comment };
+}
+
+export function parseLookupByPartRequest(params: URLSearchParams): { article: string; brand: string; title: string } {
+  const allowed = ["article", "brand", "title"];
+  if ([...params.keys()].some((key) => !allowed.includes(key)) || allowed.some((key) => params.getAll(key).length > 1)) {
+    throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+  }
+  const article = text(params.get("article") ?? "", 120, true);
+  const brand = text(params.get("brand") ?? "", 120, true);
+  const title = text(params.get("title") ?? "", 300, true);
+  if (!article && title.length < 3) {
+    throw new NomenclatureError(400, "invalid_lookup", "Укажите артикул или наименование для поиска карточки.");
+  }
+  return { article, brand, title };
+}
+
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
@@ -1098,6 +1284,9 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "purchasePrice", "retailPrice", "canUpdatePurchasePrice", "defaultOrganizationId", "defaultWarehouseId",
     "organizations", "warehouses", "receiptDocumentNumber", "quantity", "price", "amount",
     "organizationName", "warehouseName", "prices",
+    "reasons", "defaultReasonId", "suppliers", "documentNumber", "reasonName",
+    "expenseAccounts", "defaultExpenseAccountId", "directions", "defaultDirectionId",
+    "expenseAccountName", "directionName",
   ]);
   const action = fields.action;
   if (action === "categoryRules") {
@@ -1523,6 +1712,141 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       stockDetails,
     };
   }
+  if (action === "writeOffContext") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "writeOffContext", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    const p = objectFields(fields.product, ["id", "name", "article", "brand", "unit", "integerOnly", "canWriteOff", "blockedReason"]);
+    if (typeof p.integerOnly !== "boolean" || typeof p.canWriteOff !== "boolean") return invalid();
+    const product: WriteOffProductMeta = {
+      id: parseUuid(p.id),
+      name: text(p.name, 500, false),
+      article: text(p.article, 100, true),
+      brand: text(p.brand, 150, true),
+      unit: text(p.unit, 100, true),
+      integerOnly: p.integerOnly,
+      canWriteOff: p.canWriteOff,
+      ...(p.blockedReason ? { blockedReason: text(p.blockedReason, 500, true) } : {}),
+    };
+    const locations = Array.isArray(fields.locations) ? fields.locations.map(parseSplitLocation) : invalid();
+    if (!Array.isArray(fields.reasons) || fields.reasons.length > 500) return invalid();
+    const reasons: WriteOffReasonOption[] = fields.reasons.map((entry) => {
+      const r = objectFields(entry, ["id", "name", "requiresSupplier"]);
+      if (typeof r.requiresSupplier !== "boolean") return invalid();
+      return { id: parseUuid(r.id), name: text(r.name, 150, false), requiresSupplier: r.requiresSupplier };
+    });
+    const defaultReasonId = fields.defaultReasonId === undefined || fields.defaultReasonId === null ? null : parseUuid(fields.defaultReasonId);
+    const suppliers = fields.suppliers === undefined ? [] : parseReferenceList(fields.suppliers, 500);
+    return { action: "writeOffContext", productId, ok: true, product, locations, reasons, defaultReasonId, suppliers };
+  }
+  if (action === "writeOffProduct") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "writeOffProduct", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (!Array.isArray(fields.replacements) || fields.replacements.length > 10000) return invalid();
+    const replacements = fields.replacements.map((item) => parseReplacementRow(item));
+    const stock = nonNegativeNumber(fields.stock);
+    const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
+    const quantity = nonNegativeNumber(fields.quantity, 1e9);
+    if (quantity <= 0) return invalid();
+    return {
+      action: "writeOffProduct",
+      productId,
+      ok: true,
+      documentNumber: text(fields.documentNumber ?? "", 100, true),
+      quantity,
+      reasonName: text(fields.reasonName ?? "", 150, true),
+      organizationName: text(fields.organizationName ?? "", 150, true),
+      warehouseName: text(fields.warehouseName ?? "", 150, true),
+      replacements,
+      stock,
+      stockDetails,
+    };
+  }
+  if (action === "serviceExpenseContext") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "serviceExpenseContext", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    const p = objectFields(fields.product, ["id", "name", "article", "brand", "unit", "integerOnly", "canTransfer", "blockedReason"]);
+    if (typeof p.integerOnly !== "boolean" || typeof p.canTransfer !== "boolean") return invalid();
+    const product: ServiceExpenseProductMeta = {
+      id: parseUuid(p.id),
+      name: text(p.name, 500, false),
+      article: text(p.article, 100, true),
+      brand: text(p.brand, 150, true),
+      unit: text(p.unit, 100, true),
+      integerOnly: p.integerOnly,
+      canTransfer: p.canTransfer,
+      ...(p.blockedReason ? { blockedReason: text(p.blockedReason, 500, true) } : {}),
+    };
+    const locations = Array.isArray(fields.locations) ? fields.locations.map(parseSplitLocation) : invalid();
+    const expenseAccounts = parseReferenceList(fields.expenseAccounts, 500);
+    const defaultExpenseAccountId = fields.defaultExpenseAccountId === undefined || fields.defaultExpenseAccountId === null ? null : parseUuid(fields.defaultExpenseAccountId);
+    const directions = fields.directions === undefined ? [] : parseReferenceList(fields.directions, 500);
+    const defaultDirectionId = fields.defaultDirectionId === undefined || fields.defaultDirectionId === null ? null : parseUuid(fields.defaultDirectionId);
+    return {
+      action: "serviceExpenseContext",
+      productId,
+      ok: true,
+      product,
+      locations,
+      expenseAccounts,
+      defaultExpenseAccountId,
+      directions,
+      defaultDirectionId,
+    };
+  }
+  if (action === "serviceExpenseProduct") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "serviceExpenseProduct", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (!Array.isArray(fields.replacements) || fields.replacements.length > 10000) return invalid();
+    const replacements = fields.replacements.map((item) => parseReplacementRow(item));
+    const stock = nonNegativeNumber(fields.stock);
+    const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
+    const quantity = nonNegativeNumber(fields.quantity, 1e9);
+    if (quantity <= 0) return invalid();
+    return {
+      action: "serviceExpenseProduct",
+      productId,
+      ok: true,
+      documentNumber: text(fields.documentNumber ?? "", 100, true),
+      quantity,
+      expenseAccountName: text(fields.expenseAccountName ?? "", 150, true),
+      directionName: text(fields.directionName ?? "", 150, true),
+      organizationName: text(fields.organizationName ?? "", 150, true),
+      warehouseName: text(fields.warehouseName ?? "", 150, true),
+      replacements,
+      stock,
+      stockDetails,
+    };
+  }
+  if (action === "lookupByPart") {
+    if (typeof fields.ok !== "boolean" || !Array.isArray(fields.items) || fields.items.length > 50) return invalid();
+    const items: LookupByPartCandidate[] = fields.items.map((entry) => {
+      const row = objectFields(entry, ["id", "name", "article", "brand", "brandMatch"]);
+      return {
+        id: parseUuid(row.id),
+        name: text(row.name, 500, false),
+        article: text(row.article ?? "", 100, true),
+        brand: text(row.brand ?? "", 150, true),
+        brandMatch: row.brandMatch === true,
+      };
+    });
+    return { action: "lookupByPart", ok: fields.ok, items };
+  }
   return invalid();
 }
 
@@ -1534,7 +1858,11 @@ export function validateProductEditResponse(request: ProductEditRequest, result:
     || request.action === "splitContext" && result.action === "splitContext"
     || request.action === "splitProduct" && result.action === "splitProduct"
     || request.action === "receiptContext" && result.action === "receiptContext"
-    || request.action === "receiptProduct" && result.action === "receiptProduct")
+    || request.action === "receiptProduct" && result.action === "receiptProduct"
+    || request.action === "writeOffContext" && result.action === "writeOffContext"
+    || request.action === "writeOffProduct" && result.action === "writeOffProduct"
+    || request.action === "serviceExpenseContext" && result.action === "serviceExpenseContext"
+    || request.action === "serviceExpenseProduct" && result.action === "serviceExpenseProduct")
     && result.productId !== request.productId) {
     throw new NomenclatureError(400, "invalid_product_edit", "Ответ 1С относится к другой карточке товара.");
   }

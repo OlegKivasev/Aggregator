@@ -322,7 +322,8 @@ export function createAggregatorServer({
           const current = readCurrentUser?.();
           return Boolean(current && (current.isAdmin || current.permissions.includes("purchasing")));
         },
-        () => reportError({ operation: "supplier-orders", category: "internal" }));
+        () => reportError({ operation: "supplier-orders", category: "internal" }),
+        auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined);
       return;
     }
     if (url.pathname.startsWith("/api/personnel/")) {
@@ -423,9 +424,12 @@ export function createAggregatorServer({
       } catch (error) {
         if (!controller.signal.aborted) {
           if (error instanceof SupplierAuthError) serveJson(response, 401, { message: `Авторизация ${name} недоступна.` });
-          else if (error instanceof SupplierTimeoutError) serveJson(response, 504, { message: `${name} не ответил вовремя.` });
+          else if (error instanceof SupplierTimeoutError) {
+            reportError({ operation: `${supplier}-order-history`, category: "timeout", diagnosticCode: `${supplier}_timeout` });
+            serveJson(response, 504, { message: `${name} не ответил вовремя.` });
+          }
           else if (error instanceof SupplierIntegrationError) {
-            if (error.diagnosticCode) reportError({ operation: `${supplier}-order-history`, category: "integration", diagnosticCode: error.diagnosticCode });
+            reportError({ operation: `${supplier}-order-history`, category: "integration", ...(error.diagnosticCode ? { diagnosticCode: error.diagnosticCode } : {}) });
             serveJson(response, 502, { message: error.publicMessage ?? `Не удалось получить историю заказов ${name}.` });
           }
           else {
@@ -693,6 +697,36 @@ export function createAggregatorServer({
           serveJson(response, 405, { message: "Method not allowed" });
         }
       } catch (error) { serveGarageError(response, error, reportError, "customer-markup"); }
+      return;
+    }
+
+    if (url.pathname === "/api/ui-preferences/supplier-priorities") {
+      response.setHeader("Cache-Control", "no-store");
+      try {
+        if (request.method === "GET") {
+          serveJson(response, 200, { priorities: garage.getSupplierPriorities() });
+        } else if (request.method === "PUT") {
+          serveJson(response, 200, { priorities: garage.setSupplierPriorities(await readJsonBody(request)) });
+        } else {
+          response.setHeader("Allow", "GET, PUT");
+          serveJson(response, 405, { message: "Method not allowed" });
+        }
+      } catch (error) { serveGarageError(response, error, reportError, "supplier-priorities"); }
+      return;
+    }
+
+    if (url.pathname === "/api/ui-preferences/product-warnings") {
+      response.setHeader("Cache-Control", "no-store");
+      try {
+        if (request.method === "GET") {
+          serveJson(response, 200, { rules: garage.getProductWarningRules() });
+        } else if (request.method === "PUT") {
+          serveJson(response, 200, { rules: garage.setProductWarningRules(await readJsonBody(request, 256 * 1024)) });
+        } else {
+          response.setHeader("Allow", "GET, PUT");
+          serveJson(response, 405, { message: "Method not allowed" });
+        }
+      } catch (error) { serveGarageError(response, error, reportError, "product-warnings"); }
       return;
     }
 

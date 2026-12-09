@@ -151,21 +151,27 @@ export const compareDeliveryDates = (left, right) => {
     || (effectiveLeftTo ?? leftFrom) - (effectiveRightTo ?? rightFrom);
 };
 
-export const findBestPriceResult = (results, getPrice = (result) => result.price) => {
+export const findBestPriceResult = (results, getPrice = (result) => result.price, compareTieBreaker = null) => {
   let best = null;
   let bestPrice = Infinity;
   for (const result of results) {
     const price = getPrice(result);
     if (!Number.isFinite(price) || price <= 0) continue;
-    if (price < bestPrice || price === bestPrice && compareDeliveryDates(result, best) < 0) {
+    if (price < bestPrice) {
       best = result;
       bestPrice = price;
+    } else if (price === bestPrice) {
+      const deliveryDiff = compareDeliveryDates(result, best);
+      if (deliveryDiff < 0 || (deliveryDiff === 0 && compareTieBreaker && compareTieBreaker(result, best) < 0)) {
+        best = result;
+        bestPrice = price;
+      }
     }
   }
   return best;
 };
 
-export const compareDeliveryDatesThenPrice = (left, right) => {
+export const compareDeliveryDatesThenPrice = (left, right, compareTieBreaker = null) => {
   const deliveryComparison = compareDeliveryDates(left, right);
   const leftFrom = getDeliveryTimestamp(left.deliveryDate);
   const rightFrom = getDeliveryTimestamp(right.deliveryDate);
@@ -189,5 +195,7 @@ export const compareDeliveryDatesThenPrice = (left, right) => {
     return leftPriceMissing === rightPriceMissing ? 0 : leftPriceMissing ? 1 : -1;
   }
 
-  return leftPrice - rightPrice;
+  const priceDiff = leftPrice - rightPrice;
+  if (priceDiff !== 0) return priceDiff;
+  return deliveryComparison || (compareTieBreaker ? compareTieBreaker(left, right) : 0);
 };

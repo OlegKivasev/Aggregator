@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cartTabItems, moveCartItem, moveCartItems, normalizeCartTabs, reorderCartTab } from "../src/frontend/cart-tab-state.js";
+import { cartIndicatorItems, cartTabItems, moveCartItem, moveCartItems, normalizeCartTabs, reorderCartTab } from "../src/frontend/cart-tab-state.js";
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const tab = (n, itemIds = [], excludeFromAll = false) => ({ id: `custom-${id(n)}`, name: `Вкладка ${n}`, itemIds, excludeFromAll });
+const tab = (n, itemIds = [], excludeFromAll = false, excludeFromIndicator = false) => ({
+  id: `custom-${id(n)}`, name: `Вкладка ${n}`, itemIds, excludeFromAll, excludeFromIndicator,
+});
 const items = [1, 2, 3].map((n) => ({ id: id(n), quantity: n, result: { supplier: n === 2 ? "part-kom" : "armtek" } }));
 
 test("cart tab storage validates untrusted state and deduplicates membership without losing empty tabs", () => {
@@ -49,4 +51,11 @@ test("custom cart tabs reorder on either side while retaining names, hidden flag
   for (const [source, target] of [["all", tabs[0].id], [tabs[0].id, "armtek"], [tabs[0].id, tabs[0].id]]) {
     assert.equal(reorderCartTab(tabs, source, target), tabs);
   }
+});
+
+test("cartIndicatorItems excludes only tabs marked excludeFromIndicator", () => {
+  const tabs = [tab(1, [id(1), id(2)], false, true), tab(2, [id(3)], true, false)];
+  assert.deepEqual(cartIndicatorItems(items, tabs), [items[2]]);
+  assert.deepEqual(cartIndicatorItems(items, [tab(1, [id(1), id(2), id(3)], false, true)]), []);
+  assert.deepEqual(cartIndicatorItems(items, []), items);
 });

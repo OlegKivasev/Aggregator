@@ -1419,3 +1419,188 @@
   .product-card-price-settings { width: 44px; }
   .product-card-price-form select { min-height: 44px; }
 }
+
+/* Grouped toolbar, quick pricing, replacement delete scope, write-off & service expense (Items 1 & 4) */
+.product-card-toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+}
+.product-card-toolbar-group + .product-card-toolbar-group {
+  padding-left: .55rem;
+  border-left: 1px solid var(--line);
+}
+.product-card-tool--danger {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+.product-card-tool--danger:hover:not(:disabled) {
+  border-color: #dc2626;
+  background: #fee2e2;
+  color: #991b1b;
+}
+.product-card-tool--service {
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+.product-card-tool--service:hover:not(:disabled) {
+  border-color: #2563eb;
+  background: #dbeafe;
+  color: #1e40af;
+}
+.product-card-tool--accent {
+  color: var(--accent-dark);
+  border-color: rgba(255, 75, 19, 0.35);
+  background: #fff5f0;
+}
+.product-card-tool--accent:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #ffece4;
+}
+.product-card-action.is-danger-primary {
+  border-color: #dc2626;
+  background: #dc2626;
+  color: #fff;
+}
+.product-card-action.is-danger-primary:hover:not(:disabled) {
+  border-color: #b91c1c;
+  background: #b91c1c;
+}
+.product-card-action.is-service-primary {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+.product-card-action.is-service-primary:hover:not(:disabled) {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+
+.product-card-replacement-confirm {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: .45rem;
+  margin-top: .4rem;
+  padding: .6rem .75rem;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+}
+.product-card-replacement-confirm p {
+  margin: 0;
+  font-size: .85rem;
+  font-weight: 600;
+  color: #7f1d1d;
+}
+.product-card-replacement-confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.product-card-quick-pricing {
+  display: grid;
+  gap: .65rem;
+  margin-top: .75rem;
+  padding: .85rem .95rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.product-card-quick-pricing[hidden] { display: none; }
+.product-card-quick-pricing__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.product-card-quick-pricing__title {
+  margin: 0;
+  font-size: .95rem;
+  font-weight: 800;
+}
+.product-card-quick-pricing__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+.product-card-quick-pricing__list {
+  display: grid;
+  gap: .4rem;
+  max-height: 290px;
+  overflow-y: auto;
+}
+.product-card-quick-pricing__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  padding: .5rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: .86rem;
+}
+.product-card-quick-pricing__row.is-best {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+.product-card-quick-pricing__info {
+  display: grid;
+  gap: .15rem;
+  min-width: 0;
+}
+.product-card-quick-pricing__price {
+  flex: 0 0 auto;
+  text-align: right;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.product-writeoff-form,
+.product-service-expense-form {
+  display: grid;
+  gap: .9rem;
+}
+.product-writeoff-summary,
+.product-service-expense-summary {
+  display: grid;
+  gap: .25rem;
+  padding: .75rem .9rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: .88rem;
+}
+.product-writeoff-form textarea,
+.product-service-expense-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: .5rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  resize: vertical;
+}
+
+@media (max-width: 680px) {
+  .product-card-toolbar-group {
+    display: contents;
+  }
+  .product-card-toolbar-group + .product-card-toolbar-group {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .product-card-quick-pricing__row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .product-card-quick-pricing__price {
+    text-align: left;
+  }
+}

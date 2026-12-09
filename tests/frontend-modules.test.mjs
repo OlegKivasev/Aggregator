@@ -383,9 +383,9 @@ test("frontend shows purchase price below the retail price and discovers brands 
   assert.doesNotMatch(html, /table-column-input" type="checkbox" value="price"/);
   assert.match(app, /let sortState = \{ key: "markupPrice", direction: "ascending" \}/);
   assert.match(app, /class="main-result-purchase-price"/);
-  assert.match(app, /state\.key === "markupPrice" && comparison === 0/);
+  assert.match(app, /\(state\.key === "markupPrice" \|\| state\.key === "price"\) && comparison === 0/);
   assert.match(app, /compareDeliveryDates\(left, right\)/);
-  assert.match(app, /compareDeliveryDatesThenPrice\(left, right\)/);
+  assert.match(app, /compareDeliveryDatesThenPrice\(left, right, compareSupplierPriority\)/);
   assert.match(html, /id="article-analogs-modal"/);
   assert.match(html, /id="article-analogs-modal-brands"/);
   assert.match(html, /Выберите один или несколько брендов/);

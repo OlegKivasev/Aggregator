@@ -10,6 +10,7 @@ export const normalizeCartTabs = (value) => {
       || !tab.name.trim() || tab.name.length > 100 || !Array.isArray(tab.itemIds)) return [];
     tabIds.add(tab.id);
     return [{ id: tab.id, name: tab.name.trim(), excludeFromAll: tab.excludeFromAll === true,
+      excludeFromIndicator: tab.excludeFromIndicator === true,
       itemIds: tab.itemIds.slice(0, 500).filter((id) => {
         if (!validId(id) || itemIds.has(id)) return false;
         itemIds.add(id);
@@ -26,6 +27,12 @@ export const cartTabItems = (items, tabs, tabId) => {
   }
   if (tabId !== "all") return items.filter((item) => item.result.supplier === tabId);
   const hidden = new Set(tabs.filter((tab) => tab.excludeFromAll).flatMap((tab) => tab.itemIds));
+  return items.filter((item) => !hidden.has(item.id));
+};
+
+export const cartIndicatorItems = (items, tabs) => {
+  const hidden = new Set(tabs.filter((tab) => tab.excludeFromIndicator).flatMap((tab) => tab.itemIds));
+  if (!hidden.size) return items;
   return items.filter((item) => !hidden.has(item.id));
 };
 

@@ -1132,7 +1132,12 @@
         <p class="supplier-orders-feedback" id="supplier-order-status" role="status"></p>
         <button type="button" class="btn btn-light" id="supplier-order-retry" hidden>Повторить</button>
         <dl class="repair-order-facts" id="supplier-order-facts" hidden></dl>
-        <h3 id="supplier-order-goods-title" hidden>Товары</h3>
+        <div class="supplier-order-goods-head" id="supplier-order-goods-head" hidden>
+          <h3 id="supplier-order-goods-title">Товары</h3>
+          <button type="button" class="btn btn-primary btn-sm supplier-order-add-toggle" id="supplier-order-add-toggle" aria-expanded="false" aria-controls="supplier-order-add-panel">+ Добавить товар</button>
+        </div>
+        <div class="supplier-order-add-panel" id="supplier-order-add-panel" hidden></div>
+        <p class="supplier-orders-feedback supplier-order-mutation-status" id="supplier-order-mutation-status" role="status" aria-live="polite" hidden></p>
         <div class="supplier-orders-frame supplier-orders-goods-frame" id="supplier-order-goods" hidden>
           <table class="supplier-orders-goods" role="table" aria-label="Товары">
             <thead role="rowgroup"><tr role="row" id="supplier-order-columns"></tr></thead>
@@ -1321,6 +1326,15 @@
               <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M7.5 4.25v3.25M12.5 4.25v3.25M5.5 7.5h9v2.25a4.5 4.5 0 0 1-9 0V7.5ZM10 14.25v2.75" /></svg>
               <span class="settings-nav__label">Поставщики</span>
               <span class="settings-nav__badge" id="settings-badge-suppliers" aria-label="Подключено поставщиков"></span>
+            </button>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-supplier-priorities" data-settings-tab="supplier-priorities-settings" aria-controls="supplier-priorities-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M4 5.5h12M4 10h9M4 14.5h6M15.5 8.5v7M13 13l2.5 2.5L18 13" /></svg>
+              <span class="settings-nav__label">Приоритет поставщиков</span>
+            </button>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-product-warnings" data-settings-tab="product-warnings-settings" aria-controls="product-warnings-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3.25 17.25 16H2.75L10 3.25ZM10 8v3.75M10 14h.01" /></svg>
+              <span class="settings-nav__label">Предупреждения</span>
+              <span class="settings-nav__badge" id="settings-badge-warnings" aria-label="Правил предупреждений" hidden></span>
             </button>
             <button type="button" class="settings-nav__item" role="tab" id="settings-tab-nomenclature" data-settings-tab="nomenclature-settings" aria-controls="nomenclature-settings" aria-selected="false">
               <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><ellipse cx="10" cy="5.5" rx="6" ry="2.5" /><path d="M4 5.5v9c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5v-9M4 10c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5" /></svg>
@@ -1607,6 +1621,16 @@
               <p class="settings-drawer__hint">Ширину и выравнивание столбцов можно настроить через правый клик по заголовку таблицы.</p>
             </div>
           </div>
+        </details>
+
+        <details class="suppliers-panel supplier-priorities-settings" id="supplier-priorities-settings" role="tabpanel" aria-labelledby="settings-tab-supplier-priorities" data-admin-only>
+          <summary class="suppliers-panel__summary">Приоритет поставщиков</summary>
+          <div id="supplier-priorities-host"></div>
+        </details>
+
+        <details class="suppliers-panel product-warnings-settings" id="product-warnings-settings" role="tabpanel" aria-labelledby="settings-tab-product-warnings" data-admin-only>
+          <summary class="suppliers-panel__summary">Предупреждения по товарам</summary>
+          <div id="product-warnings-host"></div>
         </details>
 
         <details class="suppliers-panel" id="suppliers-settings" role="tabpanel" aria-labelledby="settings-tab-suppliers" data-admin-only>

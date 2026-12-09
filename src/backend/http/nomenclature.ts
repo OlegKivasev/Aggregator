@@ -20,13 +20,16 @@ import {
   parseBulkEditProductsInput,
   parseCheckSplitBarcodeRequest,
   parseCreateBrandInput,
+  parseLookupByPartRequest,
   parseMergeContextInput,
   parseMergeProductsInput,
   parseReceiptProductInput,
   parseSaveCategoryRulesInput,
+  parseServiceExpenseProductInput,
   parseSplitProductInput,
   parseUpdateBrandInput,
   parseUpdateProductInput,
+  parseWriteOffProductInput,
 } from "../nomenclature/product-edit-contract.ts";
 import { parseAddProductToSupplierOrderInput, parseSupplierOrdersRequest, supplierListCursor } from "../purchasing/supplier-orders-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
@@ -158,7 +161,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[0-8])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|1[0-9]|2[0-9])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -170,7 +173,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-8])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-9])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -308,9 +311,9 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
 
     const productReplacementsRoute = /^\/api\/nomenclature\/products\/([^/]+)\/replacements(?:\/([^/]+))?$/.exec(url.pathname);
     if (productReplacementsRoute) {
-      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
       const [, productIdParam, targetIdParam] = productReplacementsRoute;
       if (targetIdParam === undefined) {
+        if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         onlyMethod("POST");
         const input = parseAddReplacementInput(productIdParam, await jsonBody());
         ensureNomenclatureAccess();
@@ -354,6 +357,13 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         return true;
       }
       onlyMethod("DELETE");
+      const scopeParam = url.searchParams.get("scope");
+      if ([...url.searchParams.keys()].some((key) => key !== "scope")
+        || url.searchParams.getAll("scope").length > 1
+        || (scopeParam !== null && scopeParam !== "one" && scopeParam !== "all")) {
+        throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      }
+      const removeFromAll = scopeParam === "all";
       const ids = parseRemoveReplacementIds(productIdParam, targetIdParam);
       ensureNomenclatureAccess();
       const controller = new AbortController();
@@ -365,6 +375,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           action: "remove",
           productId: ids.productId,
           targetId: ids.targetId,
+          ...(removeFromAll ? { removeFromAll: true } : {}),
           actionId: randomUUID(),
         }, controller.signal);
         if (response.destroyed) return true;
@@ -376,6 +387,8 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         } else {
           serveJson(response, 200, {
             productId: result.productId,
+            ...(result.removedFromAll === undefined ? {} : { removedFromAll: result.removedFromAll }),
+            ...(result.removedCount === undefined ? {} : { removedCount: result.removedCount }),
             replacements: result.replacements,
             stock: result.stock,
             stockDetails: result.stockDetails,
@@ -509,64 +522,21 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       return true;
     }
 
-    if (url.pathname === "/api/nomenclature/category-rules") {
-      if (request.method === "PUT") {
-        if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
-        const input = parseSaveCategoryRulesInput(await jsonBody(512 * 1024));
-        ensureNomenclatureAccess();
-        const controller = new AbortController();
-        const abort = () => controller.abort();
-        response.once("close", abort);
-        const started = performance.now();
-        try {
-          const result = await service.loadProductEdit({
-            action: "saveCategoryRules",
-            rules: input.rules,
-            actionId: randomUUID(),
-          }, controller.signal);
-          if (response.destroyed) return true;
-          ensureNomenclatureAccess();
-          if (result.action !== "saveCategoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует сохранению правил категорий.");
-          if (!result.ok) throw new NomenclatureError(409, "category_rules_save_failed", result.error || "Не удалось сохранить правила категорий в 1С.");
-          response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="save-category-rules"`);
-          serveJson(response, 200, { ok: true, rules: result.rules ?? [] });
-        } finally { response.removeListener("close", abort); }
-        return true;
-      }
-      onlyMethod("GET", "PUT");
-      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+    if (url.pathname === "/api/nomenclature/lookup-by-part") {
+      onlyMethod("GET");
+      const query = parseLookupByPartRequest(url.searchParams);
       ensureNomenclatureAccess();
       const controller = new AbortController();
       const abort = () => controller.abort();
       response.once("close", abort);
       const started = performance.now();
       try {
-        const result = await service.loadProductEdit({ action: "categoryRules" }, controller.signal);
+        const result = await service.loadProductEdit({ action: "lookupByPart", ...query }, controller.signal);
         if (response.destroyed) return true;
         ensureNomenclatureAccess();
-        if (result.action !== "categoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению правил категорий.");
-        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="category-rules"`);
-        serveJson(response, 200, { rules: result.rules });
-      } finally { response.removeListener("close", abort); }
-      return true;
-    }
-
-    if (url.pathname === "/api/nomenclature/category-rules/reset") {
-      onlyMethod("POST");
-      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
-      ensureNomenclatureAccess();
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      response.once("close", abort);
-      const started = performance.now();
-      try {
-        const result = await service.loadProductEdit({ action: "resetCategoryRules", actionId: randomUUID() }, controller.signal);
-        if (response.destroyed) return true;
-        ensureNomenclatureAccess();
-        if (result.action !== "resetCategoryRules") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует заполнению заготовок правил категорий.");
-        if (!result.ok) throw new NomenclatureError(409, "category_rules_reset_failed", result.error || "Не удалось заполнить заготовки правил категорий в 1С.");
-        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="reset-category-rules"`);
-        serveJson(response, 200, { ok: true, rules: result.rules ?? [], missingCount: result.missingCount ?? 0 });
+        if (result.action !== "lookupByPart") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует поиску карточки.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="lookupByPart"`);
+        serveJson(response, 200, { items: result.items });
       } finally { response.removeListener("close", abort); }
       return true;
     }
@@ -770,6 +740,164 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
             ...(result.purchasePrice === undefined ? {} : { purchasePrice: result.purchasePrice }),
             ...(result.retailPrice === undefined ? {} : { retailPrice: result.retailPrice }),
             ...(result.prices === undefined ? {} : { prices: result.prices }),
+            replacements: result.replacements ?? [],
+            stock: result.stock ?? 0,
+            stockDetails: result.stockDetails,
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productWriteOffContextRoute = /^\/api\/nomenclature\/products\/([^/]+)\/write-off-context$/.exec(url.pathname);
+    if (productWriteOffContextRoute) {
+      onlyMethod("GET");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const productId = parseUuid(productWriteOffContextRoute[1]);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "writeOffContext", productId }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "writeOffContext") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению данных списания.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="writeOffContext"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "write_off_failed", message: result.error || "Не удалось получить данные для списания товара." });
+        } else {
+          serveJson(response, 200, {
+            product: result.product,
+            locations: result.locations ?? [],
+            reasons: result.reasons ?? [],
+            defaultReasonId: result.defaultReasonId ?? null,
+            suppliers: result.suppliers ?? [],
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productWriteOffRoute = /^\/api\/nomenclature\/products\/([^/]+)\/write-off$/.exec(url.pathname);
+    if (productWriteOffRoute) {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseWriteOffProductInput(productWriteOffRoute[1], await jsonBody());
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "writeOffProduct",
+          productId: input.productId,
+          actionId: randomUUID(),
+          organizationId: input.organizationId,
+          warehouseId: input.warehouseId,
+          ...(input.cellId ? { cellId: input.cellId } : {}),
+          quantity: input.quantity,
+          reasonId: input.reasonId,
+          ...(input.supplierId ? { supplierId: input.supplierId } : {}),
+          comment: input.comment,
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "writeOffProduct") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует списанию товара.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="writeOffProduct"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "write_off_failed", message: result.error || "Не удалось провести списание в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            productId: result.productId,
+            documentNumber: result.documentNumber ?? "",
+            quantity: result.quantity ?? input.quantity,
+            reasonName: result.reasonName ?? "",
+            organizationName: result.organizationName ?? "",
+            warehouseName: result.warehouseName ?? "",
+            replacements: result.replacements ?? [],
+            stock: result.stock ?? 0,
+            stockDetails: result.stockDetails,
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productServiceExpenseContextRoute = /^\/api\/nomenclature\/products\/([^/]+)\/service-expense-context$/.exec(url.pathname);
+    if (productServiceExpenseContextRoute) {
+      onlyMethod("GET");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const productId = parseUuid(productServiceExpenseContextRoute[1]);
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "serviceExpenseContext", productId }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "serviceExpenseContext") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению данных перемещения на расходы.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="serviceExpenseContext"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "service_expense_failed", message: result.error || "Не удалось получить данные для перемещения на расходы." });
+        } else {
+          serveJson(response, 200, {
+            product: result.product,
+            locations: result.locations ?? [],
+            expenseAccounts: result.expenseAccounts ?? [],
+            defaultExpenseAccountId: result.defaultExpenseAccountId ?? null,
+            directions: result.directions ?? [],
+            defaultDirectionId: result.defaultDirectionId ?? null,
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productServiceExpenseRoute = /^\/api\/nomenclature\/products\/([^/]+)\/service-expense$/.exec(url.pathname);
+    if (productServiceExpenseRoute) {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseServiceExpenseProductInput(productServiceExpenseRoute[1], await jsonBody());
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "serviceExpenseProduct",
+          productId: input.productId,
+          actionId: randomUUID(),
+          organizationId: input.organizationId,
+          warehouseId: input.warehouseId,
+          ...(input.cellId ? { cellId: input.cellId } : {}),
+          quantity: input.quantity,
+          expenseAccountId: input.expenseAccountId,
+          ...(input.directionId ? { directionId: input.directionId } : {}),
+          comment: input.comment,
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "serviceExpenseProduct") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует перемещению на расходы.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="serviceExpenseProduct"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "service_expense_failed", message: result.error || "Не удалось провести перемещение на расходы в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            productId: result.productId,
+            documentNumber: result.documentNumber ?? "",
+            quantity: result.quantity ?? input.quantity,
+            expenseAccountName: result.expenseAccountName ?? "",
+            directionName: result.directionName ?? "",
+            organizationName: result.organizationName ?? "",
+            warehouseName: result.warehouseName ?? "",
             replacements: result.replacements ?? [],
             stock: result.stock ?? 0,
             stockDetails: result.stockDetails,

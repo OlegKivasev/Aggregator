@@ -16,7 +16,10 @@ export type SupplierOrdersRequest =
   | { view: "order"; id: string }
   | { view: "counterparties"; query: string; id: string | null }
   | { view: "users" }
-  | { view: "addProduct"; orderId: string; productId: string; quantity: number; price?: number | null; returnDays?: number | null; expectedDate?: string | null; userId: string | null; userName: string; actionId: string };
+  | { view: "addProduct"; orderId: string; productId: string; quantity: number; price?: number | null; returnDays?: number | null; expectedDate?: string | null; returnOrder?: boolean; userId: string | null; userName: string; actionId: string }
+  | { view: "updateProduct"; orderId: string; lineNumber: number; productId: string; quantity: number; price?: number | null; returnDays?: number | null; expectedDate?: string | null; userId: string | null; userName: string; actionId: string }
+  | { view: "removeProduct"; orderId: string; lineNumber: number; productId: string; userId: string | null; userName: string; actionId: string }
+  | { view: "searchProducts"; search: string };
 
 export interface SupplierCounterparty { id: string; name: string; taxId: string }
 export interface OneCUser { id: string; name: string }
@@ -34,7 +37,8 @@ interface Product {
   article: string;
   quantity: number;
 }
-interface OrderProduct extends Product {
+export interface OrderProduct extends Product {
+  lineNumber?: number;
   productId?: string;
   stockDetails?: StockDetails;
   stock: number;
@@ -44,13 +48,23 @@ interface OrderProduct extends Product {
   returnDays: number;
   expectedDate: string | null;
 }
+export type SupplierOrderDetails = Summary & { market: boolean; contract: string; products: OrderProduct[] };
+export interface SupplierOrderSearchProduct {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+}
 export type SupplierOrdersResult =
   | { view: "list"; orders: Summary[]; hasMore: boolean }
   | { view: "listPage"; orders: Summary[]; hasMore: boolean; lastValue?: SortValue }
-  | { view: "order"; id: string; order: (Summary & { market: boolean; contract: string; products: OrderProduct[] }) | null }
+  | { view: "order"; id: string; order: SupplierOrderDetails | null }
   | { view: "counterparties"; counterparties: SupplierCounterparty[] }
   | { view: "users"; users: OneCUser[] }
-  | { view: "addProduct"; orderId: string; productId: string; added: boolean; posted: boolean; orderNumber: string; quantity: number; warning: string; error: string };
+  | { view: "addProduct"; orderId: string; productId: string; added: boolean; posted: boolean; orderNumber: string; quantity: number; warning: string; error: string; order?: SupplierOrderDetails | null }
+  | { view: "updateProduct"; orderId: string; ok: boolean; posted: boolean; warning: string; error: string; order?: SupplierOrderDetails | null }
+  | { view: "removeProduct"; orderId: string; ok: boolean; posted: boolean; warning: string; error: string; order?: SupplierOrderDetails | null }
+  | { view: "searchProducts"; items: SupplierOrderSearchProduct[] };
 
 export function parseAddProductToSupplierOrderInput(value: unknown): {
   orderId: string;
@@ -96,6 +110,70 @@ export function parseAddProductToSupplierOrderInput(value: unknown): {
     ...(returnDays === undefined ? {} : { returnDays }),
     ...(expectedDate === undefined ? {} : { expectedDate }),
   };
+}
+
+export function parseUpdateSupplierOrderLineInput(orderIdRaw: string, lineNumberRaw: string, value: unknown): {
+  orderId: string;
+  lineNumber: number;
+  productId: string;
+  quantity: number;
+  price?: number | null;
+  returnDays?: number | null;
+  expectedDate?: string | null;
+} {
+  const orderId = parseUuid(orderIdRaw);
+  if (!/^[1-9]\d{0,5}$/.test(lineNumberRaw)) {
+    throw new NomenclatureError(400, "invalid_supplier_orders", "Некорректный номер строки заказа.");
+  }
+  const lineNumber = Number(lineNumberRaw);
+  const data = objectFields(value, ["productId", "quantity", "price", "returnDays", "expectedDate"]);
+  const productId = parseUuid(data.productId);
+  const quantity = data.quantity;
+  if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1_000_000) {
+    throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректное количество товара.");
+  }
+  let price: number | null | undefined;
+  if (data.price !== undefined) {
+    if (data.price === null) price = null;
+    else if (typeof data.price !== "number" || !Number.isFinite(data.price) || data.price <= 0 || data.price > 1e12) {
+      throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректную цену товара.");
+    } else price = data.price;
+  }
+  let returnDays: number | null | undefined;
+  if (data.returnDays !== undefined) {
+    if (data.returnDays === null) returnDays = null;
+    else if (typeof data.returnDays !== "number" || !Number.isSafeInteger(data.returnDays) || data.returnDays < 0 || data.returnDays > 9999) {
+      throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректное количество дней на возврат.");
+    } else returnDays = data.returnDays;
+  }
+  let expectedDate: string | null | undefined;
+  if (data.expectedDate !== undefined) {
+    if (data.expectedDate === null || data.expectedDate === "") expectedDate = null;
+    else if (typeof data.expectedDate !== "string" || !validCalendarDate(data.expectedDate)) {
+      throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректную дату поступления.");
+    } else expectedDate = data.expectedDate;
+  }
+  return {
+    orderId,
+    lineNumber,
+    productId,
+    quantity,
+    ...(price === undefined ? {} : { price }),
+    ...(returnDays === undefined ? {} : { returnDays }),
+    ...(expectedDate === undefined ? {} : { expectedDate }),
+  };
+}
+
+export function parseRemoveSupplierOrderLineInput(orderIdRaw: string, lineNumberRaw: string, productIdRaw: unknown): {
+  orderId: string;
+  lineNumber: number;
+  productId: string;
+} {
+  const orderId = parseUuid(orderIdRaw);
+  if (!/^[1-9]\d{0,5}$/.test(lineNumberRaw)) {
+    throw new NomenclatureError(400, "invalid_supplier_orders", "Некорректный номер строки заказа.");
+  }
+  return { orderId, lineNumber: Number(lineNumberRaw), productId: parseUuid(productIdRaw) };
 }
 
 const invalid = () => new NomenclatureError(400, "invalid_supplier_orders", "Некорректные данные заказа поставщику.");
@@ -157,8 +235,14 @@ export function supplierListCursor(read: Extract<SupplierOrdersRequest, { view: 
 export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, result: SupplierOrdersResult): void {
   if (read.view !== result.view) throw invalid();
   if (read.view === "users" && result.view === "users") return;
+  if (read.view === "searchProducts" && result.view === "searchProducts") return;
   if (read.view === "addProduct" && result.view === "addProduct") {
     if (read.orderId !== result.orderId || read.productId !== result.productId) throw invalid();
+    return;
+  }
+  if ((read.view === "updateProduct" && result.view === "updateProduct")
+    || (read.view === "removeProduct" && result.view === "removeProduct")) {
+    if (read.orderId !== result.orderId) throw invalid();
     return;
   }
   if (read.view === "counterparties" && result.view === "counterparties") {
@@ -170,7 +254,9 @@ export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, resu
     return;
   }
   if (read.view === "order" || result.view === "order" || read.view === "counterparties" || result.view === "counterparties"
-    || read.view === "users" || result.view === "users" || read.view === "addProduct" || result.view === "addProduct") return;
+    || read.view === "users" || result.view === "users" || read.view === "addProduct" || result.view === "addProduct"
+    || read.view === "updateProduct" || result.view === "updateProduct" || read.view === "removeProduct" || result.view === "removeProduct"
+    || read.view === "searchProducts" || result.view === "searchProducts") return;
   const afterId = read.after?.id;
   if (afterId && result.orders.some((order) => order.id === afterId)) throw invalid();
   const previousDate = read.view === "list" ? read.after?.date : undefined;
@@ -216,9 +302,45 @@ function products<T>(value: unknown, parse: (item: unknown) => T): T[] {
   return value.map(parse);
 }
 
+function parseOrderDetails(rawOrder: unknown, expectedId: string): SupplierOrderDetails | null {
+  if (rawOrder === null || rawOrder === undefined) return null;
+  const item = objectFields(rawOrder, [...summaryFields, "market", "contract", "products"]);
+  const header = summary(item);
+  if (header.id !== expectedId || typeof item.market !== "boolean") throw invalid();
+  const market = item.market;
+  const lines = products(item.products, (value): OrderProduct => {
+    const line = objectFields(value, [...productFields, "lineNumber", "productId", "stock", "receipt", "price", "amount", "returnDays", "expectedDate", "stockDetails"]);
+    const price = optionalNumber(line.price);
+    const amount = optionalNumber(line.amount);
+    if (market && (price !== null || amount !== null) || !Number.isSafeInteger(line.returnDays) || Number(line.returnDays) < 0
+      || line.expectedDate !== null && !validCalendarDate(line.expectedDate)) throw invalid();
+    if (line.lineNumber !== undefined && (!Number.isSafeInteger(line.lineNumber) || Number(line.lineNumber) < 1)) throw invalid();
+    const stock = number(line.stock);
+    return { ...product(line), stock, receipt: text(line.receipt, 100), price, amount,
+      ...(line.lineNumber === undefined ? {} : { lineNumber: Number(line.lineNumber) }),
+      ...(line.productId === undefined ? {} : { productId: parseUuid(line.productId) }),
+      ...(line.stockDetails === undefined ? {} : { stockDetails: parseStockDetails(line.stockDetails, stock, () => { throw invalid(); }) }),
+      returnDays: Number(line.returnDays), expectedDate: line.expectedDate };
+  });
+  const contract = text(item.contract, 500);
+  if (!market && (contract || (header.amount !== null) !== lines.some((line) => line.price !== null))) throw invalid();
+  return { ...header, market, contract, products: lines };
+}
+
 export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult {
   const data = objectFields(value, ["view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
-    "users", "orderId", "productId", "added", "posted", "orderNumber", "quantity", "warning", "error"]);
+    "users", "orderId", "productId", "added", "ok", "posted", "orderNumber", "quantity", "warning", "error", "items"]);
+  if (data.view === "searchProducts") {
+    objectFields(value, ["view", "items"]);
+    if (!Array.isArray(data.items) || data.items.length > 50) throw invalid();
+    const items = data.items.map((entry) => {
+      const item = objectFields(entry, ["id", "name", "article", "brand"]);
+      const name = text(item.name, 500);
+      if (!name) throw invalid();
+      return { id: parseUuid(item.id), name, article: text(item.article, 100), brand: text(item.brand, 150) };
+    });
+    return { view: "searchProducts", items };
+  }
   if (data.view === "users") {
     objectFields(value, ["view", "users"]);
     if (!Array.isArray(data.users) || data.users.length > 200) throw invalid();
@@ -232,13 +354,15 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
     return { view: "users", users };
   }
   if (data.view === "addProduct") {
-    const item = objectFields(value, ["view", "orderId", "productId", "added", "posted", "orderNumber", "quantity", "warning", "error"]);
+    const item = objectFields(value, ["view", "orderId", "productId", "added", "posted", "orderNumber", "quantity", "warning", "error", "order"]);
     if (typeof item.added !== "boolean" || typeof item.posted !== "boolean") throw invalid();
     const qty = number(item.quantity);
     if (qty < 0 || (item.added && qty <= 0)) throw invalid();
+    const orderId = parseUuid(item.orderId);
+    const parsedOrder = item.order === undefined ? undefined : parseOrderDetails(item.order, orderId);
     return {
       view: "addProduct",
-      orderId: parseUuid(item.orderId),
+      orderId,
       productId: parseUuid(item.productId),
       added: item.added,
       posted: item.posted,
@@ -246,6 +370,22 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
       quantity: qty,
       warning: text(item.warning, 500),
       error: text(item.error, 500),
+      ...(parsedOrder === undefined ? {} : { order: parsedOrder }),
+    };
+  }
+  if (data.view === "updateProduct" || data.view === "removeProduct") {
+    const item = objectFields(value, ["view", "orderId", "ok", "posted", "warning", "error", "order"]);
+    if (typeof item.ok !== "boolean" || typeof item.posted !== "boolean") throw invalid();
+    const orderId = parseUuid(item.orderId);
+    const parsedOrder = item.order === undefined ? undefined : parseOrderDetails(item.order, orderId);
+    return {
+      view: data.view,
+      orderId,
+      ok: item.ok,
+      posted: item.posted,
+      warning: text(item.warning, 500),
+      error: text(item.error, 500),
+      ...(parsedOrder === undefined ? {} : { order: parsedOrder }),
     };
   }
   if (data.view === "counterparties") {
@@ -278,24 +418,5 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
   const id = parseUuid(data.id);
   if (data.view !== "order") throw invalid();
   objectFields(value, ["view", "id", "order"]);
-  if (data.order === null) return { view: "order", id, order: null };
-  const item = objectFields(data.order, [...summaryFields, "market", "contract", "products"]);
-  const header = summary(item);
-  if (header.id !== id || typeof item.market !== "boolean") throw invalid();
-  const market = item.market;
-  const lines = products(item.products, (value): OrderProduct => {
-    const line = objectFields(value, [...productFields, "productId", "stock", "receipt", "price", "amount", "returnDays", "expectedDate", "stockDetails"]);
-    const price = optionalNumber(line.price);
-    const amount = optionalNumber(line.amount);
-    if (market && (price !== null || amount !== null) || !Number.isSafeInteger(line.returnDays) || Number(line.returnDays) < 0
-      || line.expectedDate !== null && !validCalendarDate(line.expectedDate)) throw invalid();
-    const stock = number(line.stock);
-    return { ...product(line), stock, receipt: text(line.receipt, 100), price, amount,
-      ...(line.productId === undefined ? {} : { productId: parseUuid(line.productId) }),
-      ...(line.stockDetails === undefined ? {} : { stockDetails: parseStockDetails(line.stockDetails, stock, () => { throw invalid(); }) }),
-      returnDays: Number(line.returnDays), expectedDate: line.expectedDate };
-  });
-  const contract = text(item.contract, 500);
-  if (!market && (contract || (header.amount !== null) !== lines.some((line) => line.price !== null))) throw invalid();
-  return { view: "order", id, order: { ...header, market, contract, products: lines } };
+  return { view: "order", id, order: parseOrderDetails(data.order, id) };
 }

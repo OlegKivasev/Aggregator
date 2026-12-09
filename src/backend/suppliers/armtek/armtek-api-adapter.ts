@@ -268,7 +268,12 @@ function armtekStoreItems(response: { ARRAY?: ArmtekStoreItem | ArmtekStoreItem[
   return Array.isArray(response) ? response : toArray(response.ARRAY);
 }
 
-export async function requestArmtek<T>(
+export interface ArmtekEnvelope<T> {
+  resp: T;
+  messages: Array<{ TYPE?: string; TEXT?: string }>;
+}
+
+export async function requestArmtekEnvelope<T>(
   path: string,
   credentials: ArmtekCredentials,
   options: {
@@ -276,7 +281,7 @@ export async function requestArmtek<T>(
     params?: URLSearchParams;
     signal?: AbortSignal;
   },
-): Promise<T> {
+): Promise<ArmtekEnvelope<T>> {
   const url = new URL(`${armtekApiBaseUrl.replace(/\/$/, "")}/${path.replace(/^\//, "")}`);
   url.searchParams.set("format", "json");
 
@@ -351,7 +356,10 @@ export async function requestArmtek<T>(
       throw new SupplierIntegrationError("Armtek API returned an empty response", { diagnosticCode: "armtek_empty_response" });
     }
 
-    return payload.RESP;
+    return {
+      resp: payload.RESP,
+      messages: Array.isArray(payload.MESSAGES) ? payload.MESSAGES : [],
+    };
   } catch (error) {
     if (requestSignal.signal.aborted) throw requestSignal.signal.reason;
     throw error;
@@ -360,11 +368,25 @@ export async function requestArmtek<T>(
   }
 }
 
+export async function requestArmtek<T>(
+  path: string,
+  credentials: ArmtekCredentials,
+  options: {
+    method: "GET" | "POST";
+    params?: URLSearchParams;
+    signal?: AbortSignal;
+  },
+): Promise<T> {
+  const { resp } = await requestArmtekEnvelope<T>(path, credentials, options);
+  return resp;
+}
+
 export async function resolveArmtekConfig(
   credentials: ArmtekCredentials,
   signal?: AbortSignal,
 ): Promise<ArmtekResolvedConfig> {
   const accountStateGeneration = getArmtekApiAccountStateGeneration();
+  const savedConfig = getArmtekApiAccountState(credentials.login);
   const config = defaultedConfig(credentials);
   let vkorg = config.vkorg;
 
@@ -377,7 +399,7 @@ export async function resolveArmtekConfig(
   }
 
   if (!vkorg) {
-    throw new SupplierIntegrationError("Armtek did not return available VKORG values");
+    throw new SupplierIntegrationError("Armtek did not return available VKORG values", { diagnosticCode: "armtek_vkorg_missing" });
   }
 
   let kunnrRg = config.kunnrRg;
@@ -395,7 +417,7 @@ export async function resolveArmtekConfig(
   }
 
   if (!kunnrRg) {
-    throw new SupplierIntegrationError("Armtek did not return available KUNNR_RG values");
+    throw new SupplierIntegrationError("Armtek did not return available KUNNR_RG values", { diagnosticCode: "armtek_kunnr_missing" });
   }
 
   const resolved = {
@@ -406,7 +428,9 @@ export async function resolveArmtekConfig(
     vbeln: config.vbeln,
     program: config.program,
   };
-  saveArmtekApiAccountState(credentials.login, resolved.vkorg, resolved.kunnrRg, accountStateGeneration);
+  if (savedConfig?.vkorg !== resolved.vkorg || savedConfig?.kunnrRg !== resolved.kunnrRg) {
+    saveArmtekApiAccountState(credentials.login, resolved.vkorg, resolved.kunnrRg, accountStateGeneration);
+  }
   return resolved;
 }
 

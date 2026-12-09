@@ -20,6 +20,16 @@ function formatDate(date) {
   return date ? date.slice(0, 10).split("-").reverse().join(".") : "—";
 }
 
+let sharedAddOrderOpener = null;
+
+export function openAddToSupplierOrderDialog(product, options = {}) {
+  if (!sharedAddOrderOpener) {
+    const controller = createNomenclatureAddOrder({});
+    sharedAddOrderOpener = controller.openDialog;
+  }
+  sharedAddOrderOpener?.(product, options);
+}
+
 export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onMergeProducts } = {}) {
   const menu = document.getElementById("nomenclature-context-menu");
   const menuButton = document.getElementById("nomenclature-context-add-order");
@@ -218,14 +228,30 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
     }
   };
 
-  const openDialog = (product) => {
+  let activeOnAdded = null;
+
+  const openDialog = (product, options = {}) => {
     dialogProduct = product;
+    activeOnAdded = typeof options?.onAdded === "function" ? options.onAdded : null;
     selectedOrderId = "";
     orders = [];
     nextCursor = null;
     submitting = false;
     const article = product.article ? ` (${product.article})` : "";
-    productLabel.textContent = `${product.name}${article}`;
+    productLabel.innerHTML = "";
+    if (product.id) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "product-card-link";
+      btn.dataset.openNomenclaturePart = "1";
+      btn.dataset.partProductId = product.id;
+      btn.dataset.partArticle = product.article || "";
+      btn.dataset.partTitle = product.name || "";
+      btn.textContent = `${product.name}${article}`;
+      productLabel.append(btn);
+    } else {
+      productLabel.textContent = `${product.name}${article}`;
+    }
     qtyInput.value = "1";
     searchInput.value = "";
     if (priceInput) priceInput.value = "";
@@ -348,6 +374,8 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
         : `Товар добавлен в заказ поставщику ${number} (${qtyText} шт.).`;
       dialog.close();
       showToast(notice, Boolean(payload.warning));
+      activeOnAdded?.(addedProduct, payload);
+      activeOnAdded = null;
       onAdded?.(addedProduct, payload);
     } catch (error) {
       status.textContent = error?.name === "TimeoutError"
@@ -367,5 +395,6 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
     }
   });
 
-  return { openMenu, closeMenu };
+  if (!sharedAddOrderOpener) sharedAddOrderOpener = openDialog;
+  return { openMenu, closeMenu, openDialog };
 }

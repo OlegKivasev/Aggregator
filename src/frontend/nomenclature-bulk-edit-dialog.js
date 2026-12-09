@@ -82,9 +82,15 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     for (const item of selectedProducts) {
       const row = document.createElement("li");
       row.className = "nomenclature-interchangeable__item";
-      const name = document.createElement("span");
-      name.className = "nomenclature-interchangeable__name";
+      const name = document.createElement("button");
+      name.type = "button";
+      name.className = "part-card-link nomenclature-interchangeable__name";
       name.textContent = item.name;
+      name.dataset.openNomenclaturePart = "";
+      if (item.id) name.dataset.partProductId = item.id;
+      name.dataset.partArticle = item.article || "";
+      name.dataset.partTitle = item.name || "";
+      name.title = "Открыть карточку товара в 1С";
       row.append(name);
       if (item.article) {
         const article = document.createElement("span");

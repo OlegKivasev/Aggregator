@@ -4,7 +4,7 @@ import type { ArmtekOrderReceipt, OrderGroupResult } from "../../purchasing/orde
 import type { ArmtekCredentials } from "../../types.ts";
 import { createBoundedAbortSignal } from "../../abort.ts";
 import { SupplierIntegrationError } from "../errors.ts";
-import { getArmtekRetryAfterMs, requestArmtek, resolveArmtekConfig } from "./armtek-api-adapter.ts";
+import { getArmtekRetryAfterMs, requestArmtek, requestArmtekEnvelope, resolveArmtekConfig } from "./armtek-api-adapter.ts";
 import type { OrderHistory, OrderHistoryItem, OrderHistoryOrder } from "../../purchasing/order-history-contract.ts";
 import { finishOrderHistory, historyDate, historyNumber, historyText } from "../../purchasing/order-history-values.ts";
 
@@ -72,19 +72,55 @@ function armtekPosition(value: unknown): string | undefined {
     ? text.replace(/^0+/, "") : undefined;
 }
 
-function armtekReportRows(payload: unknown): Record<string, unknown>[] {
+const armtekNoDataMessagePattern = /(?:данн\S*\s+не\s+найден|заказ\S*\s+не\s+найден|позиц\S*\s+не\s+найден|нет\s+данных|ничего\s+не\s+найдено|не\s+найдено\s+ни\s+одного|no\s+data\s+found)/iu;
+
+function hasArmtekNoDataMessage(messages?: ReadonlyArray<{ TYPE?: string; TEXT?: string }>): boolean {
+  return Boolean(messages?.some((msg) => typeof msg?.TEXT === "string" && armtekNoDataMessagePattern.test(msg.TEXT)));
+}
+
+function isArmtekZeroSummary(payload: Record<string, unknown>): boolean {
+  const inf = payload.INF;
+  const entries = Array.isArray(inf) ? inf : inf && typeof inf === "object" ? [inf] : [];
+  if (!entries.length) return false;
+  return entries.every((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    const num = historyNumber((entry as Record<string, unknown>).NUM);
+    return num === 0;
+  });
+}
+
+function armtekReportRows(payload: unknown, messages?: ReadonlyArray<{ TYPE?: string; TEXT?: string }>): Record<string, unknown>[] {
+  // Armtek's PHP REST API returns RESP: [] when a date period has zero orders.
+  if (Array.isArray(payload) && payload.length === 0) {
+    return [];
+  }
+  if ((payload === "" || payload === null) && hasArmtekNoDataMessage(messages)) {
+    return [];
+  }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new SupplierIntegrationError("Armtek order history is invalid", { diagnosticCode: "armtek_history_invalid" });
   }
-  const data = (payload as { DATA?: unknown }).DATA;
-  if (!Array.isArray(data)) {
+  const record = payload as Record<string, unknown>;
+  const data = record.DATA;
+  if (data === undefined || data === null || data === "") {
+    if (isArmtekZeroSummary(record) || hasArmtekNoDataMessage(messages)) {
+      return [];
+    }
     throw new SupplierIntegrationError("Armtek order history data is invalid", { diagnosticCode: "armtek_history_data_invalid" });
   }
-  if (data.some((row) => !row || typeof row !== "object" || Array.isArray(row)
+  const rows = Array.isArray(data)
+    ? data
+    : typeof data === "object" && !Array.isArray(data) && historyText((data as Record<string, unknown>).ORDER, 100)
+      ? [data]
+      : null;
+  if (!rows) {
+    throw new SupplierIntegrationError("Armtek order history data is invalid", { diagnosticCode: "armtek_history_data_invalid" });
+  }
+  if (rows.some((row) => !row || typeof row !== "object" || Array.isArray(row)
     || !historyText((row as Record<string, unknown>).ORDER, 100))) {
     throw new SupplierIntegrationError("Armtek order history item is invalid", { diagnosticCode: "armtek_history_item_invalid" });
   }
-  return data;
+  return rows as Record<string, unknown>[];
 }
 
 function armtekReturnDocument(row: Record<string, unknown>): boolean {
@@ -146,7 +182,9 @@ function applyArmtekReturn(item: OrderHistoryItem, returned: number) {
 const defaultArmtekHistoryRetryDelaysMs = [120, 180, 250, 350, 450, 600, 750, 900, 1050, 1200, 1400];
 
 function isRetryableArmtekHistoryError(error: unknown): boolean {
-  return error instanceof SupplierIntegrationError && error.diagnosticCode !== "armtek_response_too_large";
+  return error instanceof SupplierIntegrationError
+    && error.diagnosticCode !== "armtek_response_too_large"
+    && error.diagnosticCode !== "armtek_history_currency_unsupported";
 }
 
 async function withArmtekHistoryRetry<T>(
@@ -188,11 +226,14 @@ export async function listArmtekOrderHistory(
   const { vkorg, kunnrRg } = await withArmtekHistoryRetry(() => resolveArmtekConfig(credentials, signal), signal, retryDelaysMs);
   const reportParams = { VKORG: vkorg, KUNNR_RG: kunnrRg, SCRDATE: from.replaceAll("-", ""), ECRDATE: to.replaceAll("-", ""),
     TYPEZK_SALE: "1", KURR_LOGIN: "1" };
-  const report = (path: string, includeReturns: "0" | "1") => requestArmtek<unknown>(`ws_reports/${path}`, credentials, {
+  const report = (path: string, includeReturns: "0" | "1") => requestArmtekEnvelope<unknown>(`ws_reports/${path}`, credentials, {
     method: "POST", signal, params: new URLSearchParams({ ...reportParams, TYPEZK_RETN: includeReturns }),
   });
-  const rows = await withArmtekHistoryRetry(async () => armtekReportRows(await report("getOrderPositionsReportByDate2", "1")), signal, retryDelaysMs);
-  const history = parseArmtekHistoryRows(rows);
+  const { rows, history } = await withArmtekHistoryRetry(async () => {
+    const envelope = await report("getOrderPositionsReportByDate2", "1");
+    const parsedRows = armtekReportRows(envelope.resp, envelope.messages);
+    return { rows: parsedRows, history: parseArmtekHistoryRows(parsedRows) };
+  }, signal, retryDelaysMs);
   const returnParts = new Set(rows.filter(armtekReturnDocument).map((row) => armtekPartKey(row.PIN, row.BRAND)));
   if (!returnParts.size) return history;
 
@@ -214,7 +255,10 @@ export async function listArmtekOrderHistory(
   if (!candidates.size) return history;
 
   const invoiceNumbers = new Set<string>();
-  const orderReportRows = await withArmtekHistoryRetry(async () => armtekReportRows(await report("getOrderReportByDate", "0")), signal, retryDelaysMs);
+  const orderReportRows = await withArmtekHistoryRetry(async () => {
+    const envelope = await report("getOrderReportByDate", "0");
+    return armtekReportRows(envelope.resp, envelope.messages);
+  }, signal, retryDelaysMs);
   for (const row of orderReportRows) {
     const number = armtekPosition(row.ORDER);
     const invoice = historyText(row.INVOICE, 10);
@@ -227,10 +271,10 @@ export async function listArmtekOrderHistory(
     const items = await withArmtekHistoryRetry(async () => {
       const response = await requestArmtek<{ ITEMS?: unknown }>("ws_invoice/getInvoice", credentials, { method: "GET", signal,
         params: new URLSearchParams({ VKORG: vkorg, KUNRG: kunnrRg, INVOICE: invoice, REFLAG: "1" }) });
-      if (!response || !Array.isArray(response.ITEMS)) {
+      if (!response || typeof response !== "object" || Array.isArray(response) || response.ITEMS === undefined || response.ITEMS === null) {
         throw new SupplierIntegrationError("Armtek invoice items are invalid", { diagnosticCode: "armtek_invoice_invalid" });
       }
-      return response.ITEMS;
+      return array(response.ITEMS) as Array<Record<string, unknown>>;
     }, signal, retryDelaysMs);
     const seen = new Map<string, { item: OrderHistoryItem; returned: number }>();
     for (const row of items) {

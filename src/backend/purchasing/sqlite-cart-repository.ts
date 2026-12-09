@@ -14,6 +14,7 @@ export interface CartTab {
   id: string;
   name: string;
   excludeFromAll: boolean;
+  excludeFromIndicator?: boolean;
   itemIds: string[];
 }
 
