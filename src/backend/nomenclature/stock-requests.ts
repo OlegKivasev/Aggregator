@@ -24,14 +24,28 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
   options?.productEdit?.action === "updateBrand" ? brandUpdateTtl
     : options?.productEdit?.action === "splitProduct"
       || options?.productEdit?.action === "mergeProducts"
-      || options?.productEdit?.action === "receiptProduct" ? splitProductTtl
+      || options?.productEdit?.action === "receiptProduct"
+      || options?.productEdit?.action === "writeOffProduct"
+      || options?.productEdit?.action === "serviceExpenseProduct"
+      || options?.supplierOrders?.view === "updateProduct"
+      || options?.supplierOrders?.view === "removeProduct" ? splitProductTtl
     : ttl;
 
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
   const purchase = options?.supplierOrders;
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
-  return options?.productEdit?.action === "receiptContext"
+  const removeFromAllReplacement = options?.replacements?.action === "remove" && options.replacements.removeFromAll === true;
+  return options?.productEdit?.action === "writeOffContext"
+    || options?.productEdit?.action === "writeOffProduct"
+    || options?.productEdit?.action === "serviceExpenseContext"
+    || options?.productEdit?.action === "serviceExpenseProduct"
+    || options?.productEdit?.action === "lookupByPart"
+    || purchase?.view === "updateProduct"
+    || purchase?.view === "removeProduct"
+    || purchase?.view === "searchProducts"
+    || removeFromAllReplacement ? 29
+    : options?.productEdit?.action === "receiptContext"
     || options?.productEdit?.action === "receiptProduct" ? 28
     : options?.certificates ? 27
     : options?.personnel ? 26

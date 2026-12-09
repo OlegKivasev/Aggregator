@@ -8,7 +8,7 @@ export type ReplacementsRequest =
   | { action: "search"; query: string; excludeId?: string }
   | { action: "add"; productId: string; targetId: string; chain: boolean; actionId: string }
   | { action: "add"; productId: string; barcode: string; chain: boolean; actionId: string }
-  | { action: "remove"; productId: string; targetId: string; actionId: string }
+  | { action: "remove"; productId: string; targetId: string; removeFromAll?: boolean; actionId: string }
   | { action: "link"; productIds: string[]; chain: boolean; actionId: string };
 
 export interface ReplacementItem {
@@ -45,6 +45,8 @@ export type ReplacementsResult =
     productId: string;
     ok: boolean;
     error?: string;
+    removedFromAll?: boolean;
+    removedCount?: number;
     replacements?: ReplacementItem[];
     stock?: number;
     stockDetails?: StockDetails;
@@ -170,7 +172,7 @@ function parseReplacementRow(value: unknown, allowAutomatic: boolean): Replaceme
 }
 
 export function parseReplacementsResult(value: unknown): ReplacementsResult {
-  const fields = objectFields(value, ["action", "items", "productId", "ok", "error", "candidates", "addedProduct", "linkedCount", "replacements", "stock", "stockDetails"]);
+  const fields = objectFields(value, ["action", "items", "productId", "ok", "error", "candidates", "addedProduct", "linkedCount", "removedFromAll", "removedCount", "replacements", "stock", "stockDetails"]);
   const action = fields.action;
   if (action === "search") {
     if (fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined
@@ -247,7 +249,20 @@ export function parseReplacementsResult(value: unknown): ReplacementsResult {
       };
     }
     if (fields.linkedCount !== undefined || fields.addedProduct !== undefined) return invalid();
-    return { action: "remove", productId, ok: true, replacements, stock, stockDetails };
+    if (fields.removedFromAll !== undefined && typeof fields.removedFromAll !== "boolean") return invalid();
+    if (fields.removedCount !== undefined && (!Number.isSafeInteger(fields.removedCount) || Number(fields.removedCount) < 0 || Number(fields.removedCount) > 100000)) {
+      return invalid();
+    }
+    return {
+      action: "remove",
+      productId,
+      ok: true,
+      ...(fields.removedFromAll === undefined ? {} : { removedFromAll: fields.removedFromAll }),
+      ...(fields.removedCount === undefined ? {} : { removedCount: fields.removedCount as number }),
+      replacements,
+      stock,
+      stockDetails,
+    };
   }
   if (action === "link") {
     if (fields.items !== undefined || fields.productId !== undefined || fields.replacements !== undefined

@@ -11,6 +11,81 @@ const tableWidthPreferenceKey = "table-column-widths-v1";
 const tablePreferenceKey = "table-column-settings-v2";
 const markupRulesPreferenceKey = "customer-markup-rules-v1";
 const siteThemePreferenceKey = "site-theme-settings-v1";
+const supplierPrioritiesPreferenceKey = "supplier-priorities-v1";
+const productWarningsPreferenceKey = "product-warning-rules-v1";
+
+const allowedSupplierPriorityIds = [
+  "rossko", "armtek", "part-kom", "stparts", "forum-auto", "autopiter", "motordetal", "mladov",
+] as const;
+
+export type SupplierPriorityId = typeof allowedSupplierPriorityIds[number];
+
+export interface ProductWarningRule {
+  id: string;
+  enabled: boolean;
+  brand: string;
+  keywords: string;
+  article: string;
+  supplier: string;
+  message: string;
+}
+
+function normalizeSupplierPriorities(value: unknown): SupplierPriorityId[] {
+  if (!Array.isArray(value)) throw new GarageValidationError("supplier priorities must be an array");
+  const seen = new Set<SupplierPriorityId>();
+  const result: SupplierPriorityId[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !(allowedSupplierPriorityIds as readonly string[]).includes(item)) {
+      throw new GarageValidationError("invalid supplier id in priorities");
+    }
+    const id = item as SupplierPriorityId;
+    if (!seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  for (const id of allowedSupplierPriorityIds) {
+    if (!seen.has(id)) result.push(id);
+  }
+  return result;
+}
+
+function cleanWarningField(value: unknown, maxLength: number, name: string): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string" || value.length > maxLength || /[\u0000-\u001f\u007f-\u009f]/.test(value)) {
+    throw new GarageValidationError(`${name} is invalid`);
+  }
+  return value.trim();
+}
+
+function normalizeProductWarningRules(value: unknown): ProductWarningRule[] {
+  if (!Array.isArray(value) || value.length > 500) {
+    throw new GarageValidationError("product warning rules are invalid");
+  }
+  const seen = new Set<string>();
+  return value.map((entry) => {
+    if (!isRecord(entry)) throw new GarageValidationError("product warning rule is invalid");
+    const rawId = cleanWarningField(entry.id, 64, "id");
+    const id = rawId || randomUUID();
+    if (seen.has(id)) throw new GarageValidationError("duplicate warning rule id");
+    seen.add(id);
+    const enabled = entry.enabled === undefined ? true : entry.enabled;
+    if (typeof enabled !== "boolean") throw new GarageValidationError("enabled must be boolean");
+    const brand = cleanWarningField(entry.brand, 120, "brand");
+    const keywords = cleanWarningField(entry.keywords, 300, "keywords");
+    const article = cleanWarningField(entry.article, 120, "article");
+    const supplier = cleanWarningField(entry.supplier, 40, "supplier");
+    if (supplier && !(allowedSupplierPriorityIds as readonly string[]).includes(supplier)) {
+      throw new GarageValidationError("supplier is invalid");
+    }
+    const message = cleanWarningField(entry.message, 500, "message");
+    if (!message) throw new GarageValidationError("message is required");
+    if (!brand && !keywords && !article) {
+      throw new GarageValidationError("specify at least brand, keywords, or article");
+    }
+    return { id, enabled, brand, keywords, article, supplier, message };
+  });
+}
 
 export type SiteThemeId = "default" | "new-year";
 
@@ -413,6 +488,40 @@ export class GarageApplicationService {
     this.repository.setUiPreference(siteThemePreferenceKey, JSON.stringify(next));
     this.cachedThemeSettings = next;
     return { ...next };
+  }
+
+  getSupplierPriorities(): SupplierPriorityId[] {
+    const saved = this.repository.getUiPreference(supplierPrioritiesPreferenceKey);
+    if (saved === null) return [...allowedSupplierPriorityIds];
+    try {
+      return normalizeSupplierPriorities(JSON.parse(saved));
+    } catch {
+      return [...allowedSupplierPriorityIds];
+    }
+  }
+
+  setSupplierPriorities(value: unknown): SupplierPriorityId[] {
+    const raw = isRecord(value) && "priorities" in value ? value.priorities : value;
+    const priorities = normalizeSupplierPriorities(raw);
+    this.repository.setUiPreference(supplierPrioritiesPreferenceKey, JSON.stringify(priorities));
+    return priorities;
+  }
+
+  getProductWarningRules(): ProductWarningRule[] {
+    const saved = this.repository.getUiPreference(productWarningsPreferenceKey);
+    if (saved === null) return [];
+    try {
+      return normalizeProductWarningRules(JSON.parse(saved));
+    } catch {
+      return [];
+    }
+  }
+
+  setProductWarningRules(value: unknown): ProductWarningRule[] {
+    const raw = isRecord(value) && "rules" in value ? value.rules : value;
+    const rules = normalizeProductWarningRules(raw);
+    this.repository.setUiPreference(productWarningsPreferenceKey, JSON.stringify(rules));
+    return rules;
   }
 
   close(): void { this.repository.close(); }

@@ -1,0 +1,483 @@
+import { SUPPLIER_LABELS, DEFAULT_SUPPLIER_PRIORITIES } from "./supplier-priorities.js";
+
+let currentRules = [];
+let compiledRules = [];
+
+function normalizeText(value) {
+  return String(value ?? "")
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .replace(/[^a-zа-я0-9\s/+.-]+/giu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function compactArticle(value) {
+  return String(value ?? "").replace(/[^a-z0-9а-я]+/giu, "").toUpperCase();
+}
+
+function normalizeBrand(value) {
+  return String(value ?? "")
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .replace(/[^a-zа-я0-9]+/giu, "");
+}
+
+// Light Russian stemmer so "ремни" matches "Ремень поликлиновый" and "колодки" matches "Колодка тормозная".
+function russianStemVariants(word) {
+  const clean = word.replace(/[^а-яa-z0-9]/giu, "");
+  if (clean.length < 4) return [clean];
+  const variants = new Set([clean]);
+  if (/^[а-я]+$/u.test(clean)) {
+    const stripped = clean.replace(/(?:ами|ями|ому|ему|ого|его|ыми|ими|ать|ять|овать|евать|ов|ев|ей|ой|ом|ем|ам|ям|ах|ях|ую|юю|ия|ие|ий|ый|ой|ая|яя|ое|ее|ые|ие|ы|и|а|я|у|ю|е|о|ь)$/u, "");
+    if (stripped.length >= 3) {
+      variants.add(stripped);
+      // Handle fleeting vowel in Russian nouns like ремень <-> ремн, сальник, кольцо <-> колец.
+      if (stripped.length >= 4) {
+        const noFleeting = stripped.replace(/[ео]([нлрцк])$/u, "$1");
+        if (noFleeting.length >= 3) variants.add(noFleeting);
+      }
+    }
+  }
+  return [...variants];
+}
+
+function compileRule(rule) {
+  const brandNorm = normalizeBrand(rule.brand);
+  const articleCompact = compactArticle(rule.article);
+  const supplier = String(rule.supplier || "").trim();
+  const orGroups = String(rule.keywords || "")
+    .split(",")
+    .map((group) => group.trim())
+    .filter(Boolean)
+    .map((group) => group
+      .split("+")
+      .map((term) => normalizeText(term))
+      .filter(Boolean)
+      .map((term) => {
+        const words = term.split(" ").filter(Boolean);
+        return {
+          raw: term,
+          wordVariants: words.length === 1 ? russianStemVariants(words[0]) : null,
+        };
+      }));
+  return { rule, brandNorm, articleCompact, supplier, orGroups };
+}
+
+function matchesTerm(normTitle, titleWords, term) {
+  if (normTitle.includes(term.raw)) return true;
+  if (!term.wordVariants || !titleWords.length) return false;
+  for (const variant of term.wordVariants) {
+    if (variant.length < 3) continue;
+    for (const word of titleWords) {
+      if (word.startsWith(variant)) return true;
+      const wordStems = russianStemVariants(word);
+      if (wordStems.includes(variant)) return true;
+    }
+  }
+  return false;
+}
+
+function applyRules(list) {
+  currentRules = Array.isArray(list) ? list : [];
+  compiledRules = currentRules.filter((r) => r && r.enabled !== false).map(compileRule);
+  return [...currentRules];
+}
+
+export function getProductWarnings() {
+  return [...currentRules];
+}
+
+export function matchProductWarnings(offer, rulesOverride = null) {
+  const compiled = rulesOverride ? rulesOverride.filter((r) => r && r.enabled !== false).map(compileRule) : compiledRules;
+  if (!compiled.length || !offer) return [];
+  const offerBrand = normalizeBrand(offer.brand);
+  const offerArticle = compactArticle(offer.article);
+  const offerSupplier = String(offer.supplier || "").trim();
+  let normTitle = null;
+  let titleWords = null;
+  const matches = [];
+
+  for (const entry of compiled) {
+    if (entry.supplier && entry.supplier !== offerSupplier) continue;
+    if (entry.brandNorm) {
+      if (!offerBrand || (offerBrand !== entry.brandNorm && !offerBrand.includes(entry.brandNorm))) continue;
+    }
+    if (entry.articleCompact) {
+      if (!offerArticle || offerArticle !== entry.articleCompact) continue;
+    }
+    if (entry.orGroups.length) {
+      if (normTitle === null) {
+        normTitle = normalizeText(offer.title || offer.name || "");
+        titleWords = normTitle ? normTitle.split(" ").filter(Boolean) : [];
+      }
+      const keywordMatched = entry.orGroups.some((andTerms) =>
+        andTerms.every((term) => matchesTerm(normTitle, titleWords, term)),
+      );
+      if (!keywordMatched) continue;
+    }
+    matches.push(entry.rule);
+  }
+  return matches;
+}
+
+let sharedPopover = null;
+let sharedPopoverAnchor = null;
+let sharedPopoverPinned = false;
+let popoverHideTimer = null;
+
+function ensureWarningPopover() {
+  if (sharedPopover) return sharedPopover;
+  const el = document.createElement("div");
+  el.className = "offer-warning-popover";
+  el.setAttribute("role", "tooltip");
+  if (typeof el.showPopover === "function") el.setAttribute("popover", "manual");
+  el.hidden = true;
+  document.body.append(el);
+  el.addEventListener("mouseenter", () => clearTimeout(popoverHideTimer));
+  el.addEventListener("mouseleave", () => { if (!sharedPopoverPinned) scheduleHidePopover(120); });
+  window.addEventListener("scroll", hideWarningPopover, true);
+  window.addEventListener("resize", hideWarningPopover);
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideWarningPopover(); });
+  document.addEventListener("click", (event) => {
+    if (!sharedPopoverAnchor) return;
+    if (event.target.closest?.(".offer-warning-trigger") || event.target.closest?.(".offer-warning-popover")) return;
+    hideWarningPopover();
+  });
+  sharedPopover = el;
+  return el;
+}
+
+export function hideWarningPopover() {
+  clearTimeout(popoverHideTimer);
+  sharedPopoverPinned = false;
+  if (!sharedPopover) return;
+  if (typeof sharedPopover.hidePopover === "function") {
+    try { if (sharedPopover.matches(":popover-open")) sharedPopover.hidePopover(); } catch { /* ignore */ }
+  }
+  sharedPopover.hidden = true;
+  sharedPopoverAnchor = null;
+}
+
+function scheduleHidePopover(ms = 160) {
+  if (sharedPopoverPinned) return;
+  clearTimeout(popoverHideTimer);
+  popoverHideTimer = setTimeout(hideWarningPopover, ms);
+}
+
+function showWarningPopover(anchor, messages, { pinned = false } = {}) {
+  clearTimeout(popoverHideTimer);
+  const pop = ensureWarningPopover();
+  sharedPopoverAnchor = anchor;
+  if (pinned) sharedPopoverPinned = true;
+  pop.innerHTML = "";
+  const title = document.createElement("div");
+  title.className = "offer-warning-popover__title";
+  title.textContent = messages.length > 1 ? "Предупреждения по товару" : "Предупреждение по товару";
+  pop.append(title);
+  for (const msg of messages) {
+    const p = document.createElement("p");
+    p.className = "offer-warning-popover__item";
+    p.textContent = msg;
+    pop.append(p);
+  }
+  pop.hidden = false;
+  if (typeof pop.showPopover === "function") {
+    try {
+      if (pop.matches(":popover-open")) pop.hidePopover();
+      pop.showPopover();
+    } catch { /* fallback */ }
+  }
+  const rect = anchor.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const margin = 10;
+  let left = rect.left + rect.width / 2 - popRect.width / 2;
+  left = Math.max(margin, Math.min(window.innerWidth - popRect.width - margin, left));
+  let top = rect.bottom + 8;
+  if (top + popRect.height > window.innerHeight - margin && rect.top - popRect.height - 8 > margin) {
+    top = rect.top - popRect.height - 8;
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+export function createWarningBadgeElement(matches) {
+  if (!Array.isArray(matches) || !matches.length) return null;
+  const messages = matches.map((r) => r.message).filter(Boolean);
+  if (!messages.length) return null;
+  bindDelegatedWarningBadges();
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "offer-warning-trigger";
+  btn.textContent = "!";
+  btn.setAttribute("aria-label", `Предупреждение: ${messages.join("; ")}`);
+  btn.dataset.warningMessages = JSON.stringify(messages);
+  return btn;
+}
+
+export function renderWarningBadgeHtml(matches) {
+  if (!Array.isArray(matches) || !matches.length) return "";
+  const messages = matches.map((r) => r.message).filter(Boolean);
+  if (!messages.length) return "";
+  const encoded = JSON.stringify(messages).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+  const label = `Предупреждение: ${messages.join("; ")}`.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+  return `<button type="button" class="offer-warning-trigger" data-warning-messages="${encoded}" aria-label="${label}">!</button>`;
+}
+
+let delegatedBound = false;
+export function bindDelegatedWarningBadges() {
+  if (delegatedBound) return;
+  delegatedBound = true;
+  const parseMessages = (btn) => {
+    try {
+      const parsed = JSON.parse(btn.dataset.warningMessages || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  };
+  document.addEventListener("mouseover", (event) => {
+    const btn = event.target?.closest?.(".offer-warning-trigger[data-warning-messages]");
+    if (!btn || sharedPopoverPinned) return;
+    const messages = parseMessages(btn);
+    if (messages.length) showWarningPopover(btn, messages, { pinned: false });
+  });
+  document.addEventListener("mouseout", (event) => {
+    const btn = event.target?.closest?.(".offer-warning-trigger[data-warning-messages]");
+    if (!btn) return;
+    if (event.relatedTarget && btn.contains(event.relatedTarget)) return;
+    scheduleHidePopover(180);
+  });
+  document.addEventListener("focusin", (event) => {
+    const btn = event.target?.closest?.(".offer-warning-trigger[data-warning-messages]");
+    if (!btn || sharedPopoverPinned) return;
+    const messages = parseMessages(btn);
+    if (messages.length) showWarningPopover(btn, messages, { pinned: false });
+  });
+  document.addEventListener("focusout", (event) => {
+    const btn = event.target?.closest?.(".offer-warning-trigger[data-warning-messages]");
+    if (!btn) return;
+    scheduleHidePopover(120);
+  });
+  document.addEventListener("click", (event) => {
+    const btn = event.target?.closest?.(".offer-warning-trigger[data-warning-messages]");
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const messages = parseMessages(btn);
+    if (!messages.length) return;
+    if (sharedPopoverAnchor === btn && sharedPopoverPinned && sharedPopover && !sharedPopover.hidden) {
+      hideWarningPopover();
+    } else {
+      showWarningPopover(btn, messages, { pinned: true });
+    }
+  });
+}
+
+export async function loadProductWarnings() {
+  try {
+    const response = await fetch("/api/ui-preferences/product-warnings", { cache: "no-store" });
+    if (!response.ok) return getProductWarnings();
+    const payload = await response.json();
+    const next = applyRules(payload?.rules);
+    window.dispatchEvent(new CustomEvent("aggregator-product-warnings-changed", { detail: next }));
+    return next;
+  } catch {
+    return getProductWarnings();
+  }
+}
+
+export async function saveProductWarnings(rules) {
+  const response = await fetch("/api/ui-preferences/product-warnings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rules }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload?.message || "Не удалось сохранить предупреждения по товарам.");
+  }
+  const next = applyRules(payload?.rules ?? rules);
+  window.dispatchEvent(new CustomEvent("aggregator-product-warnings-changed", { detail: next }));
+  return next;
+}
+
+export function mountProductWarningsEditor(container) {
+  if (!container) return;
+  let draft = getProductWarnings().map((r) => ({ ...r }));
+  let saving = false;
+
+  const supplierOptions = `<option value="">Любой поставщик</option>` + DEFAULT_SUPPLIER_PRIORITIES
+    .map((id) => `<option value="${id}">${SUPPLIER_LABELS[id] || id}</option>`).join("");
+
+  container.innerHTML = `
+    <div class="product-warnings-editor">
+      <p class="product-warnings-editor__hint">
+        Если товар подходит под условие (бренд, слова в названии и/или артикул), рядом с ним в проценке, корзине и гараже появится значок <span class="offer-warning-sample" aria-hidden="true">!</span> с вашей подсказкой. Слова в названии можно разделять запятой (ИЛИ) или плюсом (И), например: <code>ремни, ГРМ</code>.
+      </p>
+      <div class="product-warnings-form">
+        <div class="product-warnings-form__grid">
+          <label>Бренд <input type="text" data-pw-brand placeholder="Например: Miles" maxlength="120"></label>
+          <label>Слова в названии <input type="text" data-pw-keywords placeholder="Например: ремень, ремни" maxlength="300"></label>
+          <label>Артикул (необязательно) <input type="text" data-pw-article placeholder="Точный артикул" maxlength="120"></label>
+          <label>Поставщик <select data-pw-supplier>${supplierOptions}</select></label>
+        </div>
+        <label class="product-warnings-form__message">
+          Текст предупреждения
+          <input type="text" data-pw-message placeholder="Например: Свистят, клиенты жаловались — лучше не брать" maxlength="500">
+        </label>
+        <div class="product-warnings-form__actions">
+          <button type="button" class="btn btn-primary btn-sm" data-pw-add>Добавить триггер</button>
+          <span class="product-warnings-editor__status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+      <div class="product-warnings-list" aria-label="Список триггеров предупреждений"></div>
+      <div class="product-warnings-test">
+        <span class="product-warnings-test__label">Проверка срабатывания:</span>
+        <input type="text" data-pw-test-brand placeholder="Бренд (Miles)" maxlength="120">
+        <input type="text" data-pw-test-title placeholder="Название (Ремень поликлиновый 6PK1885)" maxlength="300">
+        <span class="product-warnings-test__result" data-pw-test-result></span>
+      </div>
+    </div>
+  `;
+
+  const brandInput = container.querySelector("[data-pw-brand]");
+  const keywordsInput = container.querySelector("[data-pw-keywords]");
+  const articleInput = container.querySelector("[data-pw-article]");
+  const supplierSelect = container.querySelector("[data-pw-supplier]");
+  const messageInput = container.querySelector("[data-pw-message]");
+  const addBtn = container.querySelector("[data-pw-add]");
+  const statusEl = container.querySelector(".product-warnings-editor__status");
+  const listEl = container.querySelector(".product-warnings-list");
+  const testBrand = container.querySelector("[data-pw-test-brand]");
+  const testTitle = container.querySelector("[data-pw-test-title]");
+  const testResult = container.querySelector("[data-pw-test-result]");
+
+  const setStatus = (msg, isError = false) => {
+    statusEl.textContent = msg;
+    statusEl.classList.toggle("is-error", isError);
+  };
+
+  const updateTest = () => {
+    const b = testBrand.value.trim();
+    const t = testTitle.value.trim();
+    if (!b && !t) {
+      testResult.textContent = "";
+      testResult.className = "product-warnings-test__result";
+      return;
+    }
+    const hits = matchProductWarnings({ brand: b, title: t, article: "", supplier: "" }, draft);
+    if (hits.length) {
+      testResult.textContent = `Сработает (!): ${hits.map((h) => h.message).join(" • ")}`;
+      testResult.className = "product-warnings-test__result is-hit";
+    } else {
+      testResult.textContent = "Не сработает";
+      testResult.className = "product-warnings-test__result is-miss";
+    }
+  };
+
+  const persist = async (nextRules, successMsg) => {
+    saving = true;
+    setStatus("Сохраняю…");
+    render();
+    try {
+      draft = (await saveProductWarnings(nextRules)).map((r) => ({ ...r }));
+      setStatus(successMsg);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Ошибка сохранения.", true);
+    } finally {
+      saving = false;
+      render();
+      updateTest();
+    }
+  };
+
+  const render = () => {
+    listEl.innerHTML = "";
+    if (!draft.length) {
+      const empty = document.createElement("p");
+      empty.className = "product-warnings-list__empty";
+      empty.textContent = "Триггеров предупреждений пока нет.";
+      listEl.append(empty);
+    } else {
+      for (const rule of draft) {
+        const card = document.createElement("div");
+        card.className = "product-warning-rule-row" + (rule.enabled ? "" : " is-disabled");
+
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.checked = rule.enabled !== false;
+        toggle.disabled = saving;
+        toggle.title = rule.enabled ? "Отключить триггер" : "Включить триггер";
+        toggle.addEventListener("change", () => {
+          const next = draft.map((item) => item.id === rule.id ? { ...item, enabled: toggle.checked } : item);
+          void persist(next, toggle.checked ? "Триггер включён." : "Триггер отключён.");
+        });
+
+        const body = document.createElement("div");
+        body.className = "product-warning-rule-row__body";
+        const condParts = [];
+        if (rule.brand) condParts.push(`Бренд: ${rule.brand}`);
+        if (rule.keywords) condParts.push(`Название: ${rule.keywords}`);
+        if (rule.article) condParts.push(`Артикул: ${rule.article}`);
+        if (rule.supplier) condParts.push(`Поставщик: ${SUPPLIER_LABELS[rule.supplier] || rule.supplier}`);
+        const condEl = document.createElement("div");
+        condEl.className = "product-warning-rule-row__cond";
+        condEl.textContent = condParts.join(" · ");
+        const msgEl = document.createElement("div");
+        msgEl.className = "product-warning-rule-row__msg";
+        msgEl.textContent = rule.message;
+        body.append(condEl, msgEl);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-outline-danger btn-sm";
+        delBtn.textContent = "Удалить";
+        delBtn.disabled = saving;
+        delBtn.addEventListener("click", () => {
+          const next = draft.filter((item) => item.id !== rule.id);
+          void persist(next, "Триггер удалён.");
+        });
+
+        card.append(toggle, body, delBtn);
+        listEl.append(card);
+      }
+    }
+    addBtn.disabled = saving;
+  };
+
+  addBtn.addEventListener("click", () => {
+    if (saving) return;
+    const brand = brandInput.value.trim();
+    const keywords = keywordsInput.value.trim();
+    const article = articleInput.value.trim();
+    const supplier = supplierSelect.value;
+    const message = messageInput.value.trim();
+    if (!brand && !keywords && !article) {
+      setStatus("Укажите хотя бы бренд, слова в названии или артикул.", true);
+      return;
+    }
+    if (!message) {
+      setStatus("Укажите текст предупреждения.", true);
+      messageInput.focus();
+      return;
+    }
+    const next = [...draft, { id: crypto.randomUUID(), enabled: true, brand, keywords, article, supplier, message }];
+    brandInput.value = "";
+    keywordsInput.value = "";
+    articleInput.value = "";
+    supplierSelect.value = "";
+    messageInput.value = "";
+    void persist(next, "Триггер добавлен.");
+  });
+
+  testBrand.addEventListener("input", updateTest);
+  testTitle.addEventListener("input", updateTest);
+  window.addEventListener("aggregator-product-warnings-changed", (event) => {
+    if (!saving && Array.isArray(event.detail)) {
+      draft = event.detail.map((r) => ({ ...r }));
+      render();
+      updateTest();
+    }
+  });
+
+  render();
+}

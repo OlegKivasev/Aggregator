@@ -12,6 +12,13 @@ import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules
 import { renderProductSplitView } from "./product-split-ui.js?v=split-5";
 import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
 import { renderProductReceiptView } from "./product-receipt-ui.js?v=receipt-1";
+import { renderProductWriteOffView } from "./product-writeoff-ui.js";
+import { renderProductServiceExpenseView } from "./product-service-expense-ui.js";
+import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js";
+import { googleImageSearchUrl } from "./product-row-actions.js";
+import { compareDeliveryDates, formatPrice } from "./result-formatting.js";
+import { compareSupplierPriority, SUPPLIER_LABELS } from "./supplier-priorities.js";
+import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=split-5";
 
 let cachedCategories = null;
@@ -99,6 +106,11 @@ function iconButton(text, paths, action, className = "product-card-action") {
 const ICONS = {
   edit: ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 7.6-7.6Z", "M10.2 4 12.6 6.4"],
   receipt: ["M2.5 5.2 8 2.4l5.5 2.8v5.6L8 13.6l-5.5-2.8V5.2Z", "M8 7.2v3.6", "M6.2 9h3.6"],
+  writeOff: ["M2.5 5.2 8 2.4l5.5 2.8v5.6L8 13.6l-5.5-2.8V5.2Z", "M5.8 9h4.4"],
+  serviceExpense: ["M3 8h9", "M9 4.5 12.5 8 9 11.5", "M3 4v8"],
+  addOrder: ["M3 3h2l1.2 6.5h6.6L14 5H5.5", "M7 13a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z", "M12 13a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z"],
+  pricing: ["M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10Z", "m13.5 13.5-3-3"],
+  photo: ["M2.5 5.5h2l1-1.8h5l1 1.8h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z", "M8 11.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z"],
   split: ["M2.5 8h4l4.5-4.5", "M11 3.5H8.5", "M11 3.5V6", "M6.5 8l4.5 4.5", "M11 12.5H8.5", "M11 12.5V10"],
   merge: ["M2.5 4 6.5 8h7", "M2.5 12 6.5 8", "M10.8 5.3 13.5 8l-2.7 2.7"],
   back: ["M9.8 3.5 5.3 8l4.5 4.5"],
@@ -260,9 +272,19 @@ function createView() {
   let closingForMinimize = false;
   let pendingListRefresh = false;
 
-  const hasAnyDraft = (page) => Boolean(page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit || page.drafts.receipt));
+  const hasAnyDraft = (page) => Boolean(page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit || page.drafts.receipt || page.drafts.writeOff || page.drafts.serviceExpense));
   const computePageBadge = (page) => {
     if (!page) return null;
+    if (page.activeView === "writeOff" || page.drafts?.writeOff) {
+      return page.drafts?.writeOff?.completed
+        ? { text: "Списание · готово", tone: "done" }
+        : { text: "Списание", tone: "writeOff" };
+    }
+    if (page.activeView === "serviceExpense" || page.drafts?.serviceExpense) {
+      return page.drafts?.serviceExpense?.completed
+        ? { text: "Расходы сервиса · готово", tone: "done" }
+        : { text: "Расходы сервиса", tone: "serviceExpense" };
+    }
     if (page.activeView === "receipt" || page.drafts?.receipt) {
       return page.drafts?.receipt?.completed
         ? { text: "Оприходование · готово", tone: "done" }
@@ -295,6 +317,8 @@ function createView() {
     };
     sync(".product-card-edit-trigger", Boolean(page.drafts?.edit), "Есть сохранённый черновик редактирования");
     sync(".product-card-receipt-trigger", Boolean(page.drafts?.receipt && !page.drafts.receipt.completed), "Есть сохранённый черновик оприходования");
+    sync(".product-card-writeoff-trigger", Boolean(page.drafts?.writeOff && !page.drafts.writeOff.completed), "Есть сохранённый черновик списания");
+    sync(".product-card-service-expense-trigger", Boolean(page.drafts?.serviceExpense && !page.drafts.serviceExpense.completed), "Есть сохранённый черновик перемещения на расходы");
     sync(".product-card-split-trigger", Boolean(page.drafts?.split && !page.drafts.split.completed), "Есть сохранённый черновик разделения");
     sync(".product-card-merge-trigger", Boolean(page.drafts?.merge && !page.drafts.merge.completed), "Есть сохранённый черновик объединения");
   };
@@ -306,6 +330,7 @@ function createView() {
   const destroyPage = (page, { flushIfClosed = false } = {}) => {
     if (!page) return;
     page.disarmHidScan?.();
+    page.closeQuickPricing?.();
     if (page === current) {
       cancelBarcodeScanner();
       incomingPopover.close();
@@ -316,6 +341,8 @@ function createView() {
     page.drafts?.split?.view?.abort();
     page.drafts?.merge?.view?.abort();
     page.drafts?.receipt?.view?.abort();
+    page.drafts?.writeOff?.view?.destroy?.();
+    page.drafts?.serviceExpense?.view?.destroy?.();
     page.drafts?.edit?.controller?.abort();
     page.controller.abort();
     if (page.dirtyList) {
@@ -327,6 +354,7 @@ function createView() {
   const suspendPage = (page) => {
     if (!page) return;
     page.disarmHidScan?.();
+    page.closeQuickPricing?.();
     cancelBarcodeScanner();
     incomingPopover.close();
     page.drafts?.split?.view?.pause?.();
@@ -427,6 +455,22 @@ function createView() {
       } else {
         page.drafts.receipt.view?.pause?.();
         page.drafts.receipt.scroll = dialog.scrollTop;
+      }
+    } else if (page.activeView === "writeOff" && page.drafts?.writeOff) {
+      if (discardDraft || page.drafts.writeOff.completed) {
+        page.drafts.writeOff.view?.destroy?.();
+        page.drafts.writeOff = null;
+      } else {
+        page.drafts.writeOff.view?.pause?.();
+        page.drafts.writeOff.scroll = dialog.scrollTop;
+      }
+    } else if (page.activeView === "serviceExpense" && page.drafts?.serviceExpense) {
+      if (discardDraft || page.drafts.serviceExpense.completed) {
+        page.drafts.serviceExpense.view?.destroy?.();
+        page.drafts.serviceExpense = null;
+      } else {
+        page.drafts.serviceExpense.view?.pause?.();
+        page.drafts.serviceExpense.scroll = dialog.scrollTop;
       }
     } else if (page.activeView === "edit" && page.drafts?.edit) {
       if (discardDraft) {
@@ -1155,6 +1199,100 @@ function createView() {
     });
   }
 
+  function showProductWriteOff(page, card, productId, trigger) {
+    if (page.drafts.writeOff) {
+      page.disarmHidScan?.();
+      page.closeQuickPricing?.();
+      page.scroll = dialog.scrollTop;
+      page.activeView = "writeOff";
+      content.replaceChildren(page.drafts.writeOff.bar, page.drafts.writeOff.body);
+      dialog.scrollTop = page.drafts.writeOff.scroll ?? 0;
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Списать товар",
+      trigger,
+      "Проведите документ «Списание запасов» в 1С с выбранной причиной (по умолчанию — Брак).",
+      "writeOff",
+    );
+    const draft = { bar, body, view: null, completed: false, scroll: 0 };
+    page.drafts.writeOff = draft;
+    draft.view = renderProductWriteOffView({
+      body,
+      productId,
+      card,
+      read,
+      signal: page.controller.signal,
+      isCurrent: () => !page.controller.signal.aborted,
+      onCompleted: (result) => {
+        draft.completed = true;
+        if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+        if (typeof result.stock === "number" && result.stockDetails) {
+          card.stock = result.stock;
+          card.stockDetails = result.stockDetails;
+        }
+        page.dirtyList = true;
+        page.cardData = card;
+        page.needsRenderAfterMutation = true;
+        const docPart = result.documentNumber ? ` №${result.documentNumber}` : "";
+        page.pendingNotice = `Списано ${quantity.format(result.quantity)} ${card.unit || "шт."} (${result.reasonName || "списание"}, документ${docPart}).`;
+        document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
+          detail: { productId, stock: result.stock, unit: card.unit || "" },
+        }));
+        goBack(page, trigger, { discardDraft: true });
+      },
+      onCancel: () => goBack(page, trigger, { discardDraft: true }),
+    });
+  }
+
+  function showProductServiceExpense(page, card, productId, trigger) {
+    if (page.drafts.serviceExpense) {
+      page.disarmHidScan?.();
+      page.closeQuickPricing?.();
+      page.scroll = dialog.scrollTop;
+      page.activeView = "serviceExpense";
+      content.replaceChildren(page.drafts.serviceExpense.bar, page.drafts.serviceExpense.body);
+      dialog.scrollTop = page.drafts.serviceExpense.scroll ?? 0;
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Переместить на расходы сервиса",
+      trigger,
+      "Проведите «Перемещение запасов» с операцией «Списание на расходы» (счёт «Расходные материалы», направление «Автосервис»).",
+      "serviceExpense",
+    );
+    const draft = { bar, body, view: null, completed: false, scroll: 0 };
+    page.drafts.serviceExpense = draft;
+    draft.view = renderProductServiceExpenseView({
+      body,
+      productId,
+      card,
+      read,
+      signal: page.controller.signal,
+      isCurrent: () => !page.controller.signal.aborted,
+      onCompleted: (result) => {
+        draft.completed = true;
+        if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+        if (typeof result.stock === "number" && result.stockDetails) {
+          card.stock = result.stock;
+          card.stockDetails = result.stockDetails;
+        }
+        page.dirtyList = true;
+        page.cardData = card;
+        page.needsRenderAfterMutation = true;
+        const docPart = result.documentNumber ? ` №${result.documentNumber}` : "";
+        page.pendingNotice = `Перемещено на расходы сервиса: ${quantity.format(result.quantity)} ${card.unit || "шт."} (перемещение${docPart}).`;
+        document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
+          detail: { productId, stock: result.stock, unit: card.unit || "" },
+        }));
+        goBack(page, trigger, { discardDraft: true });
+      },
+      onCancel: () => goBack(page, trigger, { discardDraft: true }),
+    });
+  }
+
   function showProductSplit(page, card, productId, trigger) {
     if (page.drafts.split) {
       page.disarmHidScan?.();
@@ -1197,6 +1335,100 @@ function createView() {
         page.dirtyList = true;
         page.cardData = card;
         page.needsRenderAfterMutation = true;
+      },
+      onCancel: () => goBack(page, trigger, { discardDraft: true }),
+    });
+  }
+
+  function showProductWriteOff(page, card, productId, trigger) {
+    if (page.drafts.writeOff) {
+      page.disarmHidScan?.();
+      page.closeQuickPricing?.();
+      page.scroll = dialog.scrollTop;
+      page.activeView = "writeOff";
+      content.replaceChildren(page.drafts.writeOff.bar, page.drafts.writeOff.body);
+      dialog.scrollTop = page.drafts.writeOff.scroll ?? 0;
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Списать товар",
+      trigger,
+      "Проведите документ «Списание запасов» в 1С с выбранной причиной (по умолчанию — Брак).",
+      "writeOff",
+    );
+    const draft = { bar, body, view: null, completed: false, scroll: 0 };
+    page.drafts.writeOff = draft;
+    draft.view = renderProductWriteOffView({
+      body,
+      productId,
+      card,
+      read,
+      signal: page.controller.signal,
+      isCurrent: () => !page.controller.signal.aborted,
+      onCompleted: (result) => {
+        draft.completed = true;
+        if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+        if (typeof result.stock === "number" && result.stockDetails) {
+          card.stock = result.stock;
+          card.stockDetails = result.stockDetails;
+        }
+        page.dirtyList = true;
+        page.cardData = card;
+        page.needsRenderAfterMutation = true;
+        const docPart = result.documentNumber ? ` №${result.documentNumber}` : "";
+        page.pendingNotice = `Списано ${quantity.format(result.quantity)} ${card.unit || "шт."} (${result.reasonName || "списание"}, документ${docPart}).`;
+        document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
+          detail: { productId, stock: result.stock, unit: card.unit || "" },
+        }));
+        goBack(page, trigger, { discardDraft: true });
+      },
+      onCancel: () => goBack(page, trigger, { discardDraft: true }),
+    });
+  }
+
+  function showProductServiceExpense(page, card, productId, trigger) {
+    if (page.drafts.serviceExpense) {
+      page.disarmHidScan?.();
+      page.closeQuickPricing?.();
+      page.scroll = dialog.scrollTop;
+      page.activeView = "serviceExpense";
+      content.replaceChildren(page.drafts.serviceExpense.bar, page.drafts.serviceExpense.body);
+      dialog.scrollTop = page.drafts.serviceExpense.scroll ?? 0;
+      return;
+    }
+    const { bar, body } = createSubviewNodes(
+      page,
+      "Переместить на расходы сервиса",
+      trigger,
+      "Проведите «Перемещение запасов» с операцией «Списание на расходы» (счёт «Расходные материалы», направление «Автосервис»).",
+      "serviceExpense",
+    );
+    const draft = { bar, body, view: null, completed: false, scroll: 0 };
+    page.drafts.serviceExpense = draft;
+    draft.view = renderProductServiceExpenseView({
+      body,
+      productId,
+      card,
+      read,
+      signal: page.controller.signal,
+      isCurrent: () => !page.controller.signal.aborted,
+      onCompleted: (result) => {
+        draft.completed = true;
+        if (Array.isArray(result.replacements)) card.replacements = result.replacements;
+        if (typeof result.stock === "number" && result.stockDetails) {
+          card.stock = result.stock;
+          card.stockDetails = result.stockDetails;
+        }
+        page.dirtyList = true;
+        page.cardData = card;
+        page.needsRenderAfterMutation = true;
+        const docPart = result.documentNumber ? ` №${result.documentNumber}` : "";
+        page.pendingNotice = `Перемещено на расходы сервиса: ${quantity.format(result.quantity)} ${card.unit || "шт."} (перемещение${docPart}).`;
+        document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
+          detail: { productId, stock: result.stock, unit: card.unit || "" },
+        }));
+        goBack(page, trigger, { discardDraft: true });
       },
       onCancel: () => goBack(page, trigger, { discardDraft: true }),
     });
@@ -1309,7 +1541,9 @@ function createView() {
       for (const candidate of searchResults) {
         const item = element("div", undefined, "product-card-picker-item");
         const info = element("div", undefined, "product-card-picker-info");
-        info.append(element("strong", candidate.name, "product-card-picker-name"));
+        const candidateLink = productCardButton(candidate, catalogueUrl(candidate));
+        candidateLink.classList.add("product-card-picker-name");
+        info.append(candidateLink);
         const meta = element("div", undefined, "product-card-picker-meta");
         if (candidate.article) meta.append(element("span", candidate.article, "product-card-picker-article"));
         if (candidate.brand) meta.append(element("span", candidate.brand, "product-card-picker-brand"));
@@ -1356,11 +1590,16 @@ function createView() {
             return cell;
           }
           if (confirmingId === row.id) {
-            const confirmBtn = button("Удалить", () => void removeReplacement(row), "product-card-action product-card-danger");
-            confirmBtn.disabled = busy;
+            const promptWrap = element("div", undefined, "product-card-replacement-confirm");
+            const promptLabel = element("span", "Удалить у всех или только у этого?", "product-card-replacement-confirm__label");
+            const oneBtn = button("Только у этого", () => void removeReplacement(row, false), "product-card-action product-card-danger");
+            oneBtn.disabled = busy;
+            const allBtn = button("У всех товаров", () => void removeReplacement(row, true), "product-card-action product-card-danger-strong");
+            allBtn.disabled = busy;
             const cancelBtn = button("Отмена", () => { confirmingId = null; paintTable(); }, "product-card-action");
             cancelBtn.disabled = busy;
-            cell.append(confirmBtn, cancelBtn);
+            promptWrap.append(promptLabel, oneBtn, allBtn, cancelBtn);
+            cell.append(promptWrap);
             return cell;
           }
           const removeBtn = button("×", () => {
@@ -1503,14 +1742,17 @@ function createView() {
       }
     };
 
-    const removeReplacement = async (row) => {
+    const removeReplacement = async (row, removeFromAll = false) => {
       if (busy) return;
       busy = true;
       paintTable();
-      showFeedback(`Удаляем связь с «${row.name}»…`);
+      showFeedback(removeFromAll
+        ? `Удаляем «${row.name}» из взаимозаменяемых у всех товаров…`
+        : `Удаляем связь с «${row.name}»…`);
       try {
+        const suffix = removeFromAll ? "?scope=all" : "";
         const payload = await read(
-          `/api/nomenclature/products/${encodeURIComponent(productId)}/replacements/${encodeURIComponent(row.id)}`,
+          `/api/nomenclature/products/${encodeURIComponent(productId)}/replacements/${encodeURIComponent(row.id)}${suffix}`,
           page.controller.signal,
           { method: "DELETE" },
         );
@@ -1520,7 +1762,12 @@ function createView() {
         card.replacements = rows;
         page.dirtyList = true;
         onUpdated(payload);
-        showFeedback(`Связь с «${row.name}» удалена в обе стороны.`);
+        if (removeFromAll) {
+          const countPart = typeof payload.removedCount === "number" ? ` (удалено связей: ${payload.removedCount})` : "";
+          showFeedback(`Товар «${row.name}» удалён из взаимозаменяемых у всех товаров${countPart}.`);
+        } else {
+          showFeedback(`Связь с «${row.name}» удалена только у этого товара.`);
+        }
       } catch (error) {
         if (current !== page || page.controller.signal.aborted) return;
         confirmingId = null;
@@ -1679,8 +1926,14 @@ function createView() {
     const productId = decodeURIComponent(productUrl.pathname.split("/").at(-1) ?? "");
     page.canEdit = page.url.startsWith("/api/nomenclature/") && card.canEditProduct === true;
     page.canReceipt = page.canEdit;
+    page.canWriteOff = page.canEdit;
+    page.canServiceExpense = page.canEdit;
+    page.canAddToOrder = page.url.startsWith("/api/nomenclature/") && Boolean(productId);
     page.canSplit = page.canEdit && card.canEditReplacements === true;
     page.canMerge = page.canSplit;
+    const authState = window.aggregatorAuthState;
+    const canQuickPrice = Boolean(card.article) && (!authState?.enabled || authState.user?.isAdmin || (Array.isArray(authState.user?.permissions) && authState.user.permissions.includes("markup")));
+    const canGooglePhoto = Boolean(card.article && card.article.trim());
     const offers = element("div", undefined, "product-card-column");
     const brandFact = page.canEdit && card.brandId && card.brand
       ? (() => {
@@ -1751,19 +2004,131 @@ function createView() {
     const grid = element("div", undefined, "product-card-grid");
     grid.append(offers, catalog);
     const main = element("div", undefined, "product-card-main");
-    if (page.canEdit || page.canReceipt || page.canSplit || page.canMerge) {
+    const quickPricingPanel = element("section", undefined, "product-card-quick-pricing");
+    quickPricingPanel.hidden = true;
+    let quickPricingStream = null;
+    page.closeQuickPricing = () => {
+      if (quickPricingStream) {
+        try { quickPricingStream.close(); } catch { /* ignore */ }
+        quickPricingStream = null;
+      }
+    };
+
+    const toggleQuickPricing = (triggerBtn) => {
+      if (!quickPricingPanel.hidden) {
+        page.closeQuickPricing();
+        quickPricingPanel.hidden = true;
+        triggerBtn?.classList.remove("is-active");
+        return;
+      }
+      quickPricingPanel.hidden = false;
+      triggerBtn?.classList.add("is-active");
+      page.closeQuickPricing();
+
+      const header = element("div", undefined, "product-card-quick-pricing__header");
+      const title = element("strong", `Быстрая проценка: ${card.article}`);
+      const actions = element("div", undefined, "product-card-quick-pricing__actions");
+      const openFullBtn = button("Открыть в Проценке", () => {
+        page.closeQuickPricing();
+        if (dialog.open) dialog.close();
+        document.querySelector('[data-tab="markup"]')?.click();
+        window.dispatchEvent(new CustomEvent("aggregator-pricing-search", { detail: card.article }));
+      }, "product-card-action");
+      const closeBtn = button("Скрыть", () => {
+        page.closeQuickPricing();
+        quickPricingPanel.hidden = true;
+        triggerBtn?.classList.remove("is-active");
+      }, "product-card-action");
+      actions.append(openFullBtn, closeBtn);
+      header.append(title, actions);
+
+      const status = element("p", "Ищем предложения у поставщиков…", "product-card-muted");
+      const stats = element("div", undefined, "product-card-quick-pricing__stats");
+      const list = element("div", undefined, "product-card-quick-pricing__list");
+      quickPricingPanel.replaceChildren(header, status, stats, list);
+
+      const allOffers = [];
+      const targetBrandKey = compactBrandKey(card.brand);
+      const paintOffers = (done = false) => {
+        const matched = targetBrandKey
+          ? allOffers.filter((o) => compactBrandKey(o.brand) === targetBrandKey)
+          : allOffers;
+        const pool = matched.length ? matched : allOffers;
+        const sorted = [...pool].sort((a, b) =>
+          (a.price - b.price) || compareDeliveryDates(a, b) || compareSupplierPriority(a, b));
+        if (!sorted.length) {
+          status.textContent = done ? "Предложения у поставщиков не найдены." : "Ищем предложения у поставщиков…";
+          stats.replaceChildren();
+          list.replaceChildren();
+          return;
+        }
+        const pricesOnly = sorted.map((o) => o.price).filter((p) => Number.isFinite(p) && p > 0);
+        const minPrice = pricesOnly[0];
+        const medianPrice = pricesOnly[Math.floor(pricesOnly.length / 2)];
+        const scopeLabel = matched.length && targetBrandKey ? `по бренду ${card.brand}` : "по всем брендам";
+        status.textContent = done
+          ? `Найдено ${sorted.length} предл. (${scopeLabel})`
+          : `Загрузка… найдено ${sorted.length} предл. (${scopeLabel})`;
+        stats.replaceChildren(
+          element("span", `Мин: ${formatPrice(minPrice)}`, "product-card-quick-pricing__stat"),
+          element("span", `Медиана: ${formatPrice(medianPrice)}`, "product-card-quick-pricing__stat"),
+        );
+        const frag = document.createDocumentFragment();
+        for (const offer of sorted.slice(0, 8)) {
+          const row = element("div", undefined, "product-card-quick-pricing__row");
+          const warnBadge = createWarningBadgeElement(matchProductWarnings(offer));
+          const left = element("div", undefined, "product-card-quick-pricing__left");
+          if (warnBadge) left.append(warnBadge);
+          left.append(
+            element("strong", `${offer.brand || ""} ${offer.article || ""}`.trim()),
+            element("span", SUPPLIER_LABELS[offer.supplier] || offer.supplier, "product-card-quick-pricing__supplier"),
+          );
+          const right = element("div", undefined, "product-card-quick-pricing__right");
+          right.append(
+            element("strong", formatPrice(offer.price)),
+            element("span", offer.quantity != null ? `${offer.quantity} шт.` : "", "product-card-muted"),
+          );
+          row.append(left, right);
+          frag.append(row);
+        }
+        list.replaceChildren(frag);
+      };
+
+      const url = `/api/search?stream=once&article=${encodeURIComponent(card.article)}`;
+      quickPricingStream = openSearchStream(url, {
+        onEvent: (event) => {
+          if (event?.type === "result" && event.result && Number.isFinite(event.result.price) && event.result.price > 0) {
+            allOffers.push(event.result);
+            paintOffers(false);
+          } else if (event?.type === "done") {
+            paintOffers(true);
+            page.closeQuickPricing();
+          }
+        },
+        onError: () => {
+          paintOffers(true);
+          if (!allOffers.length) status.textContent = "Не удалось получить предложения от поставщиков.";
+          page.closeQuickPricing();
+        },
+      });
+    };
+
+    const hasAnyTool = page.canEdit || page.canReceipt || page.canWriteOff || page.canServiceExpense
+      || page.canAddToOrder || canQuickPrice || canGooglePhoto || page.canSplit || page.canMerge;
+    if (hasAnyTool) {
       const toolbar = element("div", undefined, "product-card-toolbar");
       toolbar.setAttribute("role", "toolbar");
       toolbar.setAttribute("aria-label", "Действия с карточкой");
-      if (page.canEdit) {
-        const editTrigger = iconButton(
-          "Редактировать",
-          ICONS.edit,
-          () => showProductEdit(page, card, productId, editTrigger),
-          "product-card-action product-card-tool product-card-edit-trigger",
-        );
-        toolbar.append(editTrigger);
-      }
+
+      const appendGroup = (buttons) => {
+        if (!buttons.length) return;
+        const group = element("div", undefined, "product-card-toolbar-group");
+        group.append(...buttons);
+        toolbar.append(group);
+      };
+
+      // Group 1: Склад и учёт
+      const stockTools = [];
       if (page.canReceipt) {
         const receiptTrigger = iconButton(
           "Оприходовать",
@@ -1772,7 +2137,82 @@ function createView() {
           "product-card-action product-card-tool product-card-receipt-trigger",
         );
         receiptTrigger.title = "Оформить документ «Оприходование запасов» в 1С";
-        toolbar.append(receiptTrigger);
+        stockTools.push(receiptTrigger);
+      }
+      if (page.canWriteOff) {
+        const writeOffTrigger = iconButton(
+          "Списать",
+          ICONS.writeOff,
+          () => showProductWriteOff(page, card, productId, writeOffTrigger),
+          "product-card-action product-card-tool product-card-writeoff-trigger",
+        );
+        writeOffTrigger.title = "Списать товар с выбором причины (по умолчанию — Брак)";
+        stockTools.push(writeOffTrigger);
+      }
+      if (page.canServiceExpense) {
+        const serviceTrigger = iconButton(
+          "На расходы сервиса",
+          ICONS.serviceExpense,
+          () => showProductServiceExpense(page, card, productId, serviceTrigger),
+          "product-card-action product-card-tool product-card-service-expense-trigger",
+        );
+        serviceTrigger.title = "Переместить товар на расходы сервиса (Перемещение запасов → Списание на расходы)";
+        stockTools.push(serviceTrigger);
+      }
+      appendGroup(stockTools);
+
+      // Group 2: Закупка и поиск
+      const marketTools = [];
+      if (page.canAddToOrder) {
+        const addOrderTrigger = iconButton(
+          "В заказ поставщику",
+          ICONS.addOrder,
+          () => openAddToSupplierOrderDialog(
+            { id: productId, name: card.name || "", article: card.article || "" },
+            {
+              onAdded: () => {
+                page.dirtyList = true;
+                if (card.progressiveDetails) loadProgressiveDetails(page);
+                else void loadDetails(page);
+              },
+            },
+          ),
+          "product-card-action product-card-tool product-card-add-order-trigger",
+        );
+        addOrderTrigger.title = "Добавить товар в заказ поставщику в 1С";
+        marketTools.push(addOrderTrigger);
+      }
+      if (canQuickPrice) {
+        const pricingTrigger = iconButton(
+          "Проценить",
+          ICONS.pricing,
+          () => toggleQuickPricing(pricingTrigger),
+          "product-card-action product-card-tool product-card-quick-pricing-trigger",
+        );
+        pricingTrigger.title = "Быстро проценить товар по артикулу у поставщиков";
+        marketTools.push(pricingTrigger);
+      }
+      if (canGooglePhoto) {
+        const photoLink = element("a", undefined, "product-card-action product-card-tool product-card-google-photo-trigger");
+        photoLink.href = googleImageSearchUrl({ article: card.article, brand: card.brand || "" });
+        photoLink.target = "_blank";
+        photoLink.rel = "noopener noreferrer";
+        photoLink.title = "Открыть фотографии товара в Google Картинках";
+        photoLink.append(iconSvg(ICONS.photo), element("span", "Фото Google"));
+        marketTools.push(photoLink);
+      }
+      appendGroup(marketTools);
+
+      // Group 3: Карточка
+      const cardTools = [];
+      if (page.canEdit) {
+        const editTrigger = iconButton(
+          "Редактировать",
+          ICONS.edit,
+          () => showProductEdit(page, card, productId, editTrigger),
+          "product-card-action product-card-tool product-card-edit-trigger",
+        );
+        cardTools.push(editTrigger);
       }
       if (page.canSplit) {
         const splitTrigger = iconButton(
@@ -1782,7 +2222,7 @@ function createView() {
           "product-card-action product-card-tool product-card-split-trigger",
         );
         splitTrigger.title = "Разделить остатки разных брендов по отдельным карточкам";
-        toolbar.append(splitTrigger);
+        cardTools.push(splitTrigger);
       }
       if (page.canMerge) {
         const mergeTrigger = iconButton(
@@ -1792,12 +2232,16 @@ function createView() {
           "product-card-action product-card-tool product-card-merge-trigger",
         );
         mergeTrigger.title = "Объединить дубликаты в одну карточку номенклатуры";
-        toolbar.append(mergeTrigger);
+        cardTools.push(mergeTrigger);
       }
-      main.append(toolbar);
+      appendGroup(cardTools);
+
+      main.append(toolbar, quickPricingPanel);
     }
-    if (noticeText) {
-      const banner = element("p", noticeText, "product-card-replacements-feedback product-card-replacements-notice");
+    const effectiveNotice = noticeText || page.pendingNotice || "";
+    page.pendingNotice = "";
+    if (effectiveNotice) {
+      const banner = element("p", effectiveNotice, "product-card-replacements-feedback product-card-replacements-notice");
       banner.setAttribute("role", "status");
       main.append(banner);
     }

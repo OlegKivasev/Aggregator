@@ -34,6 +34,7 @@ export interface CertificateSummary {
 
 export interface CertificateUsageLine {
   kind: "product" | "work";
+  productId?: string;
   name: string;
   article: string;
   quantity: number;
@@ -308,13 +309,17 @@ export function parseCertificatesResult(value: unknown): CertificatesResult {
       }
       const items: CertificateUsageLine[] = row.items.map((lineEntry) => {
         const line = objectFields(lineEntry, [
-          "kind", "name", "article", "quantity", "unit", "amountAfterCert", "amountBeforeCert", "certAmount",
+          "kind", "productId", "name", "article", "quantity", "unit", "amountAfterCert", "amountBeforeCert", "certAmount",
         ]);
         if (line.kind !== "product" && line.kind !== "work") {
           throw new NomenclatureError(400, "invalid_certificate", "Некорректный тип позиции использования.");
         }
+        const productId = line.productId !== undefined && line.productId !== null && line.productId !== ""
+          ? parseUuid(line.productId)
+          : undefined;
         return {
           kind: line.kind,
+          ...(productId ? { productId } : {}),
           name: cleanString(line.name, "item.name", 500, true),
           article: cleanString(line.article, "item.article", 100, true),
           quantity: finiteNumber(line.quantity, "item.quantity", -1e9, 1e9),

@@ -450,7 +450,7 @@ function buildSheetStyles(fontBaseUrl = "/fonts") {
 ` : "";
 
   return `${fontFaces}
-.cert-sheet * { box-sizing: border-box; }
+.cert-sheet, .cert-sheet *, .cert-sheet *::before, .cert-sheet *::after { box-sizing: border-box; }
 .cert-sheet {
   position: relative;
   width: 297mm;
@@ -463,6 +463,8 @@ function buildSheetStyles(fontBaseUrl = "/fonts") {
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
   text-align: left;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 .cert-frame-outer {
   position: relative;
@@ -881,6 +883,7 @@ export function buildStandaloneCertificateHtml(cert, { fontBaseUrl = "", include
 <title>Сертификат ${escapeHtml(code)}</title>
 <style>
   @page { size: 297mm 210mm; margin: 0; }
+  *, *::before, *::after { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #eef1f5; }
   .standalone-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -895,10 +898,33 @@ export function buildStandaloneCertificateHtml(cert, { fontBaseUrl = "", include
   .standalone-wrap { display: flex; justify-content: center; padding: 14px; }
   .standalone-wrap .cert-sheet { box-shadow: 0 12px 32px rgba(0,0,0,0.16); }
   @media print {
-    html, body { background: #ffffff; width: 297mm; height: 210mm; }
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      width: 297mm !important;
+      height: 209.5mm !important;
+      max-height: 209.5mm !important;
+      overflow: hidden !important;
+    }
     .standalone-bar { display: none !important; }
-    .standalone-wrap { display: block; padding: 0; }
-    .standalone-wrap .cert-sheet { box-shadow: none; }
+    .standalone-wrap {
+      display: block !important;
+      width: 297mm !important;
+      height: 209.5mm !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      overflow: hidden !important;
+    }
+    .standalone-wrap .cert-sheet {
+      width: 297mm !important;
+      height: 209.5mm !important;
+      box-shadow: none !important;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
   }
   ${buildSheetStyles(fontBaseUrl)}
 </style>

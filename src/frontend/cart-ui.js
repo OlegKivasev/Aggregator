@@ -8,6 +8,7 @@ import { createCartToast } from "./cart-toast.js";
 import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
 import { latestDeliveryDay } from "./order-date-formatting.js";
 import { confirmAutopiterCartAdd } from "./autopiter-return-memo.js?v=edit-scan-2";
+import { matchProductWarnings, renderWarningBadgeHtml } from "./product-warnings.js";
 
 const maximumQuantity = (result) => Number.isFinite(result.quantity) ? Math.min(1_000_000, Math.floor(result.quantity)) : 0;
 const cartIcon = '<img src="/shopping-cart.png" alt="" aria-hidden="true">';
@@ -155,9 +156,11 @@ const rebuildCartQuantities = (items) => {
 export const renderCartOfferControls = (result) => {
   const maximum = maximumQuantity(result);
   const supported = Object.hasOwn(supplierNames, result.supplier);
-  const enabled = supported && maximum > 0 && result.cartAvailable !== false && typeof result.offerId === "string" && /^[0-9a-f-]{36}$/.test(result.offerId);
+  const hasOfferId = typeof result.offerId === "string" && /^[0-9a-f-]{36}$/.test(result.offerId);
+  const enabled = supported && maximum > 0 && result.cartAvailable !== false && hasOfferId;
+  const stale = supported && maximum > 0 && result.cartAvailable !== false && !hasOfferId;
   const title = !supported ? "Корзина доступна для PartKOM, Armtek, Forum Auto, Rossko и Автопитера" : maximum < 1
-    ? "Нет подтверждённого остатка" : !result.offerId ? "Повторите поиск для добавления в корзину"
+    ? "Нет подтверждённого остатка" : !hasOfferId ? "Предложение устарело. Повторите поиск для добавления в корзину"
       : result.cartAvailable === false ? "Предложение недоступно для заказа" : "Добавить в корзину";
   const key = cartOfferKey(result);
   const inCart = cartQuantities.get(key) ?? 0;
@@ -166,7 +169,7 @@ export const renderCartOfferControls = (result) => {
     <input class="cart-quantity" type="number" min="1" max="${Math.max(1, maximum)}" step="1" value="1" inputmode="numeric"
       aria-label="Количество для ${escapeHtml(result.article)}" ${enabled ? "" : "disabled"}>
     <div class="cart-offer-actions">
-      <button type="button" class="cart-offer-button${inCart > 0 ? " is-in-cart" : ""}" data-cart-offer-id="${escapeHtml(result.offerId ?? "")}" data-cart-supplier="${escapeHtml(result.supplier ?? "")}" ${enabled ? "" : "disabled"}
+      <button type="button" class="cart-offer-button${inCart > 0 ? " is-in-cart" : ""}${stale ? " is-stale" : ""}" data-cart-offer-id="${escapeHtml(result.offerId ?? "")}" data-cart-supplier="${escapeHtml(result.supplier ?? "")}"${stale ? ' data-cart-stale="1"' : ""} ${enabled || stale ? "" : "disabled"}
         aria-label="Добавить в корзину" title="${title}">${cartIcon}</button>
       <button type="button" class="garage-offer-button" draggable="${Boolean(result.offerId)}"
         data-garage-offer-id="${escapeHtml(result.offerId ?? "")}" data-garage-offer-quantity="${Number.isFinite(result.quantity) && result.quantity >= 0 ? result.quantity : ""}"
@@ -337,12 +340,9 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
     getSelectedIds: () => selectedIds,
     isLocked: () => busy || checking || Boolean(cart?.testing),
     onChange: (options) => { status.textContent = ""; render(); if (options?.tabActivated) void refreshActiveTab(); }, notify, api });
+  let lastIndicatorSignature = "";
   const render = () => {
     if (!cart) return;
-    if (cart.items !== lastQuantitiesItems) {
-      lastQuantitiesItems = cart.items;
-      rebuildCartQuantities(cart.items);
-    }
     const focusedControl = document.activeElement.closest?.("#cart-items input, #cart-items button, #cart-items a");
     const focusedId = focusedControl?.closest("tr")?.dataset.cartItemId;
     const focusedSelector = focusedControl?.matches(".cart-item-select") ? ".cart-item-select"
@@ -355,6 +355,14 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
     cartTabs.render();
     const supplierView = cartTabs.getSupplier() !== "all";
     const items = cartTabs.getItems();
+    const indicatorItems = cartTabs.getIndicatorItems();
+    const indicatorSignature = indicatorItems.map((it) => `${it.id}:${it.quantity}`).join("|");
+    if (cart.items !== lastQuantitiesItems || indicatorSignature !== lastIndicatorSignature) {
+      lastQuantitiesItems = cart.items;
+      lastIndicatorSignature = indicatorSignature;
+      rebuildCartQuantities(indicatorItems);
+    }
+    const indicatorCount = indicatorItems.reduce((sum, item) => sum + item.quantity, 0);
     const count = items.reduce((sum, item) => sum + item.quantity, 0);
     const currentIds = new Set(cart.items.map((item) => item.id));
     for (const id of selectedIds) if (!currentIds.has(id)) selectedIds.delete(id);
@@ -364,10 +372,10 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
     const selectable = items.filter((item) => !pending.has(item.id) && !item.unavailable);
     modal.querySelector("#cart-supplier-column").hidden = supplierView;
     modal.querySelector(".cart-table").classList.toggle("is-supplier-view", supplierView);
-    badge.textContent = String(cart.count);
-    badge.hidden = cart.count === 0;
+    badge.textContent = String(indicatorCount);
+    badge.hidden = indicatorCount === 0;
     toggle.hidden = cart.count === 0 && !toggle.closest("#garage-tools");
-    toggle.setAttribute("aria-label", `Открыть корзину: ${cart.count} шт.`);
+    toggle.setAttribute("aria-label", `Открыть корзину: ${indicatorCount} шт.`);
     modal.querySelector("#cart-summary").textContent = `Количество: ${count} шт. Выбрано к заказу: ${selected.reduce((sum, item) => sum + item.quantity, 0)} шт.`;
     modal.querySelector("#cart-total").innerHTML = renderTotals(selected);
     modal.querySelector("#cart-delivery-date").textContent = formatCartLatestDeliveryDate(selected);
@@ -379,8 +387,10 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
       const result = item.result;
       const unresolved = pending.has(item.id);
       const blocked = unresolved || Boolean(item.unavailable);
+      const warningHtml = renderWarningBadgeHtml(matchProductWarnings(result));
+      const titleButton = `<button type="button" class="product-card-link" data-open-nomenclature-part="1" data-part-article="${escapeHtml(result.article ?? "")}" data-part-brand="${escapeHtml(result.brand ?? "")}" data-part-title="${escapeHtml(result.title ?? "")}" title="Открыть карточку номенклатуры">${escapeHtml(result.title)}</button>`;
       return `<tr data-cart-item-id="${escapeHtml(item.id)}" draggable="${!locked}" class="${item.unavailable ? "is-unavailable" : selectedIds.has(item.id) ? "is-selected" : ""}"><td class="cart-select-cell"><label class="cart-selection"><input class="cart-item-select" type="checkbox" aria-label="Выбрать для заказа ${escapeHtml(result.article)}" ${selectedIds.has(item.id) ? "checked" : ""} ${locked || blocked ? "disabled" : ""}><span class="cart-mobile-label">К заказу</span></label></td>${renderPartCell(result, locked)}
-        <td class="cart-item-name">${escapeHtml(result.title)}${unresolved ? '<span class="cart-item-check">Статус заказа требует сверки с поставщиком.</span>' : item.unavailable ? `<span class="cart-item-check">${escapeHtml(item.unavailable.message)}</span>` : ""}${unresolved ? `<button type="button" class="cart-resolve-button" ${locked ? "disabled" : ""}>Сверить заказ</button>` : ""}</td>
+        <td class="cart-item-name"><span class="offer-title-with-warning">${warningHtml}${titleButton}</span>${unresolved ? '<span class="cart-item-check">Статус заказа требует сверки с поставщиком.</span>' : item.unavailable ? `<span class="cart-item-check">${escapeHtml(item.unavailable.message)}</span>` : ""}${unresolved ? `<button type="button" class="cart-resolve-button" ${locked ? "disabled" : ""}>Сверить заказ</button>` : ""}</td>
         ${!supplierView ? `<td class="cart-item-supplier" data-label="Поставщик / склад">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}<span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span></td>` : ""}
         <td class="cart-item-delivery" data-label="Доставка"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? "delivery-date--warning" : ""}">${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span>${supplierView ? `<span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span>` : ""}</td>
         <td class="cart-item-price" data-label="Цена, ₽">${renderPrices(result)}</td>
@@ -555,6 +565,10 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
     const button = event.target.closest?.(".cart-offer-button");
     if (button && !button.disabled) {
       event.stopPropagation();
+      if (button.dataset.cartStale === "1" || !button.dataset.cartOfferId) {
+        notify("Предложение устарело. Повторите поиск, чтобы добавить товар в корзину.", true);
+        return;
+      }
       const input = button.closest(".cart-offer-controls").querySelector(".cart-quantity");
       if (!input.reportValidity()) return;
       const offerId = button.dataset.cartOfferId;
@@ -726,7 +740,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
           <div class="cart-table-scroll"><table class="cart-table cart-order-table"><thead><tr><th>Запчасть</th><th>Наименование / доставка</th>
             <th class="cart-quantity-column">Кол-во</th><th class="cart-price-column">Цена, ₽</th><th class="cart-price-column">Стоимость, ₽</th></tr></thead><tbody>
             ${group.map(({ result, quantity }) => `<tr><td class="cart-item-part"><span>${escapeHtml(formatBrand(result.brand))}</span>
-              <span class="cart-item-article">${escapeHtml(formatArticle(result.article))}</span></td><td class="cart-item-name">${escapeHtml(result.title)}
+              <span class="cart-item-article">${escapeHtml(formatArticle(result.article))}</span></td><td class="cart-item-name"><span class="offer-title-with-warning">${renderWarningBadgeHtml(matchProductWarnings(result))}${escapeHtml(result.title)}</span>
               <span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span>
               <span class="cart-item-warehouse"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? "delivery-date--warning" : ""}">${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span></span></td>
               <td class="cart-item-quantity" data-label="Кол-во">${quantity}</td><td class="cart-item-price" data-label="Цена, ₽">${renderPrices(result)}</td>
@@ -923,6 +937,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
     }
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy && !checking) void refresh().catch(() => {}); }); // Background refresh is optional.
+  window.addEventListener("aggregator-product-warnings-changed", () => { if (cart) render(); });
   void refresh().catch(() => { badge.hidden = true; }); // Opening the cart shows any loading error.
   return { renderPrices: render, async addOffers(offers, source) {
     if (offers.some((item) => item?.supplier === "autopiter") && !(await confirmAutopiterCartAdd(source))) {

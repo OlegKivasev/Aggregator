@@ -290,15 +290,15 @@ export class RealOrderApplicationService implements RealOrderGateway {
 
   async supplierOrderHistory(query: SupplierOrderHistoryQuery, signal: AbortSignal): Promise<OrderHistory> {
     signal.throwIfAborted();
-    const timeoutMs = query.supplier === "armtek" ? 45_000 : 35_000;
-    const bounded = createBoundedAbortSignal(signal, timeoutMs, "Supplier order history timed out");
+    if (query.supplier === "armtek") {
+      const credentials = this.sessions.getArmtekCredentials();
+      if (!credentials) throw new SupplierAuthError("Armtek API credentials are missing");
+      // The 45s timeout starts inside runArmtekHistorySerialized after the FIFO queue turn begins.
+      return await this.loadArmtekOrderHistory(credentials, query.from, query.to, signal);
+    }
+    const bounded = createBoundedAbortSignal(signal, 35_000, "Supplier order history timed out");
     try {
       if (query.supplier === "autopiter") return await this.autopiter.orderHistory(query.from, query.to, bounded.signal, this.sessions);
-      if (query.supplier === "armtek") {
-        const credentials = this.sessions.getArmtekCredentials();
-        if (!credentials) throw new SupplierAuthError("Armtek API credentials are missing");
-        return await this.loadArmtekOrderHistory(credentials, query.from, query.to, bounded.signal);
-      }
       if (query.supplier === "forum-auto") {
         const credentials = this.sessions.getForumAutoCredentials();
         if (!credentials) throw new SupplierAuthError("Forum-Auto API credentials are missing");

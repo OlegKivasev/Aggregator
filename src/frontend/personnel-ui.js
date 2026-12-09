@@ -1034,7 +1034,14 @@ export function bootstrapPersonnel(section) {
       // Product
       const productTd = document.createElement("td");
       productTd.dataset.col = "product";
-      productTd.append(el("span", "personnel-product-name", item.productName || "Товар"));
+      const productBtn = el("button", "part-card-link personnel-product-name", item.productName || "Товар");
+      productBtn.type = "button";
+      productBtn.dataset.openNomenclaturePart = "";
+      if (item.productId) productBtn.dataset.partProductId = item.productId;
+      productBtn.dataset.partArticle = item.article || "";
+      productBtn.dataset.partTitle = item.productName || "";
+      productBtn.title = "Открыть карточку товара в 1С";
+      productTd.append(productBtn);
       if (item.article) {
         productTd.append(el("span", "personnel-product-article", `Арт. ${item.article}`));
       }

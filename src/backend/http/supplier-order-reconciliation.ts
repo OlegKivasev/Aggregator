@@ -118,7 +118,8 @@ export async function serveSupplierOrderReconciliation(request: IncomingMessage,
     if (!input.all && !reads.length) {
       throw new NomenclatureError(422, "supplier_mapping_missing", "Для этого контрагента настройте соответствие с поставщиком в агрегаторе.");
     }
-    const bounded = createBoundedAbortSignal(controller.signal, 35_000, "Supplier order reconciliation timed out");
+    const hasArmtek = reads.some(({ supplier }) => supplier === "armtek");
+    const bounded = createBoundedAbortSignal(controller.signal, hasArmtek ? 50_000 : 35_000, "Supplier order reconciliation timed out");
     const release = reads.length ? beginForeground() : undefined;
     let histories;
     try {

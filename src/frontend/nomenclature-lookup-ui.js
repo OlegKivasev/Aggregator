@@ -59,7 +59,17 @@ export function bootstrapNomenclatureLookup() {
   };
   const showProduct = (product) => {
     currentProductId = product.id ?? null;
-    title.textContent = product.name;
+    if (product.id) {
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "part-card-link part-card-link--heading";
+      openBtn.textContent = product.name;
+      openBtn.title = "Открыть карточку товара в 1С";
+      openBtn.addEventListener("click", () => openProductCard(product, openBtn));
+      title.replaceChildren(openBtn);
+    } else {
+      title.textContent = product.name;
+    }
     characteristic.textContent = product.characteristicName ?? "";
     characteristic.hidden = !product.characteristicName;
     const statistics = product.statistics;

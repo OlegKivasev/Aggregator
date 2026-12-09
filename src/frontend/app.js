@@ -36,6 +36,21 @@ import { calculateMarkupPrice, markupPercentForPrice, restoreMarkupSettings, sho
 import { bootstrapMarkupSettings } from "./markup-settings-ui.js";
 import { bootstrapRosskoOrderSettings } from "./rossko-order-settings.js";
 import { bootstrapSettingsUi } from "./settings-ui.js";
+import {
+  compareSupplierPriority,
+  loadSupplierPriorities,
+  mountSupplierPrioritiesEditor,
+} from "./supplier-priorities.js";
+import {
+  bindDelegatedWarningBadges,
+  createWarningBadgeElement,
+  getProductWarnings,
+  loadProductWarnings,
+  matchProductWarnings,
+  mountProductWarningsEditor,
+  renderWarningBadgeHtml,
+} from "./product-warnings.js";
+import { bindPartCardLinks } from "./product-card-lookup.js";
 import { bootstrapSupplierCounterpartiesSettings } from "./supplier-counterparties-settings.js";
 import { setupTableColumnSettings } from "./table-column-settings-ui.js";
 import {
@@ -900,11 +915,11 @@ const compareResults = (left, right, state = sortState, settings = markupSetting
     if (leftDay !== null && rightDay !== null) dayComparison = leftDay - rightDay;
   }
   const comparison = dayComparison || (state.key === "deliveryDate"
-    ? compareDeliveryDatesThenPrice(left, right)
+    ? compareDeliveryDatesThenPrice(left, right, compareSupplierPriority)
     : compareSortValues(getSortValue(left, state.key, settings), getSortValue(right, state.key, settings)));
 
-  if (state.key === "markupPrice" && comparison === 0) {
-    return compareDeliveryDates(left, right);
+  if ((state.key === "markupPrice" || state.key === "price") && comparison === 0) {
+    return compareDeliveryDates(left, right) || compareSupplierPriority(left, right);
   }
   return state.direction === "ascending" ? comparison : -comparison;
 };
@@ -1316,16 +1331,18 @@ const syncOfferTabs = (buttons, items, lookup, selected, select) => {
 };
 
 const localStockAttributes = (kind) => kind ? ` data-local-stock="${kind}"` : "";
-const localStockBadge = (kind) => kind
-  ? `<span class="local-stock-badge" data-stock-kind="${kind}">${stockLabel(kind)}</span>`
+const partLookupAttrs = (result) => `data-open-nomenclature-part data-part-article="${escapeHtml(result?.article || "")}" data-part-brand="${escapeHtml(result?.brand || "")}" data-part-title="${escapeHtml(result?.title || "")}"`;
+const localStockBadge = (kind, result) => kind
+  ? `<button type="button" class="local-stock-badge local-stock-badge--interactive" data-stock-kind="${kind}" ${partLookupAttrs(result)} title="Открыть карточку товара в 1С">${stockLabel(kind)}</button>`
   : "";
 
 const paintLocalStock = (body, offers, index, lookup) => {
   for (const row of body.rows) {
-    const kind = lookup.get(offers[row.dataset[index]]);
+    const offer = offers[row.dataset[index]];
+    const kind = lookup.get(offer);
     if (!kind || row.dataset.localStock === kind) continue;
     row.dataset.localStock = kind;
-    row.querySelector('[data-label="Артикул"]').insertAdjacentHTML("beforeend", localStockBadge(kind));
+    row.querySelector('[data-label="Артикул"]').insertAdjacentHTML("beforeend", localStockBadge(kind, offer));
   }
 };
 
@@ -1359,6 +1376,17 @@ const renderOfferLink = (result, text, title = text) => {
     : safeText;
 };
 
+const renderOfferTitleControl = (result) => {
+  const link = getSafeResultLink(result.link);
+  const safeTitle = escapeHtml(result.title);
+  const attrs = partLookupAttrs(result);
+  if (link) {
+    return `<a class="result-offer-link" href="${escapeHtml(link)}" target="_blank" rel="noreferrer" title="${safeTitle}">${safeTitle}</a>`
+      + `<button type="button" class="part-card-icon-btn" ${attrs} aria-label="Открыть карточку в 1С: ${safeTitle}" title="Открыть карточку товара в 1С">1С</button>`;
+  }
+  return `<button type="button" class="part-card-link" ${attrs} title="Открыть карточку товара в 1С">${safeTitle}</button>`;
+};
+
 const renderResults = () => {
   const notice = articleVariantNotice(getActiveTab()?.articleVariants);
   articleNotice.hidden = !notice;
@@ -1376,7 +1404,7 @@ const renderResults = () => {
   const sortedResults = [...filteredResults].sort((left, right) =>
     compareResults(left, right, sortState, markupSettings, mainOfferWindow === "soon"));
   const resultIndices = new Map(results.map((result, index) => [result, index]));
-  const bestPrice = findBestPriceResult(filteredResults, getMarkupPrice);
+  const bestPrice = findBestPriceResult(filteredResults, getMarkupPrice, compareSupplierPriority);
   const isSearching = Boolean(getActiveTab()?.source);
   updateMainResultVisibility(isSearching, Boolean(getActiveTab()?.hasSearched));
   updateSortHeaders(sortButtons, sortState);
@@ -1388,13 +1416,14 @@ const renderResults = () => {
       : formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo);
     const isBestPrice = result === bestPrice;
     const stock = mainStockLookup.get(result);
+    const warningMarkup = renderWarningBadgeHtml(matchProductWarnings(result));
 
     return `
       <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-column="supplier" data-label="Поставщик">${escapeHtml(supplierName)}</td>
         <td data-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
-        <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock)}</td>
-        <td data-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferLink(result, result.title)}${photoSearchButtonMarkup}</div></td>
+        <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result)}</td>
+        <td data-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferTitleControl(result)}${warningMarkup}${photoSearchButtonMarkup}</div></td>
         <td data-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>
         <td data-column="markupPrice" data-label="Цена"><span class="main-result-price">${escapeHtml(formatPrice(getMarkupPrice(result, settings)))}</span>${showPurchasePrice(markupSettings) ? `<span class="main-result-purchase-price">${escapeHtml(formatPrice(result.price))}</span>` : ""}${isBestPrice ? '<span class="main-best-price">Лучшая цена</span>' : ""}</td>
@@ -2313,7 +2342,19 @@ const closeAnalogsModal = () => {
 const renderAnalogSource = (result) => {
   analogsSourceBrand.textContent = formatBrand(result.brand);
   analogsSourceArticle.textContent = formatArticle(result.article);
-  analogsSourceTitle.textContent = result.title;
+  analogsSourceTitle.replaceChildren();
+  const titleBtn = document.createElement("button");
+  titleBtn.type = "button";
+  titleBtn.className = "part-card-link part-card-link--heading";
+  titleBtn.textContent = result.title;
+  titleBtn.dataset.openNomenclaturePart = "";
+  titleBtn.dataset.partArticle = result.article || "";
+  titleBtn.dataset.partBrand = result.brand || "";
+  titleBtn.dataset.partTitle = result.title || "";
+  titleBtn.title = "Открыть карточку товара в 1С";
+  analogsSourceTitle.append(titleBtn);
+  const warningBadge = createWarningBadgeElement(matchProductWarnings(result));
+  if (warningBadge) analogsSourceTitle.append(" ", warningBadge);
   analogsSourceTitle.title = result.title;
   analogsSourceSupplier.textContent = supplierNames[result.supplier] ?? result.supplier;
   analogsSourcePrice.textContent = formatPrice(result.price);
@@ -2384,7 +2425,7 @@ const renderAnalogRows = () => {
   const visibleResults = filterOfferWindow(visible, analogOfferWindow, analogStockLookup);
   const filteredResults = getFilteredAnalogResults(visibleResults);
   const rows = [...filteredResults].sort((left, right) => compareResults(left, right, analogSortState, markupSettings, analogOfferWindow === "soon"));
-  const bestPrice = findBestPriceResult(filteredResults, getMarkupPrice);
+  const bestPrice = findBestPriceResult(filteredResults, getMarkupPrice, compareSupplierPriority);
   const hasActiveAnalogFilters = mainFilterColumns.some((column) => hasActiveAnalogFilter(column));
   analogsCount.textContent = normalizedTerm || hasActiveAnalogFilters ? `${rows.length} из ${visibleResults.length}` : String(visibleResults.length);
   analogsCount.title = normalizedTerm || hasActiveAnalogFilters ? "Показано с учетом поиска и фильтров" : "Всего найдено";
@@ -2413,12 +2454,13 @@ const renderAnalogRows = () => {
     const deliveryDate = formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo);
     const isBestPrice = result === bestPrice;
     const stock = analogStockLookup.get(result);
+    const warningMarkup = renderWarningBadgeHtml(matchProductWarnings(result));
     return `
       <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-analog-column="supplier" data-label="Поставщик">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}</td>
         <td data-analog-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
-        <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock)}</td>
-        <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferLink(result, result.title)}${photoSearchButtonMarkup}</div></td>
+        <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result)}</td>
+        <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferTitleControl(result)}${warningMarkup}${photoSearchButtonMarkup}</div></td>
         <td data-analog-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-analog-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>
         <td data-analog-column="markupPrice" data-label="Цена"><span class="analogs-result-price">${escapeHtml(formatPrice(getMarkupPrice(result)))}</span>${showPurchasePrice(markupSettings) ? `<span class="analogs-result-purchase-price">${escapeHtml(formatPrice(result.price))}</span>` : ""}${isBestPrice ? '<span class="analogs-best-price">Лучшая цена</span>' : ""}</td>
@@ -3315,8 +3357,40 @@ garageUi = bootstrapGarage({ addToCart: cartUi.addOffers, onViewChanged: cartUi.
   return markupPercentForPrice(offer.price, markupSettings);
 }, startSearch: startSearchForArticle });
 bootstrapMarkupSettings({ getSettings: () => markupSettings, loadSettings: loadSharedMarkupRules, applySettings: saveMarkupSettings });
+const syncWarningsSettingsBadge = () => {
+  const badge = document.querySelector("#settings-badge-warnings");
+  if (!badge) return;
+  const activeCount = getProductWarnings().filter((rule) => rule.enabled !== false).length;
+  badge.textContent = activeCount > 0 ? String(activeCount) : "";
+  badge.hidden = activeCount === 0;
+};
+bindDelegatedWarningBadges();
+bindPartCardLinks();
+const supplierPrioritiesHost = document.querySelector("#supplier-priorities-host");
+if (supplierPrioritiesHost) mountSupplierPrioritiesEditor(supplierPrioritiesHost);
+const productWarningsHost = document.querySelector("#product-warnings-host");
+if (productWarningsHost) mountProductWarningsEditor(productWarningsHost);
+
+const rerenderOffersForPreferences = () => {
+  syncWarningsSettingsBadge();
+  renderResults();
+  if (analogSourceResult) renderAnalogSource(analogSourceResult);
+  if (!analogsModal.hidden) renderAnalogRowsNow();
+};
+document.addEventListener("aggregator-supplier-priorities-changed", rerenderOffersForPreferences);
+document.addEventListener("aggregator-product-warnings-changed", rerenderOffersForPreferences);
+
 const loadMarkupForUser = (user) => {
   if (user?.isAdmin || user?.permissions?.includes("markup")) void loadSharedMarkupRules();
+  if (user) {
+    void loadSupplierPriorities().then(() => {
+      renderResults();
+      if (!analogsModal.hidden) renderAnalogRowsNow();
+    });
+    void loadProductWarnings().then(() => {
+      rerenderOffersForPreferences();
+    });
+  }
 };
 document.addEventListener("aggregator-auth-ready", ({ detail }) => loadMarkupForUser(detail));
 loadMarkupForUser(window.aggregatorAuthState?.user);

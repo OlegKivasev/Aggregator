@@ -1,18 +1,20 @@
 import { escapeHtml } from "./result-formatting.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
-import { cartTabItems, moveCartItems, normalizeCartTabs, reorderCartTab } from "./cart-tab-state.js";
+import { cartIndicatorItems, cartTabItems, moveCartItems, normalizeCartTabs, reorderCartTab } from "./cart-tab-state.js";
 
 const storageKey = "autoservice.cartTabs";
 const migratedKey = "autoservice.cartTabs.shared";
 
 export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, isLocked, onChange, notify, api }) => {
   const strip = modal.querySelector("#cart-tabs");
-  const options = document.createElement("label");
+  const options = document.createElement("div");
   options.className = "cart-tab-options";
   options.hidden = true;
-  options.innerHTML = '<input type="checkbox" id="cart-tab-exclude"> Не показывать товары этой вкладки в «Все»';
+  options.innerHTML = `<label class="cart-tab-option"><input type="checkbox" id="cart-tab-exclude"> Не показывать товары этой вкладки в «Все»</label>
+    <label class="cart-tab-option"><input type="checkbox" id="cart-tab-exclude-indicator"> Не отображать в общей индикации</label>`;
   strip.after(options);
-  const exclude = options.querySelector("input");
+  const exclude = options.querySelector("#cart-tab-exclude");
+  const excludeIndicator = options.querySelector("#cart-tab-exclude-indicator");
   const menu = document.createElement("div");
   menu.id = "cart-tab-context-menu";
   menu.className = "tab-context-menu";
@@ -55,6 +57,7 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
   let stripHtml = "";
   const locked = () => isLocked() || saving || !loaded || Boolean(loading);
   const getItems = (tabId = activeId) => cartTabItems(getCart()?.items ?? [], customTabs, tabId);
+  const getIndicatorItems = () => cartIndicatorItems(getCart()?.items ?? [], customTabs);
   const getName = () => customTabs.find((tab) => tab.id === activeId)?.name ?? supplierNames[activeId] ?? "Все";
   const getSupplier = () => Object.hasOwn(supplierNames, activeId) ? activeId : "all";
   const focusActive = () => strip.querySelector('[aria-selected="true"]')?.focus();
@@ -177,6 +180,12 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
     persist();
     onChange();
   });
+  excludeIndicator.addEventListener("change", () => {
+    if (locked()) return;
+    customTabs = customTabs.map((tab) => tab.id === activeId ? { ...tab, excludeFromIndicator: excludeIndicator.checked } : tab);
+    persist();
+    onChange();
+  });
   strip.addEventListener("click", (event) => {
     if (locked()) return;
     const close = event.target.closest("[data-cart-close-tab]");
@@ -187,7 +196,7 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
       let number = 1;
       while (customTabs.some((tab) => tab.name === `Вкладка ${number}`)) number++;
       activeId = `custom-${crypto.randomUUID()}`;
-      customTabs.push({ id: activeId, name: `Вкладка ${number}`, excludeFromAll: false, itemIds: [] });
+      customTabs.push({ id: activeId, name: `Вкладка ${number}`, excludeFromAll: false, excludeFromIndicator: false, itemIds: [] });
       persist();
     } else {
       const tab = event.target.closest(".cart-tab");
@@ -343,6 +352,8 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
     options.hidden = !custom;
     exclude.checked = custom?.excludeFromAll === true;
     exclude.disabled = locked;
+    excludeIndicator.checked = custom?.excludeFromIndicator === true;
+    excludeIndicator.disabled = locked;
     modal.querySelector("#cart-tab-panel").setAttribute("aria-labelledby", `cart-tab-${activeId}`);
     if (previousFocus && modal.open) (strip.querySelector(`[data-cart-supplier="${previousFocus}"]`) ?? strip.querySelector('[aria-selected="true"]'))?.focus();
   };
@@ -354,6 +365,6 @@ export const setupCartTabs = ({ modal, supplierNames, getCart, getSelectedIds, i
   };
   window.addEventListener("focus", refreshShared);
   document.addEventListener("visibilitychange", refreshShared);
-  return { render, load, getItems, getName, getSupplier, isPending: () => saving || !loaded || Boolean(loading),
+  return { render, load, getItems, getIndicatorItems, getName, getSupplier, isPending: () => saving || !loaded || Boolean(loading),
     reset: () => { activeId = "all"; hideMenu(); } };
 };

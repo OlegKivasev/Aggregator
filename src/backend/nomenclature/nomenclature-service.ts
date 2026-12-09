@@ -145,7 +145,14 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit?.action === "receiptContext"
+        const list = options?.productEdit?.action === "writeOffContext"
+          || options?.productEdit?.action === "writeOffProduct" ? "списание товаров"
+          : options?.productEdit?.action === "serviceExpenseContext"
+          || options?.productEdit?.action === "serviceExpenseProduct" ? "перемещение на расходы сервиса"
+          : options?.productEdit?.action === "lookupByPart" ? "переход к карточке номенклатуры по артикулу"
+          : options?.replacements?.action === "remove" && options.replacements.removeFromAll === true ? "удаление взаимозаменяемого товара у всех"
+          : purchase?.view === "updateProduct" || purchase?.view === "removeProduct" || purchase?.view === "searchProducts" ? "редактирование заказа поставщику"
+          : options?.productEdit?.action === "receiptContext"
           || options?.productEdit?.action === "receiptProduct" ? "оприходование товаров"
           : options?.certificates ? "подарочные сертификаты"
           : options?.personnel ? "аналитику персонала"

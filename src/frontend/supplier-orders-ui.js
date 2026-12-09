@@ -2,6 +2,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=hid-scan-2";
+import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -73,7 +74,8 @@ function createNoteEditor() {
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     editing = undefined;
-    text.value = current.textContent = productName.textContent = status.textContent = "";
+    text.value = current.textContent = status.textContent = "";
+    productName.replaceChildren();
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -116,9 +118,13 @@ function createNoteEditor() {
   });
 
   return {
-    open(orderId, product, updateButton) {
+    open(orderId, product, updateButton, cardUrl) {
       editing = { orderId, product, updateButton };
-      productName.textContent = product.name;
+      productName.replaceChildren(
+        cardUrl && product.productId
+          ? productCardButton({ id: product.productId, name: product.name }, cardUrl, () => { dialog.close(); })
+          : document.createTextNode(product.name),
+      );
       text.value = product.note?.text ?? "";
       status.textContent = "";
       current.hidden = true;
@@ -140,17 +146,32 @@ export function bootstrapSupplierOrders(section, productPricing) {
   const more = byId("supplier-orders-more");
   const pagination = byId("supplier-orders-pagination");
   const dialog = byId("supplier-order-dialog");
-  const permittedCatalogueUrl = (product) => {
+  const orderCardProofs = new Map();
+  let currentOrder = null;
+
+  const resolveOrderCardUrl = (product) => {
     const user = window.aggregatorAuthState?.user;
-    return !user || user.isAdmin || user.permissions?.includes("nomenclature") ? catalogueUrl(product) : null;
+    if (!user || user.isAdmin || user.permissions?.includes("nomenclature")) {
+      return catalogueUrl(product);
+    }
+    const id = product?.id || product?.productId;
+    const proof = id ? orderCardProofs.get(id) : null;
+    if (currentOrder?.id && id && proof) {
+      return `${endpoint}/${encodeURIComponent(currentOrder.id)}/products/${encodeURIComponent(id)}?grant=${encodeURIComponent(proof)}`;
+    }
+    return null;
   };
-  const stockPopover = createIncomingPopover(dialog, "supplier-order-stock-popover", productCardButton, permittedCatalogueUrl);
+  const stockPopover = createIncomingPopover(dialog, "supplier-order-stock-popover", productCardButton, resolveOrderCardUrl);
   const noteEditor = createNoteEditor();
   const title = byId("supplier-order-title");
   const date = byId("supplier-order-date");
   const feedback = byId("supplier-order-status");
   const facts = byId("supplier-order-facts");
+  const goodsHead = byId("supplier-order-goods-head");
   const goodsTitle = byId("supplier-order-goods-title");
+  const addToggle = byId("supplier-order-add-toggle");
+  const addPanel = byId("supplier-order-add-panel");
+  const mutationStatus = byId("supplier-order-mutation-status");
   const goodsTable = byId("supplier-order-goods");
   const footer = byId("supplier-order-footer");
   const total = byId("supplier-order-total");
@@ -165,7 +186,418 @@ export function bootstrapSupplierOrders(section, productPricing) {
   let direction = "desc";
   let orderRead;
   let selected;
+  let mutationController = null;
+  let productSearchController = null;
+  let productSearchTimer = 0;
+  let mutating = false;
+  let editingLineKey = null;
+  let deletingLineKey = null;
   const seen = new Set();
+  const listRowRefs = new Map();
+
+  function setMutationMessage(message, tone = "") {
+    if (!mutationStatus) return;
+    mutationStatus.textContent = message || "";
+    mutationStatus.hidden = !message;
+    mutationStatus.classList.toggle("is-error", tone === "error");
+    mutationStatus.classList.toggle("is-warning", tone === "warning");
+  }
+
+  function syncListRow(order) {
+    const entry = listRowRefs.get(order.id);
+    if (!entry) return;
+    entry.order.amount = order.amount;
+    const moneyCell = entry.row.querySelector(".supplier-orders-money span:last-child");
+    if (moneyCell) moneyCell.textContent = formatMoney(order.amount, order.currency);
+  }
+
+  function updateOrderProofs(order) {
+    orderCardProofs.clear();
+    if (!order?.products) return;
+    for (const product of order.products) {
+      if (product.productId && product.cardProof) {
+        orderCardProofs.set(product.productId, product.cardProof);
+      }
+      if (product.replacementCardProofs && typeof product.replacementCardProofs === "object") {
+        for (const [repId, proof] of Object.entries(product.replacementCardProofs)) {
+          if (repId && proof) orderCardProofs.set(repId, proof);
+        }
+      }
+    }
+  }
+
+  function closeAddPanel() {
+    clearTimeout(productSearchTimer);
+    productSearchController?.abort();
+    productSearchController = null;
+    if (addPanel) {
+      addPanel.hidden = true;
+      addPanel.replaceChildren();
+    }
+    if (addToggle) addToggle.setAttribute("aria-expanded", "false");
+  }
+
+  function openAddPanel() {
+    if (!currentOrder || !addPanel) return;
+    if (!addPanel.hidden) {
+      closeAddPanel();
+      return;
+    }
+    const order = currentOrder;
+    const pricedSupplier = !order.market;
+    let pickedProduct = null;
+
+    addPanel.replaceChildren();
+    const form = element("form", undefined, "supplier-order-add-form");
+    const headingRow = element("div", undefined, "supplier-order-add-form__head");
+    headingRow.append(element("strong", "Добавить товар в заказ"));
+    const closeBtn = element("button", "×", "supplier-order-add-form__close");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Закрыть добавление товара");
+    closeBtn.addEventListener("click", closeAddPanel);
+    headingRow.append(closeBtn);
+
+    const searchField = element("label", undefined, "supplier-order-add-field supplier-order-add-field--search");
+    searchField.append(element("span", "Товар из каталога 1С"));
+    const searchInput = element("input");
+    searchInput.type = "search";
+    searchInput.maxLength = 100;
+    searchInput.autocomplete = "off";
+    searchInput.placeholder = "Введите название или артикул (от 2 символов)…";
+    searchField.append(searchInput);
+
+    const resultsBox = element("div", undefined, "supplier-order-add-results");
+    resultsBox.hidden = true;
+    const pickedBox = element("div", undefined, "supplier-order-add-picked");
+    pickedBox.hidden = true;
+
+    const fieldsGrid = element("div", undefined, "supplier-order-add-fields");
+    const qtyField = element("label", undefined, "supplier-order-add-field");
+    qtyField.append(element("span", "Количество"));
+    const qtyInput = element("input");
+    qtyInput.type = "number";
+    qtyInput.min = "0.001";
+    qtyInput.max = "1000000";
+    qtyInput.step = "any";
+    qtyInput.value = "1";
+    qtyInput.required = true;
+    qtyField.append(qtyInput);
+    fieldsGrid.append(qtyField);
+
+    let priceInput = null;
+    let returnDaysInput = null;
+    let expectedDateInput = null;
+    if (pricedSupplier) {
+      const priceField = element("label", undefined, "supplier-order-add-field");
+      priceField.append(element("span", "Цена, ₽"));
+      priceInput = element("input");
+      priceInput.type = "number";
+      priceInput.min = "0.01";
+      priceInput.max = "1000000000000";
+      priceInput.step = "0.01";
+      priceInput.placeholder = "Необязательно";
+      priceField.append(priceInput);
+
+      const retField = element("label", undefined, "supplier-order-add-field");
+      retField.append(element("span", "Дней на возврат"));
+      returnDaysInput = element("input");
+      returnDaysInput.type = "number";
+      returnDaysInput.min = "1";
+      returnDaysInput.max = "9999";
+      returnDaysInput.step = "1";
+      returnDaysInput.placeholder = "14";
+      retField.append(returnDaysInput);
+
+      const dateField = element("label", undefined, "supplier-order-add-field");
+      dateField.append(element("span", "Дата поступления"));
+      expectedDateInput = element("input");
+      expectedDateInput.type = "date";
+      dateField.append(expectedDateInput);
+
+      fieldsGrid.append(priceField, retField, dateField);
+    }
+
+    const panelFeedback = element("p", "", "supplier-orders-feedback supplier-order-add-feedback");
+    panelFeedback.setAttribute("role", "status");
+
+    const actionsRow = element("div", undefined, "supplier-order-add-actions");
+    const cancelBtn = element("button", "Отмена", "btn btn-light btn-sm");
+    cancelBtn.type = "button";
+    cancelBtn.addEventListener("click", closeAddPanel);
+    const submitBtn = element("button", "Добавить в заказ", "btn btn-primary btn-sm");
+    submitBtn.type = "submit";
+    submitBtn.disabled = true;
+    actionsRow.append(cancelBtn, submitBtn);
+
+    const renderPicked = () => {
+      pickedBox.replaceChildren();
+      if (!pickedProduct) {
+        pickedBox.hidden = true;
+        submitBtn.disabled = true;
+        return;
+      }
+      pickedBox.hidden = false;
+      submitBtn.disabled = mutating;
+      const meta = [pickedProduct.brand, pickedProduct.article].filter(Boolean).join(" · ");
+      const info = element("div", undefined, "supplier-order-add-picked__info");
+      info.append(element("strong", pickedProduct.name));
+      if (meta) info.append(element("span", meta));
+      const clearPick = element("button", "Выбрать другой", "btn btn-light btn-sm");
+      clearPick.type = "button";
+      clearPick.addEventListener("click", () => {
+        pickedProduct = null;
+        renderPicked();
+        searchInput.focus();
+      });
+      pickedBox.append(info, clearPick);
+    };
+
+    const runProductSearch = async (term) => {
+      productSearchController?.abort();
+      if (term.length < 2) {
+        resultsBox.hidden = true;
+        resultsBox.replaceChildren();
+        panelFeedback.textContent = "";
+        return;
+      }
+      const controller = new AbortController();
+      productSearchController = controller;
+      panelFeedback.textContent = "Ищем товары в 1С…";
+      try {
+        const payload = await read(`${endpoint}/products/search?q=${encodeURIComponent(term)}`, controller);
+        if (controller.signal.aborted) return;
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+        resultsBox.replaceChildren();
+        if (!items.length) {
+          resultsBox.hidden = true;
+          panelFeedback.textContent = "Товары в 1С не найдены.";
+          return;
+        }
+        panelFeedback.textContent = "";
+        const frag = document.createDocumentFragment();
+        for (const item of items) {
+          const option = element("button", undefined, "supplier-order-add-option");
+          option.type = "button";
+          option.append(element("span", item.name, "supplier-order-add-option__name"));
+          const sub = [item.brand, item.article].filter(Boolean).join(" · ");
+          if (sub) option.append(element("span", sub, "supplier-order-add-option__meta"));
+          option.addEventListener("click", () => {
+            pickedProduct = item;
+            resultsBox.hidden = true;
+            resultsBox.replaceChildren();
+            renderPicked();
+            qtyInput.focus();
+            qtyInput.select();
+          });
+          frag.append(option);
+        }
+        resultsBox.append(frag);
+        resultsBox.hidden = false;
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          resultsBox.hidden = true;
+          panelFeedback.textContent = error.message || "Не удалось выполнить поиск товаров.";
+        }
+      } finally {
+        if (productSearchController === controller) productSearchController = null;
+      }
+    };
+
+    searchInput.addEventListener("input", () => {
+      clearTimeout(productSearchTimer);
+      const term = searchInput.value.trim();
+      if (term.length < 2) {
+        productSearchController?.abort();
+        resultsBox.hidden = true;
+        resultsBox.replaceChildren();
+        panelFeedback.textContent = "";
+        return;
+      }
+      productSearchTimer = window.setTimeout(() => { void runProductSearch(term); }, 250);
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!pickedProduct || mutating || !currentOrder) return;
+      const qtyVal = Number(qtyInput.value);
+      if (!Number.isFinite(qtyVal) || qtyVal <= 0) {
+        panelFeedback.textContent = "Укажите корректное количество.";
+        return;
+      }
+      const body = { productId: pickedProduct.id, quantity: qtyVal };
+      if (pricedSupplier) {
+        if (priceInput?.value.trim()) {
+          const priceVal = Number(priceInput.value);
+          if (!Number.isFinite(priceVal) || priceVal <= 0) {
+            panelFeedback.textContent = "Укажите корректную цену.";
+            return;
+          }
+          body.price = priceVal;
+        }
+        if (returnDaysInput?.value.trim()) {
+          const retVal = Number(returnDaysInput.value);
+          if (!Number.isInteger(retVal) || retVal < 1 || retVal > 9999) {
+            panelFeedback.textContent = "Дней на возврат: целое число от 1 до 9999.";
+            return;
+          }
+          body.returnDays = retVal;
+        }
+        if (expectedDateInput?.value.trim()) {
+          body.expectedDate = expectedDateInput.value.trim();
+        }
+      }
+      mutating = true;
+      submitBtn.disabled = cancelBtn.disabled = true;
+      panelFeedback.textContent = "Добавляем товар в заказ 1С…";
+      setMutationMessage("");
+      mutationController?.abort();
+      const controller = new AbortController();
+      mutationController = controller;
+      try {
+        const response = await fetch(`${endpoint}/${encodeURIComponent(currentOrder.id)}/products`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
+        });
+        const payload = await response.json().catch(() => null);
+        if (controller.signal.aborted || !dialog.open) return;
+        if (!response.ok || !payload?.ok) {
+          panelFeedback.textContent = payload?.message || "Не удалось добавить товар в заказ.";
+          return;
+        }
+        closeAddPanel();
+        if (payload.order) {
+          applyUpdatedOrder(payload.order);
+        } else {
+          await show(selected || currentOrder);
+        }
+        setMutationMessage(
+          payload.warning || `Товар «${pickedProduct.name}» добавлен в заказ.`,
+          payload.warning ? "warning" : "",
+        );
+      } catch (error) {
+        if (!controller.signal.aborted && dialog.open) {
+          panelFeedback.textContent = error?.message || "Не удалось добавить товар в заказ.";
+        }
+      } finally {
+        if (mutationController === controller) mutationController = null;
+        mutating = false;
+        if (submitBtn.isConnected) {
+          submitBtn.disabled = !pickedProduct;
+          cancelBtn.disabled = false;
+        }
+      }
+    });
+
+    form.append(headingRow, searchField, resultsBox, pickedBox, fieldsGrid, panelFeedback, actionsRow);
+    addPanel.append(form);
+    addPanel.hidden = false;
+    addToggle?.setAttribute("aria-expanded", "true");
+    searchInput.focus();
+  }
+
+  function applyUpdatedOrder(order) {
+    currentOrder = order;
+    editingLineKey = null;
+    deletingLineKey = null;
+    updateOrderProofs(order);
+    syncListRow(order);
+    feedback.textContent = "";
+    title.textContent = `Заказ поставщику № ${order.number}`;
+    date.textContent = formatDate(order.date);
+    renderOrder(order);
+  }
+
+  async function saveLineEdit(order, product, payloadBody, rowFeedback, disableControls) {
+    if (mutating) return;
+    mutating = true;
+    disableControls(true);
+    rowFeedback.textContent = "Сохраняем изменения в 1С…";
+    setMutationMessage("");
+    mutationController?.abort();
+    const controller = new AbortController();
+    mutationController = controller;
+    try {
+      const response = await fetch(
+        `${endpoint}/${encodeURIComponent(order.id)}/products/${encodeURIComponent(String(product.lineNumber))}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payloadBody),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
+        },
+      );
+      const payload = await response.json().catch(() => null);
+      if (controller.signal.aborted || !dialog.open) return;
+      if (!response.ok || !payload?.ok) {
+        rowFeedback.textContent = payload?.message || "Не удалось изменить строку заказа.";
+        return;
+      }
+      if (payload.order) {
+        applyUpdatedOrder(payload.order);
+      } else {
+        editingLineKey = null;
+        await show(selected || order);
+      }
+      setMutationMessage(
+        payload.warning || `Строка «${product.name}» обновлена.`,
+        payload.warning ? "warning" : "",
+      );
+    } catch (error) {
+      if (!controller.signal.aborted && dialog.open) {
+        rowFeedback.textContent = error?.message || "Не удалось изменить строку заказа.";
+      }
+    } finally {
+      if (mutationController === controller) mutationController = null;
+      mutating = false;
+      disableControls(false);
+    }
+  }
+
+  async function deleteOrderLine(order, product, rowFeedback, disableControls) {
+    if (mutating) return;
+    mutating = true;
+    disableControls(true);
+    rowFeedback.textContent = "Удаляем строку из заказа 1С…";
+    setMutationMessage("");
+    mutationController?.abort();
+    const controller = new AbortController();
+    mutationController = controller;
+    try {
+      const response = await fetch(
+        `${endpoint}/${encodeURIComponent(order.id)}/products/${encodeURIComponent(String(product.lineNumber))}?productId=${encodeURIComponent(product.productId)}`,
+        {
+          method: "DELETE",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
+        },
+      );
+      const payload = await response.json().catch(() => null);
+      if (controller.signal.aborted || !dialog.open) return;
+      if (!response.ok || !payload?.ok) {
+        rowFeedback.textContent = payload?.message || "Не удалось удалить строку заказа.";
+        return;
+      }
+      if (payload.order) {
+        applyUpdatedOrder(payload.order);
+      } else {
+        deletingLineKey = null;
+        await show(selected || order);
+      }
+      setMutationMessage(
+        payload.warning || `Строка «${product.name}» удалена из заказа.`,
+        payload.warning ? "warning" : "",
+      );
+    } catch (error) {
+      if (!controller.signal.aborted && dialog.open) {
+        rowFeedback.textContent = error?.message || "Не удалось удалить строку заказа.";
+      }
+    } finally {
+      if (mutationController === controller) mutationController = null;
+      mutating = false;
+      disableControls(false);
+    }
+  }
 
   function renderRow(order) {
     const row = element("tr");
@@ -185,12 +617,14 @@ export function bootstrapSupplierOrders(section, productPricing) {
       number.focus({ preventScroll: true });
       void show(order);
     });
+    listRowRefs.set(order.id, { row, order });
     return row;
   }
 
   function clearRows() {
     rows.replaceChildren();
     seen.clear();
+    listRowRefs.clear();
     nextCursor = null;
     pagination.hidden = true;
   }
@@ -270,10 +704,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
       node.setAttribute("role", "columnheader");
       return node;
     }));
+    const colSpan = titles.length;
     const batch = document.createDocumentFragment();
     for (const product of products) {
       const row = element("tr");
       row.setAttribute("role", "row");
+      const lineKey = product.lineNumber && product.productId ? `${product.lineNumber}:${product.productId}` : null;
       const values = {
         ...product, article: product.article || "—", quantity: quantity.format(product.quantity),
         stock: stockQuantity(product, product.stock, stockPopover, undefined, { mobileTags: true }), returnDays: quantity.format(product.returnDays),
@@ -283,11 +719,15 @@ export function bootstrapSupplierOrders(section, productPricing) {
       const name = document.createDocumentFragment();
       const actions = productRowActions(product, productPricing?.available() ? productPricing.open : undefined);
       const cardProduct = { id: product.productId, name: product.name };
-      const orderCardUrl = product.productId && product.cardProof
-        ? `${endpoint}/${encodeURIComponent(order.id)}/products/${encodeURIComponent(product.productId)}?grant=${encodeURIComponent(product.cardProof)}` : null;
-      const cardUrl = permittedCatalogueUrl(cardProduct) ?? orderCardUrl;
+      const cardUrl = resolveOrderCardUrl(cardProduct);
+      const warningBadge = createWarningBadgeElement(matchProductWarnings({
+        title: product.name,
+        article: product.article,
+      }));
       name.append(cardUrl ? productCardButton(cardProduct, cardUrl, () => { stockPopover.close(); })
-        : element("span", product.name), actions);
+        : element("span", product.name));
+      if (warningBadge) name.append(" ", warningBadge);
+      name.append(actions);
       if (product.noteKey) {
         const button = element("button", undefined, "supplier-note-button");
         const icon = element("img", undefined, "supplier-note-icon");
@@ -307,10 +747,33 @@ export function bootstrapSupplierOrders(section, productPricing) {
         updateButton();
         button.addEventListener("click", () => {
           stockPopover.close();
-          noteEditor.open(order.id, product, updateButton);
+          noteEditor.open(order.id, product, updateButton, cardUrl);
         });
         actions.append(button);
         name.append(preview);
+      }
+      if (lineKey) {
+        const editBtn = element("button", "Изменить", "supplier-order-line-btn");
+        editBtn.type = "button";
+        editBtn.setAttribute("aria-label", `Изменить строку: ${product.name}`);
+        editBtn.setAttribute("aria-expanded", String(editingLineKey === lineKey));
+        editBtn.addEventListener("click", () => {
+          stockPopover.close();
+          deletingLineKey = null;
+          editingLineKey = editingLineKey === lineKey ? null : lineKey;
+          renderProducts(order.products, order);
+        });
+        const deleteBtn = element("button", "Удалить", "supplier-order-line-btn supplier-order-line-btn--danger");
+        deleteBtn.type = "button";
+        deleteBtn.setAttribute("aria-label", `Удалить строку: ${product.name}`);
+        deleteBtn.setAttribute("aria-expanded", String(deletingLineKey === lineKey));
+        deleteBtn.addEventListener("click", () => {
+          stockPopover.close();
+          editingLineKey = null;
+          deletingLineKey = deletingLineKey === lineKey ? null : lineKey;
+          renderProducts(order.products, order);
+        });
+        actions.append(editBtn, deleteBtn);
       }
       values.name = name;
       for (const [key, label] of titles) {
@@ -320,6 +783,140 @@ export function bootstrapSupplierOrders(section, productPricing) {
           : product.receipt.startsWith("Пришло ") ? "partial" : "waiting";
       }
       batch.append(row);
+
+      if (lineKey && editingLineKey === lineKey) {
+        const editRow = element("tr", undefined, "supplier-order-edit-row");
+        const editTd = element("td");
+        editTd.colSpan = colSpan;
+        const form = element("form", undefined, "supplier-order-inline-edit");
+        const fields = element("div", undefined, "supplier-order-inline-edit__fields");
+
+        const qtyWrap = element("label", undefined, "supplier-order-add-field");
+        qtyWrap.append(element("span", "Количество"));
+        const qtyInput = element("input");
+        qtyInput.type = "number";
+        qtyInput.min = "0.001";
+        qtyInput.max = "1000000";
+        qtyInput.step = "any";
+        qtyInput.value = String(product.quantity);
+        qtyInput.required = true;
+        qtyWrap.append(qtyInput);
+        fields.append(qtyWrap);
+
+        let priceInput = null;
+        let retInput = null;
+        let dateInput = null;
+        if (pricedSupplier) {
+          const priceWrap = element("label", undefined, "supplier-order-add-field");
+          priceWrap.append(element("span", "Цена, ₽"));
+          priceInput = element("input");
+          priceInput.type = "number";
+          priceInput.min = "0.01";
+          priceInput.max = "1000000000000";
+          priceInput.step = "0.01";
+          priceInput.value = product.price === null ? "" : String(product.price);
+          priceWrap.append(priceInput);
+
+          const retWrap = element("label", undefined, "supplier-order-add-field");
+          retWrap.append(element("span", "Дней на возврат"));
+          retInput = element("input");
+          retInput.type = "number";
+          retInput.min = "0";
+          retInput.max = "9999";
+          retInput.step = "1";
+          retInput.value = String(product.returnDays ?? 0);
+          retWrap.append(retInput);
+
+          const dateWrap = element("label", undefined, "supplier-order-add-field");
+          dateWrap.append(element("span", "Дата поступления"));
+          dateInput = element("input");
+          dateInput.type = "date";
+          dateInput.value = product.expectedDate ? product.expectedDate.slice(0, 10) : "";
+          dateWrap.append(dateInput);
+
+          fields.append(priceWrap, retWrap, dateWrap);
+        }
+
+        const rowFeedback = element("p", "", "supplier-orders-feedback supplier-order-inline-edit__status");
+        rowFeedback.setAttribute("role", "status");
+        const btns = element("div", undefined, "supplier-order-inline-edit__actions");
+        const saveBtn = element("button", "Сохранить", "btn btn-primary btn-sm");
+        saveBtn.type = "submit";
+        const cancelBtn = element("button", "Отмена", "btn btn-light btn-sm");
+        cancelBtn.type = "button";
+        cancelBtn.addEventListener("click", () => {
+          editingLineKey = null;
+          renderProducts(order.products, order);
+        });
+        btns.append(saveBtn, cancelBtn);
+
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          const qtyVal = Number(qtyInput.value);
+          if (!Number.isFinite(qtyVal) || qtyVal <= 0) {
+            rowFeedback.textContent = "Укажите корректное количество.";
+            return;
+          }
+          const payload = { productId: product.productId, quantity: qtyVal };
+          if (pricedSupplier) {
+            if (priceInput?.value.trim()) {
+              const priceVal = Number(priceInput.value);
+              if (!Number.isFinite(priceVal) || priceVal <= 0) {
+                rowFeedback.textContent = "Укажите корректную цену.";
+                return;
+              }
+              payload.price = priceVal;
+            }
+            if (retInput?.value.trim() !== "") {
+              const retVal = Number(retInput.value);
+              if (!Number.isInteger(retVal) || retVal < 0 || retVal > 9999) {
+                rowFeedback.textContent = "Дней на возврат: целое число от 0 до 9999.";
+                return;
+              }
+              payload.returnDays = retVal;
+            }
+            payload.expectedDate = dateInput?.value.trim() || null;
+          }
+          void saveLineEdit(order, product, payload, rowFeedback, (disabled) => {
+            saveBtn.disabled = cancelBtn.disabled = qtyInput.disabled = disabled;
+            if (priceInput) priceInput.disabled = disabled;
+            if (retInput) retInput.disabled = disabled;
+            if (dateInput) dateInput.disabled = disabled;
+          });
+        });
+
+        form.append(fields, btns, rowFeedback);
+        editTd.append(form);
+        editRow.append(editTd);
+        batch.append(editRow);
+      } else if (lineKey && deletingLineKey === lineKey) {
+        const delRow = element("tr", undefined, "supplier-order-edit-row supplier-order-edit-row--danger");
+        const delTd = element("td");
+        delTd.colSpan = colSpan;
+        const bar = element("div", undefined, "supplier-order-delete-confirm");
+        bar.append(element("span", `Удалить «${product.name}» (${quantity.format(product.quantity)} шт.) из заказа?`));
+        const btns = element("div", undefined, "supplier-order-delete-confirm__actions");
+        const confirmBtn = element("button", "Удалить строку", "btn btn-danger btn-sm");
+        confirmBtn.type = "button";
+        const cancelBtn = element("button", "Отмена", "btn btn-light btn-sm");
+        cancelBtn.type = "button";
+        const rowFeedback = element("p", "", "supplier-orders-feedback supplier-order-inline-edit__status");
+        rowFeedback.setAttribute("role", "status");
+        cancelBtn.addEventListener("click", () => {
+          deletingLineKey = null;
+          renderProducts(order.products, order);
+        });
+        confirmBtn.addEventListener("click", () => {
+          void deleteOrderLine(order, product, rowFeedback, (disabled) => {
+            confirmBtn.disabled = cancelBtn.disabled = disabled;
+          });
+        });
+        btns.append(confirmBtn, cancelBtn);
+        bar.append(btns, rowFeedback);
+        delTd.append(bar);
+        delRow.append(delTd);
+        batch.append(delRow);
+      }
     }
     byId("supplier-order-products").replaceChildren(batch);
     goodsTable.hidden = !products.length;
@@ -327,6 +924,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
 
   function renderOrder(order) {
+    facts.replaceChildren();
     for (const [label, value] of [["Поставщик", order.supplier], ["Договор", order.contract], ["Заказ покупателя", order.buyer]]) {
       if (!value) continue;
       const fact = element("div");
@@ -334,10 +932,13 @@ export function bootstrapSupplierOrders(section, productPricing) {
       facts.append(fact);
     }
     facts.hidden = !facts.childElementCount;
-    goodsTitle.hidden = !order.products.length;
+    if (goodsHead) goodsHead.hidden = false;
+    goodsTitle.hidden = false;
     if (order.amount !== null) {
       total.querySelector("strong").textContent = formatMoney(order.amount, order.currency);
       footer.hidden = false;
+    } else {
+      footer.hidden = true;
     }
     renderProducts(order.products, order);
   }
@@ -345,14 +946,22 @@ export function bootstrapSupplierOrders(section, productPricing) {
   async function show(order) {
     if (!active) return;
     stockPopover.close();
+    closeAddPanel();
+    mutationController?.abort();
+    editingLineKey = null;
+    deletingLineKey = null;
+    setMutationMessage("");
     orderRead?.abort();
     const controller = new AbortController();
     orderRead = controller;
     selected = order;
+    currentOrder = null;
+    orderCardProofs.clear();
     title.textContent = `Заказ поставщику № ${order.number}`;
     date.textContent = formatDate(order.date);
     facts.replaceChildren();
     facts.hidden = goodsTitle.hidden = goodsTable.hidden = retry.hidden = footer.hidden = true;
+    if (goodsHead) goodsHead.hidden = true;
     byId("supplier-order-content").scrollTop = 0;
     feedback.textContent = "Загружаются товары…";
     if (!dialog.open) dialog.showModal();
@@ -360,6 +969,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
     try {
       const data = await read(`${endpoint}/${order.id}`, controller);
       if (controller.signal.aborted || !dialog.open) return;
+      currentOrder = data;
+      updateOrderProofs(data);
       feedback.textContent = "";
       title.textContent = `Заказ поставщику № ${data.number}`;
       date.textContent = formatDate(data.date);
@@ -377,6 +988,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
     cancelList();
     clearRows();
     orderRead?.abort();
+    mutationController?.abort();
+    closeAddPanel();
     status.textContent = "";
     noteEditor.close();
     if (dialog.open) dialog.close();
@@ -384,6 +997,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
 
   refresh.addEventListener("click", () => void loadList());
   more.addEventListener("click", () => void loadList(true));
+  addToggle?.addEventListener("click", () => openAddPanel());
   search.addEventListener("submit", (event) => {
     event.preventDefault();
     query = normalizedQuery();
@@ -421,12 +1035,20 @@ export function bootstrapSupplierOrders(section, productPricing) {
     if (dialog.open) return;
     noteEditor.close();
     stockPopover.close();
+    closeAddPanel();
     orderRead?.abort();
-    selected = orderRead = undefined;
+    mutationController?.abort();
+    editingLineKey = deletingLineKey = null;
+    selected = orderRead = currentOrder = undefined;
+    orderCardProofs.clear();
+    setMutationMessage("");
     facts.replaceChildren();
     byId("supplier-order-products").replaceChildren();
   });
   document.addEventListener("aggregator-auth-ready", clear);
+  document.addEventListener("aggregator-product-warnings-changed", () => {
+    if (dialog.open && currentOrder) renderProducts(currentOrder.products, currentOrder);
+  });
   return {
     setActive(name) {
       const user = window.aggregatorAuthState?.user;

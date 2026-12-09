@@ -1,5 +1,6 @@
 import { formatOrderDate } from "./order-date-formatting.js";
 import { armtekReturnSource, formatArmtekReturnDays, hasSupplierWeekendDelivery } from "./order-notices.js";
+import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import {
   compareHistoryEntries,
   compileHistorySearchQuery,
@@ -148,8 +149,32 @@ function renderOrder(entry, copyControls, bulkSelection) {
     const row = element("tr");
     row.dataset.fulfillment = item.fulfillment;
     const part = element("td", "history-item-part");
-    part.append(element("strong", "", [item.brand, item.article || "Артикул не указан"].filter(Boolean).join(" ")));
-    if (item.title) part.append(element("span", "", item.title));
+    const partHeader = element("strong", "", "");
+    const partCodeBtn = element("button", "part-card-link history-item-part__code", [item.brand, item.article || "Артикул не указан"].filter(Boolean).join(" "));
+    partCodeBtn.type = "button";
+    partCodeBtn.dataset.openNomenclaturePart = "";
+    partCodeBtn.dataset.partArticle = item.article || "";
+    partCodeBtn.dataset.partBrand = item.brand || "";
+    partCodeBtn.dataset.partTitle = item.title || "";
+    partCodeBtn.title = "Открыть карточку товара в 1С";
+    partHeader.append(partCodeBtn);
+    const warningBadge = createWarningBadgeElement(matchProductWarnings({
+      brand: item.brand || "",
+      article: item.article || "",
+      title: item.title || "",
+    }));
+    if (warningBadge) partHeader.append(" ", warningBadge);
+    part.append(partHeader);
+    if (item.title) {
+      const partTitleBtn = element("button", "part-card-link history-item-part__title", item.title);
+      partTitleBtn.type = "button";
+      partTitleBtn.dataset.openNomenclaturePart = "";
+      partTitleBtn.dataset.partArticle = item.article || "";
+      partTitleBtn.dataset.partBrand = item.brand || "";
+      partTitleBtn.dataset.partTitle = item.title || "";
+      partTitleBtn.title = "Открыть карточку товара в 1С";
+      part.append(partTitleBtn);
+    }
     const delivery = element("td", "history-item-delivery");
     delivery.dataset.label = "Доставка";
     const active = !["delivered", "cancelled", "returned"].includes(item.fulfillment);

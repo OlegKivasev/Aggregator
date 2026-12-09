@@ -4,6 +4,7 @@ import { applySavedColumnWidths, restoreLocalColumnWidths, saveColumnWidths, app
 import { setupTableColumnSettings } from "./table-column-settings-ui.js";
 import { garageDeliveryWarning, garageCartWarning } from "./garage-offer-presentation.js";
 import { hasOfferDeliveryWarning } from "./order-notices.js";
+import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 
 const api = async (path, options = {}, allowConflict = false) => {
   const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
@@ -146,6 +147,45 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
   const setStatus = (message) => { status.textContent = message; };
   const appendOfferLink = (cell, item, text, isTitle = false) => {
     const link = getSafeResultLink(item.link);
+    const applyPartAttrs = (node) => {
+      node.dataset.openNomenclaturePart = "";
+      node.dataset.partArticle = item.article || "";
+      node.dataset.partBrand = item.brand || "";
+      node.dataset.partTitle = item.title || "";
+    };
+    if (isTitle) {
+      const title = document.createElement("div");
+      title.className = "result-title-cell";
+      if (link) {
+        const anchor = document.createElement("a");
+        anchor.className = "result-offer-link";
+        anchor.href = link;
+        anchor.target = "_blank";
+        anchor.rel = "noreferrer";
+        anchor.title = text;
+        anchor.textContent = text;
+        const cardBtn = document.createElement("button");
+        cardBtn.type = "button";
+        cardBtn.className = "part-card-icon-btn";
+        cardBtn.textContent = "1С";
+        cardBtn.title = "Открыть карточку товара в 1С";
+        cardBtn.setAttribute("aria-label", `Открыть карточку в 1С: ${text}`);
+        applyPartAttrs(cardBtn);
+        title.append(anchor, cardBtn);
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "part-card-link";
+        btn.title = "Открыть карточку товара в 1С";
+        btn.textContent = text;
+        applyPartAttrs(btn);
+        title.append(btn);
+      }
+      const warningBadge = createWarningBadgeElement(matchProductWarnings(item));
+      if (warningBadge) title.append(warningBadge);
+      cell.append(title);
+      return;
+    }
     if (!link) {
       cell.textContent = text;
       return;
@@ -157,13 +197,6 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
     anchor.rel = "noreferrer";
     anchor.title = text;
     anchor.textContent = text;
-    if (isTitle) {
-      const title = document.createElement("div");
-      title.className = "result-title-cell";
-      title.append(anchor);
-      cell.append(title);
-      return;
-    }
     cell.append(anchor);
   };
   const showToast = (message, tone = "notice") => {
@@ -1363,6 +1396,9 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
     save: () => saveColumnWidths("garage", garageColumnWidths, garageAlignments),
   });
   new ResizeObserver(applyGarageTableColumns).observe(garageTableViewport);
+  document.addEventListener("aggregator-product-warnings-changed", () => {
+    if (selectedVehicle && !garageWorkspace.hidden) renderItems();
+  });
   return {
     applyColumnWidths(savedWidths) {
       Object.assign(garageColumnWidths, applySavedColumnWidths(garageColumnWidths, savedWidths));

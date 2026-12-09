@@ -66,6 +66,7 @@ function validateTabs(value: unknown): CartTab[] {
       || !/^custom-[0-9a-f-]{36}$/.test(tab.id) || tabIds.has(tab.id)
       || !("name" in tab) || typeof tab.name !== "string" || !tab.name.trim() || tab.name.length > 100
       || !("excludeFromAll" in tab) || typeof tab.excludeFromAll !== "boolean"
+      || ("excludeFromIndicator" in tab && tab.excludeFromIndicator !== undefined && typeof tab.excludeFromIndicator !== "boolean")
       || !("itemIds" in tab) || !Array.isArray(tab.itemIds) || tab.itemIds.length > 500) {
       throw new CartError("Некорректные вкладки корзины.");
     }
@@ -77,7 +78,8 @@ function validateTabs(value: unknown): CartTab[] {
       itemIds.add(id);
       return id;
     });
-    return { id: tab.id, name: tab.name.trim(), excludeFromAll: tab.excludeFromAll, itemIds: ids };
+    const excludeFromIndicator = "excludeFromIndicator" in tab && tab.excludeFromIndicator === true;
+    return { id: tab.id, name: tab.name.trim(), excludeFromAll: tab.excludeFromAll, excludeFromIndicator, itemIds: ids };
   });
 }
 
