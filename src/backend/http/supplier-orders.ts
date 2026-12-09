@@ -11,6 +11,11 @@ import {
   supplierListCursor,
   type SupplierOrderDetails,
 } from "../purchasing/supplier-orders-contract.ts";
+import {
+  parseBrandSearchRequest,
+  parseCreateBrandInput,
+  parseCreateProductInput,
+} from "../nomenclature/product-edit-contract.ts";
 import { parseSupplierOrderNote, type SupplierOrderNotes } from "../purchasing/supplier-order-notes.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
@@ -19,6 +24,10 @@ import { serveProductCard } from "./nomenclature.ts";
 const productRoute = /^\/api\/purchasing\/supplier-orders\/([^/]+)\/products\/([^/]+)$/;
 const orderProductsCollectionRoute = /^\/api\/purchasing\/supplier-orders\/([^/]+)\/products$/;
 const orderProductSearchRoute = "/api/purchasing/supplier-orders/products/search";
+const orderProductCreateRoute = "/api/purchasing/supplier-orders/products/create";
+const orderBrandsRoute = "/api/purchasing/supplier-orders/brands";
+const orderCategoriesRoute = "/api/purchasing/supplier-orders/categories";
+const orderCategoryRulesRoute = "/api/purchasing/supplier-orders/category-rules";
 const productGrantKey = randomBytes(32);
 const productGrant = (ownerId: string, orderId: string, productId: string) =>
   createHmac("sha256", productGrantKey).update(JSON.stringify([ownerId, orderId, productId])).digest("base64url");
@@ -98,6 +107,141 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
         serveJson(response, 500, { message: "Не удалось сохранить заметку." });
       }
     }
+    return;
+  }
+
+  if (url.pathname === orderProductCreateRoute) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    const started = performance.now();
+    try {
+      if (url.search) throw new NomenclatureError(400, "invalid_supplier_orders", "Некорректные параметры запроса.");
+      const input = parseCreateProductInput(await readJsonBody(request, 16 * 1024));
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      const result = await service.loadProductEdit({
+        action: "createProduct",
+        actionId: randomUUID(),
+        name: input.name,
+        article: input.article,
+        brandId: input.brandId,
+        categoryId: input.categoryId,
+        barcode: input.barcode,
+        generateBarcode: input.generateBarcode,
+        integerOnly: input.integerOnly,
+        ...(input.purchasePrice === undefined ? {} : { purchasePrice: input.purchasePrice }),
+      }, controller.signal);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      if (result.action !== "createProduct") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует созданию номенклатуры.");
+      response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="createProduct"`);
+      if (!result.ok) {
+        const statusCode = result.duplicateConflict ? 409 : 400;
+        serveJson(response, statusCode, {
+          code: result.duplicateConflict ? "create_duplicate_conflict" : "create_product_failed",
+          message: result.error || "Не удалось создать номенклатуру в 1С.",
+          ...(result.duplicateConflict ? { duplicateConflict: result.duplicateConflict } : {}),
+        });
+      } else {
+        serveJson(response, 201, {
+          ok: true,
+          product: result.product,
+          ...(result.priceDocumentNumber ? { priceDocumentNumber: result.priceDocumentNumber } : {}),
+        });
+      }
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
+        serveJson(response, error.statusCode, {
+          code: error instanceof NomenclatureError ? error.code : "invalid_body",
+          message: error.message,
+        });
+      } else {
+        reportError();
+        serveJson(response, 500, { message: "Не удалось создать номенклатуру." });
+      }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  if (url.pathname === orderBrandsRoute) {
+    if (request.method !== "GET" && request.method !== "POST") {
+      response.setHeader("Allow", "GET, POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      if (request.method === "GET") {
+        const result = await service.loadProductEdit(parseBrandSearchRequest(url.searchParams), controller.signal);
+        if (response.destroyed) return;
+        if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+        if (result.action !== "brands") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует списку брендов.");
+        serveJson(response, 200, { items: result.items });
+      } else {
+        const input = parseCreateBrandInput(await readJsonBody(request, 16 * 1024));
+        if (response.destroyed) return;
+        if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+        const result = await service.loadProductEdit({
+          action: "createBrand",
+          name: input.name,
+          synonyms: input.synonyms,
+          normalizeName: input.normalizeName,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return;
+        if (result.action !== "createBrand") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует созданию бренда.");
+        if (!result.ok || !result.brand) {
+          serveJson(response, 400, { code: "create_brand_failed", message: result.error || "Не удалось создать бренд." });
+        } else {
+          serveJson(response, 201, { brand: result.brand });
+        }
+      }
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
+        serveJson(response, error.statusCode, {
+          code: error instanceof NomenclatureError ? error.code : "invalid_body",
+          message: error.message,
+        });
+      } else {
+        reportError();
+        serveJson(response, 500, { message: "Не удалось обработать запрос брендов." });
+      }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  if (url.pathname === orderCategoriesRoute || url.pathname === orderCategoryRulesRoute) {
+    if (request.method !== "GET") {
+      response.setHeader("Allow", "GET");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const action = url.pathname === orderCategoriesRoute ? "categories" : "categoryRules";
+      const result = await service.loadProductEdit({ action }, controller.signal);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      if (result.action === "categories") serveJson(response, 200, { items: result.items });
+      else if (result.action === "categoryRules") serveJson(response, 200, { rules: result.rules });
+      else throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует запросу категорий.");
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError) serveJson(response, error.statusCode, { code: error.code, message: error.message });
+      else { reportError(); serveJson(response, 500, { message: "Не удалось загрузить категории." }); }
+    } finally { response.removeListener("close", abort); }
     return;
   }
 

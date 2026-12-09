@@ -1,6 +1,6 @@
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
 import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
-import { openSearchStream } from "./search-stream.js";
+import { createMiniPricingPanel } from "./mini-pricing.js";
 import { formatPrice } from "./result-formatting.js";
 
 const MAX_SPLIT_ITEMS = 20;
@@ -548,164 +548,16 @@ export function renderProductSplitView({
         || "";
       const effectiveBrand = (row.mode === "existing" ? row.targetProduct?.brand : row.brandName)?.trim() || "";
       const effectiveSynonyms = row.mode === "new" ? row.brandSynonyms : "";
-
-      const panel = el("div", undefined, "product-split-pricing");
-      const controls = el("div", undefined, "product-split-pricing-head");
-      const artInput = el("input");
-      artInput.type = "text";
-      artInput.maxLength = 60;
-      artInput.value = effectiveArticle;
-      artInput.placeholder = "Артикул для проценки";
-      artInput.setAttribute("aria-label", "Артикул для быстрой проценки");
-
-      const runBtn = btn("Найти цены", () => startSearch(), "product-card-action");
-      controls.append(artInput, runBtn);
-
-      const statusLine = el("p", "", "product-card-muted product-split-pricing-status");
-      const filterRow = el("div", undefined, "product-split-pricing-filters");
-      const resultsHost = el("div", undefined, "product-split-pricing-results");
-      panel.append(controls, statusLine, filterRow, resultsHost);
-      host.append(panel);
-
-      let stream = null;
-      let allOffers = [];
-      let filterByBrand = Boolean(effectiveBrand);
-      const brandKeys = brandKeysForMatch(effectiveBrand, effectiveSynonyms);
-
-      const stopSearch = () => {
-        if (stream) {
-          stream.close();
-          activeStreams.delete(stream);
-          stream = null;
-        }
-      };
-
-      const paintOffers = (done = false) => {
-        const matching = brandKeys.size
-          ? allOffers.filter((item) => brandKeys.has(compactKey(item.brand)))
-          : allOffers;
-        const activeList = filterByBrand && brandKeys.size ? matching : allOffers;
-        const sorted = [...activeList].sort((a, b) => a.price - b.price);
-
-        filterRow.replaceChildren();
-        if (brandKeys.size && allOffers.length > 0) {
-          const toggle = btn(
-            filterByBrand
-              ? `Бренд ${effectiveBrand} (${matching.length}) — показать все (${allOffers.length})`
-              : `Все бренды (${allOffers.length}) — только ${effectiveBrand} (${matching.length})`,
-            () => {
-              filterByBrand = !filterByBrand;
-              paintOffers(done);
-            },
-            "product-card-link",
-          );
-          filterRow.append(toggle);
-        }
-
-        resultsHost.replaceChildren();
-        if (!sorted.length) {
-          if (done) {
-            resultsHost.append(el("p",
-              filterByBrand && allOffers.length > 0
-                ? `Предложений по бренду «${effectiveBrand}» нет. Переключите на «показать все», чтобы увидеть аналоги.`
-                : "Предложений у поставщиков не найдено.",
-              "product-card-muted"));
-          }
-          return;
-        }
-
-        const minOffer = sorted[0];
-        const midOffer = sorted[Math.floor(sorted.length / 2)];
-        const summary = el("div", undefined, "product-split-pricing-summary");
-        summary.append(
-          el("span", `Мин. ${formatPrice(minOffer.price)}`),
-          el("span", `Медиана ${formatPrice(midOffer.price)}`),
-          el("span", `Предложений: ${sorted.length}`),
-        );
-        if (onApplyPrice) {
-          summary.append(btn(`Взять мин. (${formatPrice(minOffer.price)})`, () => onApplyPrice(minOffer.price), "product-card-action product-card-picker-add"));
-        }
-        resultsHost.append(summary);
-
-        const list = el("div", undefined, "product-split-pricing-list");
-        for (const offer of sorted.slice(0, 6)) {
-          const line = el("div", undefined, "product-split-pricing-offer");
-          const info = el("div", undefined, "product-split-pricing-offer-info");
-          info.append(
-            el("strong", `${formatPrice(offer.price)} — ${offer.brand || "без бренда"}`),
-            el("span", [
-              SUPPLIER_LABELS[offer.supplier] || offer.supplier,
-              offer.article,
-              offer.warehouse,
-            ].filter(Boolean).join(", "), "product-card-muted"),
-          );
-          line.append(info);
-          if (onApplyPrice) {
-            line.append(btn("Подставить", () => onApplyPrice(offer.price), "product-card-action"));
-          }
-          list.append(line);
-        }
-        resultsHost.append(list);
-      };
-
-      const startSearch = () => {
-        stopSearch();
-        const article = artInput.value.trim();
-        if (!article) {
-          statusLine.textContent = "Введите артикул для поиска цен.";
-          return;
-        }
-        allOffers = [];
-        resultsHost.replaceChildren();
-        filterRow.replaceChildren();
-        statusLine.textContent = `Ищем предложения по «${article}»…`;
-        runBtn.disabled = true;
-
-        const params = new URLSearchParams({ stream: "once", article });
-        const currentStream = openSearchStream(`/api/search?${params.toString()}`);
-        stream = currentStream;
-        activeStreams.add(currentStream);
-
-        currentStream.onmessage = (event) => {
-          if (stream !== currentStream || viewAbort.signal.aborted) return;
-          let payload;
-          try { payload = JSON.parse(event.data); } catch { return; }
-          if (payload.type === "result" && payload.result && Number.isFinite(payload.result.price) && payload.result.price > 0) {
-            allOffers.push(payload.result);
-            paintOffers(false);
-          } else if (payload.type === "search_completed") {
-            stopSearch();
-            runBtn.disabled = false;
-            statusLine.textContent = allOffers.length
-              ? `Проценка завершена, найдено предложений: ${allOffers.length}.`
-              : "Проценка завершена: предложений не найдено.";
-            paintOffers(true);
-          } else if (payload.type === "fatal_error") {
-            stopSearch();
-            runBtn.disabled = false;
-            statusLine.textContent = payload.message || "Не удалось выполнить проценку.";
-          }
-        };
-        currentStream.onerror = () => {
-          if (stream !== currentStream || viewAbort.signal.aborted) return;
-          stopSearch();
-          runBtn.disabled = false;
-          statusLine.textContent = allOffers.length
-            ? `Получены частичные предложения (${allOffers.length}).`
-            : "Не удалось выполнить быструю проценку.";
-          paintOffers(true);
-        };
-      };
-
-      artInput.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          startSearch();
-        }
+      const pricing = createMiniPricingPanel({
+        article: effectiveArticle,
+        brand: effectiveBrand,
+        brandSynonyms: effectiveSynonyms,
+        onSelectPrice: onApplyPrice ? (foundPrice) => onApplyPrice(foundPrice) : null,
+        signal: viewAbort.signal,
       });
-
-      if (effectiveArticle) startSearch();
-      else artInput.focus();
+      activeStreams.add({ close: () => pricing.destroy() });
+      host.append(pricing.element);
+      if (!effectiveArticle) pricing.input.focus();
     };
 
     const paintRows = () => {

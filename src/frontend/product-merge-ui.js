@@ -1,5 +1,5 @@
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
-import { openSearchStream } from "./search-stream.js";
+import { createMiniPricingPanel } from "./mini-pricing.js";
 import { formatPrice } from "./result-formatting.js";
 
 const MAX_MERGE_ITEMS = 20;
@@ -379,92 +379,15 @@ export function renderProductMergeView({
       host.hidden = false;
       toggleBtn.textContent = "Скрыть проценку";
       host.replaceChildren();
-
-      const panel = el("div", undefined, "product-split-pricing");
-      const head = el("div", undefined, "product-split-pricing-head");
-      const artInput = el("input");
-      artInput.type = "text";
-      artInput.maxLength = 60;
-      artInput.value = item.article || "";
-      artInput.placeholder = "Артикул для проценки";
-      const runBtn = btn("Найти цены", () => start(), "product-card-action");
-      head.append(artInput, runBtn);
-      const st = el("p", "", "product-card-muted product-split-pricing-status");
-      const resHost = el("div", undefined, "product-split-pricing-results");
-      panel.append(head, st, resHost);
-      host.append(panel);
-
-      let stream = null;
-      let offers = [];
-      const stop = () => {
-        if (stream) {
-          stream.close();
-          activeStreams.delete(stream);
-          stream = null;
-        }
-      };
-      const paint = (done) => {
-        const brandKey = compactKey(item.brand);
-        const filtered = brandKey ? offers.filter((o) => compactKey(o.brand) === brandKey) : offers;
-        const list = (filtered.length ? filtered : offers).slice().sort((a, b) => a.price - b.price);
-        resHost.replaceChildren();
-        if (!list.length) {
-          if (done) resHost.append(el("p", "Предложений не найдено.", "product-card-muted"));
-          return;
-        }
-        const sum = el("div", undefined, "product-split-pricing-summary");
-        sum.append(
-          el("span", `Мин. ${formatPrice(list[0].price)}`),
-          btn(`Взять мин. (${formatPrice(list[0].price)})`, () => onApply(list[0].price), "product-card-action product-card-picker-add"),
-        );
-        resHost.append(sum);
-        const rowsWrap = el("div", undefined, "product-split-pricing-list");
-        for (const o of list.slice(0, 4)) {
-          const line = el("div", undefined, "product-split-pricing-offer");
-          const info = el("div", undefined, "product-split-pricing-offer-info");
-          info.append(
-            el("strong", `${formatPrice(o.price)} — ${o.brand || "без бренда"}`),
-            el("span", [SUPPLIER_LABELS[o.supplier] || o.supplier, o.article, o.warehouse].filter(Boolean).join(", "), "product-card-muted"),
-          );
-          line.append(info, btn("Подставить", () => onApply(o.price), "product-card-action"));
-          rowsWrap.append(line);
-        }
-        resHost.append(rowsWrap);
-      };
-      const start = () => {
-        stop();
-        const art = artInput.value.trim();
-        if (!art) { st.textContent = "Введите артикул для поиска цен."; return; }
-        offers = [];
-        resHost.replaceChildren();
-        st.textContent = `Ищем цены по «${art}»…`;
-        runBtn.disabled = true;
-        const s = openSearchStream(`/api/search?${new URLSearchParams({ stream: "once", article: art })}`);
-        stream = s;
-        activeStreams.add(s);
-        s.onmessage = (ev) => {
-          if (stream !== s || viewAbort.signal.aborted) return;
-          let msg;
-          try { msg = JSON.parse(ev.data); } catch { return; }
-          if (msg.type === "result" && msg.result && Number.isFinite(msg.result.price) && msg.result.price > 0) {
-            offers.push(msg.result);
-            paint(false);
-          } else if (msg.type === "search_completed" || msg.type === "fatal_error") {
-            stop();
-            runBtn.disabled = false;
-            st.textContent = offers.length ? `Найдено предложений: ${offers.length}.` : "Предложений не найдено.";
-            paint(true);
-          }
-        };
-        s.onerror = () => {
-          if (stream !== s || viewAbort.signal.aborted) return;
-          stop();
-          runBtn.disabled = false;
-          paint(true);
-        };
-      };
-      if (artInput.value.trim()) start();
-      else artInput.focus();
+      const pricing = createMiniPricingPanel({
+        article: item.article || "",
+        brand: item.brand || "",
+        onSelectPrice: (foundPrice) => onApply(foundPrice),
+        signal: viewAbort.signal,
+      });
+      activeStreams.add({ close: () => pricing.destroy() });
+      host.append(pricing.element);
+      if (!(item.article || "").trim()) pricing.input.focus();
     };
 
     const paintCards = () => {

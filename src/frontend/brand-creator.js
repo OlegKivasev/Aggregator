@@ -32,6 +32,7 @@ export function createBrandEditorForm({
   onSaved,
   onCancel,
   classPrefix = "brand-editor",
+  createEndpoint = "/api/nomenclature/brands",
 } = {}) {
   const isEdit = mode === "edit";
   const originalName = isEdit ? String(initialBrand?.name ?? "").trim() : "";
@@ -175,7 +176,7 @@ export function createBrandEditorForm({
         : AbortSignal.timeout(timeoutMs);
       const endpoint = isEdit
         ? `/api/nomenclature/brands/${encodeURIComponent(initialBrand.id)}`
-        : "/api/nomenclature/brands";
+        : createEndpoint;
       const response = await fetch(endpoint, {
         method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
@@ -248,7 +249,7 @@ export function createBrandEditorForm({
   };
 }
 
-export function createInlineBrandCreator({ onCreated, getSignal } = {}) {
+export function createInlineBrandCreator({ onCreated, getSignal, createEndpoint = "/api/nomenclature/brands" } = {}) {
   const triggerButton = document.createElement("button");
   triggerButton.type = "button";
   triggerButton.className = "product-card-action brand-creator-trigger";
@@ -263,6 +264,7 @@ export function createInlineBrandCreator({ onCreated, getSignal } = {}) {
   const form = createBrandEditorForm({
     mode: "create",
     classPrefix: "brand-creator",
+    createEndpoint,
     getSignal,
     onSaved: ({ brand }) => {
       currentQuery = "";
@@ -277,18 +279,23 @@ export function createInlineBrandCreator({ onCreated, getSignal } = {}) {
   });
   panel.append(form.element);
 
-  const openPanel = () => {
-    form.setValues({ name: currentQuery, synonyms: "", normalizeName: true });
+  const openPanel = (initialName) => {
+    const nextName = typeof initialName === "string" ? initialName.trim() : currentQuery;
+    currentQuery = nextName;
+    form.setValues({ name: nextName, synonyms: "", normalizeName: true });
     triggerButton.hidden = true;
     panel.hidden = false;
     form.nameInput.focus();
   };
 
-  triggerButton.addEventListener("click", openPanel);
+  triggerButton.addEventListener("click", () => openPanel());
 
   return {
     triggerButton,
     panel,
+    open(initialName = "") {
+      openPanel(initialName);
+    },
     syncQuery(query, items = []) {
       const trimmed = (query || "").trim();
       const hasAlnum = /[0-9A-Za-zА-Яа-яЁё]/.test(trimmed);

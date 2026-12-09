@@ -1,4 +1,5 @@
 const supplierNames = { armtek: "Armtek", "part-kom": "PartKOM", "forum-auto": "Forum Auto", rossko: "Rossko", autopiter: "Автопитер" };
+
 const labels = { new: "Новый заказ", cancelled: "Отменено", received: "Получено", missing: "Проверьте заказ" };
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
 const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Samara" });
@@ -127,26 +128,18 @@ export function bootstrapOrderNotifications() {
       const visibleItems = expanded.has(entry.id) ? entry.items : entry.items.slice(0, 3);
       for (const item of visibleItems) {
         const product = element("li");
-        const description = element("div");
-        const headerText = [item.brand, item.article || "Артикул не указан"].filter(Boolean).join(" ");
-        const partBtn = element("button", "part-card-link order-notification-products__link", headerText);
-        partBtn.type = "button";
-        partBtn.dataset.openNomenclaturePart = "";
-        partBtn.dataset.partArticle = item.article || "";
-        partBtn.dataset.partBrand = item.brand || "";
-        partBtn.dataset.partTitle = item.title || "";
-        partBtn.title = "Открыть карточку товара в 1С";
-        description.append(partBtn);
-        if (item.title) {
-          const titleBtn = element("button", "part-card-link order-notification-products__title", item.title);
-          titleBtn.type = "button";
-          titleBtn.dataset.openNomenclaturePart = "";
-          titleBtn.dataset.partArticle = item.article || "";
-          titleBtn.dataset.partBrand = item.brand || "";
-          titleBtn.dataset.partTitle = item.title || "";
-          titleBtn.title = "Открыть карточку товара в 1С";
-          description.append(titleBtn);
-        }
+        const description = element("div", "order-notification-products__desc");
+        const partBlock = element("button", "part-card-block order-notification-products__block");
+        partBlock.type = "button";
+        partBlock.dataset.openNomenclaturePart = "";
+        partBlock.dataset.partArticle = item.article || "";
+        partBlock.dataset.partBrand = item.brand || "";
+        partBlock.dataset.partTitle = item.title || "";
+        partBlock.title = "Открыть карточку товара в 1С";
+        const codeText = [item.brand, item.article || "Артикул не указан"].filter(Boolean).join(" ").trim();
+        if (codeText) partBlock.append(element("span", "part-card-block__code", codeText));
+        if (item.title) partBlock.append(element("span", "part-card-block__title", item.title));
+        description.append(partBlock);
         const amount = element("div", "order-notification-products__amount");
         amount.append(element("strong", "", `${item.quantity.toLocaleString("ru-RU")} шт.`));
         if (item.price !== null) amount.append(element("span", "", money.format(item.quantity * item.price)));

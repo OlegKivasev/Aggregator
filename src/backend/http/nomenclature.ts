@@ -20,6 +20,7 @@ import {
   parseBulkEditProductsInput,
   parseCheckSplitBarcodeRequest,
   parseCreateBrandInput,
+  parseCreateProductInput,
   parseLookupByPartRequest,
   parseMergeContextInput,
   parseMergeProductsInput,
@@ -173,7 +174,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|1[0-9]|2[0-9])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[12][0-9]|30)$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -986,6 +987,50 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
             replacements: result.replacements ?? [],
             stock: result.stock ?? 0,
             stockDetails: result.stockDetails,
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/products") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseCreateProductInput(await jsonBody());
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "createProduct",
+          actionId: randomUUID(),
+          name: input.name,
+          article: input.article,
+          brandId: input.brandId,
+          categoryId: input.categoryId,
+          barcode: input.barcode,
+          generateBarcode: input.generateBarcode,
+          integerOnly: input.integerOnly,
+          ...(input.purchasePrice === undefined ? {} : { purchasePrice: input.purchasePrice }),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "createProduct") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует созданию номенклатуры.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="createProduct"`);
+        if (!result.ok) {
+          const statusCode = result.duplicateConflict ? 409 : 400;
+          serveJson(response, statusCode, {
+            code: result.duplicateConflict ? "create_duplicate_conflict" : "create_product_failed",
+            message: result.error || "Не удалось создать номенклатуру в 1С.",
+            ...(result.duplicateConflict ? { duplicateConflict: result.duplicateConflict } : {}),
+          });
+        } else {
+          serveJson(response, 201, {
+            ok: true,
+            product: result.product,
+            ...(result.priceDocumentNumber ? { priceDocumentNumber: result.priceDocumentNumber } : {}),
           });
         }
       } finally { response.removeListener("close", abort); }

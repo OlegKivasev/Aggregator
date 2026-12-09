@@ -947,7 +947,7 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
           name: alternate.name, article: alternate.article, quantity: 2, ordered: 2, expectedDate: null }], hasMore: false } }, headers),
     })).status, 200);
     const supplyPopup = productDialog.getByRole("dialog", { name: "Поставки замен" });
-    await supplyPopup.getByRole("button", { name: alternate.name, exact: true }).click();
+    await supplyPopup.getByRole("button", { name: `${alternate.name} · ${alternate.article}`, exact: true }).click();
     const alternatePreview = await poll(20, 13);
     assert.deepEqual(alternatePreview.options.productCard, { id: alternate.id, view: "preview" });
     assert.equal((await publish(alternatePreview, { ...preview, name: alternate.name, article: alternate.article, detailsPending: false })).status, 200);

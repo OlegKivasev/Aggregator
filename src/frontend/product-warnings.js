@@ -165,6 +165,22 @@ function scheduleHidePopover(ms = 160) {
   popoverHideTimer = setTimeout(hideWarningPopover, ms);
 }
 
+function escapeAttr(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function summarizeWarningLabel(messages) {
+  const first = String(messages[0] || "").trim();
+  const clipped = first.length > 68 ? `${first.slice(0, 67).trimEnd()}…` : first;
+  return messages.length > 1 ? `${clipped} (+${messages.length - 1})` : clipped;
+}
+
+const WARNING_TRIANGLE_SVG = '<svg class="offer-warning-trigger__icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M8 1.6L14.8 13.5H1.2L8 1.6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6V9.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11.5" r=".85" fill="currentColor"/></svg>';
+
 function showWarningPopover(anchor, messages, { pinned = false } = {}) {
   clearTimeout(popoverHideTimer);
   const pop = ensureWarningPopover();
@@ -174,13 +190,18 @@ function showWarningPopover(anchor, messages, { pinned = false } = {}) {
   const title = document.createElement("div");
   title.className = "offer-warning-popover__title";
   title.textContent = messages.length > 1 ? "Предупреждения по товару" : "Предупреждение по товару";
-  pop.append(title);
+  const list = document.createElement("ul");
+  list.className = "offer-warning-popover__list";
   for (const msg of messages) {
-    const p = document.createElement("p");
-    p.className = "offer-warning-popover__item";
-    p.textContent = msg;
-    pop.append(p);
+    const li = document.createElement("li");
+    li.className = "offer-warning-popover__item";
+    const reason = document.createElement("span");
+    reason.className = "offer-warning-popover__reason";
+    reason.textContent = msg;
+    li.append(reason);
+    list.append(li);
   }
+  pop.append(title, list);
   pop.hidden = false;
   if (typeof pop.showPopover === "function") {
     try {
@@ -209,7 +230,11 @@ export function createWarningBadgeElement(matches) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "offer-warning-trigger";
-  btn.textContent = "!";
+  btn.innerHTML = WARNING_TRIANGLE_SVG;
+  const textSpan = document.createElement("span");
+  textSpan.className = "offer-warning-trigger__text";
+  textSpan.textContent = summarizeWarningLabel(messages);
+  btn.append(textSpan);
   btn.setAttribute("aria-label", `Предупреждение: ${messages.join("; ")}`);
   btn.dataset.warningMessages = JSON.stringify(messages);
   return btn;
@@ -219,9 +244,10 @@ export function renderWarningBadgeHtml(matches) {
   if (!Array.isArray(matches) || !matches.length) return "";
   const messages = matches.map((r) => r.message).filter(Boolean);
   if (!messages.length) return "";
-  const encoded = JSON.stringify(messages).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-  const label = `Предупреждение: ${messages.join("; ")}`.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-  return `<button type="button" class="offer-warning-trigger" data-warning-messages="${encoded}" aria-label="${label}">!</button>`;
+  const encoded = escapeAttr(JSON.stringify(messages));
+  const label = escapeAttr(`Предупреждение: ${messages.join("; ")}`);
+  const summary = escapeAttr(summarizeWarningLabel(messages));
+  return `<button type="button" class="offer-warning-trigger" data-warning-messages="${encoded}" aria-label="${label}">${WARNING_TRIANGLE_SVG}<span class="offer-warning-trigger__text">${summary}</span></button>`;
 }
 
 let delegatedBound = false;
@@ -278,6 +304,7 @@ export async function loadProductWarnings() {
     if (!response.ok) return getProductWarnings();
     const payload = await response.json();
     const next = applyRules(payload?.rules);
+    document.dispatchEvent(new CustomEvent("aggregator-product-warnings-changed", { detail: next }));
     window.dispatchEvent(new CustomEvent("aggregator-product-warnings-changed", { detail: next }));
     return next;
   } catch {
@@ -296,6 +323,7 @@ export async function saveProductWarnings(rules) {
     throw new Error(payload?.message || "Не удалось сохранить предупреждения по товарам.");
   }
   const next = applyRules(payload?.rules ?? rules);
+  document.dispatchEvent(new CustomEvent("aggregator-product-warnings-changed", { detail: next }));
   window.dispatchEvent(new CustomEvent("aggregator-product-warnings-changed", { detail: next }));
   return next;
 }

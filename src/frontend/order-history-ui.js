@@ -1,6 +1,7 @@
 import { formatOrderDate } from "./order-date-formatting.js";
 import { armtekReturnSource, formatArmtekReturnDays, hasSupplierWeekendDelivery } from "./order-notices.js";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
+import { createPartCardBlock } from "./product-card-lookup.js";
 import {
   compareHistoryEntries,
   compileHistorySearchQuery,
@@ -149,31 +150,23 @@ function renderOrder(entry, copyControls, bulkSelection) {
     const row = element("tr");
     row.dataset.fulfillment = item.fulfillment;
     const part = element("td", "history-item-part");
-    const partHeader = element("strong", "", "");
-    const partCodeBtn = element("button", "part-card-link history-item-part__code", [item.brand, item.article || "Артикул не указан"].filter(Boolean).join(" "));
-    partCodeBtn.type = "button";
-    partCodeBtn.dataset.openNomenclaturePart = "";
-    partCodeBtn.dataset.partArticle = item.article || "";
-    partCodeBtn.dataset.partBrand = item.brand || "";
-    partCodeBtn.dataset.partTitle = item.title || "";
-    partCodeBtn.title = "Открыть карточку товара в 1С";
-    partHeader.append(partCodeBtn);
+    const partBlock = createPartCardBlock({
+      brand: item.brand || "",
+      article: item.article || "",
+      title: item.title || "",
+      fallbackCode: "Артикул не указан",
+      brandFirst: true,
+      className: "history-item-part__block",
+    });
+    part.append(partBlock);
     const warningBadge = createWarningBadgeElement(matchProductWarnings({
       brand: item.brand || "",
       article: item.article || "",
       title: item.title || "",
     }));
-    if (warningBadge) partHeader.append(" ", warningBadge);
-    part.append(partHeader);
-    if (item.title) {
-      const partTitleBtn = element("button", "part-card-link history-item-part__title", item.title);
-      partTitleBtn.type = "button";
-      partTitleBtn.dataset.openNomenclaturePart = "";
-      partTitleBtn.dataset.partArticle = item.article || "";
-      partTitleBtn.dataset.partBrand = item.brand || "";
-      partTitleBtn.dataset.partTitle = item.title || "";
-      partTitleBtn.title = "Открыть карточку товара в 1С";
-      part.append(partTitleBtn);
+    if (warningBadge) {
+      row.classList.add("offer-row--has-warning");
+      part.append(warningBadge);
     }
     const delivery = element("td", "history-item-delivery");
     delivery.dataset.label = "Доставка";

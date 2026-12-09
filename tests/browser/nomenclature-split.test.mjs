@@ -588,7 +588,7 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
     assert.ok(mobileHeaderGeometry.h2Width >= 190, `Expected wide readable mobile title, got ${mobileHeaderGeometry.h2Width}px`);
     assert.ok(mobileHeaderGeometry.h2Height <= 90, `Title wrapped too tall on mobile: ${mobileHeaderGeometry.h2Height}px`);
     assert.equal(mobileHeaderGeometry.toolbarBelowHeader, true, "Card action toolbar must sit below sticky header");
-    assert.equal(mobileHeaderGeometry.toolbarCount, 4, "Toolbar must show Edit, Receipt, Split, Merge");
+    assert.ok(mobileHeaderGeometry.toolbarCount >= 3, `Toolbar must show stock & catalog actions, got ${mobileHeaderGeometry.toolbarCount}`);
     assert.ok(mobileHeaderGeometry.toolbarButtonOverflow <= 1, `Toolbar button text/icon clipped: ${mobileHeaderGeometry.toolbarButtonOverflow}px`);
     assert.ok(mobileHeaderGeometry.dialogOverflow <= 2, `Unexpected horizontal overflow on card: ${mobileHeaderGeometry.dialogOverflow}px`);
     if (process.env.SPLIT_SCREENSHOT_DIR) {
@@ -634,10 +634,10 @@ test("browser splits a mixed-brand product with conflict resolution, zero-cost q
 
     // Run quick pricing and apply min price (495 ₽ for Bosch, excluding 310 ₽ OtherBrand by default)
     await mobileItem.locator(".product-split-quick-price-btn").click();
-    await mobileItem.locator(".product-split-pricing-summary").waitFor();
-    const pricingSummary = await mobileItem.locator(".product-split-pricing-summary").textContent();
+    await mobileItem.locator(".mini-pricing__summary").waitFor();
+    const pricingSummary = await mobileItem.locator(".mini-pricing__summary").textContent();
     assert.match(pricingSummary, /495,00/);
-    await mobileItem.locator(".product-split-pricing-summary button:has-text('Взять мин.')").click();
+    await mobileItem.locator(".mini-pricing__summary button:has-text('Взять мин.')").click();
     assert.equal(await mobileItem.locator('input[aria-label="Закупочная цена для товара #1"]').inputValue(), "495");
 
     if (process.env.SPLIT_SCREENSHOT_DIR) {

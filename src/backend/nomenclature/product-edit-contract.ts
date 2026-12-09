@@ -260,7 +260,19 @@ export type ProductEditRequest =
     directionId?: string | null;
     comment: string;
   }
-  | { action: "lookupByPart"; article: string; brand: string; title: string };
+  | { action: "lookupByPart"; article: string; brand: string; title: string }
+  | {
+    action: "createProduct";
+    actionId: string;
+    name: string;
+    article: string;
+    brandId: string | null;
+    categoryId: string | null;
+    barcode: string;
+    generateBarcode: boolean;
+    integerOnly: boolean;
+    purchasePrice?: number;
+  };
 
 export interface WriteOffReasonOption {
   id: string;
@@ -296,6 +308,32 @@ export interface LookupByPartCandidate {
   article: string;
   brand: string;
   brandMatch: boolean;
+}
+
+export interface CreateProductInput {
+  name: string;
+  article: string;
+  brandId: string | null;
+  categoryId: string | null;
+  barcode: string;
+  generateBarcode: boolean;
+  integerOnly: boolean;
+  purchasePrice?: number;
+}
+
+export interface CreatedProductSummary {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+  brandId: string | null;
+  category: string;
+  categoryId: string | null;
+  barcode: string;
+  barcodeGenerated: boolean;
+  integerOnly: boolean;
+  purchasePrice?: number | null;
+  retailPrice?: number | null;
 }
 
 export type ProductEditResult =
@@ -481,6 +519,14 @@ export type ProductEditResult =
     action: "lookupByPart";
     ok: boolean;
     items: LookupByPartCandidate[];
+  }
+  | {
+    action: "createProduct";
+    ok: boolean;
+    error?: string;
+    duplicateConflict?: { existingProduct: SplitBarcodeCandidate };
+    product?: CreatedProductSummary;
+    priceDocumentNumber?: string;
   };
 
 const invalid = (message = "Некорректные данные редактирования товара."): never => {
@@ -827,6 +873,60 @@ export function parseSplitProductInput(productId: string, body: unknown): {
     linkChain,
     copyOemAndApplicability,
     items,
+  };
+}
+
+export function parseCreateProductInput(body: unknown): CreateProductInput {
+  const fields = objectFields(body, [
+    "name", "article", "brandId", "categoryId", "barcode", "generateBarcode", "integerOnly", "purchasePrice",
+  ]);
+  if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 200 символов.");
+  }
+  const name = fields.name.trim();
+  if (!name || name.length > 200) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 200 символов.");
+  }
+  let article = "";
+  if (fields.article !== undefined && fields.article !== null) {
+    if (typeof fields.article !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.article)) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Артикул должен содержать не более 100 символов.");
+    }
+    article = fields.article.trim();
+    if (article.length > 100) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Артикул должен содержать не более 100 символов.");
+    }
+  }
+  const brandId = nullableUuid(fields.brandId);
+  const categoryId = nullableUuid(fields.categoryId);
+  let barcode = "";
+  if (fields.barcode !== undefined && fields.barcode !== null && fields.barcode !== "") {
+    barcode = parseBarcode(fields.barcode);
+  }
+  const generateBarcode = fields.generateBarcode === undefined ? true : fields.generateBarcode;
+  if (typeof generateBarcode !== "boolean") {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр генерации штрихкода.");
+  }
+  const integerOnly = fields.integerOnly === undefined ? false : fields.integerOnly;
+  if (typeof integerOnly !== "boolean") {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр целого количества.");
+  }
+  let purchasePrice: number | undefined;
+  if (fields.purchasePrice !== undefined && fields.purchasePrice !== null && fields.purchasePrice !== "") {
+    if (typeof fields.purchasePrice !== "number" || !Number.isFinite(fields.purchasePrice) || fields.purchasePrice <= 0 || fields.purchasePrice > 1e9) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Закупочная цена должна быть больше нуля.");
+    }
+    purchasePrice = Math.round(fields.purchasePrice * 100) / 100;
+  }
+  return {
+    name,
+    article,
+    brandId,
+    categoryId,
+    barcode,
+    generateBarcode,
+    integerOnly,
+    ...(purchasePrice === undefined ? {} : { purchasePrice }),
   };
 }
 
@@ -1846,6 +1946,59 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       };
     });
     return { action: "lookupByPart", ok: fields.ok, items };
+  }
+  if (action === "createProduct") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      let duplicateConflict: { existingProduct: SplitBarcodeCandidate } | undefined;
+      if (fields.duplicateConflict !== undefined && fields.duplicateConflict !== null) {
+        const dc = objectFields(fields.duplicateConflict, ["existingProduct"]);
+        const ep = objectFields(dc.existingProduct, ["id", "name", "article", "brand"]);
+        duplicateConflict = {
+          existingProduct: {
+            id: parseUuid(ep.id),
+            name: text(ep.name, 500, false),
+            article: text(ep.article ?? "", 100, true),
+            brand: text(ep.brand ?? "", 150, true),
+          },
+        };
+      }
+      return {
+        action: "createProduct",
+        ok: false,
+        ...(error ? { error } : {}),
+        ...(duplicateConflict ? { duplicateConflict } : {}),
+      };
+    }
+    const p = objectFields(fields.product, [
+      "id", "name", "article", "brand", "brandId", "category", "categoryId",
+      "barcode", "barcodeGenerated", "integerOnly", "purchasePrice", "retailPrice",
+    ]);
+    const brandId = p.brandId === undefined || p.brandId === null || p.brandId === "" ? null : parseUuid(p.brandId);
+    const categoryId = p.categoryId === undefined || p.categoryId === null || p.categoryId === "" ? null : parseUuid(p.categoryId);
+    const purchasePrice = p.purchasePrice === undefined || p.purchasePrice === null ? null : nonNegativeNumber(p.purchasePrice, 1e12);
+    const retailPrice = p.retailPrice === undefined || p.retailPrice === null ? null : nonNegativeNumber(p.retailPrice, 1e12);
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined ? "" : text(fields.priceDocumentNumber, 100, true);
+    return {
+      action: "createProduct",
+      ok: true,
+      product: {
+        id: parseUuid(p.id),
+        name: text(p.name, 500, false),
+        article: text(p.article ?? "", 100, true),
+        brand: text(p.brand ?? "", 150, true),
+        brandId,
+        category: text(p.category ?? "", 150, true),
+        categoryId,
+        barcode: text(p.barcode ?? "", 200, true),
+        barcodeGenerated: p.barcodeGenerated === true,
+        integerOnly: p.integerOnly === true,
+        purchasePrice,
+        retailPrice,
+      },
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+    };
   }
   return invalid();
 }

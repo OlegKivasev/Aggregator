@@ -1,3 +1,5 @@
+import { createPartCardBlock } from "./product-card-lookup.js";
+
 const endpoint = "/api/personnel/gross-profit";
 
 const moneyFormatter = new Intl.NumberFormat("ru-RU", {
@@ -1034,17 +1036,15 @@ export function bootstrapPersonnel(section) {
       // Product
       const productTd = document.createElement("td");
       productTd.dataset.col = "product";
-      const productBtn = el("button", "part-card-link personnel-product-name", item.productName || "Товар");
-      productBtn.type = "button";
-      productBtn.dataset.openNomenclaturePart = "";
-      if (item.productId) productBtn.dataset.partProductId = item.productId;
-      productBtn.dataset.partArticle = item.article || "";
-      productBtn.dataset.partTitle = item.productName || "";
-      productBtn.title = "Открыть карточку товара в 1С";
-      productTd.append(productBtn);
-      if (item.article) {
-        productTd.append(el("span", "personnel-product-article", `Арт. ${item.article}`));
-      }
+      const productBlock = createPartCardBlock({
+        productId: item.productId || "",
+        article: item.article || "",
+        codeLabel: item.article ? `Арт. ${item.article}` : "",
+        title: item.productName || "Товар",
+        brandFirst: false,
+        className: "personnel-product-block",
+      });
+      productTd.append(productBlock);
 
       // Quantity
       const qtyTd = el("td", "personnel-col-num");

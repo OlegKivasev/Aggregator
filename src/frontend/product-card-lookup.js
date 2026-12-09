@@ -119,6 +119,52 @@ export async function openProductCardByPart({ productId = "", article = "", bran
   }
 }
 
+export function createPartCardBlock({
+  productId = "",
+  brand = "",
+  article = "",
+  codeLabel = "",
+  title = "",
+  brandFirst = true,
+  className = "",
+  fallbackCode = "",
+} = {}) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = className ? `part-card-block ${className}` : "part-card-block";
+  btn.dataset.openNomenclaturePart = "";
+  if (productId) btn.dataset.partProductId = productId;
+  btn.dataset.partArticle = article || "";
+  btn.dataset.partBrand = brand || "";
+  btn.dataset.partTitle = title || "";
+  btn.title = "Открыть карточку товара в 1С";
+
+  const codeText = codeLabel || [brand, article || fallbackCode].filter(Boolean).join(" ").trim();
+  const titleText = String(title || "").trim();
+
+  const makeCode = () => {
+    const codeEl = document.createElement("span");
+    codeEl.className = "part-card-block__code";
+    codeEl.textContent = codeText;
+    return codeEl;
+  };
+  const makeTitle = () => {
+    const titleEl = document.createElement("span");
+    titleEl.className = "part-card-block__title";
+    titleEl.textContent = titleText;
+    return titleEl;
+  };
+
+  if (brandFirst) {
+    if (codeText) btn.append(makeCode());
+    if (titleText) btn.append(makeTitle());
+  } else {
+    if (titleText) btn.append(makeTitle());
+    if (codeText) btn.append(makeCode());
+  }
+  return btn;
+}
+
 let partLinkDelegated = false;
 export function bindPartCardLinks() {
   if (partLinkDelegated) return;
