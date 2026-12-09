@@ -145,7 +145,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit?.action === "writeOffContext"
+        const list = options?.productEdit?.action === "createProduct" ? "создание номенклатуры"
+          : options?.productEdit?.action === "writeOffContext"
           || options?.productEdit?.action === "writeOffProduct" ? "списание товаров"
           : options?.productEdit?.action === "serviceExpenseContext"
           || options?.productEdit?.action === "serviceExpenseProduct" ? "перемещение на расходы сервиса"

@@ -181,9 +181,12 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
         applyPartAttrs(btn);
         title.append(btn);
       }
+      const stack = document.createElement("div");
+      stack.className = "result-title-stack";
+      stack.append(title);
       const warningBadge = createWarningBadgeElement(matchProductWarnings(item));
-      if (warningBadge) title.append(warningBadge);
-      cell.append(title);
+      if (warningBadge) stack.append(warningBadge);
+      cell.append(stack);
       return;
     }
     if (!link) {
@@ -845,7 +848,9 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
     for (const group of groupItems(visibleItems)) {
       appendGroupSummary(group.name, group.items);
       for (const item of [...group.items].sort(compareGarageItems)) {
-      const row = element("tr", undefined, garageCartWarning(item) ? "garage-item--unconfirmed" : "");
+      const hasWarning = matchProductWarnings(item).length > 0;
+      const rowClasses = [garageCartWarning(item) ? "garage-item--unconfirmed" : "", hasWarning ? "offer-row--has-warning" : ""].filter(Boolean).join(" ");
+      const row = element("tr", undefined, rowClasses);
       row.dataset.garageItemId = item.id;
       row.tabIndex = 0;
       row.setAttribute("aria-label", `Действия с «${item.title}»`);

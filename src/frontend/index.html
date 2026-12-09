@@ -472,7 +472,10 @@
       <section id="nomenclature-function" class="nomenclature-function card border-0 shadow-sm" aria-labelledby="nomenclature-title" hidden>
         <header class="nomenclature-header">
           <h2 id="nomenclature-title">Номенклатура</h2>
-          <button type="button" class="btn btn-light nomenclature-brands-button" id="nomenclature-brands-open">Бренды</button>
+          <div class="nomenclature-header-actions">
+            <button type="button" class="btn btn-primary nomenclature-create-button" id="nomenclature-create-open">+ Создать товар</button>
+            <button type="button" class="btn btn-light nomenclature-brands-button" id="nomenclature-brands-open">Бренды</button>
+          </div>
         </header>
         <div class="nomenclature-workspace">
         <div class="nomenclature-main">
@@ -1253,15 +1256,15 @@
         <button type="button" class="btn btn-light nomenclature-add-order__more" id="nomenclature-add-order-more" hidden>Показать ещё</button>
         <div class="nomenclature-add-order__extra" id="nomenclature-add-order-extra" hidden>
           <label class="field">
-            <span>Цена, ₽</span>
+            <span>Цена, ₽ *</span>
             <input id="nomenclature-add-order-price" type="number" min="0.01" max="1000000000000" step="0.01" inputmode="decimal" placeholder="0.00">
           </label>
           <label class="field">
-            <span>Дней на возврат</span>
+            <span>Дней на возврат *</span>
             <input id="nomenclature-add-order-return-days" type="number" min="1" max="9999" step="1" inputmode="numeric" placeholder="14">
           </label>
           <label class="field">
-            <span>Дата поступления</span>
+            <span>Дата поступления *</span>
             <input id="nomenclature-add-order-date" type="date">
           </label>
         </div>
@@ -2079,11 +2082,14 @@
 
         <section class="analogs-source" aria-labelledby="analogs-source-title">
           <div class="analogs-source__identity">
-            <div class="analogs-source__codes">
-              <span class="analogs-source__brand" id="analogs-source-brand"></span>
-              <span class="analogs-source__article" id="analogs-source-article"></span>
-            </div>
-            <h3 id="analogs-source-title"></h3>
+            <button type="button" class="part-card-block analogs-source__part-btn" id="analogs-source-part" data-open-nomenclature-part title="Открыть карточку товара в 1С">
+              <span class="analogs-source__codes">
+                <span class="analogs-source__brand" id="analogs-source-brand"></span>
+                <span class="analogs-source__article" id="analogs-source-article"></span>
+              </span>
+              <span class="part-card-block__title analogs-source__title-text" id="analogs-source-title"></span>
+            </button>
+            <div class="analogs-source__warning" id="analogs-source-warning" hidden></div>
             <span class="analogs-source__supplier" id="analogs-source-supplier"></span>
           </div>
           <dl class="analogs-source__facts">

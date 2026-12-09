@@ -1416,14 +1416,15 @@ const renderResults = () => {
       : formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo);
     const isBestPrice = result === bestPrice;
     const stock = mainStockLookup.get(result);
-    const warningMarkup = renderWarningBadgeHtml(matchProductWarnings(result));
+    const warnings = matchProductWarnings(result);
+    const warningMarkup = renderWarningBadgeHtml(warnings);
 
     return `
-      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-column="supplier" data-label="Поставщик">${escapeHtml(supplierName)}</td>
         <td data-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
         <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result)}</td>
-        <td data-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferTitleControl(result)}${warningMarkup}${photoSearchButtonMarkup}</div></td>
+        <td data-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
         <td data-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>
         <td data-column="markupPrice" data-label="Цена"><span class="main-result-price">${escapeHtml(formatPrice(getMarkupPrice(result, settings)))}</span>${showPurchasePrice(markupSettings) ? `<span class="main-result-purchase-price">${escapeHtml(formatPrice(result.price))}</span>` : ""}${isBestPrice ? '<span class="main-best-price">Лучшая цена</span>' : ""}</td>
@@ -2339,23 +2340,31 @@ const closeAnalogsModal = () => {
   analogReturnResult = null;
 };
 
+const analogsSourcePart = document.querySelector("#analogs-source-part");
+const analogsSourceWarning = document.querySelector("#analogs-source-warning");
+
 const renderAnalogSource = (result) => {
   analogsSourceBrand.textContent = formatBrand(result.brand);
   analogsSourceArticle.textContent = formatArticle(result.article);
-  analogsSourceTitle.replaceChildren();
-  const titleBtn = document.createElement("button");
-  titleBtn.type = "button";
-  titleBtn.className = "part-card-link part-card-link--heading";
-  titleBtn.textContent = result.title;
-  titleBtn.dataset.openNomenclaturePart = "";
-  titleBtn.dataset.partArticle = result.article || "";
-  titleBtn.dataset.partBrand = result.brand || "";
-  titleBtn.dataset.partTitle = result.title || "";
-  titleBtn.title = "Открыть карточку товара в 1С";
-  analogsSourceTitle.append(titleBtn);
-  const warningBadge = createWarningBadgeElement(matchProductWarnings(result));
-  if (warningBadge) analogsSourceTitle.append(" ", warningBadge);
+  analogsSourceTitle.textContent = result.title;
   analogsSourceTitle.title = result.title;
+  if (analogsSourcePart) {
+    analogsSourcePart.dataset.openNomenclaturePart = "";
+    analogsSourcePart.dataset.partArticle = result.article || "";
+    analogsSourcePart.dataset.partBrand = result.brand || "";
+    analogsSourcePart.dataset.partTitle = result.title || "";
+    analogsSourcePart.title = "Открыть карточку товара в 1С";
+  }
+  if (analogsSourceWarning) {
+    const warningBadge = createWarningBadgeElement(matchProductWarnings(result));
+    analogsSourceWarning.replaceChildren();
+    if (warningBadge) {
+      analogsSourceWarning.append(warningBadge);
+      analogsSourceWarning.hidden = false;
+    } else {
+      analogsSourceWarning.hidden = true;
+    }
+  }
   analogsSourceSupplier.textContent = supplierNames[result.supplier] ?? result.supplier;
   analogsSourcePrice.textContent = formatPrice(result.price);
   analogsSourcePrice.closest("[data-analog-column]").hidden = !showPurchasePrice(markupSettings);
@@ -2374,6 +2383,22 @@ const renderArticleAnalogSource = (article, brand) => {
   analogsSourceArticle.textContent = formatArticle(article);
   analogsSourceTitle.textContent = "Поиск аналогов по выбранному бренду";
   analogsSourceTitle.title = "Поиск аналогов по выбранному бренду";
+  if (analogsSourcePart) {
+    analogsSourcePart.dataset.openNomenclaturePart = "";
+    analogsSourcePart.dataset.partArticle = article || "";
+    analogsSourcePart.dataset.partBrand = brand || "";
+    analogsSourcePart.dataset.partTitle = "";
+  }
+  if (analogsSourceWarning) {
+    const warningBadge = createWarningBadgeElement(matchProductWarnings({ brand, article, title: "" }));
+    analogsSourceWarning.replaceChildren();
+    if (warningBadge) {
+      analogsSourceWarning.append(warningBadge);
+      analogsSourceWarning.hidden = false;
+    } else {
+      analogsSourceWarning.hidden = true;
+    }
+  }
   analogsSourceSupplier.textContent = "Выбранный бренд";
   analogsSourcePrice.textContent = "-";
   analogsSourceMarkupPrice.textContent = "-";
@@ -2454,13 +2479,14 @@ const renderAnalogRows = () => {
     const deliveryDate = formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo);
     const isBestPrice = result === bestPrice;
     const stock = analogStockLookup.get(result);
-    const warningMarkup = renderWarningBadgeHtml(matchProductWarnings(result));
+    const warnings = matchProductWarnings(result);
+    const warningMarkup = renderWarningBadgeHtml(warnings);
     return `
-      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-analog-column="supplier" data-label="Поставщик">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}</td>
         <td data-analog-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
         <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result)}</td>
-        <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-cell">${renderOfferTitleControl(result)}${warningMarkup}${photoSearchButtonMarkup}</div></td>
+        <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
         <td data-analog-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-analog-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>
         <td data-analog-column="markupPrice" data-label="Цена"><span class="analogs-result-price">${escapeHtml(formatPrice(getMarkupPrice(result)))}</span>${showPurchasePrice(markupSettings) ? `<span class="analogs-result-purchase-price">${escapeHtml(formatPrice(result.price))}</span>` : ""}${isBestPrice ? '<span class="analogs-best-price">Лучшая цена</span>' : ""}</td>

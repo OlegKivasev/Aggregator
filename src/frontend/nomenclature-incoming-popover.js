@@ -10,8 +10,23 @@ function renderOrder(order, renderName) {
   supplier.className = "nomenclature-incoming-supplier";
   supplier.textContent = [order.supplier || "Поставщик не указан", order.number && `№ ${order.number}`].filter(Boolean).join(" · ");
   const product = document.createElement("strong");
-  product.append(renderName({ ...order, id: order.productId }));
-  if (order.article) product.append(` · ${order.article}`);
+  const nameNode = renderName({ ...order, id: order.productId });
+  if (nameNode instanceof HTMLButtonElement) {
+    nameNode.classList.add("part-card-block", "nomenclature-incoming-block");
+    if (order.article) {
+      const sep = document.createElement("span");
+      sep.className = "part-card-block__sep";
+      sep.textContent = " · ";
+      const codeEl = document.createElement("span");
+      codeEl.className = "part-card-block__code";
+      codeEl.textContent = order.article;
+      nameNode.append(sep, codeEl);
+    }
+    product.append(nameNode);
+  } else {
+    product.append(nameNode);
+    if (order.article) product.append(` · ${order.article}`);
+  }
   const facts = document.createElement("dl");
   for (const [label, value] of [
     ["Заказано", order.ordered === null ? "—" : amount.format(order.ordered)],

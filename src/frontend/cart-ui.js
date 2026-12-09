@@ -387,10 +387,12 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
       const result = item.result;
       const unresolved = pending.has(item.id);
       const blocked = unresolved || Boolean(item.unavailable);
-      const warningHtml = renderWarningBadgeHtml(matchProductWarnings(result));
-      const titleButton = `<button type="button" class="product-card-link" data-open-nomenclature-part="1" data-part-article="${escapeHtml(result.article ?? "")}" data-part-brand="${escapeHtml(result.brand ?? "")}" data-part-title="${escapeHtml(result.title ?? "")}" title="Открыть карточку номенклатуры">${escapeHtml(result.title)}</button>`;
-      return `<tr data-cart-item-id="${escapeHtml(item.id)}" draggable="${!locked}" class="${item.unavailable ? "is-unavailable" : selectedIds.has(item.id) ? "is-selected" : ""}"><td class="cart-select-cell"><label class="cart-selection"><input class="cart-item-select" type="checkbox" aria-label="Выбрать для заказа ${escapeHtml(result.article)}" ${selectedIds.has(item.id) ? "checked" : ""} ${locked || blocked ? "disabled" : ""}><span class="cart-mobile-label">К заказу</span></label></td>${renderPartCell(result, locked)}
-        <td class="cart-item-name"><span class="offer-title-with-warning">${warningHtml}${titleButton}</span>${unresolved ? '<span class="cart-item-check">Статус заказа требует сверки с поставщиком.</span>' : item.unavailable ? `<span class="cart-item-check">${escapeHtml(item.unavailable.message)}</span>` : ""}${unresolved ? `<button type="button" class="cart-resolve-button" ${locked ? "disabled" : ""}>Сверить заказ</button>` : ""}</td>
+      const warnings = matchProductWarnings(result);
+      const warningHtml = renderWarningBadgeHtml(warnings);
+      const titleButton = `<button type="button" class="part-card-link" data-open-nomenclature-part="1" data-part-article="${escapeHtml(result.article ?? "")}" data-part-brand="${escapeHtml(result.brand ?? "")}" data-part-title="${escapeHtml(result.title ?? "")}" title="Открыть карточку номенклатуры">${escapeHtml(result.title)}</button>`;
+      const rowClass = [item.unavailable ? "is-unavailable" : selectedIds.has(item.id) ? "is-selected" : "", warnings.length ? "offer-row--has-warning" : ""].filter(Boolean).join(" ");
+      return `<tr data-cart-item-id="${escapeHtml(item.id)}" draggable="${!locked}" class="${rowClass}"><td class="cart-select-cell"><label class="cart-selection"><input class="cart-item-select" type="checkbox" aria-label="Выбрать для заказа ${escapeHtml(result.article)}" ${selectedIds.has(item.id) ? "checked" : ""} ${locked || blocked ? "disabled" : ""}><span class="cart-mobile-label">К заказу</span></label></td>${renderPartCell(result, locked)}
+        <td class="cart-item-name"><div class="result-title-stack">${titleButton}${warningHtml}</div>${unresolved ? '<span class="cart-item-check">Статус заказа требует сверки с поставщиком.</span>' : item.unavailable ? `<span class="cart-item-check">${escapeHtml(item.unavailable.message)}</span>` : ""}${unresolved ? `<button type="button" class="cart-resolve-button" ${locked ? "disabled" : ""}>Сверить заказ</button>` : ""}</td>
         ${!supplierView ? `<td class="cart-item-supplier" data-label="Поставщик / склад">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}<span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span></td>` : ""}
         <td class="cart-item-delivery" data-label="Доставка"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? "delivery-date--warning" : ""}">${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span>${supplierView ? `<span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span>` : ""}</td>
         <td class="cart-item-price" data-label="Цена, ₽">${renderPrices(result)}</td>
@@ -739,12 +741,15 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
             <div class="cart-order-group-total">${renderTotals(group)}</div></header>
           <div class="cart-table-scroll"><table class="cart-table cart-order-table"><thead><tr><th>Запчасть</th><th>Наименование / доставка</th>
             <th class="cart-quantity-column">Кол-во</th><th class="cart-price-column">Цена, ₽</th><th class="cart-price-column">Стоимость, ₽</th></tr></thead><tbody>
-            ${group.map(({ result, quantity }) => `<tr><td class="cart-item-part"><span>${escapeHtml(formatBrand(result.brand))}</span>
-              <span class="cart-item-article">${escapeHtml(formatArticle(result.article))}</span></td><td class="cart-item-name"><span class="offer-title-with-warning">${renderWarningBadgeHtml(matchProductWarnings(result))}${escapeHtml(result.title)}</span>
+            ${group.map(({ result, quantity }) => {
+              const warnings = matchProductWarnings(result);
+              return `<tr${warnings.length ? ' class="offer-row--has-warning"' : ""}><td class="cart-item-part"><span>${escapeHtml(formatBrand(result.brand))}</span>
+              <span class="cart-item-article">${escapeHtml(formatArticle(result.article))}</span></td><td class="cart-item-name"><div class="result-title-stack"><span>${escapeHtml(result.title)}</span>${renderWarningBadgeHtml(warnings)}</div>
               <span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span>
               <span class="cart-item-warehouse"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? "delivery-date--warning" : ""}">${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span></span></td>
               <td class="cart-item-quantity" data-label="Кол-во">${quantity}</td><td class="cart-item-price" data-label="Цена, ₽">${renderPrices(result)}</td>
-              <td class="cart-item-sum" data-label="Стоимость, ₽">${renderPrices(result, quantity)}</td></tr>`).join("")}
+              <td class="cart-item-sum" data-label="Стоимость, ₽">${renderPrices(result, quantity)}</td></tr>`;
+            }).join("")}
           </tbody></table></div><p class="cart-order-delivery">Дата поставки с учётом всех товаров: ${escapeHtml(formatCartLatestDeliveryDate(group))}</p></section>`;
       }).join("");
       orderDialog.querySelector("#cart-order-total").innerHTML = renderTotals(items);

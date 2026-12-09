@@ -1,4 +1,5 @@
 import { createCartToast } from "./cart-toast.js";
+import { createPartCardBlock } from "./product-card-lookup.js";
 
 const currencyCodes = {
   643: "RUB", 810: "RUB", 840: "USD", 978: "EUR", 156: "CNY", 398: "KZT", 933: "BYN",
@@ -238,17 +239,15 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
     nextCursor = null;
     submitting = false;
     const article = product.article ? ` (${product.article})` : "";
-    productLabel.innerHTML = "";
+    productLabel.replaceChildren();
     if (product.id) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "product-card-link";
-      btn.dataset.openNomenclaturePart = "1";
-      btn.dataset.partProductId = product.id;
-      btn.dataset.partArticle = product.article || "";
-      btn.dataset.partTitle = product.name || "";
-      btn.textContent = `${product.name}${article}`;
-      productLabel.append(btn);
+      productLabel.append(createPartCardBlock({
+        productId: product.id,
+        brand: product.brand || "",
+        article: product.article || "",
+        title: product.name || "",
+        brandFirst: false,
+      }));
     } else {
       productLabel.textContent = `${product.name}${article}`;
     }

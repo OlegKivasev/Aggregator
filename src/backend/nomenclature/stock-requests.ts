@@ -27,6 +27,7 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.productEdit?.action === "receiptProduct"
       || options?.productEdit?.action === "writeOffProduct"
       || options?.productEdit?.action === "serviceExpenseProduct"
+      || options?.productEdit?.action === "createProduct"
       || options?.supplierOrders?.view === "updateProduct"
       || options?.supplierOrders?.view === "removeProduct" ? splitProductTtl
     : ttl;
@@ -36,7 +37,8 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
   const removeFromAllReplacement = options?.replacements?.action === "remove" && options.replacements.removeFromAll === true;
-  return options?.productEdit?.action === "writeOffContext"
+  return options?.productEdit?.action === "createProduct" ? 30
+    : options?.productEdit?.action === "writeOffContext"
     || options?.productEdit?.action === "writeOffProduct"
     || options?.productEdit?.action === "serviceExpenseContext"
     || options?.productEdit?.action === "serviceExpenseProduct"

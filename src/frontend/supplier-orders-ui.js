@@ -3,6 +3,37 @@ import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-sto
 import { productRowActions } from "./product-row-actions.js";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=hid-scan-2";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
+import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
+
+const LINE_ICON_EDIT = "M12.8 3.2l2 2a1.2 1.2 0 010 1.7l-7.9 7.9-3.4.9.9-3.4 7.9-7.9a1.2 1.2 0 011.5-.2z";
+const LINE_ICON_DELETE = "M4.5 4.5l9 9M13.5 4.5l-9 9";
+
+function lineActionIcon(pathData) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 18 18");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", pathData);
+  svg.append(path);
+  return svg;
+}
+
+function todayIsoDate() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Samara",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 const endpoint = "/api/purchasing/supplier-orders";
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -257,14 +288,29 @@ export function bootstrapSupplierOrders(section, productPricing) {
     closeBtn.addEventListener("click", closeAddPanel);
     headingRow.append(closeBtn);
 
-    const searchField = element("label", undefined, "supplier-order-add-field supplier-order-add-field--search");
-    searchField.append(element("span", "Товар из каталога 1С"));
+    const searchField = element("div", undefined, "supplier-order-add-field supplier-order-add-field--search");
+    const searchHead = element("div", undefined, "supplier-order-add-search-head");
+    const searchLabel = element("label", "Товар из каталога 1С");
     const searchInput = element("input");
+    searchInput.id = "supplier-order-add-search";
+    searchLabel.htmlFor = searchInput.id;
+    const quickCreateBtn = element("button", "+ Создать новый товар", "supplier-order-add-create-top");
+    quickCreateBtn.type = "button";
+    quickCreateBtn.addEventListener("click", () => {
+      openCreateNomenclatureDialog({
+        initialQuery: searchInput.value.trim(),
+        apiBase: endpoint,
+        trigger: quickCreateBtn,
+        onCreated: (created) => selectPickedProduct(created),
+        onOpenExisting: (existing) => selectPickedProduct(existing),
+      });
+    });
+    searchHead.append(searchLabel, quickCreateBtn);
     searchInput.type = "search";
     searchInput.maxLength = 100;
     searchInput.autocomplete = "off";
     searchInput.placeholder = "Введите название или артикул (от 2 символов)…";
-    searchField.append(searchInput);
+    searchField.append(searchHead, searchInput);
 
     const resultsBox = element("div", undefined, "supplier-order-add-results");
     resultsBox.hidden = true;
@@ -289,29 +335,34 @@ export function bootstrapSupplierOrders(section, productPricing) {
     let expectedDateInput = null;
     if (pricedSupplier) {
       const priceField = element("label", undefined, "supplier-order-add-field");
-      priceField.append(element("span", "Цена, ₽"));
+      priceField.append(element("span", "Цена, ₽ *"));
       priceInput = element("input");
       priceInput.type = "number";
       priceInput.min = "0.01";
       priceInput.max = "1000000000000";
       priceInput.step = "0.01";
-      priceInput.placeholder = "Необязательно";
+      priceInput.required = true;
+      priceInput.placeholder = "Обязательно";
       priceField.append(priceInput);
 
       const retField = element("label", undefined, "supplier-order-add-field");
-      retField.append(element("span", "Дней на возврат"));
+      retField.append(element("span", "Дней на возврат *"));
       returnDaysInput = element("input");
       returnDaysInput.type = "number";
       returnDaysInput.min = "1";
       returnDaysInput.max = "9999";
       returnDaysInput.step = "1";
+      returnDaysInput.required = true;
+      returnDaysInput.value = "14";
       returnDaysInput.placeholder = "14";
       retField.append(returnDaysInput);
 
       const dateField = element("label", undefined, "supplier-order-add-field");
-      dateField.append(element("span", "Дата поступления"));
+      dateField.append(element("span", "Дата поступления *"));
       expectedDateInput = element("input");
       expectedDateInput.type = "date";
+      expectedDateInput.required = true;
+      expectedDateInput.value = todayIsoDate();
       dateField.append(expectedDateInput);
 
       fieldsGrid.append(priceField, retField, dateField);
@@ -352,6 +403,50 @@ export function bootstrapSupplierOrders(section, productPricing) {
       pickedBox.append(info, clearPick);
     };
 
+    const selectPickedProduct = (item) => {
+      pickedProduct = {
+        id: item.id,
+        name: item.name || "",
+        article: item.article || "",
+        brand: item.brand || "",
+      };
+      resultsBox.hidden = true;
+      resultsBox.replaceChildren();
+      panelFeedback.textContent = "";
+      renderPicked();
+      if (pricedSupplier && priceInput && !priceInput.value.trim() && Number.isFinite(item.purchasePrice) && item.purchasePrice > 0) {
+        priceInput.value = String(item.purchasePrice);
+      }
+      if (pricedSupplier && priceInput && !priceInput.value.trim()) {
+        priceInput.focus();
+      } else {
+        qtyInput.focus();
+        qtyInput.select();
+      }
+    };
+
+    const appendCreateProductOption = (term, isEmpty) => {
+      if (isEmpty) {
+        resultsBox.append(element("p", "В каталоге 1С ничего не найдено.", "supplier-order-add-empty"));
+      }
+      const createBtn = element("button", undefined, "supplier-order-add-option supplier-order-add-option--create");
+      createBtn.type = "button";
+      createBtn.append(
+        element("span", `+ Создать новую номенклатуру «${term}»`, "supplier-order-add-option__name"),
+        element("span", "Создать карточку в 1С и сразу выбрать для этого заказа", "supplier-order-add-option__meta"),
+      );
+      createBtn.addEventListener("click", () => {
+        openCreateNomenclatureDialog({
+          initialQuery: term,
+          apiBase: endpoint,
+          trigger: createBtn,
+          onCreated: (created) => selectPickedProduct(created),
+          onOpenExisting: (existing) => selectPickedProduct(existing),
+        });
+      });
+      resultsBox.append(createBtn);
+    };
+
     const runProductSearch = async (term) => {
       productSearchController?.abort();
       if (term.length < 2) {
@@ -368,12 +463,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
         if (controller.signal.aborted) return;
         const items = Array.isArray(payload?.items) ? payload.items : [];
         resultsBox.replaceChildren();
-        if (!items.length) {
-          resultsBox.hidden = true;
-          panelFeedback.textContent = "Товары в 1С не найдены.";
-          return;
-        }
         panelFeedback.textContent = "";
+        appendCreateProductOption(term, items.length === 0);
         const frag = document.createDocumentFragment();
         for (const item of items) {
           const option = element("button", undefined, "supplier-order-add-option");
@@ -381,14 +472,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
           option.append(element("span", item.name, "supplier-order-add-option__name"));
           const sub = [item.brand, item.article].filter(Boolean).join(" · ");
           if (sub) option.append(element("span", sub, "supplier-order-add-option__meta"));
-          option.addEventListener("click", () => {
-            pickedProduct = item;
-            resultsBox.hidden = true;
-            resultsBox.replaceChildren();
-            renderPicked();
-            qtyInput.focus();
-            qtyInput.select();
-          });
+          option.addEventListener("click", () => selectPickedProduct(item));
           frag.append(option);
         }
         resultsBox.append(frag);
@@ -426,25 +510,29 @@ export function bootstrapSupplierOrders(section, productPricing) {
       }
       const body = { productId: pickedProduct.id, quantity: qtyVal };
       if (pricedSupplier) {
-        if (priceInput?.value.trim()) {
-          const priceVal = Number(priceInput.value);
-          if (!Number.isFinite(priceVal) || priceVal <= 0) {
-            panelFeedback.textContent = "Укажите корректную цену.";
-            return;
-          }
-          body.price = priceVal;
+        const priceVal = Number(priceInput?.value);
+        if (!priceInput?.value.trim() || !Number.isFinite(priceVal) || priceVal <= 0) {
+          panelFeedback.textContent = "Укажите цену больше нуля (без цены проведение заказа невозможно).";
+          priceInput?.focus();
+          return;
         }
-        if (returnDaysInput?.value.trim()) {
-          const retVal = Number(returnDaysInput.value);
-          if (!Number.isInteger(retVal) || retVal < 1 || retVal > 9999) {
-            panelFeedback.textContent = "Дней на возврат: целое число от 1 до 9999.";
-            return;
-          }
-          body.returnDays = retVal;
+        body.price = priceVal;
+
+        const retVal = Number(returnDaysInput?.value);
+        if (!returnDaysInput?.value.trim() || !Number.isInteger(retVal) || retVal < 1 || retVal > 9999) {
+          panelFeedback.textContent = "Укажите количество дней на возврат (целое число от 1 до 9999).";
+          returnDaysInput?.focus();
+          return;
         }
-        if (expectedDateInput?.value.trim()) {
-          body.expectedDate = expectedDateInput.value.trim();
+        body.returnDays = retVal;
+
+        const dateVal = expectedDateInput?.value.trim() || "";
+        if (!dateVal) {
+          panelFeedback.textContent = "Укажите дату поступления.";
+          expectedDateInput?.focus();
+          return;
         }
+        body.expectedDate = dateVal;
       }
       mutating = true;
       submitBtn.disabled = cancelBtn.disabled = true;
@@ -720,10 +808,14 @@ export function bootstrapSupplierOrders(section, productPricing) {
       const actions = productRowActions(product, productPricing?.available() ? productPricing.open : undefined);
       const cardProduct = { id: product.productId, name: product.name };
       const cardUrl = resolveOrderCardUrl(cardProduct);
+      const inferredBrand = product.brand
+        || (typeof product.name === "string" && product.name.includes("|") ? product.name.split("|").pop().trim() : "");
       const warningBadge = createWarningBadgeElement(matchProductWarnings({
         title: product.name,
         article: product.article,
+        brand: inferredBrand,
       }));
+      if (warningBadge) row.classList.add("offer-row--has-warning");
       name.append(cardUrl ? productCardButton(cardProduct, cardUrl, () => { stockPopover.close(); })
         : element("span", product.name));
       if (warningBadge) name.append(" ", warningBadge);
@@ -753,20 +845,34 @@ export function bootstrapSupplierOrders(section, productPricing) {
         name.append(preview);
       }
       if (lineKey) {
-        const editBtn = element("button", "Изменить", "supplier-order-line-btn");
+        const isEditing = editingLineKey === lineKey;
+        const isDeleting = deletingLineKey === lineKey;
+        const editBtn = element(
+          "button",
+          undefined,
+          `supplier-order-line-icon-btn supplier-order-line-btn${isEditing ? " is-editing" : ""}`,
+        );
         editBtn.type = "button";
+        editBtn.title = isEditing ? "Свернуть редактирование" : "Изменить строку";
         editBtn.setAttribute("aria-label", `Изменить строку: ${product.name}`);
-        editBtn.setAttribute("aria-expanded", String(editingLineKey === lineKey));
+        editBtn.setAttribute("aria-expanded", String(isEditing));
+        editBtn.append(lineActionIcon(LINE_ICON_EDIT));
         editBtn.addEventListener("click", () => {
           stockPopover.close();
           deletingLineKey = null;
           editingLineKey = editingLineKey === lineKey ? null : lineKey;
           renderProducts(order.products, order);
         });
-        const deleteBtn = element("button", "Удалить", "supplier-order-line-btn supplier-order-line-btn--danger");
+        const deleteBtn = element(
+          "button",
+          undefined,
+          `supplier-order-line-icon-btn supplier-order-line-btn supplier-order-line-btn--danger${isDeleting ? " is-confirming" : ""}`,
+        );
         deleteBtn.type = "button";
+        deleteBtn.title = "Удалить строку из заказа";
         deleteBtn.setAttribute("aria-label", `Удалить строку: ${product.name}`);
-        deleteBtn.setAttribute("aria-expanded", String(deletingLineKey === lineKey));
+        deleteBtn.setAttribute("aria-expanded", String(isDeleting));
+        deleteBtn.append(lineActionIcon(LINE_ICON_DELETE));
         deleteBtn.addEventListener("click", () => {
           stockPopover.close();
           editingLineKey = null;
@@ -808,12 +914,13 @@ export function bootstrapSupplierOrders(section, productPricing) {
         let dateInput = null;
         if (pricedSupplier) {
           const priceWrap = element("label", undefined, "supplier-order-add-field");
-          priceWrap.append(element("span", "Цена, ₽"));
+          priceWrap.append(element("span", "Цена, ₽ *"));
           priceInput = element("input");
           priceInput.type = "number";
           priceInput.min = "0.01";
           priceInput.max = "1000000000000";
           priceInput.step = "0.01";
+          priceInput.required = true;
           priceInput.value = product.price === null ? "" : String(product.price);
           priceWrap.append(priceInput);
 
@@ -859,14 +966,13 @@ export function bootstrapSupplierOrders(section, productPricing) {
           }
           const payload = { productId: product.productId, quantity: qtyVal };
           if (pricedSupplier) {
-            if (priceInput?.value.trim()) {
-              const priceVal = Number(priceInput.value);
-              if (!Number.isFinite(priceVal) || priceVal <= 0) {
-                rowFeedback.textContent = "Укажите корректную цену.";
-                return;
-              }
-              payload.price = priceVal;
+            const priceVal = Number(priceInput?.value);
+            if (!priceInput?.value.trim() || !Number.isFinite(priceVal) || priceVal <= 0) {
+              rowFeedback.textContent = "Укажите цену больше нуля (без цены проведение заказа невозможно).";
+              priceInput?.focus();
+              return;
             }
+            payload.price = priceVal;
             if (retInput?.value.trim() !== "") {
               const retVal = Number(retInput.value);
               if (!Number.isInteger(retVal) || retVal < 0 || retVal > 9999) {

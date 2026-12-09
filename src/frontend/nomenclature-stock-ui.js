@@ -4,6 +4,8 @@ import { createNomenclatureInterchangeableDialog } from "./nomenclature-intercha
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
+import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
+import { openProductCard } from "./product-card.js?v=hid-scan-1";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -30,6 +32,7 @@ export function bootstrapNomenclatureStock() {
   const makeInterchangeableButton = document.querySelector("#nomenclature-make-interchangeable");
   const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
+  const createProductButton = document.querySelector("#nomenclature-create-open");
   const brandsOpenButton = document.querySelector("#nomenclature-brands-open");
   const availabilityEnabled = document.querySelector("#nomenclature-availability-enabled");
   const availability = document.querySelector("#nomenclature-availability");
@@ -152,6 +155,29 @@ export function bootstrapNomenclatureStock() {
         loaded = false;
       }
     },
+  });
+  createProductButton?.addEventListener("click", () => {
+    openCreateNomenclatureDialog({
+      initialQuery: input?.value?.trim() || "",
+      apiBase: "/api/nomenclature",
+      trigger: createProductButton,
+      onCreated(created) {
+        if (active && loaded) {
+          query = normalize(input.value);
+          restart();
+        } else if (!active) {
+          loaded = false;
+        }
+        if (created?.id) {
+          openProductCard(created, createProductButton, `/api/nomenclature/products/${encodeURIComponent(created.id)}`);
+        }
+      },
+      onOpenExisting(existing) {
+        if (existing?.id) {
+          openProductCard(existing, createProductButton, `/api/nomenclature/products/${encodeURIComponent(existing.id)}`);
+        }
+      },
+    });
   });
   brandsOpenButton?.addEventListener("click", () => {
     brandsDialog.open(brandsOpenButton);

@@ -1,5 +1,6 @@
 import { createCartToast } from "./cart-toast.js";
 import { createInlineBrandCreator, createInlineBrandEditor } from "./brand-creator.js?v=brand-edit-1";
+import { createPartCardBlock } from "./product-card-lookup.js";
 
 const maxBulkEditItems = 50;
 let cachedCategories = null;
@@ -82,22 +83,14 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     for (const item of selectedProducts) {
       const row = document.createElement("li");
       row.className = "nomenclature-interchangeable__item";
-      const name = document.createElement("button");
-      name.type = "button";
-      name.className = "part-card-link nomenclature-interchangeable__name";
-      name.textContent = item.name;
-      name.dataset.openNomenclaturePart = "";
-      if (item.id) name.dataset.partProductId = item.id;
-      name.dataset.partArticle = item.article || "";
-      name.dataset.partTitle = item.name || "";
-      name.title = "Открыть карточку товара в 1С";
-      row.append(name);
-      if (item.article) {
-        const article = document.createElement("span");
-        article.className = "nomenclature-interchangeable__article";
-        article.textContent = item.article;
-        row.append(article);
-      }
+      row.append(createPartCardBlock({
+        productId: item.id || "",
+        brand: item.brand || "",
+        article: item.article || "",
+        title: item.name || "",
+        brandFirst: false,
+        className: "nomenclature-interchangeable__part",
+      }));
       fragment.append(row);
     }
     list.append(fragment);
