@@ -288,14 +288,29 @@ export function bootstrapSupplierOrders(section, productPricing) {
     closeBtn.addEventListener("click", closeAddPanel);
     headingRow.append(closeBtn);
 
-    const searchField = element("label", undefined, "supplier-order-add-field supplier-order-add-field--search");
-    searchField.append(element("span", "Товар из каталога 1С"));
+    const searchField = element("div", undefined, "supplier-order-add-field supplier-order-add-field--search");
+    const searchHead = element("div", undefined, "supplier-order-add-search-head");
+    const searchLabel = element("label", "Товар из каталога 1С");
     const searchInput = element("input");
+    searchInput.id = "supplier-order-add-search";
+    searchLabel.htmlFor = searchInput.id;
+    const quickCreateBtn = element("button", "+ Создать новый товар", "supplier-order-add-create-top");
+    quickCreateBtn.type = "button";
+    quickCreateBtn.addEventListener("click", () => {
+      openCreateNomenclatureDialog({
+        initialQuery: searchInput.value.trim(),
+        apiBase: endpoint,
+        trigger: quickCreateBtn,
+        onCreated: (created) => selectPickedProduct(created),
+        onOpenExisting: (existing) => selectPickedProduct(existing),
+      });
+    });
+    searchHead.append(searchLabel, quickCreateBtn);
     searchInput.type = "search";
     searchInput.maxLength = 100;
     searchInput.autocomplete = "off";
     searchInput.placeholder = "Введите название или артикул (от 2 символов)…";
-    searchField.append(searchInput);
+    searchField.append(searchHead, searchInput);
 
     const resultsBox = element("div", undefined, "supplier-order-add-results");
     resultsBox.hidden = true;
@@ -449,6 +464,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
         const items = Array.isArray(payload?.items) ? payload.items : [];
         resultsBox.replaceChildren();
         panelFeedback.textContent = "";
+        appendCreateProductOption(term, items.length === 0);
         const frag = document.createDocumentFragment();
         for (const item of items) {
           const option = element("button", undefined, "supplier-order-add-option");
@@ -460,7 +476,6 @@ export function bootstrapSupplierOrders(section, productPricing) {
           frag.append(option);
         }
         resultsBox.append(frag);
-        appendCreateProductOption(term, items.length === 0);
         resultsBox.hidden = false;
       } catch (error) {
         if (!controller.signal.aborted) {

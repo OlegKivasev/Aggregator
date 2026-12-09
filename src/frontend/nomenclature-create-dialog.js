@@ -220,7 +220,7 @@ export function openCreateNomenclatureDialog({
   const intOnlyLabel = el("label", undefined, "product-card-picker-chain");
   const intOnlyCheck = el("input");
   intOnlyCheck.type = "checkbox";
-  intOnlyCheck.checked = false;
+  intOnlyCheck.checked = true;
   intOnlyLabel.append(intOnlyCheck, el("span", "Запретить дробное количество (только целые штуки)"));
 
   barcodeField.append(barcodeRow, genBarcodeLabel, intOnlyLabel);

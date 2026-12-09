@@ -522,6 +522,8 @@ test("E2E verifies product card redesign, unified mini-pricing, write-off/servic
 
     // Verify typing unknown product shows "+ Создать новую номенклатуру" & creates + selects it
     await orderDialog.locator("#supplier-order-add-toggle").click();
+    // Verify top-pinned "+ Создать новый товар" button is immediately visible without scrolling
+    await orderDialog.locator(".supplier-order-add-create-top").waitFor({ state: "visible" });
     const addSearch = orderDialog.locator(".supplier-order-add-form input[type='search']");
     await addSearch.fill("Сальник коленвала редкий");
     const createUnknownBtn = orderDialog.locator(".supplier-order-add-option--create");
@@ -551,7 +553,7 @@ test("E2E verifies product card redesign, unified mini-pricing, write-off/servic
     await orderDialog.waitFor({ state: "visible" });
     await orderDialog.locator("#supplier-order-add-toggle").click();
     await orderDialog.locator(".supplier-order-add-form input[type='search']").fill("6PK1200");
-    await orderDialog.locator(".supplier-order-add-option").first().click();
+    await orderDialog.locator(".supplier-order-add-option:not(.supplier-order-add-option--create)").first().click();
     assert.equal(await orderDialog.locator(".supplier-order-add-field", { hasText: "Цена" }).count(), 0, "Market order must not show price input");
     const marketSubmit = orderDialog.locator(".supplier-order-add-form button[type='submit']");
     assert.equal(await marketSubmit.isDisabled(), false, "Market order must allow adding without price");
