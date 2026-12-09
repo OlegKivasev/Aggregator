@@ -159,6 +159,11 @@ test("browser E2E verifies priorities, warnings, stale-offer alert, cart indicat
     await page.locator("#product-warnings-host .product-warning-rule-row").first().waitFor({ state: "visible" });
     const ruleText = await page.locator("#product-warnings-host .product-warning-rule-row__msg").first().textContent();
     assert.match(ruleText, /свистят/);
+    // Edit existing warning rule in place via pencil button
+    await page.locator("#product-warnings-host .product-warning-rule-btn").first().click();
+    await page.locator("#product-warnings-host [data-pw-message]").fill("Ремни Miles свистят (обновлено)");
+    await page.locator("#product-warnings-host [data-pw-add]").click();
+    await page.locator("#product-warnings-host .product-warning-rule-row__msg", { hasText: "обновлено" }).waitFor({ state: "visible" });
     await page.locator("#settings-close").click();
 
     // 2. Run search and verify BOTH offers render and Rossko ranks first + has "Лучшая цена" despite identical price & date

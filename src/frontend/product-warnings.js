@@ -332,6 +332,28 @@ export function mountProductWarningsEditor(container) {
   if (!container) return;
   let draft = getProductWarnings().map((r) => ({ ...r }));
   let saving = false;
+  let editingId = null;
+  let confirmingDeleteId = null;
+
+  const iconSvg = (pathData) => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 18 18");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.7");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", pathData);
+    svg.append(path);
+    return svg;
+  };
+  const ICON_EDIT = "M12.8 3.2l2 2a1.2 1.2 0 010 1.7l-7.9 7.9-3.4.9.9-3.4 7.9-7.9a1.2 1.2 0 011.5-.2z";
+  const ICON_DELETE = "M4.5 4.5l9 9M13.5 4.5l-9 9";
 
   const supplierOptions = `<option value="">Любой поставщик</option>` + DEFAULT_SUPPLIER_PRIORITIES
     .map((id) => `<option value="${id}">${SUPPLIER_LABELS[id] || id}</option>`).join("");
@@ -339,7 +361,7 @@ export function mountProductWarningsEditor(container) {
   container.innerHTML = `
     <div class="product-warnings-editor">
       <p class="product-warnings-editor__hint">
-        Если товар подходит под условие (бренд, слова в названии и/или артикул), рядом с ним в проценке, корзине и гараже появится значок <span class="offer-warning-sample" aria-hidden="true">!</span> с вашей подсказкой. Слова в названии можно разделять запятой (ИЛИ) или плюсом (И), например: <code>ремни, ГРМ</code>.
+        Если товар подходит под условие (бренд, слова в названии и/или артикул), рядом с ним в проценке, корзине, гараже и закупках появится заметное предупреждение с вашей подсказкой. Слова в названии можно разделять запятой (ИЛИ) или плюсом (И), например: <code>ремни, ГРМ</code>.
       </p>
       <div class="product-warnings-form">
         <div class="product-warnings-form__grid">
@@ -354,6 +376,7 @@ export function mountProductWarningsEditor(container) {
         </label>
         <div class="product-warnings-form__actions">
           <button type="button" class="btn btn-primary btn-sm" data-pw-add>Добавить триггер</button>
+          <button type="button" class="btn btn-light btn-sm" data-pw-cancel hidden>Отмена</button>
           <span class="product-warnings-editor__status" role="status" aria-live="polite"></span>
         </div>
       </div>
@@ -367,12 +390,14 @@ export function mountProductWarningsEditor(container) {
     </div>
   `;
 
+  const formEl = container.querySelector(".product-warnings-form");
   const brandInput = container.querySelector("[data-pw-brand]");
   const keywordsInput = container.querySelector("[data-pw-keywords]");
   const articleInput = container.querySelector("[data-pw-article]");
   const supplierSelect = container.querySelector("[data-pw-supplier]");
   const messageInput = container.querySelector("[data-pw-message]");
   const addBtn = container.querySelector("[data-pw-add]");
+  const cancelBtn = container.querySelector("[data-pw-cancel]");
   const statusEl = container.querySelector(".product-warnings-editor__status");
   const listEl = container.querySelector(".product-warnings-list");
   const testBrand = container.querySelector("[data-pw-test-brand]");
@@ -382,6 +407,35 @@ export function mountProductWarningsEditor(container) {
   const setStatus = (msg, isError = false) => {
     statusEl.textContent = msg;
     statusEl.classList.toggle("is-error", isError);
+  };
+
+  const resetForm = () => {
+    editingId = null;
+    brandInput.value = "";
+    keywordsInput.value = "";
+    articleInput.value = "";
+    supplierSelect.value = "";
+    messageInput.value = "";
+    addBtn.textContent = "Добавить триггер";
+    cancelBtn.hidden = true;
+    formEl.classList.remove("is-editing");
+  };
+
+  const startEdit = (rule) => {
+    confirmingDeleteId = null;
+    editingId = rule.id;
+    brandInput.value = rule.brand || "";
+    keywordsInput.value = rule.keywords || "";
+    articleInput.value = rule.article || "";
+    supplierSelect.value = rule.supplier || "";
+    messageInput.value = rule.message || "";
+    addBtn.textContent = "Сохранить изменения";
+    cancelBtn.hidden = false;
+    formEl.classList.add("is-editing");
+    setStatus("");
+    render();
+    messageInput.focus();
+    messageInput.select();
   };
 
   const updateTest = () => {
@@ -427,8 +481,12 @@ export function mountProductWarningsEditor(container) {
       listEl.append(empty);
     } else {
       for (const rule of draft) {
+        const isEditing = editingId === rule.id;
+        const isConfirmingDel = confirmingDeleteId === rule.id;
         const card = document.createElement("div");
-        card.className = "product-warning-rule-row" + (rule.enabled ? "" : " is-disabled");
+        card.className = "product-warning-rule-row"
+          + (rule.enabled ? "" : " is-disabled")
+          + (isEditing ? " is-editing" : "");
 
         const toggle = document.createElement("input");
         toggle.type = "checkbox";
@@ -455,22 +513,78 @@ export function mountProductWarningsEditor(container) {
         msgEl.textContent = rule.message;
         body.append(condEl, msgEl);
 
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-outline-danger btn-sm";
-        delBtn.textContent = "Удалить";
-        delBtn.disabled = saving;
-        delBtn.addEventListener("click", () => {
-          const next = draft.filter((item) => item.id !== rule.id);
-          void persist(next, "Триггер удалён.");
-        });
+        const actions = document.createElement("div");
+        actions.className = "product-warning-rule-row__actions";
 
-        card.append(toggle, body, delBtn);
+        if (isConfirmingDel) {
+          const confirmBtn = document.createElement("button");
+          confirmBtn.type = "button";
+          confirmBtn.className = "btn btn-danger btn-sm";
+          confirmBtn.textContent = "Удалить";
+          confirmBtn.disabled = saving;
+          confirmBtn.addEventListener("click", () => {
+            confirmingDeleteId = null;
+            if (editingId === rule.id) resetForm();
+            const next = draft.filter((item) => item.id !== rule.id);
+            void persist(next, "Триггер удалён.");
+          });
+          const cancelDelBtn = document.createElement("button");
+          cancelDelBtn.type = "button";
+          cancelDelBtn.className = "btn btn-light btn-sm";
+          cancelDelBtn.textContent = "Отмена";
+          cancelDelBtn.disabled = saving;
+          cancelDelBtn.addEventListener("click", () => {
+            confirmingDeleteId = null;
+            render();
+          });
+          actions.append(confirmBtn, cancelDelBtn);
+        } else {
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = `product-warning-rule-btn${isEditing ? " is-editing" : ""}`;
+          editBtn.title = isEditing ? "Отменить редактирование" : "Редактировать триггер";
+          editBtn.setAttribute("aria-label", isEditing ? "Отменить редактирование триггера" : "Редактировать триггер");
+          editBtn.setAttribute("aria-pressed", String(isEditing));
+          editBtn.disabled = saving;
+          editBtn.append(iconSvg(ICON_EDIT));
+          editBtn.addEventListener("click", () => {
+            if (isEditing) {
+              resetForm();
+              render();
+            } else {
+              startEdit(rule);
+            }
+          });
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "product-warning-rule-btn product-warning-rule-btn--danger";
+          delBtn.title = "Удалить триггер";
+          delBtn.setAttribute("aria-label", "Удалить триггер");
+          delBtn.disabled = saving;
+          delBtn.append(iconSvg(ICON_DELETE));
+          delBtn.addEventListener("click", () => {
+            confirmingDeleteId = rule.id;
+            render();
+          });
+
+          actions.append(editBtn, delBtn);
+        }
+
+        card.append(toggle, body, actions);
         listEl.append(card);
       }
     }
     addBtn.disabled = saving;
+    cancelBtn.disabled = saving;
   };
+
+  cancelBtn.addEventListener("click", () => {
+    if (saving) return;
+    resetForm();
+    setStatus("");
+    render();
+  });
 
   addBtn.addEventListener("click", () => {
     if (saving) return;
@@ -488,20 +602,22 @@ export function mountProductWarningsEditor(container) {
       messageInput.focus();
       return;
     }
-    const next = [...draft, { id: crypto.randomUUID(), enabled: true, brand, keywords, article, supplier, message }];
-    brandInput.value = "";
-    keywordsInput.value = "";
-    articleInput.value = "";
-    supplierSelect.value = "";
-    messageInput.value = "";
-    void persist(next, "Триггер добавлен.");
+    const wasEditingId = editingId;
+    const next = wasEditingId
+      ? draft.map((item) => item.id === wasEditingId
+        ? { ...item, brand, keywords, article, supplier, message }
+        : item)
+      : [...draft, { id: crypto.randomUUID(), enabled: true, brand, keywords, article, supplier, message }];
+    resetForm();
+    void persist(next, wasEditingId ? "Триггер обновлён." : "Триггер добавлен.");
   });
 
   testBrand.addEventListener("input", updateTest);
   testTitle.addEventListener("input", updateTest);
-  window.addEventListener("aggregator-product-warnings-changed", (event) => {
+  document.addEventListener("aggregator-product-warnings-changed", (event) => {
     if (!saving && Array.isArray(event.detail)) {
       draft = event.detail.map((r) => ({ ...r }));
+      if (editingId && !draft.some((r) => r.id === editingId)) resetForm();
       render();
       updateTest();
     }
