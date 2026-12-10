@@ -27,14 +27,24 @@ function lines<T>(value: unknown, parse: (line: unknown) => T): T[] {
   return value.map(parse);
 }
 
+function optionalIsoDateTime(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = label(value, 19);
+  if (!text) return undefined;
+  const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(text) ? Date.parse(`${text}Z`) : NaN;
+  if (text.startsWith("0000") || !Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 19) !== text) invalid();
+  return text;
+}
+
 function parseGoods(value: unknown) {
   const row = object(value, ["name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
-    "returnDays", "discountPercent", "discountAmount", "total", "seller", "awaitingDelivery", "stockDetails"]);
+    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "stockDetails"]);
   const productId = label(row.productId, 36);
   if (productId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(productId)) invalid();
   if (row.awaitingDelivery !== undefined && typeof row.awaitingDelivery !== "boolean") invalid();
   const stock = row.stock === null ? null : numeric(row.stock);
   const stockDetails = row.stockDetails === undefined ? undefined : parseStockDetails(row.stockDetails, stock ?? invalid(), invalid);
+  const addedAt = optionalIsoDateTime(row.addedAt);
   return {
     name: label(row.name), article: label(row.article), productId,
     stock, quantity: numeric(row.quantity), price: numeric(row.price),
@@ -43,15 +53,18 @@ function parseGoods(value: unknown) {
     returnDays: row.returnDays === null ? null : Math.max(0, numeric(row.returnDays)),
     discountPercent: numeric(row.discountPercent), discountAmount: numeric(row.discountAmount),
     total: numeric(row.total), seller: label(row.seller),
+    ...(addedAt === undefined ? {} : { addedAt }),
     ...(row.awaitingDelivery === undefined ? {} : { awaitingDelivery: row.awaitingDelivery }),
   };
 }
 
 function parseWork(value: unknown) {
-  const row = object(value, ["name", "performer", "price", "hours", "multiplier", "total", "seller"]);
+  const row = object(value, ["name", "performer", "price", "hours", "multiplier", "total", "seller", "addedAt"]);
+  const addedAt = optionalIsoDateTime(row.addedAt);
   return {
     name: label(row.name), performer: label(row.performer), price: numeric(row.price),
     hours: numeric(row.hours), multiplier: numeric(row.multiplier), total: numeric(row.total), seller: label(row.seller),
+    ...(addedAt === undefined ? {} : { addedAt }),
   };
 }
 

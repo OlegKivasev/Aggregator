@@ -18,14 +18,35 @@ const detailsFixture = {
   vin: "JTNBF4HK003012345",
   keySlot: 4,
   cashPayment: false,
-  total: 12400,
+  total: 3460,
   cashTotal: null,
-  cardTotal: 12400,
+  cardTotal: 3460,
   paidAmount: 0,
   discountAmount: 0,
   discountPercent: 0,
-  goods: [],
-  work: [{ name: "Диагностика подвески", performer: "Механик", price: 1500, hours: 1, multiplier: 1, total: 1500, seller: "Мастер" }],
+  goods: [
+    {
+      name: "Свеча зажигания никель 8 кл.",
+      article: "A17DVRM",
+      productId: randomUUID(),
+      stock: 8,
+      quantity: 4,
+      price: 240,
+      original: 0,
+      replacement: 0,
+      returnDays: null,
+      discountPercent: 0,
+      discountAmount: 0,
+      total: 960,
+      seller: "Киреев Андрей Александрович",
+      addedAt: "2026-12-10T09:41:12",
+    },
+  ],
+  work: [
+    { name: "Диагностика подвески", performer: "Иванов Иван", price: 1500, hours: 1, multiplier: 1, total: 1500, seller: "Мусин Максим", addedAt: "2026-12-10T09:15:00" },
+    { name: "Замена свечей зажигания", performer: "Петров Пётр", price: 600, hours: 1, multiplier: 1, total: 600, seller: "Мусин Максим", addedAt: "2026-12-10T09:22:00" },
+    { name: "Проверка давления топлива", performer: "Иванов Иван", price: 400, hours: 1, multiplier: 1, total: 400, seller: "Мусин Максим", addedAt: "2026-12-10T09:30:00" },
+  ],
 };
 
 test("repairs split legal/individual with fast switcher, and senior mechanic with assigned 1C user changes status from list and order dialog", async () => {
@@ -270,6 +291,17 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
     await orderDialog.locator(".repair-order-status-bar").waitFor({ state: "visible" });
     assert.equal(await orderDialog.locator(".repair-order-status-bar__current").textContent(), "В работе");
 
+    // Verify legal entity footer hides payment toggle and shows Goods / Work / Total breakdown.
+    assert.equal(await orderDialog.locator(".repair-order-payment").isVisible(), false);
+    const footerText = (await orderDialog.locator(".repair-order-footer dl").textContent()).replaceAll("\u00a0", " ");
+    assert.match(footerText, /Товары.*960,00/);
+    assert.match(footerText, /Работы.*2 500,00/);
+    assert.match(footerText, /Всего.*3 460,00/);
+
+    // Verify seller / addedAt formatting in goods table.
+    const sellerCellText = await orderDialog.locator("#repair-order-goods tbody td.repair-order-seller").first().innerText();
+    assert.equal(sellerCellText.trim(), "Киреев Андрей Александрович / 10.12.2026 09:41");
+
     // Clicking a status button asks for confirmation and does NOT send a request until confirmed.
     await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').click();
     const confirmBox = orderDialog.locator(".repair-order-status-confirm");
@@ -278,13 +310,36 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
     assert.equal(statusRequestsReceived.length, 0);
 
     if (process.env.REPAIRS_SCREENSHOT_DIR) {
-      await page.screenshot({ path: join(process.env.REPAIRS_SCREENSHOT_DIR, "repairs-desktop-dialog.png"), fullPage: true });
+      await page.screenshot({ path: join(process.env.REPAIRS_SCREENSHOT_DIR, "repairs-desktop-dialog-goods.png"), fullPage: true });
     }
 
     // Cancel dismisses confirmation with 0 requests.
     await confirmBox.locator(".repair-order-status-confirm__no").click();
     await confirmBox.waitFor({ state: "hidden" });
     assert.equal(statusRequestsReceived.length, 0);
+
+    // Switch to Works tab and test per-performer breakdown + instant client-side filtering!
+    await orderDialog.getByRole("tab", { name: /Работы \(3\)/ }).click();
+    const performersBar = orderDialog.locator(".repair-order-performers");
+    await performersBar.waitFor({ state: "visible" });
+    const ivanovChip = performersBar.locator('[data-performer-filter="Иванов Иван"]');
+    const petrovChip = performersBar.locator('[data-performer-filter="Петров Пётр"]');
+    assert.match((await ivanovChip.textContent()).replaceAll("\u00a0", " "), /Иванов Иван.*1 900,00.*2/);
+    assert.match((await petrovChip.textContent()).replaceAll("\u00a0", " "), /Петров Пётр.*600,00.*1/);
+    assert.equal(await orderDialog.locator("#repair-order-work tbody tr").count(), 3);
+
+    if (process.env.REPAIRS_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.REPAIRS_SCREENSHOT_DIR, "repairs-desktop-dialog-work.png"), fullPage: true });
+    }
+
+    await ivanovChip.click();
+    assert.equal(await ivanovChip.getAttribute("aria-pressed"), "true");
+    assert.equal(await orderDialog.locator("#repair-order-work tbody tr").count(), 2);
+    await petrovChip.click();
+    assert.equal(await orderDialog.locator("#repair-order-work tbody tr").count(), 1);
+    await performersBar.locator('[data-performer-filter="__all__"]').click();
+    assert.equal(await orderDialog.locator("#repair-order-work tbody tr").count(), 3);
+    assert.equal(repairListGets.length, getsBeforeStatus, "performer filtering performs 0 network requests");
 
     // Confirm changes status to "Готов к проверке".
     await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').click();
