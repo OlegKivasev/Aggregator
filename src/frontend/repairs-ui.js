@@ -187,6 +187,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   let archiveTotalCount = null;
   let archiveController = null;
   let archiveDebounce = null;
+  let lastArchiveQueryKey = null;
   const archiveMoneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
   const archiveMileageFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
@@ -731,8 +732,18 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     }
   }
 
+  const archiveQueryKey = () => [
+    view.search.value.trim(),
+    archiveDocType,
+    view.clientFilter,
+    view.archiveDateFrom?.value || "",
+    view.archiveDateTo?.value || "",
+  ].join("|");
+
   const renderArchiveRows = () => {
     if (!view.archiveRows) return;
+    if (view.archiveLoading) view.archiveLoading.hidden = true;
+    if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
     if (typeof archiveTotalCount === "number") {
       view.count.textContent = String(archiveTotalCount);
       view.count.hidden = false;
@@ -751,6 +762,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       row.append(cell);
       view.archiveRows.replaceChildren(row);
       if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = true;
+      if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
       return;
     }
     const frag = document.createDocumentFragment();
@@ -870,23 +882,38 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     view.archiveRows.replaceChildren(frag);
     if (view.archiveLoading) view.archiveLoading.hidden = true;
     if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
-    if (view.archiveMoreButton) view.archiveMoreButton.hidden = false;
+    if (view.archiveMoreButton) view.archiveMoreButton.hidden = !archiveHasMore;
     if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore;
     scheduleArchiveAutoLoadCheck();
   };
 
   const showArchiveSearching = () => {
+    archiveItems = [];
+    archiveHasMore = false;
+    archiveTotalCount = null;
+    archiveAutoLoadPaused = false;
     if (view.mode !== "archive") return;
     view.archiveRows.replaceChildren();
+    if (view.archiveTableWrap) view.archiveTableWrap.scrollTop = 0;
+    view.count.hidden = true;
     if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = true;
     if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
+    if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
     if (view.archiveLoading) view.archiveLoading.hidden = false;
     view.feedback.textContent = "";
     delete view.feedback.dataset.tone;
   };
 
   const maybeAutoLoadArchive = () => {
-    if (view.mode !== "archive" || !active || !archiveHasMore || archiveLoading || archiveAutoLoadPaused) return;
+    if (
+      view.mode !== "archive"
+      || !active
+      || !archiveHasMore
+      || archiveLoading
+      || archiveAutoLoadPaused
+      || archiveDebounce
+      || !archiveItems.length
+    ) return;
     const scroller = view.archiveTableWrap;
     if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
       if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 320) {
@@ -894,23 +921,41 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       }
       return;
     }
-    const moreRect = view.archiveMoreWrap?.getBoundingClientRect();
-    if (moreRect && moreRect.top <= window.innerHeight + 320) {
+    if (!view.archiveMoreWrap || view.archiveMoreWrap.hidden) return;
+    const moreRect = view.archiveMoreWrap.getBoundingClientRect();
+    if (moreRect.height > 0 && moreRect.top <= window.innerHeight + 320) {
       void loadArchive({ append: true });
     }
   };
 
   const scheduleArchiveAutoLoadCheck = () => {
-    if (!archiveHasMore || archiveLoading || archiveAutoLoadPaused) return;
+    if (!archiveHasMore || archiveLoading || archiveAutoLoadPaused || archiveDebounce || !archiveItems.length) return;
     requestAnimationFrame(() => maybeAutoLoadArchive());
   };
 
   const loadArchive = async ({ append = false } = {}) => {
-    if (append && (archiveLoading || !archiveHasMore)) return;
+    if (append && (archiveLoading || !archiveHasMore || archiveDebounce || !archiveItems.length)) return;
+    if (!append) {
+      clearTimeout(archiveDebounce);
+      archiveDebounce = null;
+    }
     archiveController?.abort();
-    archiveController = new AbortController();
+    const controller = new AbortController();
+    archiveController = controller;
     archiveLoading = true;
     archiveAutoLoadPaused = false;
+
+    const requestKey = archiveQueryKey();
+    if (append) {
+      if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = false;
+      if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = false;
+      if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
+    } else {
+      showArchiveSearching();
+      view.refreshButton.disabled = true;
+      view.section.setAttribute("aria-busy", "true");
+    }
+
     const offset = append ? archiveItems.length : 0;
     const params = new URLSearchParams({
       docType: archiveDocType,
@@ -923,26 +968,18 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.archiveDateFrom?.value) params.set("dateFrom", view.archiveDateFrom.value);
     if (view.archiveDateTo?.value) params.set("dateTo", view.archiveDateTo.value);
 
-    if (append) {
-      if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = false;
-      if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = false;
-      if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
-    } else {
-      showArchiveSearching();
-      view.refreshButton.disabled = true;
-      view.section.setAttribute("aria-busy", "true");
-    }
-
     try {
       const res = await fetch(`/api/repairs/archive?${params.toString()}`, {
         cache: "no-store",
-        signal: AbortSignal.any([archiveController.signal, AbortSignal.timeout(35_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
       });
       const payload = await res.json().catch(() => null);
+      if (controller !== archiveController) return;
       if (!res.ok || !Array.isArray(payload?.items)) {
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить архив заказов.");
       }
       archiveLoaded = true;
+      lastArchiveQueryKey = requestKey;
       archiveItems = append ? [...archiveItems, ...payload.items] : payload.items;
       archiveHasMore = payload.hasMore === true && payload.items.length > 0;
       if (typeof payload.totalCount === "number") archiveTotalCount = payload.totalCount;
@@ -952,7 +989,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         renderArchiveRows();
       }
     } catch (error) {
-      if (error?.name === "AbortError") return;
+      if (error?.name === "AbortError" || controller !== archiveController) return;
       if (append) archiveAutoLoadPaused = true;
       if (view.mode === "archive") {
         if (view.archiveLoading) view.archiveLoading.hidden = true;
@@ -962,6 +999,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
           : (error?.message || "Не удалось загрузить архив заказов.");
       }
     } finally {
+      if (controller !== archiveController) return;
       archiveLoading = false;
       if (view.mode === "archive") {
         if (view.archiveLoading && !archiveDebounce) view.archiveLoading.hidden = true;
@@ -970,11 +1008,12 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       }
       if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
       if (view.archiveMoreButton) {
-        view.archiveMoreButton.hidden = false;
+        view.archiveMoreButton.hidden = !archiveHasMore;
         view.archiveMoreButton.disabled = false;
         view.archiveMoreButton.textContent = "Показать ещё";
       }
-      if (archiveHasMore && !archiveAutoLoadPaused) scheduleArchiveAutoLoadCheck();
+      if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore || !archiveItems.length;
+      if (archiveHasMore && !archiveAutoLoadPaused && archiveItems.length) scheduleArchiveAutoLoadCheck();
     }
   };
 
@@ -1003,14 +1042,20 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       clearRefreshTimer();
       view.search.placeholder = "Марка, модель или госномер";
       updateClientFilterCounts();
-      if (!archiveLoaded) void loadArchive();
+      if (!archiveLoaded || lastArchiveQueryKey !== archiveQueryKey()) void loadArchive();
       else {
         view.feedback.textContent = "";
         delete view.feedback.dataset.tone;
         renderArchiveRows();
       }
     } else {
+      clearTimeout(archiveDebounce);
+      archiveDebounce = null;
       archiveController?.abort();
+      archiveController = null;
+      archiveLoading = false;
+      view.refreshButton.disabled = false;
+      view.section.setAttribute("aria-busy", "false");
       const searchFields = [view.showStatus && "статус", view.showAssignee && "исполнитель"].filter(Boolean);
       view.search.placeholder = searchFields.length ? ["Автомобиль", ...searchFields].join(", ") : "Марка, модель или госномер";
       if (view.repairs !== null) {
@@ -1037,11 +1082,16 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     orderView.close();
     archiveDocDialog.close();
     archiveHistoryDialog.close();
+    clearTimeout(archiveDebounce);
+    archiveDebounce = null;
     archiveController?.abort();
+    archiveController = null;
     archiveLoaded = false;
+    archiveLoading = false;
     archiveItems = [];
     archiveHasMore = false;
     archiveTotalCount = null;
+    lastArchiveQueryKey = null;
     liveGeneration += 1;
     liveController?.abort();
     if (liveRequest) void fetch(liveRequest, { method: "DELETE", keepalive: true }).catch(() => {});
@@ -1127,6 +1177,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.mode === "archive") {
       clearTimeout(archiveDebounce);
       archiveController?.abort();
+      archiveController = null;
+      archiveLoading = false;
       showArchiveSearching();
       archiveDebounce = setTimeout(() => {
         archiveDebounce = null;

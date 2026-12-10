@@ -191,6 +191,7 @@ test("Покупатели (список, карточка, договоры, т
         };
       }
       if (req.view === "archiveOrders") {
+        archiveRequestLog.push({ query: req.query || "", offset: Number(req.offset || 0), docType: req.docType || "all" });
         const allOrders = [
           {
             documentId: archivedWorkOrderId, documentType: "workOrder", number: "НФНФ-002100", date: "2026-11-20T14:00:00",
@@ -207,6 +208,14 @@ test("Покупатели (список, карточка, договоры, т
             vehicleName: "Lada Largus | К789МН163", responsibleFio: "Менеджер Зала", contactName: "Петр Петров",
             contactPhone: "+7 927 123-45-67", mileage: 64000, total: 1800, paidAmount: 1800, amountDue: 0,
             paymentStatus: "paid", goodsCount: 1, worksCount: 0,
+          },
+          {
+            documentId: randomUUID(), documentType: "workOrder", number: "НФНФ-001901", date: "2026-10-05T11:15:00",
+            status: "Завершен", cancelled: false, unposted: false, isLegalEntity: false,
+            customerId: customerIndivId, customerName: "Kia Rio | Х412ТМ163", contractId: "", contractName: "",
+            vehicleName: "Kia Rio | Х412ТМ163", responsibleFio: "Иван Механик", contactName: "Сергей",
+            contactPhone: "+7 927 412-00-01", mileage: 82000, total: 3500, paidAmount: 3500, amountDue: 0,
+            paymentStatus: "paid", goodsCount: 2, worksCount: 1,
           },
           ...Array.from({ length: 18 }, (_, i) => ({
             documentId: randomUUID(), documentType: i % 2 === 0 ? "workOrder" : "order",
@@ -270,6 +279,9 @@ test("Покупатели (список, карточка, договоры, т
       throw new Error(`Unexpected view: ${req.view}`);
     };
 
+    const archiveRequestLog = [];
+    let archiveWorkerDelayMs = 0;
+
     // Initial v31 handshake
     await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=31`, { headers: stockHeaders });
 
@@ -280,6 +292,9 @@ test("Покупатели (список, карточка, договоры, т
           if (!res.ok) continue;
           const job = (await res.json()).request;
           if (!job?.options?.customers) continue;
+          if (job.options.customers.view === "archiveOrders" && archiveWorkerDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, archiveWorkerDelayMs));
+          }
           const customers = buildCustomersReply(job.options.customers);
           await post("/api/integration/1c/nomenclature/stock-results", {
             requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, customers,
@@ -482,15 +497,36 @@ test("Покупатели (список, карточка, договоры, т
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(50);
 
-    // Verify pressing Enter in archive search clears old rows, shows nomenclature-style loading spinner, and blurs input (hides tablet keyboard)
+    // Reload page 1 of archive so archiveHasMore is true (12 of 21 rows), then reproduce the live race bug:
+    // typing "4" starts an in-flight request, then typing "412" + Enter aborts it -> aborted request must NOT trigger rogue offset>0 append or reveal «Показать ещё»!
+    await page.click("#repairs-refresh");
+    await page.waitForFunction(() => document.querySelectorAll("#repairs-archive-rows tr").length === 12);
+    archiveWorkerDelayMs = 150;
+    archiveRequestLog.length = 0;
     await page.locator("#repairs-search").focus();
-    await page.locator("#repairs-search").fill("ГАЗель");
+    await page.locator("#repairs-search").fill("4");
+    await page.waitForTimeout(290); // let "4" request start in-flight
+    await page.locator("#repairs-search").fill("412");
     assert.equal(await page.locator("#repairs-archive-rows tr").count(), 0, "old archive rows cleared immediately while searching");
     assert.equal(await page.locator("#repairs-archive-loading").isVisible(), true, "nomenclature-style spinner shown during archive search");
+    assert.equal(await page.locator("#repairs-archive-more-wrap").isVisible(), false, "show-more button hidden while searching");
     await page.locator("#repairs-search").press("Enter");
     assert.equal(await page.evaluate(() => document.activeElement?.id !== "repairs-search"), true, "Enter blurs search input to hide tablet keyboard");
-    await page.locator("#repairs-archive-rows").getByText("№ 2100").waitFor();
+    await page.locator("#repairs-archive-rows").getByText("№ 1901").waitFor();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator("#repairs-archive-rows tr").count(), 1, "archive search for 412 renders only the 1 matching row (no stale unfiltered rows)");
     assert.equal(await page.locator("#repairs-archive-loading").isVisible(), false, "spinner hides once archive results arrive");
+    assert.equal(await page.locator("#repairs-archive-more-wrap").isVisible(), false, "show-more button stays hidden when all matching results fit on page 1");
+    assert.equal(archiveRequestLog.some((entry) => entry.query === "412" && entry.offset > 0), false, "no rogue offset>0 append request for 412");
+    archiveWorkerDelayMs = 0;
+
+    // Verify switching from Active (with a new query in #repairs-search) to Archive automatically searches Archive for that query
+    await page.click('#repairs-mode-switch [data-repairs-mode="active"]');
+    await page.locator("#repairs-search").fill("ГАЗель");
+    await page.click('#repairs-mode-switch [data-repairs-mode="archive"]');
+    await page.locator("#repairs-archive-rows").getByText("№ 2100").waitFor();
+    assert.equal(await page.locator("#repairs-archive-rows tr").count(), 1, "switching to archive reloads for current search query");
+
     await page.locator("#repairs-search").fill("");
     await page.locator("#repairs-search").press("Enter");
     await page.locator("#repairs-archive-rows").getByText("№ 1905").waitFor();

@@ -150,6 +150,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   };
 
   const renderList = () => {
+    if (listLoadingEl) listLoadingEl.hidden = true;
+    if (moreLoadingEl) moreLoadingEl.hidden = true;
     if (typeof listTotalCount === "number") {
       countBadge.textContent = String(listTotalCount);
       countBadge.hidden = false;
@@ -160,6 +162,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     if (!listItems.length) {
       tableWrap.hidden = true;
       moreWrap.hidden = true;
+      moreBtn.hidden = true;
       rowsBody.replaceChildren();
       return;
     }
@@ -263,47 +266,59 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     tableWrap.hidden = false;
     if (listLoadingEl) listLoadingEl.hidden = true;
     if (moreLoadingEl) moreLoadingEl.hidden = true;
-    moreBtn.hidden = false;
+    moreBtn.hidden = !listHasMore;
     moreWrap.hidden = !listHasMore;
     scheduleListAutoLoadCheck();
   };
 
   const showListSearching = () => {
+    listItems = [];
+    listHasMore = false;
+    listTotalCount = null;
+    listAutoLoadPaused = false;
     rowsBody.replaceChildren();
     tableWrap.hidden = false;
+    countBadge.hidden = true;
     moreWrap.hidden = true;
+    moreBtn.hidden = true;
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     if (listLoadingEl) listLoadingEl.hidden = false;
     setListFeedback("");
   };
 
   const maybeAutoLoadList = () => {
-    if (!active || mode !== "list" || !listHasMore || listLoading || listAutoLoadPaused) return;
+    if (
+      !active
+      || mode !== "list"
+      || !listHasMore
+      || listLoading
+      || listAutoLoadPaused
+      || searchDebounce
+      || !listItems.length
+      || moreWrap.hidden
+    ) return;
     const rect = moreWrap.getBoundingClientRect();
-    if (rect.top <= window.innerHeight + 320) {
+    if (rect.height > 0 && rect.top <= window.innerHeight + 320) {
       void loadList({ append: true });
     }
   };
 
   const scheduleListAutoLoadCheck = () => {
-    if (!listHasMore || listLoading || listAutoLoadPaused) return;
+    if (!listHasMore || listLoading || listAutoLoadPaused || searchDebounce || !listItems.length) return;
     requestAnimationFrame(() => maybeAutoLoadList());
   };
 
   const loadList = async ({ append = false } = {}) => {
-    if (append && (listLoading || !listHasMore)) return;
+    if (append && (listLoading || !listHasMore || searchDebounce || !listItems.length)) return;
+    if (!append) {
+      clearTimeout(searchDebounce);
+      searchDebounce = null;
+    }
     listController?.abort();
-    listController = new AbortController();
+    const controller = new AbortController();
+    listController = controller;
     listLoading = true;
     listAutoLoadPaused = false;
-    const offset = append ? listItems.length : 0;
-    const params = new URLSearchParams({
-      clientType: listClientType,
-      offset: String(offset),
-      limit: "50",
-    });
-    if (listQuery) params.set("query", listQuery);
-    if (listIncludeInactive) params.set("includeInactive", "1");
 
     if (append) {
       moreWrap.hidden = false;
@@ -313,12 +328,22 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       showListSearching();
     }
 
+    const offset = append ? listItems.length : 0;
+    const params = new URLSearchParams({
+      clientType: listClientType,
+      offset: String(offset),
+      limit: "50",
+    });
+    if (listQuery) params.set("query", listQuery);
+    if (listIncludeInactive) params.set("includeInactive", "1");
+
     try {
       const res = await fetch(`/api/customers?${params.toString()}`, {
         cache: "no-store",
-        signal: AbortSignal.any([listController.signal, AbortSignal.timeout(35_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
       });
       const payload = await res.json().catch(() => null);
+      if (controller !== listController) return;
       if (!res.ok || !Array.isArray(payload?.items)) {
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить покупателей.");
       }
@@ -329,18 +354,20 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       setListFeedback(listItems.length ? "" : (listQuery ? "По вашему запросу покупатели не найдены." : "Покупатели не найдены."));
       renderList();
     } catch (error) {
-      if (error?.name === "AbortError") return;
+      if (error?.name === "AbortError" || controller !== listController) return;
       if (append) listAutoLoadPaused = true;
       if (listLoadingEl) listLoadingEl.hidden = true;
       setListFeedback(error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить покупателей."), "error");
     } finally {
+      if (controller !== listController) return;
       listLoading = false;
       if (listLoadingEl && !searchDebounce) listLoadingEl.hidden = true;
       if (moreLoadingEl) moreLoadingEl.hidden = true;
-      moreBtn.hidden = false;
+      moreBtn.hidden = !listHasMore;
       moreBtn.disabled = false;
       moreBtn.textContent = "Показать ещё";
-      if (listHasMore && !listAutoLoadPaused) scheduleListAutoLoadCheck();
+      moreWrap.hidden = !listHasMore || !listItems.length;
+      if (listHasMore && !listAutoLoadPaused && listItems.length) scheduleListAutoLoadCheck();
     }
   };
 
@@ -471,7 +498,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
 
     historyController?.abort();
-    historyController = new AbortController();
+    const controller = new AbortController();
+    historyController = controller;
     historyPanel.setLoading("Загружаем товары и работы из 1С…", { keepData: Boolean(query) });
 
     const params = new URLSearchParams();
@@ -482,20 +510,22 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     try {
       const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/history${qs ? `?${qs}` : ""}`, {
         cache: "no-store",
-        signal: AbortSignal.any([historyController.signal, AbortSignal.timeout(35_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
       });
       const payload = await res.json().catch(() => null);
-      if (currentCustomerId !== customerId || currentContractId !== contractId) return;
+      if (controller !== historyController || currentCustomerId !== customerId || currentContractId !== contractId) return;
       if (!res.ok) throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить товары и работы.");
       historyCache.set(cacheKey, payload);
       historyPanel.setData(payload, { resetTab, resetSearch });
     } catch (error) {
-      if (error?.name === "AbortError" || currentCustomerId !== customerId) return;
+      if (error?.name === "AbortError" || controller !== historyController || currentCustomerId !== customerId) return;
       historyPanel.setError(error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить товары и работы."));
     }
   };
 
   const loadHistoryMore = async (customerId, contractId, tab, data) => {
+    const controller = historyController ?? new AbortController();
+    historyController = controller;
     const params = new URLSearchParams();
     if (contractId) params.set("contractId", contractId);
     if (data.query) params.set("query", data.query);
@@ -505,14 +535,14 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     try {
       const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/history?${params.toString()}`, {
         cache: "no-store",
-        signal: AbortSignal.any([historyController.signal, AbortSignal.timeout(35_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
       });
       const payload = await res.json().catch(() => null);
-      if (currentCustomerId !== customerId || currentContractId !== contractId) return;
+      if (controller !== historyController || currentCustomerId !== customerId || currentContractId !== contractId) return;
       if (!res.ok) throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось догрузить данные.");
       historyPanel.appendData(tab, payload);
     } catch (error) {
-      if (error?.name === "AbortError" || currentCustomerId !== customerId) return;
+      if (error?.name === "AbortError" || controller !== historyController || currentCustomerId !== customerId) return;
       historyPanel.setError(error?.message || "Не удалось догрузить данные.");
     }
   };
@@ -583,6 +613,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     searchClear.hidden = !searchInput.value;
     clearTimeout(searchDebounce);
     listController?.abort();
+    listController = null;
+    listLoading = false;
     showListSearching();
     searchDebounce = setTimeout(() => {
       searchDebounce = null;
