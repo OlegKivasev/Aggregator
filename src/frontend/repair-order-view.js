@@ -2,6 +2,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productCardButton } from "./product-card.js?v=hid-scan-2";
 import { productRowActions } from "./product-row-actions.js";
+import { createRepairHistoryDialog } from "./customer-history-view.js?v=customers-1";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -64,7 +65,9 @@ function summarizePerformers(workRows) {
 function facts(container, entries) {
   container.replaceChildren(...entries.map(([label, value, className]) => {
     const item = element("div", undefined, className);
-    item.append(element("dt", label), element("dd", value));
+    const dd = element("dd");
+    dd.append(value);
+    item.append(element("dt", label), dd);
     return item;
   }));
 }
@@ -138,7 +141,7 @@ function lines(columns, rows, title) {
   return table;
 }
 
-export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
+export function createRepairOrderView(productPricing, { onStatusChange, onOpenCustomerHistory } = {}) {
   const dialog = element("dialog", undefined, "repair-order");
   dialog.setAttribute("aria-labelledby", "repair-order-title");
   dialog.innerHTML = `
@@ -194,6 +197,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
     </footer>`;
   document.body.append(dialog);
   const popover = createIncomingPopover(dialog, "repair-order-incoming", productCardButton);
+  const inlineHistoryDialog = createRepairHistoryDialog({ productPricing });
   const back = dialog.querySelector(".repair-order-back");
   const status = dialog.querySelector(".repair-order-status");
   const retry = dialog.querySelector(".repair-order-retry");
@@ -310,10 +314,59 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
   };
   for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment));
 
-  const renderFacts = (card, data) => {
+  const renderFacts = (card, data, requestId, canOpenCustomers) => {
+    const customerLabel = data.customer || card.counterpartyName || card.vehicleName || missing;
+    const customerId = data.customerId || card.counterpartyId || "";
+    const contractId = data.contractId || (data.contract ? card.contractId || "" : "");
+    const hasContract = Boolean(contractId && data.contract);
+
+    const openHistory = (scope, trigger) => {
+      if (!customerId) return;
+      if (canOpenCustomers && typeof onOpenCustomerHistory === "function") {
+        const target = {
+          customerId,
+          contractId: scope === "contract" && hasContract ? contractId : "",
+          customerName: customerLabel,
+          returnTo: { type: "activeRepair", documentId: card.documentId, number: card.number },
+        };
+        close();
+        onOpenCustomerHistory(target);
+        return;
+      }
+      inlineHistoryDialog.open({
+        baseUrl: `/api/repairs/refresh/${requestId}/history`,
+        scope: scope === "contract" && hasContract ? "contract" : "customer",
+        customerName: customerLabel,
+        contractName: data.contract || "",
+        hasContract,
+        trigger,
+      });
+    };
+
+    const buildHistoryLink = (label, scope, tooltip) => {
+      const btn = element("button", undefined, "repair-order-fact-link");
+      btn.type = "button";
+      btn.dataset.repairHistoryScope = scope;
+      btn.title = tooltip;
+      btn.setAttribute("aria-label", `${label} — ${tooltip.toLowerCase()}`);
+      btn.append(element("span", label, "repair-order-fact-link__text"), element("span", "↗", "repair-order-fact-link__icon"));
+      btn.addEventListener("click", () => openHistory(scope, btn));
+      return btn;
+    };
+
+    let customerValue = customerLabel;
+    if (customerId) {
+      customerValue = buildHistoryLink(customerLabel, "customer", "Открыть товары и работы покупателя");
+    }
+
+    let contractValue = data.contract;
+    if (hasContract) {
+      contractValue = buildHistoryLink(data.contract, "contract", "Открыть товары и работы по договору");
+    }
+
     facts(summary, [
-      ["Покупатель", data.customer || card.counterpartyName || card.vehicleName || missing],
-      ...(data.contract ? [["Договор", data.contract]] : []),
+      ["Покупатель", customerValue],
+      ...(data.contract ? [["Договор", contractValue]] : []),
       ...(data.mileage ? [["Пробег", `${number.format(data.mileage)} км`]] : []),
       ...(data.vin ? [["VIN", data.vin]] : []),
       ...(card.contactPhone ? [["Телефон контрагента", card.contactPhone]] : []),
@@ -501,7 +554,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
     );
   };
 
-  const render = (view, card, data, requestId, canOpenProductCards, canChangeStatus) => {
+  const render = (view, card, data, requestId, canOpenProductCards, canChangeStatus, canOpenCustomers) => {
     const source = `/api/repairs/refresh/${requestId}`;
     const supplySource = `${source}/incoming`;
     const cardUrl = canOpenProductCards
@@ -509,7 +562,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
       : undefined;
     view.card = card;
     showHeading(card);
-    renderFacts(card, data);
+    renderFacts(card, data, requestId, canOpenCustomers);
     renderStatusBar(view, card, canChangeStatus);
     const goods = data.goods.length;
     const work = data.work.length;
@@ -541,9 +594,11 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
             close();
             productPricing.open(article);
           } : undefined);
-          const content = document.createDocumentFragment();
-          content.append(name, actions);
-          return content;
+          const wrap = element("div", undefined, "repair-order-line-name-row");
+          const textWrap = element("span", undefined, "repair-order-line-name-text");
+          textWrap.append(name);
+          wrap.append(textWrap, actions);
+          return wrap;
         }],
         ...(data.hideArticles ? [] : [["Артикул", (row) => row.article, "repair-order-article", (row) => Boolean(row.article)]]),
         ["Остаток", (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
@@ -612,7 +667,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
       const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId);
       if (!card) throw new Error("Заказ-наряд больше недоступен.");
       if (!refresh.details) throw new Error("Для открытия формы требуется обновить расширение 1С.");
-      render(view, card, refresh.details, requestId, refresh.canOpenProductCards === true, refresh.canChangeStatus === true);
+      render(view, card, refresh.details, requestId, refresh.canOpenProductCards === true, refresh.canChangeStatus === true, refresh.canOpenCustomers === true);
     } catch (error) {
       if (current !== view) return;
       cancel(view.route);
@@ -633,6 +688,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
     view.controller.abort();
     cancel(view.route);
     popover.close();
+    inlineHistoryDialog.close();
     dialog.close();
     panels.forEach((panel) => panel.replaceChildren());
     summary.replaceChildren();

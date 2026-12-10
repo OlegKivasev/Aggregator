@@ -68,12 +68,28 @@ function parseWork(value: unknown) {
   };
 }
 
+function optionalUuid(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = label(value, 36).toLowerCase();
+  if (!text) return "";
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(text) || text === "00000000-0000-0000-0000-000000000000") invalid();
+  return text;
+}
+
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["customer", "contract", "mileage", "vin", "keySlot", "cashPayment", "goods", "work",
+  const data = object(value, ["customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent"]);
   if (typeof data.cashPayment !== "boolean") invalid();
+  if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
+  const customerId = optionalUuid(data.customerId);
+  const contractId = optionalUuid(data.contractId);
   return {
-    customer: label(data.customer), contract: label(data.contract), mileage: numeric(data.mileage),
+    customer: label(data.customer),
+    ...(customerId !== undefined ? { customerId } : {}),
+    contract: label(data.contract),
+    ...(contractId !== undefined ? { contractId } : {}),
+    ...(data.isLegalEntity !== undefined ? { isLegalEntity: data.isLegalEntity } : {}),
+    mileage: numeric(data.mileage),
     vin: label(data.vin, 100), keySlot: numeric(data.keySlot), cashPayment: data.cashPayment,
     goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork), total: numeric(data.total),
     cashTotal: data.cashTotal === null ? null : numeric(data.cashTotal),

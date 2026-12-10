@@ -8,6 +8,7 @@ import type { ProductEditRequest } from "./product-edit-contract.ts";
 import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
 import type { CertificatesRequest } from "../sales/certificates-contract.ts";
 import type { RepairStatusChangeRequest } from "../repairs/repair-status-contract.ts";
+import type { CustomersRequest } from "../customers/customers-contract.ts";
 
 interface StockPeriod {
   from: string;
@@ -37,6 +38,7 @@ export interface StockOptions {
   personnel?: PersonnelRequest;
   certificates?: CertificatesRequest;
   repairStatus?: RepairStatusChangeRequest;
+  customers?: CustomersRequest;
 }
 
 function parsePeriod(params: URLSearchParams, prefix: "receipt" | "sale"): StockPeriod | undefined {

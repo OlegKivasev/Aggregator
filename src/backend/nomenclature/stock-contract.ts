@@ -10,13 +10,14 @@ import { parseProductEditResult, type ProductEditResult } from "./product-edit-c
 import { parsePersonnelResult, type PersonnelResult } from "../personnel/personnel-contract.ts";
 import { parseCertificatesResult, type CertificatesResult } from "../sales/certificates-contract.ts";
 import { parseRepairStatusChangeResult, type RepairStatusChangeResult } from "../repairs/repair-status-contract.ts";
+import { parseCustomersResult, type CustomersResult } from "../customers/customers-contract.ts";
 
 export const stockPageSize = 100;
 export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
 export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails }
-export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; repairStatus?: RepairStatusChangeResult }
+export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; repairStatus?: RepairStatusChangeResult; customers?: CustomersResult }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
   products: StockProduct[]; hasMore: boolean;
@@ -33,6 +34,7 @@ export interface StockResult {
   personnel?: PersonnelResult;
   certificates?: CertificatesResult;
   repairStatus?: RepairStatusChangeResult;
+  customers?: CustomersResult;
 }
 
 export function parseStockQuery(value: unknown, preserveOrder = false): string {
@@ -47,7 +49,7 @@ export function parseStockQuery(value: unknown, preserveOrder = false): string {
 }
 
 export function parseStockResult(value: unknown, signed = false): StockResult {
-  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard", "pricingStock", "replacements", "productEdit", "personnel", "certificates", "repairStatus"]);
+  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard", "pricingStock", "replacements", "productEdit", "personnel", "certificates", "repairStatus", "customers"]);
   if (!["completed", "error"].includes(data.status as string) || !Array.isArray(data.products)
     || data.products.length > stockPageSize || typeof data.hasMore !== "boolean"
     || data.status === "error" && (data.products.length !== 0 || data.hasMore)
@@ -138,5 +140,6 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     ...(data.personnel === undefined ? {} : { personnel: parsePersonnelResult(data.personnel) }),
     ...(data.certificates === undefined ? {} : { certificates: parseCertificatesResult(data.certificates) }),
     ...(data.repairStatus === undefined ? {} : { repairStatus: parseRepairStatusChangeResult(data.repairStatus) }),
+    ...(data.customers === undefined ? {} : { customers: parseCustomersResult(data.customers) }),
     ...(data.totalCount === undefined ? {} : { totalCount: data.totalCount as number }), ...(priceTypes === undefined ? {} : { priceTypes }) };
 }

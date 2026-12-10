@@ -21,7 +21,9 @@ export interface RepairCard {
   // Accepted in replies from earlier 1C workers.
   performer?: string;
   unposted?: true;
+  counterpartyId?: string;
   counterpartyName?: string;
+  contractId?: string;
   contactName?: string;
   contactPhone?: string;
   goodsReadiness?: GoodsReadiness;
@@ -33,7 +35,7 @@ export interface RepairCard {
 
 export class RepairValidationError extends Error {}
 
-const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyName", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "paymentOptions"];
+const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyId", "counterpartyName", "contractId", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "paymentOptions"];
 
 export interface RepairAccess {
   responsibleFio?: string;
@@ -111,6 +113,16 @@ function parseDocumentId(payload: Record<string, unknown>): string {
   return documentId;
 }
 
+function parseOptionalUuid(payload: Record<string, unknown>, field: string): string | undefined {
+  if (payload[field] === undefined) return undefined;
+  const value = cardText(payload, field, 36).toLowerCase();
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)
+    || value === "00000000-0000-0000-0000-000000000000") {
+    throw new RepairValidationError(`${field}: требуется непустой UUID 1С с дефисами.`);
+  }
+  return value;
+}
+
 export function parseRepairRemoval(value: unknown): { documentId: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new RepairValidationError("Требуется JSON-объект идентификатора ремонта.");
@@ -151,7 +163,9 @@ export function parseRepairCard(value: unknown): RepairCard {
   if (payload.paymentOptions !== undefined && (payload.paymentStatus === undefined || payload.amountDue === undefined)) {
     throw new RepairValidationError("paymentOptions: требуются paymentStatus и amountDue текущего режима оплаты.");
   }
+  const counterpartyId = parseOptionalUuid(payload, "counterpartyId");
   const counterpartyName = payload.counterpartyName === undefined ? undefined : cardText(payload, "counterpartyName", 500);
+  const contractId = parseOptionalUuid(payload, "contractId");
   const contactName = payload.contactName === undefined ? undefined : cardText(payload, "contactName", 500);
   const contactPhone = payload.contactPhone === undefined ? undefined : cardText(payload, "contactPhone", 200);
   const responsibleFio = payload.responsibleFio === undefined ? undefined : cardText(payload, "responsibleFio", 256);
@@ -174,7 +188,9 @@ export function parseRepairCard(value: unknown): RepairCard {
     ...(responsibleFio !== undefined ? { responsibleFio } : {}),
     ...(performer !== undefined ? { performer } : {}),
     ...(payload.unposted === true ? { unposted: true } : {}),
+    ...(counterpartyId !== undefined ? { counterpartyId } : {}),
     ...(counterpartyName !== undefined ? { counterpartyName } : {}),
+    ...(contractId !== undefined ? { contractId } : {}),
     ...(contactName !== undefined ? { contactName } : {}),
     ...(contactPhone !== undefined ? { contactPhone } : {}),
     ...(payload.goodsReadiness !== undefined ? { goodsReadiness: parseGoodsReadiness(payload.goodsReadiness) } : {}),

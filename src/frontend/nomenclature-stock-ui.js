@@ -437,6 +437,7 @@ export function bootstrapNomenclatureStock() {
   input.addEventListener("compositionend", search);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    input.blur();
     const submitted = normalize(input.value);
     if (busy && !nextCursor && !timer && submitted === query) return;
     query = submitted;

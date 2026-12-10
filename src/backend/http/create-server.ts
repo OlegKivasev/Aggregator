@@ -57,6 +57,7 @@ import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
 import { serveSalesCertificates } from "./sales-certificates.ts";
+import { serveCustomers } from "./customers.ts";
 import { serveSupplierCounterparties } from "./supplier-counterparties.ts";
 import { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
 import { ImportedSupplierOrders } from "../purchasing/imported-supplier-orders.ts";
@@ -136,6 +137,7 @@ function requiredPermission(url: URL): UserPermission | "admin" | null {
   if (pathname.startsWith("/api/purchasing/")) return "purchasing";
   if (pathname.startsWith("/api/personnel/")) return "personnel";
   if (pathname.startsWith("/api/sales/")) return "sales";
+  if (pathname === "/api/customers" || pathname.startsWith("/api/customers/")) return "customers";
   if (pathname.startsWith("/api/")) return "markup";
   return null;
 }
@@ -346,6 +348,22 @@ export function createAggregatorServer({
           return requireAdmin ? current.isAdmin : (current.isAdmin || current.permissions.includes("sales"));
         },
         () => reportError({ operation: "sales-certificates", category: "internal" }));
+      return;
+    }
+    if (url.pathname === "/api/customers" || url.pathname.startsWith("/api/customers/")) {
+      await serveCustomers(request, response, url, nomenclature,
+        () => {
+          if (!auth?.enabled) return true;
+          const current = readCurrentUser?.();
+          return Boolean(current && (current.isAdmin || current.permissions.includes("customers")));
+        },
+        () => {
+          if (!auth?.enabled) return true;
+          const current = readCurrentUser?.();
+          return Boolean(current && (current.isAdmin || current.permissions.includes("nomenclature")));
+        },
+        () => reportError({ operation: "customers", category: "internal" }),
+        () => (auth?.enabled ? readCurrentUser?.()?.repairVisibility : undefined));
       return;
     }
 

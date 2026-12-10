@@ -1839,15 +1839,66 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .repairs-function .results-panel__controls > .btn-primary:hover:enabled, .repairs-function .results-panel__controls > .btn-primary:focus-visible { border-color: var(--accent-dark); background: var(--accent-dark); }
 .repairs-counterparty { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .repairs-contact { display: block; margin-top: 4px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.repairs-name-column { width: 46%; }
-.repairs-readiness-column { width: 30%; }
-.repairs-payment-column { width: 24%; }
+.repairs-name-column { width: 38%; }
+.repairs-date-column { width: 13%; }
+.repairs-readiness-column { width: 27%; }
+.repairs-payment-column { width: 22%; }
 .repairs-order-meta-label { display: none; }
 .repairs-with-details .repairs-name-column { width: auto; }
-.repairs-status-column { width: 13%; }
-.repairs-performer-column { width: 17%; }
-.repairs-with-details .repairs-readiness-column { width: 22%; }
-.repairs-with-details .repairs-payment-column { width: 19%; }
+.repairs-with-details .repairs-date-column { width: 11%; }
+.repairs-status-column { width: 12%; }
+.repairs-performer-column { width: 15%; }
+.repairs-with-details .repairs-readiness-column { width: 20%; }
+.repairs-with-details .repairs-payment-column { width: 17%; }
+
+.repairs-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.repairs-sort-btn:hover,
+.repairs-sort-btn:focus-visible {
+  background: rgba(23, 32, 42, 0.06);
+  color: var(--ink);
+  outline: none;
+}
+.repairs-sort-btn__dir {
+  color: var(--accent-dark);
+  font-size: 12px;
+  line-height: 1;
+}
+.repairs-date-day {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.repairs-date-time {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.repairs-mobile-date-sort {
+  display: none;
+  min-height: 40px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .repairs-table tr[data-repair-signal="review"] {
   --repair-signal-wash: #fffbee;
   --repair-signal-pill: #fff0bd;
@@ -2181,6 +2232,50 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .applicability-key-delete:hover,
 .applicability-key-delete:focus-visible { background: #fff1eb; outline: 0; }
 .applicability-key-delete img { width: 16px; height: 16px; object-fit: contain; }
+
+@media (max-width: 1200px) {
+  .function-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .function-tabs {
+    position: static;
+    min-width: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+  }
+  .function-tab {
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 38px;
+    padding: 0 12px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .function-tab::after {
+    top: auto;
+    right: 10px;
+    bottom: 0;
+    left: 10px;
+    width: auto;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+  }
+  .function-content {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 600px) {
+  .function-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
 
 @media (max-width: 800px) {
   .function-layout { grid-template-columns: minmax(0, 1fr); }
@@ -3501,13 +3596,13 @@ table tbody tr:hover td {
 .photo-search-button:hover { color: var(--accent); border-color: var(--accent); background: #fff0ea; }
 .photo-search-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.product-row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.product-row-actions { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; margin-top: 5px; }
 .product-row-actions:empty { display: none; }
 .product-row-actions > :is(a, button) {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   flex: none;
   padding: 0;
   border: 1px solid #c6d0dc;
@@ -3521,7 +3616,23 @@ table tbody tr:hover td {
 .product-search-icon { position: relative; width: 11px; height: 11px; border: 2px solid currentColor; border-radius: 50%; margin: 0 3px 3px 0; }
 .product-search-icon::after { position: absolute; content: ""; width: 6px; height: 2px; background: currentColor; left: 6px; top: 7px; transform: rotate(45deg); }
 @media (pointer: coarse), (max-width: 700px) {
-  .product-row-actions > :is(a, button) { width: 44px; height: 44px; }
+  .product-row-actions > :is(a, button) { width: 28px; height: 28px; }
+}
+
+.repair-order-line-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.repair-order-line-name-text {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+}
+.repair-order-line-name-row .product-row-actions {
+  flex: 0 0 auto;
+  margin-top: 0;
 }
 
 .main-result-row.is-best-price td {
@@ -5135,6 +5246,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
     border-top: 2px solid #cbd6e2;
   }
   .repairs-function .results-panel__controls { width: 100%; flex-wrap: wrap; }
+  .repairs-mobile-date-sort { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
+  .repairs-mobile-date-sort[hidden] { display: none; }
   .repairs-function .results-panel__controls > .btn-primary { min-height: 44px; }
   .repairs-table { flex: 0 0 auto; overflow: visible; background: var(--page); }
   .repairs-table .results-data-table { display: block; }

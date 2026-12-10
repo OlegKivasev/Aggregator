@@ -1,6 +1,13 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=repairs-redesign-1";
+import { createRepairOrderView } from "./repair-order-view.js?v=customers-1";
+import {
+  createCustomerDocumentDialog,
+  createRepairHistoryDialog,
+  formatDocumentFullTitle,
+  formatShortDocDate,
+  formatShortDocNumber,
+} from "./customer-history-view.js?v=customers-1";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
@@ -18,18 +25,36 @@ const readSavedClientFilter = () => {
   }
 };
 
-export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
+export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomerHistory } = {}) {
   const view = {
     section: document.querySelector("#repairs-function"),
     rows: document.querySelector("#repairs-rows"),
+    activeTableWrap: document.querySelector("#repairs-active-table-wrap"),
     feedback: document.querySelector("#repairs-feedback"),
     count: document.querySelector("#repairs-count"),
     refreshButton: document.querySelector("#repairs-refresh"),
     tab: document.querySelector("#repairs-function-tab"),
     search: document.querySelector("#repairs-search"),
+    modeButtons: [...document.querySelectorAll("#repairs-mode-switch [data-repairs-mode]")],
     clientFilterButtons: [...document.querySelectorAll("#repairs-client-filter [data-client-filter]")],
     clientFilterCounts: new Map([...document.querySelectorAll("#repairs-client-filter [data-client-count]")].map((node) => [node.dataset.clientCount, node])),
+    archiveView: document.querySelector("#repairs-archive-view"),
+    archiveTableWrap: document.querySelector("#repairs-archive-table-wrap"),
+    archiveDocTypeButtons: [...document.querySelectorAll("#repairs-archive-doctype [data-archive-doctype]")],
+    archiveDateFrom: document.querySelector("#repairs-archive-date-from"),
+    archiveDateTo: document.querySelector("#repairs-archive-date-to"),
+    archiveDateReset: document.querySelector("#repairs-archive-date-reset"),
+    archiveRows: document.querySelector("#repairs-archive-rows"),
+    archiveLoading: document.querySelector("#repairs-archive-loading"),
+    archiveMoreWrap: document.querySelector("#repairs-archive-more-wrap"),
+    archiveMoreLoading: document.querySelector("#repairs-archive-more-loading"),
+    archiveMoreButton: document.querySelector("#repairs-archive-more"),
+    dateSortHeader: document.querySelector("#repairs-active-table-wrap .repairs-date-header"),
+    dateSortButton: document.querySelector("#repairs-date-sort"),
+    mobileDateSortButton: document.querySelector("#repairs-mobile-date-sort"),
     clientFilter: readSavedClientFilter(),
+    dateSort: "desc",
+    mode: "active",
     extendedStatuses: false,
     showStatus: false,
     showAssignee: false,
@@ -119,7 +144,52 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       }
     }
   };
-  const orderView = createRepairOrderView(productPricing, { onStatusChange: changeRepairStatus });
+  const orderView = createRepairOrderView(productPricing, {
+    onStatusChange: changeRepairStatus,
+    onOpenCustomerHistory,
+  });
+  const archiveHistoryDialog = createRepairHistoryDialog({ productPricing });
+  const archiveDocDialog = createCustomerDocumentDialog({
+    productPricing,
+    onOpenHistory(target, closeDoc) {
+      if (target.canOpenCustomers && typeof onOpenCustomerHistory === "function") {
+        closeDoc();
+        onOpenCustomerHistory({
+          customerId: target.customerId,
+          contractId: target.scope === "contract" ? target.contractId : "",
+          customerName: target.customerName,
+          returnTo: {
+            type: "archiveOrder",
+            documentId: target.documentId,
+            number: target.documentNumber,
+            documentType: target.documentType,
+          },
+        });
+        return;
+      }
+      archiveHistoryDialog.open({
+        baseUrl: `/api/repairs/archive/${encodeURIComponent(target.documentId)}/history`,
+        scope: target.scope,
+        customerName: target.customerName,
+        contractName: target.contractName,
+        hasContract: Boolean(target.contractId && target.contractName),
+      });
+    },
+  });
+
+  // Archive state (loaded strictly on-demand when user switches to «Архив»)
+  let archiveLoaded = false;
+  let archiveLoading = false;
+  let archiveAutoLoadPaused = false;
+  let archiveDocType = "all";
+  let archiveItems = [];
+  let archiveHasMore = false;
+  let archiveTotalCount = null;
+  let archiveController = null;
+  let archiveDebounce = null;
+  let lastArchiveQueryKey = null;
+  const archiveMoneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
+  const archiveMileageFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
@@ -148,7 +218,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
 
   const scheduleRefresh = () => {
     clearRefreshTimer();
-    if (!document.hidden) {
+    if (!document.hidden && view.mode !== "archive") {
       refreshTimer = window.setTimeout(() => { void refresh({ background: true }); }, 10_000);
     }
   };
@@ -173,10 +243,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     view.search.placeholder = searchFields.length ? ["Автомобиль", ...searchFields].join(", ") : "Марка, модель или госномер";
     view.section.classList.toggle("repairs-with-details", showStatus || showAssignee);
     for (const element of view.section.querySelectorAll("[data-repair-meta]")) element.remove();
-    const columns = view.section.querySelector("colgroup");
-    const headers = view.section.querySelector("thead tr");
-    const readinessColumn = columns.children[1];
-    const readinessHeader = headers.children[1];
+    const columns = view.section.querySelector("#repairs-active-table-wrap colgroup");
+    const headers = view.section.querySelector("#repairs-active-table-wrap thead tr");
+    const readinessColumn = columns.querySelector(".repairs-readiness-column");
+    const readinessHeader = headers.querySelector(".repairs-readiness-header");
     for (const [, label, className, flag] of orderMetaColumns) {
       if (!view[flag]) continue;
       const column = document.createElement("col");
@@ -346,6 +416,41 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       canChangeStatus: payload.canChangeStatus === true };
   };
 
+  const dateCell = (isoDate) => {
+    const cell = document.createElement("td");
+    cell.className = "repairs-date-cell";
+    const title = document.createElement("span");
+    title.className = "repairs-order-meta-label panel__meta";
+    title.textContent = "Дата";
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(isoDate || "");
+    const day = document.createElement("span");
+    day.className = "repairs-date-day";
+    day.textContent = match ? `${match[3]}.${match[2]}.${match[1]}` : "—";
+    cell.append(title, day);
+    if (match && (match[4] !== "00" || match[5] !== "00")) {
+      const time = document.createElement("span");
+      time.className = "repairs-date-time panel__meta";
+      time.textContent = `${match[4]}:${match[5]}`;
+      cell.append(time);
+    }
+    return cell;
+  };
+
+  const syncDateSortUi = () => {
+    const isAsc = view.dateSort === "asc";
+    const arrow = isAsc ? "↑" : "↓";
+    if (view.dateSortHeader) view.dateSortHeader.setAttribute("aria-sort", isAsc ? "ascending" : "descending");
+    if (view.dateSortButton) {
+      const dir = view.dateSortButton.querySelector(".repairs-sort-btn__dir");
+      if (dir) dir.textContent = arrow;
+      view.dateSortButton.title = isAsc ? "Сначала старые (нажмите для сортировки по убыванию)" : "Сначала свежие (нажмите для сортировки по возрастанию)";
+    }
+    if (view.mobileDateSortButton) {
+      view.mobileDateSortButton.textContent = `Дата ${arrow}`;
+      view.mobileDateSortButton.hidden = view.mode === "archive";
+    }
+  };
+
   const buildRepairRow = (card, metaColumns) => {
     const row = document.createElement("tr");
     row.dataset.repairDocumentId = card.documentId;
@@ -384,7 +489,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       contact.textContent = card[field];
       vehicleCell.append(contact);
     }
-    row.append(vehicleCell);
+    row.append(vehicleCell, dateCell(card.date));
     for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status", field));
     row.append(readinessCell(card.goodsReadiness, card.urgentReturnDays), paymentCell(card));
     return row;
@@ -393,7 +498,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
   const renderRows = () => {
     const { rows, count, search, repairs } = view;
     const searched = filterRepairCards(repairs, search.value, view);
-    const { legal, individual, visible } = partitionRepairCards(searched, view.clientFilter);
+    const { legal, individual, visible } = partitionRepairCards(searched, view.clientFilter, view.dateSort);
     updateClientFilterCounts(searched.length, legal.length, individual.length);
     if (visible.some((card) => view.unverified.has(card.documentId))) { invalidateView([]); return; }
     view.failed = false;
@@ -421,10 +526,12 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
   const renderView = (repairs) => {
     const { feedback, tab } = view;
     view.repairs = repairs;
-    renderRows();
-    if (!view.failed) { feedback.textContent = ""; delete feedback.dataset.tone; }
-    const singleForm = !authUser?.isAdmin && authUser?.permissions?.length === 1;
-    tab.hidden = !view.failed && repairs.length === 0 && !singleForm;
+    if (view.mode === "active") {
+      renderRows();
+      if (!view.failed) { feedback.textContent = ""; delete feedback.dataset.tone; }
+    }
+    const canRead = !authReady || Boolean(authUser?.isAdmin || authUser?.permissions?.includes("repairs"));
+    tab.hidden = !canRead;
   };
 
   const invalidateView = (ids = view.repairs?.map((card) => card.documentId) ?? []) => {
@@ -625,20 +732,366 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     }
   }
 
+  const archiveQueryKey = () => [
+    view.search.value.trim(),
+    archiveDocType,
+    view.clientFilter,
+    view.archiveDateFrom?.value || "",
+    view.archiveDateTo?.value || "",
+  ].join("|");
+
+  const renderArchiveRows = () => {
+    if (!view.archiveRows) return;
+    if (view.archiveLoading) view.archiveLoading.hidden = true;
+    if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
+    if (typeof archiveTotalCount === "number") {
+      view.count.textContent = String(archiveTotalCount);
+      view.count.hidden = false;
+    } else {
+      view.count.hidden = true;
+    }
+    if (!archiveItems.length) {
+      const row = document.createElement("tr");
+      row.className = "results-table__empty";
+      const cell = document.createElement("td");
+      cell.colSpan = 5;
+      cell.textContent = view.search.value.trim() || archiveDocType !== "all" || view.clientFilter !== "all"
+        || view.archiveDateFrom?.value || view.archiveDateTo?.value
+        ? "По текущему отбору завершённых заказов не найдено."
+        : "Завершённых заказ-нарядов и заказов покупателя пока нет.";
+      row.append(cell);
+      view.archiveRows.replaceChildren(row);
+      if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = true;
+      if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const item of archiveItems) {
+      const tr = document.createElement("tr");
+      tr.dataset.archiveDocumentId = item.documentId;
+
+      // Doc type + number + date
+      const docTd = document.createElement("td");
+      const docTop = document.createElement("div");
+      docTop.className = "customers-row__name-line";
+      const typeBadge = document.createElement("span");
+      typeBadge.className = `repairs-archive-doc-badge repairs-archive-doc-badge--${item.documentType}`;
+      typeBadge.textContent = item.documentType === "workOrder" ? "ЗН" : "Заказ";
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "repair-order-link";
+      openBtn.setAttribute("aria-haspopup", "dialog");
+      const shortNum = formatShortDocNumber(item.number);
+      openBtn.textContent = `№ ${shortNum || item.number}`;
+      openBtn.addEventListener("click", () => openArchiveOrder(item.documentId, item, openBtn));
+      docTop.append(typeBadge, openBtn);
+      if (item.cancelled) {
+        const cancelBadge = document.createElement("span");
+        cancelBadge.className = "repairs-archive-doc-badge repairs-archive-doc-badge--cancelled";
+        cancelBadge.textContent = "Отменён";
+        docTop.append(cancelBadge);
+      }
+      const dateEl = document.createElement("div");
+      dateEl.className = "customers-cell-muted";
+      dateEl.textContent = formatShortDocDate(item.date);
+      docTd.append(docTop, dateEl);
+
+      // Vehicle / Buyer
+      const buyerTd = document.createElement("td");
+      const primaryText = item.isLegalEntity
+        ? (item.contractName || item.customerName || "—")
+        : (item.customerName || item.vehicleName || "—");
+      const { name: vName, plate } = splitRepairVehicleName(primaryText);
+      const buyerBtn = document.createElement("button");
+      buyerBtn.type = "button";
+      buyerBtn.className = "repair-order-link";
+      buyerBtn.textContent = vName || primaryText;
+      buyerBtn.addEventListener("click", () => openArchiveOrder(item.documentId, item, buyerBtn));
+      buyerTd.append(buyerBtn);
+      if (plate) {
+        const plateSpan = document.createElement("span");
+        plateSpan.className = "repairs-vehicle-plate";
+        plateSpan.textContent = plate;
+        buyerTd.append(plateSpan);
+      }
+      if (item.isLegalEntity && item.customerName && item.customerName !== primaryText) {
+        const cp = document.createElement("span");
+        cp.className = "repairs-counterparty panel__meta";
+        cp.textContent = item.customerName;
+        buyerTd.append(cp);
+      }
+      if (item.contactPhone) {
+        const ph = document.createElement("span");
+        ph.className = "repairs-contact-phone repairs-contact";
+        ph.textContent = item.contactPhone;
+        buyerTd.append(ph);
+      }
+
+      // Responsible & mileage
+      const metaTd = document.createElement("td");
+      metaTd.className = "repairs-archive-cell-meta";
+      if (item.responsibleFio) {
+        const resp = document.createElement("div");
+        resp.className = "repairs-archive-responsible";
+        resp.textContent = item.responsibleFio;
+        metaTd.append(resp);
+      }
+      const metaBadges = document.createElement("div");
+      metaBadges.className = "repairs-archive-meta-sub";
+      if (item.mileage > 0) {
+        const mil = document.createElement("span");
+        mil.className = "customer-history-mileage";
+        mil.textContent = `${archiveMileageFmt.format(item.mileage)} км`;
+        metaBadges.append(mil);
+      }
+      const counts = document.createElement("span");
+      counts.className = "customers-cell-muted";
+      counts.textContent = `Тов: ${item.goodsCount} · Раб: ${item.worksCount}`;
+      metaBadges.append(counts);
+      metaTd.append(metaBadges);
+
+      // Total
+      const totalTd = document.createElement("td");
+      totalTd.className = "is-num repairs-archive-cell-total";
+      const totalLabel = document.createElement("span");
+      totalLabel.className = "customer-mobile-label";
+      totalLabel.textContent = "Сумма:";
+      const totalStrong = document.createElement("strong");
+      totalStrong.textContent = archiveMoneyFmt.format(item.total);
+      totalTd.append(totalLabel, totalStrong);
+
+      // Payment status
+      const payTd = document.createElement("td");
+      payTd.className = "repairs-archive-cell-pay";
+      const badge = document.createElement("span");
+      badge.className = "repairs-payment";
+      if (item.cancelled) {
+        badge.dataset.status = "unknown";
+        badge.textContent = "Отменён";
+      } else {
+        badge.dataset.status = item.paymentStatus;
+        badge.textContent = item.paymentStatus === "paid" ? "Оплачен"
+          : item.paymentStatus === "partially_paid" ? `Частично (${archiveMoneyFmt.format(item.amountDue)})`
+            : `Не оплачен (${archiveMoneyFmt.format(item.amountDue)})`;
+      }
+      payTd.append(badge);
+
+      tr.append(docTd, buyerTd, metaTd, totalTd, payTd);
+      frag.append(tr);
+    }
+    view.archiveRows.replaceChildren(frag);
+    if (view.archiveLoading) view.archiveLoading.hidden = true;
+    if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
+    if (view.archiveMoreButton) view.archiveMoreButton.hidden = !archiveHasMore;
+    if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore;
+    scheduleArchiveAutoLoadCheck();
+  };
+
+  const showArchiveSearching = () => {
+    archiveItems = [];
+    archiveHasMore = false;
+    archiveTotalCount = null;
+    archiveAutoLoadPaused = false;
+    if (view.mode !== "archive") return;
+    view.archiveRows.replaceChildren();
+    if (view.archiveTableWrap) view.archiveTableWrap.scrollTop = 0;
+    view.count.hidden = true;
+    if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = true;
+    if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
+    if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
+    if (view.archiveLoading) view.archiveLoading.hidden = false;
+    view.feedback.textContent = "";
+    delete view.feedback.dataset.tone;
+  };
+
+  const maybeAutoLoadArchive = () => {
+    if (
+      view.mode !== "archive"
+      || !active
+      || !archiveHasMore
+      || archiveLoading
+      || archiveAutoLoadPaused
+      || archiveDebounce
+      || !archiveItems.length
+    ) return;
+    const scroller = view.archiveTableWrap;
+    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 320) {
+        void loadArchive({ append: true });
+      }
+      return;
+    }
+    if (!view.archiveMoreWrap || view.archiveMoreWrap.hidden) return;
+    const moreRect = view.archiveMoreWrap.getBoundingClientRect();
+    if (moreRect.height > 0 && moreRect.top <= window.innerHeight + 320) {
+      void loadArchive({ append: true });
+    }
+  };
+
+  const scheduleArchiveAutoLoadCheck = () => {
+    if (!archiveHasMore || archiveLoading || archiveAutoLoadPaused || archiveDebounce || !archiveItems.length) return;
+    requestAnimationFrame(() => maybeAutoLoadArchive());
+  };
+
+  const loadArchive = async ({ append = false } = {}) => {
+    if (append && (archiveLoading || !archiveHasMore || archiveDebounce || !archiveItems.length)) return;
+    if (!append) {
+      clearTimeout(archiveDebounce);
+      archiveDebounce = null;
+    }
+    archiveController?.abort();
+    const controller = new AbortController();
+    archiveController = controller;
+    archiveLoading = true;
+    archiveAutoLoadPaused = false;
+
+    const requestKey = archiveQueryKey();
+    if (append) {
+      if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = false;
+      if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = false;
+      if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
+    } else {
+      showArchiveSearching();
+      view.refreshButton.disabled = true;
+      view.section.setAttribute("aria-busy", "true");
+    }
+
+    const offset = append ? archiveItems.length : 0;
+    const params = new URLSearchParams({
+      docType: archiveDocType,
+      clientType: view.clientFilter,
+      offset: String(offset),
+      limit: "50",
+    });
+    const q = view.search.value.trim();
+    if (q) params.set("query", q);
+    if (view.archiveDateFrom?.value) params.set("dateFrom", view.archiveDateFrom.value);
+    if (view.archiveDateTo?.value) params.set("dateTo", view.archiveDateTo.value);
+
+    try {
+      const res = await fetch(`/api/repairs/archive?${params.toString()}`, {
+        cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
+      });
+      const payload = await res.json().catch(() => null);
+      if (controller !== archiveController) return;
+      if (!res.ok || !Array.isArray(payload?.items)) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить архив заказов.");
+      }
+      archiveLoaded = true;
+      lastArchiveQueryKey = requestKey;
+      archiveItems = append ? [...archiveItems, ...payload.items] : payload.items;
+      archiveHasMore = payload.hasMore === true && payload.items.length > 0;
+      if (typeof payload.totalCount === "number") archiveTotalCount = payload.totalCount;
+      if (view.mode === "archive") {
+        view.feedback.textContent = "";
+        delete view.feedback.dataset.tone;
+        renderArchiveRows();
+      }
+    } catch (error) {
+      if (error?.name === "AbortError" || controller !== archiveController) return;
+      if (append) archiveAutoLoadPaused = true;
+      if (view.mode === "archive") {
+        if (view.archiveLoading) view.archiveLoading.hidden = true;
+        view.feedback.dataset.tone = "error";
+        view.feedback.textContent = error?.name === "TimeoutError"
+          ? "1С не ответила вовремя при загрузке архива."
+          : (error?.message || "Не удалось загрузить архив заказов.");
+      }
+    } finally {
+      if (controller !== archiveController) return;
+      archiveLoading = false;
+      if (view.mode === "archive") {
+        if (view.archiveLoading && !archiveDebounce) view.archiveLoading.hidden = true;
+        view.refreshButton.disabled = false;
+        view.section.setAttribute("aria-busy", "false");
+      }
+      if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
+      if (view.archiveMoreButton) {
+        view.archiveMoreButton.hidden = !archiveHasMore;
+        view.archiveMoreButton.disabled = false;
+        view.archiveMoreButton.textContent = "Показать ещё";
+      }
+      if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore || !archiveItems.length;
+      if (archiveHasMore && !archiveAutoLoadPaused && archiveItems.length) scheduleArchiveAutoLoadCheck();
+    }
+  };
+
+  const openArchiveOrder = (documentId, item = null, trigger = null) => {
+    archiveDocDialog.open({
+      url: `/api/repairs/archive/${encodeURIComponent(documentId)}`,
+      title: item ? formatDocumentFullTitle(item.documentType, item.number, item.date) : "Завершённый заказ",
+      number: item?.number || "",
+      trigger,
+      allowHistoryJump: true,
+    });
+  };
+
+  const setRepairsMode = (nextMode) => {
+    if (nextMode !== "active" && nextMode !== "archive") return;
+    if (view.mode === nextMode) return;
+    view.mode = nextMode;
+    for (const btn of view.modeButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.repairsMode === nextMode));
+    }
+    const isArchive = nextMode === "archive";
+    if (view.activeTableWrap) view.activeTableWrap.hidden = isArchive;
+    if (view.archiveView) view.archiveView.hidden = !isArchive;
+    syncDateSortUi();
+    if (isArchive) {
+      clearRefreshTimer();
+      view.search.placeholder = "Марка, модель или госномер";
+      updateClientFilterCounts();
+      if (!archiveLoaded || lastArchiveQueryKey !== archiveQueryKey()) void loadArchive();
+      else {
+        view.feedback.textContent = "";
+        delete view.feedback.dataset.tone;
+        renderArchiveRows();
+      }
+    } else {
+      clearTimeout(archiveDebounce);
+      archiveDebounce = null;
+      archiveController?.abort();
+      archiveController = null;
+      archiveLoading = false;
+      view.refreshButton.disabled = false;
+      view.section.setAttribute("aria-busy", "false");
+      const searchFields = [view.showStatus && "статус", view.showAssignee && "исполнитель"].filter(Boolean);
+      view.search.placeholder = searchFields.length ? ["Автомобиль", ...searchFields].join(", ") : "Марка, модель или госномер";
+      if (view.repairs !== null) {
+        renderRows();
+        if (!view.failed) { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
+      }
+      if (active && !document.hidden) void refresh({ background: true });
+    }
+  };
+
   const setActive = (value) => {
     active = value === "repairs";
-    if (active && !document.hidden) void refresh({ background: true });
+    if (active && view.mode === "active" && !document.hidden) void refresh({ background: true });
   };
 
   const resume = () => {
     clearRefreshTimer();
-    if (!document.hidden) void refresh({ background: true });
+    if (!document.hidden && view.mode === "active") void refresh({ background: true });
   };
 
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("focus", resume);
   document.addEventListener("aggregator-auth-ready", (event) => {
     orderView.close();
+    archiveDocDialog.close();
+    archiveHistoryDialog.close();
+    clearTimeout(archiveDebounce);
+    archiveDebounce = null;
+    archiveController?.abort();
+    archiveController = null;
+    archiveLoaded = false;
+    archiveLoading = false;
+    archiveItems = [];
+    archiveHasMore = false;
+    archiveTotalCount = null;
+    lastArchiveQueryKey = null;
     liveGeneration += 1;
     liveController?.abort();
     if (liveRequest) void fetch(liveRequest, { method: "DELETE", keepalive: true }).catch(() => {});
@@ -651,9 +1104,60 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     view.failed = false; view.repairs = null; view.unverified.clear(); pendingStatusIds.clear(); view.rows.replaceChildren(); updateClientFilterCounts(); paintBusy(false);
     authReady = true;
     authUser = event.detail ?? null;
+    if (view.mode === "archive") setRepairsMode("active");
     void refresh();
   });
-  view.refreshButton.addEventListener("click", () => { void refresh({ live: true }); });
+  const toggleDateSort = () => {
+    view.dateSort = view.dateSort === "desc" ? "asc" : "desc";
+    syncDateSortUi();
+    if (view.mode === "active" && view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
+      renderRows();
+    }
+  };
+  view.dateSortButton?.addEventListener("click", toggleDateSort);
+  view.mobileDateSortButton?.addEventListener("click", toggleDateSort);
+  syncDateSortUi();
+
+  for (const button of view.modeButtons) {
+    button.addEventListener("click", () => setRepairsMode(button.dataset.repairsMode));
+  }
+  for (const button of view.archiveDocTypeButtons) {
+    button.addEventListener("click", () => {
+      const next = button.dataset.archiveDoctype;
+      if (!next || next === archiveDocType) return;
+      archiveDocType = next;
+      for (const b of view.archiveDocTypeButtons) b.setAttribute("aria-pressed", String(b.dataset.archiveDoctype === next));
+      if (view.mode === "archive") void loadArchive();
+    });
+  }
+  for (const input of [view.archiveDateFrom, view.archiveDateTo]) {
+    input?.addEventListener("change", () => {
+      if (view.mode === "archive") void loadArchive();
+    });
+  }
+  view.archiveDateReset?.addEventListener("click", () => {
+    if (view.archiveDateFrom) view.archiveDateFrom.value = "";
+    if (view.archiveDateTo) view.archiveDateTo.value = "";
+    if (view.mode === "archive") void loadArchive();
+  });
+  view.archiveMoreButton?.addEventListener("click", () => {
+    if (view.mode === "archive") {
+      archiveAutoLoadPaused = false;
+      void loadArchive({ append: true });
+    }
+  });
+  view.archiveTableWrap?.addEventListener("scroll", () => {
+    maybeAutoLoadArchive();
+  }, { passive: true });
+  if (typeof IntersectionObserver === "function" && view.archiveMoreWrap) {
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) maybeAutoLoadArchive();
+    }, { rootMargin: "320px 0px" }).observe(view.archiveMoreWrap);
+  }
+  view.refreshButton.addEventListener("click", () => {
+    if (view.mode === "archive") void loadArchive();
+    else void refresh({ live: true });
+  });
   for (const button of view.clientFilterButtons) {
     button.addEventListener("click", () => {
       const next = button.dataset.clientFilter;
@@ -661,17 +1165,57 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       view.clientFilter = next;
       try { localStorage.setItem(clientFilterStorageKey, next); } catch { /* Ignore storage restrictions. */ }
       syncClientFilterButtons();
-      if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
+      if (view.mode === "archive") {
+        void loadArchive();
+      } else if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
         renderRows();
         if (!view.failed && view.feedback.dataset.tone === "error") { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
       }
     });
   }
   view.search.addEventListener("input", () => {
+    if (view.mode === "archive") {
+      clearTimeout(archiveDebounce);
+      archiveController?.abort();
+      archiveController = null;
+      archiveLoading = false;
+      showArchiveSearching();
+      archiveDebounce = setTimeout(() => {
+        archiveDebounce = null;
+        void loadArchive();
+      }, 250);
+      return;
+    }
     if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
       renderRows();
       if (!view.failed && view.feedback.dataset.tone === "error") { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
     }
   });
-  return { setActive, start: resume };
+  view.search.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      view.search.blur();
+      if (view.mode === "archive") {
+        clearTimeout(archiveDebounce);
+        archiveDebounce = null;
+        void loadArchive();
+      }
+    }
+  });
+
+  const openRepairById = (documentId) => {
+    setRepairsMode("active");
+    const card = view.repairs?.find((item) => item.documentId === documentId);
+    if (!card) return;
+    const trigger = view.rows.querySelector(`tr[data-repair-document-id="${documentId}"] .repair-order-link`) ?? view.refreshButton;
+    orderView.open(card, trigger);
+  };
+
+  const openArchiveById = (documentId) => {
+    setRepairsMode("archive");
+    const item = archiveItems.find((entry) => entry.documentId === documentId) ?? null;
+    openArchiveOrder(documentId, item, null);
+  };
+
+  return { setActive, start: resume, openRepairById, openArchiveById };
 }

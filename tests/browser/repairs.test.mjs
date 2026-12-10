@@ -95,7 +95,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await page.goto(origin);
     await page.waitForLoadState("networkidle");
     assert.equal(await page.locator("#markup-function").isVisible(), true);
-    assert.equal(await page.locator("#repairs-function-tab").isVisible(), false);
+    assert.equal(await page.locator("#repairs-function-tab").isVisible(), true);
     assert.equal(await page.locator("#test-repairs-function-tab").count(), 0);
     await page.evaluate(() => localStorage.setItem("autoservice.activeFunction", "test-repairs"));
     await page.reload();
@@ -124,7 +124,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await page.locator("#repairs-function-tab").click();
     await page.locator("#repairs-count").getByText("1", { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-rows tr").count(), 1);
-    assert.deepEqual(await page.locator("#repairs-rows td").allTextContents(), [card.vehicleName, "Наличие ещё не проверено",
+    assert.deepEqual(await page.locator("#repairs-rows td").allTextContents(), [card.vehicleName, "Дата03.11.202614:30", "Наличие ещё не проверено",
       "Оплата ещё не проверенаОсталось оплатить:Картой: —Наличка: —Суммы по способам оплаты ещё не получены из 1С"]);
     assert.equal(await page.locator("#repairs-rows img").count(), 0);
     assert.equal(await page.evaluate(() => window.repairsXss), undefined);
@@ -148,8 +148,8 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
       await page.locator("#repairs-refresh").click();
       await page.getByText(label, { exact: true }).waitFor();
       assert.equal(await page.locator("#repairs-function .repairs-readiness").getAttribute("data-tone"), tone);
-      assert.equal(await page.locator("#repairs-rows td").count(), 3);
-      assert.equal(await page.locator("#repairs-function thead th").count(), 3);
+      assert.equal(await page.locator("#repairs-rows td").count(), 4);
+      assert.equal(await page.locator("#repairs-active-table-wrap thead th").count(), 4);
       if (detail) assert.equal(await page.locator("#repairs-function .repairs-readiness-detail").textContent(), detail);
       else assert.equal(await page.locator("#repairs-function .repairs-readiness-detail").count(), 0);
     }
@@ -214,7 +214,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await send(legal);
     await page.locator("#repairs-refresh").click();
     await page.locator("#repairs-function .repairs-counterparty").waitFor();
-    assert.equal(await page.locator("#repairs-rows td").count(), 3);
+    assert.equal(await page.locator("#repairs-rows td").count(), 4);
     assert.equal(await page.locator("#repairs-function .repairs-vehicle-name").textContent(), "Toyota Camry");
     assert.equal(await page.locator("#repairs-function .repairs-vehicle-plate").textContent(), "А123ВС163");
     assert.equal(await page.locator("#repairs-function .repairs-counterparty").textContent(), legal.counterpartyName);
@@ -325,12 +325,10 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     assert.equal(await page.locator("#repairs-rows").getByText(updated.vehicleName, { exact: true }).count(), 1);
     await send({ ...updated, status: "Завершен" });
     await page.locator("#repairs-refresh").click();
-    await page.locator("#repairs-function-tab").waitFor({ state: "hidden" });
-    assert.equal(await page.locator("#markup-function").isVisible(), true);
+    await page.getByText("Заказ-нарядов в работе нет.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#repairs-function-tab").isVisible(), true);
     await send(updated);
     await pollRepairs();
-    await page.locator("#repairs-function-tab").waitFor();
-    await page.locator("#repairs-function-tab").click();
     await page.locator("#repairs-count").getByText("1", { exact: true }).waitFor();
     // Reproduce a saved fourth product: the visible list updates without a button.
     await send({ ...updated, goodsReadiness: { totalPositions: 3, availablePositions: 3 } });
@@ -375,13 +373,11 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await removed.arrayBuffer();
     assert.equal(await page.locator("#repairs-rows .repairs-readiness").count(), 1);
     await pollRepairs();
-    await page.locator("#repairs-function-tab").waitFor({ state: "hidden" });
-    assert.equal(await page.locator("#markup-function").isVisible(), true);
+    await page.getByText("Заказ-нарядов в работе нет.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#repairs-function-tab").isVisible(), true);
     assert.equal(manualRefreshRequests.length, beforeClose);
     await send({ ...updated, goodsReadiness: { totalPositions: 4, availablePositions: 4 } });
     await pollRepairs();
-    await page.locator("#repairs-function-tab").waitFor();
-    await page.locator("#repairs-function-tab").click();
     await page.getByText("В наличии 4 из 4 позиций", { exact: true }).waitFor();
     // Availability updates outside repairs; hidden browser pages pause all polling.
     await page.locator("#markup-function-tab").click();
