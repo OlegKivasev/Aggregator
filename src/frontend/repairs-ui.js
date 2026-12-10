@@ -1,12 +1,22 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
-import { filterRepairCards } from "./repair-search.js?v=repair-statuses-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=hid-scan-1";
+import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
+import { createRepairOrderView } from "./repair-order-view.js?v=repairs-redesign-1";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
   ["responsibleFio", "Исполнитель заказа", "repairs-performer-column", "showAssignee"],
 ];
 const orderSignals = new Map([["готов к проверке", "review"], ["обратить внимание", "attention"]]);
+const clientFilterStorageKey = "autoservice.repairs-client-filter";
+
+const readSavedClientFilter = () => {
+  try {
+    const saved = localStorage.getItem(clientFilterStorageKey);
+    return repairClientFilters.includes(saved) ? saved : "all";
+  } catch {
+    return "all";
+  }
+};
 
 export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
   const view = {
@@ -17,9 +27,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     refreshButton: document.querySelector("#repairs-refresh"),
     tab: document.querySelector("#repairs-function-tab"),
     search: document.querySelector("#repairs-search"),
+    clientFilterButtons: [...document.querySelectorAll("#repairs-client-filter [data-client-filter]")],
+    clientFilterCounts: new Map([...document.querySelectorAll("#repairs-client-filter [data-client-count]")].map((node) => [node.dataset.clientCount, node])),
+    clientFilter: readSavedClientFilter(),
     extendedStatuses: false,
     showStatus: false,
     showAssignee: false,
+    canChangeStatus: false,
     repairs: null,
     failed: false,
     unverified: new Set(),
@@ -33,7 +47,79 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
   let liveController;
   let liveRequest;
   let liveGeneration = 0;
-  const orderView = createRepairOrderView(productPricing);
+  const pendingStatusIds = new Set();
+  const syncClientFilterButtons = () => {
+    for (const button of view.clientFilterButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.clientFilter === view.clientFilter));
+    }
+  };
+  syncClientFilterButtons();
+  const updateClientFilterCounts = (allCount, legalCount, individualCount) => {
+    const totals = { all: allCount, legal: legalCount, individual: individualCount };
+    for (const [key, node] of view.clientFilterCounts) {
+      const value = totals[key];
+      node.textContent = typeof value === "number" ? String(value) : "";
+      node.hidden = typeof value !== "number";
+    }
+  };
+  const applyStatusChange = (card, result) => {
+    if (!Array.isArray(view.repairs)) return;
+    if (result.removed) {
+      view.repairs = view.repairs.filter((item) => item.documentId !== card.documentId);
+    } else {
+      const nextCard = result.repair ?? { ...card, status: result.status };
+      view.repairs = view.repairs.map((item) => (item.documentId === card.documentId ? nextCard : item));
+    }
+    view.unverified.delete(card.documentId);
+    rememberVerification();
+    renderView(view.repairs);
+    if (!view.failed) {
+      view.feedback.dataset.tone = "success";
+      view.feedback.textContent = result.removed
+        ? `Статус заказа № ${card.number} изменён на «${result.status}», заказ скрыт по текущему отбору.`
+        : `Статус заказа № ${card.number}: «${result.status}».`;
+    }
+    if (active && view.tab.hidden) onActiveEmpty?.();
+  };
+  const changeRepairStatus = async (card, targetStatus) => {
+    if (pendingStatusIds.has(card.documentId)) {
+      return { ok: false, message: "Статус этого заказ-наряда уже обновляется." };
+    }
+    pendingStatusIds.add(card.documentId);
+    if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") renderRows();
+    try {
+      const response = await fetch(`/api/repairs/${card.documentId}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: targetStatus }),
+        signal: AbortSignal.timeout(35_000),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = typeof payload?.message === "string" && payload.message ? payload.message : "Не удалось изменить статус заказ-наряда.";
+        if (!view.failed) {
+          view.feedback.dataset.tone = "error";
+          view.feedback.textContent = message;
+        }
+        return { ok: false, message };
+      }
+      pendingStatusIds.delete(card.documentId);
+      applyStatusChange(card, payload);
+      return { ok: true, result: payload };
+    } catch (error) {
+      const message = error?.name === "TimeoutError" ? "1С не ответила вовремя при смене статуса." : "Не удалось изменить статус заказ-наряда.";
+      if (!view.failed) {
+        view.feedback.dataset.tone = "error";
+        view.feedback.textContent = message;
+      }
+      return { ok: false, message };
+    } finally {
+      if (pendingStatusIds.delete(card.documentId) && view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
+        renderRows();
+      }
+    }
+  };
+  const orderView = createRepairOrderView(productPricing, { onStatusChange: changeRepairStatus });
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
@@ -77,8 +163,9 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     rows.replaceChildren(row);
   };
 
-  const setScope = (view, { extendedStatuses = false, showStatus = false, showAssignee = false } = {}) => {
+  const setScope = (view, { extendedStatuses = false, showStatus = false, showAssignee = false, canChangeStatus = false } = {}) => {
     view.extendedStatuses = extendedStatuses;
+    view.canChangeStatus = canChangeStatus;
     if (view.showStatus === showStatus && view.showAssignee === showAssignee) return;
     view.showStatus = showStatus;
     view.showAssignee = showAssignee;
@@ -104,16 +191,37 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     }
   };
 
-  const orderMetaCell = (label, value, highlight) => {
+  const orderMetaCell = (label, value, highlight, field) => {
     const cell = document.createElement("td");
     const title = document.createElement("span");
     title.className = "repairs-order-meta-label panel__meta";
     title.textContent = label;
     const text = document.createElement("span");
     if (highlight) text.className = "repairs-status-highlight";
+    else if (field === "status" && value?.toLocaleLowerCase("ru-RU") === "готов к отправке") text.className = "repairs-status-ready-send";
     text.textContent = value ?? "—";
     cell.append(title, text);
     return cell;
+  };
+
+  const groupDividerRow = (groupKey, label, countValue, colSpan, withSplit) => {
+    const row = document.createElement("tr");
+    row.className = withSplit ? "repairs-group-row repairs-group-row--split" : "repairs-group-row";
+    row.dataset.repairGroup = groupKey;
+    const cell = document.createElement("td");
+    cell.colSpan = colSpan;
+    const inner = document.createElement("div");
+    inner.className = "repairs-group-label";
+    const title = document.createElement("span");
+    title.className = "repairs-group-label__title";
+    title.textContent = label;
+    const badge = document.createElement("span");
+    badge.className = "repairs-group-label__count";
+    badge.textContent = String(countValue);
+    inner.append(title, badge);
+    cell.append(inner);
+    row.append(cell);
+    return row;
   };
 
   const validReadiness = (value) => value === undefined || (value && typeof value === "object" && !Array.isArray(value)
@@ -234,62 +342,79 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       || payload.unverified.some((item) => typeof item !== "string"))) throw new Error("Invalid verification state");
     const allOpen = payload.allOpen === true;
     return { repairs, unverified: payload.unverified ?? [], extendedStatuses: allOpen || Boolean(payload.repairView),
-      showStatus: payload.repairView?.showStatus ?? allOpen, showAssignee: payload.repairView?.showAssignee ?? allOpen };
+      showStatus: payload.repairView?.showStatus ?? allOpen, showAssignee: payload.repairView?.showAssignee ?? allOpen,
+      canChangeStatus: payload.canChangeStatus === true };
+  };
+
+  const buildRepairRow = (card, metaColumns) => {
+    const row = document.createElement("tr");
+    row.dataset.repairDocumentId = card.documentId;
+    row.dataset.repairClientType = card.counterpartyName ? "legal" : "individual";
+    const signal = orderSignals.get(card.status.toLocaleLowerCase("ru-RU"));
+    if (signal) row.dataset.repairSignal = signal;
+    const vehicleCell = document.createElement("td");
+    const vehicle = document.createElement("span");
+    vehicle.className = "repairs-vehicle-name";
+    const { name, plate } = splitRepairVehicleName(card.vehicleName);
+    vehicle.textContent = name || (card.counterpartyName ? "Договор не указан" : "—");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "repair-order-link";
+    open.setAttribute("aria-haspopup", "dialog");
+    open.setAttribute("aria-label", `Открыть заказ-наряд ${card.number}, ${name || card.counterpartyName || ""}`);
+    open.append(vehicle);
+    vehicleCell.append(open);
+    open.addEventListener("click", () => orderView.open(card, open));
+    if (plate) {
+      const registration = document.createElement("span");
+      registration.className = "repairs-vehicle-plate";
+      registration.textContent = plate;
+      vehicleCell.append(registration);
+    }
+    if (card.counterpartyName) {
+      const counterparty = document.createElement("span");
+      counterparty.className = "repairs-counterparty panel__meta";
+      counterparty.textContent = card.counterpartyName;
+      vehicleCell.append(counterparty);
+    }
+    for (const [field, className] of [["contactName", "repairs-contact-name"], ["contactPhone", "repairs-contact-phone"]]) {
+      if (!card[field]) continue;
+      const contact = document.createElement("span");
+      contact.className = `${className} repairs-contact`;
+      contact.textContent = card[field];
+      vehicleCell.append(contact);
+    }
+    row.append(vehicleCell);
+    for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status", field));
+    row.append(readinessCell(card.goodsReadiness, card.urgentReturnDays), paymentCell(card));
+    return row;
   };
 
   const renderRows = () => {
     const { rows, count, search, repairs } = view;
-    const visible = filterRepairCards(repairs, search.value, view);
+    const searched = filterRepairCards(repairs, search.value, view);
+    const { legal, individual, visible } = partitionRepairCards(searched, view.clientFilter);
+    updateClientFilterCounts(searched.length, legal.length, individual.length);
     if (visible.some((card) => view.unverified.has(card.documentId))) { invalidateView([]); return; }
     view.failed = false;
     const fragment = document.createDocumentFragment();
     const metaColumns = orderMetaColumns.filter(([, , , flag]) => view[flag]);
-    for (const card of visible) {
-      const row = document.createElement("tr");
-      const signal = orderSignals.get(card.status.toLocaleLowerCase("ru-RU"));
-      if (signal) row.dataset.repairSignal = signal;
-      const vehicleCell = document.createElement("td");
-      const vehicle = document.createElement("span");
-      vehicle.className = "repairs-vehicle-name";
-      const { name, plate } = splitRepairVehicleName(card.vehicleName);
-      vehicle.textContent = name || (card.counterpartyName ? "Договор не указан" : "—");
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "repair-order-link";
-      open.setAttribute("aria-haspopup", "dialog");
-      open.setAttribute("aria-label", `Открыть заказ-наряд ${card.number}, ${name || card.counterpartyName || ""}`);
-      open.append(vehicle);
-      vehicleCell.append(open);
-      open.addEventListener("click", () => orderView.open(card, open));
-      if (plate) {
-        const registration = document.createElement("span");
-        registration.className = "repairs-vehicle-plate";
-        registration.textContent = plate;
-        vehicleCell.append(registration);
-      }
-      if (card.counterpartyName) {
-        const counterparty = document.createElement("span");
-        counterparty.className = "repairs-counterparty panel__meta";
-        counterparty.textContent = card.counterpartyName;
-        vehicleCell.append(counterparty);
-      }
-      for (const [field, className] of [["contactName", "repairs-contact-name"], ["contactPhone", "repairs-contact-phone"]]) {
-        if (!card[field]) continue;
-        const contact = document.createElement("span");
-        contact.className = `${className} repairs-contact`;
-        contact.textContent = card[field];
-        vehicleCell.append(contact);
-      }
-      row.append(vehicleCell);
-      for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status"));
-      row.append(readinessCell(card.goodsReadiness, card.urgentReturnDays), paymentCell(card));
-      fragment.append(row);
+    const colSpan = rows.parentElement.tHead.rows[0].cells.length;
+    const showGroups = view.clientFilter === "all" && legal.length > 0 && individual.length > 0;
+    if (showGroups) {
+      fragment.append(groupDividerRow("legal", "Юр. лица", legal.length, colSpan, false));
+      for (const card of legal) fragment.append(buildRepairRow(card, metaColumns));
+      fragment.append(groupDividerRow("individual", "Физ. лица", individual.length, colSpan, true));
+      for (const card of individual) fragment.append(buildRepairRow(card, metaColumns));
+    } else {
+      for (const card of visible) fragment.append(buildRepairRow(card, metaColumns));
     }
     rows.replaceChildren(fragment);
     if (!repairs.length) showMessage(rows, view.extendedStatuses ? "По текущему отбору заказ-нарядов нет."
       : "Заказ-нарядов в работе нет.");
-    else if (!visible.length) showMessage(rows, "По вашему запросу заказ-наряды не найдены.");
-    count.textContent = search.value.trim() ? `${visible.length} из ${repairs.length}` : String(repairs.length);
+    else if (!searched.length) showMessage(rows, "По вашему запросу заказ-наряды не найдены.");
+    else if (!visible.length) showMessage(rows, view.clientFilter === "legal" ? "Заказ-нарядов юридических лиц нет." : "Заказ-нарядов физических лиц нет.");
+    count.textContent = search.value.trim() || view.clientFilter !== "all" ? `${visible.length} из ${repairs.length}` : String(repairs.length);
     count.hidden = false;
   };
 
@@ -317,6 +442,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     view.refreshButton.disabled = busy;
     view.refreshButton.textContent = busy ? "Обновляем…" : "Обновить";
     view.search.disabled = busy;
+    for (const button of view.clientFilterButtons) button.disabled = busy;
   };
   const finishRefresh = () => {
     loading = false;
@@ -351,8 +477,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       loading = false;
       paintBusy(false);
     }
-    // Freeze the visible subset. An order outside the current search is never requested.
-    const visible = filterRepairCards(view.repairs ?? [], view.search.value, view);
+    // Freeze the visible subset. An order outside the current search or client filter is never requested.
+    const visible = partitionRepairCards(filterRepairCards(view.repairs ?? [], view.search.value, view), view.clientFilter).visible;
     const ids = visible.map((card) => card.documentId);
     if (!ids.length) {
       view.feedback.textContent = view.failed ? failureMessage : "Нет показанных заказ-нарядов для обновления.";
@@ -522,12 +648,25 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     loading = false;
     loaded = false;
     setScope(view);
-    view.failed = false; view.repairs = null; view.unverified.clear(); view.rows.replaceChildren(); paintBusy(false);
+    view.failed = false; view.repairs = null; view.unverified.clear(); pendingStatusIds.clear(); view.rows.replaceChildren(); updateClientFilterCounts(); paintBusy(false);
     authReady = true;
     authUser = event.detail ?? null;
     void refresh();
   });
   view.refreshButton.addEventListener("click", () => { void refresh({ live: true }); });
+  for (const button of view.clientFilterButtons) {
+    button.addEventListener("click", () => {
+      const next = button.dataset.clientFilter;
+      if (!repairClientFilters.includes(next) || next === view.clientFilter) return;
+      view.clientFilter = next;
+      try { localStorage.setItem(clientFilterStorageKey, next); } catch { /* Ignore storage restrictions. */ }
+      syncClientFilterButtons();
+      if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
+        renderRows();
+        if (!view.failed && view.feedback.dataset.tone === "error") { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
+      }
+    });
+  }
   view.search.addEventListener("input", () => {
     if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
       renderRows();

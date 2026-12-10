@@ -4,6 +4,13 @@ import { productRowActions } from "./product-row-actions.js";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=hid-scan-2";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
+import {
+  buildSupplierOrderClipboard,
+  formatExportMoney,
+  formatExportQuantity,
+  prepareSupplierExportData,
+  triggerXlsxDownload,
+} from "./supplier-order-export.js?v=supplier-export-2";
 
 const LINE_ICON_EDIT = "M12.8 3.2l2 2a1.2 1.2 0 010 1.7l-7.9 7.9-3.4.9.9-3.4 7.9-7.9a1.2 1.2 0 011.5-.2z";
 const LINE_ICON_DELETE = "M4.5 4.5l9 9M13.5 4.5l-9 9";
@@ -207,6 +214,25 @@ export function bootstrapSupplierOrders(section, productPricing) {
   const footer = byId("supplier-order-footer");
   const total = byId("supplier-order-total");
   const retry = byId("supplier-order-retry");
+  const modeSwitch = byId("supplier-order-mode-switch");
+  const modeWorkBtn = byId("supplier-order-mode-work");
+  const modeExportBtn = byId("supplier-order-mode-export");
+  const exportView = byId("supplier-order-export-view");
+  const exportPricesWrap = byId("supplier-export-prices-wrap");
+  const exportPricesCheck = byId("supplier-export-prices");
+  const exportUnreceivedWrap = byId("supplier-export-unreceived-wrap");
+  const exportUnreceivedCheck = byId("supplier-export-unreceived");
+  const exportSelectToggle = byId("supplier-export-select-toggle");
+  const exportCopyStatus = byId("supplier-export-copy-status");
+  const exportCopyBtn = byId("supplier-export-copy");
+  const exportXlsxBtn = byId("supplier-export-xlsx");
+  const exportSheetTitle = byId("supplier-export-sheet-title");
+  const exportSheetSupplier = byId("supplier-export-sheet-supplier");
+  const exportSheetSummary = byId("supplier-export-sheet-summary");
+  const exportColumns = byId("supplier-export-columns");
+  const exportRows = byId("supplier-export-rows");
+  const exportFoot = byId("supplier-export-foot");
+  const exportEmpty = byId("supplier-export-empty");
 
   let active = false;
   let nextCursor = null;
@@ -223,8 +249,236 @@ export function bootstrapSupplierOrders(section, productPricing) {
   let mutating = false;
   let editingLineKey = null;
   let deletingLineKey = null;
+  let dialogMode = "work";
+  let exportIncludePrices = true;
+  let exportOnlyUnreceived = false;
+  let exportSelecting = false;
+  let exportCopyTimer = 0;
+  const exportExcludedIndices = new Set();
   const seen = new Set();
   const listRowRefs = new Map();
+
+  function formatPositionsCount(count) {
+    const abs = Math.abs(count) % 100;
+    const mod10 = abs % 10;
+    if (abs >= 11 && abs <= 19) return `${count} позиций`;
+    if (mod10 === 1) return `${count} позиция`;
+    if (mod10 >= 2 && mod10 <= 4) return `${count} позиции`;
+    return `${count} позиций`;
+  }
+
+  function setExportCopyFeedback(message, isError = false) {
+    clearTimeout(exportCopyTimer);
+    if (!exportCopyStatus) return;
+    exportCopyStatus.textContent = message || "";
+    exportCopyStatus.dataset.tone = isError ? "error" : "";
+    if (message) {
+      exportCopyTimer = window.setTimeout(() => {
+        if (exportCopyStatus) exportCopyStatus.textContent = "";
+      }, 2400);
+    }
+  }
+
+  function clearExportDom() {
+    exportColumns?.replaceChildren();
+    exportRows?.replaceChildren();
+    exportFoot?.replaceChildren();
+    if (exportView) exportView.hidden = true;
+    dialog.classList.remove("supplier-orders-dialog--export");
+    setExportCopyFeedback("");
+  }
+
+  function resetExportState() {
+    dialogMode = "work";
+    exportIncludePrices = true;
+    exportOnlyUnreceived = false;
+    exportSelecting = false;
+    exportExcludedIndices.clear();
+    if (exportPricesCheck) exportPricesCheck.checked = true;
+    if (exportUnreceivedCheck) exportUnreceivedCheck.checked = false;
+    if (exportSelectToggle) {
+      exportSelectToggle.setAttribute("aria-pressed", "false");
+      exportSelectToggle.textContent = "Выбрать позиции";
+    }
+    if (modeWorkBtn) modeWorkBtn.setAttribute("aria-pressed", "true");
+    if (modeExportBtn) modeExportBtn.setAttribute("aria-pressed", "false");
+    clearExportDom();
+  }
+
+  function getExportData(order) {
+    return prepareSupplierExportData(order, {
+      includePrices: exportIncludePrices,
+      onlyUnreceived: exportOnlyUnreceived,
+      excludedIndices: exportExcludedIndices,
+    });
+  }
+
+  function renderExportView(order) {
+    if (!order || !exportView || !exportColumns || !exportRows || !exportFoot) return;
+    const data = getExportData(order);
+
+    if (exportPricesWrap) exportPricesWrap.hidden = !data.hasPrices;
+    if (exportPricesCheck) exportPricesCheck.checked = data.includePrices;
+    if (exportUnreceivedWrap) exportUnreceivedWrap.hidden = !data.hasMixedReceipt;
+    if (exportUnreceivedCheck) exportUnreceivedCheck.checked = data.onlyUnreceived;
+    if (exportSelectToggle) {
+      const excludedCount = data.candidateRows.length - data.rows.length;
+      exportSelectToggle.setAttribute("aria-pressed", String(exportSelecting));
+      exportSelectToggle.textContent = exportSelecting
+        ? "Готово"
+        : excludedCount > 0
+          ? `Выбрано ${data.rows.length} из ${data.candidateRows.length}`
+          : "Выбрать позиции";
+    }
+
+    const titleText = data.dateText
+      ? `Заказ поставщику № ${data.number} от ${data.dateText}`
+      : `Заказ поставщику № ${data.number}`;
+    if (exportSheetTitle) exportSheetTitle.textContent = titleText;
+    if (exportSheetSupplier) {
+      exportSheetSupplier.textContent = data.supplier ? `Поставщик: ${data.supplier}` : "";
+      exportSheetSupplier.hidden = !data.supplier;
+    }
+    if (exportSheetSummary) {
+      exportSheetSummary.textContent = `${formatPositionsCount(data.rows.length)} · ${formatExportQuantity(data.totalQuantity)} шт.`;
+    }
+
+    const headNodes = [];
+    if (exportSelecting) {
+      const checkTh = element("th", undefined, "supplier-export-col-check");
+      checkTh.scope = "col";
+      const allBox = element("input");
+      allBox.type = "checkbox";
+      allBox.setAttribute("aria-label", "Выбрать все позиции");
+      const allSelected = data.candidateRows.length > 0 && data.rows.length === data.candidateRows.length;
+      const someSelected = data.rows.length > 0 && data.rows.length < data.candidateRows.length;
+      allBox.checked = allSelected;
+      allBox.indeterminate = someSelected;
+      allBox.addEventListener("change", () => {
+        if (allBox.checked) {
+          for (const row of data.candidateRows) exportExcludedIndices.delete(row.sourceIndex);
+        } else {
+          for (const row of data.candidateRows) exportExcludedIndices.add(row.sourceIndex);
+        }
+        renderExportView(order);
+      });
+      checkTh.append(allBox);
+      headNodes.push(checkTh);
+    }
+
+    const columns = [
+      ["index", "№"],
+      ["name", "Наименование"],
+      ["article", "Артикул"],
+      ["qty", "Кол-во"],
+    ];
+    if (data.includePrices) {
+      columns.push(["price", "Цена"], ["amount", "Сумма"]);
+    }
+    for (const [key, label] of columns) {
+      const th = element("th", label, `supplier-export-col-${key}`);
+      th.scope = "col";
+      headNodes.push(th);
+    }
+    exportColumns.replaceChildren(...headNodes);
+
+    const displayRows = exportSelecting ? data.candidateRows : data.rows;
+    const bodyFrag = document.createDocumentFragment();
+    let visibleNumber = 0;
+    for (const item of displayRows) {
+      const tr = element("tr", undefined, item.selected ? "" : "is-excluded");
+      if (exportSelecting) {
+        const checkTd = element("td", undefined, "supplier-export-col-check");
+        const box = element("input");
+        box.type = "checkbox";
+        box.checked = item.selected;
+        box.setAttribute("aria-label", `Включить позицию: ${item.name}`);
+        box.addEventListener("change", () => {
+          if (box.checked) exportExcludedIndices.delete(item.sourceIndex);
+          else exportExcludedIndices.add(item.sourceIndex);
+          renderExportView(order);
+        });
+        checkTd.append(box);
+        tr.append(checkTd);
+      }
+      if (item.selected) visibleNumber++;
+      tr.append(
+        element("td", item.selected ? String(visibleNumber) : "—", "supplier-export-col-index"),
+        element("td", item.name, "supplier-export-col-name"),
+        element("td", item.article || "—", "supplier-export-col-article"),
+        element("td", formatExportQuantity(item.quantity), "supplier-export-col-qty"),
+      );
+      if (data.includePrices) {
+        tr.append(
+          element("td", formatExportMoney(item.price, data.currency), "supplier-export-col-price"),
+          element("td", formatExportMoney(item.amount, data.currency), "supplier-export-col-amount"),
+        );
+      }
+      bodyFrag.append(tr);
+    }
+    exportRows.replaceChildren(bodyFrag);
+
+    if (data.rows.length > 0) {
+      const footRow = element("tr");
+      const labelTd = element("td", "Итого", "supplier-export-foot-label");
+      labelTd.colSpan = exportSelecting ? 4 : 3;
+      const qtyTd = element("td", formatExportQuantity(data.totalQuantity), "supplier-export-col-qty");
+      footRow.append(labelTd, qtyTd);
+      if (data.includePrices) {
+        footRow.append(
+          element("td", "", "supplier-export-col-price"),
+          element("td", formatExportMoney(data.totalAmount, data.currency), "supplier-export-col-amount supplier-export-foot-total"),
+        );
+      }
+      exportFoot.replaceChildren(footRow);
+    } else {
+      exportFoot.replaceChildren();
+    }
+
+    const hasRows = data.rows.length > 0;
+    const tableWrap = exportView.querySelector(".supplier-export-table-wrap");
+    if (tableWrap) tableWrap.hidden = !displayRows.length;
+    if (exportEmpty) exportEmpty.hidden = hasRows;
+    if (exportCopyBtn) exportCopyBtn.disabled = !hasRows;
+    if (exportXlsxBtn) exportXlsxBtn.disabled = !hasRows;
+  }
+
+  function setDialogMode(nextMode) {
+    if (!currentOrder) return;
+    const mode = nextMode === "export" && currentOrder.products.length > 0 ? "export" : "work";
+    dialogMode = mode;
+    if (modeWorkBtn) modeWorkBtn.setAttribute("aria-pressed", String(mode === "work"));
+    if (modeExportBtn) modeExportBtn.setAttribute("aria-pressed", String(mode === "export"));
+
+    if (mode === "export") {
+      stockPopover.close();
+      closeAddPanel();
+      if (editingLineKey || deletingLineKey) {
+        editingLineKey = deletingLineKey = null;
+        renderProducts(currentOrder.products, currentOrder);
+      }
+      facts.hidden = true;
+      if (goodsHead) goodsHead.hidden = true;
+      goodsTitle.hidden = true;
+      if (mutationStatus) mutationStatus.hidden = true;
+      goodsTable.hidden = true;
+      footer.hidden = true;
+      dialog.classList.add("supplier-orders-dialog--export");
+      if (exportView) exportView.hidden = false;
+      renderExportView(currentOrder);
+      byId("supplier-order-content").scrollTop = 0;
+      return;
+    }
+
+    exportSelecting = false;
+    clearExportDom();
+    facts.hidden = !facts.childElementCount;
+    if (goodsHead) goodsHead.hidden = false;
+    goodsTitle.hidden = false;
+    if (mutationStatus) mutationStatus.hidden = !mutationStatus.textContent;
+    goodsTable.hidden = !currentOrder.products.length;
+    footer.hidden = currentOrder.amount === null;
+  }
 
   function setMutationMessage(message, tone = "") {
     if (!mutationStatus) return;
@@ -589,6 +843,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
     currentOrder = order;
     editingLineKey = null;
     deletingLineKey = null;
+    exportExcludedIndices.clear();
+    exportSelecting = false;
     updateOrderProofs(order);
     syncListRow(order);
     feedback.textContent = "";
@@ -1037,22 +1293,23 @@ export function bootstrapSupplierOrders(section, productPricing) {
       fact.append(element("dt", label), element("dd", value));
       facts.append(fact);
     }
-    facts.hidden = !facts.childElementCount;
-    if (goodsHead) goodsHead.hidden = false;
-    goodsTitle.hidden = false;
+    if (modeSwitch) modeSwitch.hidden = !order.products.length;
     if (order.amount !== null) {
       total.querySelector("strong").textContent = formatMoney(order.amount, order.currency);
-      footer.hidden = false;
-    } else {
-      footer.hidden = true;
     }
     renderProducts(order.products, order);
+    if (dialogMode === "export" && order.products.length > 0) {
+      setDialogMode("export");
+    } else {
+      setDialogMode("work");
+    }
   }
 
   async function show(order) {
     if (!active) return;
     stockPopover.close();
     closeAddPanel();
+    resetExportState();
     mutationController?.abort();
     editingLineKey = null;
     deletingLineKey = null;
@@ -1068,6 +1325,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     facts.replaceChildren();
     facts.hidden = goodsTitle.hidden = goodsTable.hidden = retry.hidden = footer.hidden = true;
     if (goodsHead) goodsHead.hidden = true;
+    if (modeSwitch) modeSwitch.hidden = true;
     byId("supplier-order-content").scrollTop = 0;
     feedback.textContent = "Загружаются товары…";
     if (!dialog.open) dialog.showModal();
@@ -1104,6 +1362,49 @@ export function bootstrapSupplierOrders(section, productPricing) {
   refresh.addEventListener("click", () => void loadList());
   more.addEventListener("click", () => void loadList(true));
   addToggle?.addEventListener("click", () => openAddPanel());
+  modeWorkBtn?.addEventListener("click", () => setDialogMode("work"));
+  modeExportBtn?.addEventListener("click", () => setDialogMode("export"));
+  exportPricesCheck?.addEventListener("change", () => {
+    exportIncludePrices = Boolean(exportPricesCheck.checked);
+    if (currentOrder && dialogMode === "export") renderExportView(currentOrder);
+  });
+  exportUnreceivedCheck?.addEventListener("change", () => {
+    exportOnlyUnreceived = Boolean(exportUnreceivedCheck.checked);
+    if (currentOrder && dialogMode === "export") renderExportView(currentOrder);
+  });
+  exportSelectToggle?.addEventListener("click", () => {
+    exportSelecting = !exportSelecting;
+    if (currentOrder && dialogMode === "export") renderExportView(currentOrder);
+  });
+  exportCopyBtn?.addEventListener("click", async () => {
+    if (!currentOrder) return;
+    const data = getExportData(currentOrder);
+    if (!data.rows.length) return;
+    const { tsv, html } = buildSupplierOrderClipboard(currentOrder, data);
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem === "function") {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/html": new Blob([html], { type: "text/html" }),
+            "text/plain": new Blob([tsv], { type: "text/plain" }),
+          }),
+        ]);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(tsv);
+      } else {
+        throw new Error("Clipboard unavailable");
+      }
+      setExportCopyFeedback("Таблица скопирована");
+    } catch {
+      setExportCopyFeedback("Не удалось скопировать", true);
+    }
+  });
+  exportXlsxBtn?.addEventListener("click", () => {
+    if (!currentOrder) return;
+    const data = getExportData(currentOrder);
+    if (!data.rows.length) return;
+    triggerXlsxDownload(currentOrder, data);
+  });
   search.addEventListener("submit", (event) => {
     event.preventDefault();
     query = normalizedQuery();
@@ -1142,6 +1443,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
     noteEditor.close();
     stockPopover.close();
     closeAddPanel();
+    resetExportState();
+    if (modeSwitch) modeSwitch.hidden = true;
     orderRead?.abort();
     mutationController?.abort();
     editingLineKey = deletingLineKey = null;

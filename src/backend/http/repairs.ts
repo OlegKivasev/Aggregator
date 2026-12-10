@@ -1,12 +1,13 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
 import { repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
+import { parseRepairStatusTarget } from "../repairs/repair-status-contract.ts";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
 import type { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
 import { RepairRefreshError, refreshFailure } from "../repairs/repair-refresh-service.ts";
 import { parseIncomingRequest } from "../nomenclature/incoming-contract.ts";
-import { NomenclatureError } from "../nomenclature/contract.ts";
+import { NomenclatureError, parseUuid } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { serveIncoming, serveProductCard } from "./nomenclature.ts";
 import { parseProductCardRequest, productCardForRepair } from "../nomenclature/product-card-contract.ts";
@@ -22,6 +23,7 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 });
 
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
+const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(user?.oneCUser && (user.isAdmin || user.canChangeRepairStatus === true));
 
 export async function serveRepairs(
   request: IncomingMessage,
@@ -45,8 +47,9 @@ export async function serveRepairs(
   const refreshRoute = /^\/api\/repairs\/refresh(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname);
   const incomingRoute = /^\/api\/repairs\/refresh\/([a-f0-9-]{36})\/incoming$/.exec(url.pathname);
   const productRoute = /^\/api\/repairs\/refresh\/([a-f0-9-]{36})\/products\/([a-f0-9-]{36})$/.exec(url.pathname);
+  const statusRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/status$/i.exec(url.pathname);
   const integration = importCard || checkStatus || saveStatuses || clearProduction || workerRequests || workerResults;
-  if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute && url.pathname !== "/api/repairs") return false;
+  if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute && !statusRoute && url.pathname !== "/api/repairs") return false;
   response.setHeader("Cache-Control", "no-store");
   let resultWaitSeconds = 0;
   if (listStatuses && url.search) {
@@ -68,7 +71,7 @@ export async function serveRepairs(
     resultWaitSeconds = Number(url.searchParams.get("waitSeconds") ?? "0");
   }
   const method = saveStatuses ? "PUT" : deleteCard || clearProduction ? "DELETE"
-    : importCard || workerResults || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
+    : importCard || workerResults || statusRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
   const methods = refreshRoute?.[1] ? ["GET", "DELETE"] : [method];
   if (!methods.includes(request.method ?? "")) {
     response.setHeader("Allow", importCard ? "POST, DELETE" : methods.join(", "));
@@ -163,6 +166,65 @@ export async function serveRepairs(
     } else if (workerResults) {
       const result = repository.refreshes.complete(await readJsonBody(request, 512 * 1024));
       if (!response.destroyed) serveJson(response, 200, result);
+    } else if (statusRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(statusRoute[1]);
+      const targetStatus = parseRepairStatusTarget(await readJsonBody(request, 8 * 1024));
+      if (response.destroyed) return true;
+      const current = readCurrentUser ? readCurrentUser() : user;
+      if (!current) {
+        throw new RepairRefreshError(403, "Для смены статуса заказ-наряда требуется авторизация.");
+      }
+      if (!current.isAdmin && !current.permissions.includes("repairs")) {
+        throw new RepairRefreshError(403, "Недостаточно прав для раздела «Заказ-наряды».");
+      }
+      if (!current.isAdmin && current.canChangeRepairStatus !== true) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет менять статус заказ-наряда.");
+      }
+      if (!current.oneCUser) {
+        throw new RepairRefreshError(403, "Для смены статуса заказ-наряда пользователю должен быть назначен пользователь 1С.");
+      }
+      const currentAccess = repairAccess(current);
+      if (!repository.readableIds([documentId], currentAccess).has(documentId)) {
+        throw new RepairRefreshError(404, "Заказ-наряд больше недоступен.");
+      }
+      if (!repository.isLegalEntity(documentId)) {
+        throw new RepairRefreshError(403, "Смена статуса доступна только для заказ-нарядов юридических лиц.");
+      }
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.changeRepairStatus({
+          action: "setStatus",
+          actionId: randomUUID(),
+          documentId,
+          status: targetStatus,
+          userId: current.oneCUser.id,
+          userName: current.oneCUser.name,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        response.setHeader("Server-Timing", `repair-status;dur=${(performance.now() - started).toFixed(1)}`);
+        if (!result.ok) {
+          serveJson(response, 400, { message: result.error });
+        } else {
+          if (result.card) repository.save(result.card);
+          const refreshedUser = readCurrentUser ? readCurrentUser() : current;
+          const refreshedAccess = repairAccess(refreshedUser ?? current);
+          const stillVisible = repository.readableIds([documentId], refreshedAccess).has(documentId);
+          serveJson(response, 200, {
+            documentId: result.documentId,
+            status: result.status,
+            previousStatus: result.previousStatus,
+            changed: result.changed,
+            removed: !stillVisible,
+            ...(stillVisible && result.card ? { repair: result.card } : {}),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
     } else if (productRoute) {
       requireProductAccess(user);
       if (!secret) throw new RepairRefreshError(503);
@@ -233,7 +295,8 @@ export async function serveRepairs(
           if (!response.destroyed) {
             const current = currentOrderUser();
             serveJson(response, 200, { refresh: refresh.details
-              ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current) }
+              ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current),
+                ...(canChangeRepairStatus(current) && Boolean(refresh.repairs?.[0]?.counterpartyName) ? { canChangeStatus: true } : {}) }
               : refresh });
           }
         } finally { response.removeListener("close", stop); }
@@ -269,6 +332,7 @@ export async function serveRepairs(
       const repairView = settings ? { showStatus: settings.showStatus, showAssignee: settings.showAssignee }
         : statuses !== undefined && !access.allOpen ? { showStatus: false, showAssignee: false } : undefined;
       serveJson(response, 200, { repairs, ...(unverified.length ? { unverified } : {}), ...(access.allOpen ? { allOpen: true } : {}),
+        ...(canChangeRepairStatus(user) ? { canChangeStatus: true } : {}),
         ...(repairView ? { repairView } : {}) });
     }
   } catch (error) {

@@ -3,6 +3,23 @@ const plateLetters = { а: "a", в: "b", е: "e", к: "k", м: "m", н: "h", о:
 const normalize = (value) => value.normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/gu, "е")
   .replace(/[авекмнорстух]/gu, (letter) => plateLetters[letter]).replace(/[^\p{L}\p{N}]/gu, "");
 
+export const repairClientFilters = ["all", "legal", "individual"];
+
+export const isLegalRepairCard = (card) => Boolean(card?.counterpartyName);
+
+export function partitionRepairCards(cards, clientFilter = "all") {
+  const legal = [];
+  const individual = [];
+  for (const card of cards) {
+    if (isLegalRepairCard(card)) legal.push(card);
+    else individual.push(card);
+  }
+  const visible = clientFilter === "legal" ? legal
+    : clientFilter === "individual" ? individual
+    : [...legal, ...individual];
+  return { legal, individual, visible };
+}
+
 export function filterRepairCards(cards, query, { showStatus = false, showAssignee = false } = {}) {
   const terms = query.trim().split(/\s+/u).map(normalize).filter(Boolean);
   if (!terms.length) return cards;

@@ -161,6 +161,11 @@ export class SqliteRepairRepository {
       card.urgentReturnDays ?? null, Number(card.unposted === true));
   }
 
+  isLegalEntity(documentId: string): boolean {
+    const row = this.database.prepare("SELECT counterparty_name FROM repair_cards WHERE document_id = ?").get(documentId);
+    return typeof row?.counterparty_name === "string" && row.counterparty_name.trim().length > 0;
+  }
+
   readableIds(ids: string[], access: RepairAccess, allowInactive = false): Set<string> {
     const readable = new Set<string>();
     for (const row of this.readableStatement.iterate(JSON.stringify(ids))) {

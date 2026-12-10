@@ -18,6 +18,7 @@ export interface AuthenticatedUser {
   positionId?: string;
   repairVisibility?: RepairVisibility;
   showAllOpenRepairs?: true;
+  canChangeRepairStatus?: true;
   repairSettings?: RepairPositionSettings;
   oneCUser?: { id: string; name: string };
 }
@@ -151,6 +152,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
       positionId: row.position_id,
       repairVisibility: { hideArticle: row.hide_article === 1, hideBrand: row.hide_brand === 1 },
       ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
+      ...(row.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
       ...storedRepairSettings(row.repair_settings),
     } : {}),
     ...(oneCUser ? { oneCUser } : {}),
@@ -225,7 +227,7 @@ export class UserAuthService {
       throw error;
     }
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
-      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.repair_settings
+      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.repair_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);
@@ -447,8 +449,8 @@ export class UserAuthService {
     if (input.positionId) this.positions.requireExisting(input.positionId);
     const { hash, salt } = hashPassword(input.password);
     const id = randomBytes(16).toString("hex");
-    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)")
-      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date().toISOString(), input.positionId ?? null);
+    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
+      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date().toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null);
     return publicUser(storedUser(this.findByIdStatement.get(id)!));
   }
 

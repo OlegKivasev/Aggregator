@@ -14,6 +14,7 @@ import type { ReplacementsRequest } from "./replacements-contract.ts";
 import type { ProductEditRequest } from "./product-edit-contract.ts";
 import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
 import type { CertificatesRequest } from "../sales/certificates-contract.ts";
+import type { RepairStatusChangeRequest } from "../repairs/repair-status-contract.ts";
 
 interface SourceRow { id: string; token_hash: string | null; last_seen: number | null }
 interface LookupRow {
@@ -146,6 +147,7 @@ export class NomenclatureService {
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
         const list = options?.productEdit?.action === "createProduct" ? "создание номенклатуры"
+          : options?.repairStatus ? "смену статуса заказ-наряда"
           : options?.productEdit?.action === "writeOffContext"
           || options?.productEdit?.action === "writeOffProduct" ? "списание товаров"
           : options?.productEdit?.action === "serviceExpenseContext"
@@ -213,6 +215,12 @@ export class NomenclatureService {
     const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, certificates: request });
     if (!page.certificates) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные сертификатов из 1С.");
     return page.certificates;
+  }
+
+  async changeRepairStatus(request: RepairStatusChangeRequest, signal: AbortSignal) {
+    const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, repairStatus: request });
+    if (!page.repairStatus) throw new NomenclatureError(503, "stock_failed", "Не удалось изменить статус заказ-наряда в 1С.");
+    return page.repairStatus;
   }
 
   completeStock(token: string | undefined, result: StockResult): void {

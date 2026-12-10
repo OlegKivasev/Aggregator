@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
+import { createAggregatorServer } from "../src/backend/http/create-server.ts";
+
+const secret = "isolated-repair-status-change-secret";
+const json = (data, headers = {}) => ({
+  headers: { "Content-Type": "application/json", ...headers },
+  body: JSON.stringify(data),
+});
+
+async function withServer(run) {
+  const dir = await mkdtemp(join(tmpdir(), "repair-status-change-"));
+  const previous = [process.env.GARAGE_DB_PATH, process.env.ONEC_REPAIRS_INTEGRATION_SECRET];
+  const dbPath = process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = secret;
+  const auth = new UserAuthService(dbPath, "Администратор", "test-admin-password");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  try {
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const request = (path, init) => fetch(`${origin}${path}`, init);
+    const login = async (fio, password = "test-admin-password") => {
+      const response = await request("/api/auth/login", { method: "POST", ...json({ fio, password }) });
+      assert.equal(response.status, 200);
+      return { Cookie: response.headers.get("set-cookie").split(";")[0] };
+    };
+    const sendCard = (card) => request("/api/integration/1c/repairs", {
+      method: "POST",
+      ...json(card, { Authorization: `Bearer ${secret}` }),
+    });
+    await run({ request, login, sendCard, dbPath });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    if (previous[0] === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previous[0];
+    if (previous[1] === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previous[1];
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("senior mechanic with assigned 1C user can change repair status via stock=30 worker, while unauthorized users and invalid statuses are rejected", async () => {
+  await withServer(async ({ request, login, sendCard }) => {
+    const admin = await login("Администратор");
+    const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}, admin) })).json()).token;
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+    const claimStock = async (version, waitSeconds = 0) => {
+      const response = await request(`/api/integration/1c/nomenclature/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: workerHeaders });
+      assert.equal(response.status, 200);
+      return (await response.json()).request;
+    };
+    const completeStock = (job, repairStatus, status = "completed") => request("/api/integration/1c/nomenclature/stock-results", {
+      method: "POST",
+      ...json({ requestId: job.id, leaseId: job.leaseId, status, products: [], hasMore: false, ...(repairStatus ? { repairStatus } : {}) }, workerHeaders),
+    });
+
+    const seniorPositionRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Старший механик",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: true,
+        canChangeRepairStatus: true,
+        repairSettings: { statuses: [], showStatus: true, showAssignee: true },
+      }, admin),
+    });
+    assert.equal(seniorPositionRes.status, 201);
+    const seniorPosition = (await seniorPositionRes.json()).position;
+    assert.equal(seniorPosition.canChangeRepairStatus, true);
+
+    const regularPositionRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({ name: "Механик", hideArticle: false, hideBrand: false, showAllOpenRepairs: false, canChangeRepairStatus: false }, admin),
+    });
+    assert.equal(regularPositionRes.status, 201);
+    const regularPosition = (await regularPositionRes.json()).position;
+    assert.equal(regularPosition.canChangeRepairStatus, undefined);
+
+    const oneCUserId = randomUUID();
+    const seniorCreate = await request("/api/users", {
+      method: "POST",
+      ...json({ fio: "Старший Механик", password: "user-pass", permissions: ["repairs"], positionId: seniorPosition.id }, admin),
+    });
+    assert.equal(seniorCreate.status, 201);
+    const seniorUser = (await seniorCreate.json()).user;
+
+    const regularCreate = await request("/api/users", {
+      method: "POST",
+      ...json({
+        fio: "Обычный Механик",
+        password: "user-pass",
+        permissions: ["repairs"],
+        positionId: regularPosition.id,
+        oneCUser: { id: randomUUID(), name: "Механик 1С" },
+      }, admin),
+    });
+    assert.equal(regularCreate.status, 201);
+
+    const seniorCookie = await login("Старший Механик", "user-pass");
+    const regularCookie = await login("Обычный Механик", "user-pass");
+
+    const order = {
+      documentId: randomUUID(),
+      number: "ЗН-001",
+      date: "2026-12-10T09:00:00",
+      vehicleName: "Toyota Camry | А123ВС163",
+      counterpartyName: "ООО «Автопарк»",
+      status: "В работе",
+      responsibleFio: "Обычный Механик",
+      goodsReadiness: { totalPositions: 2, availablePositions: 2 },
+    };
+    const individualOrder = {
+      documentId: randomUUID(),
+      number: "ЗН-002",
+      date: "2026-12-10T08:50:00",
+      vehicleName: "Kia Rio | Е111КХ163",
+      status: "В работе",
+      responsibleFio: "Обычный Механик",
+      goodsReadiness: { totalPositions: 1, availablePositions: 1 },
+    };
+    assert.equal((await sendCard(order)).status, 200);
+    assert.equal((await sendCard(individualOrder)).status, 200);
+
+    // Without an assigned 1C user, senior mechanic does NOT get canChangeStatus and POST returns 403.
+    const listBeforeMapping = await (await request("/api/repairs", { headers: seniorCookie })).json();
+    assert.equal(listBeforeMapping.canChangeStatus, undefined);
+    const forbiddenNoOneC = await request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, seniorCookie),
+    });
+    assert.equal(forbiddenNoOneC.status, 403);
+
+    // Regular mechanic with 1C user still cannot change status because position lacks canChangeRepairStatus.
+    const listRegular = await (await request("/api/repairs", { headers: regularCookie })).json();
+    assert.equal(listRegular.canChangeStatus, undefined);
+    const forbiddenRegular = await request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, regularCookie),
+    });
+    assert.equal(forbiddenRegular.status, 403);
+
+    // Admin without 1C user also gets 403.
+    const forbiddenAdmin = await request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, admin),
+    });
+    assert.equal(forbiddenAdmin.status, 403);
+
+    // Assign 1C user to senior mechanic.
+    const patchSenior = await request("/api/users", {
+      method: "PATCH",
+      ...json({
+        id: seniorUser.id,
+        fio: seniorUser.fio,
+        permissions: ["repairs"],
+        positionId: seniorPosition.id,
+        oneCUser: { id: oneCUserId, name: "Иванов С.М." },
+      }, admin),
+    });
+    assert.equal(patchSenior.status, 200);
+    assert.deepEqual((await patchSenior.json()).user.oneCUser, { id: oneCUserId, name: "Иванов С.М." });
+
+    const listAfterMapping = await (await request("/api/repairs", { headers: seniorCookie })).json();
+    assert.equal(listAfterMapping.canChangeStatus, true);
+
+    // Individual (non-legal) repair orders cannot have their status changed even by senior mechanic with 1C user.
+    const forbiddenIndividual = await request(`/api/repairs/${individualOrder.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, seniorCookie),
+    });
+    assert.equal(forbiddenIndividual.status, 403);
+    assert.match((await forbiddenIndividual.json()).message, /юридических лиц/i);
+
+    // Disallowed target statuses are rejected before touching 1C.
+    for (const badStatus of ["Завершен", "Обратить внимание", ""]) {
+      const badRes = await request(`/api/repairs/${order.documentId}/status`, {
+        method: "POST",
+        ...json({ status: badStatus }, seniorCookie),
+      });
+      assert.equal(badRes.status, 400);
+    }
+
+    // Worker v29 is rejected immediately with 503.
+    await claimStock(29, 0);
+    const oldWorkerRes = await request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, seniorCookie),
+    });
+    assert.equal(oldWorkerRes.status, 503);
+
+    // Worker v30 handles "Готов к проверке" and updates SQLite immediately.
+    await claimStock(30, 0);
+    const pendingReview = request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, seniorCookie),
+    });
+    const reviewJob = await claimStock(30, 5);
+    assert.equal(reviewJob.options.repairStatus.action, "setStatus");
+    assert.equal(reviewJob.options.repairStatus.documentId, order.documentId);
+    assert.equal(reviewJob.options.repairStatus.status, "Готов к проверке");
+    assert.equal(reviewJob.options.repairStatus.userId, oneCUserId);
+    assert.equal(reviewJob.options.repairStatus.userName, "Иванов С.М.");
+    const updatedCard = { ...order, status: "Готов к проверке" };
+    assert.equal((await completeStock(reviewJob, {
+      ok: true,
+      documentId: order.documentId,
+      status: "Готов к проверке",
+      previousStatus: "В работе",
+      changed: true,
+      card: updatedCard,
+    })).status, 200);
+    const reviewResponse = await pendingReview;
+    assert.equal(reviewResponse.status, 200);
+    assert.match(reviewResponse.headers.get("server-timing") ?? "", /^repair-status;dur=/);
+    const reviewBody = await reviewResponse.json();
+    assert.equal(reviewBody.status, "Готов к проверке");
+    assert.equal(reviewBody.changed, true);
+    assert.equal(reviewBody.removed, false);
+    assert.equal(reviewBody.repair.status, "Готов к проверке");
+
+    // SQLite now has the updated status directly.
+    const listUpdated = await (await request("/api/repairs", { headers: seniorCookie })).json();
+    assert.equal(listUpdated.repairs[0].status, "Готов к проверке");
+
+    // Business error from 1C (e.g. document locked) returns 400 with exact message.
+    const pendingError = request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к отправке" }, seniorCookie),
+    });
+    const errorJob = await claimStock(30, 5);
+    assert.equal((await completeStock(errorJob, {
+      ok: false,
+      error: "Заказ-наряд сейчас открыт другим пользователем в 1С.",
+    })).status, 200);
+    const errorResponse = await pendingError;
+    assert.equal(errorResponse.status, 400);
+    assert.equal((await errorResponse.json()).message, "Заказ-наряд сейчас открыт другим пользователем в 1С.");
+
+    // Transition to "Готов к отправке" succeeds.
+    const pendingSend = request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к отправке" }, seniorCookie),
+    });
+    const sendJob = await claimStock(30, 5);
+    assert.equal(sendJob.options.repairStatus.status, "Готов к отправке");
+    assert.equal((await completeStock(sendJob, {
+      ok: true,
+      documentId: order.documentId,
+      status: "Готов к отправке",
+      previousStatus: "Готов к проверке",
+      changed: true,
+      card: { ...order, status: "Готов к отправке" },
+    })).status, 200);
+    const sendResponse = await pendingSend;
+    assert.equal(sendResponse.status, 200);
+    assert.equal((await sendResponse.json()).repair.status, "Готов к отправке");
+
+    // Transition back to "В работе" succeeds.
+    const pendingBack = request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "В работе" }, seniorCookie),
+    });
+    const backJob = await claimStock(30, 5);
+    assert.equal(backJob.options.repairStatus.status, "В работе");
+    assert.equal((await completeStock(backJob, {
+      ok: true,
+      documentId: order.documentId,
+      status: "В работе",
+      previousStatus: "Готов к отправке",
+      changed: true,
+      card: { ...order, status: "В работе" },
+    })).status, 200);
+    const backResponse = await pendingBack;
+    assert.equal(backResponse.status, 200);
+    assert.equal((await backResponse.json()).repair.status, "В работе");
+  });
+});
+
+test("SQLite migration enables can_change_repair_status for existing all_open_repairs positions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "repair-position-migrate-"));
+  const dbPath = join(dir, "garage.sqlite");
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE aggregator_users (
+        id TEXT PRIMARY KEY NOT NULL, fio TEXT NOT NULL, fio_key TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL, password_salt TEXT NOT NULL,
+        is_admin INTEGER NOT NULL CHECK (is_admin IN (0, 1)),
+        permissions TEXT NOT NULL, created_at TEXT NOT NULL, position_id TEXT
+      ) STRICT;
+      CREATE TABLE aggregator_user_positions (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+        hide_article INTEGER NOT NULL CHECK (hide_article IN (0, 1)),
+        hide_brand INTEGER NOT NULL CHECK (hide_brand IN (0, 1)),
+        all_open_repairs INTEGER NOT NULL DEFAULT 0 CHECK (all_open_repairs IN (0, 1)),
+        repair_settings TEXT
+      ) STRICT;
+      INSERT INTO aggregator_user_positions VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'Старший механик', 'старший механик', 0, 0, 1, NULL);
+      INSERT INTO aggregator_user_positions VALUES ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'Механик', 'механик', 1, 1, 0, NULL);
+    `);
+    db.close();
+
+    const auth = new UserAuthService(dbPath, "Администратор", "test-admin-password");
+    try {
+      const checkDb = new DatabaseSync(dbPath);
+      const rows = checkDb.prepare("SELECT name, all_open_repairs, can_change_repair_status FROM aggregator_user_positions ORDER BY name").all();
+      checkDb.close();
+      assert.deepEqual(rows.map((r) => ({ name: r.name, allOpen: r.all_open_repairs, canChange: r.can_change_repair_status })), [
+        { name: "Механик", allOpen: 0, canChange: 0 },
+        { name: "Старший механик", allOpen: 1, canChange: 1 },
+      ]);
+    } finally {
+      auth.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -18,6 +18,7 @@ interface UserPosition extends RepairVisibility {
   id: string;
   name: string;
   showAllOpenRepairs?: true;
+  canChangeRepairStatus?: true;
   repairSettings?: RepairPositionSettings;
 }
 
@@ -67,6 +68,10 @@ export class UserPositionStore {
       if (!columns.some((column) => column.name === "all_open_repairs")) {
         database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN all_open_repairs INTEGER NOT NULL DEFAULT 0 CHECK (all_open_repairs IN (0, 1))");
       }
+      if (!columns.some((column) => column.name === "can_change_repair_status")) {
+        database.exec(`ALTER TABLE aggregator_user_positions ADD COLUMN can_change_repair_status INTEGER NOT NULL DEFAULT 0 CHECK (can_change_repair_status IN (0, 1));
+          UPDATE aggregator_user_positions SET can_change_repair_status = all_open_repairs;`);
+      }
       if (!columns.some((column) => column.name === "repair_settings")) {
         database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN repair_settings TEXT");
       }
@@ -79,9 +84,11 @@ export class UserPositionStore {
   }
 
   list(): UserPosition[] {
-    return this.database.prepare("SELECT id, name, hide_article, hide_brand, all_open_repairs, repair_settings FROM aggregator_user_positions ORDER BY name_key").all()
+    return this.database.prepare("SELECT id, name, hide_article, hide_brand, all_open_repairs, can_change_repair_status, repair_settings FROM aggregator_user_positions ORDER BY name_key").all()
       .map((row) => ({ id: row.id as string, name: row.name as string, hideArticle: row.hide_article === 1, hideBrand: row.hide_brand === 1,
-        ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}), ...storedRepairSettings(row.repair_settings) }));
+        ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
+        ...(row.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
+        ...storedRepairSettings(row.repair_settings) }));
   }
 
   requireExisting(id: string): void {
@@ -91,7 +98,7 @@ export class UserPositionStore {
   }
 
   save(value: unknown, create: boolean): UserPosition {
-    const { name: rawName, hideArticle, hideBrand, showAllOpenRepairs, repairSettings, id: rawId } = positionPayload(value);
+    const { name: rawName, hideArticle, hideBrand, showAllOpenRepairs, canChangeRepairStatus, repairSettings, id: rawId } = positionPayload(value);
     const name = typeof rawName === "string" && !/[\u0000-\u001f\u007f-\u009f]/.test(rawName)
       ? rawName.trim().replace(/\s+/g, " ") : "";
     if (!name || name.length > 100) throw new RequestBodyError(400, "Укажите название должности длиной до 100 символов.");
@@ -101,23 +108,30 @@ export class UserPositionStore {
     if (showAllOpenRepairs !== undefined && typeof showAllOpenRepairs !== "boolean") {
       throw new RequestBodyError(400, "Укажите, показывать ли наряды всех ответственных.");
     }
+    if (canChangeRepairStatus !== undefined && typeof canChangeRepairStatus !== "boolean") {
+      throw new RequestBodyError(400, "Укажите, разрешена ли смена статуса заказ-наряда.");
+    }
     const id = create ? randomBytes(16).toString("hex") : parsePositionId(rawId);
     const key = name.toLocaleLowerCase("ru-RU");
     const flags = [Number(hideArticle), Number(hideBrand)];
     const settings = repairSettings === undefined ? null : JSON.stringify(parseRepairSettings(repairSettings));
     const result = create
-      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, hide_article, hide_brand, all_open_repairs, repair_settings)
-          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING all_open_repairs, repair_settings`)
-        .get(id, name, key, ...flags, Number(showAllOpenRepairs === true), settings)
+      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, hide_article, hide_brand, all_open_repairs, can_change_repair_status, repair_settings)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING all_open_repairs, can_change_repair_status, repair_settings`)
+        .get(id, name, key, ...flags, Number(showAllOpenRepairs === true), Number(canChangeRepairStatus === true), settings)
       : this.database.prepare(`UPDATE aggregator_user_positions SET name=?, name_key=?, hide_article=?, hide_brand=?,
-          all_open_repairs=COALESCE(?, all_open_repairs), repair_settings=COALESCE(?, repair_settings)
-          WHERE id=? AND NOT EXISTS (SELECT 1 FROM aggregator_user_positions WHERE name_key=? AND id<>?) RETURNING all_open_repairs, repair_settings`)
-        .get(name, key, ...flags, showAllOpenRepairs === undefined ? null : Number(showAllOpenRepairs), settings, id, key, id);
+          all_open_repairs=COALESCE(?, all_open_repairs), can_change_repair_status=COALESCE(?, can_change_repair_status),
+          repair_settings=COALESCE(?, repair_settings)
+          WHERE id=? AND NOT EXISTS (SELECT 1 FROM aggregator_user_positions WHERE name_key=? AND id<>?)
+          RETURNING all_open_repairs, can_change_repair_status, repair_settings`)
+        .get(name, key, ...flags, showAllOpenRepairs === undefined ? null : Number(showAllOpenRepairs),
+          canChangeRepairStatus === undefined ? null : Number(canChangeRepairStatus), settings, id, key, id);
     if (!result) {
       if (!create) this.requireExisting(id);
       throw new RequestBodyError(409, "Должность с таким названием уже есть.");
     }
     return { id, name, hideArticle, hideBrand, ...(result.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
+      ...(result.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
       ...storedRepairSettings(result.repair_settings) };
   }
 
