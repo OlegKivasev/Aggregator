@@ -362,7 +362,8 @@ export function createAggregatorServer({
           const current = readCurrentUser?.();
           return Boolean(current && (current.isAdmin || current.permissions.includes("nomenclature")));
         },
-        () => reportError({ operation: "customers", category: "internal" }));
+        () => reportError({ operation: "customers", category: "internal" }),
+        () => (auth?.enabled ? readCurrentUser?.()?.repairVisibility : undefined));
       return;
     }
 

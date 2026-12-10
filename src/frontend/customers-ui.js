@@ -77,6 +77,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   let listItems = [];
   let listHasMore = false;
   let listTotalCount = null;
+  let listLoading = false;
+  let listAutoLoadPaused = false;
   let listController = null;
   let searchDebounce = null;
 
@@ -258,11 +260,28 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     rowsBody.replaceChildren(frag);
     tableWrap.hidden = false;
     moreWrap.hidden = !listHasMore;
+    scheduleListAutoLoadCheck();
+  };
+
+  const maybeAutoLoadList = () => {
+    if (!active || mode !== "list" || !listHasMore || listLoading || listAutoLoadPaused) return;
+    const rect = moreWrap.getBoundingClientRect();
+    if (rect.top <= window.innerHeight + 320) {
+      void loadList({ append: true });
+    }
+  };
+
+  const scheduleListAutoLoadCheck = () => {
+    if (!listHasMore || listLoading || listAutoLoadPaused) return;
+    requestAnimationFrame(() => maybeAutoLoadList());
   };
 
   const loadList = async ({ append = false } = {}) => {
+    if (append && (listLoading || !listHasMore)) return;
     listController?.abort();
     listController = new AbortController();
+    listLoading = true;
+    listAutoLoadPaused = false;
     const offset = append ? listItems.length : 0;
     const params = new URLSearchParams({
       clientType: listClientType,
@@ -274,7 +293,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
     if (append) {
       moreBtn.disabled = true;
-      moreBtn.textContent = "Загружаем…";
+      moreBtn.textContent = "Загружаем ещё…";
     } else {
       setListFeedback("Загружаем список покупателей из 1С…", "info");
     }
@@ -290,16 +309,19 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       }
       listLoaded = true;
       listItems = append ? [...listItems, ...payload.items] : payload.items;
-      listHasMore = payload.hasMore === true;
+      listHasMore = payload.hasMore === true && payload.items.length > 0;
       if (typeof payload.totalCount === "number") listTotalCount = payload.totalCount;
       setListFeedback(listItems.length ? "" : (listQuery ? "По вашему запросу покупатели не найдены." : "Покупатели не найдены."));
       renderList();
     } catch (error) {
       if (error?.name === "AbortError") return;
+      if (append) listAutoLoadPaused = true;
       setListFeedback(error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить покупателей."), "error");
     } finally {
+      listLoading = false;
       moreBtn.disabled = false;
       moreBtn.textContent = "Показать ещё";
+      if (listHasMore && !listAutoLoadPaused) scheduleListAutoLoadCheck();
     }
   };
 
@@ -568,7 +590,15 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   });
 
   refreshBtn.addEventListener("click", () => { void loadList(); });
-  moreBtn.addEventListener("click", () => { void loadList({ append: true }); });
+  moreBtn.addEventListener("click", () => {
+    listAutoLoadPaused = false;
+    void loadList({ append: true });
+  });
+  if (typeof IntersectionObserver === "function") {
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) maybeAutoLoadList();
+    }, { rootMargin: "320px 0px" }).observe(moreWrap);
+  }
 
   // Wire up detail view events
   backBtn.addEventListener("click", () => {

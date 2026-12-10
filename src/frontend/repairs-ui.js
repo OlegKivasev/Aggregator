@@ -39,6 +39,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     clientFilterButtons: [...document.querySelectorAll("#repairs-client-filter [data-client-filter]")],
     clientFilterCounts: new Map([...document.querySelectorAll("#repairs-client-filter [data-client-count]")].map((node) => [node.dataset.clientCount, node])),
     archiveView: document.querySelector("#repairs-archive-view"),
+    archiveTableWrap: document.querySelector("#repairs-archive-table-wrap"),
     archiveDocTypeButtons: [...document.querySelectorAll("#repairs-archive-doctype [data-archive-doctype]")],
     archiveDateFrom: document.querySelector("#repairs-archive-date-from"),
     archiveDateTo: document.querySelector("#repairs-archive-date-to"),
@@ -172,6 +173,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
 
   // Archive state (loaded strictly on-demand when user switches to «Архив»)
   let archiveLoaded = false;
+  let archiveLoading = false;
+  let archiveAutoLoadPaused = false;
   let archiveDocType = "all";
   let archiveItems = [];
   let archiveHasMore = false;
@@ -825,11 +828,35 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     }
     view.archiveRows.replaceChildren(frag);
     if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore;
+    scheduleArchiveAutoLoadCheck();
+  };
+
+  const maybeAutoLoadArchive = () => {
+    if (view.mode !== "archive" || !active || !archiveHasMore || archiveLoading || archiveAutoLoadPaused) return;
+    const scroller = view.archiveTableWrap;
+    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 320) {
+        void loadArchive({ append: true });
+      }
+      return;
+    }
+    const moreRect = view.archiveMoreWrap?.getBoundingClientRect();
+    if (moreRect && moreRect.top <= window.innerHeight + 320) {
+      void loadArchive({ append: true });
+    }
+  };
+
+  const scheduleArchiveAutoLoadCheck = () => {
+    if (!archiveHasMore || archiveLoading || archiveAutoLoadPaused) return;
+    requestAnimationFrame(() => maybeAutoLoadArchive());
   };
 
   const loadArchive = async ({ append = false } = {}) => {
+    if (append && (archiveLoading || !archiveHasMore)) return;
     archiveController?.abort();
     archiveController = new AbortController();
+    archiveLoading = true;
+    archiveAutoLoadPaused = false;
     const offset = append ? archiveItems.length : 0;
     const params = new URLSearchParams({
       docType: archiveDocType,
@@ -844,7 +871,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
 
     if (append && view.archiveMoreButton) {
       view.archiveMoreButton.disabled = true;
-      view.archiveMoreButton.textContent = "Загружаем…";
+      view.archiveMoreButton.textContent = "Загружаем ещё…";
     } else {
       view.feedback.dataset.tone = "loading";
       view.feedback.textContent = "Загружаем архив завершённых заказов из 1С…";
@@ -863,7 +890,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       }
       archiveLoaded = true;
       archiveItems = append ? [...archiveItems, ...payload.items] : payload.items;
-      archiveHasMore = payload.hasMore === true;
+      archiveHasMore = payload.hasMore === true && payload.items.length > 0;
       if (typeof payload.totalCount === "number") archiveTotalCount = payload.totalCount;
       if (view.mode === "archive") {
         view.feedback.textContent = "";
@@ -872,6 +899,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       }
     } catch (error) {
       if (error?.name === "AbortError") return;
+      if (append) archiveAutoLoadPaused = true;
       if (view.mode === "archive") {
         view.feedback.dataset.tone = "error";
         view.feedback.textContent = error?.name === "TimeoutError"
@@ -879,6 +907,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
           : (error?.message || "Не удалось загрузить архив заказов.");
       }
     } finally {
+      archiveLoading = false;
       if (view.mode === "archive") {
         view.refreshButton.disabled = false;
         view.section.setAttribute("aria-busy", "false");
@@ -887,6 +916,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         view.archiveMoreButton.disabled = false;
         view.archiveMoreButton.textContent = "Показать ещё";
       }
+      if (archiveHasMore && !archiveAutoLoadPaused) scheduleArchiveAutoLoadCheck();
     }
   };
 
@@ -912,7 +942,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.archiveView) view.archiveView.hidden = !isArchive;
     if (isArchive) {
       clearRefreshTimer();
-      view.search.placeholder = "Номер, клиент, авто, госномер, VIN, ответственный";
+      view.search.placeholder = "Марка, модель или госномер";
       updateClientFilterCounts();
       if (!archiveLoaded) void loadArchive();
       else {
@@ -991,8 +1021,19 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.mode === "archive") void loadArchive();
   });
   view.archiveMoreButton?.addEventListener("click", () => {
-    if (view.mode === "archive") void loadArchive({ append: true });
+    if (view.mode === "archive") {
+      archiveAutoLoadPaused = false;
+      void loadArchive({ append: true });
+    }
   });
+  view.archiveTableWrap?.addEventListener("scroll", () => {
+    maybeAutoLoadArchive();
+  }, { passive: true });
+  if (typeof IntersectionObserver === "function" && view.archiveMoreWrap) {
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) maybeAutoLoadArchive();
+    }, { rootMargin: "320px 0px" }).observe(view.archiveMoreWrap);
+  }
   view.refreshButton.addEventListener("click", () => {
     if (view.mode === "archive") void loadArchive();
     else void refresh({ live: true });

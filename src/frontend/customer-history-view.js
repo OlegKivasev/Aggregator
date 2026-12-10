@@ -191,6 +191,9 @@ export function createCustomerHistoryPanel(container, {
     const rawRows = isGoods ? data.goods : data.works;
     const hideArticles = data.hideArticles === true;
     const canCards = data.canOpenProductCards === true;
+    searchInput.placeholder = hideArticles
+      ? "Поиск по товарам, работам, документу..."
+      : "Поиск по товарам, работам, артикулу, документу...";
 
     // If server already filtered with the exact same query, show rows as returned by 1C;
     // otherwise apply instant client-side filtering for zero-latency typing!
@@ -293,23 +296,25 @@ export function createCustomerHistoryPanel(container, {
       const nameTd = el("td");
       const nameBox = el("div", undefined, "customer-history-name-cell");
       const nameLine = el("div", undefined, "customer-history-name-row");
+      const nameMain = el("span", undefined, "customer-history-name-main");
       if (isGoods && row.productId && !row.isTemporary && canCards) {
         const cardBtn = productCardButton({ id: row.productId, name: row.name }, catalogueUrl({ id: row.productId }));
-        nameLine.append(cardBtn);
+        nameMain.append(cardBtn);
       } else {
-        nameLine.append(el("span", row.name || "—"));
+        nameMain.append(el("span", row.name || "—"));
       }
       if (isGoods && row.isTemporary) {
-        nameLine.append(el("span", "Временный", "customers-badge customers-badge--temp"));
+        nameMain.append(el("span", "Временный", "customers-badge customers-badge--temp"));
       }
-      nameBox.append(nameLine);
+      nameLine.append(nameMain);
       if (isGoods && !hideArticles && row.article) {
         const actions = productRowActions(
           { article: row.article, name: row.name },
           productPricing?.available() ? (article) => productPricing.open(article) : undefined,
         );
-        nameBox.append(actions);
+        nameLine.append(actions);
       }
+      nameBox.append(nameLine);
       nameTd.append(nameBox);
       tr.append(nameTd);
 
@@ -449,12 +454,22 @@ export function createCustomerHistoryPanel(container, {
     if (q) triggerServerSearch(q);
   });
 
-  moreBtn.addEventListener("click", () => {
-    if (state.loadingMore || !state.data || typeof onLoadMore !== "function") return;
+  const triggerLoadMore = () => {
+    if (state.loadingMore || state.loading || !state.data || typeof onLoadMore !== "function") return;
+    if (moreWrap.hidden) return;
     state.loadingMore = true;
     renderTable();
     onLoadMore(state.activeTab, state.data);
-  });
+  };
+
+  moreBtn.addEventListener("click", triggerLoadMore);
+
+  if (typeof IntersectionObserver === "function") {
+    const scrollRoot = container.closest(".repair-order-scroll");
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) triggerLoadMore();
+    }, { root: scrollRoot || null, rootMargin: "320px 0px" }).observe(moreWrap);
+  }
 
   return {
     setLoading(message = "Загружаем товары и работы из 1С…", { keepData = false } = {}) {
@@ -737,17 +752,19 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
       const hasSeller = doc.goods.some((r) => Boolean(r.seller));
       const goodsTable = buildTable([
         ["Наименование", (r) => {
-          const frag = document.createDocumentFragment();
+          const rowBox = el("div", undefined, "repair-order-line-name-row");
+          const textWrap = el("span", undefined, "repair-order-line-name-text");
           if (r.productId && !r.isTemporary && canCards) {
-            frag.append(productCardButton({ id: r.productId, name: r.name }, catalogueUrl({ id: r.productId })));
+            textWrap.append(productCardButton({ id: r.productId, name: r.name }, catalogueUrl({ id: r.productId })));
           } else {
-            frag.append(el("span", r.name));
+            textWrap.append(el("span", r.name));
           }
-          if (r.isTemporary) frag.append(" ", el("span", "Временный", "customers-badge customers-badge--temp"));
+          if (r.isTemporary) textWrap.append(" ", el("span", "Временный", "customers-badge customers-badge--temp"));
+          rowBox.append(textWrap);
           if (!hideArticles && r.article) {
-            frag.append(productRowActions(r, productPricing?.available() ? (art) => { close(); productPricing.open(art); } : undefined));
+            rowBox.append(productRowActions(r, productPricing?.available() ? (art) => { close(); productPricing.open(art); } : undefined));
           }
-          return frag;
+          return rowBox;
         }],
         ...(!hideArticles ? [["Артикул", (r) => r.article, "repair-order-article"]] : []),
         ["Кол-во", (r) => numberFmt.format(r.quantity), "repair-order-numeric"],

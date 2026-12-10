@@ -1,7 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { RepairVisibility } from "../auth/user-position-store.ts";
 import { NomenclatureError, parseUuid } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import {
+  customerDocumentForUser,
+  customersHistoryForUser,
   parseClientTypeParam,
   parseLimitParam,
   parseOffsetParam,
@@ -30,6 +33,7 @@ export async function serveCustomers(
   recheckAccess: () => boolean,
   canOpenProductCards: () => boolean,
   reportError: () => void,
+  getVisibility: () => RepairVisibility | undefined = () => undefined,
 ): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "GET") {
@@ -123,7 +127,13 @@ export async function serveCustomers(
       serveJson(response, 404, { code: "not_found", message: "Запись не найдена в 1С." });
       return;
     }
-    serveJson(response, 200, { ...result, canOpenProductCards: canOpenProductCards() });
+    const visibility = getVisibility();
+    const projected = result.view === "history"
+      ? customersHistoryForUser(result, visibility)
+      : result.view === "document"
+        ? customerDocumentForUser(result, visibility)
+        : result;
+    serveJson(response, 200, { ...projected, canOpenProductCards: canOpenProductCards() });
   } catch (error) {
     if (response.destroyed) return;
     if (error instanceof NomenclatureError) {

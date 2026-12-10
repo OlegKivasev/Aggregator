@@ -594,9 +594,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             close();
             productPricing.open(article);
           } : undefined);
-          const content = document.createDocumentFragment();
-          content.append(name, actions);
-          return content;
+          const wrap = element("div", undefined, "repair-order-line-name-row");
+          const textWrap = element("span", undefined, "repair-order-line-name-text");
+          textWrap.append(name);
+          wrap.append(textWrap, actions);
+          return wrap;
         }],
         ...(data.hideArticles ? [] : [["Артикул", (row) => row.article, "repair-order-article", (row) => Boolean(row.article)]]),
         ["Остаток", (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),

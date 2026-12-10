@@ -3,15 +3,17 @@ import { test } from "node:test";
 import { filterRepairCards, isLegalRepairCard, partitionRepairCards } from "../src/frontend/repair-search.js";
 
 const cards = [
-  { number: "ЗН-1", vehicleName: "Ford Focus | А 123 ВС 163", counterpartyName: "ООО Автопарк" },
+  { number: "НФНФ-004120", vehicleName: "Ford Focus | А 123 ВС 163", counterpartyName: "ООО Автопарк" },
   { number: "ЗН-2", vehicleName: "Toyota Camry | В456ЕН63" },
   { number: "ЗН-3", vehicleName: "Лада Гранта | Е789КМ163", counterpartyName: "ООО Ёлочка" },
 ];
 
-test("repair search matches vehicle details, mixed alphabet registration, organization and order number", () => {
-  for (const query of ["focus", "FORD 123", "а123вс163", "A123BC163", "а 123 вс 163", "автопарк", "зн-1"]) {
+test("repair search matches vehicle details, mixed alphabet registration and organization, ignoring order number", () => {
+  for (const query of ["focus", "FORD 123", "а123вс163", "A123BC163", "а 123 вс 163", "автопарк"]) {
     assert.deepEqual(filterRepairCards(cards, query), [cards[0]], query);
   }
+  assert.deepEqual(filterRepairCards(cards, "412"), [], "does not match digits from document number");
+  assert.deepEqual(filterRepairCards(cards, "НФНФ-004120"), [], "does not match document number");
   assert.deepEqual(filterRepairCards(cards, "camry b456eh63"), [cards[1]]);
   assert.deepEqual(filterRepairCards(cards, "елочка гранта"), [cards[2]]);
 });

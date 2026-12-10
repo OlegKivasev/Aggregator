@@ -296,6 +296,57 @@ test("customers & archive HTTP API enforce v31 gating, permissions, visibility, 
       headers: { Cookie: mechCookie },
     });
     assert.equal(tampered.status, 404);
+
+    // User WITH «customers» permission AND hideArticle+hideBrand position also gets masked history & document via /api/customers/*
+    const maskedCreate = await post("/api/users", {
+      fio: "Скрытый Менеджер", password: "user-pass", permissions: ["customers", "repairs"], positionId,
+    }, { Cookie: adminCookie });
+    assert.equal(maskedCreate.status, 201);
+    const maskedCookie = (await post("/api/auth/login", { fio: "Скрытый Менеджер", password: "user-pass" })).headers.get("set-cookie").split(";", 1)[0];
+
+    const custHistReq = fetch(`${origin}/api/customers/${customerId}/history`, { headers: { Cookie: maskedCookie } });
+    const custHistJob = (await (await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=31`, { headers: stockHeaders })).json()).request;
+    await completeStock(custHistJob, {
+      view: "history", found: true, scope: "customer",
+      customer: { id: customerId, name: "ООО Вектор", isLegalEntity: true, inactive: false, contactName: "Сергей", phone: "+79990001122", plate: "", vin: "" },
+      contract: null, query: "", usedSynonyms: false,
+      goods: [{
+        date: "2026-08-01T10:00:00", name: "Фильтр воздушный | FILTRON", article: "AP123", productId: randomUUID(),
+        isTemporary: false, quantity: 1, unitPrice: 900, total: 900, documentId: historyDocId, documentType: "workOrder",
+        documentNumber: "НФ-000111", documentStatus: "Завершен", mileage: 75000, contractId, contractName: "ГАЗель NEXT | А111АА163", lineNumber: 1,
+      }],
+      works: [], goodsTotalCount: 1, worksTotalCount: 0, goodsTotalSum: 900, worksTotalSum: 0, goodsHasMore: false, worksHasMore: false,
+    });
+    const custHistRes = await custHistReq;
+    assert.equal(custHistRes.status, 200);
+    const custHistData = await custHistRes.json();
+    assert.equal(custHistData.hideArticles, true);
+    assert.equal(custHistData.goods[0].article, "");
+    assert.equal(custHistData.goods[0].name, "Фильтр воздушный");
+
+    const custDocReq = fetch(`${origin}/api/customers/documents/${historyDocId}?type=order`, { headers: { Cookie: maskedCookie } });
+    const custDocJob = (await (await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=31`, { headers: stockHeaders })).json()).request;
+    await completeStock(custDocJob, {
+      view: "document", found: true,
+      document: {
+        documentId: historyDocId, documentType: "workOrder", number: "НФ-000111", date: "2026-08-01T10:00:00",
+        status: "Завершен", cancelled: false, unposted: false, isLegalEntity: true,
+        customerId, customerName: "ООО Вектор", contractId, contractName: "ГАЗель NEXT | А111АА163",
+        mileage: 75000, vin: "", keySlot: 0, cashPayment: false, responsibleFio: "Другой мастер",
+        contactName: "Сергей", contactPhone: "+79990001122", comment: "",
+        goods: [{
+          lineNumber: 1, name: "Фильтр воздушный | FILTRON", article: "AP123", productId: randomUUID(),
+          isTemporary: false, quantity: 1, price: 900, unitPrice: 900, discountPercent: 0, discountAmount: 0, total: 900, seller: "Менеджер",
+        }],
+        works: [], goodsTotal: 900, worksTotal: 0, total: 900, paidAmount: 900, amountDue: 0, paymentStatus: "paid",
+      },
+    });
+    const custDocRes = await custDocReq;
+    assert.equal(custDocRes.status, 200);
+    const custDocData = await custDocRes.json();
+    assert.equal(custDocData.hideArticles, true);
+    assert.equal(custDocData.document.goods[0].article, "");
+    assert.equal(custDocData.document.goods[0].name, "Фильтр воздушный");
   } finally {
     await new Promise((done) => server.close(done));
     process.env.GARAGE_DB_PATH = previous[0];

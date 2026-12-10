@@ -208,9 +208,29 @@ test("Покупатели (список, карточка, договоры, т
             contactPhone: "+7 927 123-45-67", mileage: 64000, total: 1800, paidAmount: 1800, amountDue: 0,
             paymentStatus: "paid", goodsCount: 1, worksCount: 0,
           },
+          ...Array.from({ length: 18 }, (_, i) => ({
+            documentId: randomUUID(), documentType: i % 2 === 0 ? "workOrder" : "order",
+            number: `НФНФ-0018${String(i).padStart(2, "0")}`, date: `2026-09-${String(28 - i).padStart(2, "0")}T10:00:00`,
+            status: "Завершен", cancelled: false, unposted: false, isLegalEntity: false,
+            customerId: customerIndivId, customerName: `Toyota Camry #${i + 1} | А123ВС163`,
+            contractId: "", contractName: "", vehicleName: `Toyota Camry #${i + 1} | А123ВС163`,
+            responsibleFio: "Иван Механик", contactName: "Иван", contactPhone: "+7 927 000-00-01",
+            mileage: 95000 + i * 100, total: 1200 + i * 50, paidAmount: 1200 + i * 50, amountDue: 0,
+            paymentStatus: "paid", goodsCount: 1, worksCount: 1,
+          })),
         ];
         const filtered = allOrders.filter((o) => (req.docType === "all" || o.documentType === req.docType));
-        return { view: "archiveOrders", items: filtered, hasMore: false, offset: 0, limit: 50, totalCount: filtered.length };
+        const offset = Number(req.offset || 0);
+        const pageSize = req.docType === "all" ? 12 : 50;
+        const slice = filtered.slice(offset, offset + pageSize);
+        return {
+          view: "archiveOrders",
+          items: slice,
+          hasMore: offset + slice.length < filtered.length,
+          offset,
+          limit: pageSize,
+          totalCount: filtered.length,
+        };
       }
       if (req.view === "document") {
         const isSale = req.documentId === archivedSaleOrderId;
@@ -322,6 +342,22 @@ test("Покупатели (список, карточка, договоры, т
     const tempBg = await page.locator(".customer-history-table tbody tr.is-temporary").evaluate((tr) => getComputedStyle(tr).backgroundColor);
     assert.equal(tempBg, "rgb(237, 230, 255)");
 
+    // Verify image-search button stays compact and on the SAME line as product name (does not drop onto a second row)
+    const historyActionLayout = await page.locator(".customer-history-table tbody tr").first().evaluate((tr) => {
+      const nameEl = tr.querySelector(".customer-history-name-main");
+      const photoEl = tr.querySelector(".photo-search-button");
+      const nameRect = nameEl?.getBoundingClientRect();
+      const photoRect = photoEl?.getBoundingClientRect();
+      return {
+        width: photoRect?.width ?? 0,
+        height: photoRect?.height ?? 0,
+        sameRow: Boolean(nameRect && photoRect && photoRect.top < nameRect.bottom && photoRect.left >= nameRect.right - 2),
+      };
+    });
+    assert.ok(historyActionLayout.width > 0 && historyActionLayout.width <= 30, "photo search icon stays compact");
+    assert.ok(historyActionLayout.height > 0 && historyActionLayout.height <= 30, "photo search icon height stays compact");
+    assert.equal(historyActionLayout.sameRow, true, "photo search icon stays inline on the same line as product name");
+
     // Instant client-side search (0 network calls!)
     const callsBeforeSearch = workerCalls.length;
     await page.locator("#customers-history-host input[type=search]").fill("Свеча");
@@ -417,6 +453,24 @@ test("Покупатели (список, карточка, договоры, т
       assert.equal(tabletCheck.tableOverflow, false, `archive fits without horizontal scroll on ${label}`);
       assert.equal(tabletCheck.tabsDirection, "row", `horizontal top tabs on ${label}`);
       assert.equal(tabletCheck.tabsAboveContent, true, `navigation sits above content on ${label}`);
+      if (label === "tablet-landscape") {
+        // Verify vertical scrolling works inside #repairs-archive-table-wrap and auto-loads page 2 without clicking a button
+        const scrollInfo = await page.evaluate(() => {
+          const wrap = document.querySelector("#repairs-archive-table-wrap");
+          if (!wrap) return { canScroll: false, scrolledTo: 0 };
+          const canScroll = wrap.scrollHeight > wrap.clientHeight;
+          wrap.scrollTop = wrap.scrollHeight;
+          wrap.dispatchEvent(new Event("scroll"));
+          return { canScroll, scrolledTo: wrap.scrollTop };
+        });
+        assert.equal(scrollInfo.canScroll, true, "archive table is vertically scrollable on tablet landscape");
+        assert.ok(scrollInfo.scrolledTo > 0, "archive scrollTop actually moves down on tablet");
+        await page.waitForFunction(() => document.querySelectorAll("#repairs-archive-rows tr").length >= 20);
+        await page.evaluate(() => {
+          const wrap = document.querySelector("#repairs-archive-table-wrap");
+          if (wrap) wrap.scrollTop = 0;
+        });
+      }
       if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
         await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, `repairs-archive-${label}.png`), fullPage: false });
       }
@@ -444,6 +498,15 @@ test("Покупатели (список, карточка, договоры, т
     assert.equal(desktopOverflow, false, "no horizontal overflow at 1440px");
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-detail-desktop.png"), fullPage: false });
+    }
+
+    // Check Tablet (OnePlus Pad Lite touch) customer detail view & compact inline photo button
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(80);
+    const tabletDetailOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    assert.equal(tabletDetailOverflow, false, "no horizontal overflow on tablet customer detail at 1024px");
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-detail-tablet.png"), fullPage: false });
     }
 
     // Check Mobile 390px no horizontal overflow

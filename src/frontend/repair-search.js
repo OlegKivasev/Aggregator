@@ -24,7 +24,7 @@ export function filterRepairCards(cards, query, { showStatus = false, showAssign
   const terms = query.trim().split(/\s+/u).map(normalize).filter(Boolean);
   if (!terms.length) return cards;
   return cards.filter((card) => {
-    const fields = [card.vehicleName, card.counterpartyName ?? "", card.number];
+    const fields = [card.vehicleName, card.counterpartyName ?? ""];
     if (showStatus) fields.push(card.status);
     if (showAssignee) fields.push(card.responsibleFio ?? "");
     const searchFields = fields.map(normalize);
