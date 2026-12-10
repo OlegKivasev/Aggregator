@@ -219,7 +219,9 @@ test("Покупатели (список, карточка, договоры, т
             paymentStatus: "paid", goodsCount: 1, worksCount: 1,
           })),
         ];
-        const filtered = allOrders.filter((o) => (req.docType === "all" || o.documentType === req.docType));
+        const q = (req.query || "").trim().toLowerCase();
+        const filtered = allOrders.filter((o) => (req.docType === "all" || o.documentType === req.docType)
+          && (!q || o.vehicleName.toLowerCase().includes(q) || o.customerName.toLowerCase().includes(q)));
         const offset = Number(req.offset || 0);
         const pageSize = req.docType === "all" ? 12 : 50;
         const slice = filtered.slice(offset, offset + pageSize);
@@ -479,6 +481,19 @@ test("Покупатели (список, карточка, договоры, т
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(50);
+
+    // Verify pressing Enter in archive search clears old rows, shows nomenclature-style loading spinner, and blurs input (hides tablet keyboard)
+    await page.locator("#repairs-search").focus();
+    await page.locator("#repairs-search").fill("ГАЗель");
+    assert.equal(await page.locator("#repairs-archive-rows tr").count(), 0, "old archive rows cleared immediately while searching");
+    assert.equal(await page.locator("#repairs-archive-loading").isVisible(), true, "nomenclature-style spinner shown during archive search");
+    await page.locator("#repairs-search").press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement?.id !== "repairs-search"), true, "Enter blurs search input to hide tablet keyboard");
+    await page.locator("#repairs-archive-rows").getByText("№ 2100").waitFor();
+    assert.equal(await page.locator("#repairs-archive-loading").isVisible(), false, "spinner hides once archive results arrive");
+    await page.locator("#repairs-search").fill("");
+    await page.locator("#repairs-search").press("Enter");
+    await page.locator("#repairs-archive-rows").getByText("№ 1905").waitFor();
 
     // Filter to Заказы покупателя only
     await page.click('#repairs-archive-doctype [data-archive-doctype="order"]');

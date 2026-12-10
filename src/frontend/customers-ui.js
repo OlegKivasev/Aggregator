@@ -51,7 +51,9 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   const listFeedback = section.querySelector("#customers-list-feedback");
   const tableWrap = section.querySelector("#customers-table-wrap");
   const rowsBody = section.querySelector("#customers-rows");
+  const listLoadingEl = section.querySelector("#customers-list-loading");
   const moreWrap = section.querySelector("#customers-more-wrap");
+  const moreLoadingEl = section.querySelector("#customers-more-loading");
   const moreBtn = section.querySelector("#customers-more-btn");
 
   // Detail view elements
@@ -259,8 +261,20 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
     rowsBody.replaceChildren(frag);
     tableWrap.hidden = false;
+    if (listLoadingEl) listLoadingEl.hidden = true;
+    if (moreLoadingEl) moreLoadingEl.hidden = true;
+    moreBtn.hidden = false;
     moreWrap.hidden = !listHasMore;
     scheduleListAutoLoadCheck();
+  };
+
+  const showListSearching = () => {
+    rowsBody.replaceChildren();
+    tableWrap.hidden = false;
+    moreWrap.hidden = true;
+    if (moreLoadingEl) moreLoadingEl.hidden = true;
+    if (listLoadingEl) listLoadingEl.hidden = false;
+    setListFeedback("");
   };
 
   const maybeAutoLoadList = () => {
@@ -292,10 +306,11 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     if (listIncludeInactive) params.set("includeInactive", "1");
 
     if (append) {
-      moreBtn.disabled = true;
-      moreBtn.textContent = "Загружаем ещё…";
+      moreWrap.hidden = false;
+      if (moreLoadingEl) moreLoadingEl.hidden = false;
+      moreBtn.hidden = true;
     } else {
-      setListFeedback("Загружаем список покупателей из 1С…", "info");
+      showListSearching();
     }
 
     try {
@@ -316,9 +331,13 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     } catch (error) {
       if (error?.name === "AbortError") return;
       if (append) listAutoLoadPaused = true;
+      if (listLoadingEl) listLoadingEl.hidden = true;
       setListFeedback(error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить покупателей."), "error");
     } finally {
       listLoading = false;
+      if (listLoadingEl && !searchDebounce) listLoadingEl.hidden = true;
+      if (moreLoadingEl) moreLoadingEl.hidden = true;
+      moreBtn.hidden = false;
       moreBtn.disabled = false;
       moreBtn.textContent = "Показать ещё";
       if (listHasMore && !listAutoLoadPaused) scheduleListAutoLoadCheck();
@@ -563,13 +582,20 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     listQuery = searchInput.value.trim();
     searchClear.hidden = !searchInput.value;
     clearTimeout(searchDebounce);
-    searchDebounce = setTimeout(() => { void loadList(); }, 250);
+    listController?.abort();
+    showListSearching();
+    searchDebounce = setTimeout(() => {
+      searchDebounce = null;
+      void loadList();
+    }, 250);
   });
 
   searchInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
+      searchInput.blur();
       clearTimeout(searchDebounce);
+      searchDebounce = null;
       listQuery = searchInput.value.trim();
       void loadList();
     }

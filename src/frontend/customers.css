@@ -369,6 +369,24 @@
   padding: 14px 0 4px;
 }
 
+.search-loading[hidden] {
+  display: none;
+}
+
+.customers-search-loading {
+  min-height: 92px;
+  padding: 18px 12px;
+}
+
+.customers-search-loading strong {
+  color: #000;
+}
+
+.customers-search-loading--more {
+  min-height: 60px;
+  padding: 8px 12px;
+}
+
 /* Detail / Card View */
 .customers-detail-topbar {
   display: flex;

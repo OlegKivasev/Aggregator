@@ -1133,7 +1133,7 @@
                 <circle cx="9" cy="9" r="5.5"/>
                 <path d="M13.5 13.5L17 17" stroke-linecap="round"/>
               </svg>
-              <input id="customers-search-input" type="search" autocomplete="off" placeholder="Поиск по названию, госномеру, VIN, телефону, ИНН, договору…" aria-label="Поиск покупателей">
+              <input id="customers-search-input" type="search" autocomplete="off" enterkeyhint="search" placeholder="Поиск по названию, госномеру, VIN, телефону, ИНН, договору…" aria-label="Поиск покупателей">
               <button type="button" class="customers-search__clear" id="customers-search-clear" aria-label="Очистить поиск" hidden>×</button>
             </div>
           </div>
@@ -1150,8 +1150,20 @@
               </thead>
               <tbody id="customers-rows"></tbody>
             </table>
+            <div class="search-loading nomenclature-loading customers-search-loading" id="customers-list-loading" role="status" aria-live="polite" hidden>
+              <div class="search-loading__content">
+                <span class="search-loading__spinner" aria-hidden="true"></span>
+                <div><strong>Выполняется поиск</strong></div>
+              </div>
+            </div>
           </div>
           <div class="customers-more-wrap" id="customers-more-wrap" hidden>
+            <div class="search-loading nomenclature-loading customers-search-loading customers-search-loading--more" id="customers-more-loading" role="status" aria-live="polite" hidden>
+              <div class="search-loading__content">
+                <span class="search-loading__spinner" aria-hidden="true"></span>
+                <div><strong>Продолжается поиск…</strong></div>
+              </div>
+            </div>
             <button type="button" class="btn btn-light" id="customers-more-btn">Показать ещё</button>
           </div>
         </div>
@@ -1196,7 +1208,7 @@
             </div>
           </div>
           <div class="results-panel__controls">
-            <label class="table-search-control repairs-search" for="repairs-search"><input id="repairs-search" type="search" placeholder="Марка, модель или госномер" aria-label="Поиск по заказ-нарядам" autocomplete="off" aria-controls="repairs-rows"></label>
+            <label class="table-search-control repairs-search" for="repairs-search"><input id="repairs-search" type="search" enterkeyhint="search" placeholder="Марка, модель или госномер" aria-label="Поиск по заказ-нарядам" autocomplete="off" aria-controls="repairs-rows"></label>
             <button type="button" class="btn btn-light repairs-mobile-date-sort" id="repairs-mobile-date-sort" title="Сортировать заказ-наряды по дате">Дата ↓</button>
             <button type="button" class="btn btn-primary garage-inline-action" id="repairs-refresh">Обновить</button>
           </div>
@@ -1246,7 +1258,19 @@
               </thead>
               <tbody id="repairs-archive-rows"></tbody>
             </table>
+            <div class="search-loading nomenclature-loading customers-search-loading" id="repairs-archive-loading" role="status" aria-live="polite" hidden>
+              <div class="search-loading__content">
+                <span class="search-loading__spinner" aria-hidden="true"></span>
+                <div><strong>Выполняется поиск</strong></div>
+              </div>
+            </div>
             <div class="customers-more-wrap" id="repairs-archive-more-wrap" hidden>
+              <div class="search-loading nomenclature-loading customers-search-loading customers-search-loading--more" id="repairs-archive-more-loading" role="status" aria-live="polite" hidden>
+                <div class="search-loading__content">
+                  <span class="search-loading__spinner" aria-hidden="true"></span>
+                  <div><strong>Продолжается поиск…</strong></div>
+                </div>
+              </div>
               <button type="button" class="btn btn-light" id="repairs-archive-more">Показать ещё</button>
             </div>
           </div>

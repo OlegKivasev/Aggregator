@@ -45,7 +45,9 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     archiveDateTo: document.querySelector("#repairs-archive-date-to"),
     archiveDateReset: document.querySelector("#repairs-archive-date-reset"),
     archiveRows: document.querySelector("#repairs-archive-rows"),
+    archiveLoading: document.querySelector("#repairs-archive-loading"),
     archiveMoreWrap: document.querySelector("#repairs-archive-more-wrap"),
+    archiveMoreLoading: document.querySelector("#repairs-archive-more-loading"),
     archiveMoreButton: document.querySelector("#repairs-archive-more"),
     dateSortHeader: document.querySelector("#repairs-active-table-wrap .repairs-date-header"),
     dateSortButton: document.querySelector("#repairs-date-sort"),
@@ -866,8 +868,21 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       frag.append(tr);
     }
     view.archiveRows.replaceChildren(frag);
+    if (view.archiveLoading) view.archiveLoading.hidden = true;
+    if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
+    if (view.archiveMoreButton) view.archiveMoreButton.hidden = false;
     if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore;
     scheduleArchiveAutoLoadCheck();
+  };
+
+  const showArchiveSearching = () => {
+    if (view.mode !== "archive") return;
+    view.archiveRows.replaceChildren();
+    if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = true;
+    if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
+    if (view.archiveLoading) view.archiveLoading.hidden = false;
+    view.feedback.textContent = "";
+    delete view.feedback.dataset.tone;
   };
 
   const maybeAutoLoadArchive = () => {
@@ -908,12 +923,12 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.archiveDateFrom?.value) params.set("dateFrom", view.archiveDateFrom.value);
     if (view.archiveDateTo?.value) params.set("dateTo", view.archiveDateTo.value);
 
-    if (append && view.archiveMoreButton) {
-      view.archiveMoreButton.disabled = true;
-      view.archiveMoreButton.textContent = "Загружаем ещё…";
+    if (append) {
+      if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = false;
+      if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = false;
+      if (view.archiveMoreButton) view.archiveMoreButton.hidden = true;
     } else {
-      view.feedback.dataset.tone = "loading";
-      view.feedback.textContent = "Загружаем архив завершённых заказов из 1С…";
+      showArchiveSearching();
       view.refreshButton.disabled = true;
       view.section.setAttribute("aria-busy", "true");
     }
@@ -940,6 +955,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       if (error?.name === "AbortError") return;
       if (append) archiveAutoLoadPaused = true;
       if (view.mode === "archive") {
+        if (view.archiveLoading) view.archiveLoading.hidden = true;
         view.feedback.dataset.tone = "error";
         view.feedback.textContent = error?.name === "TimeoutError"
           ? "1С не ответила вовремя при загрузке архива."
@@ -948,10 +964,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     } finally {
       archiveLoading = false;
       if (view.mode === "archive") {
+        if (view.archiveLoading && !archiveDebounce) view.archiveLoading.hidden = true;
         view.refreshButton.disabled = false;
         view.section.setAttribute("aria-busy", "false");
       }
+      if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
       if (view.archiveMoreButton) {
+        view.archiveMoreButton.hidden = false;
         view.archiveMoreButton.disabled = false;
         view.archiveMoreButton.textContent = "Показать ещё";
       }
@@ -1107,7 +1126,12 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   view.search.addEventListener("input", () => {
     if (view.mode === "archive") {
       clearTimeout(archiveDebounce);
-      archiveDebounce = setTimeout(() => { void loadArchive(); }, 300);
+      archiveController?.abort();
+      showArchiveSearching();
+      archiveDebounce = setTimeout(() => {
+        archiveDebounce = null;
+        void loadArchive();
+      }, 250);
       return;
     }
     if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
@@ -1116,10 +1140,14 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     }
   });
   view.search.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && view.mode === "archive") {
+    if (event.key === "Enter") {
       event.preventDefault();
-      clearTimeout(archiveDebounce);
-      void loadArchive();
+      view.search.blur();
+      if (view.mode === "archive") {
+        clearTimeout(archiveDebounce);
+        archiveDebounce = null;
+        void loadArchive();
+      }
     }
   });
 

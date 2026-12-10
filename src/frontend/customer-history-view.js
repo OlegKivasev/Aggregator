@@ -159,6 +159,7 @@ export function createCustomerHistoryPanel(container, {
   const searchInput = el("input");
   searchInput.type = "search";
   searchInput.autocomplete = "off";
+  searchInput.setAttribute("enterkeyhint", "search");
   searchInput.placeholder = "Поиск по товарам, работам, артикулу, документу…";
   searchInput.setAttribute("aria-label", "Поиск по товарам и работам");
   const searchClear = el("button", "×", "customers-search__clear");
@@ -179,14 +180,32 @@ export function createCustomerHistoryPanel(container, {
   statusEl.setAttribute("aria-live", "polite");
   statusEl.hidden = true;
 
+  const makeSearchLoading = (title, isMore = false) => {
+    const box = el("div", undefined, `search-loading nomenclature-loading customers-search-loading${isMore ? " customers-search-loading--more" : ""}`);
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    const content = el("div", undefined, "search-loading__content");
+    const spinner = el("span", undefined, "search-loading__spinner");
+    spinner.setAttribute("aria-hidden", "true");
+    const labelWrap = el("div");
+    labelWrap.append(el("strong", title));
+    content.append(spinner, labelWrap);
+    box.append(content);
+    return box;
+  };
+
   const tableHost = el("div");
+  const loadingBox = makeSearchLoading("Выполняется поиск");
+  loadingBox.hidden = true;
   const moreWrap = el("div", undefined, "customers-more-wrap");
   moreWrap.hidden = true;
+  const moreLoadingBox = makeSearchLoading("Продолжается поиск…", true);
+  moreLoadingBox.hidden = true;
   const moreBtn = el("button", "Показать ещё", "btn btn-light");
   moreBtn.type = "button";
-  moreWrap.append(moreBtn);
+  moreWrap.append(moreLoadingBox, moreBtn);
 
-  root.append(bar, controls, metaLine, statusEl, tableHost, moreWrap);
+  root.append(bar, controls, metaLine, statusEl, loadingBox, tableHost, moreWrap);
   container.replaceChildren(root);
 
   const updateTabButton = (btn, label, count, sum, selected) => {
@@ -438,8 +457,10 @@ export function createCustomerHistoryPanel(container, {
 
     const hasMore = isGoods ? data.goodsHasMore : data.worksHasMore;
     moreWrap.hidden = !hasMore || Boolean(terms.length) || typeof onLoadMore !== "function";
+    moreLoadingBox.hidden = !state.loadingMore;
+    moreBtn.hidden = state.loadingMore;
     moreBtn.disabled = state.loadingMore;
-    moreBtn.textContent = state.loadingMore ? "Загружаем…" : "Показать ещё";
+    moreBtn.textContent = "Показать ещё";
   };
 
   const triggerServerSearch = (query) => {
@@ -477,6 +498,7 @@ export function createCustomerHistoryPanel(container, {
   searchInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
+      searchInput.blur();
       triggerServerSearch(searchInput.value.trim());
     }
   });
@@ -496,6 +518,7 @@ export function createCustomerHistoryPanel(container, {
 
   synonymBtn.addEventListener("click", () => {
     const q = searchInput.value.trim();
+    searchInput.blur();
     if (q) triggerServerSearch(q);
   });
 
@@ -517,25 +540,25 @@ export function createCustomerHistoryPanel(container, {
   }
 
   return {
-    setLoading(message = "Загружаем товары и работы из 1С…", { keepData = false } = {}) {
+    setLoading(message = "Выполняется поиск") {
       state.loading = true;
       state.error = "";
-      statusEl.hidden = false;
-      statusEl.dataset.tone = "loading";
-      statusEl.textContent = message;
-      if (!keepData) {
-        state.data = null;
-        tableHost.replaceChildren();
-        metaLine.replaceChildren();
-        moreWrap.hidden = true;
-      } else {
-        synonymBtn.disabled = true;
-      }
+      statusEl.hidden = true;
+      metaLine.replaceChildren();
+      tableHost.replaceChildren();
+      moreWrap.hidden = true;
+      moreLoadingBox.hidden = true;
+      moreBtn.hidden = false;
+      synonymBtn.disabled = true;
+      const titleNode = loadingBox.querySelector("strong");
+      if (titleNode) titleNode.textContent = message || "Выполняется поиск";
+      loadingBox.hidden = false;
     },
     setError(message) {
       state.loading = false;
       state.loadingMore = false;
       state.error = message;
+      loadingBox.hidden = true;
       statusEl.hidden = false;
       statusEl.dataset.tone = "error";
       statusEl.textContent = message;
@@ -546,6 +569,7 @@ export function createCustomerHistoryPanel(container, {
       state.loadingMore = false;
       state.error = "";
       state.data = data;
+      loadingBox.hidden = true;
       statusEl.hidden = true;
       if (resetSearch) {
         state.localQuery = data.query || "";
@@ -599,10 +623,12 @@ export function createCustomerHistoryPanel(container, {
       state = { data: null, activeTab: "goods", dateSort: "desc", localQuery: "", serverQuery: "", loading: false, loadingMore: false, error: "" };
       searchInput.value = "";
       searchClear.hidden = true;
+      loadingBox.hidden = true;
       statusEl.hidden = true;
       scopePill.hidden = true;
       tableHost.replaceChildren();
       metaLine.replaceChildren();
+      moreLoadingBox.hidden = true;
       moreWrap.hidden = true;
     },
   };
