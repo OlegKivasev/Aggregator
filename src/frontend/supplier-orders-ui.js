@@ -9,7 +9,7 @@ import {
   formatExportQuantity,
   prepareSupplierExportData,
   triggerXlsxDownload,
-} from "./supplier-order-export.js?v=supplier-export-1";
+} from "./supplier-order-export.js?v=supplier-export-2";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });

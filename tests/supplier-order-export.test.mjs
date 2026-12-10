@@ -122,9 +122,19 @@ test("buildSupplierOrderXlsx produces a valid OOXML workbook preserving leading 
   assert.match(sheet, /t="inlineStr"><is><t>003173878<\/t><\/is>/);
   // XML special chars properly escaped
   assert.match(sheet, /Масло &lt;5W-40&gt; &amp; фильтр &quot;Pro&quot; \| LUKOIL/);
-  // Real SUM formulas with cached totals
-  assert.match(sheet, /<f>SUM\(D5:D6\)<\/f><v>4<\/v>/);
+  // Integer quantities use integer format (s="9", numFmtId="3" -> no trailing comma in Excel)
+  assert.match(sheet, /<c r="D5" s="9"><v>2<\/v><\/c>/);
+  assert.match(sheet, /<c r="D7" s="13"><f>SUM\(D5:D6\)<\/f><v>4<\/v><\/c>/);
   assert.match(sheet, /<f>SUM\(F5:F6\)<\/f><v>6454\.58<\/v>/);
+
+  // Fractional quantities use decimal format (s="16" / s="17") without breaking integers
+  const fractional = buildSupplierOrderXlsx({
+    ...sampleOrder,
+    products: [{ ...sampleOrder.products[0], quantity: 1.5, amount: 1144.94 }],
+  });
+  const fractionalSheet = parseStoredZip(fractional).get("xl/worksheets/sheet1.xml").text;
+  assert.match(fractionalSheet, /<c r="D5" s="16"><v>1\.5<\/v><\/c>/);
+  assert.match(fractionalSheet, /<c r="D6" s="17"><f>SUM\(D5:D5\)<\/f><v>1\.5<\/v><\/c>/);
 
   // Market / no-prices export omits price/sum columns
   const unpriced = buildSupplierOrderXlsx({ ...sampleOrder, market: true, amount: null });
