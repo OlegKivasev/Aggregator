@@ -773,31 +773,40 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
 
       // Responsible & mileage
       const metaTd = document.createElement("td");
+      metaTd.className = "repairs-archive-cell-meta";
       if (item.responsibleFio) {
         const resp = document.createElement("div");
+        resp.className = "repairs-archive-responsible";
         resp.textContent = item.responsibleFio;
         metaTd.append(resp);
       }
+      const metaBadges = document.createElement("div");
+      metaBadges.className = "repairs-archive-meta-sub";
       if (item.mileage > 0) {
         const mil = document.createElement("span");
         mil.className = "customer-history-mileage";
         mil.textContent = `${archiveMileageFmt.format(item.mileage)} км`;
-        metaTd.append(mil);
+        metaBadges.append(mil);
       }
-      const counts = document.createElement("div");
+      const counts = document.createElement("span");
       counts.className = "customers-cell-muted";
       counts.textContent = `Тов: ${item.goodsCount} · Раб: ${item.worksCount}`;
-      metaTd.append(counts);
+      metaBadges.append(counts);
+      metaTd.append(metaBadges);
 
       // Total
       const totalTd = document.createElement("td");
-      totalTd.className = "is-num";
+      totalTd.className = "is-num repairs-archive-cell-total";
+      const totalLabel = document.createElement("span");
+      totalLabel.className = "customer-mobile-label";
+      totalLabel.textContent = "Сумма:";
       const totalStrong = document.createElement("strong");
       totalStrong.textContent = archiveMoneyFmt.format(item.total);
-      totalTd.append(totalStrong);
+      totalTd.append(totalLabel, totalStrong);
 
       // Payment status
       const payTd = document.createElement("td");
+      payTd.className = "repairs-archive-cell-pay";
       const badge = document.createElement("span");
       badge.className = "repairs-payment";
       if (item.cancelled) {
@@ -806,7 +815,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       } else {
         badge.dataset.status = item.paymentStatus;
         badge.textContent = item.paymentStatus === "paid" ? "Оплачен"
-          : item.paymentStatus === "partially_paid" ? `Частично (долг ${archiveMoneyFmt.format(item.amountDue)})`
+          : item.paymentStatus === "partially_paid" ? `Частично (${archiveMoneyFmt.format(item.amountDue)})`
             : `Не оплачен (${archiveMoneyFmt.format(item.amountDue)})`;
       }
       payTd.append(badge);

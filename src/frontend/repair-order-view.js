@@ -176,7 +176,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       <button type="button" class="btn btn-light repair-order-retry" hidden>Повторить</button>
       <div class="repair-order-details" hidden>
         <dl class="repair-order-facts"></dl>
-        <div class="repair-order-history-bar" hidden></div>
         <div class="repair-order-body">
           <div class="repair-order-tabs" role="tablist" aria-label="Позиции заказ-наряда">
             <button type="button" role="tab" id="repair-order-goods-tab" aria-controls="repair-order-goods"></button>
@@ -205,7 +204,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const details = dialog.querySelector(".repair-order-details");
   const footer = dialog.querySelector(".repair-order-footer");
   const summary = dialog.querySelector(".repair-order-facts");
-  const historyBar = dialog.querySelector(".repair-order-history-bar");
   const statusCurrent = dialog.querySelector(".repair-order-status-bar__current");
   const statusBar = dialog.querySelector(".repair-order-status-bar");
   const statusActions = statusBar.querySelector(".repair-order-status-bar__actions");
@@ -345,22 +343,25 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       });
     };
 
+    const buildHistoryLink = (label, scope, tooltip) => {
+      const btn = element("button", undefined, "repair-order-fact-link");
+      btn.type = "button";
+      btn.dataset.repairHistoryScope = scope;
+      btn.title = tooltip;
+      btn.setAttribute("aria-label", `${label} — ${tooltip.toLowerCase()}`);
+      btn.append(element("span", label, "repair-order-fact-link__text"), element("span", "↗", "repair-order-fact-link__icon"));
+      btn.addEventListener("click", () => openHistory(scope, btn));
+      return btn;
+    };
+
     let customerValue = customerLabel;
     if (customerId) {
-      const btn = element("button", customerLabel, "repair-order-fact-link");
-      btn.type = "button";
-      btn.title = "Открыть товары и работы покупателя";
-      btn.addEventListener("click", () => openHistory("customer", btn));
-      customerValue = btn;
+      customerValue = buildHistoryLink(customerLabel, "customer", "Открыть товары и работы покупателя");
     }
 
     let contractValue = data.contract;
     if (hasContract) {
-      const btn = element("button", data.contract, "repair-order-fact-link");
-      btn.type = "button";
-      btn.title = "Открыть товары и работы по договору";
-      btn.addEventListener("click", () => openHistory("contract", btn));
-      contractValue = btn;
+      contractValue = buildHistoryLink(data.contract, "contract", "Открыть товары и работы по договору");
     }
 
     facts(summary, [
@@ -372,30 +373,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       ...(data.keySlot ? [["Ячейка для ключей", number.format(data.keySlot)]] : []),
       ["Ответственный", card.responsibleFio || missing],
     ]);
-
-    historyBar.replaceChildren();
-    if (customerId) {
-      if (hasContract) {
-        const contractBtn = element("button", "История по договору", "repair-order-history-btn repair-order-history-btn--primary");
-        contractBtn.type = "button";
-        contractBtn.dataset.repairHistoryScope = "contract";
-        contractBtn.addEventListener("click", () => openHistory("contract", contractBtn));
-        const customerBtn = element("button", "История покупателя", "repair-order-history-btn");
-        customerBtn.type = "button";
-        customerBtn.dataset.repairHistoryScope = "customer";
-        customerBtn.addEventListener("click", () => openHistory("customer", customerBtn));
-        historyBar.append(contractBtn, customerBtn);
-      } else {
-        const customerBtn = element("button", "Товары и работы покупателя", "repair-order-history-btn repair-order-history-btn--primary");
-        customerBtn.type = "button";
-        customerBtn.dataset.repairHistoryScope = "customer";
-        customerBtn.addEventListener("click", () => openHistory("customer", customerBtn));
-        historyBar.append(customerBtn);
-      }
-      historyBar.hidden = false;
-    } else {
-      historyBar.hidden = true;
-    }
   };
 
   const renderStatusBar = (view, card, canChangeStatus) => {
@@ -713,8 +690,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     dialog.close();
     panels.forEach((panel) => panel.replaceChildren());
     summary.replaceChildren();
-    historyBar.replaceChildren();
-    historyBar.hidden = true;
     statusCurrent.textContent = "";
     statusCurrent.hidden = true;
     statusBar.hidden = true;

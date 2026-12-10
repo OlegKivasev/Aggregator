@@ -575,7 +575,6 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
       <button type="button" class="btn btn-light repair-order-retry" hidden>Повторить</button>
       <div class="repair-order-details" hidden>
         <dl class="repair-order-facts"></dl>
-        <div class="repair-order-history-bar" hidden></div>
         <p class="customer-doc-comment" hidden></p>
         <div class="repair-order-body">
           <div class="repair-order-tabs" role="tablist" aria-label="Позиции документа">
@@ -602,7 +601,6 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
   const retryBtn = dialog.querySelector(".repair-order-retry");
   const detailsEl = dialog.querySelector(".repair-order-details");
   const factsEl = dialog.querySelector(".repair-order-facts");
-  const historyBar = dialog.querySelector(".repair-order-history-bar");
   const commentEl = dialog.querySelector(".customer-doc-comment");
   const tabList = dialog.querySelector('[role="tablist"]');
   const tabs = [...dialog.querySelectorAll('[role="tab"]')];
@@ -666,54 +664,41 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
     else statusPill.dataset.tone = "default";
 
     const canJumpHistory = typeof onOpenHistory === "function" && Boolean(doc.customerId) && view.allowHistoryJump;
+    const buildDocHistoryLink = (label, scope, tooltip) => {
+      const btn = el("button", undefined, "repair-order-fact-link");
+      btn.type = "button";
+      btn.dataset.repairHistoryScope = scope;
+      btn.title = tooltip;
+      btn.setAttribute("aria-label", `${label} — ${tooltip.toLowerCase()}`);
+      btn.append(el("span", label, "repair-order-fact-link__text"), el("span", "↗", "repair-order-fact-link__icon"));
+      btn.addEventListener("click", () => {
+        onOpenHistory({
+          scope,
+          customerId: doc.customerId,
+          customerName: doc.customerName,
+          contractId: doc.contractId || "",
+          contractName: doc.contractName || "",
+          canOpenCustomers: payload.canOpenCustomers === true,
+          documentId: doc.documentId,
+          documentNumber: doc.number,
+          documentType: doc.documentType,
+        }, () => close());
+      });
+      return btn;
+    };
+
     const entries = [];
     if (doc.customerName) {
-      if (canJumpHistory) {
-        const btn = el("button", doc.customerName, "repair-order-fact-link");
-        btn.type = "button";
-        btn.title = "Открыть товары и работы покупателя";
-        btn.addEventListener("click", () => {
-          const target = {
-            scope: "customer",
-            customerId: doc.customerId,
-            customerName: doc.customerName,
-            contractId: "",
-            contractName: "",
-            canOpenCustomers: payload.canOpenCustomers === true,
-            documentId: doc.documentId,
-            documentNumber: doc.number,
-            documentType: doc.documentType,
-          };
-          onOpenHistory(target, () => close());
-        });
-        entries.push(["Покупатель", btn]);
-      } else {
-        entries.push(["Покупатель", doc.customerName]);
-      }
+      entries.push([
+        "Покупатель",
+        canJumpHistory ? buildDocHistoryLink(doc.customerName, "customer", "Открыть товары и работы покупателя") : doc.customerName,
+      ]);
     }
     if (doc.contractName) {
-      if (canJumpHistory && doc.contractId) {
-        const btn = el("button", doc.contractName, "repair-order-fact-link");
-        btn.type = "button";
-        btn.title = "Открыть товары и работы по договору";
-        btn.addEventListener("click", () => {
-          const target = {
-            scope: "contract",
-            customerId: doc.customerId,
-            customerName: doc.customerName,
-            contractId: doc.contractId,
-            contractName: doc.contractName,
-            canOpenCustomers: payload.canOpenCustomers === true,
-            documentId: doc.documentId,
-            documentNumber: doc.number,
-            documentType: doc.documentType,
-          };
-          onOpenHistory(target, () => close());
-        });
-        entries.push(["Договор", btn]);
-      } else {
-        entries.push(["Договор", doc.contractName]);
-      }
+      entries.push([
+        "Договор",
+        canJumpHistory && doc.contractId ? buildDocHistoryLink(doc.contractName, "contract", "Открыть товары и работы по договору") : doc.contractName,
+      ]);
     }
     if (doc.mileage > 0) entries.push(["Пробег", `${numberFmt.format(doc.mileage)} км`]);
     if (doc.vin) {
@@ -735,57 +720,6 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
       box.append(el("dt", label), dd);
       return box;
     }));
-
-    historyBar.replaceChildren();
-    if (canJumpHistory) {
-      if (doc.contractId && doc.contractName) {
-        const cBtn = el("button", "История по договору", "repair-order-history-btn repair-order-history-btn--primary");
-        cBtn.type = "button";
-        cBtn.addEventListener("click", () => onOpenHistory({
-          scope: "contract",
-          customerId: doc.customerId,
-          customerName: doc.customerName,
-          contractId: doc.contractId,
-          contractName: doc.contractName,
-          canOpenCustomers: payload.canOpenCustomers === true,
-          documentId: doc.documentId,
-          documentNumber: doc.number,
-          documentType: doc.documentType,
-        }, () => close()));
-        const uBtn = el("button", "История покупателя", "repair-order-history-btn");
-        uBtn.type = "button";
-        uBtn.addEventListener("click", () => onOpenHistory({
-          scope: "customer",
-          customerId: doc.customerId,
-          customerName: doc.customerName,
-          contractId: doc.contractId,
-          contractName: doc.contractName,
-          canOpenCustomers: payload.canOpenCustomers === true,
-          documentId: doc.documentId,
-          documentNumber: doc.number,
-          documentType: doc.documentType,
-        }, () => close()));
-        historyBar.append(cBtn, uBtn);
-      } else {
-        const uBtn = el("button", "Товары и работы покупателя", "repair-order-history-btn repair-order-history-btn--primary");
-        uBtn.type = "button";
-        uBtn.addEventListener("click", () => onOpenHistory({
-          scope: "customer",
-          customerId: doc.customerId,
-          customerName: doc.customerName,
-          contractId: "",
-          contractName: "",
-          canOpenCustomers: payload.canOpenCustomers === true,
-          documentId: doc.documentId,
-          documentNumber: doc.number,
-          documentType: doc.documentType,
-        }, () => close()));
-        historyBar.append(uBtn);
-      }
-      historyBar.hidden = false;
-    } else {
-      historyBar.hidden = true;
-    }
 
     commentEl.textContent = doc.comment ? `Комментарий: ${doc.comment}` : "";
     commentEl.hidden = !doc.comment;
@@ -928,7 +862,6 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
     dialog.close();
     panels.forEach((p) => p.replaceChildren());
     factsEl.replaceChildren();
-    historyBar.replaceChildren();
     totalsEl.replaceChildren();
     if (prev.trigger?.isConnected) prev.trigger.focus({ preventScroll: true });
   };

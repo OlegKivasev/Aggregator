@@ -351,12 +351,19 @@ test("Покупатели (список, карточка, договоры, т
     await docDialog.getByText("Плановое ТО 110 000").waitFor();
     await docDialog.locator(".repair-order-close").click();
 
-    // 2. Navigate to Заказ-наряды -> open active Work Order -> jump to "История по договору" -> return back!
+    // 2. Navigate to Заказ-наряды -> open active Work Order -> click clickable Contract link -> return back!
     await page.click("#repairs-function-tab");
     await page.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).click();
     const orderDialog = page.locator("dialog.repair-order[open]");
-    await orderDialog.getByRole("button", { name: "История по договору" }).waitFor();
-    await orderDialog.getByRole("button", { name: "История по договору" }).click();
+    const contractLink = orderDialog.locator('.repair-order-fact-link[data-repair-history-scope="contract"]');
+    const customerLink = orderDialog.locator('.repair-order-fact-link[data-repair-history-scope="customer"]');
+    await contractLink.waitFor();
+    await customerLink.waitFor();
+    assert.equal(await orderDialog.locator(".repair-order-history-bar").count(), 0, "no extra history button bar");
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "repair-order-links-desktop.png"), fullPage: false });
+    }
+    await contractLink.click();
 
     // Should now be in Покупатели on contract1Id with "← Вернуться к заказ-наряду № 3001"
     await page.locator("#customers-return-repair-btn", { hasText: "Вернуться к заказ-наряду № 3001" }).waitFor();
@@ -367,24 +374,68 @@ test("Покупатели (список, карточка, договоры, т
     await page.locator("dialog.repair-order[open]").getByText("№ НФНФ-003001").waitFor();
     await page.locator("dialog.repair-order[open] .repair-order-close").click();
 
-    // 3. Switch to Архив in Заказ-наряды -> see completed Work Order & Customer Order -> open order -> jump to history!
+    // 3. Switch to Архив in Заказ-наряды -> see completed Work Order & Customer Order together!
     await page.click('#repairs-mode-switch [data-repairs-mode="archive"]');
     await page.locator("#repairs-archive-rows").getByText("№ 2100").waitFor();
     await page.locator("#repairs-archive-rows").getByText("№ 1905").waitFor();
+
+    // Verify zero horizontal overflow on desktop 1440px (including inside .repairs-archive-table)
+    const archiveDesktopCheck = await page.evaluate(() => {
+      const tableWrap = document.querySelector(".repairs-archive-table");
+      const tabs = document.querySelector(".function-tabs");
+      return {
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        tableOverflow: tableWrap ? tableWrap.scrollWidth > tableWrap.clientWidth + 1 : true,
+        tabsDirection: tabs ? getComputedStyle(tabs).flexDirection : "",
+      };
+    });
+    assert.equal(archiveDesktopCheck.pageOverflow, false, "no page horizontal overflow at 1440px");
+    assert.equal(archiveDesktopCheck.tableOverflow, false, "archive table fits 1440px without horizontal scroll");
+    assert.equal(archiveDesktopCheck.tabsDirection, "column", "desktop keeps vertical left navigation");
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "repairs-archive-desktop.png"), fullPage: false });
     }
+
+    // Verify OnePlus Pad Lite tablet landscape (1024x640) & portrait (800x1280): top horizontal nav + archive fits without scrolling!
+    for (const [label, size] of [["tablet-landscape", { width: 1024, height: 640 }], ["tablet-portrait", { width: 800, height: 1280 }]]) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(100);
+      const tabletCheck = await page.evaluate(() => {
+        const tableWrap = document.querySelector(".repairs-archive-table");
+        const tabs = document.querySelector(".function-tabs");
+        const content = document.querySelector(".function-content");
+        const tabsRect = tabs?.getBoundingClientRect();
+        const contentRect = content?.getBoundingClientRect();
+        return {
+          pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          tableOverflow: tableWrap ? tableWrap.scrollWidth > tableWrap.clientWidth + 1 : true,
+          tabsDirection: tabs ? getComputedStyle(tabs).flexDirection : "",
+          tabsAboveContent: Boolean(tabsRect && contentRect && tabsRect.bottom <= contentRect.top + 2),
+        };
+      });
+      assert.equal(tabletCheck.pageOverflow, false, `no page horizontal overflow on ${label}`);
+      assert.equal(tabletCheck.tableOverflow, false, `archive fits without horizontal scroll on ${label}`);
+      assert.equal(tabletCheck.tabsDirection, "row", `horizontal top tabs on ${label}`);
+      assert.equal(tabletCheck.tabsAboveContent, true, `navigation sits above content on ${label}`);
+      if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+        await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, `repairs-archive-${label}.png`), fullPage: false });
+      }
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(50);
 
     // Filter to Заказы покупателя only
     await page.click('#repairs-archive-doctype [data-archive-doctype="order"]');
     await page.locator("#repairs-archive-rows").getByText("№ 1905").waitFor();
     assert.equal(await page.locator("#repairs-archive-rows").getByText("№ 2100").count(), 0);
 
-    // Open archived Customer Order № 1905 -> verify contents & jump to contract history
+    // Open archived Customer Order № 1905 -> verify contents & click clickable Contract link to jump to history
     await page.locator("#repairs-archive-rows").getByRole("button", { name: "№ 1905" }).click();
     const archModal = page.locator(".customer-doc-dialog[open]");
     await archModal.getByText("Самовывоз свечей").waitFor();
-    await archModal.getByRole("button", { name: "История по договору" }).click();
+    assert.equal(await archModal.locator(".repair-order-history-bar").count(), 0, "no extra history button bar in archive doc modal");
+    await archModal.locator('.repair-order-fact-link[data-repair-history-scope="contract"]').click();
     await page.locator("#customers-return-repair-btn", { hasText: "Вернуться к заказу № 1905" }).waitFor();
     await page.locator(".customer-history-scope__pill", { hasText: "Договор: Lada Largus | К789МН163" }).waitFor();
 
@@ -428,10 +479,10 @@ test("Покупатели (список, карточка, договоры, т
     await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).waitFor();
     assert.equal(await mechPage.locator("#customers-function-tab").isVisible(), false);
 
-    // Open active repair order -> click "История по договору" -> opens inline History Dialog with masked articles & brands!
+    // Open active repair order -> click clickable Contract link -> opens inline History Dialog with masked articles & brands!
     await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).click();
     const mechOrder = mechPage.locator("dialog.repair-order[open]");
-    await mechOrder.getByRole("button", { name: "История по договору" }).click();
+    await mechOrder.locator('.repair-order-fact-link[data-repair-history-scope="contract"]').click();
     const inlineHistory = mechPage.locator(".customer-history-dialog[open]");
     await inlineHistory.waitFor();
     await inlineHistory.getByText("Фильтр масляный").waitFor();

@@ -2182,6 +2182,50 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .applicability-key-delete:focus-visible { background: #fff1eb; outline: 0; }
 .applicability-key-delete img { width: 16px; height: 16px; object-fit: contain; }
 
+@media (max-width: 1200px) {
+  .function-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .function-tabs {
+    position: static;
+    min-width: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+  }
+  .function-tab {
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 38px;
+    padding: 0 12px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .function-tab::after {
+    top: auto;
+    right: 10px;
+    bottom: 0;
+    left: 10px;
+    width: auto;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+  }
+  .function-content {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 600px) {
+  .function-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
 @media (max-width: 800px) {
   .function-layout { grid-template-columns: minmax(0, 1fr); }
   .function-tabs { position: static; flex-direction: row; }

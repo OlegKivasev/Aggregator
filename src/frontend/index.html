@@ -1211,22 +1211,29 @@
         <div id="repairs-archive-view" hidden>
           <div class="repairs-archive-toolbar">
             <div class="repairs-archive-toolbar__filters">
-              <div class="customers-segmented" id="repairs-archive-doctype" role="group" aria-label="Тип документа в архиве">
+              <div class="customers-segmented repairs-archive-doctype" id="repairs-archive-doctype" role="group" aria-label="Тип документа в архиве">
                 <button type="button" class="customers-segmented__btn" data-archive-doctype="all" aria-pressed="true">Все</button>
                 <button type="button" class="customers-segmented__btn" data-archive-doctype="workOrder" aria-pressed="false">Заказ-наряды</button>
                 <button type="button" class="customers-segmented__btn" data-archive-doctype="order" aria-pressed="false">Заказы покупателя</button>
               </div>
               <div class="repairs-archive-dates">
-                <span>Период:</span>
+                <span class="repairs-archive-dates__label">Период:</span>
                 <input type="date" id="repairs-archive-date-from" aria-label="Дата с">
-                <span>—</span>
+                <span class="repairs-archive-dates__sep">—</span>
                 <input type="date" id="repairs-archive-date-to" aria-label="Дата по">
                 <button type="button" class="repairs-archive-reset" id="repairs-archive-date-reset">Сбросить</button>
               </div>
             </div>
           </div>
           <div class="results-table repairs-archive-table">
-            <table class="table table-hover align-middle mb-0 results-data-table">
+            <table class="table table-hover align-middle mb-0 repairs-archive-data-table">
+              <colgroup>
+                <col class="repairs-archive-col-doc">
+                <col class="repairs-archive-col-buyer">
+                <col class="repairs-archive-col-meta">
+                <col class="repairs-archive-col-total">
+                <col class="repairs-archive-col-pay">
+              </colgroup>
               <thead>
                 <tr>
                   <th scope="col">Документ</th>
