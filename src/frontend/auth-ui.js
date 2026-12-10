@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=repair-statuses-1";
+import { setupUserPositions } from "./user-positions-ui.js?v=repair-status-change-1";
 
 const authScreen = document.querySelector("#auth-screen");
 const loginForm = document.querySelector("#auth-login-form");
@@ -155,7 +155,7 @@ const renderUsers = (users) => {
     const oneCSummary = document.createElement("span");
     oneCSummary.className = "panel__meta";
     const updateOneCSummary = () => {
-      oneCSummary.textContent = user.isAdmin && user.oneCUser ? `1С: ${user.oneCUser.name}` : "";
+      oneCSummary.textContent = user.oneCUser ? `1С: ${user.oneCUser.name}` : "";
       oneCSummary.hidden = !oneCSummary.textContent;
     };
     updateOneCSummary();
@@ -175,10 +175,14 @@ const renderUsers = (users) => {
     row.append(summary);
     const form = document.createElement("form");
     form.className = "auth-form users-list__form";
+    const oneCUserDefaultHint = user.isAdmin
+      ? "От этого пользователя 1С будут выполняться действия в 1С (заказы поставщикам, смена статуса заказ-нарядов)."
+      : "Нужен для смены статуса заказ-нарядов и других действий в 1С от имени этого пользователя.";
     form.innerHTML = `
       <label class="field"><span>ФИО</span><input name="fio" type="text" maxlength="256" autocomplete="off" required></label>
       <label class="field"><span>Должность</span><select name="positionId" data-user-position></select></label>
-      ${user.isAdmin ? '<label class="field"><span>Пользователь 1С</span><select name="oneCUserId" data-onec-user-select></select></label><p class="settings-drawer__hint" data-onec-user-hint>От этого пользователя 1С будут добавляться товары в заказы поставщикам.</p>' : ""}
+      <label class="field"><span>Пользователь 1С</span><select name="oneCUserId" data-onec-user-select></select></label>
+      <p class="settings-drawer__hint" data-onec-user-hint>${oneCUserDefaultHint}</p>
       <label class="field"><span>Новый пароль</span><span class="password-field"><input name="password" type="password" autocomplete="new-password" minlength="3" maxlength="4096"><button class="password-toggle" type="button" aria-label="Показать пароль" aria-pressed="false"><span aria-hidden="true">&#128065;</span></button></span></label>
       <p class="settings-drawer__hint">Оставьте пароль пустым, чтобы сохранить текущий.</p>
       <fieldset class="supplier-options__list"><legend>Доступные формы</legend></fieldset>
@@ -188,8 +192,8 @@ const renderUsers = (users) => {
     fioInput.value = user.fio;
     const positionInput = form.elements.namedItem("positionId");
     positionsUi.fillSelect(positionInput, user.positionId);
-    const oneCUserSelect = user.isAdmin ? form.elements.namedItem("oneCUserId") : null;
-    const oneCUserHint = user.isAdmin ? form.querySelector("[data-onec-user-hint]") : null;
+    const oneCUserSelect = form.elements.namedItem("oneCUserId");
+    const oneCUserHint = form.querySelector("[data-onec-user-hint]");
     if (oneCUserSelect) {
       fillOneCUserSelect(oneCUserSelect, cachedOneCUsers ?? [], user.oneCUser ?? null);
     }
@@ -209,7 +213,7 @@ const renderUsers = (users) => {
         if (oneCUserHint) oneCUserHint.textContent = "Загружаем список пользователей из 1С…";
         loadOneCUsers().then((list) => {
           fillOneCUserSelect(oneCUserSelect, list, user.oneCUser ?? null);
-          if (oneCUserHint) oneCUserHint.textContent = "От этого пользователя 1С будут добавляться товары в заказы поставщикам.";
+          if (oneCUserHint) oneCUserHint.textContent = oneCUserDefaultHint;
         }).catch((error) => {
           if (oneCUserHint) oneCUserHint.textContent = error instanceof Error ? error.message : "Не удалось загрузить пользователей из 1С.";
         }).finally(() => {
@@ -262,6 +266,7 @@ const renderUsers = (users) => {
         user.positionId = payload.user.positionId;
         user.repairVisibility = payload.user.repairVisibility;
         user.showAllOpenRepairs = payload.user.showAllOpenRepairs;
+        user.canChangeRepairStatus = payload.user.canChangeRepairStatus;
         user.repairSettings = payload.user.repairSettings;
         user.oneCUser = payload.user.oneCUser;
         fio.textContent = user.fio;

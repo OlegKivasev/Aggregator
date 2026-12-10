@@ -65,6 +65,9 @@ function resolveActor(readActor?: () => SupplierOrdersActor | null): { userId: s
     }
     return { userId: current.oneCUser.id, userName: current.oneCUser.name };
   }
+  if (current.oneCUser) {
+    return { userId: current.oneCUser.id, userName: current.oneCUser.name };
+  }
   return { userId: null, userName: current.fio };
 }
 

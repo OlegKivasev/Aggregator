@@ -14,10 +14,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=history-search-1" />
+    <link rel="stylesheet" href="/styles.css?v=repairs-split-1" />
     <link rel="stylesheet" href="/product-card.css?v=hid-scan-2" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
-    <link rel="stylesheet" href="/repair-order.css?v=split-stock-1" />
+    <link rel="stylesheet" href="/repair-order.css?v=repairs-status-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=split-stock-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
@@ -1100,6 +1100,11 @@
           <div class="results-panel__heading">
             <h2 id="repairs-title">Заказ-наряды</h2>
             <span class="panel__meta results-count" id="repairs-count" aria-label="Количество заказ-нарядов" hidden></span>
+            <div class="repairs-client-filter" id="repairs-client-filter" role="group" aria-label="Тип клиентов">
+              <button type="button" class="repairs-client-filter__btn" data-client-filter="all" aria-pressed="true">Все<span class="repairs-client-filter__count" data-client-count="all"></span></button>
+              <button type="button" class="repairs-client-filter__btn" data-client-filter="legal" aria-pressed="false">Юр. лица<span class="repairs-client-filter__count" data-client-count="legal"></span></button>
+              <button type="button" class="repairs-client-filter__btn" data-client-filter="individual" aria-pressed="false">Физ. лица<span class="repairs-client-filter__count" data-client-count="individual"></span></button>
+            </div>
           </div>
           <div class="results-panel__controls">
             <label class="table-search-control repairs-search" for="repairs-search"><input id="repairs-search" type="search" placeholder="Марка, модель или госномер" aria-label="Поиск по заказ-нарядам" autocomplete="off" aria-controls="repairs-rows"></label>
@@ -1986,6 +1991,8 @@
         <fieldset class="supplier-options__list">
           <legend>Список заказ-нарядов</legend>
           <label><input name="showAllOpenRepairs" type="checkbox"><span>Показывать наряды всех ответственных</span></label>
+          <label><input name="canChangeRepairStatus" type="checkbox"><span>Менять статус («Готов к проверке», «Готов к отправке»)</span></label>
+          <p class="settings-drawer__hint">Доступно, если сотруднику назначен пользователь 1С.</p>
           <label><input name="showStatus" type="checkbox"><span>Показывать статус</span></label>
           <label><input name="showAssignee" type="checkbox"><span>Показывать исполнителя</span></label>
         </fieldset>
@@ -2360,7 +2367,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=remove-test-repairs-1"></script>
+    <script type="module" src="/auth-ui.js?v=repair-status-change-1"></script>
     <dialog class="autopiter-return-dialog" id="autopiter-return-dialog" aria-labelledby="autopiter-return-dialog-title">
       <div class="autopiter-return-dialog__header">
         <div>
@@ -2420,7 +2427,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=history-search-2"></script>
-    <script type="module" src="/applicability.js?v=hid-scan-2"></script>
+    <script type="module" src="/applicability.js?v=repairs-split-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>

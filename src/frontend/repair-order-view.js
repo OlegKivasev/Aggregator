@@ -8,6 +8,7 @@ const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB
 const tableMoney = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeZone: "UTC" });
 const missing = "—";
+const statusTargets = ["Готов к проверке", "Готов к отправке"];
 const urgentReturn = (row) => row.returnDays != null && row.returnDays <= 5;
 const hasIncoming = (row) => row.original > 0 || row.replacement > 0;
 const canViewIncoming = (row) => Boolean(row.productId) && hasIncoming(row);
@@ -89,7 +90,7 @@ function lines(columns, rows, title) {
   return table;
 }
 
-export function createRepairOrderView(productPricing) {
+export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
   const dialog = element("dialog", undefined, "repair-order");
   dialog.setAttribute("aria-labelledby", "repair-order-title");
   dialog.innerHTML = `
@@ -106,6 +107,14 @@ export function createRepairOrderView(productPricing) {
       <button type="button" class="btn btn-light repair-order-retry" hidden>Повторить</button>
       <div class="repair-order-details" hidden>
         <dl class="repair-order-facts"></dl>
+        <div class="repair-order-status-bar" hidden>
+          <div class="repair-order-status-bar__info">
+            <span class="repair-order-status-bar__label">Смена статуса:</span>
+            <span class="repair-order-status-bar__current"></span>
+          </div>
+          <div class="repair-order-status-bar__actions" role="group" aria-label="Изменить статус заказ-наряда"></div>
+          <p class="repair-order-status-feedback" role="status" aria-live="polite"></p>
+        </div>
         <div class="repair-order-tabs" role="tablist" aria-label="Позиции заказ-наряда">
           <button type="button" role="tab" id="repair-order-goods-tab" aria-controls="repair-order-goods"></button>
           <button type="button" role="tab" id="repair-order-work-tab" aria-controls="repair-order-work"></button>
@@ -131,6 +140,10 @@ export function createRepairOrderView(productPricing) {
   const details = dialog.querySelector(".repair-order-details");
   const footer = dialog.querySelector(".repair-order-footer");
   const summary = dialog.querySelector(".repair-order-facts");
+  const statusBar = dialog.querySelector(".repair-order-status-bar");
+  const statusCurrent = statusBar.querySelector(".repair-order-status-bar__current");
+  const statusActions = statusBar.querySelector(".repair-order-status-bar__actions");
+  const statusFeedback = statusBar.querySelector(".repair-order-status-feedback");
   const tabList = dialog.querySelector('[role="tablist"]');
   const tabs = [...dialog.querySelectorAll('[role="tab"]')];
   const panels = [...dialog.querySelectorAll('[role="tabpanel"]')];
@@ -208,13 +221,7 @@ export function createRepairOrderView(productPricing) {
   };
   for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment));
 
-  const render = (card, data, requestId, canOpenProductCards) => {
-    const source = `/api/repairs/refresh/${requestId}`;
-    const supplySource = `${source}/incoming`;
-    const cardUrl = canOpenProductCards
-      ? (row) => row.id ? `${source}/products/${row.id}${row.cardProof ? "?grant=" + row.cardProof : ""}` : null
-      : undefined;
-    showHeading(card);
+  const renderFacts = (card, data) => {
     facts(summary, [
       ["Покупатель", data.customer || card.counterpartyName || card.vehicleName || missing],
       ...(data.contract ? [["Договор", data.contract]] : []),
@@ -223,7 +230,69 @@ export function createRepairOrderView(productPricing) {
       ...(card.contactPhone ? [["Телефон контрагента", card.contactPhone]] : []),
       ...(data.keySlot ? [["Ячейка для ключей", number.format(data.keySlot)]] : []),
       ["Ответственный", card.responsibleFio || missing],
+      ...(card.status ? [["Статус", card.status]] : []),
     ]);
+  };
+
+  const renderStatusBar = (view, card, data, canChangeStatus) => {
+    statusBar.hidden = !canChangeStatus || !onStatusChange;
+    statusFeedback.textContent = "";
+    delete statusFeedback.dataset.tone;
+    if (statusBar.hidden) {
+      statusActions.replaceChildren();
+      return;
+    }
+    const paint = (currentCard, saving = false) => {
+      const text = currentCard.status || missing;
+      statusCurrent.textContent = text;
+      const normalized = text.trim().toLocaleLowerCase("ru-RU");
+      statusCurrent.dataset.tone = normalized === "готов к проверке" ? "review"
+        : normalized === "готов к отправке" ? "send"
+        : normalized === "обратить внимание" ? "attention"
+        : "default";
+      statusActions.replaceChildren(...statusTargets.map((target) => {
+        const isCurrent = normalized === target.toLocaleLowerCase("ru-RU");
+        const button = element("button", target, "repair-order-status-btn");
+        button.type = "button";
+        button.dataset.repairStatusTarget = target;
+        button.setAttribute("aria-pressed", String(isCurrent));
+        button.disabled = saving || isCurrent;
+        button.addEventListener("click", async () => {
+          if (current !== view) return;
+          paint(view.card, true);
+          statusFeedback.textContent = "Сохраняем статус в 1С…";
+          statusFeedback.dataset.tone = "loading";
+          const outcome = await onStatusChange(view.card, target);
+          if (current !== view) return;
+          if (!outcome?.ok) {
+            paint(view.card, false);
+            statusFeedback.textContent = outcome?.message || "Не удалось изменить статус заказ-наряда.";
+            statusFeedback.dataset.tone = "error";
+            return;
+          }
+          const updatedCard = outcome.result?.repair ?? { ...view.card, status: outcome.result?.status ?? target };
+          view.card = updatedCard;
+          renderFacts(updatedCard, data);
+          paint(updatedCard, false);
+          statusFeedback.textContent = `Статус изменён: «${updatedCard.status}».`;
+          statusFeedback.dataset.tone = "success";
+        });
+        return button;
+      }));
+    };
+    paint(card, false);
+  };
+
+  const render = (view, card, data, requestId, canOpenProductCards, canChangeStatus) => {
+    const source = `/api/repairs/refresh/${requestId}`;
+    const supplySource = `${source}/incoming`;
+    const cardUrl = canOpenProductCards
+      ? (row) => row.id ? `${source}/products/${row.id}${row.cardProof ? "?grant=" + row.cardProof : ""}` : null
+      : undefined;
+    view.card = card;
+    showHeading(card);
+    renderFacts(card, data);
+    renderStatusBar(view, card, data, canChangeStatus);
     const goods = data.goods.length;
     const work = data.work.length;
     tabs[0].textContent = `Товары (${goods})`;
@@ -320,7 +389,7 @@ export function createRepairOrderView(productPricing) {
       const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId);
       if (!card) throw new Error("Заказ-наряд больше недоступен.");
       if (!refresh.details) throw new Error("Для открытия формы требуется обновить расширение 1С.");
-      render(card, refresh.details, requestId, refresh.canOpenProductCards === true);
+      render(view, card, refresh.details, requestId, refresh.canOpenProductCards === true, refresh.canChangeStatus === true);
     } catch (error) {
       if (current !== view) return;
       cancel(view.route);
@@ -344,6 +413,9 @@ export function createRepairOrderView(productPricing) {
     dialog.close();
     panels.forEach((panel) => panel.replaceChildren());
     summary.replaceChildren();
+    statusBar.hidden = true;
+    statusActions.replaceChildren();
+    statusFeedback.textContent = "";
     totals.replaceChildren();
     view.trigger.focus({ preventScroll: true });
   };
