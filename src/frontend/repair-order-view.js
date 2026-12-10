@@ -2,6 +2,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productCardButton } from "./product-card.js?v=hid-scan-2";
 import { productRowActions } from "./product-row-actions.js";
+import { createRepairHistoryDialog } from "./customer-history-view.js?v=customers-1";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -64,7 +65,9 @@ function summarizePerformers(workRows) {
 function facts(container, entries) {
   container.replaceChildren(...entries.map(([label, value, className]) => {
     const item = element("div", undefined, className);
-    item.append(element("dt", label), element("dd", value));
+    const dd = element("dd");
+    dd.append(value);
+    item.append(element("dt", label), dd);
     return item;
   }));
 }
@@ -138,7 +141,7 @@ function lines(columns, rows, title) {
   return table;
 }
 
-export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
+export function createRepairOrderView(productPricing, { onStatusChange, onOpenCustomerHistory } = {}) {
   const dialog = element("dialog", undefined, "repair-order");
   dialog.setAttribute("aria-labelledby", "repair-order-title");
   dialog.innerHTML = `
@@ -173,6 +176,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
       <button type="button" class="btn btn-light repair-order-retry" hidden>Повторить</button>
       <div class="repair-order-details" hidden>
         <dl class="repair-order-facts"></dl>
+        <div class="repair-order-history-bar" hidden></div>
         <div class="repair-order-body">
           <div class="repair-order-tabs" role="tablist" aria-label="Позиции заказ-наряда">
             <button type="button" role="tab" id="repair-order-goods-tab" aria-controls="repair-order-goods"></button>
@@ -194,12 +198,14 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
     </footer>`;
   document.body.append(dialog);
   const popover = createIncomingPopover(dialog, "repair-order-incoming", productCardButton);
+  const inlineHistoryDialog = createRepairHistoryDialog({ productPricing });
   const back = dialog.querySelector(".repair-order-back");
   const status = dialog.querySelector(".repair-order-status");
   const retry = dialog.querySelector(".repair-order-retry");
   const details = dialog.querySelector(".repair-order-details");
   const footer = dialog.querySelector(".repair-order-footer");
   const summary = dialog.querySelector(".repair-order-facts");
+  const historyBar = dialog.querySelector(".repair-order-history-bar");
   const statusCurrent = dialog.querySelector(".repair-order-status-bar__current");
   const statusBar = dialog.querySelector(".repair-order-status-bar");
   const statusActions = statusBar.querySelector(".repair-order-status-bar__actions");
@@ -310,16 +316,86 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
   };
   for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment));
 
-  const renderFacts = (card, data) => {
+  const renderFacts = (card, data, requestId, canOpenCustomers) => {
+    const customerLabel = data.customer || card.counterpartyName || card.vehicleName || missing;
+    const customerId = data.customerId || card.counterpartyId || "";
+    const contractId = data.contractId || (data.contract ? card.contractId || "" : "");
+    const hasContract = Boolean(contractId && data.contract);
+
+    const openHistory = (scope, trigger) => {
+      if (!customerId) return;
+      if (canOpenCustomers && typeof onOpenCustomerHistory === "function") {
+        const target = {
+          customerId,
+          contractId: scope === "contract" && hasContract ? contractId : "",
+          customerName: customerLabel,
+          returnTo: { type: "activeRepair", documentId: card.documentId, number: card.number },
+        };
+        close();
+        onOpenCustomerHistory(target);
+        return;
+      }
+      inlineHistoryDialog.open({
+        baseUrl: `/api/repairs/refresh/${requestId}/history`,
+        scope: scope === "contract" && hasContract ? "contract" : "customer",
+        customerName: customerLabel,
+        contractName: data.contract || "",
+        hasContract,
+        trigger,
+      });
+    };
+
+    let customerValue = customerLabel;
+    if (customerId) {
+      const btn = element("button", customerLabel, "repair-order-fact-link");
+      btn.type = "button";
+      btn.title = "Открыть товары и работы покупателя";
+      btn.addEventListener("click", () => openHistory("customer", btn));
+      customerValue = btn;
+    }
+
+    let contractValue = data.contract;
+    if (hasContract) {
+      const btn = element("button", data.contract, "repair-order-fact-link");
+      btn.type = "button";
+      btn.title = "Открыть товары и работы по договору";
+      btn.addEventListener("click", () => openHistory("contract", btn));
+      contractValue = btn;
+    }
+
     facts(summary, [
-      ["Покупатель", data.customer || card.counterpartyName || card.vehicleName || missing],
-      ...(data.contract ? [["Договор", data.contract]] : []),
+      ["Покупатель", customerValue],
+      ...(data.contract ? [["Договор", contractValue]] : []),
       ...(data.mileage ? [["Пробег", `${number.format(data.mileage)} км`]] : []),
       ...(data.vin ? [["VIN", data.vin]] : []),
       ...(card.contactPhone ? [["Телефон контрагента", card.contactPhone]] : []),
       ...(data.keySlot ? [["Ячейка для ключей", number.format(data.keySlot)]] : []),
       ["Ответственный", card.responsibleFio || missing],
     ]);
+
+    historyBar.replaceChildren();
+    if (customerId) {
+      if (hasContract) {
+        const contractBtn = element("button", "История по договору", "repair-order-history-btn repair-order-history-btn--primary");
+        contractBtn.type = "button";
+        contractBtn.dataset.repairHistoryScope = "contract";
+        contractBtn.addEventListener("click", () => openHistory("contract", contractBtn));
+        const customerBtn = element("button", "История покупателя", "repair-order-history-btn");
+        customerBtn.type = "button";
+        customerBtn.dataset.repairHistoryScope = "customer";
+        customerBtn.addEventListener("click", () => openHistory("customer", customerBtn));
+        historyBar.append(contractBtn, customerBtn);
+      } else {
+        const customerBtn = element("button", "Товары и работы покупателя", "repair-order-history-btn repair-order-history-btn--primary");
+        customerBtn.type = "button";
+        customerBtn.dataset.repairHistoryScope = "customer";
+        customerBtn.addEventListener("click", () => openHistory("customer", customerBtn));
+        historyBar.append(customerBtn);
+      }
+      historyBar.hidden = false;
+    } else {
+      historyBar.hidden = true;
+    }
   };
 
   const renderStatusBar = (view, card, canChangeStatus) => {
@@ -501,7 +577,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
     );
   };
 
-  const render = (view, card, data, requestId, canOpenProductCards, canChangeStatus) => {
+  const render = (view, card, data, requestId, canOpenProductCards, canChangeStatus, canOpenCustomers) => {
     const source = `/api/repairs/refresh/${requestId}`;
     const supplySource = `${source}/incoming`;
     const cardUrl = canOpenProductCards
@@ -509,7 +585,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
       : undefined;
     view.card = card;
     showHeading(card);
-    renderFacts(card, data);
+    renderFacts(card, data, requestId, canOpenCustomers);
     renderStatusBar(view, card, canChangeStatus);
     const goods = data.goods.length;
     const work = data.work.length;
@@ -612,7 +688,7 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
       const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId);
       if (!card) throw new Error("Заказ-наряд больше недоступен.");
       if (!refresh.details) throw new Error("Для открытия формы требуется обновить расширение 1С.");
-      render(view, card, refresh.details, requestId, refresh.canOpenProductCards === true, refresh.canChangeStatus === true);
+      render(view, card, refresh.details, requestId, refresh.canOpenProductCards === true, refresh.canChangeStatus === true, refresh.canOpenCustomers === true);
     } catch (error) {
       if (current !== view) return;
       cancel(view.route);
@@ -633,9 +709,12 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
     view.controller.abort();
     cancel(view.route);
     popover.close();
+    inlineHistoryDialog.close();
     dialog.close();
     panels.forEach((panel) => panel.replaceChildren());
     summary.replaceChildren();
+    historyBar.replaceChildren();
+    historyBar.hidden = true;
     statusCurrent.textContent = "";
     statusCurrent.hidden = true;
     statusBar.hidden = true;

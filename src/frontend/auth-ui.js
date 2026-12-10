@@ -39,7 +39,7 @@ const messageFor = async (response, fallback) => {
 const positionsUi = setupUserPositions(messageFor);
 
 const accessLabel = (user) => user.isAdmin ? "Администратор" : user.permissions.map((permission) => ({
-  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи", personnel: "Персонал",
+  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи", customers: "Покупатели", personnel: "Персонал",
 }[permission] ?? permission)).join(", ") || "Нет доступа";
 
 const applyAccess = (user) => {
@@ -51,6 +51,7 @@ const applyAccess = (user) => {
   const canNomenclature = user?.isAdmin || user?.permissions?.includes("nomenclature");
   const canPurchase = user?.isAdmin || user?.permissions?.includes("purchasing");
   const canSales = user?.isAdmin || user?.permissions?.includes("sales");
+  const canCustomers = user?.isAdmin || user?.permissions?.includes("customers");
   const canPersonnel = user?.isAdmin || user?.permissions?.includes("personnel");
   const singleForm = !user?.isAdmin && user?.permissions?.length === 1;
   const functionTabs = document.querySelector(".function-tabs");
@@ -62,6 +63,7 @@ const applyAccess = (user) => {
   const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
   const purchasingTab = document.querySelector("#purchasing-function-tab");
   const salesTab = document.querySelector("#sales-function-tab");
+  const customersTab = document.querySelector("#customers-function-tab");
   const personnelTab = document.querySelector("#personnel-function-tab");
   const markupSection = document.querySelector("#markup-function");
   const applicabilitySection = document.querySelector("#applicability-function");
@@ -69,6 +71,7 @@ const applyAccess = (user) => {
   const nomenclatureSection = document.querySelector("#nomenclature-function");
   const purchasingSection = document.querySelector("#purchasing-function");
   const salesSection = document.querySelector("#sales-function");
+  const customersSection = document.querySelector("#customers-function");
   const personnelSection = document.querySelector("#personnel-function");
   if (markupTab) markupTab.hidden = !canMarkup;
   if (applicabilityTab) applicabilityTab.hidden = !canApplicability;
@@ -76,6 +79,7 @@ const applyAccess = (user) => {
   if (nomenclatureTab) nomenclatureTab.hidden = !canNomenclature;
   if (purchasingTab) purchasingTab.hidden = !canPurchase;
   if (salesTab) salesTab.hidden = !canSales;
+  if (customersTab) customersTab.hidden = !canCustomers;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
   if (markupSection) markupSection.hidden = !canMarkup;
   if (applicabilitySection) applicabilitySection.hidden = !canApplicability;
@@ -83,6 +87,7 @@ const applyAccess = (user) => {
   if (nomenclatureSection) nomenclatureSection.hidden = !canNomenclature;
   if (purchasingSection) purchasingSection.hidden = !canPurchase;
   if (salesSection) salesSection.hidden = !canSales;
+  if (customersSection) customersSection.hidden = !canCustomers;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
   const settingsToggle = document.querySelector("#settings-toggle");

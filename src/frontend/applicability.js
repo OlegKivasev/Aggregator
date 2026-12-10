@@ -5,11 +5,12 @@ import { applicabilityFileMaxBytes, decodeApplicabilityFile, parseApplicabilityF
 import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapRepairs } from "./repairs-ui.js?v=repairs-redesign-1";
+import { bootstrapRepairs } from "./repairs-ui.js?v=customers-1";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=hid-scan-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=supplier-export-2";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
+import { bootstrapCustomers } from "./customers-ui.js?v=customers-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -26,9 +27,26 @@ const productPricing = {
     document.dispatchEvent(new CustomEvent("aggregator-pricing-search", { detail: article }));
   },
 };
+const customersFunction = document.querySelector("#customers-function");
+const customersTab = document.querySelector("#customers-function-tab");
+let customersUi;
 const repairsUi = bootstrapRepairs({
   onActiveEmpty: () => document.querySelector(".function-tab:not([hidden])")?.click(),
   productPricing,
+  onOpenCustomerHistory: (target) => {
+    if (!customersTab || customersTab.hidden) return;
+    setActiveFunction("customers");
+    customersUi?.openFromRepair(target);
+  },
+});
+customersUi = bootstrapCustomers(customersFunction, {
+  productPricing,
+  onReturnToRepair: (ctx) => {
+    if (!repairsTab || repairsTab.hidden) return;
+    setActiveFunction("repairs");
+    if (ctx?.type === "archiveOrder") repairsUi.openArchiveById(ctx.documentId);
+    else if (ctx?.documentId) repairsUi.openRepairById(ctx.documentId);
+  },
 });
 const nomenclatureFunction = document.querySelector("#nomenclature-function");
 const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
@@ -208,7 +226,7 @@ const getActiveTab = () => tabs.find((tab) => tab.id === activeTabId);
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", sales: "sales", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", sales: "sales", customers: "customers", personnel: "personnel" };
   if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
     name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
   }
@@ -219,6 +237,7 @@ const setActiveFunction = (name) => {
     ["nomenclature", nomenclatureFunction, nomenclatureTab],
     ["purchasing", purchasingFunction, purchasingTab],
     ["sales", salesFunction, salesTab],
+    ["customers", customersFunction, customersTab],
     ["personnel", personnelFunction, personnelTab],
   ]) {
     section.hidden = name !== key;
@@ -239,6 +258,7 @@ const setActiveFunction = (name) => {
   supplierOrdersUi.setActive(name);
   personnelUi.setActive(name);
   salesUi.setActive(name);
+  customersUi?.setActive(name === "customers");
 };
 
 const setFeedback = (message, tone = "error") => {
@@ -1550,6 +1570,7 @@ nomenclatureTab.addEventListener("click", () => setActiveFunction("nomenclature"
 purchasingTab.addEventListener("click", () => setActiveFunction("purchasing"));
 personnelTab.addEventListener("click", () => setActiveFunction("personnel"));
 salesTab.addEventListener("click", () => setActiveFunction("sales"));
+customersTab.addEventListener("click", () => setActiveFunction("customers"));
 newApplicabilityTabButton.addEventListener("click", addTab);
 listButton.addEventListener("click", () => openDocumentModal());
 multiListButton.addEventListener("click", openGroupDocument);
@@ -2095,7 +2116,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "sales", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "sales", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }

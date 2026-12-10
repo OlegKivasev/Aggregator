@@ -11,6 +11,14 @@ import { NomenclatureError, parseUuid } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { serveIncoming, serveProductCard } from "./nomenclature.ts";
 import { parseProductCardRequest, productCardForRepair } from "../nomenclature/product-card-contract.ts";
+import {
+  customerDocumentForUser,
+  customersHistoryForUser,
+  parseArchiveOrdersParams,
+  parseLimitParam,
+  parseOffsetParam,
+  parseSearchQueryParam,
+} from "../customers/customers-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
@@ -23,6 +31,7 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 });
 
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
+const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("customers");
 const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(user?.oneCUser && (user.isAdmin || user.canChangeRepairStatus === true));
 
 export async function serveRepairs(
@@ -47,16 +56,27 @@ export async function serveRepairs(
   const refreshRoute = /^\/api\/repairs\/refresh(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname);
   const incomingRoute = /^\/api\/repairs\/refresh\/([a-f0-9-]{36})\/incoming$/.exec(url.pathname);
   const productRoute = /^\/api\/repairs\/refresh\/([a-f0-9-]{36})\/products\/([a-f0-9-]{36})$/.exec(url.pathname);
+  const refreshHistoryRoute = /^\/api\/repairs\/refresh\/([a-f0-9-]{36})\/history$/.exec(url.pathname);
+  const refreshHistoryDocRoute = /^\/api\/repairs\/refresh\/([a-f0-9-]{36})\/history\/documents\/([a-f0-9-]{36})$/.exec(url.pathname);
+  const archiveListRoute = url.pathname === "/api/repairs/archive";
+  const archiveDocRoute = /^\/api\/repairs\/archive\/([a-f0-9-]{36})$/i.exec(url.pathname);
+  const archiveHistoryRoute = /^\/api\/repairs\/archive\/([a-f0-9-]{36})\/history$/i.exec(url.pathname);
+  const archiveHistoryDocRoute = /^\/api\/repairs\/archive\/([a-f0-9-]{36})\/history\/documents\/([a-f0-9-]{36})$/i.exec(url.pathname);
   const statusRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/status$/i.exec(url.pathname);
   const integration = importCard || checkStatus || saveStatuses || clearProduction || workerRequests || workerResults;
-  if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute && !statusRoute && url.pathname !== "/api/repairs") return false;
+  if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute
+    && !refreshHistoryRoute && !refreshHistoryDocRoute
+    && !archiveListRoute && !archiveDocRoute && !archiveHistoryRoute && !archiveHistoryDocRoute
+    && !statusRoute && url.pathname !== "/api/repairs") return false;
   response.setHeader("Cache-Control", "no-store");
   let resultWaitSeconds = 0;
   if (listStatuses && url.search) {
     serveJson(response, 400, { message: "Параметры URL не поддерживаются." });
     return true;
   }
-  if (!integration) {
+  const hasOwnQueryValidation = archiveListRoute || Boolean(refreshHistoryRoute) || Boolean(refreshHistoryDocRoute)
+    || Boolean(archiveHistoryRoute) || Boolean(archiveHistoryDocRoute);
+  if (!integration && !hasOwnQueryValidation) {
     const searchKeys = [...url.searchParams.keys()];
     const supportsWait = Boolean(refreshRoute?.[1]) && request.method === "GET";
     if (searchKeys.some((key) => !(supportsWait && key === "waitSeconds")
@@ -133,8 +153,256 @@ export async function serveRepairs(
   const hasProductGrant = (refreshId: string, id: string, grant: string | null) =>
     secret && grant !== null && /^[A-Za-z0-9_-]{43}$/.test(grant) &&
     timingSafeEqual(Buffer.from(grant), Buffer.from(productGrant(refreshId, id)));
+  const historyDocGrant = (contextId: string, docId: string, docKind: "order" | "receipt") => secret
+    ? createHmac("sha256", secret).update(JSON.stringify(["repair-history-doc", contextId, ownerId, docId, docKind])).digest("base64url")
+    : undefined;
+  const hasHistoryDocGrant = (contextId: string, docId: string, docKind: "order" | "receipt", grant: string | null) => {
+    if (!secret) return true;
+    const expected = historyDocGrant(contextId, docId, docKind);
+    return Boolean(expected && grant !== null && /^[A-Za-z0-9_-]{43}$/.test(grant)
+      && timingSafeEqual(Buffer.from(grant), Buffer.from(expected)));
+  };
+  const currentRepairsPermissionUser = () => {
+    if (!readCurrentUser) return user;
+    const current = readCurrentUser();
+    if (!current || current.id !== ownerId || (!current.isAdmin && !current.permissions.includes("repairs"))) {
+      throw new RepairRefreshError(403, "Нет доступа к разделу «Заказ-наряды».");
+    }
+    return current;
+  };
   try {
-    if (saveStatuses) {
+    if (archiveListRoute) {
+      currentRepairsPermissionUser();
+      const job = parseArchiveOrdersParams(url.searchParams);
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadCustomers(job, abort.signal);
+        if (response.destroyed) return true;
+        const current = currentRepairsPermissionUser();
+        if (result.view !== "archiveOrders") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить архив заказов.");
+        response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="list"`);
+        serveJson(response, 200, {
+          ...result,
+          canOpenCustomers: canReadCustomers(current),
+          canOpenProductCards: canReadProductCards(current),
+        });
+      } finally { response.removeListener("close", stop); }
+    } else if (archiveDocRoute) {
+      currentRepairsPermissionUser();
+      const documentId = parseUuid(archiveDocRoute[1]);
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadCustomers({
+          view: "document",
+          documentId,
+          documentType: "order",
+          requireCompleted: true,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const current = currentRepairsPermissionUser();
+        if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ архива.");
+        response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="document"`);
+        if (!result.found) {
+          serveJson(response, 404, { message: "Завершённый заказ не найден в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ...customerDocumentForUser(result, current?.repairVisibility),
+            canOpenCustomers: canReadCustomers(current),
+            canOpenProductCards: canReadProductCards(current),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (archiveHistoryRoute) {
+      currentRepairsPermissionUser();
+      const archiveDocumentId = parseUuid(archiveHistoryRoute[1]);
+      const allowed = new Set(["scope", "query", "goodsOffset", "worksOffset", "limit"]);
+      for (const key of url.searchParams.keys()) {
+        if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр истории.");
+      }
+      const rawScope = url.searchParams.get("scope") ?? "customer";
+      if (rawScope !== "customer" && rawScope !== "contract") {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректная область истории.");
+      }
+      const query = parseSearchQueryParam(url.searchParams.get("query"));
+      const goodsOffset = parseOffsetParam(url.searchParams.get("goodsOffset"), 10_000);
+      const worksOffset = parseOffsetParam(url.searchParams.get("worksOffset"), 10_000);
+      const limit = parseLimitParam(url.searchParams.get("limit"), 500, 500);
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadCustomers({
+          view: "history",
+          scope: rawScope,
+          archiveDocumentId,
+          ...(query ? { query } : {}),
+          ...(goodsOffset ? { goodsOffset } : {}),
+          ...(worksOffset ? { worksOffset } : {}),
+          limit,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const current = currentRepairsPermissionUser();
+        if (result.view !== "history") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить историю покупателя.");
+        response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="history"`);
+        if (!result.found) {
+          serveJson(response, 404, { message: "История по заказу не найдена в 1С." });
+        } else {
+          const projected = customersHistoryForUser(result, current?.repairVisibility);
+          const withGrant = <T extends { documentId: string; documentType: "workOrder" | "order" | "receipt" }>(row: T) => {
+            const grant = historyDocGrant(archiveDocumentId, row.documentId, row.documentType === "receipt" ? "receipt" : "order");
+            return grant ? { ...row, docProof: grant } : row;
+          };
+          serveJson(response, 200, {
+            ...projected,
+            goods: projected.goods.map(withGrant),
+            works: projected.works.map(withGrant),
+            canOpenProductCards: canReadProductCards(current),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (archiveHistoryDocRoute) {
+      currentRepairsPermissionUser();
+      const archiveDocumentId = parseUuid(archiveHistoryDocRoute[1]);
+      const targetDocId = parseUuid(archiveHistoryDocRoute[2]);
+      const allowed = new Set(["type", "grant"]);
+      for (const key of url.searchParams.keys()) {
+        if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр документа.");
+      }
+      const rawType = url.searchParams.get("type") ?? "order";
+      if (rawType !== "order" && rawType !== "receipt") {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректный тип документа.");
+      }
+      if (!hasHistoryDocGrant(archiveDocumentId, targetDocId, rawType, url.searchParams.get("grant"))) {
+        throw new RepairRefreshError(404, "Документ недоступен в истории этого заказа.");
+      }
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadCustomers({
+          view: "document",
+          documentId: targetDocId,
+          documentType: rawType,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const current = currentRepairsPermissionUser();
+        if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ.");
+        response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="historyDoc"`);
+        if (!result.found) {
+          serveJson(response, 404, { message: "Документ не найден в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ...customerDocumentForUser(result, current?.repairVisibility),
+            canOpenProductCards: canReadProductCards(current),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (refreshHistoryRoute) {
+      const refreshId = refreshHistoryRoute[1];
+      const refresh = repository.refreshes.get(refreshId, ownerId, access);
+      const orderDetails = refresh.details;
+      if (!orderDetails?.customerId) {
+        throw new RepairRefreshError(404, "Данные покупателя недоступны. Обновите расширение 1С и откройте заказ-наряд заново.");
+      }
+      const allowed = new Set(["scope", "query", "goodsOffset", "worksOffset", "limit"]);
+      for (const key of url.searchParams.keys()) {
+        if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр истории.");
+      }
+      const rawScope = url.searchParams.get("scope") ?? (orderDetails.contractId ? "contract" : "customer");
+      if (rawScope !== "customer" && rawScope !== "contract") {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректная область истории.");
+      }
+      const useContract = rawScope === "contract" && Boolean(orderDetails.contractId);
+      const query = parseSearchQueryParam(url.searchParams.get("query"));
+      const goodsOffset = parseOffsetParam(url.searchParams.get("goodsOffset"), 10_000);
+      const worksOffset = parseOffsetParam(url.searchParams.get("worksOffset"), 10_000);
+      const limit = parseLimitParam(url.searchParams.get("limit"), 500, 500);
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadCustomers({
+          view: "history",
+          scope: useContract ? "contract" : "customer",
+          customerId: orderDetails.customerId,
+          ...(useContract && orderDetails.contractId ? { contractId: orderDetails.contractId } : {}),
+          ...(query ? { query } : {}),
+          ...(goodsOffset ? { goodsOffset } : {}),
+          ...(worksOffset ? { worksOffset } : {}),
+          limit,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const current = userForVisibleOrder(refresh.repairs![0].documentId);
+        if (result.view !== "history") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить историю покупателя.");
+        response.setHeader("Server-Timing", `repairs-history;dur=${(performance.now() - started).toFixed(1)}`);
+        if (!result.found) {
+          serveJson(response, 404, { message: "История покупателя не найдена в 1С." });
+        } else {
+          const projected = customersHistoryForUser(result, current?.repairVisibility);
+          const withGrant = <T extends { documentId: string; documentType: "workOrder" | "order" | "receipt" }>(row: T) => {
+            const grant = historyDocGrant(refreshId, row.documentId, row.documentType === "receipt" ? "receipt" : "order");
+            return grant ? { ...row, docProof: grant } : row;
+          };
+          serveJson(response, 200, {
+            ...projected,
+            goods: projected.goods.map(withGrant),
+            works: projected.works.map(withGrant),
+            canOpenProductCards: canReadProductCards(current),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (refreshHistoryDocRoute) {
+      const refreshId = refreshHistoryDocRoute[1];
+      const targetDocId = parseUuid(refreshHistoryDocRoute[2]);
+      const refresh = repository.refreshes.get(refreshId, ownerId, access);
+      const orderDetails = refresh.details;
+      if (!orderDetails?.customerId) {
+        throw new RepairRefreshError(404, "Заказ-наряд недоступен. Откройте заказ-наряд заново.");
+      }
+      const allowed = new Set(["type", "grant"]);
+      for (const key of url.searchParams.keys()) {
+        if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр документа.");
+      }
+      const rawType = url.searchParams.get("type") ?? "order";
+      if (rawType !== "order" && rawType !== "receipt") {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректный тип документа.");
+      }
+      if (!hasHistoryDocGrant(refreshId, targetDocId, rawType, url.searchParams.get("grant"))) {
+        throw new RepairRefreshError(404, "Документ недоступен в истории этого заказ-наряда.");
+      }
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadCustomers({
+          view: "document",
+          documentId: targetDocId,
+          documentType: rawType,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const current = userForVisibleOrder(refresh.repairs![0].documentId);
+        if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ.");
+        if (!result.found || !result.document || result.document.customerId !== orderDetails.customerId) {
+          serveJson(response, 404, { message: "Документ не найден." });
+        } else {
+          response.setHeader("Server-Timing", `repairs-history;dur=${(performance.now() - started).toFixed(1)};desc="document"`);
+          serveJson(response, 200, {
+            ...customerDocumentForUser(result, current?.repairVisibility),
+            canOpenProductCards: canReadProductCards(current),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (saveStatuses) {
       const payload = await readJsonBody(request, 128 * 1024) as Record<string, unknown> | null;
       if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== 1 || !("statuses" in payload)) {
         throw new RequestBodyError(400, "Укажите список статусов заказ-нарядов.");
@@ -296,6 +564,7 @@ export async function serveRepairs(
             const current = currentOrderUser();
             serveJson(response, 200, { refresh: refresh.details
               ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current),
+                canOpenCustomers: canReadCustomers(current),
                 ...(canChangeRepairStatus(current) && Boolean(refresh.repairs?.[0]?.counterpartyName) ? { canChangeStatus: true } : {}) }
               : refresh });
           }
@@ -333,6 +602,7 @@ export async function serveRepairs(
         : statuses !== undefined && !access.allOpen ? { showStatus: false, showAssignee: false } : undefined;
       serveJson(response, 200, { repairs, ...(unverified.length ? { unverified } : {}), ...(access.allOpen ? { allOpen: true } : {}),
         ...(canChangeRepairStatus(user) ? { canChangeStatus: true } : {}),
+        ...(canReadCustomers(user) ? { canOpenCustomers: true } : {}),
         ...(repairView ? { repairView } : {}) });
     }
   } catch (error) {

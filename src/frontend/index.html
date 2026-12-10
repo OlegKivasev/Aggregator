@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
+    <link rel="stylesheet" href="/customers.css?v=customers-1" />
     <link rel="stylesheet" href="/ny-theme.css?v=cart-actions-1" />
   </head>
   <body>
@@ -105,6 +106,7 @@
         <button type="button" class="function-tab" id="nomenclature-function-tab" aria-controls="nomenclature-function" aria-selected="false" hidden>Номенклатура</button>
         <button type="button" class="function-tab" id="purchasing-function-tab" aria-controls="purchasing-function" aria-selected="false" hidden>Закупки</button>
         <button type="button" class="function-tab" id="sales-function-tab" aria-controls="sales-function" aria-selected="false" hidden>Продажи</button>
+        <button type="button" class="function-tab" id="customers-function-tab" aria-controls="customers-function" aria-selected="false" hidden>Покупатели</button>
         <button type="button" class="function-tab" id="personnel-function-tab" aria-controls="personnel-function" aria-selected="false" hidden>Персонал</button>
         <button type="button" class="function-tab" id="repairs-function-tab" aria-controls="repairs-function" aria-selected="false" hidden>Заказ-наряды</button>
       </nav>
@@ -1098,11 +1100,95 @@
           </footer>
         </dialog>
       </section>
+      <section id="customers-function" class="card border-0 shadow-sm" aria-labelledby="customers-title" hidden>
+        <div id="customers-list-view">
+          <header class="customers-header">
+            <div class="customers-header__title">
+              <h2 id="customers-title">Покупатели</h2>
+              <span class="customers-count-badge" id="customers-total-count" hidden>0</span>
+            </div>
+            <div class="sales-header__actions">
+              <button type="button" class="sales-btn sales-btn--icon" id="customers-refresh-btn" aria-label="Обновить список покупателей" title="Обновить список покупателей">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M20 7v5h-5M4 17v-5h5"/>
+                  <path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/>
+                </svg>
+              </button>
+            </div>
+          </header>
+          <div class="customers-toolbar">
+            <div class="customers-toolbar__left">
+              <div class="customers-segmented" role="group" aria-label="Тип покупателей">
+                <button type="button" class="customers-segmented__btn" data-customer-type="all" aria-pressed="true">Все</button>
+                <button type="button" class="customers-segmented__btn" data-customer-type="individual" aria-pressed="false">Физ. лица</button>
+                <button type="button" class="customers-segmented__btn" data-customer-type="legal" aria-pressed="false">Юр. лица</button>
+              </div>
+              <label class="customers-toggle-check">
+                <input type="checkbox" id="customers-include-inactive">
+                <span>Показать недействительных</span>
+              </label>
+            </div>
+            <div class="customers-search">
+              <svg class="customers-search__icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.5"/>
+                <path d="M13.5 13.5L17 17" stroke-linecap="round"/>
+              </svg>
+              <input id="customers-search-input" type="search" autocomplete="off" placeholder="Поиск по названию, госномеру, VIN, телефону, ИНН, договору…" aria-label="Поиск покупателей">
+              <button type="button" class="customers-search__clear" id="customers-search-clear" aria-label="Очистить поиск" hidden>×</button>
+            </div>
+          </div>
+          <p class="customers-feedback" id="customers-list-feedback" role="status" aria-live="polite" hidden></p>
+          <div class="customers-table-wrap" id="customers-table-wrap" hidden>
+            <table class="customers-table">
+              <thead>
+                <tr>
+                  <th scope="col">Покупатель</th>
+                  <th scope="col">Контакт / Телефон</th>
+                  <th scope="col">VIN / ИНН</th>
+                  <th scope="col">Договоры</th>
+                </tr>
+              </thead>
+              <tbody id="customers-rows"></tbody>
+            </table>
+          </div>
+          <div class="customers-more-wrap" id="customers-more-wrap" hidden>
+            <button type="button" class="btn btn-light" id="customers-more-btn">Показать ещё</button>
+          </div>
+        </div>
+        <div id="customers-detail-view" hidden>
+          <div class="customers-detail-topbar">
+            <div class="customers-detail-topbar__nav">
+              <button type="button" class="customers-return-repair-btn" id="customers-return-repair-btn" hidden>← Вернуться к заказ-наряду</button>
+              <button type="button" class="customers-back-btn" id="customers-back-btn">← К списку покупателей</button>
+            </div>
+            <button type="button" class="sales-btn sales-btn--icon" id="customers-detail-refresh-btn" aria-label="Обновить данные покупателя" title="Обновить из 1С">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M20 7v5h-5M4 17v-5h5"/>
+                <path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/>
+              </svg>
+            </button>
+          </div>
+          <p class="customers-feedback" id="customers-detail-feedback" role="status" aria-live="polite" hidden></p>
+          <div class="customer-card-hero" id="customers-card-hero" hidden></div>
+          <div class="customer-contracts-panel" id="customers-contracts-panel" hidden>
+            <div class="customer-contracts-panel__head">
+              <h3 class="customer-contracts-panel__title" id="customers-contracts-title">Договоры</h3>
+              <input type="search" class="customer-contracts-filter" id="customers-contracts-filter" placeholder="Фильтр договоров по авто, госномеру, VIN…" aria-label="Фильтр договоров" autocomplete="off" hidden>
+            </div>
+            <div class="customer-contracts-grid" id="customers-contracts-grid"></div>
+          </div>
+          <div id="customers-history-host"></div>
+        </div>
+      </section>
       <section id="repairs-function" class="repairs-function results-panel card border-0 shadow-sm overflow-hidden" aria-labelledby="repairs-title" hidden>
         <header class="results-panel__header card-header bg-white border-0">
           <div class="results-panel__heading">
             <h2 id="repairs-title">Заказ-наряды</h2>
             <span class="panel__meta results-count" id="repairs-count" aria-label="Количество заказ-нарядов" hidden></span>
+            <div class="repairs-mode-switch" id="repairs-mode-switch" role="group" aria-label="Режим заказ-нарядов">
+              <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="active" aria-pressed="true">Активные</button>
+              <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="archive" aria-pressed="false">Архив</button>
+            </div>
             <div class="repairs-client-filter" id="repairs-client-filter" role="group" aria-label="Тип клиентов">
               <button type="button" class="repairs-client-filter__btn" data-client-filter="all" aria-pressed="true">Все<span class="repairs-client-filter__count" data-client-count="all"></span></button>
               <button type="button" class="repairs-client-filter__btn" data-client-filter="legal" aria-pressed="false">Юр. лица<span class="repairs-client-filter__count" data-client-count="legal"></span></button>
@@ -1115,12 +1201,47 @@
           </div>
         </header>
         <p class="repairs-feedback panel__meta" id="repairs-feedback" role="status" aria-live="polite"></p>
-        <div class="results-table repairs-table">
+        <div class="results-table repairs-table" id="repairs-active-table-wrap">
           <table class="table table-hover align-middle mb-0 results-data-table">
             <colgroup><col class="repairs-name-column"><col class="repairs-readiness-column"><col class="repairs-payment-column"></colgroup>
             <thead><tr><th scope="col">Наименование</th><th scope="col">Готовность товаров</th><th scope="col">Оплата</th></tr></thead>
             <tbody id="repairs-rows"></tbody>
           </table>
+        </div>
+        <div id="repairs-archive-view" hidden>
+          <div class="repairs-archive-toolbar">
+            <div class="repairs-archive-toolbar__filters">
+              <div class="customers-segmented" id="repairs-archive-doctype" role="group" aria-label="Тип документа в архиве">
+                <button type="button" class="customers-segmented__btn" data-archive-doctype="all" aria-pressed="true">Все</button>
+                <button type="button" class="customers-segmented__btn" data-archive-doctype="workOrder" aria-pressed="false">Заказ-наряды</button>
+                <button type="button" class="customers-segmented__btn" data-archive-doctype="order" aria-pressed="false">Заказы покупателя</button>
+              </div>
+              <div class="repairs-archive-dates">
+                <span>Период:</span>
+                <input type="date" id="repairs-archive-date-from" aria-label="Дата с">
+                <span>—</span>
+                <input type="date" id="repairs-archive-date-to" aria-label="Дата по">
+                <button type="button" class="repairs-archive-reset" id="repairs-archive-date-reset">Сбросить</button>
+              </div>
+            </div>
+          </div>
+          <div class="results-table repairs-archive-table">
+            <table class="table table-hover align-middle mb-0 results-data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Документ</th>
+                  <th scope="col">Автомобиль / Покупатель</th>
+                  <th scope="col">Ответственный / Состав</th>
+                  <th scope="col" class="is-num">Сумма</th>
+                  <th scope="col">Оплата</th>
+                </tr>
+              </thead>
+              <tbody id="repairs-archive-rows"></tbody>
+            </table>
+          </div>
+          <div class="customers-more-wrap" id="repairs-archive-more-wrap" hidden>
+            <button type="button" class="btn btn-light" id="repairs-archive-more">Показать ещё</button>
+          </div>
         </div>
       </section>
       </div>
@@ -2021,6 +2142,7 @@
           <label><input type="checkbox" value="nomenclature"><span>Номенклатура</span></label>
           <label><input type="checkbox" value="purchasing"><span>Закупки</span></label>
           <label><input type="checkbox" value="sales"><span>Продажи</span></label>
+          <label><input type="checkbox" value="customers"><span>Покупатели</span></label>
           <label><input type="checkbox" value="personnel"><span>Персонал</span></label>
           <label><input type="checkbox" value="repairs"><span>Заказ-наряды</span></label>
         </fieldset>
@@ -2486,7 +2608,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=history-search-2"></script>
-    <script type="module" src="/applicability.js?v=supplier-export-2"></script>
+    <script type="module" src="/applicability.js?v=customers-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>

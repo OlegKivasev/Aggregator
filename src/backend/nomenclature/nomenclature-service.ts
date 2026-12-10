@@ -15,6 +15,7 @@ import type { ProductEditRequest } from "./product-edit-contract.ts";
 import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
 import type { CertificatesRequest } from "../sales/certificates-contract.ts";
 import type { RepairStatusChangeRequest } from "../repairs/repair-status-contract.ts";
+import type { CustomersRequest } from "../customers/customers-contract.ts";
 
 interface SourceRow { id: string; token_hash: string | null; last_seen: number | null }
 interface LookupRow {
@@ -146,7 +147,9 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit?.action === "createProduct" ? "создание номенклатуры"
+        const list = options?.customers?.view === "archiveOrders" ? "архив завершённых заказов"
+          : options?.customers ? "раздел «Покупатели» и историю товаров и работ"
+          : options?.productEdit?.action === "createProduct" ? "создание номенклатуры"
           : options?.repairStatus ? "смену статуса заказ-наряда"
           : options?.productEdit?.action === "writeOffContext"
           || options?.productEdit?.action === "writeOffProduct" ? "списание товаров"
@@ -221,6 +224,12 @@ export class NomenclatureService {
     const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, repairStatus: request });
     if (!page.repairStatus) throw new NomenclatureError(503, "stock_failed", "Не удалось изменить статус заказ-наряда в 1С.");
     return page.repairStatus;
+  }
+
+  async loadCustomers(request: CustomersRequest, signal: AbortSignal) {
+    const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, customers: request });
+    if (!page.customers) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные покупателей из 1С.");
+    return page.customers;
   }
 
   completeStock(token: string | undefined, result: StockResult): void {
