@@ -190,6 +190,9 @@ export async function serveRepairs(
       if (!repository.readableIds([documentId], currentAccess).has(documentId)) {
         throw new RepairRefreshError(404, "Заказ-наряд больше недоступен.");
       }
+      if (!repository.isLegalEntity(documentId)) {
+        throw new RepairRefreshError(403, "Смена статуса доступна только для заказ-нарядов юридических лиц.");
+      }
       const started = performance.now();
       const abort = new AbortController();
       const stop = () => abort.abort();
@@ -293,7 +296,7 @@ export async function serveRepairs(
             const current = currentOrderUser();
             serveJson(response, 200, { refresh: refresh.details
               ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current),
-                ...(canChangeRepairStatus(current) ? { canChangeStatus: true } : {}) }
+                ...(canChangeRepairStatus(current) && Boolean(refresh.repairs?.[0]?.counterpartyName) ? { canChangeStatus: true } : {}) }
               : refresh });
           }
         } finally { response.removeListener("close", stop); }

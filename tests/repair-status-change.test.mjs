@@ -119,7 +119,17 @@ test("senior mechanic with assigned 1C user can change repair status via stock=3
       responsibleFio: "Обычный Механик",
       goodsReadiness: { totalPositions: 2, availablePositions: 2 },
     };
+    const individualOrder = {
+      documentId: randomUUID(),
+      number: "ЗН-002",
+      date: "2026-12-10T08:50:00",
+      vehicleName: "Kia Rio | Е111КХ163",
+      status: "В работе",
+      responsibleFio: "Обычный Механик",
+      goodsReadiness: { totalPositions: 1, availablePositions: 1 },
+    };
     assert.equal((await sendCard(order)).status, 200);
+    assert.equal((await sendCard(individualOrder)).status, 200);
 
     // Without an assigned 1C user, senior mechanic does NOT get canChangeStatus and POST returns 403.
     const listBeforeMapping = await (await request("/api/repairs", { headers: seniorCookie })).json();
@@ -162,6 +172,14 @@ test("senior mechanic with assigned 1C user can change repair status via stock=3
 
     const listAfterMapping = await (await request("/api/repairs", { headers: seniorCookie })).json();
     assert.equal(listAfterMapping.canChangeStatus, true);
+
+    // Individual (non-legal) repair orders cannot have their status changed even by senior mechanic with 1C user.
+    const forbiddenIndividual = await request(`/api/repairs/${individualOrder.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, seniorCookie),
+    });
+    assert.equal(forbiddenIndividual.status, 403);
+    assert.match((await forbiddenIndividual.json()).message, /юридических лиц/i);
 
     // Disallowed target statuses are rejected before touching 1C.
     for (const badStatus of ["Завершен", "В работе", "Обратить внимание", ""]) {

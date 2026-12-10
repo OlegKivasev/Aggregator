@@ -1,13 +1,12 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=repairs-status-1";
+import { createRepairOrderView } from "./repair-order-view.js?v=repairs-status-2";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
   ["responsibleFio", "Исполнитель заказа", "repairs-performer-column", "showAssignee"],
 ];
 const orderSignals = new Map([["готов к проверке", "review"], ["обратить внимание", "attention"]]);
-const statusActionTargets = ["Готов к проверке", "Готов к отправке"];
 const clientFilterStorageKey = "autoservice.repairs-client-filter";
 
 const readSavedClientFilter = () => {
@@ -192,7 +191,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     }
   };
 
-  const orderMetaCell = (label, value, highlight, card, field) => {
+  const orderMetaCell = (label, value, highlight, field) => {
     const cell = document.createElement("td");
     const title = document.createElement("span");
     title.className = "repairs-order-meta-label panel__meta";
@@ -202,27 +201,6 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
     else if (field === "status" && value?.toLocaleLowerCase("ru-RU") === "готов к отправке") text.className = "repairs-status-ready-send";
     text.textContent = value ?? "—";
     cell.append(title, text);
-    if (field === "status" && view.canChangeStatus) {
-      const actions = document.createElement("div");
-      actions.className = "repairs-status-actions";
-      actions.setAttribute("role", "group");
-      actions.setAttribute("aria-label", `Сменить статус заказ-наряда ${card.number}`);
-      const busy = pendingStatusIds.has(card.documentId);
-      const currentStatus = (card.status ?? "").trim().toLocaleLowerCase("ru-RU");
-      for (const target of statusActionTargets) {
-        const activeTarget = currentStatus === target.toLocaleLowerCase("ru-RU");
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "repairs-status-action";
-        button.dataset.statusTarget = target;
-        button.textContent = target;
-        button.setAttribute("aria-pressed", String(activeTarget));
-        button.disabled = busy || activeTarget;
-        button.addEventListener("click", () => { void changeRepairStatus(card, target); });
-        actions.append(button);
-      }
-      cell.append(actions);
-    }
     return cell;
   };
 
@@ -407,7 +385,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing } = {}) {
       vehicleCell.append(contact);
     }
     row.append(vehicleCell);
-    for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status", card, field));
+    for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status", field));
     row.append(readinessCell(card.goodsReadiness, card.urgentReturnDays), paymentCell(card));
     return row;
   };

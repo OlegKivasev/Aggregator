@@ -113,6 +113,13 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
             <span class="repair-order-status-bar__current"></span>
           </div>
           <div class="repair-order-status-bar__actions" role="group" aria-label="Изменить статус заказ-наряда"></div>
+          <div class="repair-order-status-confirm" hidden>
+            <span class="repair-order-status-confirm__text"></span>
+            <div class="repair-order-status-confirm__buttons">
+              <button type="button" class="repair-order-status-confirm__yes">Подтвердить</button>
+              <button type="button" class="repair-order-status-confirm__no">Отмена</button>
+            </div>
+          </div>
           <p class="repair-order-status-feedback" role="status" aria-live="polite"></p>
         </div>
         <div class="repair-order-tabs" role="tablist" aria-label="Позиции заказ-наряда">
@@ -143,6 +150,10 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
   const statusBar = dialog.querySelector(".repair-order-status-bar");
   const statusCurrent = statusBar.querySelector(".repair-order-status-bar__current");
   const statusActions = statusBar.querySelector(".repair-order-status-bar__actions");
+  const statusConfirm = statusBar.querySelector(".repair-order-status-confirm");
+  const statusConfirmText = statusConfirm.querySelector(".repair-order-status-confirm__text");
+  const statusConfirmYes = statusConfirm.querySelector(".repair-order-status-confirm__yes");
+  const statusConfirmNo = statusConfirm.querySelector(".repair-order-status-confirm__no");
   const statusFeedback = statusBar.querySelector(".repair-order-status-feedback");
   const tabList = dialog.querySelector('[role="tablist"]');
   const tabs = [...dialog.querySelectorAll('[role="tab"]')];
@@ -235,14 +246,17 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
   };
 
   const renderStatusBar = (view, card, data, canChangeStatus) => {
-    statusBar.hidden = !canChangeStatus || !onStatusChange;
+    statusBar.hidden = !canChangeStatus || !card.counterpartyName || !onStatusChange;
+    statusConfirm.hidden = true;
     statusFeedback.textContent = "";
     delete statusFeedback.dataset.tone;
     if (statusBar.hidden) {
       statusActions.replaceChildren();
       return;
     }
-    const paint = (currentCard, saving = false) => {
+    let pendingTarget = null;
+    let saving = false;
+    const paint = (currentCard) => {
       const text = currentCard.status || missing;
       statusCurrent.textContent = text;
       const normalized = text.trim().toLocaleLowerCase("ru-RU");
@@ -252,35 +266,60 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
         : "default";
       statusActions.replaceChildren(...statusTargets.map((target) => {
         const isCurrent = normalized === target.toLocaleLowerCase("ru-RU");
+        const isPending = pendingTarget === target;
         const button = element("button", target, "repair-order-status-btn");
         button.type = "button";
         button.dataset.repairStatusTarget = target;
         button.setAttribute("aria-pressed", String(isCurrent));
+        if (isPending) button.dataset.pending = "true";
         button.disabled = saving || isCurrent;
-        button.addEventListener("click", async () => {
-          if (current !== view) return;
-          paint(view.card, true);
-          statusFeedback.textContent = "Сохраняем статус в 1С…";
-          statusFeedback.dataset.tone = "loading";
-          const outcome = await onStatusChange(view.card, target);
-          if (current !== view) return;
-          if (!outcome?.ok) {
-            paint(view.card, false);
-            statusFeedback.textContent = outcome?.message || "Не удалось изменить статус заказ-наряда.";
-            statusFeedback.dataset.tone = "error";
-            return;
-          }
-          const updatedCard = outcome.result?.repair ?? { ...view.card, status: outcome.result?.status ?? target };
-          view.card = updatedCard;
-          renderFacts(updatedCard, data);
-          paint(updatedCard, false);
-          statusFeedback.textContent = `Статус изменён: «${updatedCard.status}».`;
-          statusFeedback.dataset.tone = "success";
+        button.addEventListener("click", () => {
+          if (current !== view || saving) return;
+          pendingTarget = isPending ? null : target;
+          statusFeedback.textContent = "";
+          delete statusFeedback.dataset.tone;
+          paint(view.card);
+          if (pendingTarget) statusConfirmYes.focus();
         });
         return button;
       }));
+      statusConfirm.hidden = !pendingTarget;
+      statusConfirmYes.disabled = saving;
+      statusConfirmNo.disabled = saving;
+      if (pendingTarget) {
+        statusConfirmText.textContent = `Изменить статус заказа № ${currentCard.number} на «${pendingTarget}»?`;
+      }
     };
-    paint(card, false);
+    statusConfirmNo.onclick = () => {
+      if (current !== view || saving) return;
+      pendingTarget = null;
+      paint(view.card);
+    };
+    statusConfirmYes.onclick = async () => {
+      if (current !== view || saving || !pendingTarget) return;
+      const target = pendingTarget;
+      saving = true;
+      paint(view.card);
+      statusFeedback.textContent = "Сохраняем статус в 1С…";
+      statusFeedback.dataset.tone = "loading";
+      const outcome = await onStatusChange(view.card, target);
+      if (current !== view) return;
+      saving = false;
+      if (!outcome?.ok) {
+        paint(view.card);
+        statusFeedback.textContent = outcome?.message || "Не удалось изменить статус заказ-наряда.";
+        statusFeedback.dataset.tone = "error";
+        return;
+      }
+      pendingTarget = null;
+      const updatedCard = outcome.result?.repair ?? { ...view.card, status: outcome.result?.status ?? target };
+      view.card = updatedCard;
+      renderFacts(updatedCard, data);
+      paint(updatedCard);
+      statusFeedback.textContent = `Статус изменён: «${updatedCard.status}».`;
+      statusFeedback.dataset.tone = "success";
+    };
+    paint(card);
   };
 
   const render = (view, card, data, requestId, canOpenProductCards, canChangeStatus) => {
@@ -414,6 +453,9 @@ export function createRepairOrderView(productPricing, { onStatusChange } = {}) {
     panels.forEach((panel) => panel.replaceChildren());
     summary.replaceChildren();
     statusBar.hidden = true;
+    statusConfirm.hidden = true;
+    statusConfirmYes.onclick = null;
+    statusConfirmNo.onclick = null;
     statusActions.replaceChildren();
     statusFeedback.textContent = "";
     totals.replaceChildren();

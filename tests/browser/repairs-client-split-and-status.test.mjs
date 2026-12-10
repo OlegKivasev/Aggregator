@@ -245,20 +245,12 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
       await page.screenshot({ path: join(process.env.REPAIRS_SCREENSHOT_DIR, "repairs-desktop-split.png"), fullPage: true });
     }
 
-    // 3. Senior mechanic changes status right from the list ("Готов к проверке") with 0 extra GET /api/repairs!
+    // 3. List has NO inline status change buttons; status changes happen only inside opened order dialog with confirmation.
     const getsBeforeStatus = repairListGets.length;
+    assert.equal(await page.locator("#repairs-rows .repairs-status-action").count(), 0);
     const camryRow = page.locator(`#repairs-rows tr[data-repair-document-id="${cards[1].documentId}"]`);
-    await camryRow.locator('.repairs-status-action[data-status-target="Готов к проверке"]').click();
-    await page.waitForFunction((docId) => {
-      const row = document.querySelector(`#repairs-rows tr[data-repair-document-id="${docId}"]`);
-      return row?.dataset.repairSignal === "review";
-    }, cards[1].documentId);
-    assert.equal(repairListGets.length, getsBeforeStatus, "inline status change updates UI in place with 0 extra GETs");
-    assert.equal(statusRequestsReceived.length, 1);
-    assert.equal(statusRequestsReceived[0].userId, oneCUsers[0].id);
-    assert.equal(statusRequestsReceived[0].status, "Готов к проверке");
 
-    // 4. Senior mechanic opens the order dialog and changes status to "Готов к отправке"!
+    // 4. Senior mechanic opens the order dialog, tests cancellation, then confirms "Готов к проверке" and "Готов к отправке"!
     const refreshPoll = (async () => {
       const res = await fetch(`${origin}/api/integration/1c/repairs/refresh/requests?waitSeconds=5`, { headers: workerHeader });
       const job = (await res.json()).request;
@@ -276,14 +268,37 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
     await refreshPoll;
     const orderDialog = page.locator("dialog.repair-order[open]");
     await orderDialog.locator(".repair-order-status-bar").waitFor({ state: "visible" });
-    assert.equal(await orderDialog.locator(".repair-order-status-bar__current").textContent(), "Готов к проверке");
-    assert.equal(await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').isDisabled(), true);
+    assert.equal(await orderDialog.locator(".repair-order-status-bar__current").textContent(), "В работе");
+
+    // Clicking a status button asks for confirmation and does NOT send a request until confirmed.
+    await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').click();
+    const confirmBox = orderDialog.locator(".repair-order-status-confirm");
+    await confirmBox.waitFor({ state: "visible" });
+    assert.match(await confirmBox.textContent(), /Изменить статус заказа № ЗН-102 на «Готов к проверке»\?/);
+    assert.equal(statusRequestsReceived.length, 0);
 
     if (process.env.REPAIRS_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.REPAIRS_SCREENSHOT_DIR, "repairs-desktop-dialog.png"), fullPage: true });
     }
 
+    // Cancel dismisses confirmation with 0 requests.
+    await confirmBox.locator(".repair-order-status-confirm__no").click();
+    await confirmBox.waitFor({ state: "hidden" });
+    assert.equal(statusRequestsReceived.length, 0);
+
+    // Confirm changes status to "Готов к проверке".
+    await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').click();
+    await confirmBox.locator(".repair-order-status-confirm__yes").click();
+    await orderDialog.locator(".repair-order-status-bar__current").getByText("Готов к проверке", { exact: true }).waitFor();
+    assert.equal(statusRequestsReceived.length, 1);
+    assert.equal(statusRequestsReceived[0].userId, oneCUsers[0].id);
+    assert.equal(statusRequestsReceived[0].status, "Готов к проверке");
+    assert.equal(await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').isDisabled(), true);
+    assert.equal(repairListGets.length, getsBeforeStatus, "dialog status change updates list in place with 0 extra GETs");
+
+    // Confirm transition to "Готов к отправке".
     await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к отправке"]').click();
+    await confirmBox.locator(".repair-order-status-confirm__yes").click();
     await orderDialog.locator(".repair-order-status-bar__current").getByText("Готов к отправке", { exact: true }).waitFor();
     assert.equal(statusRequestsReceived.length, 2);
     assert.equal(statusRequestsReceived[1].status, "Готов к отправке");
@@ -291,6 +306,26 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
 
     await orderDialog.locator(".repair-order-close").click();
     assert.equal(await camryRow.locator(".repairs-status-ready-send").textContent(), "Готов к отправке");
+
+    // Opening an individual order must NOT show status change controls.
+    const individualRow = page.locator(`#repairs-rows tr[data-repair-document-id="${cards[0].documentId}"]`);
+    const individualRefreshPoll = (async () => {
+      const res = await fetch(`${origin}/api/integration/1c/repairs/refresh/requests?waitSeconds=5`, { headers: workerHeader });
+      const job = (await res.json()).request;
+      await post("/api/integration/1c/repairs/refresh/results", {
+        requestId: job.id,
+        leaseId: job.leaseId,
+        status: "success",
+        repairs: [cards[0]],
+        removedDocumentIds: [],
+        details: { ...detailsFixture, customer: cards[0].vehicleName, contract: "" },
+      }, workerHeader);
+    })();
+    await individualRow.locator(".repair-order-link").click();
+    await individualRefreshPoll;
+    await orderDialog.locator(".repair-order-facts").waitFor({ state: "visible" });
+    assert.equal(await orderDialog.locator(".repair-order-status-bar").isVisible(), false);
+    await orderDialog.locator(".repair-order-close").click();
 
     // 5. Check mobile viewport (390px): 0 horizontal overflow and clean divider layout.
     await page.setViewportSize({ width: 390, height: 844 });

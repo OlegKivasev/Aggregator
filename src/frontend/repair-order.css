@@ -175,7 +175,60 @@ html:has(.repair-order[open]) { overflow: hidden; }
   color: #fff;
   cursor: default;
 }
+.repair-order-status-btn[data-pending="true"] {
+  border-color: var(--accent, #ff4b13);
+  background: #fff4ef;
+  color: #9d2c0e;
+}
 .repair-order-status-btn:disabled:not([aria-pressed="true"]) { opacity: .55; cursor: wait; }
+.repair-order-status-confirm {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border: 1px solid #f0c2ae;
+  border-radius: 7px;
+  background: #fff7f3;
+}
+.repair-order-status-confirm__text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--order-ink);
+}
+.repair-order-status-confirm__buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.repair-order-status-confirm__yes,
+.repair-order-status-confirm__no {
+  min-height: 34px;
+  padding: 5px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.repair-order-status-confirm__yes {
+  border: 1px solid var(--accent, #ff4b13);
+  background: var(--accent, #ff4b13);
+  color: #fff;
+}
+.repair-order-status-confirm__yes:hover:enabled {
+  border-color: var(--accent-dark, #dc3b08);
+  background: var(--accent-dark, #dc3b08);
+}
+.repair-order-status-confirm__no {
+  border: 1px solid #b6c2ce;
+  background: #fff;
+  color: var(--order-ink);
+}
+.repair-order-status-confirm__no:hover:enabled { background: #eef3f7; }
+.repair-order-status-confirm__yes:disabled,
+.repair-order-status-confirm__no:disabled { opacity: .55; cursor: wait; }
 .repair-order-status-feedback {
   flex: 1 1 100%;
   margin: 0;
@@ -275,6 +328,9 @@ html:has(.repair-order[open]) { overflow: hidden; }
   .repair-order-status-bar { padding: 10px; gap: 8px; }
   .repair-order-status-bar__actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .repair-order-status-btn { min-height: 44px; padding: 6px 10px; font-size: 13px; }
+  .repair-order-status-confirm__buttons { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .repair-order-status-confirm__yes,
+  .repair-order-status-confirm__no { min-height: 44px; }
   .repair-order-back { min-height: 44px; }
   .repair-order-close { width: 44px; height: 44px; }
   .repair-order-tabs [aria-selected="true"] { border-bottom-color: #456177; }
