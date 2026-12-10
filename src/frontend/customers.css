@@ -1204,24 +1204,57 @@
     font-size: 12.5px;
   }
 
+  .customers-table-wrap,
+  .customer-history-table-wrap {
+    overflow-x: hidden;
+  }
+
+  .customers-table,
   .customer-history-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
     font-size: 12.5px;
+  }
+
+  .customers-table thead th,
+  .customers-table tbody td {
+    padding: 8px 7px;
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .customer-history-table thead th,
   .customer-history-table tbody td {
-    padding: 8px 6px;
+    padding: 8px 5px;
     font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .customer-history-table thead th.is-num,
+  .customer-history-table tbody td.is-num {
+    white-space: normal;
   }
 
   .customer-history-table thead th {
     font-size: 11px;
     letter-spacing: 0.01em;
-    white-space: normal;
   }
 
+  .customer-history-table .ch-col-name { width: 27%; }
+  .customer-history-table .ch-col-art { width: 13%; }
+  .customer-history-table .ch-col-perf { width: 15%; }
+  .customer-history-table .ch-col-qty { width: 8%; }
+  .customer-history-table .ch-col-price { width: 11%; }
+  .customer-history-table .ch-col-total { width: 12%; }
+  .customer-history-table .ch-col-date { width: 13%; }
+  .customer-history-table .ch-col-doc { width: 16%; }
+  .customer-history-table .ch-col-contract { width: 14%; }
+
   .customer-history-name-cell {
-    min-width: 120px;
+    min-width: 0;
   }
 
   .repairs-archive-data-table .repairs-payment {

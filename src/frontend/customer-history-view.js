@@ -26,6 +26,26 @@ export function formatShortDocNumber(fullNumber) {
   return fullNumber.match(/[\d\s]+$/)?.[0].replace(/\s/g, "").replace(/^0+(?=\d)/, "") || fullNumber;
 }
 
+function formatAddedAt(iso) {
+  if (typeof iso !== "string") return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
+  return match ? `${match[3]}.${match[2]}.${match[1]} ${match[4]}:${match[5]}` : "";
+}
+
+function sellerWithDate(row) {
+  const seller = row.seller || "";
+  const added = formatAddedAt(row.addedAt);
+  if (!seller && !added) return "";
+  if (!added) return seller;
+  const fragment = document.createDocumentFragment();
+  if (seller) {
+    fragment.append(seller);
+    fragment.append(el("span", " / ", "repair-order-added-sep"));
+  }
+  fragment.append(el("span", added, "repair-order-added-at"));
+  return fragment;
+}
+
 export function formatDocumentLabel(docType, docNumber) {
   const shortNum = formatShortDocNumber(docNumber);
   if (docType === "workOrder") return shortNum ? `ЗН № ${shortNum}` : "Заказ-наряд";
@@ -98,6 +118,7 @@ export function createCustomerHistoryPanel(container, {
   let state = {
     data: null,
     activeTab: "goods", // "goods" | "works"
+    dateSort: "desc", // "desc" (newest first) | "asc"
     localQuery: "",
     serverQuery: "",
     loading: false,
@@ -210,7 +231,18 @@ export function createCustomerHistoryPanel(container, {
       ? data.works.filter((r) => matchesLocalTerms(`${r.name} ${r.performer} ${r.documentNumber} ${r.contractName}`, terms))
       : data.works;
 
-    const shownRows = isGoods ? filteredGoods : filteredWorks;
+    const sortRowsByDate = (list) => {
+      const factor = state.dateSort === "asc" ? 1 : -1;
+      return [...list].sort((a, b) => {
+        const cmp = String(a.date || "").localeCompare(String(b.date || ""));
+        if (cmp !== 0) return cmp * factor;
+        const docCmp = String(a.documentId || "").localeCompare(String(b.documentId || ""));
+        if (docCmp !== 0) return docCmp * factor;
+        return (a.lineNumber || 0) - (b.lineNumber || 0);
+      });
+    };
+
+    const shownRows = sortRowsByDate(isGoods ? filteredGoods : filteredWorks);
     const goodsCount = terms.length ? filteredGoods.length : data.goodsTotalCount;
     const worksCount = terms.length ? filteredWorks.length : data.worksTotalCount;
     const goodsSum = terms.length ? sumTotals(filteredGoods) : data.goodsTotalSum;
@@ -260,29 +292,42 @@ export function createCustomerHistoryPanel(container, {
 
     const headers = isGoods
       ? [
-        ["Номенклатура", ""],
-        ...(!hideArticles ? [["Артикул", ""]] : []),
-        ["Кол-во", "is-num"],
-        ["Цена", "is-num"],
-        ["Сумма", "is-num"],
-        ["Дата", ""],
-        ["Документ", ""],
-        ...(showContractCol ? [["Договор", ""]] : []),
+        ["Номенклатура", "ch-col-name"],
+        ...(!hideArticles ? [["Артикул", "ch-col-art"]] : []),
+        ["Кол-во", "is-num ch-col-qty"],
+        ["Цена", "is-num ch-col-price"],
+        ["Сумма", "is-num ch-col-total"],
+        ["Дата", "ch-col-date", true],
+        ["Документ", "ch-col-doc"],
+        ...(showContractCol ? [["Договор", "ch-col-contract"]] : []),
       ]
       : [
-        ["Наименование", ""],
-        ...(showPerformerCol ? [["Исполнитель", ""]] : []),
-        ["Кол-во", "is-num"],
-        ["Цена", "is-num"],
-        ["Сумма", "is-num"],
-        ["Дата", ""],
-        ["Документ", ""],
-        ...(showContractCol ? [["Договор", ""]] : []),
+        ["Наименование", "ch-col-name"],
+        ...(showPerformerCol ? [["Исполнитель", "ch-col-perf"]] : []),
+        ["Кол-во", "is-num ch-col-qty"],
+        ["Цена", "is-num ch-col-price"],
+        ["Сумма", "is-num ch-col-total"],
+        ["Дата", "ch-col-date", true],
+        ["Документ", "ch-col-doc"],
+        ...(showContractCol ? [["Договор", "ch-col-contract"]] : []),
       ];
 
-    for (const [label, cls] of headers) {
-      const th = el("th", label, cls);
+    for (const [label, cls, sortableDate] of headers) {
+      const th = el("th", sortableDate ? undefined : label, cls);
       th.scope = "col";
+      if (sortableDate) {
+        const isAsc = state.dateSort === "asc";
+        th.setAttribute("aria-sort", isAsc ? "ascending" : "descending");
+        const sortBtn = el("button", undefined, "repairs-sort-btn");
+        sortBtn.type = "button";
+        sortBtn.title = isAsc ? "Сначала старые (нажмите, чтобы показать свежие сверху)" : "Сначала свежие (нажмите для сортировки по возрастанию)";
+        sortBtn.append(el("span", label), el("span", isAsc ? "↑" : "↓", "repairs-sort-btn__dir"));
+        sortBtn.addEventListener("click", () => {
+          state.dateSort = state.dateSort === "desc" ? "asc" : "desc";
+          renderTable();
+        });
+        th.append(sortBtn);
+      }
       headRow.append(th);
     }
 
@@ -551,7 +596,7 @@ export function createCustomerHistoryPanel(container, {
     },
     reset() {
       clearTimeout(debounceTimer);
-      state = { data: null, activeTab: "goods", localQuery: "", serverQuery: "", loading: false, loadingMore: false, error: "" };
+      state = { data: null, activeTab: "goods", dateSort: "desc", localQuery: "", serverQuery: "", loading: false, loadingMore: false, error: "" };
       searchInput.value = "";
       searchClear.hidden = true;
       statusEl.hidden = true;
@@ -749,7 +794,8 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
 
     if (goodsLen) {
       const hasDisc = doc.goods.some((r) => r.discountPercent !== 0 || r.discountAmount !== 0);
-      const hasSeller = doc.goods.some((r) => Boolean(r.seller));
+      const hasSeller = doc.goods.some((r) => Boolean(r.seller || r.addedAt));
+      const hasAddedAt = doc.goods.some((r) => Boolean(r.addedAt));
       const goodsTable = buildTable([
         ["Наименование", (r) => {
           const rowBox = el("div", undefined, "repair-order-line-name-row");
@@ -771,7 +817,7 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
         ["Цена", (r) => tableMoneyFmt.format(r.price), "repair-order-numeric"],
         ...(hasDisc ? [["Скидка", (r) => [r.discountPercent && `${numberFmt.format(r.discountPercent)}%`, r.discountAmount && tableMoneyFmt.format(r.discountAmount)].filter(Boolean).join(" / "), "repair-order-numeric"]] : []),
         ["Сумма", (r) => tableMoneyFmt.format(r.total), "repair-order-line-total"],
-        ...(hasSeller ? [["Продавец", (r) => r.seller, "repair-order-desktop-only repair-order-seller"]] : []),
+        ...(hasSeller ? [[hasAddedAt ? "Продавец / Добавлен" : "Продавец", sellerWithDate, "repair-order-desktop-only repair-order-seller"]] : []),
       ], doc.goods, "Товары");
       panels[0].replaceChildren(goodsTable);
     } else {
@@ -784,7 +830,8 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
       const host = el("div", undefined, "repair-order-table-host");
       const perfBar = el("div", undefined, "repair-order-performers");
       const hasMult = doc.works.some((r) => r.multiplier !== 1);
-      const hasSeller = doc.works.some((r) => Boolean(r.seller));
+      const hasSeller = doc.works.some((r) => Boolean(r.seller || r.addedAt));
+      const hasAddedAt = doc.works.some((r) => Boolean(r.addedAt));
       const workCols = [
         ["Наименование", (r) => r.name],
         ["Исполнитель", (r) => r.performer],
@@ -792,7 +839,7 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
         ...(hasMult ? [["Кратность", (r) => numberFmt.format(r.multiplier), "repair-order-numeric"]] : []),
         ["Цена", (r) => tableMoneyFmt.format(r.price), "repair-order-numeric"],
         ["Сумма", (r) => tableMoneyFmt.format(r.total), "repair-order-line-total"],
-        ...(hasSeller ? [["Продавец", (r) => r.seller, "repair-order-desktop-only repair-order-seller"]] : []),
+        ...(hasSeller ? [[hasAddedAt ? "Продавец / Добавлен" : "Продавец", sellerWithDate, "repair-order-desktop-only repair-order-seller"]] : []),
       ];
       const paintWorks = () => {
         const list = selectedPerformer === null ? doc.works : doc.works.filter((r) => (r.performer?.trim() || "") === selectedPerformer);

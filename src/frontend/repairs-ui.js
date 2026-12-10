@@ -47,7 +47,11 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     archiveRows: document.querySelector("#repairs-archive-rows"),
     archiveMoreWrap: document.querySelector("#repairs-archive-more-wrap"),
     archiveMoreButton: document.querySelector("#repairs-archive-more"),
+    dateSortHeader: document.querySelector("#repairs-active-table-wrap .repairs-date-header"),
+    dateSortButton: document.querySelector("#repairs-date-sort"),
+    mobileDateSortButton: document.querySelector("#repairs-mobile-date-sort"),
     clientFilter: readSavedClientFilter(),
+    dateSort: "desc",
     mode: "active",
     extendedStatuses: false,
     showStatus: false,
@@ -236,10 +240,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     view.search.placeholder = searchFields.length ? ["Автомобиль", ...searchFields].join(", ") : "Марка, модель или госномер";
     view.section.classList.toggle("repairs-with-details", showStatus || showAssignee);
     for (const element of view.section.querySelectorAll("[data-repair-meta]")) element.remove();
-    const columns = view.section.querySelector("colgroup");
-    const headers = view.section.querySelector("thead tr");
-    const readinessColumn = columns.children[1];
-    const readinessHeader = headers.children[1];
+    const columns = view.section.querySelector("#repairs-active-table-wrap colgroup");
+    const headers = view.section.querySelector("#repairs-active-table-wrap thead tr");
+    const readinessColumn = columns.querySelector(".repairs-readiness-column");
+    const readinessHeader = headers.querySelector(".repairs-readiness-header");
     for (const [, label, className, flag] of orderMetaColumns) {
       if (!view[flag]) continue;
       const column = document.createElement("col");
@@ -409,6 +413,41 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       canChangeStatus: payload.canChangeStatus === true };
   };
 
+  const dateCell = (isoDate) => {
+    const cell = document.createElement("td");
+    cell.className = "repairs-date-cell";
+    const title = document.createElement("span");
+    title.className = "repairs-order-meta-label panel__meta";
+    title.textContent = "Дата";
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(isoDate || "");
+    const day = document.createElement("span");
+    day.className = "repairs-date-day";
+    day.textContent = match ? `${match[3]}.${match[2]}.${match[1]}` : "—";
+    cell.append(title, day);
+    if (match && (match[4] !== "00" || match[5] !== "00")) {
+      const time = document.createElement("span");
+      time.className = "repairs-date-time panel__meta";
+      time.textContent = `${match[4]}:${match[5]}`;
+      cell.append(time);
+    }
+    return cell;
+  };
+
+  const syncDateSortUi = () => {
+    const isAsc = view.dateSort === "asc";
+    const arrow = isAsc ? "↑" : "↓";
+    if (view.dateSortHeader) view.dateSortHeader.setAttribute("aria-sort", isAsc ? "ascending" : "descending");
+    if (view.dateSortButton) {
+      const dir = view.dateSortButton.querySelector(".repairs-sort-btn__dir");
+      if (dir) dir.textContent = arrow;
+      view.dateSortButton.title = isAsc ? "Сначала старые (нажмите для сортировки по убыванию)" : "Сначала свежие (нажмите для сортировки по возрастанию)";
+    }
+    if (view.mobileDateSortButton) {
+      view.mobileDateSortButton.textContent = `Дата ${arrow}`;
+      view.mobileDateSortButton.hidden = view.mode === "archive";
+    }
+  };
+
   const buildRepairRow = (card, metaColumns) => {
     const row = document.createElement("tr");
     row.dataset.repairDocumentId = card.documentId;
@@ -447,7 +486,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       contact.textContent = card[field];
       vehicleCell.append(contact);
     }
-    row.append(vehicleCell);
+    row.append(vehicleCell, dateCell(card.date));
     for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status", field));
     row.append(readinessCell(card.goodsReadiness, card.urgentReturnDays), paymentCell(card));
     return row;
@@ -456,7 +495,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const renderRows = () => {
     const { rows, count, search, repairs } = view;
     const searched = filterRepairCards(repairs, search.value, view);
-    const { legal, individual, visible } = partitionRepairCards(searched, view.clientFilter);
+    const { legal, individual, visible } = partitionRepairCards(searched, view.clientFilter, view.dateSort);
     updateClientFilterCounts(searched.length, legal.length, individual.length);
     if (visible.some((card) => view.unverified.has(card.documentId))) { invalidateView([]); return; }
     view.failed = false;
@@ -940,6 +979,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     const isArchive = nextMode === "archive";
     if (view.activeTableWrap) view.activeTableWrap.hidden = isArchive;
     if (view.archiveView) view.archiveView.hidden = !isArchive;
+    syncDateSortUi();
     if (isArchive) {
       clearRefreshTimer();
       view.search.placeholder = "Марка, модель или госномер";
@@ -998,6 +1038,17 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.mode === "archive") setRepairsMode("active");
     void refresh();
   });
+  const toggleDateSort = () => {
+    view.dateSort = view.dateSort === "desc" ? "asc" : "desc";
+    syncDateSortUi();
+    if (view.mode === "active" && view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
+      renderRows();
+    }
+  };
+  view.dateSortButton?.addEventListener("click", toggleDateSort);
+  view.mobileDateSortButton?.addEventListener("click", toggleDateSort);
+  syncDateSortUi();
+
   for (const button of view.modeButtons) {
     button.addEventListener("click", () => setRepairsMode(button.dataset.repairsMode));
   }

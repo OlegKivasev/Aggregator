@@ -124,7 +124,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await page.locator("#repairs-function-tab").click();
     await page.locator("#repairs-count").getByText("1", { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-rows tr").count(), 1);
-    assert.deepEqual(await page.locator("#repairs-rows td").allTextContents(), [card.vehicleName, "Наличие ещё не проверено",
+    assert.deepEqual(await page.locator("#repairs-rows td").allTextContents(), [card.vehicleName, "Дата03.11.202614:30", "Наличие ещё не проверено",
       "Оплата ещё не проверенаОсталось оплатить:Картой: —Наличка: —Суммы по способам оплаты ещё не получены из 1С"]);
     assert.equal(await page.locator("#repairs-rows img").count(), 0);
     assert.equal(await page.evaluate(() => window.repairsXss), undefined);
@@ -148,8 +148,8 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
       await page.locator("#repairs-refresh").click();
       await page.getByText(label, { exact: true }).waitFor();
       assert.equal(await page.locator("#repairs-function .repairs-readiness").getAttribute("data-tone"), tone);
-      assert.equal(await page.locator("#repairs-rows td").count(), 3);
-      assert.equal(await page.locator("#repairs-active-table-wrap thead th").count(), 3);
+      assert.equal(await page.locator("#repairs-rows td").count(), 4);
+      assert.equal(await page.locator("#repairs-active-table-wrap thead th").count(), 4);
       if (detail) assert.equal(await page.locator("#repairs-function .repairs-readiness-detail").textContent(), detail);
       else assert.equal(await page.locator("#repairs-function .repairs-readiness-detail").count(), 0);
     }
@@ -214,7 +214,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await send(legal);
     await page.locator("#repairs-refresh").click();
     await page.locator("#repairs-function .repairs-counterparty").waitFor();
-    assert.equal(await page.locator("#repairs-rows td").count(), 3);
+    assert.equal(await page.locator("#repairs-rows td").count(), 4);
     assert.equal(await page.locator("#repairs-function .repairs-vehicle-name").textContent(), "Toyota Camry");
     assert.equal(await page.locator("#repairs-function .repairs-vehicle-plate").textContent(), "А123ВС163");
     assert.equal(await page.locator("#repairs-function .repairs-counterparty").textContent(), legal.counterpartyName);

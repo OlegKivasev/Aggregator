@@ -7,13 +7,24 @@ export const repairClientFilters = ["all", "legal", "individual"];
 
 export const isLegalRepairCard = (card) => Boolean(card?.counterpartyName);
 
-export function partitionRepairCards(cards, clientFilter = "all") {
-  const legal = [];
-  const individual = [];
+export function sortRepairCardsByDate(cards, direction = "desc") {
+  const factor = direction === "asc" ? 1 : -1;
+  return [...cards].sort((a, b) => {
+    const cmp = String(a?.date || "").localeCompare(String(b?.date || ""));
+    if (cmp !== 0) return cmp * factor;
+    return String(a?.documentId || "").localeCompare(String(b?.documentId || ""));
+  });
+}
+
+export function partitionRepairCards(cards, clientFilter = "all", dateSort = "desc") {
+  const legalRaw = [];
+  const individualRaw = [];
   for (const card of cards) {
-    if (isLegalRepairCard(card)) legal.push(card);
-    else individual.push(card);
+    if (isLegalRepairCard(card)) legalRaw.push(card);
+    else individualRaw.push(card);
   }
+  const legal = sortRepairCardsByDate(legalRaw, dateSort);
+  const individual = sortRepairCardsByDate(individualRaw, dateSort);
   const visible = clientFilter === "legal" ? legal
     : clientFilter === "individual" ? individual
     : [...legal, ...individual];

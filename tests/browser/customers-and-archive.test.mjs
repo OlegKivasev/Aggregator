@@ -254,6 +254,7 @@ test("Покупатели (список, карточка, договоры, т
               article: isSale ? "BKR6E" : "W712/95", productId: product1Id, isTemporary: false,
               quantity: isSale ? 4 : 1, price: isSale ? 450 : 850, unitPrice: isSale ? 450 : 850,
               discountPercent: 0, discountAmount: 0, total: isSale ? 1800 : 850, seller: "Менеджер",
+              addedAt: isSale ? "2026-10-12T09:35:00" : "2026-11-20T14:15:00",
             }],
             works: isSale ? [] : [{
               lineNumber: 1, name: "Замена масла ДВС и фильтра", performer: "Иван Механик",
@@ -484,10 +485,12 @@ test("Покупатели (список, карточка, договоры, т
     await page.locator("#repairs-archive-rows").getByText("№ 1905").waitFor();
     assert.equal(await page.locator("#repairs-archive-rows").getByText("№ 2100").count(), 0);
 
-    // Open archived Customer Order № 1905 -> verify contents & click clickable Contract link to jump to history
+    // Open archived Customer Order № 1905 -> verify contents, seller / addedAt, & click clickable Contract link to jump to history
     await page.locator("#repairs-archive-rows").getByRole("button", { name: "№ 1905" }).click();
     const archModal = page.locator(".customer-doc-dialog[open]");
     await archModal.getByText("Самовывоз свечей").waitFor();
+    const archSellerCell = (await archModal.locator("#customer-doc-goods td.repair-order-seller").first().innerText()).trim();
+    assert.equal(archSellerCell, "Менеджер / 12.10.2026 09:35", "archive order displays seller / addedAt");
     assert.equal(await archModal.locator(".repair-order-history-bar").count(), 0, "no extra history button bar in archive doc modal");
     await archModal.locator('.repair-order-fact-link[data-repair-history-scope="contract"]').click();
     await page.locator("#customers-return-repair-btn", { hasText: "Вернуться к заказу № 1905" }).waitFor();
@@ -500,11 +503,18 @@ test("Покупатели (список, карточка, договоры, т
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-detail-desktop.png"), fullPage: false });
     }
 
-    // Check Tablet (OnePlus Pad Lite touch) customer detail view & compact inline photo button
+    // Check Tablet (OnePlus Pad Lite) customer detail view: zero overflow on BOTH page AND history table wrapper!
     await page.setViewportSize({ width: 1024, height: 640 });
     await page.waitForTimeout(80);
-    const tabletDetailOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-    assert.equal(tabletDetailOverflow, false, "no horizontal overflow on tablet customer detail at 1024px");
+    const tabletDetailCheck = await page.evaluate(() => {
+      const wrap = document.querySelector(".customer-history-table-wrap");
+      return {
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        tableOverflow: wrap ? wrap.scrollWidth > wrap.clientWidth + 1 : false,
+      };
+    });
+    assert.equal(tabletDetailCheck.pageOverflow, false, "no horizontal overflow on tablet customer detail at 1024px");
+    assert.equal(tabletDetailCheck.tableOverflow, false, "history table fits 1024px tablet without horizontal scroll");
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-detail-tablet.png"), fullPage: false });
     }

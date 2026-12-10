@@ -1197,14 +1197,15 @@
           </div>
           <div class="results-panel__controls">
             <label class="table-search-control repairs-search" for="repairs-search"><input id="repairs-search" type="search" placeholder="Марка, модель или госномер" aria-label="Поиск по заказ-нарядам" autocomplete="off" aria-controls="repairs-rows"></label>
+            <button type="button" class="btn btn-light repairs-mobile-date-sort" id="repairs-mobile-date-sort" title="Сортировать заказ-наряды по дате">Дата ↓</button>
             <button type="button" class="btn btn-primary garage-inline-action" id="repairs-refresh">Обновить</button>
           </div>
         </header>
         <p class="repairs-feedback panel__meta" id="repairs-feedback" role="status" aria-live="polite"></p>
         <div class="results-table repairs-table" id="repairs-active-table-wrap">
           <table class="table table-hover align-middle mb-0 results-data-table">
-            <colgroup><col class="repairs-name-column"><col class="repairs-readiness-column"><col class="repairs-payment-column"></colgroup>
-            <thead><tr><th scope="col">Наименование</th><th scope="col">Готовность товаров</th><th scope="col">Оплата</th></tr></thead>
+            <colgroup><col class="repairs-name-column"><col class="repairs-date-column"><col class="repairs-readiness-column"><col class="repairs-payment-column"></colgroup>
+            <thead><tr><th scope="col">Наименование</th><th scope="col" class="repairs-date-header" aria-sort="descending"><button type="button" class="repairs-sort-btn" id="repairs-date-sort" title="Сортировать по дате"><span>Дата</span><span class="repairs-sort-btn__dir" aria-hidden="true">↓</span></button></th><th scope="col" class="repairs-readiness-header">Готовность товаров</th><th scope="col">Оплата</th></tr></thead>
             <tbody id="repairs-rows"></tbody>
           </table>
         </div>
