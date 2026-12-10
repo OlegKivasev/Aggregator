@@ -8,7 +8,7 @@ const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB
 const tableMoney = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeZone: "UTC" });
 const missing = "—";
-const statusTargets = ["Готов к проверке", "Готов к отправке"];
+const statusTargets = ["В работе", "Готов к проверке", "Готов к отправке"];
 const urgentReturn = (row) => row.returnDays != null && row.returnDays <= 5;
 const hasIncoming = (row) => row.original > 0 || row.replacement > 0;
 const canViewIncoming = (row) => Boolean(row.productId) && hasIncoming(row);

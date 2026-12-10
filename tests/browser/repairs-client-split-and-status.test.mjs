@@ -304,6 +304,20 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
     assert.equal(statusRequestsReceived[1].status, "Готов к отправке");
     assert.equal(repairListGets.length, getsBeforeStatus, "dialog status change updates list in place with 0 extra GETs");
 
+    // Confirm returning back to "В работе" works too.
+    await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="В работе"]').click();
+    await confirmBox.locator(".repair-order-status-confirm__yes").click();
+    await orderDialog.locator(".repair-order-status-bar__current").getByText("В работе", { exact: true }).waitFor();
+    assert.equal(statusRequestsReceived.length, 3);
+    assert.equal(statusRequestsReceived[2].status, "В работе");
+
+    // Return to "Готов к отправке" to verify green pill in list.
+    await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к отправке"]').click();
+    await confirmBox.locator(".repair-order-status-confirm__yes").click();
+    await orderDialog.locator(".repair-order-status-bar__current").getByText("Готов к отправке", { exact: true }).waitFor();
+    assert.equal(statusRequestsReceived.length, 4);
+    assert.equal(repairListGets.length, getsBeforeStatus, "dialog status change updates list in place with 0 extra GETs");
+
     await orderDialog.locator(".repair-order-close").click();
     assert.equal(await camryRow.locator(".repairs-status-ready-send").textContent(), "Готов к отправке");
 

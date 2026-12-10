@@ -1,7 +1,7 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 
-export const allowedRepairStatusTargets = ["Готов к проверке", "Готов к отправке"] as const;
+export const allowedRepairStatusTargets = ["В работе", "Готов к проверке", "Готов к отправке"] as const;
 export type AllowedRepairStatusTarget = typeof allowedRepairStatusTargets[number];
 
 export interface RepairStatusChangeRequest {
@@ -44,7 +44,7 @@ export function parseRepairStatusTarget(value: unknown): AllowedRepairStatusTarg
   const normalized = raw.toLocaleLowerCase("ru-RU");
   const matched = allowedRepairStatusTargets.find((target) => target.toLocaleLowerCase("ru-RU") === normalized);
   if (!matched) {
-    throw new NomenclatureError(400, "invalid_repair_status", "Допустимы только статусы «Готов к проверке» и «Готов к отправке».");
+    throw new NomenclatureError(400, "invalid_repair_status", "Допустимы только статусы «В работе», «Готов к проверке» и «Готов к отправке».");
   }
   return matched;
 }

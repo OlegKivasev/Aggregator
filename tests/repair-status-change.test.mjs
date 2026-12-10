@@ -182,7 +182,7 @@ test("senior mechanic with assigned 1C user can change repair status via stock=3
     assert.match((await forbiddenIndividual.json()).message, /юридических лиц/i);
 
     // Disallowed target statuses are rejected before touching 1C.
-    for (const badStatus of ["Завершен", "В работе", "Обратить внимание", ""]) {
+    for (const badStatus of ["Завершен", "Обратить внимание", ""]) {
       const badRes = await request(`/api/repairs/${order.documentId}/status`, {
         method: "POST",
         ...json({ status: badStatus }, seniorCookie),
@@ -264,6 +264,25 @@ test("senior mechanic with assigned 1C user can change repair status via stock=3
     const sendResponse = await pendingSend;
     assert.equal(sendResponse.status, 200);
     assert.equal((await sendResponse.json()).repair.status, "Готов к отправке");
+
+    // Transition back to "В работе" succeeds.
+    const pendingBack = request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "В работе" }, seniorCookie),
+    });
+    const backJob = await claimStock(30, 5);
+    assert.equal(backJob.options.repairStatus.status, "В работе");
+    assert.equal((await completeStock(backJob, {
+      ok: true,
+      documentId: order.documentId,
+      status: "В работе",
+      previousStatus: "Готов к отправке",
+      changed: true,
+      card: { ...order, status: "В работе" },
+    })).status, 200);
+    const backResponse = await pendingBack;
+    assert.equal(backResponse.status, 200);
+    assert.equal((await backResponse.json()).repair.status, "В работе");
   });
 });
 
