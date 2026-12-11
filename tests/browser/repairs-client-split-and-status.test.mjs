@@ -374,6 +374,8 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
     assert.equal(repairListGets.length, getsBeforeStatus, "dialog status change updates list in place with 0 extra GETs");
 
     await orderDialog.locator(".repair-order-close").click();
+    assert.equal(await camryRow.getAttribute("data-repair-signal"), "send", "row highlighted green with data-repair-signal='send'");
+    assert.equal(await camryRow.locator("td").first().evaluate((cell) => getComputedStyle(cell).backgroundColor), "rgb(239, 250, 243)");
     assert.equal(await camryRow.locator(".repairs-status-ready-send").textContent(), "Готов к отправке");
 
     // Opening an individual order must NOT show status change controls.

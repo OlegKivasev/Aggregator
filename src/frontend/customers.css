@@ -1042,9 +1042,33 @@
   text-decoration-color: #c83e11;
 }
 
+.customer-history-doc-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.customer-history-doc-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.customer-history-doc-date {
+  font-size: 13px;
+  font-weight: 700;
+  color: #17202a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.customer-history-doc-line {
+  line-height: 1.3;
+}
+
 .customer-history-mileage {
   display: inline-block;
-  margin-top: 2px;
   padding: 1px 6px;
   border-radius: 5px;
   background: #f1f5f9;
@@ -1052,6 +1076,7 @@
   font-size: 11.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .customer-history-empty {
@@ -1436,15 +1461,14 @@
     font-size: 11.5px;
   }
 
-  .customer-history-table .ch-col-name { width: 27%; }
-  .customer-history-table .ch-col-art { width: 14%; }
-  .customer-history-table .ch-col-perf { width: 15%; }
+  .customer-history-table .ch-col-name { width: 32%; }
+  .customer-history-table .ch-col-art { width: 15%; }
+  .customer-history-table .ch-col-perf { width: 16%; }
   .customer-history-table .ch-col-qty { width: 8%; }
   .customer-history-table .ch-col-price { width: 11%; }
-  .customer-history-table .ch-col-total { width: 12%; }
-  .customer-history-table .ch-col-date { width: 12%; }
-  .customer-history-table .ch-col-doc { width: 16%; }
-  .customer-history-table .ch-col-contract { width: 14%; }
+  .customer-history-table .ch-col-total { width: 13%; }
+  .customer-history-table .ch-col-doc { width: 21%; }
+  .customer-history-table .ch-col-contract { width: 15%; }
 
   .customer-history-name-cell {
     min-width: 0;

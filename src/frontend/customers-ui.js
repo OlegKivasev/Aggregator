@@ -4,7 +4,7 @@ import {
   createCustomerHistoryPanel,
   formatDocumentFullTitle,
   formatShortDocDate,
-} from "./customer-history-view.js?v=customers-2";
+} from "./customer-history-view.js?v=customers-3";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);

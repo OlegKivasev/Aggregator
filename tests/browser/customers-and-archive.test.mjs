@@ -419,9 +419,11 @@ test("Покупатели (список, карточка, договоры, т
     await page.getByText("Фильтр масляный | MANN").waitFor();
     await page.getByText("Прокладка коллектора (временный)").waitFor();
 
-    // Verify «Синонимы 1С» button is completely removed
+    // Verify «Синонимы 1С» button is completely removed and Date + Order are merged into a single column
     assert.equal(await page.locator(".customer-synonym-btn").count(), 0, "no Synonyms 1C button");
     assert.equal(await page.getByText("Синонимы 1С").count(), 0, "no Synonyms 1C text");
+    const historyHeaders = await page.locator("#customers-history-host .customer-history-table thead th").evaluateAll((ths) => ths.map((th) => th.textContent?.replace(/[↑↓]/g, "").trim()));
+    assert.deepEqual(historyHeaders, ["Номенклатура", "Артикул", "Кол-во", "Цена", "Сумма", "Дата и заказ", "Договор"]);
 
     // Verify article uses blue click-to-copy button
     const articleCopyBtn = page.locator('#customers-history-host .copy-value-btn[data-copy-value="W712/95"]');

@@ -1,19 +1,23 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=customers-2";
+import { createRepairOrderView } from "./repair-order-view.js?v=customers-3";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
   formatDocumentFullTitle,
   formatShortDocDate,
   formatShortDocNumber,
-} from "./customer-history-view.js?v=customers-2";
+} from "./customer-history-view.js?v=customers-3";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
   ["responsibleFio", "Исполнитель заказа", "repairs-performer-column", "showAssignee"],
 ];
-const orderSignals = new Map([["готов к проверке", "review"], ["обратить внимание", "attention"]]);
+const orderSignals = new Map([
+  ["готов к проверке", "review"],
+  ["готов к отправке", "send"],
+  ["обратить внимание", "attention"],
+]);
 const clientFilterStorageKey = "autoservice.repairs-client-filter";
 
 const readSavedClientFilter = () => {
@@ -267,8 +271,9 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     title.className = "repairs-order-meta-label panel__meta";
     title.textContent = label;
     const text = document.createElement("span");
-    if (highlight) text.className = "repairs-status-highlight";
-    else if (field === "status" && value?.toLocaleLowerCase("ru-RU") === "готов к отправке") text.className = "repairs-status-ready-send";
+    const isReadySend = field === "status" && value?.toLocaleLowerCase("ru-RU") === "готов к отправке";
+    if (highlight) text.className = isReadySend ? "repairs-status-highlight repairs-status-ready-send" : "repairs-status-highlight";
+    else if (isReadySend) text.className = "repairs-status-ready-send";
     text.textContent = value ?? "—";
     cell.append(title, text);
     return cell;

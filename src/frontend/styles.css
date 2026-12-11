@@ -1907,6 +1907,14 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   --repair-signal-halo: rgb(235 179 43 / .36);
   --repair-signal-ink: #694800;
 }
+.repairs-table tr[data-repair-signal="send"] {
+  --repair-signal-wash: #effaf3;
+  --repair-signal-pill: #d3f2de;
+  --repair-signal-edge: #86cfa1;
+  --repair-signal-accent: #229a53;
+  --repair-signal-halo: rgb(34 154 83 / .30);
+  --repair-signal-ink: #14532d;
+}
 .repairs-table tr[data-repair-signal="attention"] {
   --repair-signal-wash: #fff4f3;
   --repair-signal-pill: #ffdfdb;

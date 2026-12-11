@@ -363,8 +363,7 @@ export function createCustomerHistoryPanel(container, {
         ["Кол-во", "is-num ch-col-qty"],
         ["Цена", "is-num ch-col-price"],
         ["Сумма", "is-num ch-col-total"],
-        ["Дата", "ch-col-date", true],
-        ["Документ", "ch-col-doc"],
+        ["Дата и заказ", "ch-col-doc", true],
         ...(showContractCol ? [["Договор", "ch-col-contract"]] : []),
       ]
       : [
@@ -373,8 +372,7 @@ export function createCustomerHistoryPanel(container, {
         ["Кол-во", "is-num ch-col-qty"],
         ["Цена", "is-num ch-col-price"],
         ["Сумма", "is-num ch-col-total"],
-        ["Дата", "ch-col-date", true],
-        ["Документ", "ch-col-doc"],
+        ["Дата и заказ", "ch-col-doc", true],
         ...(showContractCol ? [["Договор", "ch-col-contract"]] : []),
       ];
 
@@ -458,28 +456,32 @@ export function createCustomerHistoryPanel(container, {
       totalTd.append(el("span", "Сумма:", "customer-mobile-label"), el("strong", tableMoneyFmt.format(row.total)));
       tr.append(totalTd);
 
-      const dateTd = el("td");
-      dateTd.append(el("span", "Дата:", "customer-mobile-label"), el("div", formatShortDocDate(row.date)));
-      if (row.mileage > 0) {
-        dateTd.append(el("span", `${numberFmt.format(row.mileage)} км`, "customer-history-mileage"));
-      }
-      tr.append(dateTd);
-
       const docTd = el("td");
-      docTd.append(el("span", "Документ:", "customer-mobile-label"));
+      docTd.append(el("span", "Дата и заказ:", "customer-mobile-label"));
+      const docCell = el("div", undefined, "customer-history-doc-cell");
+      const docTop = el("div", undefined, "customer-history-doc-top");
+      docTop.append(el("span", formatShortDocDate(row.date), "customer-history-doc-date"));
+      if (row.mileage > 0) {
+        docTop.append(el("span", `${numberFmt.format(row.mileage)} км`, "customer-history-mileage"));
+      }
+      docCell.append(docTop);
+
       const docLabel = formatDocumentLabel(row.documentType, row.documentNumber);
+      const docLine = el("div", undefined, "customer-history-doc-line");
       if (typeof onOpenDocument === "function") {
         const docBtn = el("button", docLabel, "customer-history-doc-link");
         docBtn.type = "button";
         docBtn.title = `Открыть ${docLabel} от ${formatShortDocDate(row.date)}`;
         docBtn.addEventListener("click", () => onOpenDocument(row, docBtn));
-        docTd.append(docBtn);
+        docLine.append(docBtn);
       } else {
-        docTd.append(document.createTextNode(docLabel));
+        docLine.append(document.createTextNode(docLabel));
       }
+      docCell.append(docLine);
       if (row.documentStatus && row.documentStatus !== "Завершен" && row.documentStatus !== "Завершён" && row.documentStatus !== "Пробит") {
-        docTd.append(el("div", row.documentStatus, "customers-cell-muted"));
+        docCell.append(el("div", row.documentStatus, "customers-cell-muted"));
       }
+      docTd.append(docCell);
       tr.append(docTd);
 
       if (showContractCol) {
