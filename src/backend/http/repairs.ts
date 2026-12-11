@@ -10,6 +10,7 @@ import {
   parseCatalogSearchQuery,
   parseCreateWorkBody,
   parseOpenOrdersQuery,
+  parseResolvePricesBody,
   parseSaveDraftsBody,
   projectDetailsAndDrafts,
 } from "../repairs/order-edit-contract.ts";
@@ -82,12 +83,13 @@ export async function serveRepairs(
   const createWorkRoute = url.pathname === "/api/repairs/works";
   const draftsRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/drafts$/i.exec(url.pathname);
   const applyAdminRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/apply$/i.exec(url.pathname);
+  const resolvePricesRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/resolve-prices$/i.exec(url.pathname);
   const integration = importCard || checkStatus || saveStatuses || clearProduction || workerRequests || workerResults;
   if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute
     && !refreshHistoryRoute && !refreshHistoryDocRoute
     && !archiveListRoute && !archiveDocRoute && !archiveHistoryRoute && !archiveHistoryDocRoute
     && !statusRoute && !openOrdersListRoute && !openOrderDocRoute && !performersRoute
-    && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !applyAdminRoute
+    && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !applyAdminRoute && !resolvePricesRoute
     && url.pathname !== "/api/repairs") return false;
   response.setHeader("Cache-Control", "no-store");
   let resultWaitSeconds = 0;
@@ -113,7 +115,7 @@ export async function serveRepairs(
     resultWaitSeconds = Number(url.searchParams.get("waitSeconds") ?? "0");
   }
   const method = saveStatuses ? "PUT" : deleteCard || clearProduction ? "DELETE"
-    : importCard || workerResults || statusRoute || createWorkRoute || draftsRoute || applyAdminRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
+    : importCard || workerResults || statusRoute || createWorkRoute || draftsRoute || applyAdminRoute || resolvePricesRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
   const methods = refreshRoute?.[1] ? ["GET", "DELETE"] : [method];
   if (!methods.includes(request.method ?? "")) {
     response.setHeader("Allow", importCard ? "POST, DELETE" : methods.join(", "));
@@ -398,6 +400,8 @@ export async function serveRepairs(
           userId: current?.oneCUser?.id ?? "00000000-0000-0000-0000-000000000001",
           userName: current?.oneCUser?.name ?? current?.fio ?? "Администратор",
           addItems: body.addItems,
+          updateItems: body.updateItems,
+          deleteItems: body.deleteItems,
           approveDrafts: body.approveDrafts,
           rejectDraftIds: body.rejectDraftIds,
           linkDrafts: body.linkDrafts,
@@ -417,6 +421,8 @@ export async function serveRepairs(
             documentId: result.documentId,
             posted: result.posted,
             addedCount: result.addedCount,
+            updatedCount: result.updatedCount,
+            deletedCount: result.deletedCount,
             approvedCount: result.approvedCount,
             rejectedCount: result.rejectedCount,
             details: projected.details,
@@ -425,6 +431,36 @@ export async function serveRepairs(
             missingDraftsCount: result.missingDraftsCount,
             ...(result.card ? { card: result.card } : {}),
           });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (resolvePricesRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(resolvePricesRoute[1]);
+      const current = currentRepairsPermissionUser();
+      if (!canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Вставка позиций с пересчётом цен доступна только администратору.");
+      }
+      const body = parseResolvePricesBody(await readJsonBody(request, 32 * 1024));
+      if (response.destroyed) return true;
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({
+          action: "resolvePrices",
+          documentId,
+          productIds: body.productIds,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        if (result.view !== "resolvePrices") throw new NomenclatureError(503, "stock_failed", "Не удалось рассчитать актуальные цены в 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="resolve-prices"`);
+        if (!result.ok) {
+          serveJson(response, 400, { message: result.error });
+        } else {
+          serveJson(response, 200, { items: result.items });
         }
       } finally { response.removeListener("close", stop); }
     } else if (archiveListRoute) {

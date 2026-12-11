@@ -395,5 +395,111 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
     assert.equal(ordersPayload.items[0].missingDraftsCount, 1);
     assert.equal(ordersPayload.canEditDrafts, true);
     assert.equal(ordersPayload.canEditPermanent, false);
+
+    // 11. Admin resolve-prices endpoint (403 for senior mechanic, 200 batch for admin)
+    assert.equal((await request(`/api/repairs/${ownWorkOrder.documentId}/resolve-prices`, {
+      method: "POST",
+      ...json({ productIds: [productId] }, seniorCookie),
+    })).status, 403);
+
+    const resolvePending = request(`/api/repairs/${ownWorkOrder.documentId}/resolve-prices`, {
+      method: "POST",
+      ...json({ productIds: [productId, productId] }, adminCookie),
+    });
+    const resolveJob = await claimStock(34, 2);
+    assert.equal(resolveJob.options.orderEdit.action, "resolvePrices");
+    assert.deepEqual(resolveJob.options.orderEdit.productIds, [productId], "deduplicates productIds");
+    await completeStock(resolveJob, {
+      view: "resolvePrices",
+      ok: true,
+      items: [{ productId, price: 790 }],
+    });
+    const resolveRes = await resolvePending;
+    assert.equal(resolveRes.status, 200);
+    assert.match(resolveRes.headers.get("server-timing") ?? "", /desc="resolve-prices"/);
+    assert.deepEqual((await resolveRes.json()).items, [{ productId, price: 790 }]);
+
+    // 12. Admin apply with updateItems, deleteItems, and pasted addItems metadata
+    const rowGoodId = randomUUID();
+    const rowWorkId = randomUUID();
+    const rowDelId = randomUUID();
+    const perfId = randomUUID();
+    const adminEditPending = request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
+      method: "POST",
+      ...json({
+        addItems: [{
+          itemType: "goods",
+          productId,
+          quantity: 3,
+          price: 910,
+          discountPercent: 5,
+          discountAmount: 136.5,
+          priceFromSupplierOrder: true,
+          preserveOriginalPrice: true,
+        }],
+        updateItems: [
+          { itemType: "goods", rowId: rowGoodId, lineNumber: 1, quantity: 4, price: 700 },
+          { itemType: "work", rowId: rowWorkId, lineNumber: 1, quantity: 2, price: 1800, performerId: perfId },
+        ],
+        deleteItems: [
+          { itemType: "goods", rowId: rowDelId, lineNumber: 2 },
+        ],
+        approveDrafts: [],
+        rejectDraftIds: [],
+        linkDrafts: [],
+      }, adminCookie),
+    });
+    const adminEditJob = await claimStock(34, 2);
+    assert.equal(adminEditJob.options.orderEdit.action, "applyAdminChanges");
+    assert.equal(adminEditJob.options.orderEdit.updateItems.length, 2);
+    assert.equal(adminEditJob.options.orderEdit.deleteItems.length, 1);
+    assert.equal(adminEditJob.options.orderEdit.addItems[0].priceFromSupplierOrder, true);
+    assert.equal(adminEditJob.options.orderEdit.addItems[0].preserveOriginalPrice, true);
+    assert.equal(adminEditJob.options.orderEdit.addItems[0].discountPercent, 5);
+    await completeStock(adminEditJob, {
+      view: "applyAdminChanges",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      posted: true,
+      addedCount: 1,
+      updatedCount: 2,
+      deletedCount: 1,
+      approvedCount: 0,
+      rejectedCount: 0,
+      draftsCount: 0,
+      missingDraftsCount: 0,
+      details: {
+        customer: "Toyota Camry | А101ВС163",
+        contract: "",
+        mileage: 0,
+        vin: "",
+        keySlot: 0,
+        cashPayment: false,
+        total: 8993.5,
+        cashTotal: null,
+        discountAmount: 0,
+        discountPercent: 0,
+        goods: [{
+          rowId: rowGoodId, lineNumber: 1, name: "Фильтр масляный", article: "OC-196", productId,
+          stock: 8, quantity: 4, price: 700, original: 0, replacement: 0, returnDays: null,
+          discountAmount: 0, discountPercent: 0, total: 2800, seller: "Администратор 1С",
+          priceFromSupplierOrder: true,
+        }],
+        work: [{
+          rowId: rowWorkId, lineNumber: 1, productId: newWorkId, performerId: perfId,
+          name: "Замена датчика XYZ", performer: "Петров Алексей", price: 1800, hours: 1, multiplier: 2,
+          total: 3600, seller: "Администратор 1С",
+        }],
+      },
+      drafts: [],
+    });
+    const adminEditRes = await adminEditPending;
+    assert.equal(adminEditRes.status, 200);
+    const adminEdited = await adminEditRes.json();
+    assert.equal(adminEdited.updatedCount, 2);
+    assert.equal(adminEdited.deletedCount, 1);
+    assert.equal(adminEdited.details.goods[0].rowId, rowGoodId);
+    assert.equal(adminEdited.details.goods[0].priceFromSupplierOrder, true);
+    assert.equal(adminEdited.details.work[0].performerId, perfId);
   });
 });

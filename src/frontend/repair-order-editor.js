@@ -10,6 +10,43 @@ let cachedPerformers = null;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ICON_EDIT_PATHS = ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 7.6-7.6Z", "M10.2 4 12.6 6.4"];
+const CLIPBOARD_STORAGE_KEY = "aggregator_order_clipboard_v1";
+
+function readOrderClipboard() {
+  try {
+    const raw = window.localStorage?.getItem(CLIPBOARD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
+    if (parsed.itemType !== "goods" && parsed.itemType !== "work") return null;
+    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeOrderClipboard(payload) {
+  try {
+    window.localStorage?.setItem(CLIPBOARD_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private mode errors.
+  }
+}
+
+export function clearOrderClipboard() {
+  try {
+    window.localStorage?.removeItem(CLIPBOARD_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function committedRowKey(itemType, row, fullIndex) {
+  if (row?.rowId) return `${itemType}:id:${row.rowId}`;
+  if (typeof row?.lineNumber === "number" && row.lineNumber > 0) return `${itemType}:line:${row.lineNumber}`;
+  return `${itemType}:idx:${fullIndex + 1}`;
+}
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -110,6 +147,7 @@ export function resetPerformersCache() {
  */
 export function createOrderEditorController({
   documentId,
+  documentNumber = "",
   documentType = "workOrder",
   hideArticles = false,
   canEditPermanent = false,
@@ -130,11 +168,13 @@ export function createOrderEditorController({
   let saving = false;
   let saveError = "";
   let saveSuccess = "";
+  let clipboardFeedback = null; // null | { tone: 'info'|'warn'|'error', text: string }
   let localSeq = 1;
 
-  // Unified inline new rows (inserted at top of table by clicking «+ Добавить…»):
+  // Unified inline new rows (inserted at top of table by clicking «+ Добавить…» or pasting):
   // { localId, itemType: 'goods'|'work', productId, existsInBase, confirmedMissing, editingSearch,
-  //   query, name, article, stock, quantity, price, performerId, comment, focusPending }
+  //   query, name, article, stock, quantity, price, performerId, comment, focusPending,
+  //   discountPercent?, discountAmount?, priceFromSupplierOrder?, preserveOriginalPrice?, pastedBadge? }
   let stagedNewRows = [];
 
   // Mechanic updates/removals on saved server drafts
@@ -148,9 +188,17 @@ export function createOrderEditorController({
   let openLinkPickerRowId = null;
   let openWorkCreateTarget = null; // null | { kind: 'newRow', localId } | { kind: 'draft', rowId }
 
-  // Active AbortControllers & debounce timers for inline row catalog searches
+  // Admin committed row selection, inline editing, deletion, and paste prompt
+  const selectedCommittedKeys = { goods: new Set(), work: new Set() };
+  const stagedCommittedUpdates = new Map(); // key -> { itemType, rowId, lineNumber, productId, name, article, stock, quantity, price, performerId, performerName, origProductId, origPrice, origQuantity, origPerformerId, discountPercent, discountAmount }
+  const stagedCommittedDeletions = new Map(); // key -> { itemType, rowId, lineNumber }
+  let editingCommittedKey = null;
+  let pastePrompt = null; // null | { panelItemType, items, sourceNumber, loadingPrices, error }
+
+  // Active AbortControllers & debounce timers for inline row catalog searches and transient comboboxes
   const rowSearchControls = new Map(); // localId -> { timer, abort }
   const rowUiListeners = new Map(); // localId -> AbortController
+  const panelComboListeners = { goods: new Set(), work: new Set() };
 
   if (canEdit && documentType === "workOrder") {
     void loadPerformersOnce(controller.signal).then((items) => {
@@ -158,6 +206,14 @@ export function createOrderEditorController({
       performers = items;
       if (items.length) onStateChanged?.();
     });
+  }
+
+  if (isAdmin) {
+    window.addEventListener("storage", (event) => {
+      if (event.key === CLIPBOARD_STORAGE_KEY && !controller.signal.aborted) {
+        onStateChanged?.();
+      }
+    }, { signal: controller.signal });
   }
 
   const cleanupRowSearch = (localId) => {
@@ -177,9 +233,18 @@ export function createOrderEditorController({
     }
   };
 
+  const cleanupPanelCombos = (panelItemType) => {
+    const bucket = panelComboListeners[panelItemType];
+    if (!bucket) return;
+    for (const abort of bucket) abort.abort();
+    bucket.clear();
+  };
+
   const cleanupAllRowSearches = () => {
     for (const localId of [...rowSearchControls.keys()]) cleanupRowSearch(localId);
     for (const localId of [...rowUiListeners.keys()]) cleanupRowUi(localId);
+    cleanupPanelCombos("goods");
+    cleanupPanelCombos("work");
   };
 
   const getDraftDecision = (draft) => {
@@ -223,12 +288,21 @@ export function createOrderEditorController({
     return stagedNewRows.filter((row) => !row.productId && Boolean(row.query.trim()));
   };
 
+  const activeCommittedUpdateCount = () => {
+    let count = 0;
+    for (const key of stagedCommittedUpdates.keys()) {
+      if (!stagedCommittedDeletions.has(key)) count += 1;
+    }
+    return count;
+  };
+
   const isDirty = () => {
     if (!canEdit) return false;
     if (getValidNewRows().length > 0) return true;
     if (isMechanic) {
       return stagedDraftUpdates.size > 0 || stagedDraftRemovals.size > 0;
     }
+    if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
     for (const draft of serverDrafts) {
       const dec = adminDraftDecisions.get(draft.id);
       if (!dec) continue;
@@ -257,7 +331,11 @@ export function createOrderEditorController({
       else if (dec.mode === "reject") rejectCount += 1;
       else if (dec.linkedProduct) linkCount += 1;
     }
-    if (validNew.length) parts.push(`новые позиции: ${validNew.length}`);
+    const updatedCount = activeCommittedUpdateCount();
+    const deletedCount = stagedCommittedDeletions.size;
+    if (validNew.length) parts.push(`добавить: ${validNew.length}`);
+    if (updatedCount) parts.push(`изменить: ${updatedCount}`);
+    if (deletedCount) parts.push(`удалить: ${deletedCount}`);
     if (approveCount) parts.push(`подтвердить черновики: ${approveCount}`);
     if (rejectCount) parts.push(`отклонить: ${rejectCount}`);
     if (linkCount) parts.push(`привязать к базе: ${linkCount}`);
@@ -267,6 +345,7 @@ export function createOrderEditorController({
   const willPostToOneC = () => {
     if (!isAdmin) return false;
     if (getValidNewRows().length > 0) return true;
+    if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
     for (const draft of serverDrafts) {
       if (adminDraftDecisions.get(draft.id)?.mode === "approve") return true;
     }
@@ -298,12 +377,19 @@ export function createOrderEditorController({
   const hasEditableRows = (panelItemType) => {
     if (stagedNewRows.some((row) => matchPanel(row, panelItemType))) return true;
     if (serverDrafts.some((draft) => matchPanel(draft, panelItemType))) return true;
+    if (isAdmin && editingCommittedKey?.startsWith(`${panelItemType}:`)) return true;
+    if (isAdmin) {
+      for (const upd of stagedCommittedUpdates.values()) {
+        if (matchPanel(upd, panelItemType)) return true;
+      }
+    }
     return false;
   };
 
   const clearFeedback = () => {
     saveError = "";
     saveSuccess = "";
+    clipboardFeedback = null;
   };
 
   const notify = () => {
@@ -323,6 +409,12 @@ export function createOrderEditorController({
     editingDraftId = null;
     adminDraftDecisions.clear();
     selectedDraftIds.clear();
+    selectedCommittedKeys.goods.clear();
+    selectedCommittedKeys.work.clear();
+    stagedCommittedUpdates.clear();
+    stagedCommittedDeletions.clear();
+    editingCommittedKey = null;
+    pastePrompt = null;
     openLinkPickerRowId = null;
     openWorkCreateTarget = null;
     clearFeedback();
@@ -338,6 +430,12 @@ export function createOrderEditorController({
     editingDraftId = null;
     adminDraftDecisions.clear();
     selectedDraftIds.clear();
+    selectedCommittedKeys.goods.clear();
+    selectedCommittedKeys.work.clear();
+    stagedCommittedUpdates.clear();
+    stagedCommittedDeletions.clear();
+    editingCommittedKey = null;
+    pastePrompt = null;
     openLinkPickerRowId = null;
     openWorkCreateTarget = null;
   };
@@ -435,22 +533,229 @@ export function createOrderEditorController({
     notify();
   };
 
-  const buildPerformerSelect = (selectedId, onChange) => {
-    const select = el("select", undefined, "order-edit-select");
-    select.setAttribute("aria-label", "Исполнитель работы");
-    const defOpt = document.createElement("option");
-    defOpt.value = "";
-    defOpt.textContent = "Ответственный";
-    select.append(defOpt);
-    for (const perf of performers) {
-      const opt = document.createElement("option");
-      opt.value = perf.id;
-      opt.textContent = perf.name;
-      if (perf.id === selectedId) opt.selected = true;
-      select.append(opt);
-    }
-    select.addEventListener("change", () => onChange(select.value));
-    return select;
+  const performerNameById = (id, fallbackName = "") => {
+    if (!id) return "";
+    const found = performers.find((p) => p.id === id);
+    return found ? found.name : fallbackName;
+  };
+
+  const buildPerformerCombobox = (selectedId, onChange, { panelItemType = "work", disabled = false, fallbackName = "" } = {}) => {
+    const wrap = el("div", undefined, "order-performer-combo");
+    const input = el("input", undefined, "order-edit-input order-performer-combo__input");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.placeholder = "Ответственный";
+    input.dataset.orderPerformerInput = "true";
+    input.setAttribute("aria-label", "Исполнитель работы");
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.disabled = disabled;
+
+    let currentId = selectedId || "";
+    let committedText = performerNameById(currentId, fallbackName);
+    input.value = committedText;
+
+    const dropdown = el("div", undefined, "order-composer__dropdown order-performer-combo__dropdown");
+    dropdown.setAttribute("role", "listbox");
+    dropdown.hidden = true;
+
+    let open = false;
+    let activeIndex = -1;
+    let filtered = [];
+
+    const computeOptions = (rawQuery) => {
+      const q = String(rawQuery ?? "").trim().toLocaleLowerCase("ru-RU");
+      const words = q ? q.split(/\s+/).filter(Boolean) : [];
+      const opts = [];
+      const defaultLabel = "Ответственный (по умолчанию)";
+      if (!words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w))) {
+        opts.push({ id: "", name: defaultLabel, isDefault: true });
+      }
+      for (const perf of performers) {
+        const lower = perf.name.toLocaleLowerCase("ru-RU");
+        if (!words.length || words.every((w) => lower.includes(w))) {
+          opts.push({ id: perf.id, name: perf.name, isDefault: false });
+        }
+      }
+      return opts;
+    };
+
+    const commitOption = (opt) => {
+      currentId = opt.id;
+      committedText = opt.isDefault ? "" : opt.name;
+      input.value = committedText;
+      open = false;
+      activeIndex = -1;
+      renderList();
+      onChange(currentId, committedText);
+    };
+
+    const closeWithoutCommit = () => {
+      if (!open) return;
+      open = false;
+      activeIndex = -1;
+      input.value = committedText;
+      renderList();
+    };
+
+    const renderList = () => {
+      dropdown.hidden = !open;
+      input.setAttribute("aria-expanded", String(open));
+      if (!open) {
+        dropdown.replaceChildren();
+        return;
+      }
+      const queryText = input.value === committedText && activeIndex === -1 ? "" : input.value;
+      filtered = computeOptions(queryText);
+      const frag = document.createDocumentFragment();
+      if (!filtered.length) {
+        frag.append(el("div", "Сотрудники не найдены", "order-composer__status"));
+      } else {
+        filtered.forEach((opt, idx) => {
+          const btn = el("button", opt.name, "order-performer-combo__option");
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(opt.id === currentId));
+          if (idx === activeIndex) btn.classList.add("is-active");
+          if (opt.id === currentId) btn.classList.add("is-selected");
+          if (opt.isDefault) btn.classList.add("is-default");
+          btn.addEventListener("mousedown", (e) => e.preventDefault());
+          btn.addEventListener("click", () => commitOption(opt));
+          frag.append(btn);
+        });
+      }
+      dropdown.replaceChildren(frag);
+    };
+
+    input.addEventListener("focus", () => {
+      if (disabled) return;
+      open = true;
+      activeIndex = -1;
+      renderList();
+      if (input.value) input.select();
+    });
+
+    input.addEventListener("click", () => {
+      if (disabled) return;
+      if (!open) {
+        open = true;
+        activeIndex = -1;
+        renderList();
+      }
+    });
+
+    input.addEventListener("input", () => {
+      if (disabled) return;
+      open = true;
+      activeIndex = 0;
+      if (input.value.trim() === "" && currentId !== "") {
+        currentId = "";
+        committedText = "";
+        onChange("", "");
+      }
+      filtered = computeOptions(input.value);
+      const frag = document.createDocumentFragment();
+      if (!filtered.length) {
+        frag.append(el("div", "Сотрудники не найдены", "order-composer__status"));
+      } else {
+        filtered.forEach((opt, idx) => {
+          const btn = el("button", opt.name, "order-performer-combo__option");
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(opt.id === currentId));
+          if (idx === activeIndex) btn.classList.add("is-active");
+          if (opt.id === currentId) btn.classList.add("is-selected");
+          if (opt.isDefault) btn.classList.add("is-default");
+          btn.addEventListener("mousedown", (e) => e.preventDefault());
+          btn.addEventListener("click", () => commitOption(opt));
+          frag.append(btn);
+        });
+      }
+      dropdown.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      dropdown.replaceChildren(frag);
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (disabled) return;
+      if (event.key === "Escape") {
+        if (open) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeWithoutCommit();
+        }
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (!open) {
+          open = true;
+          activeIndex = 0;
+        } else if (filtered.length) {
+          activeIndex = (activeIndex + 1) % filtered.length;
+        }
+        const options = computeOptions(input.value === committedText && activeIndex <= 0 ? "" : input.value);
+        filtered = options;
+        dropdown.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        const frag = document.createDocumentFragment();
+        filtered.forEach((opt, idx) => {
+          const btn = el("button", opt.name, "order-performer-combo__option");
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(opt.id === currentId));
+          if (idx === activeIndex) btn.classList.add("is-active");
+          if (opt.id === currentId) btn.classList.add("is-selected");
+          if (opt.isDefault) btn.classList.add("is-default");
+          btn.addEventListener("mousedown", (e) => e.preventDefault());
+          btn.addEventListener("click", () => commitOption(opt));
+          frag.append(btn);
+        });
+        dropdown.replaceChildren(frag);
+        dropdown.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (open && filtered.length) {
+          activeIndex = (activeIndex - 1 + filtered.length) % filtered.length;
+          const btns = dropdown.querySelectorAll(".order-performer-combo__option");
+          btns.forEach((b, idx) => b.classList.toggle("is-active", idx === activeIndex));
+          btns[activeIndex]?.scrollIntoView({ block: "nearest" });
+        }
+      } else if (event.key === "Enter") {
+        if (open && filtered.length) {
+          event.preventDefault();
+          const target = filtered[activeIndex >= 0 && activeIndex < filtered.length ? activeIndex : 0];
+          if (target) commitOption(target);
+        }
+      }
+    });
+
+    const comboAbort = new AbortController();
+    panelComboListeners[panelItemType]?.add(comboAbort);
+    const comboSignal = AbortSignal.any([controller.signal, comboAbort.signal]);
+
+    document.addEventListener("pointerdown", (event) => {
+      if (!open) return;
+      if (wrap.contains(event.target)) return;
+      closeWithoutCommit();
+    }, { capture: true, signal: comboSignal });
+
+    document.addEventListener("focusin", (event) => {
+      if (!open) return;
+      if (wrap.contains(event.target)) return;
+      closeWithoutCommit();
+    }, { capture: true, signal: comboSignal });
+
+    document.addEventListener("keydown", (event) => {
+      if (!open || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeWithoutCommit();
+    }, { capture: true, signal: comboSignal });
+
+    wrap.append(input, dropdown);
+    return wrap;
   };
 
   // --- Inline Create Work Mini-Form (Admin only) ---
@@ -1111,6 +1416,7 @@ export function createOrderEditorController({
 
   // --- Build unified table <tr> elements (New inline rows at top + Saved draft rows) ---
   const buildInlineTableRows = (panelItemType, columnSpecs, filterQuery = "") => {
+    cleanupPanelCombos(panelItemType);
     const frag = document.createDocumentFragment();
     const needle = String(filterQuery ?? "").trim().toLocaleLowerCase("ru-RU");
     const colCount = columnSpecs.length;
@@ -1140,8 +1446,19 @@ export function createOrderEditorController({
       const canEditTotal = isWorkRow && (isAdmin || isMechanic);
       let priceInputRef = null;
       let totalInputRef = null;
-      const sumSpan = el("span", tableMoneyFmt.format(Math.round(row.quantity * row.price * 100) / 100));
-      const calcTotal = () => Math.round(row.quantity * row.price * 100) / 100;
+      const calcTotal = () => {
+        const gross = Math.round(row.quantity * row.price * 100) / 100;
+        let disc = 0;
+        if (row.preserveOriginalPrice && row.discountAmount > 0) {
+          disc = Math.min(row.discountAmount, gross);
+        } else if (row.discountPercent > 0) {
+          disc = Math.round(gross * row.discountPercent) / 100;
+        } else if (row.discountAmount > 0) {
+          disc = Math.min(row.discountAmount, gross);
+        }
+        return Math.max(0, Math.round((gross - disc) * 100) / 100);
+      };
+      const sumSpan = el("span", tableMoneyFmt.format(calcTotal()));
       const syncSumDisplay = () => {
         const total = calcTotal();
         if (totalInputRef) totalInputRef.value = String(total);
@@ -1158,11 +1475,18 @@ export function createOrderEditorController({
             const titleLine = el("div", undefined, "order-draft-row__title-line");
             titleLine.append(el("span", row.name, "order-draft-row__name"));
             if (isAdmin) {
-              titleLine.append(el("span", "К проведению", "order-draft-badge order-draft-badge--approve"));
+              titleLine.append(el(
+                "span",
+                row.pastedBadge ? "Вставлено · к проведению" : "К проведению",
+                "order-draft-badge order-draft-badge--approve",
+              ));
             } else if (!row.existsInBase) {
               titleLine.append(el("span", "Нет в базе 1С · не сохранён", "order-draft-badge order-draft-badge--missing"));
             } else {
               titleLine.append(el("span", "Новый черновик", "order-draft-badge order-draft-badge--pending"));
+            }
+            if (row.priceFromSupplierOrder) {
+              titleLine.append(el("span", "Цена из заказа поставщика", "order-draft-badge order-draft-badge--supplier-price"));
             }
             if (documentType === "order") {
               titleLine.append(el("span", row.itemType === "work" ? "Услуга" : "Товар", "order-draft-badge order-draft-badge--type"));
@@ -1191,20 +1515,27 @@ export function createOrderEditorController({
           tr.append(buildCell(col, index, stockText, { hideEmptyOnMobile: true }));
         } else if (col.key === "performer") {
           const perfContent = canEdit && performers.length > 0
-            ? buildPerformerSelect(row.performerId, (val) => {
+            ? buildPerformerCombobox(row.performerId, (val) => {
                 row.performerId = val;
                 notifySaveBar();
-              })
-            : missingDash;
+              }, { panelItemType, fallbackName: row.performerName || "" })
+            : (row.performerName || missingDash);
           tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit }));
         } else if (col.key === "price") {
           if (canEditPrice) {
-            const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
+            const priceInput = el(
+              "input",
+              undefined,
+              row.priceFromSupplierOrder
+                ? "order-edit-input order-edit-input--price order-edit-input--supplier-price"
+                : "order-edit-input order-edit-input--price",
+            );
             priceInput.type = "number";
             priceInput.min = "0";
             priceInput.step = "0.01";
             priceInput.dataset.orderRowPrice = "true";
             priceInput.setAttribute("aria-label", "Цена");
+            if (row.priceFromSupplierOrder) priceInput.title = "Цена из заказа поставщика";
             priceInput.value = String(row.price);
             priceInputRef = priceInput;
             priceInput.addEventListener("input", () => {
@@ -1242,6 +1573,11 @@ export function createOrderEditorController({
             notifySaveBar();
           });
           tr.append(buildCell(col, index, qtyInput));
+        } else if (col.key === "discount") {
+          const discParts = [];
+          if (row.discountPercent > 0) discParts.push(`${numberFmt.format(row.discountPercent)}%`);
+          if (row.discountAmount > 0) discParts.push(tableMoneyFmt.format(row.discountAmount));
+          tr.append(buildCell(col, index, discParts.length ? discParts.join(" / ") : missingDash, { hideEmptyOnMobile: true }));
         } else if (col.key === "total") {
           if (canEditTotal) {
             const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
@@ -1267,6 +1603,13 @@ export function createOrderEditorController({
             tr.append(buildCell(col, index, sumSpan));
           }
         } else if (col.key === "seller") {
+          tr.append(buildCell(
+            col,
+            index,
+            el("span", row.pastedBadge ? "Вставка" : "Новая строка", "order-inline-row__seller-tag"),
+            { hideEmptyOnMobile: true },
+          ));
+        } else if (col.key === "actions") {
           const endActions = el("div", undefined, "order-inline-row__end-actions");
           if (!row.editingSearch) {
             const editBtn = el("button", undefined, "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
@@ -1291,12 +1634,7 @@ export function createOrderEditorController({
           removeBtn.addEventListener("click", () => removeNewRow(row.localId));
           endActions.append(removeBtn);
 
-          const actionsCell = buildCell(
-            { ...col, label: "", className: "order-inline-row__actions-cell" },
-            index,
-            endActions,
-          );
-          tr.append(actionsCell);
+          tr.append(buildCell(col, index, endActions));
         } else {
           tr.append(buildCell(col, index, missingDash, { hideEmptyOnMobile: true }));
         }
@@ -1587,14 +1925,12 @@ export function createOrderEditorController({
         } else if (col.key === "performer") {
           let perfContent = draft.performerName || missingDash;
           if (canEdit && performers.length > 0) {
-            const select = buildPerformerSelect(getDraftPerformerId(), (val) => {
+            perfContent = buildPerformerCombobox(getDraftPerformerId(), (val) => {
               clearFeedback();
               if (isAdmin) dec.performerId = val;
               else setMechDraftPatch({ performerId: val });
               notifySaveBar();
-            });
-            select.disabled = isReject || isMarkedRemove;
-            perfContent = select;
+            }, { panelItemType, disabled: isReject || isMarkedRemove, fallbackName: draft.performerName || "" });
           }
           tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit && !draft.performerName }));
         } else if (col.key === "price") {
@@ -1694,6 +2030,15 @@ export function createOrderEditorController({
             tr.append(buildCell(col, index, sumSpan));
           }
         } else if (col.key === "seller") {
+          const added = formatAddedAt(draft.addedAt);
+          const sellerFrag = document.createDocumentFragment();
+          if (draft.authorName) {
+            sellerFrag.append(draft.authorName);
+            if (added) sellerFrag.append(el("span", " / ", "repair-order-added-sep"));
+          }
+          if (added) sellerFrag.append(el("span", added, "repair-order-added-at"));
+          tr.append(buildCell(col, index, (draft.authorName || added) ? sellerFrag : missingDash, { hideEmptyOnMobile: true }));
+        } else if (col.key === "actions") {
           if (isMechanic) {
             const endActions = el("div", undefined, "order-inline-row__end-actions");
             if (isMarkedRemove) {
@@ -1753,20 +2098,9 @@ export function createOrderEditorController({
               });
               endActions.append(removeBtn);
             }
-            tr.append(buildCell(
-              { ...col, label: "", className: "order-inline-row__actions-cell" },
-              index,
-              endActions,
-            ));
+            tr.append(buildCell(col, index, endActions));
           } else {
-            const added = formatAddedAt(draft.addedAt);
-            const sellerFrag = document.createDocumentFragment();
-            if (draft.authorName) {
-              sellerFrag.append(draft.authorName);
-              if (added) sellerFrag.append(el("span", " / ", "repair-order-added-sep"));
-            }
-            if (added) sellerFrag.append(el("span", added, "repair-order-added-at"));
-            tr.append(buildCell(col, index, (draft.authorName || added) ? sellerFrag : missingDash));
+            tr.append(buildCell(col, index, "", { hideEmptyOnMobile: true }));
           }
         } else {
           tr.append(buildCell(col, index, missingDash, { hideEmptyOnMobile: true }));
@@ -1807,6 +2141,795 @@ export function createOrderEditorController({
     }
 
     return frag;
+  };
+
+  // --- Admin Committed Rows: Selection, Editing, Deletion, Copy & Paste ---
+  const getCommittedSelectionStats = (panelItemType, indexedVisibleRows) => {
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!isAdmin || !selectedSet || !indexedVisibleRows.length) {
+      return { total: 0, selectedVisible: 0, allSelected: false, someSelected: false };
+    }
+    let selectedVisible = 0;
+    for (const { row, fullIndex } of indexedVisibleRows) {
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (selectedSet.has(key)) selectedVisible += 1;
+    }
+    return {
+      total: indexedVisibleRows.length,
+      selectedVisible,
+      allSelected: selectedVisible === indexedVisibleRows.length && indexedVisibleRows.length > 0,
+      someSelected: selectedVisible > 0 && selectedVisible < indexedVisibleRows.length,
+    };
+  };
+
+  const toggleSelectCommitted = (panelItemType, key, checked) => {
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet) return;
+    if (checked) selectedSet.add(key);
+    else selectedSet.delete(key);
+    notify();
+  };
+
+  const toggleSelectAllCommitted = (panelItemType, indexedVisibleRows, checked) => {
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet) return;
+    for (const { row, fullIndex } of indexedVisibleRows) {
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (checked) selectedSet.add(key);
+      else selectedSet.delete(key);
+    }
+    notify();
+  };
+
+  const getClipboardInfo = (panelItemType) => {
+    if (!isAdmin) return null;
+    const clip = readOrderClipboard();
+    if (!clip) return null;
+    const compatible = documentType === "order"
+      ? (clip.itemType === "goods" || clip.itemType === "work")
+      : clip.itemType === panelItemType;
+    if (!compatible) return null;
+    return {
+      count: clip.items.length,
+      itemType: clip.itemType,
+      sourceNumber: clip.sourceNumber || "",
+      items: clip.items,
+    };
+  };
+
+  const copySelectedCommitted = (panelItemType, allCommittedRows) => {
+    if (!isAdmin) return;
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet || selectedSet.size === 0) return;
+
+    const copied = [];
+    let skippedTemp = 0;
+    for (let fullIndex = 0; fullIndex < allCommittedRows.length; fullIndex += 1) {
+      const row = allCommittedRows[fullIndex];
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (!selectedSet.has(key)) continue;
+      const patch = stagedCommittedUpdates.get(key);
+      const productId = patch?.productId || row.productId || "";
+      if (!productId) {
+        skippedTemp += 1;
+        continue;
+      }
+      if (panelItemType === "work") {
+        const qty = patch ? patch.quantity : (row.multiplier > 0 ? row.multiplier : (row.hours > 0 ? row.hours : 1));
+        const price = patch ? patch.price : (Number(row.price) || 0);
+        const performerId = patch ? patch.performerId : (row.performerId || "");
+        const performerName = patch ? patch.performerName : (row.performer || "");
+        copied.push({
+          itemType: "work",
+          productId,
+          name: patch?.name || row.name,
+          quantity: qty,
+          price,
+          performerId,
+          performerName,
+        });
+      } else {
+        const qty = patch ? patch.quantity : (Number(row.quantity) || 1);
+        const price = patch ? patch.price : (Number(row.price) || 0);
+        copied.push({
+          itemType: "goods",
+          productId,
+          name: patch?.name || row.name,
+          article: patch?.article ?? (row.article || ""),
+          stock: typeof (patch?.stock ?? row.stock) === "number" ? (patch?.stock ?? row.stock) : null,
+          quantity: qty,
+          price,
+          discountPercent: Number(row.discountPercent) || 0,
+          discountAmount: Number(row.discountAmount) || 0,
+          priceFromSupplierOrder: !patch?.changedProduct && row.priceFromSupplierOrder === true,
+        });
+      }
+    }
+
+    if (!copied.length) {
+      clipboardFeedback = {
+        tone: "warn",
+        text: "Нельзя скопировать выбранные позиции: у них не указана номенклатура в базе 1С.",
+      };
+      notify();
+      return;
+    }
+
+    writeOrderClipboard({
+      version: 1,
+      itemType: panelItemType,
+      copiedAt: new Date().toISOString(),
+      sourceDocumentId: documentId,
+      sourceNumber: documentNumber || "",
+      items: copied,
+    });
+    selectedSet.clear();
+    clipboardFeedback = {
+      tone: "info",
+      text: skippedTemp > 0
+        ? `Скопировано позиций: ${copied.length} (пропущено без номенклатуры 1С: ${skippedTemp}).`
+        : `Скопировано позиций: ${copied.length}. Откройте нужный заказ и нажмите «Вставить».`,
+    };
+    notify();
+  };
+
+  const deleteSelectedCommitted = (panelItemType, allCommittedRows) => {
+    if (!isAdmin) return;
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet || selectedSet.size === 0) return;
+    clearFeedback();
+    for (let fullIndex = 0; fullIndex < allCommittedRows.length; fullIndex += 1) {
+      const row = allCommittedRows[fullIndex];
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (!selectedSet.has(key)) continue;
+      stagedCommittedDeletions.set(key, {
+        itemType: panelItemType,
+        rowId: row.rowId || "",
+        lineNumber: row.lineNumber || (fullIndex + 1),
+      });
+      if (editingCommittedKey === key) {
+        cleanupRowSearch(`committed-edit-${key}`);
+        cleanupRowUi(`committed-edit-${key}`);
+        editingCommittedKey = null;
+      }
+    }
+    selectedSet.clear();
+    notify();
+  };
+
+  const insertPastedItems = (panelItemType, preparedItems, feedbackObj = null) => {
+    for (let i = preparedItems.length - 1; i >= 0; i -= 1) {
+      const item = preparedItems[i];
+      stagedNewRows.unshift({
+        localId: `row-${localSeq++}`,
+        itemType: documentType === "order" ? (item.itemType === "work" ? "work" : "goods") : panelItemType,
+        productId: item.productId,
+        existsInBase: true,
+        confirmedMissing: false,
+        editingSearch: false,
+        query: item.name,
+        name: item.name,
+        article: item.article || "",
+        stock: typeof item.stock === "number" ? item.stock : null,
+        quantity: item.quantity > 0 ? item.quantity : 1,
+        price: Number(item.price) || 0,
+        performerId: item.performerId || "",
+        performerName: item.performerName || "",
+        discountPercent: Number(item.discountPercent) || 0,
+        discountAmount: Number(item.discountAmount) || 0,
+        priceFromSupplierOrder: item.priceFromSupplierOrder === true,
+        preserveOriginalPrice: item.preserveOriginalPrice === true,
+        pastedBadge: true,
+        comment: "",
+        focusPending: false,
+      });
+    }
+    pastePrompt = null;
+    clipboardFeedback = feedbackObj;
+    notify();
+  };
+
+  const startPaste = (panelItemType) => {
+    if (!isAdmin) return;
+    const clip = getClipboardInfo(panelItemType);
+    if (!clip) return;
+    clearFeedback();
+    const hasGoods = clip.items.some((it) => it.itemType !== "work");
+    if (!hasGoods) {
+      // Works paste immediately without asking for price recalculation (0 network calls)
+      insertPastedItems(
+        panelItemType,
+        clip.items.map((it) => ({
+          ...it,
+          preserveOriginalPrice: true,
+        })),
+        { tone: "info", text: `Вставлено работ: ${clip.items.length}. Нажмите «Сохранить» для проведения.` },
+      );
+      return;
+    }
+    pastePrompt = {
+      panelItemType,
+      items: clip.items,
+      sourceNumber: clip.sourceNumber,
+      loadingPrices: false,
+      error: "",
+    };
+    notify();
+  };
+
+  const executeGoodsPaste = async (mode) => {
+    if (!pastePrompt || pastePrompt.loadingPrices) return;
+    const { panelItemType, items } = pastePrompt;
+    if (mode === "original") {
+      insertPastedItems(
+        panelItemType,
+        items.map((it) => ({
+          ...it,
+          preserveOriginalPrice: true,
+        })),
+        { tone: "info", text: `Вставлено позиций (исходные цены): ${items.length}. Нажмите «Сохранить» для проведения.` },
+      );
+      return;
+    }
+
+    // mode === "actual": resolve current 1C prices in 1 batch for all non-blue items
+    const idsToResolve = [...new Set(
+      items
+        .filter((it) => it.itemType !== "work" && !it.priceFromSupplierOrder && it.productId)
+        .map((it) => it.productId),
+    )];
+
+    const priceMap = new Map();
+    if (idsToResolve.length > 0) {
+      pastePrompt.loadingPrices = true;
+      pastePrompt.error = "";
+      notify();
+      try {
+        const res = await fetch(`/api/repairs/${encodeURIComponent(documentId)}/resolve-prices`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productIds: idsToResolve }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        });
+        const payload = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (!res.ok || !Array.isArray(payload?.items)) {
+          throw new Error(payload?.message || "Не удалось рассчитать актуальные цены в 1С.");
+        }
+        for (const entry of payload.items) {
+          priceMap.set(entry.productId, Number(entry.price) || 0);
+        }
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        if (pastePrompt) {
+          pastePrompt.loadingPrices = false;
+          pastePrompt.error = error instanceof Error ? error.message : "Ошибка расчёта актуальных цен.";
+          notify();
+        }
+        return;
+      }
+    }
+
+    let zeroPriceCount = 0;
+    const prepared = items.map((it) => {
+      if (it.itemType === "work") {
+        return { ...it, preserveOriginalPrice: true };
+      }
+      if (it.priceFromSupplierOrder) {
+        // Blue supplier-order prices are always preserved without recalculation (matching 1C extension)
+        return { ...it, priceFromSupplierOrder: true, preserveOriginalPrice: true };
+      }
+      const actualPrice = priceMap.get(it.productId) ?? 0;
+      if (actualPrice <= 0) zeroPriceCount += 1;
+      const qty = it.quantity > 0 ? it.quantity : 1;
+      const discPct = Number(it.discountPercent) || 0;
+      const discAmt = discPct > 0 ? Math.round(actualPrice * qty * discPct) / 100 : 0;
+      return {
+        ...it,
+        price: actualPrice,
+        discountPercent: discPct,
+        discountAmount: discAmt,
+        priceFromSupplierOrder: false,
+        preserveOriginalPrice: false,
+      };
+    });
+
+    insertPastedItems(
+      panelItemType,
+      prepared,
+      zeroPriceCount > 0
+        ? {
+          tone: "warn",
+          text: `Вставлено по актуальным ценам: ${prepared.length}. Внимание: у ${zeroPriceCount} поз. актуальная цена в 1С равна 0 ₽ — проверьте перед сохранением.`,
+        }
+        : {
+          tone: "info",
+          text: `Вставлено по актуальным ценам: ${prepared.length}. Нажмите «Сохранить» для проведения.`,
+        },
+    );
+  };
+
+  const buildPastePromptBar = (panelItemType) => {
+    if (!isAdmin || !pastePrompt || pastePrompt.panelItemType !== panelItemType) return null;
+    const box = el("div", undefined, "order-paste-prompt");
+    box.dataset.orderPastePrompt = "true";
+
+    const info = el("div", undefined, "order-paste-prompt__info");
+    const count = pastePrompt.items.length;
+    const fromText = pastePrompt.sourceNumber ? ` из заказа № ${pastePrompt.sourceNumber}` : "";
+    info.append(el("strong", `Вставка ${count} поз.${fromText}: какие цены использовать?`, "order-paste-prompt__title"));
+
+    const blueCount = pastePrompt.items.filter((it) => it.priceFromSupplierOrder).length;
+    if (blueCount > 0) {
+      info.append(el(
+        "span",
+        `У ${blueCount} поз. цена из заказа поставщика (синяя) — она сохранится без пересчёта в обоих режимах.`,
+        "order-paste-prompt__note",
+      ));
+    }
+    if (pastePrompt.error) {
+      info.append(el("span", pastePrompt.error, "order-paste-prompt__error"));
+    }
+
+    const actions = el("div", undefined, "order-paste-prompt__actions");
+    const actualBtn = el(
+      "button",
+      pastePrompt.loadingPrices ? "Расчёт цен…" : "Пересчитать по актуальным ценам",
+      "order-edit-btn order-edit-btn--primary order-edit-btn--sm",
+    );
+    actualBtn.type = "button";
+    actualBtn.dataset.orderPasteMode = "actual";
+    actualBtn.disabled = pastePrompt.loadingPrices;
+    actualBtn.addEventListener("click", () => void executeGoodsPaste("actual"));
+
+    const originalBtn = el(
+      "button",
+      "Сохранить исходные цены",
+      "order-edit-btn order-edit-btn--secondary order-edit-btn--sm",
+    );
+    originalBtn.type = "button";
+    originalBtn.dataset.orderPasteMode = "original";
+    originalBtn.disabled = pastePrompt.loadingPrices;
+    originalBtn.addEventListener("click", () => void executeGoodsPaste("original"));
+
+    const cancelBtn = el("button", "Отмена", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+    cancelBtn.type = "button";
+    cancelBtn.dataset.orderPasteCancel = "true";
+    cancelBtn.disabled = pastePrompt.loadingPrices;
+    cancelBtn.addEventListener("click", () => {
+      pastePrompt = null;
+      notify();
+    });
+
+    actions.append(actualBtn, originalBtn, cancelBtn);
+    box.append(info, actions);
+    return box;
+  };
+
+  const buildCommittedBulkBar = (panelItemType, allCommittedRows) => {
+    if (!isAdmin) return null;
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    const selectedCount = selectedSet ? selectedSet.size : 0;
+    const showFeedback = Boolean(clipboardFeedback);
+    if (selectedCount === 0 && !showFeedback) return null;
+
+    const wrap = el("div", undefined, "order-committed-bars");
+
+    if (selectedCount > 0) {
+      const bar = el("div", undefined, "order-committed-bulk-bar");
+      bar.dataset.orderCommittedBulkBar = panelItemType;
+      bar.append(el("span", `Выбрано позиций: ${selectedCount}`, "order-committed-bulk-bar__count"));
+
+      const actions = el("div", undefined, "order-committed-bulk-bar__actions");
+      const copyBtn = el("button", `Копировать (${selectedCount})`, "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+      copyBtn.type = "button";
+      copyBtn.dataset.orderCopySelected = panelItemType;
+      copyBtn.addEventListener("click", () => copySelectedCommitted(panelItemType, allCommittedRows));
+
+      const deleteBtn = el("button", `Удалить выбранные (${selectedCount})`, "order-edit-btn order-edit-btn--danger order-edit-btn--sm");
+      deleteBtn.type = "button";
+      deleteBtn.dataset.orderDeleteSelected = panelItemType;
+      deleteBtn.addEventListener("click", () => deleteSelectedCommitted(panelItemType, allCommittedRows));
+
+      const clearBtn = el("button", "Снять выбор", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+      clearBtn.type = "button";
+      clearBtn.addEventListener("click", () => {
+        selectedSet.clear();
+        notify();
+      });
+
+      actions.append(copyBtn, deleteBtn, clearBtn);
+      bar.append(actions);
+      wrap.append(bar);
+    }
+
+    if (showFeedback) {
+      const banner = el("div", undefined, `order-clipboard-banner order-clipboard-banner--${clipboardFeedback.tone}`);
+      banner.setAttribute("role", "status");
+      banner.append(el("span", clipboardFeedback.text));
+      const dismissBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+      dismissBtn.type = "button";
+      dismissBtn.setAttribute("aria-label", "Скрыть уведомление");
+      dismissBtn.addEventListener("click", () => {
+        clipboardFeedback = null;
+        notify();
+      });
+      banner.append(dismissBtn);
+      wrap.append(banner);
+    }
+
+    return wrap;
+  };
+
+  const ensureCommittedPatch = (panelItemType, row, fullIndex, key) => {
+    let patch = stagedCommittedUpdates.get(key);
+    if (!patch) {
+      const origQty = panelItemType === "work"
+        ? (row.multiplier > 0 ? row.multiplier : (row.hours > 0 ? row.hours : 1))
+        : (Number(row.quantity) || 1);
+      patch = {
+        itemType: panelItemType,
+        rowId: row.rowId || "",
+        lineNumber: row.lineNumber || (fullIndex + 1),
+        origProductId: row.productId || "",
+        origPrice: Number(row.price) || 0,
+        origQuantity: origQty,
+        origPerformerId: row.performerId || "",
+        productId: row.productId || "",
+        name: row.name,
+        article: row.article || "",
+        stock: row.stock,
+        quantity: origQty,
+        price: Number(row.price) || 0,
+        performerId: row.performerId || "",
+        performerName: row.performer || "",
+        discountPercent: Number(row.discountPercent) || 0,
+        discountAmount: Number(row.discountAmount) || 0,
+        changedProduct: false,
+      };
+      stagedCommittedUpdates.set(key, patch);
+    }
+    return patch;
+  };
+
+  const pruneUnchangedCommittedPatch = (key) => {
+    const patch = stagedCommittedUpdates.get(key);
+    if (!patch) return;
+    const sameProduct = !patch.changedProduct;
+    const samePrice = Math.abs(patch.price - patch.origPrice) < 0.005;
+    const sameQty = Math.abs(patch.quantity - patch.origQuantity) < 0.0001;
+    const samePerf = (patch.performerId || "") === (patch.origPerformerId || "");
+    if (sameProduct && samePrice && sameQty && samePerf) {
+      stagedCommittedUpdates.delete(key);
+    }
+  };
+
+  const buildCommittedTableRow = (panelItemType, row, fullIndex, columnSpecs, renderDefaultCellValue) => {
+    const key = committedRowKey(panelItemType, row, fullIndex);
+    const isDeleting = stagedCommittedDeletions.has(key);
+    const patch = stagedCommittedUpdates.get(key) || null;
+    const isEditing = isAdmin && editingCommittedKey === key && !isDeleting;
+    const isSelected = Boolean(selectedCommittedKeys[panelItemType]?.has(key));
+    const isWorkRow = panelItemType === "work";
+
+    const tr = el("tr", undefined, "order-committed-row");
+    tr.setAttribute("role", "row");
+    tr.dataset.committedRowKey = key;
+    if (row.returnDays != null && row.returnDays <= 5) tr.classList.add("repair-order-return-urgent");
+    if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
+    if (isDeleting) tr.classList.add("is-removing");
+    else if (isEditing) tr.classList.add("is-editing");
+    else if (patch) tr.classList.add("is-edited");
+
+    const effPrice = patch ? patch.price : (Number(row.price) || 0);
+    const effQty = patch
+      ? patch.quantity
+      : (isWorkRow ? (row.multiplier > 0 ? row.multiplier : (row.hours > 0 ? row.hours : 1)) : (Number(row.quantity) || 1));
+    const effPerformerId = patch ? patch.performerId : (row.performerId || "");
+    const effPerformerName = patch ? patch.performerName : (row.performer || "");
+    const effName = patch ? patch.name : row.name;
+    const effArticle = patch ? patch.article : (row.article || "");
+
+    const calcEffTotal = () => {
+      const p = stagedCommittedUpdates.get(key);
+      if (!p) return Number(row.total) || 0;
+      const mult = isWorkRow ? ((row.hours > 0 ? row.hours : 1) * p.quantity) : p.quantity;
+      const gross = Math.round(p.price * mult * 100) / 100;
+      const disc = p.discountPercent > 0
+        ? Math.round(gross * p.discountPercent) / 100
+        : Math.min(p.discountAmount || 0, gross);
+      return Math.max(0, Math.round((gross - disc) * 100) / 100);
+    };
+
+    let priceInputRef = null;
+    let totalInputRef = null;
+    const sumSpan = el("span", tableMoneyFmt.format(calcEffTotal()));
+    const syncSum = () => {
+      const t = calcEffTotal();
+      if (totalInputRef) totalInputRef.value = String(t);
+      else sumSpan.textContent = tableMoneyFmt.format(t);
+    };
+
+    for (const [index, col] of columnSpecs.entries()) {
+      if (col.key === "name") {
+        if (isEditing) {
+          const editProxy = {
+            localId: `committed-edit-${key}`,
+            itemType: panelItemType,
+            query: effName,
+            name: effName,
+            productId: patch?.productId || row.productId || null,
+            existsInBase: true,
+            focusPending: false,
+          };
+          const searchNode = buildRowCatalogSearch(editProxy, tr, {
+            showTypeSwitch: false,
+            onPickCatalog(item) {
+              clearFeedback();
+              cleanupRowSearch(editProxy.localId);
+              cleanupRowUi(editProxy.localId);
+              const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+              p.productId = item.id;
+              p.name = item.name;
+              p.article = item.article || "";
+              p.stock = typeof item.stock === "number" ? item.stock : p.stock;
+              p.price = Number(item.price) || p.price;
+              p.changedProduct = p.productId !== p.origProductId;
+              pruneUnchangedCommittedPatch(key);
+              notify();
+            },
+            onQueryInput() {
+              // Keep current productId until user selects a replacement from catalog
+            },
+          });
+          tr.append(buildCell(col, index, searchNode));
+          continue;
+        }
+
+        const cell = el("th", undefined, col.className);
+        cell.setAttribute("role", "rowheader");
+        cell.scope = "row";
+        cell.setAttribute("aria-label", effName);
+        cell.classList.add("repair-order-line-name");
+        if (row.awaitingDelivery === true) cell.title = "Ожидает поставки по заказ-наряду";
+
+        const wrap = el("div", undefined, "order-committed-name-wrap");
+        if (isAdmin) {
+          const checkWrap = el("label", undefined, "order-draft-row__check order-committed-row__check");
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = isSelected;
+          cb.disabled = isDeleting;
+          cb.dataset.orderCommittedCheck = key;
+          cb.setAttribute("aria-label", `Выбрать позицию ${effName}`);
+          cb.addEventListener("change", () => toggleSelectCommitted(panelItemType, key, cb.checked));
+          checkWrap.append(cb);
+          wrap.append(checkWrap);
+        }
+
+        const contentWrap = el("div", undefined, "order-committed-name-content");
+        const titleLine = el("div", undefined, "order-draft-row__title-line");
+        if (patch && patch.changedProduct) {
+          titleLine.append(el("span", effName, "order-draft-row__name"));
+        } else {
+          const defaultNameNode = renderDefaultCellValue(col, row);
+          const nameHolder = el("span", undefined, "order-committed-name-main");
+          nameHolder.append(defaultNameNode || missingDash);
+          titleLine.append(nameHolder);
+        }
+        if (isDeleting) {
+          titleLine.append(el("span", "Будет удалён", "order-draft-badge order-draft-badge--reject"));
+        } else if (patch) {
+          titleLine.append(el("span", "Изменено", "order-draft-badge order-draft-badge--linked"));
+        }
+        contentWrap.append(titleLine);
+        wrap.append(contentWrap);
+        cell.append(wrap);
+        tr.append(cell);
+      } else if (col.key === "article") {
+        if (patch && patch.changedProduct) {
+          tr.append(buildCell(col, index, (!hideArticles && effArticle) ? effArticle : missingDash, { hideEmptyOnMobile: true }));
+        } else {
+          const cell = buildCell(col, index, renderDefaultCellValue(col, row) || missingDash);
+          if (col.showOnMobile && !col.showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
+          tr.append(cell);
+        }
+      } else if (col.key === "performer") {
+        if (isEditing && performers.length > 0) {
+          const combo = buildPerformerCombobox(effPerformerId, (val, labelName) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            p.performerId = val;
+            p.performerName = labelName;
+            pruneUnchangedCommittedPatch(key);
+            notifySaveBar();
+          }, { panelItemType, fallbackName: effPerformerName });
+          tr.append(buildCell(col, index, combo));
+        } else {
+          const dispPerf = patch ? (effPerformerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash);
+          tr.append(buildCell(col, index, dispPerf));
+        }
+      } else if (col.key === "price") {
+        if (isEditing) {
+          const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
+          priceInput.type = "number";
+          priceInput.min = "0";
+          priceInput.step = "0.01";
+          priceInput.dataset.orderCommittedPrice = key;
+          priceInput.setAttribute("aria-label", "Цена");
+          priceInput.value = String(effPrice);
+          priceInputRef = priceInput;
+          const applyPrice = (normalize) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            p.price = parseNonNegativeMoney(priceInput.value, p.price);
+            if (normalize) priceInput.value = String(p.price);
+            pruneUnchangedCommittedPatch(key);
+            syncSum();
+            notifySaveBar();
+          };
+          priceInput.addEventListener("input", () => applyPrice(false));
+          priceInput.addEventListener("change", () => applyPrice(true));
+          tr.append(buildCell(col, index, priceInput));
+        } else {
+          const priceText = tableMoneyFmt.format(effPrice);
+          const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
+          const priceNode = isBlue ? el("span", priceText, "order-supplier-price") : priceText;
+          if (isBlue) priceNode.title = "Цена из заказа поставщика";
+          tr.append(buildCell(col, index, priceNode));
+        }
+      } else if (col.key === "quantity" || col.key === "multiplier") {
+        if (isEditing) {
+          const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
+          qtyInput.type = "number";
+          qtyInput.min = "0.001";
+          qtyInput.step = "any";
+          qtyInput.dataset.orderCommittedQty = key;
+          qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
+          qtyInput.value = String(effQty);
+          const applyQty = (normalize) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            p.quantity = parsePositiveNumber(qtyInput.value, p.quantity);
+            if (normalize) qtyInput.value = String(p.quantity);
+            pruneUnchangedCommittedPatch(key);
+            syncSum();
+            notifySaveBar();
+          };
+          qtyInput.addEventListener("input", () => applyQty(false));
+          qtyInput.addEventListener("change", () => applyQty(true));
+          tr.append(buildCell(col, index, qtyInput));
+        } else {
+          tr.append(buildCell(col, index, numberFmt.format(effQty)));
+        }
+      } else if (col.key === "total") {
+        if (isEditing && isWorkRow) {
+          const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+          totalInput.type = "number";
+          totalInput.min = "0";
+          totalInput.step = "0.01";
+          totalInput.dataset.orderCommittedTotal = key;
+          totalInput.setAttribute("aria-label", "Сумма");
+          totalInput.value = String(calcEffTotal());
+          totalInputRef = totalInput;
+          const applyTotal = (normalize) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            const nextTotal = parseNonNegativeMoney(totalInput.value, calcEffTotal());
+            if (normalize) totalInput.value = String(nextTotal);
+            const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
+            p.price = Math.round((nextTotal / mult) * 100) / 100;
+            if (priceInputRef) priceInputRef.value = String(p.price);
+            pruneUnchangedCommittedPatch(key);
+            notifySaveBar();
+          };
+          totalInput.addEventListener("input", () => applyTotal(false));
+          totalInput.addEventListener("change", () => applyTotal(true));
+          tr.append(buildCell(col, index, totalInput));
+        } else {
+          tr.append(buildCell(col, index, sumSpan));
+        }
+      } else if (col.key === "actions") {
+        const endActions = el("div", undefined, "order-inline-row__end-actions");
+        if (isAdmin) {
+          if (isDeleting) {
+            const restoreBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+            restoreBtn.type = "button";
+            restoreBtn.dataset.orderCommittedRestore = key;
+            restoreBtn.title = "Отменить удаление";
+            restoreBtn.setAttribute("aria-label", "Отменить удаление");
+            restoreBtn.addEventListener("click", () => {
+              clearFeedback();
+              stagedCommittedDeletions.delete(key);
+              notify();
+            });
+            endActions.append(restoreBtn);
+          } else {
+            if (isEditing) {
+              const doneBtn = el("button", "✓", "order-inline-icon-btn order-inline-icon-btn--done order-inline-icon-btn--compact");
+              doneBtn.type = "button";
+              doneBtn.dataset.orderCommittedDone = key;
+              doneBtn.title = "Завершить редактирование";
+              doneBtn.setAttribute("aria-label", "Завершить редактирование");
+              doneBtn.addEventListener("mousedown", (e) => e.preventDefault());
+              doneBtn.addEventListener("click", () => {
+                cleanupRowSearch(`committed-edit-${key}`);
+                cleanupRowUi(`committed-edit-${key}`);
+                pruneUnchangedCommittedPatch(key);
+                editingCommittedKey = null;
+                notify();
+              });
+              endActions.append(doneBtn);
+            } else {
+              const editBtn = el("button", undefined, "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+              editBtn.type = "button";
+              editBtn.dataset.orderCommittedEdit = key;
+              editBtn.title = "Редактировать строку";
+              editBtn.setAttribute("aria-label", "Редактировать строку");
+              editBtn.append(editIconSvg());
+              editBtn.addEventListener("click", () => {
+                clearFeedback();
+                if (editingCommittedKey && editingCommittedKey !== key) {
+                  cleanupRowSearch(`committed-edit-${editingCommittedKey}`);
+                  cleanupRowUi(`committed-edit-${editingCommittedKey}`);
+                }
+                editingCommittedKey = key;
+                notify();
+              });
+              endActions.append(editBtn);
+            }
+            if (patch) {
+              const revertBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+              revertBtn.type = "button";
+              revertBtn.dataset.orderCommittedRevert = key;
+              revertBtn.title = "Отменить правки строки";
+              revertBtn.setAttribute("aria-label", "Отменить правки строки");
+              revertBtn.addEventListener("mousedown", (e) => e.preventDefault());
+              revertBtn.addEventListener("click", () => {
+                clearFeedback();
+                if (editingCommittedKey === key) {
+                  cleanupRowSearch(`committed-edit-${key}`);
+                  cleanupRowUi(`committed-edit-${key}`);
+                  editingCommittedKey = null;
+                }
+                stagedCommittedUpdates.delete(key);
+                notify();
+              });
+              endActions.append(revertBtn);
+            }
+            const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
+            removeBtn.type = "button";
+            removeBtn.dataset.orderCommittedDelete = key;
+            removeBtn.title = "Удалить строку из заказа";
+            removeBtn.setAttribute("aria-label", "Удалить строку из заказа");
+            removeBtn.addEventListener("mousedown", (e) => e.preventDefault());
+            removeBtn.addEventListener("click", () => {
+              clearFeedback();
+              if (editingCommittedKey === key) {
+                cleanupRowSearch(`committed-edit-${key}`);
+                cleanupRowUi(`committed-edit-${key}`);
+                editingCommittedKey = null;
+              }
+              selectedCommittedKeys[panelItemType]?.delete(key);
+              stagedCommittedDeletions.set(key, {
+                itemType: panelItemType,
+                rowId: row.rowId || "",
+                lineNumber: row.lineNumber || (fullIndex + 1),
+              });
+              notify();
+            });
+            endActions.append(removeBtn);
+          }
+        }
+        tr.append(buildCell(col, index, endActions, { hideEmptyOnMobile: !isAdmin }));
+      } else {
+        const cell = buildCell(col, index, renderDefaultCellValue(col, row) || missingDash);
+        if (col.showOnMobile && !col.showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
+        tr.append(cell);
+      }
+    }
+
+    return tr;
   };
 
   // --- Atomic Save («Сохранить») ---
@@ -1881,6 +3004,33 @@ export function createOrderEditorController({
           quantity: item.quantity,
           price: item.price,
           ...(item.performerId ? { performerId: item.performerId } : {}),
+          ...(item.discountPercent > 0 ? { discountPercent: item.discountPercent } : {}),
+          ...(item.discountAmount > 0 ? { discountAmount: item.discountAmount } : {}),
+          ...(item.priceFromSupplierOrder ? { priceFromSupplierOrder: true } : {}),
+          ...(item.preserveOriginalPrice ? { preserveOriginalPrice: true } : {}),
+        }));
+        const updateItems = [];
+        for (const [key, patch] of stagedCommittedUpdates.entries()) {
+          if (stagedCommittedDeletions.has(key)) continue;
+          const entry = {
+            itemType: patch.itemType,
+            ...(patch.rowId ? { rowId: patch.rowId } : {}),
+            ...(patch.lineNumber ? { lineNumber: patch.lineNumber } : {}),
+            ...(patch.changedProduct && patch.productId ? { productId: patch.productId } : {}),
+            ...(Math.abs(patch.quantity - patch.origQuantity) >= 0.0001 ? { quantity: patch.quantity } : {}),
+            ...(Math.abs(patch.price - patch.origPrice) >= 0.005 ? { price: patch.price } : {}),
+            ...(patch.itemType === "work" && (patch.performerId || "") !== (patch.origPerformerId || "")
+              ? { performerId: patch.performerId || "" }
+              : {}),
+          };
+          if (entry.productId !== undefined || entry.quantity !== undefined || entry.price !== undefined || entry.performerId !== undefined) {
+            updateItems.push(entry);
+          }
+        }
+        const deleteItems = [...stagedCommittedDeletions.values()].map((item) => ({
+          itemType: item.itemType,
+          ...(item.rowId ? { rowId: item.rowId } : {}),
+          ...(item.lineNumber ? { lineNumber: item.lineNumber } : {}),
         }));
         const approveDrafts = [];
         const rejectDraftIds = [];
@@ -1912,7 +3062,14 @@ export function createOrderEditorController({
         const res = await fetch(`/api/repairs/${encodeURIComponent(documentId)}/apply`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ addItems, approveDrafts, rejectDraftIds, linkDrafts }),
+          body: JSON.stringify({
+            addItems,
+            ...(updateItems.length ? { updateItems } : {}),
+            ...(deleteItems.length ? { deleteItems } : {}),
+            approveDrafts,
+            rejectDraftIds,
+            linkDrafts,
+          }),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
         });
         const payload = await res.json().catch(() => null);
@@ -2013,6 +3170,13 @@ export function createOrderEditorController({
     tabDraftCounts,
     hasEditableRows,
     addNewRow,
+    getClipboardInfo,
+    startPaste,
+    getCommittedSelectionStats,
+    toggleSelectAllCommitted,
+    buildCommittedBulkBar,
+    buildPastePromptBar,
+    buildCommittedTableRow,
     buildDraftsBulkBar,
     buildInlineTableRows,
     renderSaveBar,

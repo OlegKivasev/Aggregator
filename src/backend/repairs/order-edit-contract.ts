@@ -90,6 +90,26 @@ export interface AdminDirectItemInput {
   quantity: number;
   price?: number;
   performerId?: string;
+  discountPercent?: number;
+  discountAmount?: number;
+  priceFromSupplierOrder?: boolean;
+  preserveOriginalPrice?: boolean;
+}
+
+export interface AdminUpdateItemInput {
+  itemType: OrderItemType;
+  rowId?: string;
+  lineNumber?: number;
+  productId?: string;
+  quantity?: number;
+  price?: number;
+  performerId?: string;
+}
+
+export interface AdminDeleteItemInput {
+  itemType: OrderItemType;
+  rowId?: string;
+  lineNumber?: number;
 }
 
 export interface AdminApproveDraftInput {
@@ -151,9 +171,16 @@ export type OrderEditRequest =
     userId: string;
     userName: string;
     addItems?: AdminDirectItemInput[];
+    updateItems?: AdminUpdateItemInput[];
+    deleteItems?: AdminDeleteItemInput[];
     approveDrafts?: AdminApproveDraftInput[];
     rejectDraftIds?: string[];
     linkDrafts?: AdminLinkDraftInput[];
+  }
+  | {
+    action: "resolvePrices";
+    documentId: string;
+    productIds: string[];
   };
 
 export type OrderEditResult =
@@ -218,6 +245,8 @@ export type OrderEditResult =
     documentId: string;
     posted: boolean;
     addedCount: number;
+    updatedCount: number;
+    deletedCount: number;
     approvedCount: number;
     rejectedCount: number;
     details: RepairDetails;
@@ -225,6 +254,16 @@ export type OrderEditResult =
     draftsCount: number;
     missingDraftsCount: number;
     card?: RepairCard | Record<string, unknown>;
+  }
+  | {
+    view: "resolvePrices";
+    ok: false;
+    error: string;
+  }
+  | {
+    view: "resolvePrices";
+    ok: true;
+    items: { productId: string; price: number }[];
   };
 
 function invalid(message = "Некорректные данные редактирования заказа."): never {
@@ -502,7 +541,7 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
       return { view: "applyAdminChanges", ok: false, error: cleanText(data.error, 500, false) };
     }
     const data = objectFields(record, [
-      "view", "ok", "documentId", "posted", "addedCount", "approvedCount", "rejectedCount",
+      "view", "ok", "documentId", "posted", "addedCount", "updatedCount", "deletedCount", "approvedCount", "rejectedCount",
       "details", "drafts", "draftsCount", "missingDraftsCount", "card",
     ]);
     if (data.ok !== true || typeof data.posted !== "boolean" || !Array.isArray(data.drafts)) invalid();
@@ -515,6 +554,8 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
       documentId: parseUuid(data.documentId),
       posted: data.posted,
       addedCount: intCount(data.addedCount, 10_000),
+      updatedCount: data.updatedCount === undefined ? 0 : intCount(data.updatedCount, 10_000),
+      deletedCount: data.deletedCount === undefined ? 0 : intCount(data.deletedCount, 10_000),
       approvedCount: intCount(data.approvedCount, 10_000),
       rejectedCount: intCount(data.rejectedCount, 10_000),
       details,
@@ -522,6 +563,26 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
       draftsCount: intCount(data.draftsCount, 10_000),
       missingDraftsCount: intCount(data.missingDraftsCount, 10_000),
       ...(data.card !== undefined && data.card !== null ? { card: parseOrderCardFlexible(data.card) } : {}),
+    };
+  }
+
+  if (view === "resolvePrices") {
+    if (record.ok === false) {
+      const data = objectFields(record, ["view", "ok", "error"]);
+      return { view: "resolvePrices", ok: false, error: cleanText(data.error, 500, false) };
+    }
+    const data = objectFields(record, ["view", "ok", "items"]);
+    if (data.ok !== true || !Array.isArray(data.items) || data.items.length > 100) invalid();
+    return {
+      view: "resolvePrices",
+      ok: true,
+      items: data.items.map((entry) => {
+        const row = objectFields(entry, ["productId", "price"]);
+        return {
+          productId: parseUuid(row.productId),
+          price: num(row.price, 0, 1_000_000_000),
+        };
+      }),
     };
   }
 
@@ -639,32 +700,81 @@ export function parseSaveDraftsBody(body: unknown): {
 
 export function parseAdminApplyBody(body: unknown): {
   addItems: AdminDirectItemInput[];
+  updateItems: AdminUpdateItemInput[];
+  deleteItems: AdminDeleteItemInput[];
   approveDrafts: AdminApproveDraftInput[];
   rejectDraftIds: string[];
   linkDrafts: AdminLinkDraftInput[];
 } {
-  const data = objectFields(body, ["addItems", "approveDrafts", "rejectDraftIds", "linkDrafts"]);
+  const data = objectFields(body, ["addItems", "updateItems", "deleteItems", "approveDrafts", "rejectDraftIds", "linkDrafts"]);
   const addRaw = data.addItems ?? [];
+  const updateRaw = data.updateItems ?? [];
+  const deleteRaw = data.deleteItems ?? [];
   const approveRaw = data.approveDrafts ?? [];
   const rejectRaw = data.rejectDraftIds ?? [];
   const linkRaw = data.linkDrafts ?? [];
-  if (!Array.isArray(addRaw) || !Array.isArray(approveRaw) || !Array.isArray(rejectRaw) || !Array.isArray(linkRaw)) invalid();
-  if (addRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
+  if (!Array.isArray(addRaw) || !Array.isArray(updateRaw) || !Array.isArray(deleteRaw)
+    || !Array.isArray(approveRaw) || !Array.isArray(rejectRaw) || !Array.isArray(linkRaw)) invalid();
+  if (addRaw.length + updateRaw.length + deleteRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
     invalid("Нет изменений для сохранения.");
   }
-  if (addRaw.length > 100 || approveRaw.length > 100 || rejectRaw.length > 100 || linkRaw.length > 100) {
+  if (addRaw.length > 100 || updateRaw.length > 100 || deleteRaw.length > 100
+    || approveRaw.length > 100 || rejectRaw.length > 100 || linkRaw.length > 100) {
     invalid("Слишком много изменений за одно сохранение (максимум 100).");
   }
   const addItems: AdminDirectItemInput[] = addRaw.map((entry) => {
-    const row = objectFields(entry, ["itemType", "productId", "quantity", "price", "performerId"]);
+    const row = objectFields(entry, [
+      "itemType", "productId", "quantity", "price", "performerId",
+      "discountPercent", "discountAmount", "priceFromSupplierOrder", "preserveOriginalPrice",
+    ]);
     const performerId = optionalUuid(row.performerId);
     const price = row.price === undefined || row.price === null ? 0 : num(row.price, 0, 1_000_000_000);
+    const discountPercent = row.discountPercent === undefined || row.discountPercent === null ? 0 : num(row.discountPercent, 0, 100);
+    const discountAmount = row.discountAmount === undefined || row.discountAmount === null ? 0 : num(row.discountAmount, 0, 1_000_000_000);
+    if (row.priceFromSupplierOrder !== undefined && typeof row.priceFromSupplierOrder !== "boolean") invalid();
+    if (row.preserveOriginalPrice !== undefined && typeof row.preserveOriginalPrice !== "boolean") invalid();
     return {
       itemType: parseItemType(row.itemType),
       productId: parseUuid(row.productId),
       quantity: num(row.quantity ?? 1, 0.001, 1_000_000),
       ...(price ? { price } : {}),
       ...(performerId ? { performerId } : {}),
+      ...(discountPercent ? { discountPercent } : {}),
+      ...(discountAmount ? { discountAmount } : {}),
+      ...(row.priceFromSupplierOrder === true ? { priceFromSupplierOrder: true } : {}),
+      ...(row.preserveOriginalPrice === true ? { preserveOriginalPrice: true } : {}),
+    };
+  });
+  const updateItems: AdminUpdateItemInput[] = updateRaw.map((entry) => {
+    const row = objectFields(entry, ["itemType", "rowId", "lineNumber", "productId", "quantity", "price", "performerId"]);
+    const rowId = optionalUuid(row.rowId);
+    const lineNumber = row.lineNumber === undefined || row.lineNumber === null ? undefined : intCount(row.lineNumber, 100_000);
+    if (!rowId && (!lineNumber || lineNumber < 1)) {
+      invalid("Для редактирования строки укажите её идентификатор или номер.");
+    }
+    const productId = row.productId === undefined ? undefined : optionalUuid(row.productId);
+    const performerId = row.performerId === undefined ? undefined : optionalUuid(row.performerId);
+    return {
+      itemType: parseItemType(row.itemType),
+      ...(rowId ? { rowId } : {}),
+      ...(lineNumber && lineNumber >= 1 ? { lineNumber } : {}),
+      ...(productId ? { productId } : {}),
+      ...(row.quantity !== undefined ? { quantity: num(row.quantity, 0.001, 1_000_000) } : {}),
+      ...(row.price !== undefined ? { price: num(row.price, 0, 1_000_000_000) } : {}),
+      ...(performerId !== undefined ? { performerId } : {}),
+    };
+  });
+  const deleteItems: AdminDeleteItemInput[] = deleteRaw.map((entry) => {
+    const row = objectFields(entry, ["itemType", "rowId", "lineNumber"]);
+    const rowId = optionalUuid(row.rowId);
+    const lineNumber = row.lineNumber === undefined || row.lineNumber === null ? undefined : intCount(row.lineNumber, 100_000);
+    if (!rowId && (!lineNumber || lineNumber < 1)) {
+      invalid("Для удаления строки укажите её идентификатор или номер.");
+    }
+    return {
+      itemType: parseItemType(row.itemType),
+      ...(rowId ? { rowId } : {}),
+      ...(lineNumber && lineNumber >= 1 ? { lineNumber } : {}),
     };
   });
   const approveDrafts: AdminApproveDraftInput[] = approveRaw.map((entry) => {
@@ -684,7 +794,24 @@ export function parseAdminApplyBody(body: unknown): {
     const row = objectFields(entry, ["draftId", "productId"]);
     return { draftId: parseUuid(row.draftId), productId: parseUuid(row.productId) };
   });
-  return { addItems, approveDrafts, rejectDraftIds, linkDrafts };
+  return { addItems, updateItems, deleteItems, approveDrafts, rejectDraftIds, linkDrafts };
+}
+
+export function parseResolvePricesBody(body: unknown): { productIds: string[] } {
+  const data = objectFields(body, ["productIds"]);
+  if (!Array.isArray(data.productIds) || data.productIds.length === 0 || data.productIds.length > 100) {
+    invalid("Укажите от 1 до 100 позиций для расчёта цен.");
+  }
+  const unique = new Set<string>();
+  const productIds: string[] = [];
+  for (const id of data.productIds) {
+    const parsed = parseUuid(id);
+    if (!unique.has(parsed)) {
+      unique.add(parsed);
+      productIds.push(parsed);
+    }
+  }
+  return { productIds };
 }
 
 export function parseCreateWorkBody(body: unknown): { name: string; price: number } {
