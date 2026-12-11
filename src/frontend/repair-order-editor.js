@@ -138,8 +138,9 @@ export function createOrderEditorController({
   let stagedNewRows = [];
 
   // Mechanic updates/removals on saved server drafts
-  const stagedDraftUpdates = new Map(); // rowId -> { quantity, comment }
+  const stagedDraftUpdates = new Map(); // rowId -> { quantity, price, comment, productId?, name?, article?, existsInBase? }
   const stagedDraftRemovals = new Set(); // rowId
+  let editingDraftId = null; // saved draft id currently in inline catalog edit mode (Mechanic)
 
   // Admin decisions on saved server drafts
   const adminDraftDecisions = new Map(); // rowId -> { mode: 'approve'|'reject'|null, linkedProduct: {id,name,article,price}|null, quantity, price, performerId }
@@ -319,6 +320,7 @@ export function createOrderEditorController({
     stagedNewRows = [];
     stagedDraftUpdates.clear();
     stagedDraftRemovals.clear();
+    editingDraftId = null;
     adminDraftDecisions.clear();
     selectedDraftIds.clear();
     openLinkPickerRowId = null;
@@ -333,6 +335,7 @@ export function createOrderEditorController({
     stagedNewRows = [];
     stagedDraftUpdates.clear();
     stagedDraftRemovals.clear();
+    editingDraftId = null;
     adminDraftDecisions.clear();
     selectedDraftIds.clear();
     openLinkPickerRowId = null;
@@ -623,11 +626,11 @@ export function createOrderEditorController({
     return box;
   };
 
-  // --- Inline catalog search control inside a new table row ---
-  const buildRowCatalogSearch = (row, tr) => {
+  // --- Inline catalog search control inside a table row (new row or mechanic editing saved draft) ---
+  const buildRowCatalogSearch = (row, tr, { onPickCatalog, onPickMissing, onQueryInput, showTypeSwitch = true } = {}) => {
     const container = el("div", undefined, "order-inline-search-cell");
 
-    if (documentType === "order") {
+    if (showTypeSwitch && documentType === "order") {
       const typeSwitch = el("div", undefined, "order-inline-type-switch");
       typeSwitch.setAttribute("role", "group");
       typeSwitch.setAttribute("aria-label", "Тип позиции");
@@ -673,6 +676,18 @@ export function createOrderEditorController({
     let open = false;
     let activeIndex = -1;
 
+    const handlePickCatalog = (item) => {
+      open = false;
+      if (onPickCatalog) onPickCatalog(item);
+      else applyCatalogItemToRow(row, item);
+    };
+
+    const handlePickMissing = (rawText) => {
+      open = false;
+      if (onPickMissing) onPickMissing(rawText);
+      else applyMissingCustomToRow(row, rawText);
+    };
+
     const renderDropdown = () => {
       const q = row.query.trim();
       const shouldShow = open && (loading || errorMsg || results.length > 0 || q.length >= 2);
@@ -716,10 +731,7 @@ export function createOrderEditorController({
 
           opt.append(main, right);
           opt.addEventListener("mousedown", (e) => e.preventDefault());
-          opt.addEventListener("click", () => {
-            open = false;
-            applyCatalogItemToRow(row, item);
-          });
+          opt.addEventListener("click", () => handlePickCatalog(item));
           frag.append(opt);
         });
       }
@@ -735,10 +747,7 @@ export function createOrderEditorController({
             el("span", "Нет в базе 1С — выделится светло-красным для администратора", "order-composer__custom-hint"),
           );
           customBtn.addEventListener("mousedown", (e) => e.preventDefault());
-          customBtn.addEventListener("click", () => {
-            open = false;
-            applyMissingCustomToRow(row, row.query);
-          });
+          customBtn.addEventListener("click", () => handlePickMissing(row.query));
           footerWrap.append(customBtn);
         } else if (isAdmin) {
           const createBtn = el("button", undefined, "order-composer__custom-btn");
@@ -756,7 +765,7 @@ export function createOrderEditorController({
                 initialName: row.query.trim(),
                 trigger: input,
                 onCreated(product) {
-                  applyCatalogItemToRow(row, {
+                  handlePickCatalog({
                     id: product.id,
                     name: product.name,
                     article: product.article || "",
@@ -765,7 +774,7 @@ export function createOrderEditorController({
                   });
                 },
                 onOpenExisting(existing) {
-                  applyCatalogItemToRow(row, {
+                  handlePickCatalog({
                     id: existing.id,
                     name: existing.name,
                     article: existing.article || "",
@@ -838,7 +847,9 @@ export function createOrderEditorController({
     input.addEventListener("input", () => {
       row.query = input.value;
       const q = row.query.trim();
-      if (isMechanic) {
+      if (onQueryInput) {
+        onQueryInput(q);
+      } else if (isMechanic) {
         row.name = q;
         row.productId = null;
         row.existsInBase = false;
@@ -927,8 +938,7 @@ export function createOrderEditorController({
       } else if (event.key === "Enter") {
         event.preventDefault();
         if (activeIndex >= 0 && results[activeIndex]) {
-          open = false;
-          applyCatalogItemToRow(row, results[activeIndex]);
+          handlePickCatalog(results[activeIndex]);
         }
       }
     });
@@ -966,7 +976,7 @@ export function createOrderEditorController({
           initialName: row.query.trim(),
           trigger: quickGoodBtn,
           onCreated(product) {
-            applyCatalogItemToRow(row, {
+            handlePickCatalog({
               id: product.id,
               name: product.name,
               article: product.article || "",
@@ -975,7 +985,7 @@ export function createOrderEditorController({
             });
           },
           onOpenExisting(existing) {
-            applyCatalogItemToRow(row, {
+            handlePickCatalog({
               id: existing.id,
               name: existing.name,
               article: existing.article || "",
@@ -1002,8 +1012,7 @@ export function createOrderEditorController({
       missingIconBtn.addEventListener("mousedown", (e) => e.preventDefault());
       missingIconBtn.addEventListener("click", () => {
         if (row.query.trim().length < 2) return;
-        open = false;
-        applyMissingCustomToRow(row, row.query);
+        handlePickMissing(row.query);
       });
       input.addEventListener("input", syncMissingBtn);
       inputRow.append(missingIconBtn);
@@ -1127,7 +1136,7 @@ export function createOrderEditorController({
       }
 
       const isWorkRow = row.itemType === "work";
-      const canEditPrice = isAdmin || (isMechanic && isWorkRow);
+      const canEditPrice = isAdmin || isMechanic;
       const canEditTotal = isWorkRow && (isAdmin || isMechanic);
       let priceInputRef = null;
       let totalInputRef = null;
@@ -1181,13 +1190,13 @@ export function createOrderEditorController({
           const stockText = typeof row.stock === "number" ? numberFmt.format(row.stock) : missingDash;
           tr.append(buildCell(col, index, stockText, { hideEmptyOnMobile: true }));
         } else if (col.key === "performer") {
-          const perfContent = isAdmin && performers.length > 0
+          const perfContent = canEdit && performers.length > 0
             ? buildPerformerSelect(row.performerId, (val) => {
                 row.performerId = val;
                 notifySaveBar();
               })
             : missingDash;
-          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !isAdmin }));
+          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit }));
         } else if (col.key === "price") {
           if (canEditPrice) {
             const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
@@ -1339,8 +1348,12 @@ export function createOrderEditorController({
 
     for (const draft of panelServerDrafts) {
       const dec = isAdmin ? getDraftDecision(draft) : null;
-      const existsInBase = effectiveDraftExistsInBase(draft);
+      const mechPatchInit = isMechanic ? stagedDraftUpdates.get(draft.id) : null;
+      const existsInBase = isMechanic && mechPatchInit?.existsInBase !== undefined
+        ? mechPatchInit.existsInBase
+        : effectiveDraftExistsInBase(draft);
       const isMarkedRemove = isMechanic && stagedDraftRemovals.has(draft.id);
+      const isEditingDraft = isMechanic && editingDraftId === draft.id && !isMarkedRemove;
       const isApprove = isAdmin && dec.mode === "approve";
       const isReject = isAdmin && dec.mode === "reject";
 
@@ -1351,22 +1364,35 @@ export function createOrderEditorController({
       if (!existsInBase) tr.classList.add("is-missing");
       if (isMarkedRemove || isReject) tr.classList.add("is-removing");
       if (isApprove) tr.classList.add("is-approving");
+      if (isEditingDraft) tr.classList.add("is-editing");
 
       const isWorkDraft = draft.itemType === "work";
-      const mechPatch = isMechanic ? stagedDraftUpdates.get(draft.id) : null;
-      const getDraftQty = () => (isAdmin ? dec.quantity : isMechanic ? (mechPatch?.quantity ?? stagedDraftUpdates.get(draft.id)?.quantity ?? draft.quantity) : draft.quantity);
+      const getDraftQty = () => (isAdmin ? dec.quantity : isMechanic ? (stagedDraftUpdates.get(draft.id)?.quantity ?? draft.quantity) : draft.quantity);
       const getDraftPrice = () => (isAdmin ? dec.price : isMechanic ? (stagedDraftUpdates.get(draft.id)?.price ?? draft.price) : draft.price);
-      const setMechDraftPatch = (nextQty, nextPrice) => {
-        const sameQty = Math.abs(nextQty - draft.quantity) < 0.0001;
-        const samePrice = Math.abs(nextPrice - draft.price) < 0.005;
-        if (sameQty && samePrice) {
+      const getDraftPerformerId = () => (isAdmin
+        ? dec.performerId
+        : isMechanic
+          ? (stagedDraftUpdates.get(draft.id)?.performerId ?? (draft.performerId || ""))
+          : (draft.performerId || ""));
+      const setMechDraftPatch = (patchFields) => {
+        const prev = stagedDraftUpdates.get(draft.id) ?? {
+          quantity: draft.quantity,
+          price: draft.price,
+          comment: draft.comment || "",
+        };
+        const next = { ...prev, ...patchFields };
+        const sameQty = Math.abs(next.quantity - draft.quantity) < 0.0001;
+        const samePrice = Math.abs(next.price - draft.price) < 0.005;
+        const samePerformer = next.performerId === undefined || next.performerId === (draft.performerId || "");
+        const sameIdentity = next.productId === undefined && next.name === undefined;
+        if (sameQty && samePrice && samePerformer && sameIdentity && (next.comment || "") === (draft.comment || "")) {
           stagedDraftUpdates.delete(draft.id);
         } else {
-          stagedDraftUpdates.set(draft.id, { quantity: nextQty, price: nextPrice, comment: draft.comment || "" });
+          stagedDraftUpdates.set(draft.id, next);
         }
       };
 
-      const canEditDraftPrice = isAdmin || (isMechanic && isWorkDraft);
+      const canEditDraftPrice = isAdmin || isMechanic;
       const canEditDraftTotal = isWorkDraft && (isAdmin || isMechanic);
       let draftPriceInputRef = null;
       let draftTotalInputRef = null;
@@ -1378,11 +1404,69 @@ export function createOrderEditorController({
         else sumSpan.textContent = tableMoneyFmt.format(total);
       };
 
-      const displayName = dec?.linkedProduct?.name || draft.name;
-      const displayArticle = dec?.linkedProduct?.article || draft.article;
+      const displayName = dec?.linkedProduct?.name || (isMechanic && mechPatchInit?.name) || draft.name;
+      const displayArticle = dec?.linkedProduct?.article
+        ?? (isMechanic && mechPatchInit?.article !== undefined ? mechPatchInit.article : draft.article);
 
       for (const [index, col] of columnSpecs.entries()) {
         if (col.key === "name") {
+          if (isEditingDraft) {
+            const editProxy = {
+              localId: `draft-edit-${draft.id}`,
+              itemType: draft.itemType,
+              query: displayName,
+              name: displayName,
+              productId: mechPatchInit?.productId !== undefined ? mechPatchInit.productId : (draft.productId || null),
+              existsInBase,
+              focusPending: true,
+            };
+            const searchNode = buildRowCatalogSearch(editProxy, tr, {
+              showTypeSwitch: false,
+              onPickCatalog(item) {
+                clearFeedback();
+                cleanupRowSearch(editProxy.localId);
+                cleanupRowUi(editProxy.localId);
+                setMechDraftPatch({
+                  productId: item.id,
+                  name: item.name,
+                  article: item.article || "",
+                  existsInBase: true,
+                  price: Number(item.price) || 0,
+                });
+                editingDraftId = null;
+                notify();
+              },
+              onPickMissing(rawText) {
+                const clean = String(rawText ?? "").trim();
+                if (!clean) return;
+                clearFeedback();
+                cleanupRowSearch(editProxy.localId);
+                cleanupRowUi(editProxy.localId);
+                setMechDraftPatch({
+                  productId: "",
+                  name: clean,
+                  article: "",
+                  existsInBase: false,
+                });
+                editingDraftId = null;
+                notify();
+              },
+              onQueryInput(q) {
+                if (q.length >= 2) {
+                  setMechDraftPatch({
+                    productId: "",
+                    name: q,
+                    article: "",
+                    existsInBase: false,
+                  });
+                }
+                tr.classList.toggle("is-missing", q.length >= 2);
+              },
+            });
+            tr.append(buildCell(col, index, searchNode));
+            continue;
+          }
+
           const box = el("div", undefined, "order-inline-row__info");
           const titleLine = el("div", undefined, "order-draft-row__title-line");
 
@@ -1435,23 +1519,7 @@ export function createOrderEditorController({
             box.append(el("div", metaParts.join(" · "), "order-draft-row__meta"));
           }
 
-          if (isMechanic) {
-            const actions = el("div", undefined, "order-inline-row__actions");
-            const removeBtn = el(
-              "button",
-              isMarkedRemove ? "Вернуть" : "Удалить",
-              isMarkedRemove ? "order-edit-btn order-edit-btn--secondary order-edit-btn--sm" : "order-edit-btn order-edit-btn--danger order-edit-btn--sm",
-            );
-            removeBtn.type = "button";
-            removeBtn.addEventListener("click", () => {
-              clearFeedback();
-              if (stagedDraftRemovals.has(draft.id)) stagedDraftRemovals.delete(draft.id);
-              else stagedDraftRemovals.add(draft.id);
-              notify();
-            });
-            actions.append(removeBtn);
-            box.append(actions);
-          } else if (isAdmin) {
+          if (isAdmin) {
             const actions = el("div", undefined, "order-inline-row__actions");
             if (!existsInBase) {
               const createBtn = el("button", draft.itemType === "work" ? "Создать работу" : "Создать товар", "order-edit-btn order-edit-btn--primary order-edit-btn--sm");
@@ -1517,19 +1585,25 @@ export function createOrderEditorController({
         } else if (col.key === "article") {
           tr.append(buildCell(col, index, (!hideArticles && displayArticle) ? displayArticle : missingDash, { hideEmptyOnMobile: true }));
         } else if (col.key === "performer") {
-          const perfContent = isAdmin && performers.length > 0
-            ? buildPerformerSelect(dec.performerId, (val) => {
-                dec.performerId = val;
-                notifySaveBar();
-              })
-            : (draft.performerName || missingDash);
-          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !isAdmin && !draft.performerName }));
+          let perfContent = draft.performerName || missingDash;
+          if (canEdit && performers.length > 0) {
+            const select = buildPerformerSelect(getDraftPerformerId(), (val) => {
+              clearFeedback();
+              if (isAdmin) dec.performerId = val;
+              else setMechDraftPatch({ performerId: val });
+              notifySaveBar();
+            });
+            select.disabled = isReject || isMarkedRemove;
+            perfContent = select;
+          }
+          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit && !draft.performerName }));
         } else if (col.key === "price") {
           if (canEditDraftPrice) {
             const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
             priceInput.type = "number";
             priceInput.min = "0";
             priceInput.step = "0.01";
+            priceInput.dataset.orderDraftPrice = "true";
             priceInput.setAttribute("aria-label", "Цена");
             priceInput.value = String(getDraftPrice());
             priceInput.disabled = isReject || isMarkedRemove;
@@ -1539,7 +1613,7 @@ export function createOrderEditorController({
               const nextPrice = parseNonNegativeMoney(priceInput.value, getDraftPrice());
               if (normalize) priceInput.value = String(nextPrice);
               if (isAdmin) dec.price = nextPrice;
-              else setMechDraftPatch(getDraftQty(), nextPrice);
+              else setMechDraftPatch({ price: nextPrice });
               refreshDraftSum();
               notifySaveBar();
             };
@@ -1562,7 +1636,7 @@ export function createOrderEditorController({
               clearFeedback();
               const next = parsePositiveNumber(qtyInput.value, getDraftQty());
               if (normalize) qtyInput.value = String(next);
-              setMechDraftPatch(next, getDraftPrice());
+              setMechDraftPatch({ quantity: next });
               refreshDraftSum();
               notifySaveBar();
             };
@@ -1609,7 +1683,7 @@ export function createOrderEditorController({
               const q = getDraftQty() > 0 ? getDraftQty() : 1;
               const nextPrice = Math.round((nextTotal / q) * 100) / 100;
               if (isAdmin) dec.price = nextPrice;
-              else setMechDraftPatch(q, nextPrice);
+              else setMechDraftPatch({ price: nextPrice });
               if (draftPriceInputRef) draftPriceInputRef.value = String(nextPrice);
               notifySaveBar();
             };
@@ -1620,14 +1694,80 @@ export function createOrderEditorController({
             tr.append(buildCell(col, index, sumSpan));
           }
         } else if (col.key === "seller") {
-          const added = formatAddedAt(draft.addedAt);
-          const sellerFrag = document.createDocumentFragment();
-          if (draft.authorName) {
-            sellerFrag.append(draft.authorName);
-            if (added) sellerFrag.append(el("span", " / ", "repair-order-added-sep"));
+          if (isMechanic) {
+            const endActions = el("div", undefined, "order-inline-row__end-actions");
+            if (isMarkedRemove) {
+              const restoreBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+              restoreBtn.type = "button";
+              restoreBtn.dataset.orderDraftRestore = "true";
+              restoreBtn.title = "Вернуть черновик";
+              restoreBtn.setAttribute("aria-label", "Вернуть черновик");
+              restoreBtn.addEventListener("click", () => {
+                clearFeedback();
+                stagedDraftRemovals.delete(draft.id);
+                notify();
+              });
+              endActions.append(restoreBtn);
+            } else {
+              if (isEditingDraft) {
+                const doneBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+                doneBtn.type = "button";
+                doneBtn.title = "Завершить изменение";
+                doneBtn.setAttribute("aria-label", "Завершить изменение");
+                doneBtn.addEventListener("mousedown", (e) => e.preventDefault());
+                doneBtn.addEventListener("click", () => {
+                  cleanupRowSearch(`draft-edit-${draft.id}`);
+                  cleanupRowUi(`draft-edit-${draft.id}`);
+                  editingDraftId = null;
+                  notify();
+                });
+                endActions.append(doneBtn);
+              } else {
+                const editBtn = el("button", undefined, "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+                editBtn.type = "button";
+                editBtn.dataset.orderDraftEdit = "true";
+                editBtn.title = "Изменить позицию";
+                editBtn.setAttribute("aria-label", "Изменить позицию");
+                editBtn.append(editIconSvg());
+                editBtn.addEventListener("click", () => {
+                  editingDraftId = draft.id;
+                  notify();
+                });
+                endActions.append(editBtn);
+              }
+              const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
+              removeBtn.type = "button";
+              removeBtn.dataset.orderDraftRemove = "true";
+              removeBtn.title = "Удалить черновик";
+              removeBtn.setAttribute("aria-label", "Удалить черновик");
+              removeBtn.addEventListener("mousedown", (e) => e.preventDefault());
+              removeBtn.addEventListener("click", () => {
+                clearFeedback();
+                if (editingDraftId === draft.id) {
+                  cleanupRowSearch(`draft-edit-${draft.id}`);
+                  cleanupRowUi(`draft-edit-${draft.id}`);
+                  editingDraftId = null;
+                }
+                stagedDraftRemovals.add(draft.id);
+                notify();
+              });
+              endActions.append(removeBtn);
+            }
+            tr.append(buildCell(
+              { ...col, label: "", className: "order-inline-row__actions-cell" },
+              index,
+              endActions,
+            ));
+          } else {
+            const added = formatAddedAt(draft.addedAt);
+            const sellerFrag = document.createDocumentFragment();
+            if (draft.authorName) {
+              sellerFrag.append(draft.authorName);
+              if (added) sellerFrag.append(el("span", " / ", "repair-order-added-sep"));
+            }
+            if (added) sellerFrag.append(el("span", added, "repair-order-added-at"));
+            tr.append(buildCell(col, index, (draft.authorName || added) ? sellerFrag : missingDash));
           }
-          if (added) sellerFrag.append(el("span", added, "repair-order-added-at"));
-          tr.append(buildCell(col, index, (draft.authorName || added) ? sellerFrag : missingDash));
         } else {
           tr.append(buildCell(col, index, missingDash, { hideEmptyOnMobile: true }));
         }
@@ -1698,14 +1838,19 @@ export function createOrderEditorController({
           ...(d.article ? { article: d.article } : {}),
           quantity: d.quantity,
           price: d.price,
+          ...(d.performerId ? { performerId: d.performerId } : {}),
           ...(d.comment?.trim() ? { comment: d.comment.trim() } : {}),
         }));
         const update = [...stagedDraftUpdates.entries()]
           .filter(([id]) => !stagedDraftRemovals.has(id))
           .map(([id, patch]) => ({
             id,
+            ...(patch.productId !== undefined ? { productId: patch.productId } : {}),
+            ...(patch.name !== undefined ? { name: patch.name } : {}),
+            ...(patch.article !== undefined ? { article: patch.article } : {}),
             quantity: patch.quantity,
             ...(patch.price !== undefined ? { price: patch.price } : {}),
+            ...(patch.performerId !== undefined ? { performerId: patch.performerId } : {}),
             ...(patch.comment ? { comment: patch.comment } : {}),
           }));
         const remove = [...stagedDraftRemovals];

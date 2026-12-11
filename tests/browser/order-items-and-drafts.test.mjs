@@ -285,9 +285,9 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
                 enteredName: add.name,
                 article: found ? found.article : (add.article || ""),
                 quantity: add.quantity || 1,
-                price: found ? found.price : (add.price || 0),
-                performerId: "",
-                performerName: "",
+                price: add.price > 0 ? add.price : (found ? found.price : 0),
+                performerId: add.performerId || "",
+                performerName: add.performerId === perfId ? "Петров Алексей" : "",
                 authorName: oe.authorName,
                 addedAt: "2026-12-10T11:00:00",
                 comment: add.comment || "",
@@ -521,8 +521,11 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     await dropdownLoc.evaluate((node) => { node.scrollTop = 0; });
     await firstGoodsRow.locator('.order-composer__option >> nth=0').click();
     await mechPage.waitForSelector('#repair-order-goods tr.order-inline-row.order-table-row--draft');
-    assert.equal(await mechPage.locator('#repair-order-goods tr.order-inline-row .order-inline-row__actions-cell [data-order-row-edit="true"]').isVisible(), true);
-    assert.equal(await mechPage.locator('#repair-order-goods tr.order-inline-row .order-inline-row__actions-cell [data-order-row-remove="true"]').isVisible(), true);
+    const pickedGoodRow = mechPage.locator('#repair-order-goods tr.order-inline-row >> nth=0');
+    assert.equal(await pickedGoodRow.locator('[data-order-row-price="true"]').inputValue(), "650", "Default 1C price must be prefilled");
+    await pickedGoodRow.locator('[data-order-row-price="true"]').fill("720");
+    assert.equal(await pickedGoodRow.locator('.order-inline-row__actions-cell [data-order-row-edit="true"]').isVisible(), true);
+    assert.equal(await pickedGoodRow.locator('.order-inline-row__actions-cell [data-order-row-remove="true"]').isVisible(), true);
 
     // Click «+ Добавить товар» again -> add missing-from-1C product as custom draft (must glow light red at top of table!)
     await mechPage.click('#repair-order-goods [data-order-add-row="goods"]');
@@ -542,6 +545,7 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     await firstWorkRow.locator('[data-order-row-search="work"]').fill("Диагностика");
     await firstWorkRow.locator('.order-composer__option >> nth=0').click();
     const workRowAfterPick = mechPage.locator('#repair-order-work tr.order-inline-row >> nth=0');
+    await workRowAfterPick.locator('select.order-edit-select').selectOption(perfId);
     await workRowAfterPick.locator('[data-order-row-qty="multiplier"]').fill("2");
     await workRowAfterPick.locator('[data-order-row-total="true"]').fill("3000");
     assert.equal(await workRowAfterPick.locator('[data-order-row-price="true"]').inputValue(), "1500", "Changing work total must recalculate unit price");
@@ -559,6 +563,15 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     await checkNoOverflow(mechPage, "mechanic desktop");
     await saveBtnMech.click();
     await mechPage.waitForFunction(() => document.querySelector(".order-save-bar__feedback--success")?.textContent?.includes("Черновики сохранены"));
+    // Verify saved drafts for Senior Mechanic have editable price and right-side icon buttons (no text «Удалить» button)
+    await mechPage.click("#repair-order-goods-tab");
+    assert.equal(await mechPage.locator('#repair-order-goods tr.order-table-row--draft button:has-text("Удалить")').count(), 0);
+    assert.equal(await mechPage.locator('#repair-order-goods tr.order-table-row--draft .order-inline-row__actions-cell [data-order-draft-edit="true"]').count(), 2);
+    assert.equal(await mechPage.locator('#repair-order-goods tr.order-table-row--draft .order-inline-row__actions-cell [data-order-draft-remove="true"]').count(), 2);
+    assert.equal(await mechPage.locator('#repair-order-goods tr.order-table-row--draft:not(.is-missing) [data-order-draft-price="true"]').inputValue(), "720");
+    if (screenshotDir) {
+      await mechPage.screenshot({ path: join(screenshotDir, "06-mechanic-saved-drafts-desktop.png") });
+    }
     await mechPage.click("dialog.repair-order[open] .repair-order-close");
 
     // Verify draft badge appears in Work Orders table

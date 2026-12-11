@@ -3,7 +3,7 @@ import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-sto
 import { productCardButton } from "./product-card.js?v=oil-3";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-5";
+import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-6";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
