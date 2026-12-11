@@ -860,21 +860,34 @@ export function createOrderEditorController({
     });
 
     searchWrap.append(input, dropdown);
-    container.append(searchWrap);
 
-    const actions = el("div", undefined, "order-inline-row__actions");
+    const inputRow = el("div", undefined, "order-inline-search-row");
+    inputRow.append(searchWrap);
+
+    let missingIconBtn = null;
     if (isAdmin && row.itemType === "work") {
-      const quickWorkBtn = el("button", "+ Новая работа в 1С", "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+      const quickWorkBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--create");
       quickWorkBtn.type = "button";
+      quickWorkBtn.dataset.orderRowCreate = "work";
+      quickWorkBtn.title = "Создать новую работу в 1С";
+      quickWorkBtn.setAttribute("aria-label", "Создать новую работу в 1С");
+      quickWorkBtn.addEventListener("mousedown", (e) => e.preventDefault());
       quickWorkBtn.addEventListener("click", () => {
+        open = false;
         openWorkCreateTarget = { kind: "newRow", localId: row.localId, initialName: row.query.trim() };
         notify();
       });
-      actions.append(quickWorkBtn);
+      inputRow.append(quickWorkBtn);
     } else if (isAdmin && row.itemType === "goods") {
-      const quickGoodBtn = el("button", "+ Новый товар в 1С", "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+      const quickGoodBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--create");
       quickGoodBtn.type = "button";
+      quickGoodBtn.dataset.orderRowCreate = "goods";
+      quickGoodBtn.title = "Создать новый товар в 1С";
+      quickGoodBtn.setAttribute("aria-label", "Создать новый товар в 1С");
+      quickGoodBtn.addEventListener("mousedown", (e) => e.preventDefault());
       quickGoodBtn.addEventListener("click", () => {
+        open = false;
+        renderDropdown();
         openCreateNomenclatureDialog({
           initialName: row.query.trim(),
           trigger: quickGoodBtn,
@@ -898,13 +911,40 @@ export function createOrderEditorController({
           },
         });
       });
-      actions.append(quickGoodBtn);
+      inputRow.append(quickGoodBtn);
+    } else if (isMechanic) {
+      missingIconBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--missing");
+      missingIconBtn.type = "button";
+      missingIconBtn.dataset.orderRowAddMissing = row.itemType;
+      const syncMissingBtn = () => {
+        const ready = row.query.trim().length >= 2;
+        missingIconBtn.disabled = !ready;
+        missingIconBtn.title = ready
+          ? `Добавить «${row.query.trim()}» как черновик (нет в базе 1С)`
+          : "Введите от 2 символов, чтобы добавить позицию без каталога 1С";
+      };
+      missingIconBtn.setAttribute("aria-label", "Добавить как черновик (нет в базе 1С)");
+      syncMissingBtn();
+      missingIconBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      missingIconBtn.addEventListener("click", () => {
+        if (row.query.trim().length < 2) return;
+        open = false;
+        applyMissingCustomToRow(row, row.query);
+      });
+      input.addEventListener("input", syncMissingBtn);
+      inputRow.append(missingIconBtn);
     }
-    const cancelRowBtn = el("button", "Убрать", "order-edit-btn order-edit-btn--danger order-edit-btn--sm");
+
+    const cancelRowBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove");
     cancelRowBtn.type = "button";
+    cancelRowBtn.dataset.orderRowRemove = "true";
+    cancelRowBtn.title = "Убрать строку";
+    cancelRowBtn.setAttribute("aria-label", "Убрать строку");
+    cancelRowBtn.addEventListener("mousedown", (e) => e.preventDefault());
     cancelRowBtn.addEventListener("click", () => removeNewRow(row.localId));
-    actions.append(cancelRowBtn);
-    container.append(actions);
+    inputRow.append(cancelRowBtn);
+
+    container.append(inputRow);
 
     if (row.focusPending) {
       row.focusPending = false;
@@ -1033,6 +1073,7 @@ export function createOrderEditorController({
             nameContent = buildRowCatalogSearch(row, tr);
           } else {
             const box = el("div", undefined, "order-inline-row__info");
+            const topBar = el("div", undefined, "order-inline-row__top");
             const titleLine = el("div", undefined, "order-draft-row__title-line");
             titleLine.append(el("span", row.name, "order-draft-row__name"));
             if (isAdmin) {
@@ -1045,7 +1086,25 @@ export function createOrderEditorController({
             if (documentType === "order") {
               titleLine.append(el("span", row.itemType === "work" ? "Услуга" : "Товар", "order-draft-badge order-draft-badge--type"));
             }
-            box.append(titleLine);
+
+            const topTools = el("div", undefined, "order-inline-row__top-tools");
+            const editBtn = el("button", "Изменить", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+            editBtn.type = "button";
+            editBtn.addEventListener("click", () => {
+              row.editingSearch = true;
+              row.focusPending = true;
+              notify();
+            });
+            const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
+            removeBtn.type = "button";
+            removeBtn.dataset.orderRowRemove = "true";
+            removeBtn.title = "Убрать строку";
+            removeBtn.setAttribute("aria-label", "Убрать строку");
+            removeBtn.addEventListener("click", () => removeNewRow(row.localId));
+            topTools.append(editBtn, removeBtn);
+
+            topBar.append(titleLine, topTools);
+            box.append(topBar);
 
             if (isMechanic && !row.existsInBase) {
               const commentInput = el("input", undefined, "order-edit-input order-edit-input--comment");
@@ -1059,19 +1118,6 @@ export function createOrderEditorController({
               box.append(commentInput);
             }
 
-            const actions = el("div", undefined, "order-inline-row__actions");
-            const editBtn = el("button", "Изменить", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
-            editBtn.type = "button";
-            editBtn.addEventListener("click", () => {
-              row.editingSearch = true;
-              row.focusPending = true;
-              notify();
-            });
-            const removeBtn = el("button", "Убрать", "order-edit-btn order-edit-btn--danger order-edit-btn--sm");
-            removeBtn.type = "button";
-            removeBtn.addEventListener("click", () => removeNewRow(row.localId));
-            actions.append(editBtn, removeBtn);
-            box.append(actions);
             nameContent = box;
           }
           tr.append(buildCell(col, index, nameContent));

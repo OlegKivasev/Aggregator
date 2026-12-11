@@ -808,9 +808,98 @@ html:has(.repair-order[open]) { overflow: hidden; }
   color: #fff;
 }
 
+.order-inline-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .order-inline-search-wrap {
   position: relative;
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+.order-inline-icon-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid #c3cdd7;
+  background: #fff;
+  color: var(--order-ink);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+
+.order-inline-icon-btn:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+}
+
+.order-inline-icon-btn--compact {
+  width: 28px;
+  height: 28px;
+  font-size: 17px;
+  border-radius: 6px;
+}
+
+.order-inline-icon-btn--create {
+  border-color: var(--order-brand);
+  background: #fff4ef;
+  color: var(--order-brand);
+}
+
+.order-inline-icon-btn--create:hover:enabled {
+  background: var(--order-brand);
+  color: #fff;
+}
+
+.order-inline-icon-btn--missing {
+  border-color: var(--order-missing-border);
+  background: var(--order-missing-bg);
+  color: var(--order-missing-ink);
+}
+
+.order-inline-icon-btn--missing:hover:enabled {
+  border-color: var(--order-danger);
+  background: var(--order-danger);
+  color: #fff;
+}
+
+.order-inline-icon-btn--remove {
+  border-color: transparent;
+  background: transparent;
+  color: var(--order-muted);
+}
+
+.order-inline-icon-btn--remove:hover:enabled {
+  border-color: #e6b3ae;
+  background: var(--order-missing-bg);
+  color: var(--order-danger);
+}
+
+.order-inline-row__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.order-inline-row__top-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
 }
 
 .order-inline-search-input {
@@ -1032,8 +1121,12 @@ html:has(.repair-order[open]) { overflow: hidden; }
 }
 
 .order-composer__footer-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   border-top: 1px solid var(--order-line);
   background: #fafcfd;
+  box-shadow: 0 -4px 12px rgb(16 30 44 / 8%);
 }
 
 .order-composer__custom-btn {
@@ -1646,6 +1739,8 @@ html:has(.repair-order[open]) { overflow: hidden; }
   .order-draft-row__controls { width: 100%; justify-content: flex-start; }
   .order-edit-input, .order-edit-select, .order-edit-btn { min-height: 38px; }
   .order-edit-btn--sm { min-height: 34px; padding: 4px 10px; }
+  .order-inline-icon-btn { width: 38px; height: 38px; }
+  .order-inline-icon-btn--compact { width: 32px; height: 32px; }
   .order-edit-input--comment { width: 100%; flex: 1 1 100%; }
   .order-save-bar { padding: 8px 10px; gap: 6px; }
   .order-save-bar__row { flex-direction: column; align-items: stretch; gap: 6px; }

@@ -552,11 +552,12 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     // Confirm existing filter draft too
     await adminPage.locator('#repair-order-goods tr.order-table-row--draft:not(.is-approving) button:has-text("Подтвердить")').click();
 
-    // Switch to Works tab: reject mechanic's diagnostic draft + click «+ Добавить работу» and create new work in 1C permanently
+    // Switch to Works tab: reject mechanic's diagnostic draft + click «+ Добавить работу» and create new work in 1C via the inline «+» icon button
     await adminPage.click("#repair-order-work-tab");
     await adminPage.locator('#repair-order-work tr.order-table-row--draft button:has-text("Отклонить")').click();
     await adminPage.click('#repair-order-work [data-order-add-row="work"]');
-    await adminPage.click('#repair-order-work tr.order-inline-row button:has-text("+ Новая работа в 1С")');
+    assert.equal(await adminPage.locator('#repair-order-work tr.order-inline-row [data-order-row-remove="true"]').isVisible(), true);
+    await adminPage.click('#repair-order-work tr.order-inline-row [data-order-row-create="work"]');
     await adminPage.fill("#repair-order-work tr.order-inline-subrow .order-create-work-form__name", "Замена датчика давления");
     await adminPage.fill("#repair-order-work tr.order-inline-subrow .order-create-work-form__price", "1600");
     await adminPage.click('#repair-order-work tr.order-inline-subrow .order-create-work-form button[type="submit"]');
