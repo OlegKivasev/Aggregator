@@ -16,7 +16,7 @@ const CYR_MAP = new Map([
 const KNOWN_PREFIXES = new Set([
   "SAE", "API", "ACEA", "ILSAC", "JASO", "VW", "VAG", "VOLKSWAGEN",
   "MB", "MERCEDES", "MERCEDES-BENZ", "MB-APPROVAL", "BMW", "RENAULT",
-  "GM", "OPEL", "FORD", "PSA", "PORSCHE", "FIAT", "VOLVO", "CHRYSLER",
+  "GM", "OPEL", "VAUXHALL", "OPEL-VAUXHALL", "FORD", "PSA", "PORSCHE", "FIAT", "IVECO", "VOLVO", "CHRYSLER",
   "MAN", "SCANIA", "CUMMINS", "MACK", "ALLISON", "DEXRON", "ATF",
   "LONGLIFE", "LL", "DEXOS", "RN",
 ]);
@@ -284,6 +284,7 @@ export function parseOilQueryTokens(input) {
 
       if ((t === "VW" || t === "VAG" || t === "VOLKSWAGEN") && n1 && !KNOWN_PREFIXES.has(n1)) {
         if (n1 === "TL" && /\d/.test(n2)) { pushOem("vw", `TL${n2}`, joinOrig(3)); i += 3; continue; }
+        if (/^\d{3}$/.test(n1) && /^\d{2}$/.test(n2)) { pushOem("vw", `${n1}.${n2}`, joinOrig(3)); i += 3; continue; }
         if (/\d/.test(n1)) { pushOem("vw", n1, joinOrig(2)); i += 2; continue; }
       }
       if ((t === "MB" || t === "MERCEDES" || t === "MERCEDES-BENZ" || t === "MB-APPROVAL") && n1) {
@@ -311,7 +312,7 @@ export function parseOilQueryTokens(input) {
       if (t === "RN" && /\d/.test(n1)) { pushOem("renault", `RN${n1}`, joinOrig(2)); i += 2; continue; }
       if (t.startsWith("RN") && /\d/.test(t)) { pushOem("renault", t, joinOrig(1)); i += 1; continue; }
 
-      if ((t === "GM" || t === "OPEL") && n1) {
+      if ((t === "GM" || t === "OPEL" || t === "VAUXHALL" || t === "OPEL-VAUXHALL") && n1) {
         if (n1 === "DEXOS" && n2) {
           let code = `DEXOS${n2}`; let step = 3;
           const n3 = tokens[i + 3]?.norm ?? "";
@@ -353,8 +354,11 @@ export function parseOilQueryTokens(input) {
         if (/\d/.test(n1)) { pushOem("psa", n1, joinOrig(2)); i += 2; continue; }
       }
       if (t === "B71" && /\d/.test(n1)) { pushOem("psa", `B71${n1}`, joinOrig(2)); i += 2; continue; }
-      if (["PORSCHE", "FIAT", "VOLVO", "CHRYSLER", "MAN"].includes(t) && /\d/.test(n1)) {
+      if (["PORSCHE", "FIAT", "IVECO", "VOLVO", "CHRYSLER", "MAN"].includes(t) && /\d/.test(n1)) {
         if (t === "VOLVO" && n1 === "VCC" && /\d/.test(n2)) { pushOem("volvo", `VCC${n2}`, joinOrig(3)); i += 3; continue; }
+        if (t === "IVECO" && n2 && !KNOWN_PREFIXES.has(n2) && /^[A-Z0-9-]+$/.test(n2) && /\d/.test(n2)) {
+          pushOem("iveco", `${n1}-${n2}`, joinOrig(3)); i += 3; continue;
+        }
         pushOem(t.toLowerCase(), n1, joinOrig(2)); i += 2; continue;
       }
       if ((t === "DEXRON" || t === "ATF") && n1 && !KNOWN_PREFIXES.has(n1)) {
@@ -614,26 +618,28 @@ export function createOilSpecsEditor(initialSpecs, { idPrefix = "oil-specs" } = 
   stdGrid.append(apiField.wrap, aceaField.wrap, ilsacField.wrap, jasoField.wrap);
 
   // OEM Approved & Meets/Recommended
-  const makeTextarea = (key, labelText, placeholder) => {
+  const makeTextarea = (fieldKey, idSuffix, labelText, placeholder) => {
     const wrap = el("div", undefined, "product-card-edit-field");
     const lbl = el("label", labelText, "product-card-edit-label");
-    lbl.htmlFor = `${idPrefix}-${key}`;
+    lbl.htmlFor = `${idPrefix}-${idSuffix}`;
     const area = el("textarea");
-    area.id = `${idPrefix}-${key}`;
+    area.id = `${idPrefix}-${idSuffix}`;
     area.rows = 2;
     area.maxLength = 1000;
-    area.value = initial[key];
+    area.value = String(initial[fieldKey] ?? "");
     area.placeholder = placeholder;
     wrap.append(lbl, area);
     return { wrap, area };
   };
 
   const oemApprovedField = makeTextarea(
+    "oemApprovals",
     "oem-approved",
     "Официальные допуски OEM (Approved)",
     "VW 504.00/507.00, MB 229.51, BMW Longlife-04",
   );
   const oemMeetsField = makeTextarea(
+    "oemRecommendations",
     "oem-meets",
     "Соответствия и рекомендации OEM (Meets / Recommended)",
     "GM dexos2, Renault RN0700/RN0710",

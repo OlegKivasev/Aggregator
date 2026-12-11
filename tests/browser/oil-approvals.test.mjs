@@ -269,6 +269,8 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
     await page.locator(".oil-card-section__edit").click();
     await page.locator(".oil-specs-editor").waitFor({ state: "visible" });
     assert.equal(await page.evaluate(() => document.activeElement?.id), "product-card-edit-oil-sae");
+    assert.equal(await page.locator("#product-card-edit-oil-oem-approved").inputValue(), oilSpecs1.oemApprovals);
+    assert.equal(await page.locator("#product-card-edit-oil-oem-meets").inputValue(), oilSpecs1.oemRecommendations);
 
     // Edit SAE via preset chip and add Porsche C30 to Approved
     await page.locator('.oil-specs-editor .oil-preset-chip[data-sae="0W-30"]').click();

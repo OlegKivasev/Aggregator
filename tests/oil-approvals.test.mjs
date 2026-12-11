@@ -32,11 +32,16 @@ test("parseOilQueryTokens parses space, comma, semicolon, mixed separators and C
     ["5w30", "c3", "a3/b4", "mb229.5"],
   );
 
-  // MB 229.5 vs MB 229.51 stay distinct; VW 504.00 equals VW 504
+  // MB 229.5 vs MB 229.51 stay distinct; VW 504.00 equals VW 504; VW 505 00 / 505 01 with space
   const mb5 = parseOilQueryTokens("MB 229.5");
   const mb51 = parseOilQueryTokens("MB 229.51");
   assert.notEqual(mb5[0].key, mb51[0].key);
   assert.equal(parseOilQueryTokens("VW 504.00")[0].key, parseOilQueryTokens("VW 504")[0].key);
+  const gEnergy = parseOilQueryTokens("VW 505 00; VW 505 01; Opel-Vauxhall OV0401547; Iveco 18-1811 SC1");
+  assert.deepEqual(
+    gEnergy.map((t) => t.key),
+    ["vw505", "vw505.01", "gmov0401547", "iveco181811sc1"],
+  );
 });
 
 test("isOilCategoryName matches oil categories and rejects oil filters/parts", () => {

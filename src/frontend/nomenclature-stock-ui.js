@@ -7,7 +7,7 @@ import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-1";
 import { openProductCard } from "./product-card.js?v=oil-1";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
-import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-1";
+import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-2";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
