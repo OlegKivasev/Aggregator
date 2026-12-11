@@ -3,6 +3,18 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
 import { repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
 import { parseRepairStatusTarget } from "../repairs/repair-status-contract.ts";
+import {
+  catalogItemForUser,
+  orderDraftForUser,
+  parseAdminApplyBody,
+  parseCatalogSearchQuery,
+  parseCreateWorkBody,
+  parseOpenOrdersQuery,
+  parseResolvePricesBody,
+  parseSaveDraftsBody,
+  parseScanBarcodeBody,
+  projectDetailsAndDrafts,
+} from "../repairs/order-edit-contract.ts";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
 import type { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
 import { RepairRefreshError, refreshFailure } from "../repairs/repair-refresh-service.ts";
@@ -33,6 +45,8 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
 const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("customers");
 const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(user?.oneCUser && (user.isAdmin || user.canChangeRepairStatus === true));
+const canEditPermanentOrders = (user?: AuthenticatedUser) => !user || user.isAdmin;
+const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || user.canAddOrderDrafts === true;
 
 export async function serveRepairs(
   request: IncomingMessage,
@@ -63,11 +77,22 @@ export async function serveRepairs(
   const archiveHistoryRoute = /^\/api\/repairs\/archive\/([a-f0-9-]{36})\/history$/i.exec(url.pathname);
   const archiveHistoryDocRoute = /^\/api\/repairs\/archive\/([a-f0-9-]{36})\/history\/documents\/([a-f0-9-]{36})$/i.exec(url.pathname);
   const statusRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/status$/i.exec(url.pathname);
+  const openOrdersListRoute = url.pathname === "/api/repairs/open-orders";
+  const openOrderDocRoute = /^\/api\/repairs\/open-orders\/([a-f0-9-]{36})$/i.exec(url.pathname);
+  const performersRoute = url.pathname === "/api/repairs/performers";
+  const catalogSearchRoute = url.pathname === "/api/repairs/catalog-search";
+  const createWorkRoute = url.pathname === "/api/repairs/works";
+  const draftsRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/drafts$/i.exec(url.pathname);
+  const applyAdminRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/apply$/i.exec(url.pathname);
+  const resolvePricesRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/resolve-prices$/i.exec(url.pathname);
+  const scanBarcodeRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/scan-barcode$/i.exec(url.pathname);
   const integration = importCard || checkStatus || saveStatuses || clearProduction || workerRequests || workerResults;
   if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute
     && !refreshHistoryRoute && !refreshHistoryDocRoute
     && !archiveListRoute && !archiveDocRoute && !archiveHistoryRoute && !archiveHistoryDocRoute
-    && !statusRoute && url.pathname !== "/api/repairs") return false;
+    && !statusRoute && !openOrdersListRoute && !openOrderDocRoute && !performersRoute
+    && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !applyAdminRoute && !resolvePricesRoute && !scanBarcodeRoute
+    && url.pathname !== "/api/repairs") return false;
   response.setHeader("Cache-Control", "no-store");
   let resultWaitSeconds = 0;
   if (listStatuses && url.search) {
@@ -75,7 +100,8 @@ export async function serveRepairs(
     return true;
   }
   const hasOwnQueryValidation = archiveListRoute || Boolean(refreshHistoryRoute) || Boolean(refreshHistoryDocRoute)
-    || Boolean(archiveHistoryRoute) || Boolean(archiveHistoryDocRoute);
+    || Boolean(archiveHistoryRoute) || Boolean(archiveHistoryDocRoute)
+    || openOrdersListRoute || catalogSearchRoute;
   if (!integration && !hasOwnQueryValidation) {
     const searchKeys = [...url.searchParams.keys()];
     const supportsWait = Boolean(refreshRoute?.[1]) && request.method === "GET";
@@ -91,7 +117,7 @@ export async function serveRepairs(
     resultWaitSeconds = Number(url.searchParams.get("waitSeconds") ?? "0");
   }
   const method = saveStatuses ? "PUT" : deleteCard || clearProduction ? "DELETE"
-    : importCard || workerResults || statusRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
+    : importCard || workerResults || statusRoute || createWorkRoute || draftsRoute || applyAdminRoute || resolvePricesRoute || scanBarcodeRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
   const methods = refreshRoute?.[1] ? ["GET", "DELETE"] : [method];
   if (!methods.includes(request.method ?? "")) {
     response.setHeader("Allow", importCard ? "POST, DELETE" : methods.join(", "));
@@ -171,7 +197,309 @@ export async function serveRepairs(
     return current;
   };
   try {
-    if (archiveListRoute) {
+    if (openOrdersListRoute) {
+      currentRepairsPermissionUser();
+      const job = parseOpenOrdersQuery(url.searchParams);
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit(job, abort.signal);
+        if (response.destroyed) return true;
+        const current = currentRepairsPermissionUser();
+        if (result.view !== "openOrders") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить заказы покупателя.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="list"`);
+        serveJson(response, 200, {
+          ...result,
+          canEditPermanent: canEditPermanentOrders(current),
+          canEditDrafts: canEditOrderDrafts(current),
+          hasOneCUser: !current || Boolean(current.oneCUser),
+          canOpenCustomers: canReadCustomers(current),
+          canOpenProductCards: canReadProductCards(current),
+        });
+      } finally { response.removeListener("close", stop); }
+    } else if (openOrderDocRoute) {
+      const preUser = currentRepairsPermissionUser();
+      const documentId = parseUuid(openOrderDocRoute[1]);
+      if (preUser && !preUser.isAdmin && repository.hasDocument(documentId)
+        && !repository.readableIds([documentId], repairAccess(preUser), false).has(documentId)) {
+        throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
+      }
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({ action: "getOrder", documentId }, abort.signal);
+        if (response.destroyed) return true;
+        const current = currentRepairsPermissionUser();
+        if (result.view !== "getOrder") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить заказ покупателя.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="get"`);
+        if (!result.found || !result.details || !result.card) {
+          serveJson(response, 404, { message: "Незавершённый заказ не найден в 1С." });
+        } else {
+          const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility);
+          serveJson(response, 200, {
+            documentType: result.documentType,
+            card: result.card,
+            details: projected.details,
+            drafts: projected.drafts,
+            canEditPermanent: canEditPermanentOrders(current),
+            canEditDrafts: canEditOrderDrafts(current),
+            hasOneCUser: !current || Boolean(current.oneCUser),
+            canOpenCustomers: canReadCustomers(current),
+            canOpenProductCards: canReadProductCards(current),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (performersRoute) {
+      const current = currentRepairsPermissionUser();
+      if (!canEditOrderDrafts(current) && !canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Нет прав на редактирование заказов.");
+      }
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({ action: "listPerformers" }, abort.signal);
+        if (response.destroyed) return true;
+        if (result.view !== "listPerformers") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить список исполнителей.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="performers"`);
+        serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", stop); }
+    } else if (catalogSearchRoute) {
+      const current = currentRepairsPermissionUser();
+      if (!canEditOrderDrafts(current) && !canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет добавлять товары и работы в заказы.");
+      }
+      const job = parseCatalogSearchQuery(url.searchParams);
+      if (job.query.length < 2) {
+        serveJson(response, 200, { itemType: job.itemType, items: [] });
+        return true;
+      }
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit(job, abort.signal);
+        if (response.destroyed) return true;
+        const refreshedUser = currentRepairsPermissionUser();
+        if (result.view !== "searchCatalog") throw new NomenclatureError(503, "stock_failed", "Не удалось выполнить поиск в каталоге 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="catalog"`);
+        serveJson(response, 200, {
+          itemType: result.itemType,
+          items: result.items.map((item) => catalogItemForUser(item, refreshedUser?.repairVisibility)),
+        });
+      } finally { response.removeListener("close", stop); }
+    } else if (createWorkRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const current = currentRepairsPermissionUser();
+      if (!canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Создавать новые работы в 1С может только администратор.");
+      }
+      const body = parseCreateWorkBody(await readJsonBody(request, 16 * 1024));
+      if (response.destroyed) return true;
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({
+          action: "createWork",
+          actionId: randomUUID(),
+          name: body.name,
+          price: body.price,
+          userId: current?.oneCUser?.id ?? null,
+          userName: current?.oneCUser?.name ?? current?.fio ?? "Администратор",
+        }, abort.signal);
+        if (response.destroyed) return true;
+        if (result.view !== "createWork") throw new NomenclatureError(503, "stock_failed", "Не удалось создать работу в 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="createWork"`);
+        if (!result.ok) {
+          serveJson(response, result.existing ? 409 : 400, {
+            message: result.error,
+            ...(result.existing ? { existing: result.existing } : {}),
+          });
+        } else {
+          serveJson(response, 201, { work: result.work });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (draftsRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(draftsRoute[1]);
+      const current = currentRepairsPermissionUser();
+      if (!canEditOrderDrafts(current)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет добавлять черновики в заказы.");
+      }
+      if (current && !current.isAdmin && repository.hasDocument(documentId)
+        && !repository.readableIds([documentId], repairAccess(current), false).has(documentId)) {
+        throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
+      }
+      const body = parseSaveDraftsBody(await readJsonBody(request, 64 * 1024));
+      if (response.destroyed) return true;
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({
+          action: "saveDrafts",
+          actionId: randomUUID(),
+          documentId,
+          authorName: current?.fio ?? "Сотрудник",
+          userId: current?.oneCUser?.id ?? null,
+          add: body.add,
+          update: body.update,
+          remove: body.remove,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const refreshedUser = currentRepairsPermissionUser();
+        if (result.view !== "saveDrafts") throw new NomenclatureError(503, "stock_failed", "Не удалось сохранить черновики в 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="saveDrafts"`);
+        if (!result.ok) {
+          serveJson(response, 400, { message: result.error });
+        } else {
+          if (result.card) repository.save(result.card);
+          serveJson(response, 200, {
+            documentId: result.documentId,
+            drafts: result.drafts.map((draft) => orderDraftForUser(draft, refreshedUser?.repairVisibility)),
+            draftsCount: result.draftsCount,
+            missingDraftsCount: result.missingDraftsCount,
+            ...(result.card ? { card: result.card } : {}),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (applyAdminRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(applyAdminRoute[1]);
+      const current = currentRepairsPermissionUser();
+      if (!canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Подтверждать черновики и проводить позиции в заказ может только администратор.");
+      }
+      if (current && !current.oneCUser) {
+        throw new RepairRefreshError(409, "Для администратора укажите пользователя 1С в настройках.");
+      }
+      const body = parseAdminApplyBody(await readJsonBody(request, 128 * 1024));
+      if (response.destroyed) return true;
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({
+          action: "applyAdminChanges",
+          actionId: randomUUID(),
+          documentId,
+          userId: current?.oneCUser?.id ?? "00000000-0000-0000-0000-000000000001",
+          userName: current?.oneCUser?.name ?? current?.fio ?? "Администратор",
+          addItems: body.addItems,
+          updateItems: body.updateItems,
+          deleteItems: body.deleteItems,
+          approveDrafts: body.approveDrafts,
+          rejectDraftIds: body.rejectDraftIds,
+          linkDrafts: body.linkDrafts,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const refreshedUser = currentRepairsPermissionUser();
+        if (result.view !== "applyAdminChanges") throw new NomenclatureError(503, "stock_failed", "Не удалось сохранить и провести заказ в 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="applyAdmin"`);
+        if (!result.ok) {
+          serveJson(response, 400, { message: result.error });
+        } else {
+          if (result.card && !("documentType" in result.card) && typeof result.card.documentId === "string") {
+            repository.save(result.card as Parameters<typeof repository.save>[0]);
+          }
+          const projected = projectDetailsAndDrafts(result.details, result.drafts, refreshedUser?.repairVisibility);
+          serveJson(response, 200, {
+            documentId: result.documentId,
+            posted: result.posted,
+            addedCount: result.addedCount,
+            updatedCount: result.updatedCount,
+            deletedCount: result.deletedCount,
+            approvedCount: result.approvedCount,
+            rejectedCount: result.rejectedCount,
+            details: projected.details,
+            drafts: projected.drafts,
+            draftsCount: result.draftsCount,
+            missingDraftsCount: result.missingDraftsCount,
+            ...(result.card ? { card: result.card } : {}),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (resolvePricesRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(resolvePricesRoute[1]);
+      const current = currentRepairsPermissionUser();
+      if (!canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Вставка позиций с пересчётом цен доступна только администратору.");
+      }
+      const body = parseResolvePricesBody(await readJsonBody(request, 32 * 1024));
+      if (response.destroyed) return true;
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({
+          action: "resolvePrices",
+          documentId,
+          productIds: body.productIds,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        if (result.view !== "resolvePrices") throw new NomenclatureError(503, "stock_failed", "Не удалось рассчитать актуальные цены в 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="resolve-prices"`);
+        if (!result.ok) {
+          serveJson(response, 400, { message: result.error });
+        } else {
+          serveJson(response, 200, { items: result.items });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (scanBarcodeRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(scanBarcodeRoute[1]);
+      const current = currentRepairsPermissionUser();
+      if (!canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Добавление товаров сканированием штрихкода доступно только администратору.");
+      }
+      const body = parseScanBarcodeBody(await readJsonBody(request, 8 * 1024));
+      if (response.destroyed) return true;
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({
+          action: "scanBarcode",
+          documentId,
+          barcode: body.barcode,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const refreshedUser = currentRepairsPermissionUser();
+        if (result.view !== "scanBarcode") throw new NomenclatureError(503, "stock_failed", "Не удалось найти товар по штрихкоду в 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="scan-barcode"`);
+        if (!result.ok) {
+          serveJson(response, 400, { message: result.error });
+        } else {
+          serveJson(response, 200, {
+            barcode: result.barcode,
+            items: result.items.map((item) => catalogItemForUser(item, refreshedUser?.repairVisibility)),
+          });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (archiveListRoute) {
       currentRepairsPermissionUser();
       const job = parseArchiveOrdersParams(url.searchParams);
       const started = performance.now();
@@ -565,6 +893,9 @@ export async function serveRepairs(
             serveJson(response, 200, { refresh: refresh.details
               ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
+                canEditPermanent: canEditPermanentOrders(current),
+                canEditDrafts: canEditOrderDrafts(current),
+                hasOneCUser: !current || Boolean(current.oneCUser),
                 ...(canChangeRepairStatus(current) && Boolean(refresh.repairs?.[0]?.counterpartyName) ? { canChangeStatus: true } : {}) }
               : refresh });
           }
@@ -602,6 +933,9 @@ export async function serveRepairs(
         : statuses !== undefined && !access.allOpen ? { showStatus: false, showAssignee: false } : undefined;
       serveJson(response, 200, { repairs, ...(unverified.length ? { unverified } : {}), ...(access.allOpen ? { allOpen: true } : {}),
         ...(canChangeRepairStatus(user) ? { canChangeStatus: true } : {}),
+        ...(canEditPermanentOrders(user) ? { canEditPermanent: true } : {}),
+        ...(canEditOrderDrafts(user) ? { canEditDrafts: true } : {}),
+        ...(!user || user.oneCUser ? { hasOneCUser: true } : {}),
         ...(canReadCustomers(user) ? { canOpenCustomers: true } : {}),
         ...(repairView ? { repairView } : {}) });
     }

@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=repair-status-change-1";
+import { setupUserPositions } from "./user-positions-ui.js?v=order-edit-1";
 
 const authScreen = document.querySelector("#auth-screen");
 const loginForm = document.querySelector("#auth-login-form");

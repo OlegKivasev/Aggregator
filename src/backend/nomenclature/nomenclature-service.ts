@@ -16,6 +16,7 @@ import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
 import type { CertificatesRequest } from "../sales/certificates-contract.ts";
 import type { RepairStatusChangeRequest } from "../repairs/repair-status-contract.ts";
 import type { CustomersRequest } from "../customers/customers-contract.ts";
+import type { OrderEditRequest } from "../repairs/order-edit-contract.ts";
 
 interface SourceRow { id: string; token_hash: string | null; last_seen: number | null }
 interface LookupRow {
@@ -147,7 +148,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit?.action === "bulkOilSpecsPreview"
+        const list = options?.orderEdit ? "редактирование заказов и черновиков"
+          : options?.productEdit?.action === "bulkOilSpecsPreview"
           || options?.productEdit?.action === "bulkOilSpecsApply" ? "массовый импорт допусков масла"
           : options?.searchMode === "oil" || options?.oilApprovedOnly ? "поиск по допускам масла"
           : (options?.productEdit?.action === "update" || options?.productEdit?.action === "createProduct") && options.productEdit.oilSpecs !== undefined ? "редактирование допусков масла"
@@ -234,6 +236,12 @@ export class NomenclatureService {
     const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, customers: request });
     if (!page.customers) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные покупателей из 1С.");
     return page.customers;
+  }
+
+  async loadOrderEdit(request: OrderEditRequest, signal: AbortSignal) {
+    const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, orderEdit: request });
+    if (!page.orderEdit) throw new NomenclatureError(503, "stock_failed", "Не удалось выполнить операцию редактирования заказа в 1С.");
+    return page.orderEdit;
   }
 
   completeStock(token: string | undefined, result: StockResult): void {

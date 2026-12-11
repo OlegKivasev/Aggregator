@@ -1,6 +1,7 @@
 import { RepairValidationError } from "./repair-card.ts";
 import type { RepairVisibility } from "../auth/user-position-store.ts";
 import { parseStockDetails } from "../nomenclature/stock-details.ts";
+import { orderDraftForUser, parseOrderDraft, type OrderDraft } from "./order-edit-contract.ts";
 
 function object(value: unknown, fields: string[]) {
   if (!value || typeof value !== "object" || Array.isArray(value)
@@ -36,16 +37,28 @@ function optionalIsoDateTime(value: unknown): string | undefined {
   return text;
 }
 
+function optionalLineNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 100_000) invalid();
+  return value;
+}
+
 function parseGoods(value: unknown) {
-  const row = object(value, ["name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
-    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "stockDetails"]);
+  const row = object(value, ["rowId", "lineNumber", "name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
+    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "stockDetails"]);
   const productId = label(row.productId, 36);
   if (productId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(productId)) invalid();
   if (row.awaitingDelivery !== undefined && typeof row.awaitingDelivery !== "boolean") invalid();
+  if (row.priceFromSupplierOrder !== undefined && typeof row.priceFromSupplierOrder !== "boolean") invalid();
+  if (row.noDiscount !== undefined && typeof row.noDiscount !== "boolean") invalid();
+  const rowId = optionalUuid(row.rowId);
+  const lineNumber = optionalLineNumber(row.lineNumber);
   const stock = row.stock === null ? null : numeric(row.stock);
   const stockDetails = row.stockDetails === undefined ? undefined : parseStockDetails(row.stockDetails, stock ?? invalid(), invalid);
   const addedAt = optionalIsoDateTime(row.addedAt);
   return {
+    ...(rowId ? { rowId } : {}),
+    ...(lineNumber !== undefined ? { lineNumber } : {}),
     name: label(row.name), article: label(row.article), productId,
     stock, quantity: numeric(row.quantity), price: numeric(row.price),
     ...(stockDetails === undefined ? {} : { stockDetails }),
@@ -55,13 +68,23 @@ function parseGoods(value: unknown) {
     total: numeric(row.total), seller: label(row.seller),
     ...(addedAt === undefined ? {} : { addedAt }),
     ...(row.awaitingDelivery === undefined ? {} : { awaitingDelivery: row.awaitingDelivery }),
+    ...(row.priceFromSupplierOrder === true ? { priceFromSupplierOrder: true } : {}),
+    ...(row.noDiscount === true ? { noDiscount: true } : {}),
   };
 }
 
 function parseWork(value: unknown) {
-  const row = object(value, ["name", "performer", "price", "hours", "multiplier", "total", "seller", "addedAt"]);
+  const row = object(value, ["rowId", "lineNumber", "productId", "performerId", "name", "performer", "price", "hours", "multiplier", "total", "seller", "addedAt"]);
+  const rowId = optionalUuid(row.rowId);
+  const lineNumber = optionalLineNumber(row.lineNumber);
+  const productId = optionalUuid(row.productId);
+  const performerId = optionalUuid(row.performerId);
   const addedAt = optionalIsoDateTime(row.addedAt);
   return {
+    ...(rowId ? { rowId } : {}),
+    ...(lineNumber !== undefined ? { lineNumber } : {}),
+    ...(productId ? { productId } : {}),
+    ...(performerId ? { performerId } : {}),
     name: label(row.name), performer: label(row.performer), price: numeric(row.price),
     hours: numeric(row.hours), multiplier: numeric(row.multiplier), total: numeric(row.total), seller: label(row.seller),
     ...(addedAt === undefined ? {} : { addedAt }),
@@ -77,12 +100,17 @@ function optionalUuid(value: unknown): string | undefined {
 }
 
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work",
+  const data = object(value, ["customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
   const customerId = optionalUuid(data.customerId);
   const contractId = optionalUuid(data.contractId);
+  let drafts: OrderDraft[] | undefined;
+  if (data.drafts !== undefined) {
+    if (!Array.isArray(data.drafts)) invalid();
+    try { drafts = data.drafts.map(parseOrderDraft); } catch { invalid(); }
+  }
   return {
     customer: label(data.customer),
     ...(customerId !== undefined ? { customerId } : {}),
@@ -91,7 +119,9 @@ export function parseRepairDetails(value: unknown) {
     ...(data.isLegalEntity !== undefined ? { isLegalEntity: data.isLegalEntity } : {}),
     mileage: numeric(data.mileage),
     vin: label(data.vin, 100), keySlot: numeric(data.keySlot), cashPayment: data.cashPayment,
-    goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork), total: numeric(data.total),
+    goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork),
+    ...(drafts !== undefined ? { drafts } : {}),
+    total: numeric(data.total),
     cashTotal: data.cashTotal === null ? null : numeric(data.cashTotal),
     ...(data.cardTotal === undefined ? {} : { cardTotal: data.cardTotal === null ? null : numeric(data.cardTotal) }),
     ...(data.paidAmount === undefined ? {} : { paidAmount: numeric(data.paidAmount) }),
@@ -123,5 +153,6 @@ export function repairDetailsForUser(details: RepairDetails, visibility?: Repair
       };
       return product;
     }),
+    ...(details.drafts ? { drafts: details.drafts.map((draft) => orderDraftForUser(draft, visibility)) } : {}),
   };
 }

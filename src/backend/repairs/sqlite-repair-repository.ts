@@ -99,6 +99,11 @@ export class SqliteRepairRepository {
         if (!columns.some((column) => column.name === "urgent_return_days")) {
           this.database.exec(`ALTER TABLE ${table} ADD COLUMN urgent_return_days INTEGER CHECK (urgent_return_days BETWEEN 0 AND 5)`);
         }
+        for (const name of ["drafts_count", "missing_drafts_count"]) {
+          if (!columns.some((column) => column.name === name)) {
+            this.database.exec(`ALTER TABLE ${table} ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0 CHECK (${name} >= 0)`);
+          }
+        }
         const previousTotal = columns.some((column) => column.name === "total_positions");
         const previousAvailable = columns.some((column) => column.name === "available_positions");
         if (previousTotal !== previousAvailable) throw new Error("Incomplete previous repair readiness schema");
@@ -121,7 +126,7 @@ export class SqliteRepairRepository {
         throw error;
       }
       this.saveStatement = this.database.prepare(`
-        INSERT INTO repair_cards (document_id, number, date, vehicle_name, status, responsible_fio, counterparty_id, counterparty_name, contract_id, contact_name, contact_phone, goods_total_positions, goods_available_positions, payment_status, amount_due_minor, card_amount_due_minor, cash_amount_due_minor, cash_discount_hundredths, urgent_return_days, unposted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO repair_cards (document_id, number, date, vehicle_name, status, responsible_fio, counterparty_id, counterparty_name, contract_id, contact_name, contact_phone, goods_total_positions, goods_available_positions, payment_status, amount_due_minor, card_amount_due_minor, cash_amount_due_minor, cash_discount_hundredths, urgent_return_days, unposted, drafts_count, missing_drafts_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(document_id) DO UPDATE SET
           number = excluded.number, date = excluded.date,
           vehicle_name = excluded.vehicle_name, status = excluded.status, responsible_fio = excluded.responsible_fio,
@@ -129,7 +134,8 @@ export class SqliteRepairRepository {
           contact_name = excluded.contact_name, contact_phone = excluded.contact_phone,
           goods_total_positions = excluded.goods_total_positions, goods_available_positions = excluded.goods_available_positions, payment_status = excluded.payment_status, amount_due_minor = excluded.amount_due_minor,
           card_amount_due_minor = excluded.card_amount_due_minor, cash_amount_due_minor = excluded.cash_amount_due_minor, cash_discount_hundredths = excluded.cash_discount_hundredths,
-          urgent_return_days = excluded.urgent_return_days, unposted = excluded.unposted
+          urgent_return_days = excluded.urgent_return_days, unposted = excluded.unposted,
+          drafts_count = excluded.drafts_count, missing_drafts_count = excluded.missing_drafts_count
       `);
       this.readableStatement = this.database.prepare(
         "SELECT document_id, status, responsible_fio, unposted FROM repair_cards WHERE document_id IN (SELECT value FROM json_each(?))");
@@ -140,7 +146,7 @@ export class SqliteRepairRepository {
         for (const id of result.removedDocumentIds) this.remove(id);
       }, Date.now, (ids, access, allowInactive) => this.readableIds(ids, access, allowInactive));
       const prepareList = (whereClause: string) => this.database.prepare(`
-        SELECT document_id AS documentId, number, date, vehicle_name AS vehicleName, status, responsible_fio AS responsibleFio, counterparty_id AS counterpartyId, counterparty_name AS counterpartyName, contract_id AS contractId, contact_name AS contactName, contact_phone AS contactPhone, goods_total_positions AS goodsTotalPositions, goods_available_positions AS goodsAvailablePositions, payment_status AS paymentStatus, amount_due_minor AS amountDueMinor, card_amount_due_minor AS cardAmountDueMinor, cash_amount_due_minor AS cashAmountDueMinor, cash_discount_hundredths AS cashDiscountHundredths, urgent_return_days AS urgentReturnDays, unposted
+        SELECT document_id AS documentId, number, date, vehicle_name AS vehicleName, status, responsible_fio AS responsibleFio, counterparty_id AS counterpartyId, counterparty_name AS counterpartyName, contract_id AS contractId, contact_name AS contactName, contact_phone AS contactPhone, goods_total_positions AS goodsTotalPositions, goods_available_positions AS goodsAvailablePositions, payment_status AS paymentStatus, amount_due_minor AS amountDueMinor, card_amount_due_minor AS cardAmountDueMinor, cash_amount_due_minor AS cashAmountDueMinor, cash_discount_hundredths AS cashDiscountHundredths, urgent_return_days AS urgentReturnDays, unposted, drafts_count AS draftsCount, missing_drafts_count AS missingDraftsCount
         FROM repair_cards ${whereClause}
         ORDER BY date DESC, documentId ASC
       `);
@@ -159,12 +165,16 @@ export class SqliteRepairRepository {
       card.paymentOptions !== undefined ? Math.round(card.paymentOptions.cardAmountDue * 100) : null,
       card.paymentOptions?.cashAmountDue != null ? Math.round(card.paymentOptions.cashAmountDue * 100) : null,
       card.paymentOptions?.cashDiscountPercent != null ? Math.round(card.paymentOptions.cashDiscountPercent * 100) : null,
-      card.urgentReturnDays ?? null, Number(card.unposted === true));
+      card.urgentReturnDays ?? null, Number(card.unposted === true), card.draftsCount ?? 0, card.missingDraftsCount ?? 0);
   }
 
   isLegalEntity(documentId: string): boolean {
     const row = this.database.prepare("SELECT counterparty_name FROM repair_cards WHERE document_id = ?").get(documentId);
     return typeof row?.counterparty_name === "string" && row.counterparty_name.trim().length > 0;
+  }
+
+  hasDocument(documentId: string): boolean {
+    return Boolean(this.database.prepare("SELECT 1 FROM repair_cards WHERE document_id = ?").get(documentId));
   }
 
   readableIds(ids: string[], access: RepairAccess, allowInactive = false): Set<string> {
@@ -221,6 +231,8 @@ export class SqliteRepairRepository {
         }
         goodsReadiness = { totalPositions: total, availablePositions: available };
       }
+      const draftsCount = typeof row.draftsCount === "number" ? row.draftsCount : 0;
+      const missingDraftsCount = typeof row.missingDraftsCount === "number" ? row.missingDraftsCount : 0;
       repairs.push({ documentId, number, date, vehicleName, status,
         ...(responsibleFio !== null ? { responsibleFio } : {}),
         ...(unposted === 1 ? { unposted: true } : {}),
@@ -234,6 +246,8 @@ export class SqliteRepairRepository {
         ...(paymentStatus !== null ? { paymentStatus } : {}),
         ...(typeof due === "number" ? { amountDue: due / 100 } : {}),
         ...(paymentOptions !== undefined ? { paymentOptions } : {}),
+        ...(draftsCount > 0 ? { draftsCount } : {}),
+        ...(missingDraftsCount > 0 ? { missingDraftsCount } : {}),
       });
     }
     return repairs;

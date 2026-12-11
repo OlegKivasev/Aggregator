@@ -1,0 +1,3992 @@
+import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
+
+const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
+const tableMoneyFmt = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const missingDash = "—";
+
+let performersPromise = null;
+let cachedPerformers = null;
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const ICON_EDIT_PATHS = ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 7.6-7.6Z", "M10.2 4 12.6 6.4"];
+const CLIPBOARD_STORAGE_KEY = "aggregator_order_clipboard_v1";
+
+function readOrderClipboard() {
+  try {
+    const raw = window.localStorage?.getItem(CLIPBOARD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
+    if (parsed.itemType !== "goods" && parsed.itemType !== "work") return null;
+    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeOrderClipboard(payload) {
+  try {
+    window.localStorage?.setItem(CLIPBOARD_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private mode errors.
+  }
+}
+
+export function clearOrderClipboard() {
+  try {
+    window.localStorage?.removeItem(CLIPBOARD_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function committedRowKey(itemType, row, fullIndex) {
+  if (row?.rowId) return `${itemType}:id:${row.rowId}`;
+  if (typeof row?.lineNumber === "number" && row.lineNumber > 0) return `${itemType}:line:${row.lineNumber}`;
+  return `${itemType}:idx:${fullIndex + 1}`;
+}
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function editIconSvg() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ICON_EDIT_PATHS) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function formatAddedAt(iso) {
+  if (typeof iso !== "string") return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}` : "";
+}
+
+function parsePositiveNumber(raw, fallback = 1) {
+  const normalized = String(raw ?? "").trim().replace(/\s+/g, "").replace(",", ".");
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.round(value * 1000) / 1000;
+}
+
+function parseNonNegativeMoney(raw, fallback = 0) {
+  const normalized = String(raw ?? "").trim().replace(/\s+/g, "").replace(",", ".");
+  if (normalized === "") return fallback;
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < 0) return fallback;
+  return Math.round(value * 100) / 100;
+}
+
+function sortCatalogItemsInStockFirst(items, itemType) {
+  if (!Array.isArray(items) || itemType !== "goods") return Array.isArray(items) ? items : [];
+  return [...items].sort((a, b) => {
+    const aIn = typeof a?.stock === "number" && a.stock > 0 ? 0 : 1;
+    const bIn = typeof b?.stock === "number" && b.stock > 0 ? 0 : 1;
+    return aIn - bIn;
+  });
+}
+
+function matchesFilterText(filterNeedle, ...values) {
+  if (!filterNeedle) return true;
+  for (const val of values) {
+    if (val && String(val).toLocaleLowerCase("ru-RU").includes(filterNeedle)) return true;
+  }
+  return false;
+}
+
+async function loadPerformersOnce(signal) {
+  if (cachedPerformers) return cachedPerformers;
+  if (!performersPromise) {
+    performersPromise = fetch("/api/repairs/performers", { cache: "no-store", signal })
+      .then(async (res) => {
+        const payload = await res.json().catch(() => null);
+        if (!res.ok || !Array.isArray(payload?.items)) return [];
+        cachedPerformers = payload.items;
+        return cachedPerformers;
+      })
+      .catch(() => [])
+      .finally(() => {
+        if (!cachedPerformers) performersPromise = null;
+      });
+  }
+  return performersPromise;
+}
+
+export function resetPerformersCache() {
+  cachedPerformers = null;
+  performersPromise = null;
+}
+
+/**
+ * Interactive inline-table editor controller attached to an open order dialog.
+ * - New rows are inserted directly into the top of the corresponding table («Товары» / «Работы» / «Товары и услуги»)
+ *   via an explicit «+ Добавить» button, with inline 1C catalog search, quantity/price/performer fields right in the row.
+ * - Saved drafts render directly as highlighted rows inside the same table (amber for catalog drafts, light-red `#fdecec`
+ *   for items missing in 1C, green when marked for confirmation).
+ * - Supports both roles:
+ *   - Admin (`canEditPermanent`): permanent additions + draft review (select, link/create missing, confirm/reject) -> Save & Post.
+ *   - Senior Mechanic (`canEditDrafts && !canEditPermanent`): catalog & custom missing drafts + edit/remove drafts -> Save Drafts.
+ */
+export function createOrderEditorController({
+  documentId,
+  documentNumber = "",
+  documentType = "workOrder",
+  hideArticles = false,
+  canEditPermanent = false,
+  canEditDrafts = false,
+  hasOneCUser = false,
+  initialDrafts = [],
+  getCommittedRows = () => ({ goods: [], work: [] }),
+  onSwitchTab,
+  onStateChanged,
+  onSaveBarChanged,
+  onSaved,
+}) {
+  const isAdmin = canEditPermanent === true;
+  const isMechanic = !isAdmin && canEditDrafts === true;
+  const canEdit = isAdmin || isMechanic;
+  const controller = new AbortController();
+
+  let serverDrafts = Array.isArray(initialDrafts) ? initialDrafts.map((d) => ({ ...d })) : [];
+  let performers = cachedPerformers ?? [];
+  let saving = false;
+  let saveError = "";
+  let saveSuccess = "";
+  let clipboardFeedback = null; // null | { tone: 'info'|'warn'|'error', text: string }
+  let barcodeDuplicatesPrompt = null; // null | { barcode: string, items: OrderCatalogItem[] }
+  let barcodeScanning = false;
+  let manualScanOpen = false;
+  let localSeq = 1;
+
+  // Unified inline new rows (inserted at top of table by clicking «+ Добавить…», scanning, or pasting):
+  // { localId, itemType: 'goods'|'work', productId, existsInBase, confirmedMissing, editingSearch,
+  //   query, name, article, stock, quantity, price, performerId, comment, focusPending,
+  //   discountPercent?, discountAmount?, discountMode?, priceFromSupplierOrder?, preserveOriginalPrice?, pastedBadge?, scannedBadge? }
+  let stagedNewRows = [];
+
+  // Mechanic updates/removals on saved server drafts
+  const stagedDraftUpdates = new Map(); // rowId -> { quantity, price, comment, productId?, name?, article?, existsInBase? }
+  const stagedDraftRemovals = new Set(); // rowId
+  let editingDraftId = null; // saved draft id currently in inline catalog edit mode (Mechanic)
+
+  // Admin decisions on saved server drafts
+  const adminDraftDecisions = new Map(); // rowId -> { mode: 'approve'|'reject'|null, linkedProduct: {id,name,article,price}|null, quantity, price, performerId }
+  const selectedDraftIds = new Set();
+  let openLinkPickerRowId = null;
+  let openWorkCreateTarget = null; // null | { kind: 'newRow', localId } | { kind: 'draft', rowId }
+
+  // Committed row selection (Admin), inline editing & deletion (Admin permanent OR Mechanic draft correction), and paste prompt (Admin)
+  const selectedCommittedKeys = { goods: new Set(), work: new Set() };
+  const stagedCommittedUpdates = new Map();
+  const stagedCommittedDeletions = new Map();
+  let editingCommittedKey = null;
+  let pastePrompt = null; // null | { panelItemType, items, sourceNumber, loadingPrices, error }
+
+  // Active AbortControllers & debounce timers for inline row catalog searches and transient comboboxes
+  const rowSearchControls = new Map(); // localId -> { timer, abort }
+  const rowUiListeners = new Map(); // localId -> AbortController
+  const panelComboListeners = { goods: new Set(), work: new Set() };
+
+  if (canEdit && documentType === "workOrder") {
+    void loadPerformersOnce(controller.signal).then((items) => {
+      if (controller.signal.aborted) return;
+      performers = items;
+      if (items.length) onStateChanged?.();
+    });
+  }
+
+  if (isAdmin) {
+    window.addEventListener("storage", (event) => {
+      if (event.key === CLIPBOARD_STORAGE_KEY && !controller.signal.aborted) {
+        onStateChanged?.();
+      }
+    }, { signal: controller.signal });
+  }
+
+  const cleanupRowSearch = (localId) => {
+    const entry = rowSearchControls.get(localId);
+    if (entry) {
+      clearTimeout(entry.timer);
+      entry.abort?.abort();
+      rowSearchControls.delete(localId);
+    }
+  };
+
+  const cleanupRowUi = (localId) => {
+    const uiAbort = rowUiListeners.get(localId);
+    if (uiAbort) {
+      uiAbort.abort();
+      rowUiListeners.delete(localId);
+    }
+  };
+
+  const cleanupPanelCombos = (panelItemType) => {
+    const bucket = panelComboListeners[panelItemType];
+    if (!bucket) return;
+    for (const abort of bucket) abort.abort();
+    bucket.clear();
+  };
+
+  const cleanupAllRowSearches = () => {
+    for (const localId of [...rowSearchControls.keys()]) cleanupRowSearch(localId);
+    for (const localId of [...rowUiListeners.keys()]) cleanupRowUi(localId);
+    cleanupPanelCombos("goods");
+    cleanupPanelCombos("work");
+  };
+
+  const getDraftDecision = (draft) => {
+    let entry = adminDraftDecisions.get(draft.id);
+    if (!entry) {
+      entry = {
+        mode: null,
+        linkedProduct: null,
+        quantity: draft.quantity,
+        price: draft.price,
+        performerId: draft.performerId ?? "",
+      };
+      adminDraftDecisions.set(draft.id, entry);
+    }
+    return entry;
+  };
+
+  const effectiveDraftExistsInBase = (draft) => {
+    if (draft.existsInBase) return true;
+    const decision = adminDraftDecisions.get(draft.id);
+    return Boolean(decision?.linkedProduct?.id);
+  };
+
+  const effectiveDraftProductId = (draft) => {
+    const decision = adminDraftDecisions.get(draft.id);
+    return decision?.linkedProduct?.id || draft.productId || null;
+  };
+
+  const getValidNewRows = () => {
+    if (isMechanic) {
+      return stagedNewRows.filter((row) => Boolean(row.productId) || Boolean(row.name.trim()));
+    }
+    if (isAdmin) {
+      return stagedNewRows.filter((row) => Boolean(row.productId));
+    }
+    return [];
+  };
+
+  const getIncompleteAdminRows = () => {
+    if (!isAdmin) return [];
+    return stagedNewRows.filter((row) => !row.productId && Boolean(row.query.trim()));
+  };
+
+  const activeCommittedUpdateCount = () => {
+    let count = 0;
+    for (const key of stagedCommittedUpdates.keys()) {
+      if (!stagedCommittedDeletions.has(key)) count += 1;
+    }
+    return count;
+  };
+
+  const isDirty = () => {
+    if (!canEdit) return false;
+    if (getValidNewRows().length > 0) return true;
+    if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
+    if (isMechanic) {
+      return stagedDraftUpdates.size > 0 || stagedDraftRemovals.size > 0;
+    }
+    for (const draft of serverDrafts) {
+      const dec = adminDraftDecisions.get(draft.id);
+      if (!dec) continue;
+      if (dec.mode === "approve" || dec.mode === "reject" || dec.linkedProduct) return true;
+    }
+    return false;
+  };
+
+  const pendingSummary = () => {
+    if (!isDirty()) return "";
+    const parts = [];
+    const validNew = getValidNewRows();
+    const updatedCount = activeCommittedUpdateCount();
+    const deletedCount = stagedCommittedDeletions.size;
+    if (isMechanic) {
+      if (validNew.length) parts.push(`добавить: ${validNew.length}`);
+      if (updatedCount) parts.push(`корректировки: ${updatedCount}`);
+      if (deletedCount) parts.push(`на удаление: ${deletedCount}`);
+      if (stagedDraftUpdates.size) parts.push(`изменить черн.: ${stagedDraftUpdates.size}`);
+      if (stagedDraftRemovals.size) parts.push(`убрать черн.: ${stagedDraftRemovals.size}`);
+      return `Черновики — ${parts.join(", ")}`;
+    }
+    let approveCount = 0;
+    let rejectCount = 0;
+    let linkCount = 0;
+    for (const draft of serverDrafts) {
+      const dec = adminDraftDecisions.get(draft.id);
+      if (!dec) continue;
+      if (dec.mode === "approve") approveCount += 1;
+      else if (dec.mode === "reject") rejectCount += 1;
+      else if (dec.linkedProduct) linkCount += 1;
+    }
+    if (validNew.length) parts.push(`добавить: ${validNew.length}`);
+    if (updatedCount) parts.push(`изменить: ${updatedCount}`);
+    if (deletedCount) parts.push(`удалить: ${deletedCount}`);
+    if (approveCount) parts.push(`подтвердить черновики: ${approveCount}`);
+    if (rejectCount) parts.push(`отклонить: ${rejectCount}`);
+    if (linkCount) parts.push(`привязать к базе: ${linkCount}`);
+    return `Изменения — ${parts.join(", ")}`;
+  };
+
+  const willPostToOneC = () => {
+    if (!isAdmin) return false;
+    if (getValidNewRows().length > 0) return true;
+    if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
+    for (const draft of serverDrafts) {
+      if (adminDraftDecisions.get(draft.id)?.mode === "approve") return true;
+    }
+    return false;
+  };
+
+  const matchPanel = (entry, panelItemType) => documentType === "order" || entry.itemType === panelItemType;
+
+  const findServerCorrectionForRow = (panelItemType, row, fullIndex) => {
+    const rowId = row?.rowId || "";
+    const lineNum = row?.lineNumber || (fullIndex + 1);
+    return serverDrafts.find((d) => {
+      if (d.draftAction !== "edit" && d.draftAction !== "delete") return false;
+      if (!matchPanel(d, panelItemType)) return false;
+      if (isMechanic && stagedDraftRemovals.has(d.id)) return false;
+      if (rowId && d.targetRowId && d.targetRowId === rowId) return true;
+      if (!d.targetRowId && d.targetLineNumber && d.targetLineNumber === lineNum) return true;
+      return false;
+    }) || null;
+  };
+
+  const findCommittedRowForDraft = (draft) => {
+    if (draft.draftAction !== "edit" && draft.draftAction !== "delete") return null;
+    const rows = getCommittedRows();
+    const list = (documentType === "order" || draft.itemType !== "work") ? (rows.goods || []) : (rows.work || []);
+    for (let i = 0; i < list.length; i += 1) {
+      const r = list[i];
+      if (draft.targetRowId && r.rowId && r.rowId === draft.targetRowId) return { row: r, fullIndex: i };
+      if (!draft.targetRowId && draft.targetLineNumber && (r.lineNumber === draft.targetLineNumber || i + 1 === draft.targetLineNumber)) {
+        return { row: r, fullIndex: i };
+      }
+    }
+    return null;
+  };
+
+  const tabDraftCounts = (panelItemType) => {
+    let total = 0;
+    let missing = 0;
+    for (const draft of serverDrafts) {
+      if (!matchPanel(draft, panelItemType)) continue;
+      if (isMechanic && stagedDraftRemovals.has(draft.id)) continue;
+      total += 1;
+      if (!effectiveDraftExistsInBase(draft)) missing += 1;
+    }
+    if (isMechanic) {
+      for (const row of stagedNewRows) {
+        if (!matchPanel(row, panelItemType)) continue;
+        if (!row.productId && !row.name.trim()) continue;
+        total += 1;
+        if (!row.existsInBase) missing += 1;
+      }
+      for (const [key, upd] of stagedCommittedUpdates.entries()) {
+        if (stagedCommittedDeletions.has(key)) continue;
+        if (matchPanel(upd, panelItemType)) total += 1;
+      }
+      for (const del of stagedCommittedDeletions.values()) {
+        if (matchPanel(del, panelItemType)) total += 1;
+      }
+    }
+    return { total, missing };
+  };
+
+  const hasEditableRows = (panelItemType) => {
+    if (stagedNewRows.some((row) => matchPanel(row, panelItemType))) return true;
+    if (serverDrafts.some((draft) => matchPanel(draft, panelItemType))) return true;
+    if (canEdit && editingCommittedKey?.startsWith(`${panelItemType}:`)) return true;
+    if (canEdit) {
+      for (const upd of stagedCommittedUpdates.values()) {
+        if (matchPanel(upd, panelItemType)) return true;
+      }
+    }
+    return false;
+  };
+
+  const clearFeedback = () => {
+    saveError = "";
+    saveSuccess = "";
+    clipboardFeedback = null;
+  };
+
+  const notify = () => {
+    onStateChanged?.();
+  };
+
+  const notifySaveBar = () => {
+    if (typeof onSaveBarChanged === "function") onSaveBarChanged();
+    else onStateChanged?.();
+  };
+
+  const resetChanges = () => {
+    cleanupAllRowSearches();
+    stagedNewRows = [];
+    stagedDraftUpdates.clear();
+    stagedDraftRemovals.clear();
+    editingDraftId = null;
+    adminDraftDecisions.clear();
+    selectedDraftIds.clear();
+    selectedCommittedKeys.goods.clear();
+    selectedCommittedKeys.work.clear();
+    stagedCommittedUpdates.clear();
+    stagedCommittedDeletions.clear();
+    editingCommittedKey = null;
+    pastePrompt = null;
+    barcodeDuplicatesPrompt = null;
+    manualScanOpen = false;
+    openLinkPickerRowId = null;
+    openWorkCreateTarget = null;
+    clearFeedback();
+    notify();
+  };
+
+  const syncFromServer = (nextDrafts) => {
+    cleanupAllRowSearches();
+    serverDrafts = Array.isArray(nextDrafts) ? nextDrafts.map((d) => ({ ...d })) : [];
+    stagedNewRows = [];
+    stagedDraftUpdates.clear();
+    stagedDraftRemovals.clear();
+    editingDraftId = null;
+    adminDraftDecisions.clear();
+    selectedDraftIds.clear();
+    selectedCommittedKeys.goods.clear();
+    selectedCommittedKeys.work.clear();
+    stagedCommittedUpdates.clear();
+    stagedCommittedDeletions.clear();
+    editingCommittedKey = null;
+    pastePrompt = null;
+    barcodeDuplicatesPrompt = null;
+    manualScanOpen = false;
+    openLinkPickerRowId = null;
+    openWorkCreateTarget = null;
+  };
+
+  const addNewRow = (panelItemType) => {
+    if (!canEdit) return;
+    clearFeedback();
+    const itemType = documentType === "order" ? "goods" : panelItemType;
+    const row = {
+      localId: `row-${localSeq++}`,
+      itemType,
+      productId: null,
+      existsInBase: false,
+      confirmedMissing: false,
+      editingSearch: true,
+      query: "",
+      name: "",
+      article: "",
+      stock: null,
+      quantity: 1,
+      price: 0,
+      performerId: "",
+      comment: "",
+      focusPending: true,
+    };
+    stagedNewRows.unshift(row);
+    notify();
+  };
+
+  const removeNewRow = (localId) => {
+    clearFeedback();
+    cleanupRowSearch(localId);
+    cleanupRowUi(localId);
+    if (openWorkCreateTarget?.kind === "newRow" && openWorkCreateTarget.localId === localId) {
+      openWorkCreateTarget = null;
+    }
+    stagedNewRows = stagedNewRows.filter((row) => row.localId !== localId);
+    notify();
+  };
+
+  const applyCatalogItemToRow = (row, item) => {
+    clearFeedback();
+    cleanupRowSearch(row.localId);
+    cleanupRowUi(row.localId);
+    row.productId = item.id;
+    row.existsInBase = true;
+    row.confirmedMissing = false;
+    row.editingSearch = false;
+    row.name = item.name;
+    row.query = item.name;
+    row.article = item.article || "";
+    row.stock = typeof item.stock === "number" ? item.stock : null;
+    row.price = Number(item.price) || 0;
+    if (openWorkCreateTarget?.kind === "newRow" && openWorkCreateTarget.localId === row.localId) {
+      openWorkCreateTarget = null;
+    }
+    notify();
+  };
+
+  const applyMissingCustomToRow = (row, rawText) => {
+    const clean = String(rawText ?? "").trim();
+    if (!clean) return;
+    clearFeedback();
+    cleanupRowSearch(row.localId);
+    row.productId = null;
+    row.existsInBase = false;
+    row.confirmedMissing = true;
+    row.editingSearch = false;
+    row.name = clean;
+    row.query = clean;
+    row.article = "";
+    row.stock = null;
+    row.price = 0;
+    notify();
+  };
+
+  const linkDraftToProduct = (draft, product, autoApprove = true) => {
+    clearFeedback();
+    const dec = getDraftDecision(draft);
+    dec.linkedProduct = {
+      id: product.id,
+      name: product.name || draft.name,
+      article: product.article || "",
+      price: typeof product.price === "number" ? product.price : dec.price,
+    };
+    if (dec.price === 0 && typeof product.price === "number" && product.price > 0) {
+      dec.price = product.price;
+    }
+    if (autoApprove) {
+      dec.mode = "approve";
+      selectedDraftIds.add(draft.id);
+    }
+    openLinkPickerRowId = null;
+    openWorkCreateTarget = null;
+    notify();
+  };
+
+  const performerNameById = (id, fallbackName = "") => {
+    if (!id) return "";
+    const found = performers.find((p) => p.id === id);
+    return found ? found.name : fallbackName;
+  };
+
+  const buildPerformerCombobox = (selectedId, onChange, { panelItemType = "work", disabled = false, fallbackName = "" } = {}) => {
+    const wrap = el("div", undefined, "order-performer-combo");
+    const input = el("input", undefined, "order-edit-input order-performer-combo__input");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.placeholder = "Ответственный";
+    input.dataset.orderPerformerInput = "true";
+    input.setAttribute("aria-label", "Исполнитель работы");
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.disabled = disabled;
+
+    let currentId = selectedId || "";
+    let committedText = performerNameById(currentId, fallbackName);
+    input.value = committedText;
+
+    const dropdown = el("div", undefined, "order-composer__dropdown order-performer-combo__dropdown");
+    dropdown.setAttribute("role", "listbox");
+    dropdown.hidden = true;
+
+    let open = false;
+    let activeIndex = -1;
+    let filtered = [];
+
+    const computeOptions = (rawQuery) => {
+      const q = String(rawQuery ?? "").trim().toLocaleLowerCase("ru-RU");
+      const words = q ? q.split(/\s+/).filter(Boolean) : [];
+      const opts = [];
+      const defaultLabel = "Ответственный (по умолчанию)";
+      if (!words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w))) {
+        opts.push({ id: "", name: defaultLabel, isDefault: true });
+      }
+      for (const perf of performers) {
+        const lower = perf.name.toLocaleLowerCase("ru-RU");
+        if (!words.length || words.every((w) => lower.includes(w))) {
+          opts.push({ id: perf.id, name: perf.name, isDefault: false });
+        }
+      }
+      return opts;
+    };
+
+    const commitOption = (opt) => {
+      currentId = opt.id;
+      committedText = opt.isDefault ? "" : opt.name;
+      input.value = committedText;
+      open = false;
+      activeIndex = -1;
+      renderList();
+      onChange(currentId, committedText);
+    };
+
+    const closeWithoutCommit = () => {
+      if (!open) return;
+      open = false;
+      activeIndex = -1;
+      input.value = committedText;
+      renderList();
+    };
+
+    const renderList = () => {
+      dropdown.hidden = !open;
+      input.setAttribute("aria-expanded", String(open));
+      if (!open) {
+        dropdown.replaceChildren();
+        return;
+      }
+      const queryText = input.value === committedText && activeIndex === -1 ? "" : input.value;
+      filtered = computeOptions(queryText);
+      const frag = document.createDocumentFragment();
+      if (!filtered.length) {
+        frag.append(el("div", "Сотрудники не найдены", "order-composer__status"));
+      } else {
+        filtered.forEach((opt, idx) => {
+          const btn = el("button", opt.name, "order-performer-combo__option");
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(opt.id === currentId));
+          if (idx === activeIndex) btn.classList.add("is-active");
+          if (opt.id === currentId) btn.classList.add("is-selected");
+          if (opt.isDefault) btn.classList.add("is-default");
+          btn.addEventListener("mousedown", (e) => e.preventDefault());
+          btn.addEventListener("click", () => commitOption(opt));
+          frag.append(btn);
+        });
+      }
+      dropdown.replaceChildren(frag);
+    };
+
+    input.addEventListener("focus", () => {
+      if (disabled) return;
+      open = true;
+      activeIndex = -1;
+      renderList();
+      if (input.value) input.select();
+    });
+
+    input.addEventListener("click", () => {
+      if (disabled) return;
+      if (!open) {
+        open = true;
+        activeIndex = -1;
+        renderList();
+      }
+    });
+
+    input.addEventListener("input", () => {
+      if (disabled) return;
+      open = true;
+      activeIndex = 0;
+      if (input.value.trim() === "" && currentId !== "") {
+        currentId = "";
+        committedText = "";
+        onChange("", "");
+      }
+      filtered = computeOptions(input.value);
+      const frag = document.createDocumentFragment();
+      if (!filtered.length) {
+        frag.append(el("div", "Сотрудники не найдены", "order-composer__status"));
+      } else {
+        filtered.forEach((opt, idx) => {
+          const btn = el("button", opt.name, "order-performer-combo__option");
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(opt.id === currentId));
+          if (idx === activeIndex) btn.classList.add("is-active");
+          if (opt.id === currentId) btn.classList.add("is-selected");
+          if (opt.isDefault) btn.classList.add("is-default");
+          btn.addEventListener("mousedown", (e) => e.preventDefault());
+          btn.addEventListener("click", () => commitOption(opt));
+          frag.append(btn);
+        });
+      }
+      dropdown.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      dropdown.replaceChildren(frag);
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (disabled) return;
+      if (event.key === "Escape") {
+        if (open) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeWithoutCommit();
+        }
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (!open) {
+          open = true;
+          activeIndex = 0;
+        } else if (filtered.length) {
+          activeIndex = (activeIndex + 1) % filtered.length;
+        }
+        const options = computeOptions(input.value === committedText && activeIndex <= 0 ? "" : input.value);
+        filtered = options;
+        dropdown.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        const frag = document.createDocumentFragment();
+        filtered.forEach((opt, idx) => {
+          const btn = el("button", opt.name, "order-performer-combo__option");
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(opt.id === currentId));
+          if (idx === activeIndex) btn.classList.add("is-active");
+          if (opt.id === currentId) btn.classList.add("is-selected");
+          if (opt.isDefault) btn.classList.add("is-default");
+          btn.addEventListener("mousedown", (e) => e.preventDefault());
+          btn.addEventListener("click", () => commitOption(opt));
+          frag.append(btn);
+        });
+        dropdown.replaceChildren(frag);
+        dropdown.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (open && filtered.length) {
+          activeIndex = (activeIndex - 1 + filtered.length) % filtered.length;
+          const btns = dropdown.querySelectorAll(".order-performer-combo__option");
+          btns.forEach((b, idx) => b.classList.toggle("is-active", idx === activeIndex));
+          btns[activeIndex]?.scrollIntoView({ block: "nearest" });
+        }
+      } else if (event.key === "Enter") {
+        if (open && filtered.length) {
+          event.preventDefault();
+          const target = filtered[activeIndex >= 0 && activeIndex < filtered.length ? activeIndex : 0];
+          if (target) commitOption(target);
+        }
+      }
+    });
+
+    const comboAbort = new AbortController();
+    panelComboListeners[panelItemType]?.add(comboAbort);
+    const comboSignal = AbortSignal.any([controller.signal, comboAbort.signal]);
+
+    document.addEventListener("pointerdown", (event) => {
+      if (!open) return;
+      if (wrap.contains(event.target)) return;
+      closeWithoutCommit();
+    }, { capture: true, signal: comboSignal });
+
+    document.addEventListener("focusin", (event) => {
+      if (!open) return;
+      if (wrap.contains(event.target)) return;
+      closeWithoutCommit();
+    }, { capture: true, signal: comboSignal });
+
+    document.addEventListener("keydown", (event) => {
+      if (!open || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeWithoutCommit();
+    }, { capture: true, signal: comboSignal });
+
+    wrap.append(input, dropdown);
+    return wrap;
+  };
+
+  // --- Inline Create Work Mini-Form (Admin only) ---
+  const buildCreateWorkForm = ({ initialName = "", initialPrice = "", onCreated, onCancel }) => {
+    const form = el("form", undefined, "order-create-work-form");
+    form.noValidate = true;
+
+    const head = el("div", undefined, "order-create-work-form__head");
+    head.append(el("strong", "Новая работа в 1С"));
+    const cancelTop = el("button", "Отмена", "order-edit-btn order-edit-btn--ghost");
+    cancelTop.type = "button";
+    cancelTop.addEventListener("click", onCancel);
+    head.append(cancelTop);
+
+    const fields = el("div", undefined, "order-create-work-form__fields");
+    const nameInput = el("input", undefined, "order-edit-input order-create-work-form__name");
+    nameInput.type = "text";
+    nameInput.placeholder = "Наименование работы или услуги";
+    nameInput.maxLength = 150;
+    nameInput.value = initialName;
+    nameInput.required = true;
+
+    const priceInput = el("input", undefined, "order-edit-input order-create-work-form__price");
+    priceInput.type = "number";
+    priceInput.step = "0.01";
+    priceInput.min = "0";
+    priceInput.placeholder = "Цена, ₽";
+    priceInput.value = initialPrice > 0 ? String(initialPrice) : "";
+
+    const submitBtn = el("button", "Создать в 1С", "order-edit-btn order-edit-btn--primary");
+    submitBtn.type = "submit";
+
+    const feedback = el("p", "", "order-create-work-form__feedback");
+    feedback.hidden = true;
+
+    fields.append(nameInput, priceInput, submitBtn);
+    form.append(head, fields, feedback);
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = nameInput.value.trim();
+      if (!name) {
+        feedback.textContent = "Укажите наименование работы.";
+        feedback.dataset.tone = "error";
+        feedback.hidden = false;
+        nameInput.focus();
+        return;
+      }
+      const price = priceInput.value.trim() ? parseNonNegativeMoney(priceInput.value, 0) : undefined;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Создаём…";
+      feedback.hidden = true;
+      try {
+        const res = await fetch("/api/repairs/works", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, ...(price !== undefined ? { price } : {}) }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
+        });
+        const payload = await res.json().catch(() => null);
+        if (res.status === 409 && payload?.existing?.id) {
+          feedback.replaceChildren(
+            el("span", payload.message || `Работа «${payload.existing.name}» уже есть в 1С. `),
+          );
+          const useExistingBtn = el("button", "Использовать существующую", "order-edit-btn order-edit-btn--secondary");
+          useExistingBtn.type = "button";
+          useExistingBtn.addEventListener("click", () => onCreated(payload.existing));
+          feedback.append(useExistingBtn);
+          feedback.dataset.tone = "warn";
+          feedback.hidden = false;
+          return;
+        }
+        if (!res.ok || !payload?.work?.id) {
+          throw new Error(payload?.message || "Не удалось создать работу в 1С.");
+        }
+        onCreated(payload.work);
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        feedback.textContent = error instanceof Error ? error.message : "Ошибка при создании работы.";
+        feedback.dataset.tone = "error";
+        feedback.hidden = false;
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Создать в 1С";
+      }
+    });
+
+    queueMicrotask(() => nameInput.focus());
+    return form;
+  };
+
+  // --- Inline Link Picker (Admin linking a missing light-red draft to an existing 1C item) ---
+  const buildInlineLinkPicker = (draft) => {
+    const box = el("div", undefined, "order-draft-link-picker");
+    const row = el("div", undefined, "order-draft-link-picker__row");
+    const input = el("input", undefined, "order-edit-input");
+    input.type = "search";
+    input.placeholder = draft.itemType === "work" ? "Найти существующую работу в 1С…" : "Найти существующий товар в 1С…";
+    input.value = draft.name;
+
+    const closeBtn = el("button", "Скрыть", "order-edit-btn order-edit-btn--ghost");
+    closeBtn.type = "button";
+    closeBtn.addEventListener("click", () => {
+      openLinkPickerRowId = null;
+      notify();
+    });
+    row.append(input, closeBtn);
+
+    const list = el("div", undefined, "order-draft-link-picker__list");
+    box.append(row, list);
+
+    let timer = null;
+    let pickerAbort = null;
+
+    const run = async (q) => {
+      if (q.length < 2) {
+        list.replaceChildren(el("div", "Введите минимум 2 символа для поиска.", "order-composer__status"));
+        return;
+      }
+      pickerAbort?.abort();
+      const abort = new AbortController();
+      pickerAbort = abort;
+      list.replaceChildren(el("div", "Поиск в 1С…", "order-composer__status"));
+      try {
+        const params = new URLSearchParams({ documentId, itemType: draft.itemType, query: q });
+        const res = await fetch(`/api/repairs/catalog-search?${params.toString()}`, {
+          cache: "no-store",
+          signal: AbortSignal.any([abort.signal, controller.signal, AbortSignal.timeout(20_000)]),
+        });
+        const payload = await res.json().catch(() => null);
+        if (abort !== pickerAbort || controller.signal.aborted) return;
+        if (!res.ok || !Array.isArray(payload?.items)) throw new Error(payload?.message || "Ошибка поиска");
+        if (!payload.items.length) {
+          list.replaceChildren(el("div", "Ничего не найдено в базе 1С.", "order-composer__status"));
+          return;
+        }
+        const sorted = sortCatalogItemsInStockFirst(payload.items, draft.itemType);
+        const frag = document.createDocumentFragment();
+        for (const item of sorted) {
+          const btn = el("button", undefined, "order-composer__option");
+          btn.type = "button";
+          const main = el("span", undefined, "order-composer__option-main");
+          main.append(el("span", item.name, "order-composer__option-name"));
+          if (!hideArticles && item.article) main.append(el("span", `Арт. ${item.article}`, "order-composer__option-meta"));
+          const right = el("span", undefined, "order-composer__option-right");
+          if (draft.itemType === "goods" && typeof item.stock === "number") {
+            right.append(el(
+              "span",
+              item.stock > 0 ? `Ост.: ${numberFmt.format(item.stock)}` : "Нет",
+              item.stock > 0 ? "order-composer__stock order-composer__stock--in" : "order-composer__stock order-composer__stock--out",
+            ));
+          }
+          right.append(el("span", moneyFmt.format(item.price || 0), "order-composer__price"));
+          btn.append(main, right);
+          btn.addEventListener("click", () => linkDraftToProduct(draft, item, true));
+          frag.append(btn);
+        }
+        list.replaceChildren(frag);
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        list.replaceChildren(el("div", err instanceof Error ? err.message : "Ошибка поиска", "order-composer__status order-composer__status--error"));
+      }
+    };
+
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void run(input.value.trim()), 220);
+    });
+    queueMicrotask(() => {
+      input.focus();
+      if (input.value.trim().length >= 2) void run(input.value.trim());
+    });
+    return box;
+  };
+
+  // --- Inline catalog search control inside a table row (new row or mechanic editing saved draft) ---
+  const buildRowCatalogSearch = (row, tr, { onPickCatalog, onPickMissing, onQueryInput, showTypeSwitch = true } = {}) => {
+    const container = el("div", undefined, "order-inline-search-cell");
+
+    if (showTypeSwitch && documentType === "order") {
+      const typeSwitch = el("div", undefined, "order-inline-type-switch");
+      typeSwitch.setAttribute("role", "group");
+      typeSwitch.setAttribute("aria-label", "Тип позиции");
+      for (const [val, lbl] of [["goods", "Товар"], ["work", "Услуга"]]) {
+        const b = el("button", lbl, "order-inline-type-btn");
+        b.type = "button";
+        b.setAttribute("aria-pressed", String(row.itemType === val));
+        b.addEventListener("click", () => {
+          if (row.itemType === val) return;
+          cleanupRowSearch(row.localId);
+          row.itemType = val;
+          row.productId = null;
+          row.existsInBase = false;
+          row.confirmedMissing = false;
+          row.focusPending = true;
+          notify();
+        });
+        typeSwitch.append(b);
+      }
+      container.append(typeSwitch);
+    }
+
+    const searchWrap = el("div", undefined, "order-inline-search-wrap");
+    const input = el("input", undefined, "order-inline-search-input");
+    input.type = "search";
+    input.autocomplete = "off";
+    input.value = row.query;
+    input.dataset.orderRowSearch = row.itemType;
+    input.placeholder = row.itemType === "work"
+      ? "Введите работу или услугу из 1С…"
+      : "Введите товар по названию или артикулу…";
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+
+    const dropdown = el("div", undefined, "order-composer__dropdown order-inline-search-dropdown");
+    dropdown.setAttribute("role", "listbox");
+    dropdown.hidden = true;
+
+    let results = [];
+    let loading = false;
+    let errorMsg = "";
+    let open = false;
+    let activeIndex = -1;
+
+    const handlePickCatalog = (item) => {
+      open = false;
+      if (onPickCatalog) onPickCatalog(item);
+      else applyCatalogItemToRow(row, item);
+    };
+
+    const handlePickMissing = (rawText) => {
+      open = false;
+      if (onPickMissing) onPickMissing(rawText);
+      else applyMissingCustomToRow(row, rawText);
+    };
+
+    const renderDropdown = () => {
+      const q = row.query.trim();
+      const shouldShow = open && (loading || errorMsg || results.length > 0 || q.length >= 2);
+      dropdown.hidden = !shouldShow;
+      input.setAttribute("aria-expanded", String(shouldShow));
+      if (!shouldShow) {
+        dropdown.replaceChildren();
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      if (loading) {
+        frag.append(el("div", "Поиск в 1С…", "order-composer__status"));
+      } else if (errorMsg) {
+        frag.append(el("div", errorMsg, "order-composer__status order-composer__status--error"));
+      } else if (results.length === 0 && q.length >= 2) {
+        frag.append(el("div", "В каталоге 1С ничего не найдено.", "order-composer__status"));
+      } else {
+        results.forEach((item, idx) => {
+          const opt = el("button", undefined, "order-composer__option");
+          opt.type = "button";
+          opt.setAttribute("role", "option");
+          opt.setAttribute("aria-selected", String(idx === activeIndex));
+          if (idx === activeIndex) opt.classList.add("is-active");
+
+          const main = el("span", undefined, "order-composer__option-main");
+          main.append(el("span", item.name, "order-composer__option-name"));
+          const subParts = [];
+          if (!hideArticles && item.article) subParts.push(`Арт. ${item.article}`);
+          if (item.brand) subParts.push(item.brand);
+          if (subParts.length) main.append(el("span", subParts.join(" · "), "order-composer__option-meta"));
+
+          const right = el("span", undefined, "order-composer__option-right");
+          if (row.itemType === "goods" && typeof item.stock === "number") {
+            right.append(el(
+              "span",
+              item.stock > 0 ? `Ост.: ${numberFmt.format(item.stock)}` : "Нет",
+              item.stock > 0 ? "order-composer__stock order-composer__stock--in" : "order-composer__stock order-composer__stock--out",
+            ));
+          }
+          right.append(el("span", moneyFmt.format(item.price || 0), "order-composer__price"));
+
+          opt.append(main, right);
+          opt.addEventListener("mousedown", (e) => e.preventDefault());
+          opt.addEventListener("click", () => handlePickCatalog(item));
+          frag.append(opt);
+        });
+      }
+
+      if (q.length >= 2 && !loading) {
+        const footerWrap = el("div", undefined, "order-composer__footer-actions");
+        if (isMechanic) {
+          const customBtn = el("button", undefined, "order-composer__custom-btn order-composer__custom-btn--missing");
+          customBtn.type = "button";
+          customBtn.dataset.orderAddMissing = row.itemType;
+          customBtn.append(
+            el("span", `+ Добавить «${q}» как черновик`, "order-composer__custom-title"),
+            el("span", "Нет в базе 1С — выделится светло-красным для администратора", "order-composer__custom-hint"),
+          );
+          customBtn.addEventListener("mousedown", (e) => e.preventDefault());
+          customBtn.addEventListener("click", () => handlePickMissing(row.query));
+          footerWrap.append(customBtn);
+        } else if (isAdmin) {
+          const createBtn = el("button", undefined, "order-composer__custom-btn");
+          createBtn.type = "button";
+          if (row.itemType === "goods") {
+            createBtn.append(
+              el("span", `+ Создать товар «${q}» в 1С`, "order-composer__custom-title"),
+              el("span", "Откроет карточку создания номенклатуры и подставит в эту строку", "order-composer__custom-hint"),
+            );
+            createBtn.addEventListener("mousedown", (e) => e.preventDefault());
+            createBtn.addEventListener("click", () => {
+              open = false;
+              renderDropdown();
+              openCreateNomenclatureDialog({
+                initialName: row.query.trim(),
+                trigger: input,
+                onCreated(product) {
+                  handlePickCatalog({
+                    id: product.id,
+                    name: product.name,
+                    article: product.article || "",
+                    price: 0,
+                    stock: 0,
+                  });
+                },
+                onOpenExisting(existing) {
+                  handlePickCatalog({
+                    id: existing.id,
+                    name: existing.name,
+                    article: existing.article || "",
+                    price: 0,
+                    stock: 0,
+                  });
+                },
+              });
+            });
+          } else {
+            createBtn.append(
+              el("span", `+ Создать работу «${q}» в 1С`, "order-composer__custom-title"),
+              el("span", "Создать услугу/работу в 1С и подставить в эту строку", "order-composer__custom-hint"),
+            );
+            createBtn.addEventListener("mousedown", (e) => e.preventDefault());
+            createBtn.addEventListener("click", () => {
+              open = false;
+              openWorkCreateTarget = { kind: "newRow", localId: row.localId, initialName: row.query.trim() };
+              notify();
+            });
+          }
+          footerWrap.append(createBtn);
+        }
+        frag.append(footerWrap);
+      }
+
+      dropdown.replaceChildren(frag);
+    };
+
+    const triggerSearch = async (queryText) => {
+      cleanupRowSearch(row.localId);
+      const abort = new AbortController();
+      rowSearchControls.set(row.localId, { timer: null, abort });
+      loading = true;
+      errorMsg = "";
+      activeIndex = -1;
+      open = true;
+      renderDropdown();
+      try {
+        const params = new URLSearchParams({
+          documentId,
+          itemType: row.itemType,
+          query: queryText,
+        });
+        const res = await fetch(`/api/repairs/catalog-search?${params.toString()}`, {
+          cache: "no-store",
+          signal: AbortSignal.any([abort.signal, controller.signal, AbortSignal.timeout(25_000)]),
+        });
+        const payload = await res.json().catch(() => null);
+        const currentCtrl = rowSearchControls.get(row.localId);
+        if (!currentCtrl || currentCtrl.abort !== abort || controller.signal.aborted) return;
+        if (!res.ok || !Array.isArray(payload?.items)) {
+          throw new Error(payload?.message || "Не удалось выполнить поиск в 1С.");
+        }
+        results = sortCatalogItemsInStockFirst(payload.items, row.itemType);
+      } catch (error) {
+        const currentCtrl = rowSearchControls.get(row.localId);
+        if (error?.name === "AbortError" || !currentCtrl || currentCtrl.abort !== abort) return;
+        errorMsg = error instanceof Error ? error.message : "Ошибка поиска в 1С.";
+        results = [];
+      } finally {
+        const currentCtrl = rowSearchControls.get(row.localId);
+        if (currentCtrl && currentCtrl.abort === abort) {
+          loading = false;
+          renderDropdown();
+        }
+      }
+    };
+
+    input.addEventListener("input", () => {
+      row.query = input.value;
+      const q = row.query.trim();
+      if (onQueryInput) {
+        onQueryInput(q);
+      } else if (isMechanic) {
+        row.name = q;
+        row.productId = null;
+        row.existsInBase = false;
+        tr.classList.toggle("is-missing", q.length >= 2);
+      }
+      clearFeedback();
+      notifySaveBar();
+
+      cleanupRowSearch(row.localId);
+      if (q.length < 2) {
+        loading = false;
+        results = [];
+        errorMsg = "";
+        open = false;
+        renderDropdown();
+        return;
+      }
+      open = true;
+      loading = true;
+      renderDropdown();
+      const timer = setTimeout(() => {
+        void triggerSearch(q);
+      }, 220);
+      rowSearchControls.set(row.localId, { timer, abort: null });
+    });
+
+    input.addEventListener("focus", () => {
+      if (row.query.trim().length >= 2) {
+        open = true;
+        renderDropdown();
+      }
+    });
+
+    // Keep dropdown open while dragging/clicking its scrollbar or interacting inside searchWrap.
+    // Close deterministically on outside pointerdown, focus moving outside searchWrap (Tab), or Escape.
+    cleanupRowUi(row.localId);
+    const uiAbort = new AbortController();
+    rowUiListeners.set(row.localId, uiAbort);
+    const uiSignal = AbortSignal.any([controller.signal, uiAbort.signal]);
+
+    document.addEventListener("pointerdown", (event) => {
+      if (!open) return;
+      if (searchWrap.contains(event.target)) return;
+      open = false;
+      renderDropdown();
+    }, { capture: true, signal: uiSignal });
+
+    document.addEventListener("focusin", (event) => {
+      if (!open) return;
+      if (searchWrap.contains(event.target)) return;
+      open = false;
+      renderDropdown();
+    }, { capture: true, signal: uiSignal });
+
+    document.addEventListener("keydown", (event) => {
+      if (!open || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      open = false;
+      renderDropdown();
+    }, { capture: true, signal: uiSignal });
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        if (open) {
+          event.preventDefault();
+          event.stopPropagation();
+          open = false;
+          renderDropdown();
+        }
+        return;
+      }
+      if (!open) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (results.length) {
+          activeIndex = (activeIndex + 1) % results.length;
+          renderDropdown();
+        }
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (results.length) {
+          activeIndex = (activeIndex - 1 + results.length) % results.length;
+          renderDropdown();
+        }
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (activeIndex >= 0 && results[activeIndex]) {
+          handlePickCatalog(results[activeIndex]);
+        }
+      }
+    });
+
+    searchWrap.append(input, dropdown);
+
+    const inputRow = el("div", undefined, "order-inline-search-row");
+    inputRow.append(searchWrap);
+
+    let missingIconBtn = null;
+    if (isAdmin && row.itemType === "work") {
+      const quickWorkBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--create");
+      quickWorkBtn.type = "button";
+      quickWorkBtn.dataset.orderRowCreate = "work";
+      quickWorkBtn.title = "Создать новую работу в 1С";
+      quickWorkBtn.setAttribute("aria-label", "Создать новую работу в 1С");
+      quickWorkBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      quickWorkBtn.addEventListener("click", () => {
+        open = false;
+        openWorkCreateTarget = { kind: "newRow", localId: row.localId, initialName: row.query.trim() };
+        notify();
+      });
+      inputRow.append(quickWorkBtn);
+    } else if (isAdmin && row.itemType === "goods") {
+      const quickGoodBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--create");
+      quickGoodBtn.type = "button";
+      quickGoodBtn.dataset.orderRowCreate = "goods";
+      quickGoodBtn.title = "Создать новый товар в 1С";
+      quickGoodBtn.setAttribute("aria-label", "Создать новый товар в 1С");
+      quickGoodBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      quickGoodBtn.addEventListener("click", () => {
+        open = false;
+        renderDropdown();
+        openCreateNomenclatureDialog({
+          initialName: row.query.trim(),
+          trigger: quickGoodBtn,
+          onCreated(product) {
+            handlePickCatalog({
+              id: product.id,
+              name: product.name,
+              article: product.article || "",
+              price: 0,
+              stock: 0,
+            });
+          },
+          onOpenExisting(existing) {
+            handlePickCatalog({
+              id: existing.id,
+              name: existing.name,
+              article: existing.article || "",
+              price: 0,
+              stock: 0,
+            });
+          },
+        });
+      });
+      inputRow.append(quickGoodBtn);
+    } else if (isMechanic) {
+      missingIconBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--missing");
+      missingIconBtn.type = "button";
+      missingIconBtn.dataset.orderRowAddMissing = row.itemType;
+      const syncMissingBtn = () => {
+        const ready = row.query.trim().length >= 2;
+        missingIconBtn.disabled = !ready;
+        missingIconBtn.title = ready
+          ? `Добавить «${row.query.trim()}» как черновик (нет в базе 1С)`
+          : "Введите от 2 символов, чтобы добавить позицию без каталога 1С";
+      };
+      missingIconBtn.setAttribute("aria-label", "Добавить как черновик (нет в базе 1С)");
+      syncMissingBtn();
+      missingIconBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      missingIconBtn.addEventListener("click", () => {
+        if (row.query.trim().length < 2) return;
+        handlePickMissing(row.query);
+      });
+      input.addEventListener("input", syncMissingBtn);
+      inputRow.append(missingIconBtn);
+    }
+
+    container.append(inputRow);
+
+    if (row.focusPending) {
+      row.focusPending = false;
+      queueMicrotask(() => input.focus());
+    }
+
+    return container;
+  };
+
+  // --- Helper to build a table cell with mobile label ---
+  const buildCell = (col, index, content, { hideEmptyOnMobile = false } = {}) => {
+    const cell = el(index === 0 ? "th" : "td", undefined, col.className);
+    cell.setAttribute("role", index === 0 ? "rowheader" : "cell");
+    if (index === 0) {
+      cell.scope = "row";
+      cell.classList.add("repair-order-line-name");
+    } else {
+      const mobile = el("span", col.label, "repair-order-cell-label");
+      mobile.setAttribute("aria-hidden", "true");
+      cell.append(mobile);
+    }
+    if (hideEmptyOnMobile && (!content || content === missingDash)) {
+      cell.classList.add("repair-order-desktop-only");
+    }
+    cell.append(content ?? missingDash);
+    return cell;
+  };
+
+  // --- Admin Bulk Drafts Ribbon (compact bar above table when admin has saved drafts) ---
+  const buildDraftsBulkBar = (panelItemType) => {
+    if (!isAdmin) return null;
+    const panelServerDrafts = serverDrafts.filter((d) => matchPanel(d, panelItemType));
+    if (!panelServerDrafts.length) return null;
+
+    const bar = el("div", undefined, "order-drafts-bulk-bar");
+    const info = el("div", undefined, "order-drafts-bulk-bar__info");
+    info.append(el("span", `Черновики (${panelServerDrafts.length})`, "order-drafts-bulk-bar__title"));
+    const missingCount = panelServerDrafts.filter((d) => !effectiveDraftExistsInBase(d)).length;
+    if (missingCount > 0) {
+      info.append(el("span", `Нет в базе 1С: ${missingCount}`, "order-draft-badge order-draft-badge--missing"));
+    }
+
+    const actions = el("div", undefined, "order-drafts-bulk-bar__actions");
+    const readyDrafts = panelServerDrafts.filter((d) => effectiveDraftExistsInBase(d));
+    const allReadySelected = readyDrafts.length > 0 && readyDrafts.every((d) => selectedDraftIds.has(d.id));
+
+    const selectAllLabel = el("label", undefined, "order-draft-check-all");
+    const selectAll = document.createElement("input");
+    selectAll.type = "checkbox";
+    selectAll.checked = allReadySelected;
+    selectAll.disabled = readyDrafts.length === 0;
+    selectAll.addEventListener("change", () => {
+      if (selectAll.checked) {
+        for (const d of readyDrafts) selectedDraftIds.add(d.id);
+      } else {
+        for (const d of panelServerDrafts) selectedDraftIds.delete(d.id);
+      }
+      notify();
+    });
+    selectAllLabel.append(selectAll, el("span", "Выбрать готовые"));
+
+    const selectedInPanel = panelServerDrafts.filter((d) => selectedDraftIds.has(d.id));
+    const approveSelectedBtn = el("button", "Подтвердить выбранные", "order-edit-btn order-edit-btn--confirm order-edit-btn--sm");
+    approveSelectedBtn.type = "button";
+    approveSelectedBtn.disabled = !selectedInPanel.some((d) => effectiveDraftExistsInBase(d));
+    approveSelectedBtn.addEventListener("click", () => {
+      clearFeedback();
+      for (const d of selectedInPanel) {
+        if (!effectiveDraftExistsInBase(d)) continue;
+        getDraftDecision(d).mode = "approve";
+      }
+      notify();
+    });
+
+    const rejectSelectedBtn = el("button", "Отклонить выбранные", "order-edit-btn order-edit-btn--danger order-edit-btn--sm");
+    rejectSelectedBtn.type = "button";
+    rejectSelectedBtn.disabled = selectedInPanel.length === 0;
+    rejectSelectedBtn.addEventListener("click", () => {
+      clearFeedback();
+      for (const d of selectedInPanel) {
+        getDraftDecision(d).mode = "reject";
+      }
+      notify();
+    });
+
+    actions.append(selectAllLabel, approveSelectedBtn, rejectSelectedBtn);
+    bar.append(info, actions);
+    return bar;
+  };
+
+  // --- Build unified table <tr> elements (New inline rows at top + Saved draft rows) ---
+  const buildInlineTableRows = (panelItemType, columnSpecs, filterQuery = "") => {
+    cleanupPanelCombos(panelItemType);
+    const frag = document.createDocumentFragment();
+    const needle = String(filterQuery ?? "").trim().toLocaleLowerCase("ru-RU");
+    const colCount = columnSpecs.length;
+
+    // 1. New inline editable rows (always visible at top even when filterQuery is active)
+    const panelNewRows = stagedNewRows.filter((row) => matchPanel(row, panelItemType));
+    for (const row of panelNewRows) {
+      const tr = el("tr", undefined, "order-inline-row is-new");
+      tr.setAttribute("role", "row");
+      tr.dataset.inlineNewId = row.localId;
+      tr.dataset.existsInBase = String(row.existsInBase);
+
+      if (row.editingSearch) {
+        tr.classList.add("is-editing");
+        if (isMechanic && !row.productId && row.name.trim().length >= 2) {
+          tr.classList.add("is-missing");
+        }
+      } else if (isAdmin && row.productId) {
+        tr.classList.add("is-approving");
+      } else if (isMechanic) {
+        tr.classList.add("order-table-row--draft");
+        if (!row.existsInBase) tr.classList.add("is-missing");
+      }
+
+      const isWorkRow = row.itemType === "work";
+      const canEditPrice = isAdmin || isMechanic;
+      const canEditTotal = isWorkRow && (isAdmin || isMechanic);
+      let priceInputRef = null;
+      let totalInputRef = null;
+      const calcTotal = () => {
+        const gross = Math.round(row.quantity * row.price * 100) / 100;
+        let disc = 0;
+        if (row.preserveOriginalPrice && row.discountAmount > 0) {
+          disc = Math.min(row.discountAmount, gross);
+        } else if (row.discountPercent > 0) {
+          disc = Math.round(gross * row.discountPercent) / 100;
+        } else if (row.discountAmount > 0) {
+          disc = Math.min(row.discountAmount, gross);
+        }
+        return Math.max(0, Math.round((gross - disc) * 100) / 100);
+      };
+      const sumSpan = el("span", tableMoneyFmt.format(calcTotal()));
+      const syncSumDisplay = () => {
+        const total = calcTotal();
+        if (totalInputRef) totalInputRef.value = String(total);
+        else sumSpan.textContent = tableMoneyFmt.format(total);
+      };
+
+      for (const [index, col] of columnSpecs.entries()) {
+        if (col.key === "name") {
+          let nameContent;
+          if (row.editingSearch) {
+            nameContent = buildRowCatalogSearch(row, tr);
+          } else {
+            const box = el("div", undefined, "order-inline-row__info");
+            const titleLine = el("div", undefined, "order-draft-row__title-line");
+            titleLine.append(el("span", row.name, "order-draft-row__name"));
+            if (isAdmin) {
+              titleLine.append(el(
+                "span",
+                row.scannedBadge
+                  ? "Сканер · к проведению"
+                  : row.pastedBadge
+                    ? "Вставлено · к проведению"
+                    : "К проведению",
+                "order-draft-badge order-draft-badge--approve",
+              ));
+            } else if (!row.existsInBase) {
+              titleLine.append(el("span", "Нет в базе 1С · не сохранён", "order-draft-badge order-draft-badge--missing"));
+            } else {
+              titleLine.append(el("span", "Новый черновик", "order-draft-badge order-draft-badge--pending"));
+            }
+            if (row.priceFromSupplierOrder) {
+              titleLine.append(el("span", "Цена из заказа поставщика", "order-draft-badge order-draft-badge--supplier-price"));
+            }
+            if (documentType === "order") {
+              titleLine.append(el("span", row.itemType === "work" ? "Услуга" : "Товар", "order-draft-badge order-draft-badge--type"));
+            }
+            box.append(titleLine);
+
+            if (isMechanic && !row.existsInBase) {
+              const commentInput = el("input", undefined, "order-edit-input order-edit-input--comment");
+              commentInput.type = "text";
+              commentInput.placeholder = "Артикул или комментарий…";
+              commentInput.maxLength = 300;
+              commentInput.value = row.comment || "";
+              commentInput.addEventListener("input", () => {
+                row.comment = commentInput.value;
+              });
+              box.append(commentInput);
+            }
+
+            nameContent = box;
+          }
+          tr.append(buildCell(col, index, nameContent));
+        } else if (col.key === "article") {
+          tr.append(buildCell(col, index, (!hideArticles && row.article) ? row.article : missingDash, { hideEmptyOnMobile: true }));
+        } else if (col.key === "stock") {
+          const stockText = typeof row.stock === "number" ? numberFmt.format(row.stock) : missingDash;
+          tr.append(buildCell(col, index, stockText, { hideEmptyOnMobile: true }));
+        } else if (col.key === "performer") {
+          const perfContent = canEdit && performers.length > 0
+            ? buildPerformerCombobox(row.performerId, (val) => {
+                row.performerId = val;
+                notifySaveBar();
+              }, { panelItemType, fallbackName: row.performerName || "" })
+            : (row.performerName || missingDash);
+          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit }));
+        } else if (col.key === "price") {
+          if (canEditPrice) {
+            const priceInput = el(
+              "input",
+              undefined,
+              row.priceFromSupplierOrder
+                ? "order-edit-input order-edit-input--price order-edit-input--supplier-price"
+                : "order-edit-input order-edit-input--price",
+            );
+            priceInput.type = "number";
+            priceInput.min = "0";
+            priceInput.step = "0.01";
+            priceInput.dataset.orderRowPrice = "true";
+            priceInput.setAttribute("aria-label", "Цена");
+            if (row.priceFromSupplierOrder) priceInput.title = "Цена из заказа поставщика";
+            priceInput.value = String(row.price);
+            priceInputRef = priceInput;
+            priceInput.addEventListener("input", () => {
+              row.price = parseNonNegativeMoney(priceInput.value, row.price);
+              syncSumDisplay();
+              notifySaveBar();
+            });
+            priceInput.addEventListener("change", () => {
+              row.price = parseNonNegativeMoney(priceInput.value, row.price);
+              priceInput.value = String(row.price);
+              syncSumDisplay();
+              notifySaveBar();
+            });
+            tr.append(buildCell(col, index, priceInput));
+          } else {
+            tr.append(buildCell(col, index, row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash));
+          }
+        } else if (col.key === "quantity" || col.key === "multiplier") {
+          const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
+          qtyInput.type = "number";
+          qtyInput.min = "0.001";
+          qtyInput.step = "any";
+          qtyInput.dataset.orderRowQty = col.key;
+          qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
+          qtyInput.value = String(row.quantity);
+          qtyInput.addEventListener("input", () => {
+            row.quantity = parsePositiveNumber(qtyInput.value, row.quantity);
+            syncSumDisplay();
+            notifySaveBar();
+          });
+          qtyInput.addEventListener("change", () => {
+            row.quantity = parsePositiveNumber(qtyInput.value, row.quantity);
+            qtyInput.value = String(row.quantity);
+            syncSumDisplay();
+            notifySaveBar();
+          });
+          tr.append(buildCell(col, index, qtyInput));
+        } else if (col.key === "discount") {
+          if (isAdmin && !isWorkRow && !row.editingSearch) {
+            const discBox = buildDiscountInputs({
+              getGross: () => Math.round(row.quantity * row.price * 100) / 100,
+              getPct: () => Number(row.discountPercent) || 0,
+              getAmt: () => Number(row.discountAmount) || 0,
+              pctAttr: "data-order-row-discount-pct",
+              amtAttr: "data-order-row-discount-amt",
+              onChange({ discountPercent, discountAmount, discountMode }) {
+                clearFeedback();
+                row.discountPercent = discountPercent;
+                row.discountAmount = discountAmount;
+                row.discountMode = discountMode;
+                row.preserveOriginalPrice = discountMode === "amount" && discountAmount > 0 ? true : row.preserveOriginalPrice;
+                syncSumDisplay();
+                notifySaveBar();
+              },
+            });
+            tr.append(buildCell(col, index, discBox));
+          } else {
+            const discParts = [];
+            if (row.discountPercent > 0) discParts.push(`${numberFmt.format(row.discountPercent)}%`);
+            if (row.discountAmount > 0) discParts.push(tableMoneyFmt.format(row.discountAmount));
+            tr.append(buildCell(col, index, discParts.length ? discParts.join(" / ") : missingDash, { hideEmptyOnMobile: true }));
+          }
+        } else if (col.key === "total") {
+          if (canEditTotal) {
+            const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+            totalInput.type = "number";
+            totalInput.min = "0";
+            totalInput.step = "0.01";
+            totalInput.dataset.orderRowTotal = "true";
+            totalInput.setAttribute("aria-label", "Сумма");
+            totalInput.value = String(calcTotal());
+            totalInputRef = totalInput;
+            const applyTotal = (normalize) => {
+              const nextTotal = parseNonNegativeMoney(totalInput.value, calcTotal());
+              if (normalize) totalInput.value = String(nextTotal);
+              const mult = row.quantity > 0 ? row.quantity : 1;
+              row.price = Math.round((nextTotal / mult) * 100) / 100;
+              if (priceInputRef) priceInputRef.value = String(row.price);
+              notifySaveBar();
+            };
+            totalInput.addEventListener("input", () => applyTotal(false));
+            totalInput.addEventListener("change", () => applyTotal(true));
+            tr.append(buildCell(col, index, totalInput));
+          } else {
+            tr.append(buildCell(col, index, sumSpan));
+          }
+        } else if (col.key === "seller") {
+          tr.append(buildCell(
+            col,
+            index,
+            el("span", row.pastedBadge ? "Вставка" : "Новая строка", "order-inline-row__seller-tag"),
+            { hideEmptyOnMobile: true },
+          ));
+        } else if (col.key === "actions") {
+          const endActions = el("div", undefined, "order-inline-row__end-actions");
+          if (!row.editingSearch) {
+            const editBtn = el("button", undefined, "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+            editBtn.type = "button";
+            editBtn.dataset.orderRowEdit = "true";
+            editBtn.title = "Изменить позицию";
+            editBtn.setAttribute("aria-label", "Изменить позицию");
+            editBtn.append(editIconSvg());
+            editBtn.addEventListener("click", () => {
+              row.editingSearch = true;
+              row.focusPending = true;
+              notify();
+            });
+            endActions.append(editBtn);
+          }
+          const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
+          removeBtn.type = "button";
+          removeBtn.dataset.orderRowRemove = "true";
+          removeBtn.title = "Убрать строку";
+          removeBtn.setAttribute("aria-label", "Убрать строку");
+          removeBtn.addEventListener("mousedown", (e) => e.preventDefault());
+          removeBtn.addEventListener("click", () => removeNewRow(row.localId));
+          endActions.append(removeBtn);
+
+          tr.append(buildCell(col, index, endActions));
+        } else {
+          tr.append(buildCell(col, index, missingDash, { hideEmptyOnMobile: true }));
+        }
+      }
+      frag.append(tr);
+
+      // Optional sub-row for Admin inline «Новая работа в 1С»
+      if (isAdmin && openWorkCreateTarget?.kind === "newRow" && openWorkCreateTarget.localId === row.localId) {
+        const subTr = el("tr", undefined, "order-inline-subrow");
+        subTr.setAttribute("role", "row");
+        const subTd = document.createElement("td");
+        subTd.colSpan = colCount;
+        subTd.append(buildCreateWorkForm({
+          initialName: openWorkCreateTarget.initialName || row.query.trim(),
+          initialPrice: row.price,
+          onCreated(work) {
+            applyCatalogItemToRow(row, {
+              id: work.id,
+              name: work.name,
+              article: "",
+              price: Number(work.price) || 0,
+              stock: null,
+            });
+          },
+          onCancel() {
+            openWorkCreateTarget = null;
+            notify();
+          },
+        }));
+        subTr.append(subTd);
+        frag.append(subTr);
+      }
+    }
+
+    // 2. Saved server draft rows (filtered by table search query)
+    const panelServerDrafts = serverDrafts.filter((draft) => {
+      if (!matchPanel(draft, panelItemType)) return false;
+      const dec = isAdmin ? adminDraftDecisions.get(draft.id) : null;
+      return matchesFilterText(
+        needle,
+        dec?.linkedProduct?.name || draft.name,
+        draft.enteredName,
+        !hideArticles ? (dec?.linkedProduct?.article || draft.article) : "",
+        draft.authorName,
+        draft.performerName,
+        draft.comment,
+      );
+    });
+
+    for (const draft of panelServerDrafts) {
+      const dec = isAdmin ? getDraftDecision(draft) : null;
+      const mechPatchInit = isMechanic ? stagedDraftUpdates.get(draft.id) : null;
+      const existsInBase = isMechanic && mechPatchInit?.existsInBase !== undefined
+        ? mechPatchInit.existsInBase
+        : effectiveDraftExistsInBase(draft);
+      const isMarkedRemove = isMechanic && stagedDraftRemovals.has(draft.id);
+      const isEditingDraft = isMechanic && editingDraftId === draft.id && !isMarkedRemove;
+      const isApprove = isAdmin && dec.mode === "approve";
+      const isReject = isAdmin && dec.mode === "reject";
+
+      const tr = el("tr", undefined, "order-table-row--draft");
+      tr.setAttribute("role", "row");
+      tr.dataset.draftRowId = draft.id;
+      tr.dataset.existsInBase = String(existsInBase);
+      if (!existsInBase) tr.classList.add("is-missing");
+      if (isMarkedRemove || isReject) tr.classList.add("is-removing");
+      if (isApprove) tr.classList.add("is-approving");
+      if (isEditingDraft) tr.classList.add("is-editing");
+
+      const isWorkDraft = draft.itemType === "work";
+      const getDraftQty = () => (isAdmin ? dec.quantity : isMechanic ? (stagedDraftUpdates.get(draft.id)?.quantity ?? draft.quantity) : draft.quantity);
+      const getDraftPrice = () => (isAdmin ? dec.price : isMechanic ? (stagedDraftUpdates.get(draft.id)?.price ?? draft.price) : draft.price);
+      const getDraftPerformerId = () => (isAdmin
+        ? dec.performerId
+        : isMechanic
+          ? (stagedDraftUpdates.get(draft.id)?.performerId ?? (draft.performerId || ""))
+          : (draft.performerId || ""));
+      const setMechDraftPatch = (patchFields) => {
+        const prev = stagedDraftUpdates.get(draft.id) ?? {
+          quantity: draft.quantity,
+          price: draft.price,
+          comment: draft.comment || "",
+        };
+        const next = { ...prev, ...patchFields };
+        const sameQty = Math.abs(next.quantity - draft.quantity) < 0.0001;
+        const samePrice = Math.abs(next.price - draft.price) < 0.005;
+        const samePerformer = next.performerId === undefined || next.performerId === (draft.performerId || "");
+        const sameIdentity = next.productId === undefined && next.name === undefined;
+        if (sameQty && samePrice && samePerformer && sameIdentity && (next.comment || "") === (draft.comment || "")) {
+          stagedDraftUpdates.delete(draft.id);
+        } else {
+          stagedDraftUpdates.set(draft.id, next);
+        }
+      };
+
+      const canEditDraftPrice = isAdmin || isMechanic;
+      const canEditDraftTotal = isWorkDraft && (isAdmin || isMechanic);
+      let draftPriceInputRef = null;
+      let draftTotalInputRef = null;
+      const calcDraftTotal = () => Math.round(getDraftQty() * getDraftPrice() * 100) / 100;
+      const sumSpan = el("span", tableMoneyFmt.format(calcDraftTotal()));
+      const refreshDraftSum = () => {
+        const total = calcDraftTotal();
+        if (draftTotalInputRef) draftTotalInputRef.value = String(total);
+        else sumSpan.textContent = tableMoneyFmt.format(total);
+      };
+
+      const displayName = dec?.linkedProduct?.name || (isMechanic && mechPatchInit?.name) || draft.name;
+      const displayArticle = dec?.linkedProduct?.article
+        ?? (isMechanic && mechPatchInit?.article !== undefined ? mechPatchInit.article : draft.article);
+
+      for (const [index, col] of columnSpecs.entries()) {
+        if (col.key === "name") {
+          if (isEditingDraft) {
+            const editProxy = {
+              localId: `draft-edit-${draft.id}`,
+              itemType: draft.itemType,
+              query: displayName,
+              name: displayName,
+              productId: mechPatchInit?.productId !== undefined ? mechPatchInit.productId : (draft.productId || null),
+              existsInBase,
+              focusPending: true,
+            };
+            const searchNode = buildRowCatalogSearch(editProxy, tr, {
+              showTypeSwitch: false,
+              onPickCatalog(item) {
+                clearFeedback();
+                cleanupRowSearch(editProxy.localId);
+                cleanupRowUi(editProxy.localId);
+                setMechDraftPatch({
+                  productId: item.id,
+                  name: item.name,
+                  article: item.article || "",
+                  existsInBase: true,
+                  price: Number(item.price) || 0,
+                });
+                editingDraftId = null;
+                notify();
+              },
+              onPickMissing(rawText) {
+                const clean = String(rawText ?? "").trim();
+                if (!clean) return;
+                clearFeedback();
+                cleanupRowSearch(editProxy.localId);
+                cleanupRowUi(editProxy.localId);
+                setMechDraftPatch({
+                  productId: "",
+                  name: clean,
+                  article: "",
+                  existsInBase: false,
+                });
+                editingDraftId = null;
+                notify();
+              },
+              onQueryInput(q) {
+                if (q.length >= 2) {
+                  setMechDraftPatch({
+                    productId: "",
+                    name: q,
+                    article: "",
+                    existsInBase: false,
+                  });
+                }
+                tr.classList.toggle("is-missing", q.length >= 2);
+              },
+            });
+            tr.append(buildCell(col, index, searchNode));
+            continue;
+          }
+
+          const box = el("div", undefined, "order-inline-row__info");
+          const titleLine = el("div", undefined, "order-draft-row__title-line");
+
+          if (isAdmin) {
+            const checkWrap = el("label", undefined, "order-draft-row__check");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = selectedDraftIds.has(draft.id);
+            cb.disabled = !existsInBase && !isReject;
+            cb.title = existsInBase
+              ? "Выбрать черновик"
+              : "Нет в базе 1С — сначала создайте или подберите позицию (или нажмите «Отклонить»)";
+            cb.setAttribute("aria-label", `Выбрать черновик ${draft.name}`);
+            cb.addEventListener("change", () => {
+              if (cb.checked) selectedDraftIds.add(draft.id);
+              else selectedDraftIds.delete(draft.id);
+              notify();
+            });
+            checkWrap.append(cb);
+            titleLine.append(checkWrap);
+          }
+
+          titleLine.append(el("span", displayName, "order-draft-row__name"));
+
+          const draftAction = draft.draftAction || "add";
+          if (!existsInBase && draftAction !== "delete") {
+            titleLine.append(el("span", "Нет в базе 1С", "order-draft-badge order-draft-badge--missing"));
+          } else if (isApprove) {
+            titleLine.append(el(
+              "span",
+              draftAction === "delete" ? "К удалению" : draftAction === "edit" ? "Правка к проведению" : "К проведению",
+              "order-draft-badge order-draft-badge--approve",
+            ));
+          } else if (isReject) {
+            titleLine.append(el("span", "Будет отклонён", "order-draft-badge order-draft-badge--reject"));
+          } else if (isMarkedRemove) {
+            titleLine.append(el("span", "Будет удалён", "order-draft-badge order-draft-badge--reject"));
+          } else if (draftAction === "delete") {
+            titleLine.append(el("span", "Запрос на удаление", "order-draft-badge order-draft-badge--missing"));
+          } else if (draftAction === "edit") {
+            titleLine.append(el("span", "Корректировка строки", "order-draft-badge order-draft-badge--linked"));
+          } else if (dec?.linkedProduct) {
+            titleLine.append(el("span", "Привязано к 1С", "order-draft-badge order-draft-badge--linked"));
+          } else {
+            titleLine.append(el("span", "Черновик", "order-draft-badge order-draft-badge--pending"));
+          }
+
+          if (documentType === "order") {
+            titleLine.append(el("span", draft.itemType === "work" ? "Услуга" : "Товар", "order-draft-badge order-draft-badge--type"));
+          }
+          box.append(titleLine);
+
+          if (draftAction === "edit" || draftAction === "delete") {
+            const targetMatch = findCommittedRowForDraft(draft);
+            if (targetMatch) {
+              const orig = targetMatch.row;
+              const diffParts = [];
+              if (draftAction === "delete") {
+                diffParts.push(`Предложено удалить строку №${orig.lineNumber || (targetMatch.fullIndex + 1)} («${orig.name}»)`);
+              } else {
+                if (orig.name !== displayName) diffParts.push(`Позиция: ${orig.name} → ${displayName}`);
+                const origQty = draft.itemType === "work" ? (orig.multiplier || orig.hours || 1) : orig.quantity;
+                if (Math.abs(origQty - getDraftQty()) >= 0.0001) {
+                  diffParts.push(`${draft.itemType === "work" ? "Кратность" : "Кол-во"}: ${numberFmt.format(origQty)} → ${numberFmt.format(getDraftQty())}`);
+                }
+                if (Math.abs((orig.price || 0) - getDraftPrice()) >= 0.005) {
+                  diffParts.push(`Цена: ${tableMoneyFmt.format(orig.price || 0)} → ${tableMoneyFmt.format(getDraftPrice())}`);
+                }
+                if (draft.itemType === "work" && (orig.performer || "") !== (draft.performerName || "")) {
+                  diffParts.push(`Исполнитель: ${orig.performer || "—"} → ${draft.performerName || "Ответственный"}`);
+                }
+              }
+              if (diffParts.length) {
+                box.append(el("div", diffParts.join(" · "), "order-draft-row__diff"));
+              }
+            }
+          }
+
+          const metaParts = [];
+          if (draft.authorName) metaParts.push(`Добавил: ${draft.authorName}`);
+          const addedText = formatAddedAt(draft.addedAt);
+          if (addedText) metaParts.push(addedText);
+          if (draft.comment) metaParts.push(draft.comment);
+          if (metaParts.length) {
+            box.append(el("div", metaParts.join(" · "), "order-draft-row__meta"));
+          }
+
+          if (isAdmin) {
+            const actions = el("div", undefined, "order-inline-row__actions");
+            if (!existsInBase && draftAction !== "delete") {
+              const createBtn = el("button", draft.itemType === "work" ? "Создать работу" : "Создать товар", "order-edit-btn order-edit-btn--primary order-edit-btn--sm");
+              createBtn.type = "button";
+              createBtn.addEventListener("click", () => {
+                if (draft.itemType === "work") {
+                  openLinkPickerRowId = null;
+                  openWorkCreateTarget = { kind: "draft", rowId: draft.id };
+                  notify();
+                } else {
+                  openCreateNomenclatureDialog({
+                    initialName: draft.name,
+                    initialArticle: draft.article || "",
+                    trigger: createBtn,
+                    onCreated(product) {
+                      linkDraftToProduct(draft, product, true);
+                    },
+                    onOpenExisting(existing) {
+                      linkDraftToProduct(draft, existing, true);
+                    },
+                  });
+                }
+              });
+              const pickBtn = el("button", "Подобрать из базы", "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+              pickBtn.type = "button";
+              pickBtn.addEventListener("click", () => {
+                openWorkCreateTarget = null;
+                openLinkPickerRowId = openLinkPickerRowId === draft.id ? null : draft.id;
+                notify();
+              });
+              actions.append(createBtn, pickBtn);
+            } else {
+              const approveLabel = isApprove
+                ? "Убрать из проведения"
+                : draftAction === "delete"
+                  ? "Подтвердить удаление"
+                  : draftAction === "edit"
+                    ? "Принять правку"
+                    : "Подтвердить";
+              const approveBtn = el(
+                "button",
+                approveLabel,
+                isApprove ? "order-edit-btn order-edit-btn--secondary order-edit-btn--sm" : "order-edit-btn order-edit-btn--confirm order-edit-btn--sm",
+              );
+              approveBtn.type = "button";
+              approveBtn.dataset.orderDraftApprove = draft.id;
+              approveBtn.addEventListener("click", () => {
+                clearFeedback();
+                dec.mode = isApprove ? null : "approve";
+                if (dec.mode === "approve") selectedDraftIds.add(draft.id);
+                notify();
+              });
+              actions.append(approveBtn);
+            }
+            const rejectBtn = el(
+              "button",
+              isReject ? "Вернуть" : "Отклонить",
+              isReject ? "order-edit-btn order-edit-btn--secondary order-edit-btn--sm" : "order-edit-btn order-edit-btn--danger order-edit-btn--sm",
+            );
+            rejectBtn.type = "button";
+            rejectBtn.dataset.orderDraftReject = draft.id;
+            rejectBtn.addEventListener("click", () => {
+              clearFeedback();
+              dec.mode = isReject ? null : "reject";
+              notify();
+            });
+            actions.append(rejectBtn);
+            box.append(actions);
+          }
+
+          tr.append(buildCell(col, index, box));
+        } else if (col.key === "article") {
+          tr.append(buildCell(col, index, (!hideArticles && displayArticle) ? displayArticle : missingDash, { hideEmptyOnMobile: true }));
+        } else if (col.key === "performer") {
+          let perfContent = draft.performerName || missingDash;
+          if (canEdit && performers.length > 0) {
+            perfContent = buildPerformerCombobox(getDraftPerformerId(), (val) => {
+              clearFeedback();
+              if (isAdmin) dec.performerId = val;
+              else setMechDraftPatch({ performerId: val });
+              notifySaveBar();
+            }, { panelItemType, disabled: isReject || isMarkedRemove, fallbackName: draft.performerName || "" });
+          }
+          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit && !draft.performerName }));
+        } else if (col.key === "price") {
+          if (canEditDraftPrice) {
+            const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
+            priceInput.type = "number";
+            priceInput.min = "0";
+            priceInput.step = "0.01";
+            priceInput.dataset.orderDraftPrice = "true";
+            priceInput.setAttribute("aria-label", "Цена");
+            priceInput.value = String(getDraftPrice());
+            priceInput.disabled = isReject || isMarkedRemove;
+            draftPriceInputRef = priceInput;
+            const applyPrice = (normalize) => {
+              clearFeedback();
+              const nextPrice = parseNonNegativeMoney(priceInput.value, getDraftPrice());
+              if (normalize) priceInput.value = String(nextPrice);
+              if (isAdmin) dec.price = nextPrice;
+              else setMechDraftPatch({ price: nextPrice });
+              refreshDraftSum();
+              notifySaveBar();
+            };
+            priceInput.addEventListener("input", () => applyPrice(false));
+            priceInput.addEventListener("change", () => applyPrice(true));
+            tr.append(buildCell(col, index, priceInput));
+          } else {
+            tr.append(buildCell(col, index, draft.price > 0 ? tableMoneyFmt.format(draft.price) : missingDash));
+          }
+        } else if (col.key === "quantity" || col.key === "multiplier") {
+          if (isMechanic) {
+            const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
+            qtyInput.type = "number";
+            qtyInput.min = "0.001";
+            qtyInput.step = "any";
+            qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
+            qtyInput.value = String(getDraftQty());
+            qtyInput.disabled = isMarkedRemove;
+            const applyQty = (normalize) => {
+              clearFeedback();
+              const next = parsePositiveNumber(qtyInput.value, getDraftQty());
+              if (normalize) qtyInput.value = String(next);
+              setMechDraftPatch({ quantity: next });
+              refreshDraftSum();
+              notifySaveBar();
+            };
+            qtyInput.addEventListener("input", () => applyQty(false));
+            qtyInput.addEventListener("change", () => applyQty(true));
+            tr.append(buildCell(col, index, qtyInput));
+          } else if (isAdmin) {
+            const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
+            qtyInput.type = "number";
+            qtyInput.min = "0.001";
+            qtyInput.step = "any";
+            qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
+            qtyInput.value = String(dec.quantity);
+            qtyInput.disabled = isReject;
+            qtyInput.addEventListener("input", () => {
+              dec.quantity = parsePositiveNumber(qtyInput.value, dec.quantity);
+              refreshDraftSum();
+              notifySaveBar();
+            });
+            qtyInput.addEventListener("change", () => {
+              dec.quantity = parsePositiveNumber(qtyInput.value, dec.quantity);
+              qtyInput.value = String(dec.quantity);
+              refreshDraftSum();
+              notifySaveBar();
+            });
+            tr.append(buildCell(col, index, qtyInput));
+          } else {
+            tr.append(buildCell(col, index, numberFmt.format(draft.quantity)));
+          }
+        } else if (col.key === "total") {
+          if (canEditDraftTotal) {
+            const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+            totalInput.type = "number";
+            totalInput.min = "0";
+            totalInput.step = "0.01";
+            totalInput.setAttribute("aria-label", "Сумма");
+            totalInput.value = String(calcDraftTotal());
+            totalInput.disabled = isReject || isMarkedRemove;
+            draftTotalInputRef = totalInput;
+            const applyTotal = (normalize) => {
+              clearFeedback();
+              const nextTotal = parseNonNegativeMoney(totalInput.value, calcDraftTotal());
+              if (normalize) totalInput.value = String(nextTotal);
+              const q = getDraftQty() > 0 ? getDraftQty() : 1;
+              const nextPrice = Math.round((nextTotal / q) * 100) / 100;
+              if (isAdmin) dec.price = nextPrice;
+              else setMechDraftPatch({ price: nextPrice });
+              if (draftPriceInputRef) draftPriceInputRef.value = String(nextPrice);
+              notifySaveBar();
+            };
+            totalInput.addEventListener("input", () => applyTotal(false));
+            totalInput.addEventListener("change", () => applyTotal(true));
+            tr.append(buildCell(col, index, totalInput));
+          } else {
+            tr.append(buildCell(col, index, sumSpan));
+          }
+        } else if (col.key === "seller") {
+          const added = formatAddedAt(draft.addedAt);
+          const sellerFrag = document.createDocumentFragment();
+          if (draft.authorName) {
+            sellerFrag.append(draft.authorName);
+            if (added) sellerFrag.append(el("span", " / ", "repair-order-added-sep"));
+          }
+          if (added) sellerFrag.append(el("span", added, "repair-order-added-at"));
+          tr.append(buildCell(col, index, (draft.authorName || added) ? sellerFrag : missingDash, { hideEmptyOnMobile: true }));
+        } else if (col.key === "actions") {
+          if (isMechanic) {
+            const endActions = el("div", undefined, "order-inline-row__end-actions");
+            if (isMarkedRemove) {
+              const restoreBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+              restoreBtn.type = "button";
+              restoreBtn.dataset.orderDraftRestore = "true";
+              restoreBtn.title = "Вернуть черновик";
+              restoreBtn.setAttribute("aria-label", "Вернуть черновик");
+              restoreBtn.addEventListener("click", () => {
+                clearFeedback();
+                stagedDraftRemovals.delete(draft.id);
+                notify();
+              });
+              endActions.append(restoreBtn);
+            } else {
+              if (isEditingDraft) {
+                const doneBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+                doneBtn.type = "button";
+                doneBtn.title = "Завершить изменение";
+                doneBtn.setAttribute("aria-label", "Завершить изменение");
+                doneBtn.addEventListener("mousedown", (e) => e.preventDefault());
+                doneBtn.addEventListener("click", () => {
+                  cleanupRowSearch(`draft-edit-${draft.id}`);
+                  cleanupRowUi(`draft-edit-${draft.id}`);
+                  editingDraftId = null;
+                  notify();
+                });
+                endActions.append(doneBtn);
+              } else {
+                const editBtn = el("button", undefined, "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+                editBtn.type = "button";
+                editBtn.dataset.orderDraftEdit = "true";
+                editBtn.title = "Изменить позицию";
+                editBtn.setAttribute("aria-label", "Изменить позицию");
+                editBtn.append(editIconSvg());
+                editBtn.addEventListener("click", () => {
+                  editingDraftId = draft.id;
+                  notify();
+                });
+                endActions.append(editBtn);
+              }
+              const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
+              removeBtn.type = "button";
+              removeBtn.dataset.orderDraftRemove = "true";
+              removeBtn.title = "Удалить черновик";
+              removeBtn.setAttribute("aria-label", "Удалить черновик");
+              removeBtn.addEventListener("mousedown", (e) => e.preventDefault());
+              removeBtn.addEventListener("click", () => {
+                clearFeedback();
+                if (editingDraftId === draft.id) {
+                  cleanupRowSearch(`draft-edit-${draft.id}`);
+                  cleanupRowUi(`draft-edit-${draft.id}`);
+                  editingDraftId = null;
+                }
+                stagedDraftRemovals.add(draft.id);
+                notify();
+              });
+              endActions.append(removeBtn);
+            }
+            tr.append(buildCell(col, index, endActions));
+          } else {
+            tr.append(buildCell(col, index, "", { hideEmptyOnMobile: true }));
+          }
+        } else {
+          tr.append(buildCell(col, index, missingDash, { hideEmptyOnMobile: true }));
+        }
+      }
+      frag.append(tr);
+
+      // Expandable sub-row for Admin inline link picker or create-work form
+      if (isAdmin && openLinkPickerRowId === draft.id) {
+        const subTr = el("tr", undefined, "order-inline-subrow");
+        subTr.setAttribute("role", "row");
+        subTr.dataset.draftSubrowFor = draft.id;
+        const subTd = document.createElement("td");
+        subTd.colSpan = colCount;
+        subTd.append(buildInlineLinkPicker(draft));
+        subTr.append(subTd);
+        frag.append(subTr);
+      } else if (isAdmin && openWorkCreateTarget?.kind === "draft" && openWorkCreateTarget.rowId === draft.id) {
+        const subTr = el("tr", undefined, "order-inline-subrow");
+        subTr.setAttribute("role", "row");
+        subTr.dataset.draftSubrowFor = draft.id;
+        const subTd = document.createElement("td");
+        subTd.colSpan = colCount;
+        subTd.append(buildCreateWorkForm({
+          initialName: draft.name,
+          initialPrice: dec.price,
+          onCreated(work) {
+            linkDraftToProduct(draft, work, true);
+          },
+          onCancel() {
+            openWorkCreateTarget = null;
+            notify();
+          },
+        }));
+        subTr.append(subTd);
+        frag.append(subTr);
+      }
+    }
+
+    return frag;
+  };
+
+  // --- Admin Committed Rows: Selection, Editing, Deletion, Copy & Paste ---
+  const getCommittedSelectionStats = (panelItemType, indexedVisibleRows) => {
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!isAdmin || !selectedSet || !indexedVisibleRows.length) {
+      return { total: 0, selectedVisible: 0, allSelected: false, someSelected: false };
+    }
+    let selectedVisible = 0;
+    for (const { row, fullIndex } of indexedVisibleRows) {
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (selectedSet.has(key)) selectedVisible += 1;
+    }
+    return {
+      total: indexedVisibleRows.length,
+      selectedVisible,
+      allSelected: selectedVisible === indexedVisibleRows.length && indexedVisibleRows.length > 0,
+      someSelected: selectedVisible > 0 && selectedVisible < indexedVisibleRows.length,
+    };
+  };
+
+  const toggleSelectCommitted = (panelItemType, key, checked) => {
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet) return;
+    if (checked) selectedSet.add(key);
+    else selectedSet.delete(key);
+    notify();
+  };
+
+  const toggleSelectAllCommitted = (panelItemType, indexedVisibleRows, checked) => {
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet) return;
+    for (const { row, fullIndex } of indexedVisibleRows) {
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (checked) selectedSet.add(key);
+      else selectedSet.delete(key);
+    }
+    notify();
+  };
+
+  const getClipboardInfo = (panelItemType) => {
+    if (!isAdmin) return null;
+    const clip = readOrderClipboard();
+    if (!clip) return null;
+    const compatible = documentType === "order"
+      ? (clip.itemType === "goods" || clip.itemType === "work")
+      : clip.itemType === panelItemType;
+    if (!compatible) return null;
+    return {
+      count: clip.items.length,
+      itemType: clip.itemType,
+      sourceNumber: clip.sourceNumber || "",
+      items: clip.items,
+    };
+  };
+
+  const copySelectedCommitted = (panelItemType, allCommittedRows) => {
+    if (!isAdmin) return;
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet || selectedSet.size === 0) return;
+
+    const copied = [];
+    let skippedTemp = 0;
+    for (let fullIndex = 0; fullIndex < allCommittedRows.length; fullIndex += 1) {
+      const row = allCommittedRows[fullIndex];
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (!selectedSet.has(key)) continue;
+      const patch = stagedCommittedUpdates.get(key);
+      const productId = patch?.productId || row.productId || "";
+      if (!productId) {
+        skippedTemp += 1;
+        continue;
+      }
+      if (panelItemType === "work") {
+        const qty = patch ? patch.quantity : (row.multiplier > 0 ? row.multiplier : (row.hours > 0 ? row.hours : 1));
+        const price = patch ? patch.price : (Number(row.price) || 0);
+        const performerId = patch ? patch.performerId : (row.performerId || "");
+        const performerName = patch ? patch.performerName : (row.performer || "");
+        copied.push({
+          itemType: "work",
+          productId,
+          name: patch?.name || row.name,
+          quantity: qty,
+          price,
+          performerId,
+          performerName,
+        });
+      } else {
+        const qty = patch ? patch.quantity : (Number(row.quantity) || 1);
+        const price = patch ? patch.price : (Number(row.price) || 0);
+        copied.push({
+          itemType: "goods",
+          productId,
+          name: patch?.name || row.name,
+          article: patch?.article ?? (row.article || ""),
+          stock: typeof (patch?.stock ?? row.stock) === "number" ? (patch?.stock ?? row.stock) : null,
+          quantity: qty,
+          price,
+          discountPercent: Number(row.discountPercent) || 0,
+          discountAmount: Number(row.discountAmount) || 0,
+          priceFromSupplierOrder: !patch?.changedProduct && row.priceFromSupplierOrder === true,
+        });
+      }
+    }
+
+    if (!copied.length) {
+      clipboardFeedback = {
+        tone: "warn",
+        text: "Нельзя скопировать выбранные позиции: у них не указана номенклатура в базе 1С.",
+      };
+      notify();
+      return;
+    }
+
+    writeOrderClipboard({
+      version: 1,
+      itemType: panelItemType,
+      copiedAt: new Date().toISOString(),
+      sourceDocumentId: documentId,
+      sourceNumber: documentNumber || "",
+      items: copied,
+    });
+    selectedSet.clear();
+    clipboardFeedback = {
+      tone: "info",
+      text: skippedTemp > 0
+        ? `Скопировано позиций: ${copied.length} (пропущено без номенклатуры 1С: ${skippedTemp}).`
+        : `Скопировано позиций: ${copied.length}. Откройте нужный заказ и нажмите «Вставить».`,
+    };
+    notify();
+  };
+
+  const deleteSelectedCommitted = (panelItemType, allCommittedRows) => {
+    if (!isAdmin) return;
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    if (!selectedSet || selectedSet.size === 0) return;
+    clearFeedback();
+    for (let fullIndex = 0; fullIndex < allCommittedRows.length; fullIndex += 1) {
+      const row = allCommittedRows[fullIndex];
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (!selectedSet.has(key)) continue;
+      stagedCommittedDeletions.set(key, {
+        itemType: panelItemType,
+        rowId: row.rowId || "",
+        lineNumber: row.lineNumber || (fullIndex + 1),
+      });
+      if (editingCommittedKey === key) {
+        cleanupRowSearch(`committed-edit-${key}`);
+        cleanupRowUi(`committed-edit-${key}`);
+        editingCommittedKey = null;
+      }
+    }
+    selectedSet.clear();
+    notify();
+  };
+
+  const insertPastedItems = (panelItemType, preparedItems, feedbackObj = null) => {
+    for (let i = preparedItems.length - 1; i >= 0; i -= 1) {
+      const item = preparedItems[i];
+      stagedNewRows.unshift({
+        localId: `row-${localSeq++}`,
+        itemType: documentType === "order" ? (item.itemType === "work" ? "work" : "goods") : panelItemType,
+        productId: item.productId,
+        existsInBase: true,
+        confirmedMissing: false,
+        editingSearch: false,
+        query: item.name,
+        name: item.name,
+        article: item.article || "",
+        stock: typeof item.stock === "number" ? item.stock : null,
+        quantity: item.quantity > 0 ? item.quantity : 1,
+        price: Number(item.price) || 0,
+        performerId: item.performerId || "",
+        performerName: item.performerName || "",
+        discountPercent: Number(item.discountPercent) || 0,
+        discountAmount: Number(item.discountAmount) || 0,
+        priceFromSupplierOrder: item.priceFromSupplierOrder === true,
+        preserveOriginalPrice: item.preserveOriginalPrice === true,
+        pastedBadge: true,
+        comment: "",
+        focusPending: false,
+      });
+    }
+    pastePrompt = null;
+    clipboardFeedback = feedbackObj;
+    notify();
+  };
+
+  const startPaste = (panelItemType) => {
+    if (!isAdmin) return;
+    const clip = getClipboardInfo(panelItemType);
+    if (!clip) return;
+    clearFeedback();
+    const hasGoods = clip.items.some((it) => it.itemType !== "work");
+    if (!hasGoods) {
+      // Works paste immediately without asking for price recalculation (0 network calls)
+      insertPastedItems(
+        panelItemType,
+        clip.items.map((it) => ({
+          ...it,
+          preserveOriginalPrice: true,
+        })),
+        { tone: "info", text: `Вставлено работ: ${clip.items.length}. Нажмите «Провести» для проведения.` },
+      );
+      return;
+    }
+    pastePrompt = {
+      panelItemType,
+      items: clip.items,
+      sourceNumber: clip.sourceNumber,
+      loadingPrices: false,
+      error: "",
+    };
+    notify();
+  };
+
+  const executeGoodsPaste = async (mode) => {
+    if (!pastePrompt || pastePrompt.loadingPrices) return;
+    const { panelItemType, items } = pastePrompt;
+    if (mode === "original") {
+      insertPastedItems(
+        panelItemType,
+        items.map((it) => ({
+          ...it,
+          preserveOriginalPrice: true,
+        })),
+        { tone: "info", text: `Вставлено позиций (исходные цены): ${items.length}. Нажмите «Провести» для проведения.` },
+      );
+      return;
+    }
+
+    // mode === "actual": resolve current 1C prices in 1 batch for all non-blue items
+    const idsToResolve = [...new Set(
+      items
+        .filter((it) => it.itemType !== "work" && !it.priceFromSupplierOrder && it.productId)
+        .map((it) => it.productId),
+    )];
+
+    const priceMap = new Map();
+    if (idsToResolve.length > 0) {
+      pastePrompt.loadingPrices = true;
+      pastePrompt.error = "";
+      notify();
+      try {
+        const res = await fetch(`/api/repairs/${encodeURIComponent(documentId)}/resolve-prices`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productIds: idsToResolve }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        });
+        const payload = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (!res.ok || !Array.isArray(payload?.items)) {
+          throw new Error(payload?.message || "Не удалось рассчитать актуальные цены в 1С.");
+        }
+        for (const entry of payload.items) {
+          priceMap.set(entry.productId, Number(entry.price) || 0);
+        }
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        if (pastePrompt) {
+          pastePrompt.loadingPrices = false;
+          pastePrompt.error = error instanceof Error ? error.message : "Ошибка расчёта актуальных цен.";
+          notify();
+        }
+        return;
+      }
+    }
+
+    let zeroPriceCount = 0;
+    const prepared = items.map((it) => {
+      if (it.itemType === "work") {
+        return { ...it, preserveOriginalPrice: true };
+      }
+      if (it.priceFromSupplierOrder) {
+        // Blue supplier-order prices are always preserved without recalculation (matching 1C extension)
+        return { ...it, priceFromSupplierOrder: true, preserveOriginalPrice: true };
+      }
+      const actualPrice = priceMap.get(it.productId) ?? 0;
+      if (actualPrice <= 0) zeroPriceCount += 1;
+      const qty = it.quantity > 0 ? it.quantity : 1;
+      const discPct = Number(it.discountPercent) || 0;
+      const discAmt = discPct > 0 ? Math.round(actualPrice * qty * discPct) / 100 : 0;
+      return {
+        ...it,
+        price: actualPrice,
+        discountPercent: discPct,
+        discountAmount: discAmt,
+        priceFromSupplierOrder: false,
+        preserveOriginalPrice: false,
+      };
+    });
+
+    insertPastedItems(
+      panelItemType,
+      prepared,
+      zeroPriceCount > 0
+        ? {
+          tone: "warn",
+          text: `Вставлено по актуальным ценам: ${prepared.length}. Внимание: у ${zeroPriceCount} поз. актуальная цена в 1С равна 0 ₽ — проверьте перед сохранением.`,
+        }
+        : {
+          tone: "info",
+          text: `Вставлено по актуальным ценам: ${prepared.length}. Нажмите «Провести» для проведения.`,
+        },
+    );
+  };
+
+  const buildPastePromptBar = (panelItemType) => {
+    if (!isAdmin || !pastePrompt || pastePrompt.panelItemType !== panelItemType) return null;
+    const box = el("div", undefined, "order-paste-prompt");
+    box.dataset.orderPastePrompt = "true";
+
+    const info = el("div", undefined, "order-paste-prompt__info");
+    const count = pastePrompt.items.length;
+    const fromText = pastePrompt.sourceNumber ? ` из заказа № ${pastePrompt.sourceNumber}` : "";
+    info.append(el("strong", `Вставка ${count} поз.${fromText}: какие цены использовать?`, "order-paste-prompt__title"));
+
+    const blueCount = pastePrompt.items.filter((it) => it.priceFromSupplierOrder).length;
+    if (blueCount > 0) {
+      info.append(el(
+        "span",
+        `У ${blueCount} поз. цена из заказа поставщика (синяя) — она сохранится без пересчёта в обоих режимах.`,
+        "order-paste-prompt__note",
+      ));
+    }
+    if (pastePrompt.error) {
+      info.append(el("span", pastePrompt.error, "order-paste-prompt__error"));
+    }
+
+    const actions = el("div", undefined, "order-paste-prompt__actions");
+    const actualBtn = el(
+      "button",
+      pastePrompt.loadingPrices ? "Расчёт цен…" : "Пересчитать по актуальным ценам",
+      "order-edit-btn order-edit-btn--primary order-edit-btn--sm",
+    );
+    actualBtn.type = "button";
+    actualBtn.dataset.orderPasteMode = "actual";
+    actualBtn.disabled = pastePrompt.loadingPrices;
+    actualBtn.addEventListener("click", () => void executeGoodsPaste("actual"));
+
+    const originalBtn = el(
+      "button",
+      "Сохранить исходные цены",
+      "order-edit-btn order-edit-btn--secondary order-edit-btn--sm",
+    );
+    originalBtn.type = "button";
+    originalBtn.dataset.orderPasteMode = "original";
+    originalBtn.disabled = pastePrompt.loadingPrices;
+    originalBtn.addEventListener("click", () => void executeGoodsPaste("original"));
+
+    const cancelBtn = el("button", "Отмена", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+    cancelBtn.type = "button";
+    cancelBtn.dataset.orderPasteCancel = "true";
+    cancelBtn.disabled = pastePrompt.loadingPrices;
+    cancelBtn.addEventListener("click", () => {
+      pastePrompt = null;
+      notify();
+    });
+
+    actions.append(actualBtn, originalBtn, cancelBtn);
+    box.append(info, actions);
+    return box;
+  };
+
+  const buildCommittedBulkBar = (panelItemType, allCommittedRows) => {
+    if (!isAdmin) return null;
+    const selectedSet = selectedCommittedKeys[panelItemType];
+    const selectedCount = selectedSet ? selectedSet.size : 0;
+    const showFeedback = Boolean(clipboardFeedback);
+    if (selectedCount === 0 && !showFeedback) return null;
+
+    const wrap = el("div", undefined, "order-committed-bars");
+
+    if (selectedCount > 0) {
+      const bar = el("div", undefined, "order-committed-bulk-bar");
+      bar.dataset.orderCommittedBulkBar = panelItemType;
+      bar.append(el("span", `Выбрано позиций: ${selectedCount}`, "order-committed-bulk-bar__count"));
+
+      const actions = el("div", undefined, "order-committed-bulk-bar__actions");
+      const copyBtn = el("button", `Копировать (${selectedCount})`, "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+      copyBtn.type = "button";
+      copyBtn.dataset.orderCopySelected = panelItemType;
+      copyBtn.addEventListener("click", () => copySelectedCommitted(panelItemType, allCommittedRows));
+
+      const deleteBtn = el("button", `Удалить выбранные (${selectedCount})`, "order-edit-btn order-edit-btn--danger order-edit-btn--sm");
+      deleteBtn.type = "button";
+      deleteBtn.dataset.orderDeleteSelected = panelItemType;
+      deleteBtn.addEventListener("click", () => deleteSelectedCommitted(panelItemType, allCommittedRows));
+
+      const clearBtn = el("button", "Снять выбор", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+      clearBtn.type = "button";
+      clearBtn.addEventListener("click", () => {
+        selectedSet.clear();
+        notify();
+      });
+
+      actions.append(copyBtn, deleteBtn, clearBtn);
+      bar.append(actions);
+      wrap.append(bar);
+    }
+
+    if (showFeedback) {
+      const banner = el("div", undefined, `order-clipboard-banner order-clipboard-banner--${clipboardFeedback.tone}`);
+      banner.setAttribute("role", "status");
+      banner.append(el("span", clipboardFeedback.text));
+      const dismissBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+      dismissBtn.type = "button";
+      dismissBtn.setAttribute("aria-label", "Скрыть уведомление");
+      dismissBtn.addEventListener("click", () => {
+        clipboardFeedback = null;
+        notify();
+      });
+      banner.append(dismissBtn);
+      wrap.append(banner);
+    }
+
+    return wrap;
+  };
+
+  // --- Discounts (per-row & document-level for goods, matching 1C) ---
+  const buildDiscountInputs = ({ getGross, getPct, getAmt, onChange, pctAttr, amtAttr }) => {
+    const wrap = el("div", undefined, "order-discount-inputs");
+
+    const pctWrap = el("label", undefined, "order-discount-inputs__field");
+    const pctInput = el("input", undefined, "order-edit-input order-edit-input--disc-pct");
+    pctInput.type = "number";
+    pctInput.min = "0";
+    pctInput.max = "100";
+    pctInput.step = "0.01";
+    pctInput.placeholder = "0";
+    pctInput.setAttribute("aria-label", "Скидка, %");
+    if (pctAttr) pctInput.setAttribute(pctAttr, "true");
+    pctInput.value = getPct() > 0 ? String(getPct()) : "";
+    pctWrap.append(pctInput, el("span", "%", "order-discount-inputs__unit"));
+
+    const amtWrap = el("label", undefined, "order-discount-inputs__field");
+    const amtInput = el("input", undefined, "order-edit-input order-edit-input--disc-amt");
+    amtInput.type = "number";
+    amtInput.min = "0";
+    amtInput.step = "0.01";
+    amtInput.placeholder = "0";
+    amtInput.setAttribute("aria-label", "Скидка, ₽");
+    if (amtAttr) amtInput.setAttribute(amtAttr, "true");
+    amtInput.value = getAmt() > 0 ? String(getAmt()) : "";
+    amtWrap.append(amtInput, el("span", "₽", "order-discount-inputs__unit"));
+
+    const applyPct = (normalize) => {
+      const raw = pctInput.value.trim();
+      const pct = raw === "" ? 0 : Math.min(100, parseNonNegativeMoney(raw, getPct()));
+      const gross = Math.max(0, getGross());
+      const amt = Math.round(gross * pct) / 100;
+      if (normalize) pctInput.value = pct > 0 ? String(pct) : "";
+      amtInput.value = amt > 0 ? String(amt) : "";
+      onChange({ discountPercent: pct, discountAmount: amt, discountMode: "percent" });
+    };
+
+    const applyAmt = (normalize) => {
+      const raw = amtInput.value.trim();
+      const gross = Math.max(0, getGross());
+      const amt = raw === "" ? 0 : Math.min(gross, parseNonNegativeMoney(raw, getAmt()));
+      const pct = gross > 0 ? Math.round((amt / gross) * 10000) / 100 : 0;
+      if (normalize) amtInput.value = amt > 0 ? String(amt) : "";
+      pctInput.value = pct > 0 ? String(pct) : "";
+      onChange({ discountPercent: pct, discountAmount: amt, discountMode: "amount" });
+    };
+
+    pctInput.addEventListener("input", () => applyPct(false));
+    pctInput.addEventListener("change", () => applyPct(true));
+    amtInput.addEventListener("input", () => applyAmt(false));
+    amtInput.addEventListener("change", () => applyAmt(true));
+
+    wrap.append(pctWrap, amtWrap);
+    return wrap;
+  };
+
+  const computeGoodsDiscountSummary = () => {
+    const committed = getCommittedRows();
+    const committedGoods = committed.goods || [];
+    let discountableGross = 0;
+    let totalDiscountAmount = 0;
+    let goodsNetTotal = 0;
+    let discountableCount = 0;
+
+    for (let fullIndex = 0; fullIndex < committedGoods.length; fullIndex += 1) {
+      const row = committedGoods[fullIndex];
+      const key = committedRowKey("goods", row, fullIndex);
+      if (stagedCommittedDeletions.has(key)) continue;
+      const patch = stagedCommittedUpdates.get(key);
+      const qty = patch ? patch.quantity : (Number(row.quantity) || 0);
+      const price = patch ? patch.price : (Number(row.price) || 0);
+      const gross = Math.round(price * qty * 100) / 100;
+      const discAmt = patch
+        ? (patch.discountMode === "amount"
+          ? Math.min(patch.discountAmount || 0, gross)
+          : (patch.discountPercent > 0 ? Math.round(gross * patch.discountPercent) / 100 : Math.min(patch.discountAmount || 0, gross)))
+        : (Number(row.discountAmount) || 0);
+      const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
+      goodsNetTotal = Math.round((goodsNetTotal + net) * 100) / 100;
+      totalDiscountAmount = Math.round((totalDiscountAmount + discAmt) * 100) / 100;
+      if (!row.noDiscount) {
+        discountableGross = Math.round((discountableGross + gross) * 100) / 100;
+        discountableCount += 1;
+      }
+    }
+
+    for (const row of stagedNewRows) {
+      if (documentType !== "order" && row.itemType !== "goods") continue;
+      if (isAdmin && !row.productId) continue;
+      if (isMechanic) continue;
+      const gross = Math.round(row.quantity * row.price * 100) / 100;
+      let discAmt = 0;
+      if (row.discountMode === "amount" || (row.preserveOriginalPrice && row.discountAmount > 0 && row.discountMode !== "percent")) {
+        discAmt = Math.min(row.discountAmount || 0, gross);
+      } else if (row.discountPercent > 0) {
+        discAmt = Math.round(gross * row.discountPercent) / 100;
+      } else if (row.discountAmount > 0) {
+        discAmt = Math.min(row.discountAmount, gross);
+      }
+      const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
+      goodsNetTotal = Math.round((goodsNetTotal + net) * 100) / 100;
+      totalDiscountAmount = Math.round((totalDiscountAmount + discAmt) * 100) / 100;
+      discountableGross = Math.round((discountableGross + gross) * 100) / 100;
+      discountableCount += 1;
+    }
+
+    const totalDiscountPercent = discountableGross > 0
+      ? Math.round((totalDiscountAmount / discountableGross) * 10000) / 100
+      : 0;
+    return { discountableGross, discountableCount, totalDiscountAmount, totalDiscountPercent, goodsNetTotal };
+  };
+
+  const computeLiveTotals = () => {
+    const goodsSummary = computeGoodsDiscountSummary();
+    const committed = getCommittedRows();
+    const committedWork = committed.work || [];
+    let workNetTotal = 0;
+    for (let fullIndex = 0; fullIndex < committedWork.length; fullIndex += 1) {
+      const row = committedWork[fullIndex];
+      const key = committedRowKey("work", row, fullIndex);
+      if (stagedCommittedDeletions.has(key)) continue;
+      const patch = stagedCommittedUpdates.get(key);
+      if (patch) {
+        const mult = (row.hours > 0 ? row.hours : 1) * (patch.quantity > 0 ? patch.quantity : 1);
+        workNetTotal = Math.round((workNetTotal + Math.round(patch.price * mult * 100) / 100) * 100) / 100;
+      } else {
+        workNetTotal = Math.round((workNetTotal + (Number(row.total) || 0)) * 100) / 100;
+      }
+    }
+    if (isAdmin) {
+      for (const row of stagedNewRows) {
+        if (documentType === "order" || row.itemType !== "work" || !row.productId) continue;
+        workNetTotal = Math.round((workNetTotal + Math.round(row.quantity * row.price * 100) / 100) * 100) / 100;
+      }
+    }
+    return {
+      goodsTotal: goodsSummary.goodsNetTotal,
+      workTotal: workNetTotal,
+      discountAmount: goodsSummary.totalDiscountAmount,
+      discountPercent: goodsSummary.totalDiscountPercent,
+      grandTotal: Math.round((goodsSummary.goodsNetTotal + workNetTotal) * 100) / 100,
+    };
+  };
+
+  const applyTotalDiscountPercent = (rawPct) => {
+    if (!isAdmin) return;
+    const pct = Math.max(0, Math.min(100, Math.round(rawPct * 100) / 100));
+    clearFeedback();
+    const committedGoods = getCommittedRows().goods || [];
+    for (let fullIndex = 0; fullIndex < committedGoods.length; fullIndex += 1) {
+      const row = committedGoods[fullIndex];
+      if (row.noDiscount) continue;
+      const key = committedRowKey("goods", row, fullIndex);
+      if (stagedCommittedDeletions.has(key)) continue;
+      const p = ensureCommittedPatch("goods", row, fullIndex, key);
+      const gross = Math.round(p.price * p.quantity * 100) / 100;
+      p.discountPercent = pct;
+      p.discountAmount = Math.round(gross * pct) / 100;
+      p.discountMode = "percent";
+      pruneUnchangedCommittedPatch(key);
+    }
+    for (const row of stagedNewRows) {
+      if (documentType !== "order" && row.itemType !== "goods") continue;
+      if (!row.productId) continue;
+      const gross = Math.round(row.quantity * row.price * 100) / 100;
+      row.discountPercent = pct;
+      row.discountAmount = Math.round(gross * pct) / 100;
+      row.discountMode = "percent";
+    }
+    notify();
+  };
+
+  const applyTotalDiscountAmount = (rawAmt) => {
+    if (!isAdmin) return;
+    clearFeedback();
+    const committedGoods = getCommittedRows().goods || [];
+    const targets = [];
+    let totalGrossMinor = 0;
+
+    for (let fullIndex = 0; fullIndex < committedGoods.length; fullIndex += 1) {
+      const row = committedGoods[fullIndex];
+      if (row.noDiscount) continue;
+      const key = committedRowKey("goods", row, fullIndex);
+      if (stagedCommittedDeletions.has(key)) continue;
+      const patch = stagedCommittedUpdates.get(key);
+      const qty = patch ? patch.quantity : (Number(row.quantity) || 0);
+      const price = patch ? patch.price : (Number(row.price) || 0);
+      const grossMinor = Math.round(price * qty * 100);
+      if (grossMinor <= 0) continue;
+      totalGrossMinor += grossMinor;
+      targets.push({ kind: "committed", row, fullIndex, key, grossMinor });
+    }
+    for (const row of stagedNewRows) {
+      if (documentType !== "order" && row.itemType !== "goods") continue;
+      if (!row.productId) continue;
+      const grossMinor = Math.round(row.quantity * row.price * 100);
+      if (grossMinor <= 0) continue;
+      totalGrossMinor += grossMinor;
+      targets.push({ kind: "new", row, grossMinor });
+    }
+    if (!targets.length || totalGrossMinor <= 0) return;
+
+    const targetMinor = Math.min(totalGrossMinor, Math.max(0, Math.round(rawAmt * 100)));
+    let distributedMinor = 0;
+    let largestIdx = 0;
+    const shares = targets.map((t, idx) => {
+      if (t.grossMinor > targets[largestIdx].grossMinor) largestIdx = idx;
+      const share = Math.min(t.grossMinor, Math.floor((targetMinor * t.grossMinor) / totalGrossMinor));
+      distributedMinor += share;
+      return share;
+    });
+    const remainder = targetMinor - distributedMinor;
+    if (remainder > 0) {
+      shares[largestIdx] = Math.min(targets[largestIdx].grossMinor, shares[largestIdx] + remainder);
+    }
+
+    targets.forEach((t, idx) => {
+      const discAmt = shares[idx] / 100;
+      const discPct = t.grossMinor > 0 ? Math.round((shares[idx] / t.grossMinor) * 10000) / 100 : 0;
+      if (t.kind === "committed") {
+        const p = ensureCommittedPatch("goods", t.row, t.fullIndex, t.key);
+        p.discountAmount = discAmt;
+        p.discountPercent = discPct;
+        p.discountMode = "amount";
+        pruneUnchangedCommittedPatch(t.key);
+      } else {
+        t.row.discountAmount = discAmt;
+        t.row.discountPercent = discPct;
+        t.row.discountMode = "amount";
+        t.row.preserveOriginalPrice = discAmt > 0 ? true : t.row.preserveOriginalPrice;
+      }
+    });
+    notify();
+  };
+
+  const buildDiscountBar = (panelItemType) => {
+    if (!isAdmin || panelItemType !== "goods") return null;
+    const summary = computeGoodsDiscountSummary();
+    if (summary.discountableCount === 0) return null;
+
+    const bar = el("div", undefined, "order-discount-bar");
+    bar.dataset.orderDiscountBar = "true";
+
+    const label = el("span", "Общая скидка на товары:", "order-discount-bar__label");
+    const controls = el("div", undefined, "order-discount-bar__controls");
+
+    const pctWrap = el("label", undefined, "order-discount-inputs__field");
+    const pctInput = el("input", undefined, "order-edit-input order-edit-input--disc-total-pct");
+    pctInput.type = "number";
+    pctInput.min = "0";
+    pctInput.max = "100";
+    pctInput.step = "0.01";
+    pctInput.placeholder = "0";
+    pctInput.dataset.orderTotalDiscountPct = "true";
+    pctInput.setAttribute("aria-label", "Общая скидка, %");
+    pctInput.value = summary.totalDiscountPercent > 0 ? String(summary.totalDiscountPercent) : "";
+    pctInput.addEventListener("change", () => {
+      const val = pctInput.value.trim() === "" ? 0 : parseNonNegativeMoney(pctInput.value, 0);
+      applyTotalDiscountPercent(val);
+    });
+    pctInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const val = pctInput.value.trim() === "" ? 0 : parseNonNegativeMoney(pctInput.value, 0);
+        applyTotalDiscountPercent(val);
+      }
+    });
+    pctWrap.append(pctInput, el("span", "%", "order-discount-inputs__unit"));
+
+    const amtWrap = el("label", undefined, "order-discount-inputs__field");
+    const amtInput = el("input", undefined, "order-edit-input order-edit-input--disc-total-amt");
+    amtInput.type = "number";
+    amtInput.min = "0";
+    amtInput.step = "0.01";
+    amtInput.placeholder = "0";
+    amtInput.dataset.orderTotalDiscountAmt = "true";
+    amtInput.setAttribute("aria-label", "Общая скидка, ₽");
+    amtInput.value = summary.totalDiscountAmount > 0 ? String(summary.totalDiscountAmount) : "";
+    amtInput.addEventListener("change", () => {
+      const val = amtInput.value.trim() === "" ? 0 : parseNonNegativeMoney(amtInput.value, 0);
+      applyTotalDiscountAmount(val);
+    });
+    amtInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const val = amtInput.value.trim() === "" ? 0 : parseNonNegativeMoney(amtInput.value, 0);
+        applyTotalDiscountAmount(val);
+      }
+    });
+    amtWrap.append(amtInput, el("span", "₽", "order-discount-inputs__unit"));
+
+    controls.append(pctWrap, amtWrap);
+
+    if (summary.totalDiscountAmount > 0 || summary.totalDiscountPercent > 0) {
+      const resetBtn = el("button", "Сбросить", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+      resetBtn.type = "button";
+      resetBtn.dataset.orderTotalDiscountReset = "true";
+      resetBtn.addEventListener("click", () => applyTotalDiscountPercent(0));
+      controls.append(resetBtn);
+    }
+
+    bar.append(label, controls);
+    return bar;
+  };
+
+  // --- Barcode Scanning (Admin, matching 1C: increment existing or add new row, duplicate chooser) ---
+  const addScannedItem = (item) => {
+    const targetPanel = documentType === "order" ? "goods" : item.itemType;
+    barcodeDuplicatesPrompt = null;
+    manualScanOpen = false;
+    onSwitchTab?.(targetPanel);
+
+    // 1. If already in stagedNewRows (picked, same productId), increment quantity by +1 (as in 1C)
+    const existingNew = stagedNewRows.find((r) => !r.editingSearch && r.productId === item.id && matchPanel(r, targetPanel));
+    if (existingNew) {
+      existingNew.quantity = Math.round((existingNew.quantity + 1) * 1000) / 1000;
+      if (existingNew.discountPercent > 0 && existingNew.discountMode !== "amount") {
+        existingNew.discountAmount = Math.round(existingNew.price * existingNew.quantity * existingNew.discountPercent) / 100;
+      }
+      clipboardFeedback = {
+        tone: "info",
+        text: `Отсканировано: «${existingNew.name}» — количество увеличено до ${numberFmt.format(existingNew.quantity)}.`,
+      };
+      notify();
+      return;
+    }
+
+    // 2. If already in committed rows (not marked for deletion, not swapped), increment quantity by +1
+    const committedList = targetPanel === "work" ? (getCommittedRows().work || []) : (getCommittedRows().goods || []);
+    for (let fullIndex = 0; fullIndex < committedList.length; fullIndex += 1) {
+      const row = committedList[fullIndex];
+      const key = committedRowKey(targetPanel, row, fullIndex);
+      if (stagedCommittedDeletions.has(key)) continue;
+      const existingPatch = stagedCommittedUpdates.get(key);
+      const effProductId = existingPatch ? existingPatch.productId : row.productId;
+      if (effProductId === item.id) {
+        const p = ensureCommittedPatch(targetPanel, row, fullIndex, key);
+        p.quantity = Math.round((p.quantity + 1) * 1000) / 1000;
+        if (targetPanel !== "work" && p.discountPercent > 0 && p.discountMode !== "amount") {
+          p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+        }
+        pruneUnchangedCommittedPatch(key);
+        clipboardFeedback = {
+          tone: "info",
+          text: `Отсканировано: «${p.name}» — количество в заказе увеличено до ${numberFmt.format(p.quantity)}.`,
+        };
+        notify();
+        return;
+      }
+    }
+
+    // 3. Otherwise insert a new ready row at top of table
+    stagedNewRows.unshift({
+      localId: `row-${localSeq++}`,
+      itemType: documentType === "order" ? item.itemType : targetPanel,
+      productId: item.id,
+      existsInBase: true,
+      confirmedMissing: false,
+      editingSearch: false,
+      query: item.name,
+      name: item.name,
+      article: item.article || "",
+      stock: typeof item.stock === "number" ? item.stock : null,
+      quantity: 1,
+      price: Number(item.price) || 0,
+      performerId: "",
+      discountPercent: 0,
+      discountAmount: 0,
+      discountMode: "",
+      scannedBadge: true,
+      comment: "",
+      focusPending: false,
+    });
+    clipboardFeedback = {
+      tone: "info",
+      text: `Добавлено по штрихкоду: «${item.name}» (1 шт., ${tableMoneyFmt.format(Number(item.price) || 0)} ₽).`,
+    };
+    notify();
+  };
+
+  const handleBarcodeScan = async (rawBarcode) => {
+    if (!isAdmin) return;
+    const barcode = String(rawBarcode ?? "").trim();
+    if (!barcode) return;
+    if (barcodeScanning) return;
+    clearFeedback();
+    barcodeDuplicatesPrompt = null;
+    barcodeScanning = true;
+    clipboardFeedback = { tone: "info", text: `Поиск товара по штрихкоду «${barcode}»…` };
+    notify();
+    try {
+      const res = await fetch(`/api/repairs/${encodeURIComponent(documentId)}/scan-barcode`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcode }),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
+      });
+      const payload = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      if (!res.ok || !Array.isArray(payload?.items)) {
+        throw new Error(payload?.message || "Не удалось найти товар по штрихкоду в 1С.");
+      }
+      if (payload.items.length === 0) {
+        clipboardFeedback = {
+          tone: "warn",
+          text: `Товар со штрихкодом «${barcode}» в базе 1С не найден.`,
+        };
+        notify();
+        return;
+      }
+      if (payload.items.length === 1) {
+        addScannedItem(payload.items[0]);
+        return;
+      }
+      clipboardFeedback = null;
+      barcodeDuplicatesPrompt = { barcode, items: payload.items };
+      onSwitchTab?.("goods");
+      notify();
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+      clipboardFeedback = {
+        tone: "error",
+        text: error instanceof Error ? error.message : "Ошибка при поиске штрихкода.",
+      };
+      notify();
+    } finally {
+      barcodeScanning = false;
+    }
+  };
+
+  const toggleManualScan = () => {
+    if (!isAdmin) return;
+    manualScanOpen = !manualScanOpen;
+    notify();
+  };
+
+  const showScanFeedback = (text, tone = "warn") => {
+    if (!isAdmin || !text) return;
+    clipboardFeedback = { tone, text: String(text) };
+    notify();
+  };
+
+  const buildBarcodeBanner = ({ onOpenCamera } = {}) => {
+    if (!isAdmin) return null;
+    if (!barcodeDuplicatesPrompt && !manualScanOpen) return null;
+    const wrap = el("div", undefined, "order-barcode-bars");
+
+    if (manualScanOpen) {
+      const form = el("form", undefined, "order-barcode-manual");
+      form.dataset.orderBarcodeManual = "true";
+      const input = el("input", undefined, "order-edit-input order-barcode-manual__input");
+      input.type = "text";
+      input.placeholder = "Отсканируйте или введите штрихкод и нажмите Enter…";
+      input.setAttribute("aria-label", "Штрихкод товара");
+      input.dataset.orderBarcodeInput = "true";
+      const submit = el("button", barcodeScanning ? "Поиск…" : "Добавить", "order-edit-btn order-edit-btn--primary order-edit-btn--sm");
+      submit.type = "submit";
+      submit.disabled = barcodeScanning;
+      const closeBtn = el("button", "Скрыть", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+      closeBtn.type = "button";
+      closeBtn.addEventListener("click", () => {
+        manualScanOpen = false;
+        notify();
+      });
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const code = input.value.trim();
+        if (!code) return;
+        void handleBarcodeScan(code);
+      });
+      if (typeof onOpenCamera === "function") {
+        const camBtn = el("button", "Камера", "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+        camBtn.type = "button";
+        camBtn.dataset.orderBarcodeCamera = "true";
+        camBtn.disabled = barcodeScanning;
+        camBtn.addEventListener("click", () => onOpenCamera(camBtn));
+        form.append(input, submit, camBtn, closeBtn);
+      } else {
+        form.append(input, submit, closeBtn);
+      }
+      wrap.append(form);
+      queueMicrotask(() => input.focus());
+    }
+
+    if (barcodeDuplicatesPrompt) {
+      const box = el("div", undefined, "order-paste-prompt order-barcode-dups");
+      box.dataset.orderBarcodeDuplicates = "true";
+      const head = el("div", undefined, "order-barcode-dups__head");
+      head.append(el("strong", `По штрихкоду «${barcodeDuplicatesPrompt.barcode}» найдено несколько товаров — выберите нужный:`));
+      const cancelBtn = el("button", "Отмена", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", () => {
+        barcodeDuplicatesPrompt = null;
+        notify();
+      });
+      head.append(cancelBtn);
+      const list = el("div", undefined, "order-barcode-dups__list");
+      for (const item of barcodeDuplicatesPrompt.items) {
+        const btn = el("button", undefined, "order-composer__option");
+        btn.type = "button";
+        const main = el("span", undefined, "order-composer__option-main");
+        main.append(el("span", item.name, "order-composer__option-name"));
+        if (!hideArticles && item.article) main.append(el("span", `Арт. ${item.article}`, "order-composer__option-meta"));
+        const right = el("span", undefined, "order-composer__option-right");
+        if (typeof item.stock === "number") {
+          right.append(el(
+            "span",
+            item.stock > 0 ? `Ост.: ${numberFmt.format(item.stock)}` : "Нет",
+            item.stock > 0 ? "order-composer__stock order-composer__stock--in" : "order-composer__stock order-composer__stock--out",
+          ));
+        }
+        right.append(el("span", moneyFmt.format(item.price || 0), "order-composer__price"));
+        btn.append(main, right);
+        btn.addEventListener("click", () => addScannedItem(item));
+        list.append(btn);
+      }
+      box.append(head, list);
+      wrap.append(box);
+    }
+
+    return wrap;
+  };
+
+  const ensureCommittedPatch = (panelItemType, row, fullIndex, key) => {
+    let patch = stagedCommittedUpdates.get(key);
+    if (!patch) {
+      const origQty = panelItemType === "work"
+        ? (row.multiplier > 0 ? row.multiplier : (row.hours > 0 ? row.hours : 1))
+        : (Number(row.quantity) || 1);
+      patch = {
+        itemType: panelItemType,
+        rowId: row.rowId || "",
+        lineNumber: row.lineNumber || (fullIndex + 1),
+        origProductId: row.productId || "",
+        origPrice: Number(row.price) || 0,
+        origQuantity: origQty,
+        origPerformerId: row.performerId || "",
+        origDiscountPercent: Number(row.discountPercent) || 0,
+        origDiscountAmount: Number(row.discountAmount) || 0,
+        productId: row.productId || "",
+        name: row.name,
+        article: row.article || "",
+        stock: row.stock,
+        quantity: origQty,
+        price: Number(row.price) || 0,
+        performerId: row.performerId || "",
+        performerName: row.performer || "",
+        discountPercent: Number(row.discountPercent) || 0,
+        discountAmount: Number(row.discountAmount) || 0,
+        discountMode: "",
+        changedProduct: false,
+      };
+      stagedCommittedUpdates.set(key, patch);
+    }
+    return patch;
+  };
+
+  const pruneUnchangedCommittedPatch = (key) => {
+    const patch = stagedCommittedUpdates.get(key);
+    if (!patch) return;
+    const sameProduct = !patch.changedProduct;
+    const samePrice = Math.abs(patch.price - patch.origPrice) < 0.005;
+    const sameQty = Math.abs(patch.quantity - patch.origQuantity) < 0.0001;
+    const samePerf = (patch.performerId || "") === (patch.origPerformerId || "");
+    const sameDiscPct = Math.abs((patch.discountPercent || 0) - (patch.origDiscountPercent || 0)) < 0.005;
+    const sameDiscAmt = Math.abs((patch.discountAmount || 0) - (patch.origDiscountAmount || 0)) < 0.005;
+    if (sameProduct && samePrice && sameQty && samePerf && sameDiscPct && sameDiscAmt) {
+      stagedCommittedUpdates.delete(key);
+    }
+  };
+
+  const buildCommittedTableRow = (panelItemType, row, fullIndex, columnSpecs, renderDefaultCellValue) => {
+    const key = committedRowKey(panelItemType, row, fullIndex);
+    const isDeleting = stagedCommittedDeletions.has(key);
+    const patch = stagedCommittedUpdates.get(key) || null;
+    const serverCorr = findServerCorrectionForRow(panelItemType, row, fullIndex);
+    const isEditing = canEdit && editingCommittedKey === key && !isDeleting;
+    const isSelected = Boolean(isAdmin && selectedCommittedKeys[panelItemType]?.has(key));
+    const isWorkRow = panelItemType === "work";
+
+    const tr = el("tr", undefined, "order-committed-row");
+    tr.setAttribute("role", "row");
+    tr.dataset.committedRowKey = key;
+    if (row.returnDays != null && row.returnDays <= 5) tr.classList.add("repair-order-return-urgent");
+    if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
+    if (isDeleting) tr.classList.add("is-removing");
+    else if (isEditing) tr.classList.add("is-editing");
+    else if (patch) tr.classList.add(isMechanic ? "is-mechanic-correction" : "is-edited");
+    else if (serverCorr) tr.classList.add("is-mechanic-correction");
+
+    const effPrice = patch ? patch.price : (Number(row.price) || 0);
+    const effQty = patch
+      ? patch.quantity
+      : (isWorkRow ? (row.multiplier > 0 ? row.multiplier : (row.hours > 0 ? row.hours : 1)) : (Number(row.quantity) || 1));
+    const effPerformerId = patch ? patch.performerId : (row.performerId || "");
+    const effPerformerName = patch ? patch.performerName : (row.performer || "");
+    const effName = patch ? patch.name : row.name;
+    const effArticle = patch ? patch.article : (row.article || "");
+
+    const calcEffTotal = () => {
+      const p = stagedCommittedUpdates.get(key);
+      if (!p) return Number(row.total) || 0;
+      const mult = isWorkRow ? ((row.hours > 0 ? row.hours : 1) * p.quantity) : p.quantity;
+      const gross = Math.round(p.price * mult * 100) / 100;
+      const disc = p.discountMode === "amount"
+        ? Math.min(p.discountAmount || 0, gross)
+        : (p.discountPercent > 0
+          ? Math.round(gross * p.discountPercent) / 100
+          : Math.min(p.discountAmount || 0, gross));
+      return Math.max(0, Math.round((gross - disc) * 100) / 100);
+    };
+
+    let priceInputRef = null;
+    let totalInputRef = null;
+    const sumSpan = el("span", tableMoneyFmt.format(calcEffTotal()));
+    const syncSum = () => {
+      const t = calcEffTotal();
+      if (totalInputRef) totalInputRef.value = String(t);
+      else sumSpan.textContent = tableMoneyFmt.format(t);
+    };
+
+    for (const [index, col] of columnSpecs.entries()) {
+      if (col.key === "name") {
+        if (isEditing) {
+          const editProxy = {
+            localId: `committed-edit-${key}`,
+            itemType: panelItemType,
+            query: effName,
+            name: effName,
+            productId: patch?.productId || row.productId || null,
+            existsInBase: true,
+            focusPending: false,
+          };
+          const searchNode = buildRowCatalogSearch(editProxy, tr, {
+            showTypeSwitch: false,
+            onPickCatalog(item) {
+              clearFeedback();
+              cleanupRowSearch(editProxy.localId);
+              cleanupRowUi(editProxy.localId);
+              const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+              p.productId = item.id;
+              p.name = item.name;
+              p.article = item.article || "";
+              p.stock = typeof item.stock === "number" ? item.stock : p.stock;
+              p.price = Number(item.price) || p.price;
+              p.changedProduct = p.productId !== p.origProductId;
+              pruneUnchangedCommittedPatch(key);
+              notify();
+            },
+            onQueryInput() {
+              // Keep current productId until user selects a replacement from catalog
+            },
+          });
+          tr.append(buildCell(col, index, searchNode));
+          continue;
+        }
+
+        const cell = el("th", undefined, col.className);
+        cell.setAttribute("role", "rowheader");
+        cell.scope = "row";
+        cell.setAttribute("aria-label", effName);
+        cell.classList.add("repair-order-line-name");
+        if (row.awaitingDelivery === true) cell.title = "Ожидает поставки по заказ-наряду";
+
+        const wrap = el("div", undefined, "order-committed-name-wrap");
+        if (isAdmin) {
+          const checkWrap = el("label", undefined, "order-draft-row__check order-committed-row__check");
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = isSelected;
+          cb.disabled = isDeleting;
+          cb.dataset.orderCommittedCheck = key;
+          cb.setAttribute("aria-label", `Выбрать позицию ${effName}`);
+          cb.addEventListener("change", () => toggleSelectCommitted(panelItemType, key, cb.checked));
+          checkWrap.append(cb);
+          wrap.append(checkWrap);
+        }
+
+        const contentWrap = el("div", undefined, "order-committed-name-content");
+        const titleLine = el("div", undefined, "order-draft-row__title-line");
+        if (patch && patch.changedProduct) {
+          titleLine.append(el("span", effName, "order-draft-row__name"));
+        } else {
+          const defaultNameNode = renderDefaultCellValue(col, row);
+          const nameHolder = el("span", undefined, "order-committed-name-main");
+          nameHolder.append(defaultNameNode || missingDash);
+          titleLine.append(nameHolder);
+        }
+        if (isDeleting) {
+          titleLine.append(el(
+            "span",
+            isMechanic ? "Запрос на удаление · не сохранён" : "Будет удалён",
+            "order-draft-badge order-draft-badge--reject",
+          ));
+        } else if (patch) {
+          titleLine.append(el(
+            "span",
+            isMechanic ? "Корректировка · не сохранена" : "Изменено",
+            isMechanic ? "order-draft-badge order-draft-badge--pending" : "order-draft-badge order-draft-badge--linked",
+          ));
+        } else if (serverCorr) {
+          titleLine.append(el(
+            "span",
+            serverCorr.draftAction === "delete" ? "Есть запрос на удаление" : "Есть корректировка",
+            serverCorr.draftAction === "delete" ? "order-draft-badge order-draft-badge--missing" : "order-draft-badge order-draft-badge--pending",
+          ));
+        }
+        contentWrap.append(titleLine);
+        wrap.append(contentWrap);
+        cell.append(wrap);
+        tr.append(cell);
+      } else if (col.key === "article") {
+        if (patch && patch.changedProduct) {
+          tr.append(buildCell(col, index, (!hideArticles && effArticle) ? effArticle : missingDash, { hideEmptyOnMobile: true }));
+        } else {
+          const cell = buildCell(col, index, renderDefaultCellValue(col, row) || missingDash);
+          if (col.showOnMobile && !col.showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
+          tr.append(cell);
+        }
+      } else if (col.key === "performer") {
+        if (isEditing && performers.length > 0) {
+          const combo = buildPerformerCombobox(effPerformerId, (val, labelName) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            p.performerId = val;
+            p.performerName = labelName;
+            pruneUnchangedCommittedPatch(key);
+            notifySaveBar();
+          }, { panelItemType, fallbackName: effPerformerName });
+          tr.append(buildCell(col, index, combo));
+        } else {
+          const dispPerf = patch ? (effPerformerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash);
+          tr.append(buildCell(col, index, dispPerf));
+        }
+      } else if (col.key === "price") {
+        if (isEditing) {
+          const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
+          priceInput.type = "number";
+          priceInput.min = "0";
+          priceInput.step = "0.01";
+          priceInput.dataset.orderCommittedPrice = key;
+          priceInput.setAttribute("aria-label", "Цена");
+          priceInput.value = String(effPrice);
+          priceInputRef = priceInput;
+          const applyPrice = (normalize) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            p.price = parseNonNegativeMoney(priceInput.value, p.price);
+            if (normalize) priceInput.value = String(p.price);
+            if (!isWorkRow && p.discountPercent > 0 && p.discountMode !== "amount") {
+              p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+            }
+            pruneUnchangedCommittedPatch(key);
+            syncSum();
+            notifySaveBar();
+          };
+          priceInput.addEventListener("input", () => applyPrice(false));
+          priceInput.addEventListener("change", () => applyPrice(true));
+          tr.append(buildCell(col, index, priceInput));
+        } else {
+          const priceText = tableMoneyFmt.format(effPrice);
+          const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
+          const priceNode = isBlue ? el("span", priceText, "order-supplier-price") : priceText;
+          if (isBlue) priceNode.title = "Цена из заказа поставщика";
+          tr.append(buildCell(col, index, priceNode));
+        }
+      } else if (col.key === "quantity" || col.key === "multiplier") {
+        if (isEditing) {
+          const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
+          qtyInput.type = "number";
+          qtyInput.min = "0.001";
+          qtyInput.step = "any";
+          qtyInput.dataset.orderCommittedQty = key;
+          qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
+          qtyInput.value = String(effQty);
+          const applyQty = (normalize) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            p.quantity = parsePositiveNumber(qtyInput.value, p.quantity);
+            if (normalize) qtyInput.value = String(p.quantity);
+            if (!isWorkRow && p.discountPercent > 0 && p.discountMode !== "amount") {
+              p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+            }
+            pruneUnchangedCommittedPatch(key);
+            syncSum();
+            notifySaveBar();
+          };
+          qtyInput.addEventListener("input", () => applyQty(false));
+          qtyInput.addEventListener("change", () => applyQty(true));
+          tr.append(buildCell(col, index, qtyInput));
+        } else {
+          tr.append(buildCell(col, index, numberFmt.format(effQty)));
+        }
+      } else if (col.key === "discount") {
+        if (isAdmin && isEditing && !isWorkRow) {
+          const discBox = buildDiscountInputs({
+            getGross: () => {
+              const p = stagedCommittedUpdates.get(key);
+              const q = p ? p.quantity : effQty;
+              const pr = p ? p.price : effPrice;
+              return Math.round(q * pr * 100) / 100;
+            },
+            getPct: () => Number(stagedCommittedUpdates.get(key)?.discountPercent ?? row.discountPercent) || 0,
+            getAmt: () => Number(stagedCommittedUpdates.get(key)?.discountAmount ?? row.discountAmount) || 0,
+            pctAttr: "data-order-committed-discount-pct",
+            amtAttr: "data-order-committed-discount-amt",
+            onChange({ discountPercent, discountAmount, discountMode }) {
+              clearFeedback();
+              const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+              p.discountPercent = discountPercent;
+              p.discountAmount = discountAmount;
+              p.discountMode = discountMode;
+              pruneUnchangedCommittedPatch(key);
+              syncSum();
+              notifySaveBar();
+            },
+          });
+          tr.append(buildCell(col, index, discBox));
+        } else {
+          const dPct = Number(patch ? patch.discountPercent : row.discountPercent) || 0;
+          const dAmt = Number(patch ? patch.discountAmount : row.discountAmount) || 0;
+          const parts = [];
+          if (dPct > 0) parts.push(`${numberFmt.format(dPct)}%`);
+          if (dAmt > 0) parts.push(tableMoneyFmt.format(dAmt));
+          const text = parts.length ? parts.join(" / ") : missingDash;
+          if (isAdmin && !isWorkRow && !isDeleting) {
+            const discBtn = el("button", text, "order-discount-cell-trigger");
+            discBtn.type = "button";
+            discBtn.dataset.orderCommittedDiscountBtn = key;
+            discBtn.title = "Изменить скидку строки";
+            discBtn.setAttribute("aria-label", `Изменить скидку для ${effName}`);
+            discBtn.addEventListener("click", () => {
+              clearFeedback();
+              if (editingCommittedKey && editingCommittedKey !== key) {
+                cleanupRowSearch(`committed-edit-${editingCommittedKey}`);
+                cleanupRowUi(`committed-edit-${editingCommittedKey}`);
+              }
+              editingCommittedKey = key;
+              notify();
+            });
+            tr.append(buildCell(col, index, discBtn, { hideEmptyOnMobile: false }));
+          } else {
+            tr.append(buildCell(col, index, text, { hideEmptyOnMobile: !parts.length }));
+          }
+        }
+      } else if (col.key === "total") {
+        if (isEditing && isWorkRow) {
+          const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+          totalInput.type = "number";
+          totalInput.min = "0";
+          totalInput.step = "0.01";
+          totalInput.dataset.orderCommittedTotal = key;
+          totalInput.setAttribute("aria-label", "Сумма");
+          totalInput.value = String(calcEffTotal());
+          totalInputRef = totalInput;
+          const applyTotal = (normalize) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            const nextTotal = parseNonNegativeMoney(totalInput.value, calcEffTotal());
+            if (normalize) totalInput.value = String(nextTotal);
+            const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
+            p.price = Math.round((nextTotal / mult) * 100) / 100;
+            if (priceInputRef) priceInputRef.value = String(p.price);
+            pruneUnchangedCommittedPatch(key);
+            notifySaveBar();
+          };
+          totalInput.addEventListener("input", () => applyTotal(false));
+          totalInput.addEventListener("change", () => applyTotal(true));
+          tr.append(buildCell(col, index, totalInput));
+        } else {
+          tr.append(buildCell(col, index, sumSpan));
+        }
+      } else if (col.key === "actions") {
+        const endActions = el("div", undefined, "order-inline-row__end-actions");
+        if (canEdit) {
+          if (isDeleting) {
+            const restoreBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+            restoreBtn.type = "button";
+            restoreBtn.dataset.orderCommittedRestore = key;
+            restoreBtn.title = "Отменить удаление";
+            restoreBtn.setAttribute("aria-label", "Отменить удаление");
+            restoreBtn.addEventListener("click", () => {
+              clearFeedback();
+              stagedCommittedDeletions.delete(key);
+              notify();
+            });
+            endActions.append(restoreBtn);
+          } else {
+            if (isEditing) {
+              const doneBtn = el("button", "✓", "order-inline-icon-btn order-inline-icon-btn--done order-inline-icon-btn--compact");
+              doneBtn.type = "button";
+              doneBtn.dataset.orderCommittedDone = key;
+              doneBtn.title = "Завершить редактирование";
+              doneBtn.setAttribute("aria-label", "Завершить редактирование");
+              doneBtn.addEventListener("mousedown", (e) => e.preventDefault());
+              doneBtn.addEventListener("click", () => {
+                cleanupRowSearch(`committed-edit-${key}`);
+                cleanupRowUi(`committed-edit-${key}`);
+                pruneUnchangedCommittedPatch(key);
+                editingCommittedKey = null;
+                notify();
+              });
+              endActions.append(doneBtn);
+            } else {
+              const editBtn = el("button", undefined, "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+              editBtn.type = "button";
+              editBtn.dataset.orderCommittedEdit = key;
+              editBtn.title = isMechanic ? "Предложить корректировку строки" : "Редактировать строку";
+              editBtn.setAttribute("aria-label", isMechanic ? "Предложить корректировку строки" : "Редактировать строку");
+              editBtn.append(editIconSvg());
+              editBtn.addEventListener("click", () => {
+                clearFeedback();
+                if (editingCommittedKey && editingCommittedKey !== key) {
+                  cleanupRowSearch(`committed-edit-${editingCommittedKey}`);
+                  cleanupRowUi(`committed-edit-${editingCommittedKey}`);
+                }
+                editingCommittedKey = key;
+                notify();
+              });
+              endActions.append(editBtn);
+            }
+            if (patch) {
+              const revertBtn = el("button", "↩", "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+              revertBtn.type = "button";
+              revertBtn.dataset.orderCommittedRevert = key;
+              revertBtn.title = "Отменить правки строки";
+              revertBtn.setAttribute("aria-label", "Отменить правки строки");
+              revertBtn.addEventListener("mousedown", (e) => e.preventDefault());
+              revertBtn.addEventListener("click", () => {
+                clearFeedback();
+                if (editingCommittedKey === key) {
+                  cleanupRowSearch(`committed-edit-${key}`);
+                  cleanupRowUi(`committed-edit-${key}`);
+                  editingCommittedKey = null;
+                }
+                stagedCommittedUpdates.delete(key);
+                notify();
+              });
+              endActions.append(revertBtn);
+            }
+            const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
+            removeBtn.type = "button";
+            removeBtn.dataset.orderCommittedDelete = key;
+            removeBtn.title = isMechanic ? "Предложить удаление строки" : "Удалить строку из заказа";
+            removeBtn.setAttribute("aria-label", isMechanic ? "Предложить удаление строки" : "Удалить строку из заказа");
+            removeBtn.addEventListener("mousedown", (e) => e.preventDefault());
+            removeBtn.addEventListener("click", () => {
+              clearFeedback();
+              if (editingCommittedKey === key) {
+                cleanupRowSearch(`committed-edit-${key}`);
+                cleanupRowUi(`committed-edit-${key}`);
+                editingCommittedKey = null;
+              }
+              selectedCommittedKeys[panelItemType]?.delete(key);
+              stagedCommittedDeletions.set(key, {
+                itemType: panelItemType,
+                rowId: row.rowId || "",
+                lineNumber: row.lineNumber || (fullIndex + 1),
+                productId: row.productId || "",
+                name: row.name,
+                article: row.article || "",
+                quantity: isWorkRow ? (row.multiplier || row.hours || 1) : (Number(row.quantity) || 1),
+                price: Number(row.price) || 0,
+              });
+              notify();
+            });
+            endActions.append(removeBtn);
+          }
+        }
+        tr.append(buildCell(col, index, endActions, { hideEmptyOnMobile: !canEdit }));
+      } else {
+        const cell = buildCell(col, index, renderDefaultCellValue(col, row) || missingDash);
+        if (col.showOnMobile && !col.showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
+        tr.append(cell);
+      }
+    }
+
+    return tr;
+  };
+
+  // --- Atomic Save («Сохранить») ---
+  const save = async () => {
+    if (!canEdit || !isDirty() || saving) return;
+    if (isAdmin && !hasOneCUser) {
+      saveError = "Для администратора укажите пользователя 1С в настройках, чтобы сохранять и проводить заказы.";
+      notifySaveBar();
+      return;
+    }
+    const incompleteAdmin = getIncompleteAdminRows();
+    if (incompleteAdmin.length > 0) {
+      saveError = `Выберите позицию из 1С или создайте её для строки «${incompleteAdmin[0].query.trim()}» (или уберите строку).`;
+      notifySaveBar();
+      return;
+    }
+
+    saving = true;
+    clearFeedback();
+    notifySaveBar();
+
+    try {
+      const validNew = getValidNewRows();
+      if (isMechanic) {
+        const add = validNew.map((d) => ({
+          itemType: d.itemType,
+          productId: d.productId,
+          name: d.name.trim(),
+          ...(d.article ? { article: d.article } : {}),
+          quantity: d.quantity,
+          price: d.price,
+          ...(d.performerId ? { performerId: d.performerId } : {}),
+          ...(d.comment?.trim() ? { comment: d.comment.trim() } : {}),
+        }));
+        const update = [...stagedDraftUpdates.entries()]
+          .filter(([id]) => !stagedDraftRemovals.has(id))
+          .map(([id, patch]) => ({
+            id,
+            ...(patch.productId !== undefined ? { productId: patch.productId } : {}),
+            ...(patch.name !== undefined ? { name: patch.name } : {}),
+            ...(patch.article !== undefined ? { article: patch.article } : {}),
+            quantity: patch.quantity,
+            ...(patch.price !== undefined ? { price: patch.price } : {}),
+            ...(patch.performerId !== undefined ? { performerId: patch.performerId } : {}),
+            ...(patch.comment ? { comment: patch.comment } : {}),
+          }));
+        const remove = [...stagedDraftRemovals];
+
+        // Convert mechanic's committed-row corrections & deletions into server draft records (edit / delete)
+        for (const [key, patch] of stagedCommittedUpdates.entries()) {
+          if (stagedCommittedDeletions.has(key)) continue;
+          const existingCorr = serverDrafts.find((d) => (d.draftAction === "edit" || d.draftAction === "delete")
+            && ((patch.rowId && d.targetRowId === patch.rowId) || (!d.targetRowId && patch.lineNumber && d.targetLineNumber === patch.lineNumber))
+            && matchPanel(d, patch.itemType));
+          if (existingCorr && !stagedDraftRemovals.has(existingCorr.id)) {
+            update.push({
+              id: existingCorr.id,
+              draftAction: "edit",
+              ...(patch.productId ? { productId: patch.productId } : {}),
+              name: patch.name,
+              ...(patch.article ? { article: patch.article } : {}),
+              quantity: patch.quantity,
+              price: patch.price,
+              ...(patch.itemType === "work" ? { performerId: patch.performerId || "" } : {}),
+              ...(patch.rowId ? { targetRowId: patch.rowId } : {}),
+              ...(patch.lineNumber ? { targetLineNumber: patch.lineNumber } : {}),
+            });
+          } else {
+            add.push({
+              itemType: patch.itemType,
+              draftAction: "edit",
+              ...(patch.productId ? { productId: patch.productId } : {}),
+              name: patch.name,
+              ...(patch.article ? { article: patch.article } : {}),
+              quantity: patch.quantity,
+              price: patch.price,
+              ...(patch.itemType === "work" && patch.performerId ? { performerId: patch.performerId } : {}),
+              ...(patch.rowId ? { targetRowId: patch.rowId } : {}),
+              ...(patch.lineNumber ? { targetLineNumber: patch.lineNumber } : {}),
+            });
+          }
+        }
+        for (const del of stagedCommittedDeletions.values()) {
+          const existingCorr = serverDrafts.find((d) => (d.draftAction === "edit" || d.draftAction === "delete")
+            && ((del.rowId && d.targetRowId === del.rowId) || (!d.targetRowId && del.lineNumber && d.targetLineNumber === del.lineNumber))
+            && matchPanel(d, del.itemType));
+          if (existingCorr && !stagedDraftRemovals.has(existingCorr.id)) {
+            update.push({
+              id: existingCorr.id,
+              draftAction: "delete",
+              name: del.name || existingCorr.name,
+              quantity: del.quantity || 1,
+              price: del.price || 0,
+              ...(del.rowId ? { targetRowId: del.rowId } : {}),
+              ...(del.lineNumber ? { targetLineNumber: del.lineNumber } : {}),
+            });
+          } else {
+            add.push({
+              itemType: del.itemType,
+              draftAction: "delete",
+              ...(del.productId ? { productId: del.productId } : {}),
+              name: del.name || "Строка заказа",
+              ...(del.article ? { article: del.article } : {}),
+              quantity: del.quantity || 1,
+              price: del.price || 0,
+              ...(del.rowId ? { targetRowId: del.rowId } : {}),
+              ...(del.lineNumber ? { targetLineNumber: del.lineNumber } : {}),
+            });
+          }
+        }
+
+        const res = await fetch(`/api/repairs/${encodeURIComponent(documentId)}/drafts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ add, update, remove }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+        });
+        const payload = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          throw new Error(payload?.message || "Не удалось сохранить черновики в 1С.");
+        }
+        syncFromServer(payload.drafts);
+        saveSuccess = "Черновики сохранены.";
+        onSaved?.({
+          kind: "drafts",
+          drafts: payload.drafts,
+          draftsCount: payload.draftsCount,
+          missingDraftsCount: payload.missingDraftsCount,
+          card: payload.card,
+        });
+      } else {
+        const addItems = validNew.map((item) => ({
+          itemType: item.itemType,
+          productId: item.productId,
+          quantity: item.quantity,
+          price: item.price,
+          ...(item.performerId ? { performerId: item.performerId } : {}),
+          ...(item.discountPercent > 0 ? { discountPercent: item.discountPercent } : {}),
+          ...(item.discountAmount > 0 ? { discountAmount: item.discountAmount } : {}),
+          ...(item.priceFromSupplierOrder ? { priceFromSupplierOrder: true } : {}),
+          ...(item.preserveOriginalPrice ? { preserveOriginalPrice: true } : {}),
+        }));
+        const updateItems = [];
+        for (const [key, patch] of stagedCommittedUpdates.entries()) {
+          if (stagedCommittedDeletions.has(key)) continue;
+          const discChanged = patch.itemType !== "work" && (
+            Math.abs((patch.discountPercent || 0) - (patch.origDiscountPercent || 0)) >= 0.005
+            || Math.abs((patch.discountAmount || 0) - (patch.origDiscountAmount || 0)) >= 0.005
+          );
+          const entry = {
+            itemType: patch.itemType,
+            ...(patch.rowId ? { rowId: patch.rowId } : {}),
+            ...(patch.lineNumber ? { lineNumber: patch.lineNumber } : {}),
+            ...(patch.changedProduct && patch.productId ? { productId: patch.productId } : {}),
+            ...(Math.abs(patch.quantity - patch.origQuantity) >= 0.0001 ? { quantity: patch.quantity } : {}),
+            ...(Math.abs(patch.price - patch.origPrice) >= 0.005 ? { price: patch.price } : {}),
+            ...(patch.itemType === "work" && (patch.performerId || "") !== (patch.origPerformerId || "")
+              ? { performerId: patch.performerId || "" }
+              : {}),
+            ...(discChanged ? {
+              discountPercent: patch.discountPercent || 0,
+              discountAmount: patch.discountAmount || 0,
+              ...(patch.discountMode ? { discountMode: patch.discountMode } : {}),
+            } : {}),
+          };
+          if (entry.productId !== undefined || entry.quantity !== undefined || entry.price !== undefined
+            || entry.performerId !== undefined || entry.discountPercent !== undefined || entry.discountAmount !== undefined) {
+            updateItems.push(entry);
+          }
+        }
+        const deleteItems = [...stagedCommittedDeletions.values()].map((item) => ({
+          itemType: item.itemType,
+          ...(item.rowId ? { rowId: item.rowId } : {}),
+          ...(item.lineNumber ? { lineNumber: item.lineNumber } : {}),
+        }));
+        const approveDrafts = [];
+        const rejectDraftIds = [];
+        const linkDrafts = [];
+        for (const draft of serverDrafts) {
+          const dec = adminDraftDecisions.get(draft.id);
+          if (!dec) continue;
+          if (dec.mode === "approve") {
+            const draftAction = draft.draftAction || "add";
+            const productId = effectiveDraftProductId(draft);
+            if (draftAction === "add" && !productId) {
+              throw new Error(`Позиция «${draft.name}» отсутствует в базе 1С. Создайте или подберите её перед подтверждением.`);
+            }
+            approveDrafts.push({
+              draftId: draft.id,
+              ...(productId ? { productId } : {}),
+              quantity: dec.quantity,
+              price: dec.price,
+              ...(dec.performerId ? { performerId: dec.performerId } : {}),
+            });
+          } else if (dec.mode === "reject") {
+            rejectDraftIds.push(draft.id);
+          } else if (dec.linkedProduct?.id) {
+            linkDrafts.push({
+              draftId: draft.id,
+              productId: dec.linkedProduct.id,
+            });
+          }
+        }
+        const res = await fetch(`/api/repairs/${encodeURIComponent(documentId)}/apply`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            addItems,
+            ...(updateItems.length ? { updateItems } : {}),
+            ...(deleteItems.length ? { deleteItems } : {}),
+            approveDrafts,
+            rejectDraftIds,
+            linkDrafts,
+          }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+        });
+        const payload = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          throw new Error(payload?.message || "Не удалось сохранить и провести заказ в 1С.");
+        }
+        syncFromServer(payload.drafts);
+        saveSuccess = payload.posted
+          ? "Изменения сохранены, заказ проведён в 1С."
+          : "Изменения по черновикам сохранены.";
+        onSaved?.({
+          kind: "apply",
+          posted: payload.posted,
+          details: payload.details,
+          drafts: payload.drafts,
+          draftsCount: payload.draftsCount,
+          missingDraftsCount: payload.missingDraftsCount,
+          card: payload.card,
+        });
+      }
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+      saveError = error?.name === "TimeoutError"
+        ? "1С не ответила вовремя при сохранении."
+        : (error instanceof Error ? error.message : "Не удалось сохранить изменения.");
+    } finally {
+      if (!controller.signal.aborted) {
+        saving = false;
+        notifySaveBar();
+      }
+    }
+  };
+
+  // --- Sticky Save Bar (mounted in dialog footer) ---
+  const renderSaveBar = (container) => {
+    container.replaceChildren();
+    const dirty = isDirty();
+    if (!canEdit || (!dirty && !saveError && !saveSuccess && !(isAdmin && !hasOneCUser && serverDrafts.length > 0))) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+
+    if (saveError) {
+      const err = el("p", saveError, "order-save-bar__feedback order-save-bar__feedback--error");
+      err.setAttribute("role", "alert");
+      container.append(err);
+    } else if (saveSuccess && !dirty) {
+      const ok = el("p", saveSuccess, "order-save-bar__feedback order-save-bar__feedback--success");
+      ok.setAttribute("role", "status");
+      container.append(ok);
+    }
+
+    if (isAdmin && !hasOneCUser && (dirty || serverDrafts.length > 0)) {
+      const warn = el("p", "Для проведения заказов в 1С укажите вашего пользователя 1С в настройках аккаунта.", "order-save-bar__feedback order-save-bar__feedback--warn");
+      container.append(warn);
+    }
+
+    if (!dirty) return;
+
+    const willPost = isAdmin && willPostToOneC();
+    const row = el("div", undefined, "order-save-bar__row");
+    const info = el("div", undefined, "order-save-bar__info");
+    info.append(el("strong", pendingSummary(), "order-save-bar__summary"));
+    if (willPost) {
+      info.append(el("span", "Документ будет проведён в 1С", "order-save-bar__note"));
+    } else if (isMechanic) {
+      info.append(el("span", "Изменения сохранятся как черновики на проверку администратору", "order-save-bar__note"));
+    }
+
+    const actions = el("div", undefined, "order-save-bar__actions");
+    const cancelBtn = el("button", "Отменить", "order-edit-btn order-edit-btn--ghost");
+    cancelBtn.type = "button";
+    cancelBtn.disabled = saving;
+    cancelBtn.addEventListener("click", resetChanges);
+
+    const submitLabel = willPost
+      ? (saving ? "Проводим…" : "Провести")
+      : (saving ? "Сохраняем…" : "Сохранить");
+    const saveBtn = el("button", submitLabel, "order-save-bar__submit");
+    saveBtn.type = "button";
+    saveBtn.dataset.orderSaveBtn = "true";
+    saveBtn.disabled = saving || (isAdmin && !hasOneCUser);
+    saveBtn.addEventListener("click", () => void save());
+
+    actions.append(cancelBtn, saveBtn);
+    row.append(info, actions);
+    container.append(row);
+  };
+
+  const destroy = () => {
+    controller.abort();
+    cleanupAllRowSearches();
+  };
+
+  return {
+    canEdit,
+    isAdmin,
+    isMechanic,
+    isDirty,
+    tabDraftCounts,
+    hasEditableRows,
+    addNewRow,
+    getClipboardInfo,
+    startPaste,
+    handleBarcodeScan,
+    toggleManualScan,
+    showScanFeedback,
+    buildBarcodeBanner,
+    buildDiscountBar,
+    computeLiveTotals,
+    getCommittedSelectionStats,
+    toggleSelectAllCommitted,
+    buildCommittedBulkBar,
+    buildPastePromptBar,
+    buildCommittedTableRow,
+    buildDraftsBulkBar,
+    buildInlineTableRows,
+    renderSaveBar,
+    destroy,
+  };
+}

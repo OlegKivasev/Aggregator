@@ -1,0 +1,697 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
+import { createAggregatorServer } from "../src/backend/http/create-server.ts";
+
+const secret = "isolated-order-items-and-drafts-secret";
+const json = (data, headers = {}) => ({
+  headers: { "Content-Type": "application/json", ...headers },
+  body: JSON.stringify(data),
+});
+
+async function withServer(run) {
+  const dir = await mkdtemp(join(tmpdir(), "order-items-drafts-"));
+  const previous = [process.env.GARAGE_DB_PATH, process.env.ONEC_REPAIRS_INTEGRATION_SECRET];
+  const dbPath = process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = secret;
+  const auth = new UserAuthService(dbPath, "Администратор", "test-admin-password");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  try {
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const request = async (path, init) => {
+      try {
+        return await fetch(`${origin}${path}`, init);
+      } catch (error) {
+        throw new Error(`Fetch ${init?.method ?? "GET"} ${path} failed: ${error?.cause?.message || error?.message}`, { cause: error });
+      }
+    };
+    const login = async (fio, password = "test-admin-password") => {
+      const response = await request("/api/auth/login", { method: "POST", ...json({ fio, password }) });
+      assert.equal(response.status, 200);
+      return { Cookie: response.headers.get("set-cookie").split(";")[0] };
+    };
+    const sendCard = (card) => request("/api/integration/1c/repairs", {
+      method: "POST",
+      ...json(card, { Authorization: `Bearer ${secret}` }),
+    });
+    await run({ request, login, sendCard, dbPath });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    if (previous[0] === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previous[0];
+    if (previous[1] === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previous[1];
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workflow, and admin permanent apply with posting", async () => {
+  await withServer(async ({ request, login, sendCard }) => {
+    const adminCookie = await login("Администратор");
+    const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}, adminCookie) })).json()).token;
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+
+    const claimStock = async (version, waitSeconds = 0) => {
+      const response = await request(`/api/integration/1c/nomenclature/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: workerHeaders });
+      assert.equal(response.status, 200);
+      return (await response.json()).request;
+    };
+    const completeStock = async (job, orderEdit, status = "completed") => {
+      const res = await request("/api/integration/1c/nomenclature/stock-results", {
+        method: "POST",
+        ...json({ requestId: job.id, leaseId: job.leaseId, status, products: [], hasMore: false, ...(orderEdit ? { orderEdit } : {}) }, workerHeaders),
+      });
+      assert.equal(res.status, 200, `completeStock failed: ${await res.clone().text()}`);
+      return res;
+    };
+
+    // 1. Create positions: Senior Mechanic (with canAddOrderDrafts + hideArticle) & Regular Mechanic (without)
+    const seniorPosRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Старший механик",
+        hideArticle: true,
+        hideBrand: true,
+        showAllOpenRepairs: false,
+        canAddOrderDrafts: true,
+      }, adminCookie),
+    });
+    assert.equal(seniorPosRes.status, 201);
+    const seniorPos = (await seniorPosRes.json()).position;
+    assert.equal(seniorPos.canAddOrderDrafts, true);
+
+    const regularPosRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Механик",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: true,
+        canAddOrderDrafts: false,
+      }, adminCookie),
+    });
+    assert.equal(regularPosRes.status, 201);
+    const regularPos = (await regularPosRes.json()).position;
+    assert.equal(regularPos.canAddOrderDrafts, undefined);
+
+    // 2. Create users
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({ fio: "Старший Механик", password: "user-pass", permissions: ["repairs"], positionId: seniorPos.id }, adminCookie),
+    })).status, 201);
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({ fio: "Обычный Механик", password: "user-pass", permissions: ["repairs"], positionId: regularPos.id }, adminCookie),
+    })).status, 201);
+
+    const seniorCookie = await login("Старший Механик", "user-pass");
+    const regularCookie = await login("Обычный Механик", "user-pass");
+
+    // 3. Seed two work orders: one visible to Senior Mechanic, one hidden from Senior Mechanic
+    const ownWorkOrder = {
+      documentId: randomUUID(),
+      number: "ЗН-101",
+      date: "2026-12-10T09:00:00",
+      vehicleName: "Toyota Camry | А101ВС163",
+      status: "В работе",
+      responsibleFio: "Старший Механик",
+      goodsReadiness: { totalPositions: 1, availablePositions: 1 },
+    };
+    const hiddenWorkOrder = {
+      documentId: randomUUID(),
+      number: "ЗН-102",
+      date: "2026-12-10T09:10:00",
+      vehicleName: "Kia Rio | Е202КХ163",
+      status: "В работе",
+      responsibleFio: "Другой Мастер",
+      goodsReadiness: { totalPositions: 1, availablePositions: 1 },
+    };
+    assert.equal((await sendCard(ownWorkOrder)).status, 200);
+    assert.equal((await sendCard(hiddenWorkOrder)).status, 200);
+
+    // 4. Verify capability flags in GET /api/repairs
+    const seniorRepairs = await (await request("/api/repairs", { headers: seniorCookie })).json();
+    assert.equal(seniorRepairs.canEditDrafts, true);
+    assert.equal(seniorRepairs.canEditPermanent, undefined);
+
+    const regularRepairs = await (await request("/api/repairs", { headers: regularCookie })).json();
+    assert.equal(regularRepairs.canEditDrafts, undefined);
+    assert.equal(regularRepairs.canEditPermanent, undefined);
+
+    const adminRepairs = await (await request("/api/repairs", { headers: adminCookie })).json();
+    assert.equal(adminRepairs.canEditPermanent, true);
+    assert.equal(adminRepairs.canEditDrafts, true);
+
+    // 5. Verify access denials before touching 1C
+    assert.equal((await request(`/api/repairs/catalog-search?documentId=${ownWorkOrder.documentId}&itemType=goods&query=фильтр`, { headers: regularCookie })).status, 403);
+    assert.equal((await request(`/api/repairs/${ownWorkOrder.documentId}/drafts`, {
+      method: "POST",
+      ...json({ add: [{ itemType: "goods", productId: null, name: "Фильтр", quantity: 1 }] }, regularCookie),
+    })).status, 403);
+    assert.equal((await request(`/api/repairs/${hiddenWorkOrder.documentId}/drafts`, {
+      method: "POST",
+      ...json({ add: [{ itemType: "goods", productId: null, name: "Фильтр", quantity: 1 }] }, seniorCookie),
+    })).status, 403);
+    assert.equal((await request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
+      method: "POST",
+      ...json({ rejectDraftIds: [randomUUID()] }, seniorCookie),
+    })).status, 403);
+    assert.equal((await request("/api/repairs/works", {
+      method: "POST",
+      ...json({ name: "Диагностика" }, seniorCookie),
+    })).status, 403);
+    // Admin without 1C user receives 409 on apply
+    assert.equal((await request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
+      method: "POST",
+      ...json({ rejectDraftIds: [randomUUID()] }, adminCookie),
+    })).status, 409);
+
+    // 6. Worker version gating: stock=33 rejects immediately with 503
+    assert.equal(await claimStock(33, 0), null);
+    const v33Res = await request("/api/repairs/open-orders", { headers: seniorCookie });
+    assert.equal(v33Res.status, 503);
+    assert.match((await v33Res.json()).message, /Обновите расширение/);
+
+    // Upgrade worker to stock=34
+    assert.equal(await claimStock(34, 0), null);
+
+    // 7. Catalog search respects position hideArticle/hideBrand for senior mechanic
+    const productId = randomUUID();
+    const searchPending = request(
+      `/api/repairs/catalog-search?documentId=${ownWorkOrder.documentId}&itemType=goods&query=фильтр`,
+      { headers: seniorCookie },
+    );
+    const searchJob = await claimStock(34, 2);
+    assert.equal(searchJob.options.orderEdit.action, "searchCatalog");
+    assert.equal(searchJob.options.orderEdit.itemType, "goods");
+    await completeStock(searchJob, {
+      view: "searchCatalog",
+      itemType: "goods",
+      items: [{ id: productId, itemType: "goods", name: "Фильтр масляный", article: "OC-196", brand: "Mahle", price: 650, stock: 8 }],
+    });
+    const searchRes = await searchPending;
+    assert.equal(searchRes.status, 200);
+    assert.match(searchRes.headers.get("server-timing") ?? "", /repairs-orders;dur=/);
+    const searchData = await searchRes.json();
+    assert.equal(searchData.items.length, 1);
+    assert.equal(searchData.items[0].article, "");
+    assert.equal(searchData.items[0].brand, "");
+    assert.equal(searchData.items[0].price, 650);
+
+    // 8. Senior mechanic saves one existing draft + one missing-from-1C draft (light red)
+    const draftExistingId = randomUUID();
+    const draftMissingId = randomUUID();
+    const saveDraftsPending = request(`/api/repairs/${ownWorkOrder.documentId}/drafts`, {
+      method: "POST",
+      ...json({
+        add: [
+          { itemType: "goods", productId, name: "Фильтр масляный", quantity: 2, price: 650 },
+          { itemType: "goods", productId: null, name: "Датчик редкий XYZ", quantity: 1, comment: "нужен оригинал" },
+        ],
+        update: [],
+        remove: [],
+      }, seniorCookie),
+    });
+    const draftJob = await claimStock(34, 2);
+    assert.equal(draftJob.options.orderEdit.action, "saveDrafts");
+    assert.equal(draftJob.options.orderEdit.authorName, "Старший Механик");
+    assert.equal(draftJob.options.orderEdit.add.length, 2);
+    await completeStock(draftJob, {
+      view: "saveDrafts",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      draftsCount: 2,
+      missingDraftsCount: 1,
+      card: { ...ownWorkOrder, draftsCount: 2, missingDraftsCount: 1 },
+      drafts: [
+        {
+          id: draftExistingId, itemType: "goods", productId, existsInBase: true,
+          name: "Фильтр масляный", enteredName: "Фильтр масляный", article: "OC-196", quantity: 2, price: 650,
+          performerId: "", performerName: "", authorName: "Старший Механик",
+          addedAt: "2026-12-10T10:00:00", comment: "",
+        },
+        {
+          id: draftMissingId, itemType: "goods", productId: "", existsInBase: false,
+          name: "Датчик редкий XYZ", enteredName: "Датчик редкий XYZ", article: "", quantity: 1, price: 0,
+          performerId: "", performerName: "", authorName: "Старший Механик",
+          addedAt: "2026-12-10T10:00:00", comment: "нужен оригинал",
+        },
+      ],
+    });
+    const saveDraftsRes = await saveDraftsPending;
+    assert.equal(saveDraftsRes.status, 200);
+    const savedDrafts = await saveDraftsRes.json();
+    assert.equal(savedDrafts.draftsCount, 2);
+    assert.equal(savedDrafts.missingDraftsCount, 1);
+    assert.equal(savedDrafts.drafts[0].article, "", "hideArticle hides draft article for senior mechanic");
+    assert.equal(savedDrafts.drafts[1].existsInBase, false);
+
+    // SQLite card now reflects draftsCount & missingDraftsCount!
+    const refreshedAdminList = await (await request("/api/repairs", { headers: adminCookie })).json();
+    const updatedCard = refreshedAdminList.repairs.find((r) => r.documentId === ownWorkOrder.documentId);
+    assert.equal(updatedCard.draftsCount, 2);
+    assert.equal(updatedCard.missingDraftsCount, 1);
+
+    // 9. Assign 1C user to Admin and test createWork + applyAdminChanges (mandatory posting)
+    const usersList = (await (await request("/api/users", { headers: adminCookie })).json()).users;
+    const adminUser = usersList.find((u) => u.isAdmin);
+    const adminOneCId = randomUUID();
+    const patchAdmin = await request("/api/users", {
+      method: "PATCH",
+      ...json({
+        id: adminUser.id,
+        fio: adminUser.fio,
+        permissions: adminUser.permissions,
+        oneCUser: { id: adminOneCId, name: "Администратор 1С" },
+      }, adminCookie),
+    });
+    assert.equal(patchAdmin.status, 200);
+
+    const newWorkId = randomUUID();
+    const createWorkPending = request("/api/repairs/works", {
+      method: "POST",
+      ...json({ name: "Замена датчика XYZ", price: 1500 }, adminCookie),
+    });
+    const createWorkJob = await claimStock(34, 2);
+    assert.equal(createWorkJob.options.orderEdit.action, "createWork");
+    await completeStock(createWorkJob, {
+      view: "createWork",
+      ok: true,
+      created: true,
+      work: { id: newWorkId, name: "Замена датчика XYZ", price: 1500 },
+    });
+    const createWorkRes = await createWorkPending;
+    assert.equal(createWorkRes.status, 201);
+    assert.equal((await createWorkRes.json()).work.id, newWorkId);
+
+    const applyPending = request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
+      method: "POST",
+      ...json({
+        addItems: [{ itemType: "work", productId: newWorkId, quantity: 1, price: 1500 }],
+        approveDrafts: [{ draftId: draftExistingId, productId, quantity: 2, price: 650 }],
+        rejectDraftIds: [draftMissingId],
+        linkDrafts: [],
+      }, adminCookie),
+    });
+    const applyJob = await claimStock(34, 2);
+    assert.equal(applyJob.options.orderEdit.action, "applyAdminChanges");
+    assert.equal(applyJob.options.orderEdit.userId, adminOneCId);
+    assert.equal(applyJob.options.orderEdit.addItems.length, 1);
+    assert.equal(applyJob.options.orderEdit.approveDrafts.length, 1);
+    assert.deepEqual(applyJob.options.orderEdit.rejectDraftIds, [draftMissingId]);
+    await completeStock(applyJob, {
+      view: "applyAdminChanges",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      posted: true,
+      addedCount: 1,
+      approvedCount: 1,
+      rejectedCount: 1,
+      draftsCount: 0,
+      missingDraftsCount: 0,
+      card: { ...ownWorkOrder, goodsReadiness: { totalPositions: 2, availablePositions: 2 } },
+      details: {
+        customer: "Toyota Camry | А101ВС163",
+        contract: "",
+        mileage: 0,
+        vin: "",
+        keySlot: 0,
+        cashPayment: false,
+        total: 2800,
+        cashTotal: null,
+        discountAmount: 0,
+        discountPercent: 0,
+        goods: [{
+          name: "Фильтр масляный", article: "OC-196", productId, stock: 8, quantity: 2,
+          price: 650, original: 0, replacement: 0, returnDays: null, discountAmount: 0, discountPercent: 0,
+          total: 1300, seller: "Администратор 1С",
+        }],
+        work: [{
+          name: "Замена датчика XYZ", performer: "Старший Механик", price: 1500, hours: 1, multiplier: 1,
+          total: 1500, seller: "Администратор 1С",
+        }],
+      },
+      drafts: [],
+    });
+    const applyRes = await applyPending;
+    assert.equal(applyRes.status, 200);
+    const applied = await applyRes.json();
+    assert.equal(applied.posted, true);
+    assert.equal(applied.draftsCount, 0);
+    assert.equal(applied.details.goods.length, 1);
+    assert.equal(applied.details.work.length, 1);
+    assert.equal(applied.details.goods[0].article, "OC-196", "admin sees full article");
+
+    // SQLite card clears draft counters cleanly after apply
+    const afterApplyList = await (await request("/api/repairs", { headers: adminCookie })).json();
+    const clearedCard = afterApplyList.repairs.find((r) => r.documentId === ownWorkOrder.documentId);
+    assert.equal(clearedCard.draftsCount, undefined);
+    assert.equal(clearedCard.missingDraftsCount, undefined);
+
+    // 10. Open customer order list & detail
+    const customerOrderId = randomUUID();
+    const listOrdersPending = request("/api/repairs/open-orders?clientType=all&offset=0&limit=50", { headers: seniorCookie });
+    const listOrdersJob = await claimStock(34, 2);
+    assert.equal(listOrdersJob.options.orderEdit.action, "openOrders");
+    await completeStock(listOrdersJob, {
+      view: "openOrders",
+      items: [{
+        documentId: customerOrderId,
+        documentType: "order",
+        number: "ЗП-0042",
+        date: "2026-12-10T11:00:00",
+        status: "В работе",
+        unposted: false,
+        customerId: randomUUID(),
+        customerName: "Иванов Иван",
+        contractId: "",
+        contractName: "",
+        isLegalEntity: false,
+        responsibleFio: "Менеджер 1",
+        contactName: "",
+        contactPhone: "",
+        total: 1200,
+        paidAmount: 0,
+        amountDue: 1200,
+        paymentStatus: "payment_required",
+        draftsCount: 1,
+        missingDraftsCount: 1,
+      }],
+      hasMore: false,
+      totalCount: 1,
+    });
+    const listOrdersRes = await listOrdersPending;
+    assert.equal(listOrdersRes.status, 200);
+    const ordersPayload = await listOrdersRes.json();
+    assert.equal(ordersPayload.totalCount, 1);
+    assert.equal(ordersPayload.items[0].missingDraftsCount, 1);
+    assert.equal(ordersPayload.canEditDrafts, true);
+    assert.equal(ordersPayload.canEditPermanent, false);
+
+    // 11. Admin resolve-prices endpoint (403 for senior mechanic, 200 batch for admin)
+    assert.equal((await request(`/api/repairs/${ownWorkOrder.documentId}/resolve-prices`, {
+      method: "POST",
+      ...json({ productIds: [productId] }, seniorCookie),
+    })).status, 403);
+
+    const resolvePending = request(`/api/repairs/${ownWorkOrder.documentId}/resolve-prices`, {
+      method: "POST",
+      ...json({ productIds: [productId, productId] }, adminCookie),
+    });
+    const resolveJob = await claimStock(34, 2);
+    assert.equal(resolveJob.options.orderEdit.action, "resolvePrices");
+    assert.deepEqual(resolveJob.options.orderEdit.productIds, [productId], "deduplicates productIds");
+    await completeStock(resolveJob, {
+      view: "resolvePrices",
+      ok: true,
+      items: [{ productId, price: 790 }],
+    });
+    const resolveRes = await resolvePending;
+    assert.equal(resolveRes.status, 200);
+    assert.match(resolveRes.headers.get("server-timing") ?? "", /desc="resolve-prices"/);
+    assert.deepEqual((await resolveRes.json()).items, [{ productId, price: 790 }]);
+
+    // 12. Admin apply with updateItems, deleteItems, and pasted addItems metadata
+    const rowGoodId = randomUUID();
+    const rowWorkId = randomUUID();
+    const rowDelId = randomUUID();
+    const perfId = randomUUID();
+    const adminEditPending = request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
+      method: "POST",
+      ...json({
+        addItems: [{
+          itemType: "goods",
+          productId,
+          quantity: 3,
+          price: 910,
+          discountPercent: 5,
+          discountAmount: 136.5,
+          priceFromSupplierOrder: true,
+          preserveOriginalPrice: true,
+        }],
+        updateItems: [
+          { itemType: "goods", rowId: rowGoodId, lineNumber: 1, quantity: 4, price: 700 },
+          { itemType: "work", rowId: rowWorkId, lineNumber: 1, quantity: 2, price: 1800, performerId: perfId },
+        ],
+        deleteItems: [
+          { itemType: "goods", rowId: rowDelId, lineNumber: 2 },
+        ],
+        approveDrafts: [],
+        rejectDraftIds: [],
+        linkDrafts: [],
+      }, adminCookie),
+    });
+    const adminEditJob = await claimStock(34, 2);
+    assert.equal(adminEditJob.options.orderEdit.action, "applyAdminChanges");
+    assert.equal(adminEditJob.options.orderEdit.updateItems.length, 2);
+    assert.equal(adminEditJob.options.orderEdit.deleteItems.length, 1);
+    assert.equal(adminEditJob.options.orderEdit.addItems[0].priceFromSupplierOrder, true);
+    assert.equal(adminEditJob.options.orderEdit.addItems[0].preserveOriginalPrice, true);
+    assert.equal(adminEditJob.options.orderEdit.addItems[0].discountPercent, 5);
+    await completeStock(adminEditJob, {
+      view: "applyAdminChanges",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      posted: true,
+      addedCount: 1,
+      updatedCount: 2,
+      deletedCount: 1,
+      approvedCount: 0,
+      rejectedCount: 0,
+      draftsCount: 0,
+      missingDraftsCount: 0,
+      details: {
+        customer: "Toyota Camry | А101ВС163",
+        contract: "",
+        mileage: 0,
+        vin: "",
+        keySlot: 0,
+        cashPayment: false,
+        total: 8993.5,
+        cashTotal: null,
+        discountAmount: 0,
+        discountPercent: 0,
+        goods: [{
+          rowId: rowGoodId, lineNumber: 1, name: "Фильтр масляный", article: "OC-196", productId,
+          stock: 8, quantity: 4, price: 700, original: 0, replacement: 0, returnDays: null,
+          discountAmount: 0, discountPercent: 0, total: 2800, seller: "Администратор 1С",
+          priceFromSupplierOrder: true,
+        }],
+        work: [{
+          rowId: rowWorkId, lineNumber: 1, productId: newWorkId, performerId: perfId,
+          name: "Замена датчика XYZ", performer: "Петров Алексей", price: 1800, hours: 1, multiplier: 2,
+          total: 3600, seller: "Администратор 1С",
+        }],
+      },
+      drafts: [],
+    });
+    const adminEditRes = await adminEditPending;
+    assert.equal(adminEditRes.status, 200);
+    const adminEdited = await adminEditRes.json();
+    assert.equal(adminEdited.updatedCount, 2);
+    assert.equal(adminEdited.deletedCount, 1);
+    assert.equal(adminEdited.details.goods[0].rowId, rowGoodId);
+    assert.equal(adminEdited.details.goods[0].priceFromSupplierOrder, true);
+    assert.equal(adminEdited.details.work[0].performerId, perfId);
+
+    // 13. Admin barcode scanning endpoint (403 for senior mechanic, 200 for admin with Server-Timing)
+    assert.equal((await request(`/api/repairs/${ownWorkOrder.documentId}/scan-barcode`, {
+      method: "POST",
+      ...json({ barcode: "4601234567890" }, seniorCookie),
+    })).status, 403);
+
+    const scanPending = request(`/api/repairs/${ownWorkOrder.documentId}/scan-barcode`, {
+      method: "POST",
+      ...json({ barcode: "4601234567890" }, adminCookie),
+    });
+    const scanJob = await claimStock(34, 2);
+    assert.equal(scanJob.options.orderEdit.action, "scanBarcode");
+    assert.equal(scanJob.options.orderEdit.barcode, "4601234567890");
+    await completeStock(scanJob, {
+      view: "scanBarcode",
+      ok: true,
+      barcode: "4601234567890",
+      items: [{
+        id: productId,
+        itemType: "goods",
+        name: "Фильтр масляный",
+        article: "OC-196",
+        brand: "Mahle",
+        price: 650,
+        stock: 8,
+      }],
+    });
+    const scanRes = await scanPending;
+    assert.equal(scanRes.status, 200);
+    assert.match(scanRes.headers.get("server-timing") ?? "", /desc="scan-barcode"/);
+    const scanned = await scanRes.json();
+    assert.equal(scanned.items.length, 1);
+    assert.equal(scanned.items[0].id, productId);
+
+    // 14. Senior mechanic committed-row edit & delete correction drafts + Admin per-row discount update
+    const corrEditDraftId = randomUUID();
+    const corrDelDraftId = randomUUID();
+    const saveCorrPending = request(`/api/repairs/${ownWorkOrder.documentId}/drafts`, {
+      method: "POST",
+      ...json({
+        add: [
+          {
+            itemType: "goods",
+            productId,
+            name: "Фильтр масляный",
+            quantity: 5,
+            price: 680,
+            draftAction: "edit",
+            targetRowId: rowGoodId,
+            targetLineNumber: 1,
+          },
+          {
+            itemType: "work",
+            productId: newWorkId,
+            name: "Замена датчика XYZ",
+            quantity: 1,
+            price: 1800,
+            draftAction: "delete",
+            targetRowId: rowWorkId,
+            targetLineNumber: 1,
+          },
+        ],
+        update: [],
+        remove: [],
+      }, seniorCookie),
+    });
+    const saveCorrJob = await claimStock(34, 2);
+    assert.equal(saveCorrJob.options.orderEdit.action, "saveDrafts");
+    assert.equal(saveCorrJob.options.orderEdit.add[0].draftAction, "edit");
+    assert.equal(saveCorrJob.options.orderEdit.add[0].targetRowId, rowGoodId);
+    assert.equal(saveCorrJob.options.orderEdit.add[1].draftAction, "delete");
+    assert.equal(saveCorrJob.options.orderEdit.add[1].targetRowId, rowWorkId);
+    await completeStock(saveCorrJob, {
+      view: "saveDrafts",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      draftsCount: 2,
+      missingDraftsCount: 0,
+      drafts: [
+        {
+          id: corrEditDraftId,
+          itemType: "goods",
+          existsInBase: true,
+          productId,
+          name: "Фильтр масляный",
+          enteredName: "Фильтр масляный",
+          article: "OC-196",
+          quantity: 5,
+          price: 680,
+          performerId: "",
+          performerName: "",
+          authorName: "Старший Механик",
+          addedAt: "2026-12-12T01:00:00",
+          comment: "",
+          draftAction: "edit",
+          targetRowId: rowGoodId,
+          targetLineNumber: 1,
+        },
+        {
+          id: corrDelDraftId,
+          itemType: "work",
+          existsInBase: true,
+          productId: newWorkId,
+          name: "Замена датчика XYZ",
+          enteredName: "Замена датчика XYZ",
+          article: "",
+          quantity: 1,
+          price: 1800,
+          performerId: "",
+          performerName: "",
+          authorName: "Старший Механик",
+          addedAt: "2026-12-12T01:00:00",
+          comment: "",
+          draftAction: "delete",
+          targetRowId: rowWorkId,
+          targetLineNumber: 1,
+        },
+      ],
+    });
+    const saveCorrRes = await saveCorrPending;
+    assert.equal(saveCorrRes.status, 200);
+    const savedCorr = await saveCorrRes.json();
+    assert.equal(savedCorr.drafts[0].draftAction, "edit");
+    assert.equal(savedCorr.drafts[1].draftAction, "delete");
+
+    // Admin applies discount on goods + approves delete draft without productId
+    const discApplyPending = request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
+      method: "POST",
+      ...json({
+        addItems: [],
+        updateItems: [
+          {
+            itemType: "goods",
+            rowId: rowGoodId,
+            lineNumber: 1,
+            quantity: 4,
+            price: 700,
+            discountPercent: 10,
+            discountAmount: 280,
+            discountMode: "percent",
+          },
+        ],
+        deleteItems: [],
+        approveDrafts: [{ draftId: corrDelDraftId }],
+        rejectDraftIds: [corrEditDraftId],
+        linkDrafts: [],
+      }, adminCookie),
+    });
+    const discApplyJob = await claimStock(34, 2);
+    assert.equal(discApplyJob.options.orderEdit.updateItems[0].discountPercent, 10);
+    assert.equal(discApplyJob.options.orderEdit.updateItems[0].discountAmount, 280);
+    assert.equal(discApplyJob.options.orderEdit.updateItems[0].discountMode, "percent");
+    assert.deepEqual(discApplyJob.options.orderEdit.approveDrafts, [{ draftId: corrDelDraftId }]);
+    await completeStock(discApplyJob, {
+      view: "applyAdminChanges",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      posted: true,
+      addedCount: 0,
+      updatedCount: 1,
+      deletedCount: 1,
+      approvedCount: 1,
+      rejectedCount: 1,
+      draftsCount: 0,
+      missingDraftsCount: 0,
+      details: {
+        customer: "Toyota Camry | А101ВС163",
+        contract: "",
+        mileage: 0,
+        vin: "",
+        keySlot: 0,
+        cashPayment: false,
+        total: 2520,
+        cashTotal: null,
+        discountAmount: 280,
+        discountPercent: 10,
+        goods: [{
+          rowId: rowGoodId, lineNumber: 1, name: "Фильтр масляный", article: "OC-196", productId,
+          stock: 8, quantity: 4, price: 700, original: 0, replacement: 0, returnDays: null,
+          discountAmount: 280, discountPercent: 10, total: 2520, seller: "Администратор 1С",
+          noDiscount: false,
+        }],
+        work: [],
+      },
+      drafts: [],
+    });
+    const discApplyRes = await discApplyPending;
+    assert.equal(discApplyRes.status, 200);
+    const discApplied = await discApplyRes.json();
+    assert.equal(discApplied.details.discountAmount, 280);
+    assert.equal(discApplied.details.goods[0].discountPercent, 10);
+  });
+});

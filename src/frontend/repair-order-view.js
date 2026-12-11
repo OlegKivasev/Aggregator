@@ -3,6 +3,9 @@ import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-sto
 import { productCardButton } from "./product-card.js?v=oil-3";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
+import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-8";
+import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-2";
+import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -100,32 +103,45 @@ function paymentAmounts(card, data) {
   return { selected, totals, paid, balance };
 }
 
-function lines(columns, rows, title) {
+function matchesSearch(needle, ...values) {
+  if (!needle) return true;
+  for (const val of values) {
+    if (val && String(val).toLocaleLowerCase("ru-RU").includes(needle)) return true;
+  }
+  return false;
+}
+
+function lines(columns, rows, title, prependFragment = null, renderRow = null) {
   const table = element("table", undefined, "repair-order-table");
   table.setAttribute("role", "table");
   table.setAttribute("aria-label", title);
   const header = table.createTHead().insertRow();
   header.setAttribute("role", "row");
-  for (const [label, , className, , headerContent] of columns) {
-    const heading = element("th", headerContent ? undefined : label, className);
-    if (headerContent) heading.append(headerContent);
+  for (const col of columns) {
+    const heading = element("th", col.headerContent ? undefined : col.label, col.className);
+    if (col.headerContent) heading.append(col.headerContent);
     heading.scope = "col";
     heading.setAttribute("role", "columnheader");
     header.append(heading);
   }
   const body = table.createTBody();
   body.setAttribute("role", "rowgroup");
+  if (prependFragment) body.append(prependFragment);
   for (const row of rows) {
+    if (renderRow) {
+      body.append(renderRow(row, columns));
+      continue;
+    }
     const tr = body.insertRow();
     tr.setAttribute("role", "row");
     if (urgentReturn(row)) tr.classList.add("repair-order-return-urgent");
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
-    for (const [index, [label, value, className, showOnMobile]] of columns.entries()) {
-      const cell = element(index ? "td" : "th", undefined, className);
-      if (showOnMobile && !showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
+    for (const [index, col] of columns.entries()) {
+      const cell = element(index ? "td" : "th", undefined, col.className);
+      if (col.showOnMobile && !col.showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
       cell.setAttribute("role", index ? "cell" : "rowheader");
       if (index) {
-        const mobile = element("span", label, "repair-order-cell-label");
+        const mobile = element("span", col.label, "repair-order-cell-label");
         mobile.setAttribute("aria-hidden", "true");
         cell.append(mobile);
       } else {
@@ -134,14 +150,14 @@ function lines(columns, rows, title) {
         cell.classList.add("repair-order-line-name");
         if (row.awaitingDelivery === true) cell.title = "Ожидает поставки по заказ-наряду";
       }
-      cell.append(value(row) || missing);
+      cell.append(col.value(row) || missing);
       tr.append(cell);
     }
   }
   return table;
 }
 
-export function createRepairOrderView(productPricing, { onStatusChange, onOpenCustomerHistory } = {}) {
+export function createRepairOrderView(productPricing, { onStatusChange, onOpenCustomerHistory, onOrderUpdated } = {}) {
   const dialog = element("dialog", undefined, "repair-order");
   dialog.setAttribute("aria-labelledby", "repair-order-title");
   dialog.innerHTML = `
@@ -169,8 +185,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           <button type="button" class="repair-order-status-confirm__no">Отмена</button>
         </div>
       </div>
+      <div class="repair-order-status-confirm repair-order-dirty-confirm" hidden>
+        <span class="repair-order-status-confirm__text">Есть несохранённые изменения. Закрыть заказ без сохранения?</span>
+        <div class="repair-order-status-confirm__buttons">
+          <button type="button" class="repair-order-status-confirm__yes repair-order-dirty-confirm__discard">Закрыть без сохранения</button>
+          <button type="button" class="repair-order-status-confirm__no repair-order-dirty-confirm__stay">Остаться</button>
+        </div>
+      </div>
       <p class="repair-order-status-feedback" role="status" aria-live="polite"></p>
     </header>
+    <div class="order-save-bar" hidden></div>
     <div class="repair-order-scroll">
       <p class="repair-order-status" role="status"></p>
       <button type="button" class="btn btn-light repair-order-retry" hidden>Повторить</button>
@@ -188,12 +212,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       </div>
     </div>
     <footer class="repair-order-footer" hidden>
-      <div class="repair-order-payment" role="group" aria-label="Способ оплаты">
-        <button type="button" data-payment="cash">Наличными</button>
-        <button type="button" data-payment="card">Картой</button>
-        <p class="repair-order-payment-note" hidden>1С не передала расчёт для второго способа.</p>
+      <div class="repair-order-footer__ledger">
+        <div class="repair-order-payment" role="group" aria-label="Способ оплаты">
+          <button type="button" data-payment="cash">Наличными</button>
+          <button type="button" data-payment="card">Картой</button>
+          <p class="repair-order-payment-note" hidden>1С не передала расчёт для второго способа.</p>
+        </div>
+        <dl aria-live="polite" aria-atomic="true"></dl>
       </div>
-      <dl aria-live="polite" aria-atomic="true"></dl>
     </footer>`;
   document.body.append(dialog);
   const popover = createIncomingPopover(dialog, "repair-order-incoming", productCardButton);
@@ -203,28 +229,67 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const retry = dialog.querySelector(".repair-order-retry");
   const details = dialog.querySelector(".repair-order-details");
   const footer = dialog.querySelector(".repair-order-footer");
+  const footerLedger = dialog.querySelector(".repair-order-footer__ledger");
+  const saveBar = dialog.querySelector(".order-save-bar");
   const summary = dialog.querySelector(".repair-order-facts");
   const statusCurrent = dialog.querySelector(".repair-order-status-bar__current");
   const statusBar = dialog.querySelector(".repair-order-status-bar");
   const statusActions = statusBar.querySelector(".repair-order-status-bar__actions");
-  const statusConfirm = dialog.querySelector(".repair-order-status-confirm");
+  const statusConfirm = dialog.querySelector(".repair-order-status-confirm:not(.repair-order-dirty-confirm)");
   const statusConfirmText = statusConfirm.querySelector(".repair-order-status-confirm__text");
   const statusConfirmYes = statusConfirm.querySelector(".repair-order-status-confirm__yes");
   const statusConfirmNo = statusConfirm.querySelector(".repair-order-status-confirm__no");
+  const dirtyConfirm = dialog.querySelector(".repair-order-dirty-confirm");
+  const dirtyDiscardBtn = dialog.querySelector(".repair-order-dirty-confirm__discard");
+  const dirtyStayBtn = dialog.querySelector(".repair-order-dirty-confirm__stay");
   const statusFeedback = dialog.querySelector(".repair-order-status-feedback");
   const tabList = dialog.querySelector('[role="tablist"]');
   const tabs = [...dialog.querySelectorAll('[role="tab"]')];
   const panels = [...dialog.querySelectorAll('[role="tabpanel"]')];
   const empty = dialog.querySelector(".repair-order-empty");
-  const paymentGroup = footer.querySelector(".repair-order-payment");
+  const paymentGroup = footerLedger.querySelector(".repair-order-payment");
   const paymentButtons = [...paymentGroup.querySelectorAll("[data-payment]")];
   const paymentNote = paymentGroup.querySelector(".repair-order-payment-note");
-  const totals = footer.querySelector("dl");
+  const totals = footerLedger.querySelector("dl");
   let current;
   let previewPayment;
 
+  const hidScanner = createHidBarcodeScanner({
+    isActive: () => Boolean(current?.editor?.isAdmin && dialog.open),
+    canScanWhenDialogOpen: (openDialog) => openDialog === dialog,
+    onScan: (barcode) => {
+      if (current?.editor?.isAdmin && dialog.open) {
+        void current.editor.handleBarcodeScan(barcode);
+      }
+    },
+  });
+
+  const openCameraScan = (trigger) => {
+    const view = current;
+    if (!view?.editor?.isAdmin || !dialog.open) return;
+    void openBarcodeScanner({
+      trigger,
+      isActive: () => current === view && dialog.open,
+      onResult(code) {
+        if (current === view && dialog.open) {
+          void view.editor.handleBarcodeScan(code);
+        }
+      },
+      onFeedback(message, tone) {
+        if (current === view && message) {
+          view.editor.showScanFeedback(message, tone === "error" ? "error" : "warn");
+        }
+      },
+    });
+  };
+
+  document.addEventListener("aggregator-auth-ready", () => {
+    resetPerformersCache();
+  });
+
   const showTab = (active) => {
     popover.close();
+    if (current) current.activeTab = active;
     tabs.forEach((tab, index) => {
       tab.setAttribute("aria-selected", String(index === active));
       tab.tabIndex = index === active ? 0 : -1;
@@ -250,11 +315,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     else delete statusCurrent.dataset.tone;
   };
 
-  const showHeading = (card) => {
+  const showHeading = (card, documentType = "workOrder") => {
     const { date: documentDate, number: fullNumber } = card;
     const shortNumber = fullNumber.match(/[\d\s]+$/)?.[0].replace(/\s/g, "").replace(/^0+(?=\d)/, "") || fullNumber;
-    dialog.querySelector("h2").textContent = `Заказ-наряд ${shortNumber} от ${date.format(new Date(`${documentDate}Z`))}`;
+    const prefix = documentType === "order" ? "Заказ покупателя" : "Заказ-наряд";
+    const parsedDate = documentDate ? new Date(`${documentDate}Z`) : null;
+    const formattedDate = parsedDate && !Number.isNaN(parsedDate.getTime()) ? ` от ${date.format(parsedDate)}` : "";
+    dialog.querySelector("h2").textContent = `${prefix} ${shortNumber}${formattedDate}`;
     dialog.querySelector(".repair-order-number").textContent = `№ ${fullNumber}`;
+    back.innerHTML = documentType === "order"
+      ? '<span aria-hidden="true">←</span> К заказам покупателя'
+      : '<span aria-hidden="true">←</span> К заказ-нарядам';
     paintStatusBadge(card);
   };
 
@@ -279,12 +350,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     return group;
   };
 
-  const renderPayment = (card, data, goodsTotal, workTotal) => {
-    const isLegal = Boolean(card.counterpartyName);
+  const renderPayment = (card, data, goodsTotal, workTotal, documentType = "workOrder") => {
+    const isOrder = documentType === "order";
+    const isLegal = isOrder || Boolean(card.counterpartyName) || card.isLegalEntity === true;
     const amounts = paymentAmounts(card, data);
     const reduction = discount(data);
     paymentGroup.hidden = isLegal;
-    footer.classList.toggle("repair-order-footer--single", isLegal);
+    footerLedger.classList.toggle("repair-order-footer__ledger--single", isLegal);
     paymentNote.hidden = isLegal || (amounts.totals.cash != null && amounts.totals.card != null);
     previewPayment = (mode) => {
       if (!isLegal) {
@@ -294,12 +366,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         }
       }
       const due = amounts.balance(mode);
-      const showDue = due != null && (card.paymentStatus === "partially_paid" || amounts.paid > 0 && due > 0);
+      const showDue = !isOrder && due != null && (card.paymentStatus === "partially_paid" || amounts.paid > 0 && due > 0);
       const showBreakdown = isLegal || mode === amounts.selected;
-      const breakdown = showBreakdown
+      const breakdown = showBreakdown && !isOrder
         ? [
-          ...(data.goods.length ? [["Товары", money.format(goodsTotal), "repair-order-subtotal-item"]] : []),
-          ...(data.work.length ? [["Работы", money.format(workTotal), "repair-order-subtotal-item"]] : []),
+          ...(data.goods.length || goodsTotal > 0 ? [["Товары", money.format(goodsTotal), "repair-order-subtotal-item"]] : []),
+          ...(data.work.length || workTotal > 0 ? [["Работы", money.format(workTotal), "repair-order-subtotal-item"]] : []),
         ]
         : [];
       const dueLabel = isLegal ? "Доплатить" : mode === "cash" ? "Доплатить наличными" : "Доплатить картой";
@@ -307,7 +379,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         ...breakdown,
         ...(reduction ? [["Ручная скидка", reduction, "repair-order-meta-item"]] : []),
         ...(showDue ? [[dueLabel, money.format(due), "repair-order-due-item"]] : []),
-        ["Всего", money.format(amounts.totals[mode]), "repair-order-total-item"],
+        ["Всего", money.format(amounts.totals[mode] ?? data.total ?? 0), "repair-order-total-item"],
       ]);
     };
     previewPayment(amounts.selected);
@@ -447,10 +519,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     paint(card);
   };
 
-  const renderTabContent = (tab, label, count, amount) => {
+  const renderTabContent = (tab, label, count, amount, draftInfo = null) => {
     const title = element("span", `${label} (${count})`, "repair-order-tab-label");
     const sum = element("span", money.format(amount), "repair-order-tab-sum");
-    tab.replaceChildren(title, sum);
+    const parts = [title, sum];
+    if (draftInfo && draftInfo.total > 0) {
+      const pill = element(
+        "span",
+        `Черн. ${draftInfo.total}`,
+        draftInfo.missing > 0 ? "order-tab-draft-pill order-tab-draft-pill--missing" : "order-tab-draft-pill",
+      );
+      parts.push(pill);
+    }
+    tab.replaceChildren(...parts);
   };
 
   const buildSectionHead = (label, count, amount) => {
@@ -462,30 +543,394 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     return head;
   };
 
-  const renderWorkPanel = (panel, workRows, workTotal, useTabs) => {
+  const barcodeIconSvg = () => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 20 16");
+    svg.setAttribute("width", "15");
+    svg.setAttribute("height", "13");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("fill", "currentColor");
+    for (const [x, w] of [[1, 2], [4, 1], [6, 2], [9, 1], [11, 2], [14, 1], [16, 2]]) {
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("x", String(x));
+      rect.setAttribute("y", "1");
+      rect.setAttribute("width", String(w));
+      rect.setAttribute("height", "14");
+      rect.setAttribute("rx", "0.4");
+      svg.append(rect);
+    }
+    return svg;
+  };
+
+  const buildPanelToolbar = ({
+    panelKey, searchPlaceholder, addLabel, queryValue, canEdit, canScan, pasteInfo,
+    onSearchInput, onAddClick, onPasteClick, onScanClick,
+  }) => {
+    const toolbar = element("div", undefined, "order-panel-toolbar");
+    const searchLabel = element("label", undefined, "order-table-search");
+    const searchInput = element("input", undefined, "order-table-search__input");
+    searchInput.type = "search";
+    searchInput.enterKeyHint = "search";
+    searchInput.autocomplete = "off";
+    searchInput.placeholder = searchPlaceholder;
+    searchInput.setAttribute("aria-label", searchPlaceholder);
+    searchInput.dataset.orderTableSearch = panelKey;
+    searchInput.value = queryValue || "";
+    searchInput.addEventListener("input", () => onSearchInput(searchInput.value));
+    searchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        searchInput.blur();
+      }
+    });
+    searchLabel.append(searchInput);
+    toolbar.append(searchLabel);
+
+    if (canEdit) {
+      const actionsWrap = element("div", undefined, "order-panel-toolbar__actions");
+      if (canScan && typeof onScanClick === "function") {
+        const scanBtn = element("button", undefined, "order-edit-btn order-edit-btn--secondary order-panel-toolbar__scan");
+        scanBtn.type = "button";
+        scanBtn.dataset.orderScanBtn = panelKey;
+        scanBtn.title = "Сканировать штрихкод (сканер работает автоматически) или ввести вручную";
+        scanBtn.append(barcodeIconSvg(), element("span", "Сканер"));
+        scanBtn.addEventListener("click", onScanClick);
+        actionsWrap.append(scanBtn);
+      }
+      if (pasteInfo && pasteInfo.count > 0 && typeof onPasteClick === "function") {
+        const pasteBtn = element(
+          "button",
+          `Вставить (${pasteInfo.count})`,
+          "order-edit-btn order-edit-btn--secondary order-panel-toolbar__paste",
+        );
+        pasteBtn.type = "button";
+        pasteBtn.dataset.orderPasteBtn = panelKey;
+        pasteBtn.title = pasteInfo.sourceNumber
+          ? `Вставить скопированные позиции из заказа № ${pasteInfo.sourceNumber}`
+          : "Вставить скопированные позиции";
+        pasteBtn.addEventListener("click", onPasteClick);
+        actionsWrap.append(pasteBtn);
+      }
+      const addBtn = element("button", addLabel, "order-edit-btn order-edit-btn--primary order-panel-toolbar__add");
+      addBtn.type = "button";
+      addBtn.dataset.orderAddRow = panelKey;
+      addBtn.addEventListener("click", onAddClick);
+      actionsWrap.append(addBtn);
+      toolbar.append(actionsWrap);
+    }
+    return { toolbar, searchInput };
+  };
+
+  const buildSelectAllHeader = (labelText, panelItemType, stats, onToggle) => {
+    const wrap = element("label", undefined, "order-header-select-all");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = stats.allSelected;
+    cb.indeterminate = stats.someSelected;
+    cb.dataset.orderSelectAll = panelItemType;
+    cb.setAttribute("aria-label", `Выбрать все позиции (${labelText})`);
+    cb.addEventListener("change", () => onToggle(cb.checked));
+    wrap.append(cb, element("span", labelText));
+    return wrap;
+  };
+
+  const buildEmptySearchBox = (query, onReset) => {
+    const box = element("div", undefined, "repair-order-panel-empty repair-order-panel-empty--search");
+    box.append(element("span", `По запросу «${query}» ничего не найдено.`));
+    const resetBtn = element("button", "Сбросить поиск", "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+    resetBtn.type = "button";
+    resetBtn.addEventListener("click", onReset);
+    box.append(resetBtn);
+    return box;
+  };
+
+  const renderGoodsPanel = (view, panel, data, goodsTotal, useTabs, isOrder, supplySource, cardUrl) => {
+    const { editor } = view;
+    const hasAddedAt = data.goods.some((row) => Boolean(row.addedAt));
+    const panelKey = isOrder ? "order" : "goods";
+    const columns = [
+      {
+        key: "name",
+        label: "Наименование",
+        value: (row) => {
+          const url = cardUrl?.({ id: row.productId });
+          const name = url ? productCardButton(row, url) : row.name;
+          if (data.hideArticles || !row.article) return name;
+          const actions = productRowActions(row, productPricing?.available() ? (article) => {
+            forceClose();
+            productPricing.open(article);
+          } : undefined);
+          const wrap = element("div", undefined, "repair-order-line-name-row");
+          const textWrap = element("span", undefined, "repair-order-line-name-text");
+          textWrap.append(name);
+          wrap.append(textWrap, actions);
+          return wrap;
+        },
+      },
+      ...(data.hideArticles ? [] : [{
+        key: "article",
+        label: "Артикул",
+        value: (row) => (row.article ? createCopyValueButton(row.article, { label: "артикул", fallbackContainer: dialog }) : ""),
+        className: "repair-order-article",
+        showOnMobile: (row) => Boolean(row.article),
+      }]),
+      ...(!isOrder ? [{
+        key: "stock",
+        label: "Остаток",
+        value: (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
+        className: "repair-order-numeric repair-order-stock",
+        headerContent: stockColumnHeader("Остаток"),
+      }] : []),
+      {
+        key: "price",
+        label: "Цена",
+        value: (row) => {
+          const text = tableMoney.format(row.price);
+          if (row.priceFromSupplierOrder === true) {
+            const span = element("span", text, "order-supplier-price");
+            span.title = "Цена из заказа поставщика";
+            return span;
+          }
+          return text;
+        },
+        className: "repair-order-numeric repair-order-price",
+      },
+      {
+        key: "quantity",
+        label: "Кол-во",
+        value: (row) => number.format(row.quantity),
+        className: "repair-order-numeric repair-order-quantity",
+      },
+      ...(!isOrder && supplySource && data.goods.some(hasIncoming) ? [{
+        key: "incoming",
+        label: "К поступлению",
+        value: (row) => incoming(row, supplySource, cardUrl),
+        className: "repair-order-supply",
+        showOnMobile: canViewIncoming,
+      }] : []),
+      ...(!isOrder && data.goods.some((row) => row.returnDays !== null) ? [{
+        key: "returnDays",
+        label: "Возврат, дн.",
+        value: (row) => {
+          if (row.returnDays === null) return missing;
+          const days = number.format(row.returnDays);
+          return urgentReturn(row) ? element("span", days, "repair-order-return-days") : days;
+        },
+        className: "repair-order-numeric repair-order-extra",
+        showOnMobile: (row) => row.returnDays !== null,
+      }] : []),
+      ...(data.goods.some(hasDiscount) || editor?.isAdmin ? [{
+        key: "discount",
+        label: "Скидка",
+        value: (row) => discount(row, tableMoney),
+        className: editor?.isAdmin ? "repair-order-numeric repair-order-discount-col" : "repair-order-numeric repair-order-extra",
+        showOnMobile: (row) => Boolean(editor?.isAdmin) || hasDiscount(row),
+      }] : []),
+      {
+        key: "total",
+        label: "Сумма",
+        value: (row) => tableMoney.format(row.total),
+        className: "repair-order-line-total",
+      },
+      {
+        key: "seller",
+        label: hasAddedAt ? "Продавец / Добавлен" : "Продавец",
+        value: sellerWithDate,
+        className: "repair-order-desktop-only repair-order-seller",
+      },
+      ...(editor?.canEdit ? [{
+        key: "actions",
+        label: "",
+        value: () => "",
+        className: "order-inline-row__actions-cell",
+        showOnMobile: () => false,
+      }] : []),
+    ];
+
+    const indexedAllGoods = data.goods.map((row, fullIndex) => ({ row, fullIndex }));
+    const tableHost = element("div", undefined, "repair-order-table-host");
+    let searchInputRef = null;
+
+    const paintGoodsTable = () => {
+      const rawQuery = view.searchQuery.goods || "";
+      const needle = rawQuery.trim().toLocaleLowerCase("ru-RU");
+      const filteredIndexed = needle
+        ? indexedAllGoods.filter(({ row }) => matchesSearch(needle, row.name, !data.hideArticles ? row.article : "", row.seller))
+        : indexedAllGoods;
+      const inlineFrag = editor ? editor.buildInlineTableRows("goods", columns, rawQuery) : null;
+      const inlineCount = inlineFrag ? inlineFrag.childNodes.length : 0;
+
+      if (!filteredIndexed.length && inlineCount === 0) {
+        if (needle) {
+          tableHost.replaceChildren(buildEmptySearchBox(rawQuery.trim(), () => {
+            view.searchQuery.goods = "";
+            if (searchInputRef) searchInputRef.value = "";
+            paintGoodsTable();
+            searchInputRef?.focus();
+          }));
+        } else {
+          tableHost.replaceChildren(element(
+            "p",
+            isOrder ? "В заказе пока нет позиций." : "В заказ-наряде пока нет товаров.",
+            "repair-order-panel-empty",
+          ));
+        }
+        return;
+      }
+
+      if (editor?.isAdmin && filteredIndexed.length > 0) {
+        const stats = editor.getCommittedSelectionStats("goods", filteredIndexed);
+        columns[0].headerContent = buildSelectAllHeader("Наименование", "goods", stats, (checked) => {
+          editor.toggleSelectAllCommitted("goods", filteredIndexed, checked);
+        });
+      } else {
+        delete columns[0].headerContent;
+      }
+
+      const table = editor?.canEdit
+        ? lines(
+          columns,
+          filteredIndexed,
+          isOrder ? "Товары и услуги" : "Товары",
+          inlineFrag,
+          ({ row, fullIndex }, cols) => editor.buildCommittedTableRow("goods", row, fullIndex, cols, (col, r) => col.value(r)),
+        )
+        : lines(columns, filteredIndexed.map(({ row }) => row), isOrder ? "Товары и услуги" : "Товары", inlineFrag);
+      tableHost.replaceChildren(table);
+    };
+
+    const { toolbar, searchInput } = buildPanelToolbar({
+      panelKey,
+      searchPlaceholder: isOrder ? "Поиск по товарам и услугам в заказе…" : "Поиск по товарам в заказ-наряде…",
+      addLabel: isOrder ? "+ Добавить строку" : "+ Добавить товар",
+      queryValue: view.searchQuery.goods,
+      canEdit: Boolean(editor?.canEdit),
+      canScan: Boolean(editor?.isAdmin),
+      pasteInfo: editor?.getClipboardInfo("goods"),
+      onSearchInput(val) {
+        view.searchQuery.goods = val;
+        paintGoodsTable();
+      },
+      onAddClick() {
+        editor?.addNewRow("goods");
+      },
+      onPasteClick() {
+        editor?.startPaste("goods");
+      },
+      onScanClick() {
+        editor?.toggleManualScan();
+      },
+    });
+    searchInputRef = searchInput;
+
+    const barcodeBanner = editor?.buildBarcodeBanner({ onOpenCamera: openCameraScan });
+    const discountBar = editor?.buildDiscountBar("goods");
+    const pastePromptBar = editor?.buildPastePromptBar("goods");
+    const committedBulkBar = editor?.buildCommittedBulkBar("goods", data.goods);
+    const bulkBar = editor?.buildDraftsBulkBar("goods");
+    paintGoodsTable();
+    panel.replaceChildren(
+      ...(useTabs ? [] : [buildSectionHead(isOrder ? "Товары и услуги" : "Товары", data.goods.length, goodsTotal)]),
+      toolbar,
+      ...(barcodeBanner ? [barcodeBanner] : []),
+      ...(discountBar ? [discountBar] : []),
+      ...(pastePromptBar ? [pastePromptBar] : []),
+      ...(committedBulkBar ? [committedBulkBar] : []),
+      ...(bulkBar ? [bulkBar] : []),
+      tableHost,
+    );
+  };
+
+  const renderWorkPanel = (view, panel, workRows, workTotal, useTabs, editor) => {
     const hasAddedAt = workRows.some((row) => Boolean(row.addedAt));
     const hasHours = workRows.some((row) => row.hours !== 1);
     const hasMultiplier = workRows.some((row) => row.multiplier !== 1);
+    const hasEditable = Boolean(editor?.hasEditableRows("work"));
     const columns = [
-      ["Наименование", (row) => row.name],
-      ["Исполнитель", (row) => row.performer],
-      ["Цена", (row) => tableMoney.format(row.price), "repair-order-numeric"],
-      ...(hasHours ? [["Норма времени", (row) => number.format(row.hours), "repair-order-numeric"]] : []),
-      ...(hasMultiplier ? [["Кратность", (row) => number.format(row.multiplier), "repair-order-numeric"]] : []),
-      ["Сумма", (row) => tableMoney.format(row.total), "repair-order-line-total"],
-      [hasAddedAt ? "Продавец / Добавлен" : "Продавец", sellerWithDate, "repair-order-desktop-only repair-order-seller"],
+      { key: "name", label: "Наименование", value: (row) => row.name },
+      { key: "performer", label: "Исполнитель", value: (row) => row.performer, className: "repair-order-performer-col" },
+      { key: "price", label: "Цена", value: (row) => tableMoney.format(row.price), className: "repair-order-numeric repair-order-price" },
+      ...(hasHours ? [{
+        key: "hours",
+        label: "Норма времени",
+        value: (row) => number.format(row.hours),
+        className: "repair-order-numeric",
+      }] : []),
+      ...(hasMultiplier || hasEditable ? [{
+        key: "multiplier",
+        label: "Кратность",
+        value: (row) => number.format(row.multiplier),
+        className: "repair-order-numeric repair-order-quantity",
+      }] : []),
+      { key: "total", label: "Сумма", value: (row) => tableMoney.format(row.total), className: "repair-order-line-total" },
+      {
+        key: "seller",
+        label: hasAddedAt ? "Продавец / Добавлен" : "Продавец",
+        value: sellerWithDate,
+        className: "repair-order-desktop-only repair-order-seller",
+      },
+      ...(editor?.canEdit ? [{
+        key: "actions",
+        label: "",
+        value: () => "",
+        className: "order-inline-row__actions-cell",
+        showOnMobile: () => false,
+      }] : []),
     ];
 
+    const indexedAllWork = workRows.map((row, fullIndex) => ({ row, fullIndex }));
     const performers = summarizePerformers(workRows);
     let selectedPerformer = null;
     const tableHost = element("div", undefined, "repair-order-table-host");
     const performersBar = element("div", undefined, "repair-order-performers");
+    let searchInputRef = null;
 
     const paintWorkTable = () => {
-      const shown = selectedPerformer === null
-        ? workRows
-        : workRows.filter((row) => (row.performer?.trim() || "") === selectedPerformer);
-      tableHost.replaceChildren(lines(columns, shown, "Работы"));
+      const rawQuery = view.searchQuery.work || "";
+      const needle = rawQuery.trim().toLocaleLowerCase("ru-RU");
+      const byPerformer = selectedPerformer === null
+        ? indexedAllWork
+        : indexedAllWork.filter(({ row }) => (row.performer?.trim() || "") === selectedPerformer);
+      const shownIndexed = needle
+        ? byPerformer.filter(({ row }) => matchesSearch(needle, row.name, row.performer, row.seller))
+        : byPerformer;
+      const inlineFrag = editor ? editor.buildInlineTableRows("work", columns, rawQuery) : null;
+      const inlineCount = inlineFrag ? inlineFrag.childNodes.length : 0;
+
+      if (!shownIndexed.length && inlineCount === 0) {
+        if (needle) {
+          tableHost.replaceChildren(buildEmptySearchBox(rawQuery.trim(), () => {
+            view.searchQuery.work = "";
+            if (searchInputRef) searchInputRef.value = "";
+            paintWorkTable();
+            searchInputRef?.focus();
+          }));
+        } else {
+          tableHost.replaceChildren(element("p", "В документе пока нет работ.", "repair-order-panel-empty"));
+        }
+        return;
+      }
+
+      if (editor?.isAdmin && shownIndexed.length > 0) {
+        const stats = editor.getCommittedSelectionStats("work", shownIndexed);
+        columns[0].headerContent = buildSelectAllHeader("Наименование", "work", stats, (checked) => {
+          editor.toggleSelectAllCommitted("work", shownIndexed, checked);
+        });
+      } else {
+        delete columns[0].headerContent;
+      }
+
+      const table = editor?.canEdit
+        ? lines(
+          columns,
+          shownIndexed,
+          "Работы",
+          inlineFrag,
+          ({ row, fullIndex }, cols) => editor.buildCommittedTableRow("work", row, fullIndex, cols, (col, r) => col.value(r)),
+        )
+        : lines(columns, shownIndexed.map(({ row }) => row), "Работы", inlineFrag);
+      tableHost.replaceChildren(table);
     };
 
     const paintPerformers = () => {
@@ -546,34 +991,127 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       performersBar.append(chips);
     };
 
+    const { toolbar, searchInput } = buildPanelToolbar({
+      panelKey: "work",
+      searchPlaceholder: "Поиск по работам в заказ-наряде…",
+      addLabel: "+ Добавить работу",
+      queryValue: view.searchQuery.work,
+      canEdit: Boolean(editor?.canEdit),
+      pasteInfo: editor?.getClipboardInfo("work"),
+      onSearchInput(val) {
+        view.searchQuery.work = val;
+        paintWorkTable();
+      },
+      onAddClick() {
+        editor?.addNewRow("work");
+      },
+      onPasteClick() {
+        editor?.startPaste("work");
+      },
+    });
+    searchInputRef = searchInput;
+
+    const pastePromptBar = editor?.buildPastePromptBar("work");
+    const committedBulkBar = editor?.buildCommittedBulkBar("work", workRows);
+    const bulkBar = editor?.buildDraftsBulkBar("work");
     paintPerformers();
     paintWorkTable();
     panel.replaceChildren(
       ...(useTabs ? [] : [buildSectionHead("Работы", workRows.length, workTotal)]),
+      toolbar,
       performersBar,
+      ...(pastePromptBar ? [pastePromptBar] : []),
+      ...(committedBulkBar ? [committedBulkBar] : []),
+      ...(bulkBar ? [bulkBar] : []),
       tableHost,
     );
   };
 
-  const render = (view, card, data, requestId, canOpenProductCards, canChangeStatus, canOpenCustomers) => {
-    const source = `/api/repairs/refresh/${requestId}`;
-    const supplySource = `${source}/incoming`;
-    const cardUrl = canOpenProductCards
+  const computeDisplayFinancials = (view) => {
+    const { card, data, editor } = view;
+    if (editor?.isAdmin && editor.isDirty()) {
+      const live = editor.computeLiveTotals();
+      const origTotal = Number(data.total) || 0;
+      const delta = live.grandTotal - origTotal;
+      const shiftMoney = (val) => (val == null ? val : Math.max(0, Math.round((val + delta) * 100) / 100));
+      const paid = data.paidAmount ?? (card.amountDue > 0 ? origTotal - card.amountDue : undefined);
+      const liveCard = {
+        ...card,
+        amountDue: paid !== undefined
+          ? Math.max(0, Math.round(live.grandTotal * 100) - Math.round(paid * 100)) / 100
+          : card.amountDue,
+      };
+      const liveData = {
+        ...data,
+        total: live.grandTotal,
+        cashTotal: shiftMoney(data.cashTotal),
+        cardTotal: shiftMoney(data.cardTotal),
+        discountAmount: live.discountAmount,
+        discountPercent: live.discountPercent,
+      };
+      return {
+        card: liveCard,
+        data: liveData,
+        goodsTotal: live.goodsTotal,
+        workTotal: live.workTotal,
+      };
+    }
+    return {
+      card,
+      data,
+      goodsTotal: sumTotals(data.goods),
+      workTotal: sumTotals(data.work),
+    };
+  };
+
+  const paintTabsAndSaveBar = (view) => {
+    const { data, documentType = "workOrder", editor } = view;
+    const isOrder = documentType === "order";
+    const fin = computeDisplayFinancials(view);
+    const goodsDrafts = editor ? editor.tabDraftCounts("goods") : { total: 0, missing: 0 };
+    const workDrafts = editor ? editor.tabDraftCounts("work") : { total: 0, missing: 0 };
+    renderTabContent(tabs[0], isOrder ? "Товары и услуги" : "Товары", data.goods.length, fin.goodsTotal, goodsDrafts);
+    renderTabContent(tabs[1], "Работы", data.work.length, fin.workTotal, workDrafts);
+    renderPayment(fin.card, fin.data, fin.goodsTotal, fin.workTotal, documentType);
+    if (editor) {
+      editor.renderSaveBar(saveBar);
+    } else {
+      saveBar.hidden = true;
+      saveBar.replaceChildren();
+    }
+  };
+
+  const paintBody = (view) => {
+    const {
+      data, requestId, documentType = "workOrder",
+      canOpenProductCards, editor,
+    } = view;
+    const isOrder = documentType === "order";
+    const source = requestId ? `/api/repairs/refresh/${requestId}` : null;
+    const supplySource = source ? `${source}/incoming` : null;
+    const cardUrl = canOpenProductCards && source
       ? (row) => row.id ? `${source}/products/${row.id}${row.cardProof ? "?grant=" + row.cardProof : ""}` : null
-      : undefined;
-    view.card = card;
-    showHeading(card);
-    renderFacts(card, data, requestId, canOpenCustomers);
-    renderStatusBar(view, card, canChangeStatus);
+      : canOpenProductCards && isOrder
+        ? (row) => row.id ? `/api/nomenclature/products/${row.id}` : null
+        : undefined;
+
+    const fin = computeDisplayFinancials(view);
     const goods = data.goods.length;
     const work = data.work.length;
-    const goodsTotal = sumTotals(data.goods);
-    const workTotal = sumTotals(data.work);
-    renderTabContent(tabs[0], "Товары", goods, goodsTotal);
-    renderTabContent(tabs[1], "Работы", work, workTotal);
-    const useTabs = goods > 0 && work > 0;
+    const goodsTotal = fin.goodsTotal;
+    const workTotal = fin.workTotal;
+    const goodsDrafts = editor ? editor.tabDraftCounts("goods") : { total: 0, missing: 0 };
+    const workDrafts = editor ? editor.tabDraftCounts("work") : { total: 0, missing: 0 };
+    const hasEditor = Boolean(editor?.canEdit);
+
+    renderTabContent(tabs[0], isOrder ? "Товары и услуги" : "Товары", goods, goodsTotal, goodsDrafts);
+    renderTabContent(tabs[1], "Работы", work, workTotal, workDrafts);
+
+    const useTabs = !isOrder && (hasEditor || (goods > 0 && work > 0) || goodsDrafts.total > 0 || workDrafts.total > 0);
     tabList.hidden = !useTabs;
-    empty.hidden = goods > 0 || work > 0;
+    empty.hidden = hasEditor || goods > 0 || work > 0 || goodsDrafts.total > 0 || workDrafts.total > 0;
+    empty.textContent = isOrder ? "В заказе покупателя пока нет товаров и услуг." : "В заказ-наряде нет товаров и работ.";
+
     for (const [index, panel] of panels.entries()) {
       panel.setAttribute("role", useTabs ? "tabpanel" : "region");
       if (useTabs) {
@@ -581,54 +1119,112 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         panel.removeAttribute("aria-label");
       } else {
         panel.removeAttribute("aria-labelledby");
-        panel.setAttribute("aria-label", index === 0 ? "Товары" : "Работы");
+        panel.setAttribute("aria-label", index === 0 ? (isOrder ? "Товары и услуги" : "Товары") : "Работы");
       }
     }
-    if (goods) {
-      const hasAddedAt = data.goods.some((row) => Boolean(row.addedAt));
-      const goodsTable = lines([
-        ["Наименование", (row) => {
-          const url = cardUrl?.({ id: row.productId });
-          const name = url ? productCardButton(row, url) : row.name;
-          if (data.hideArticles || !row.article) return name;
-          const actions = productRowActions(row, productPricing?.available() ? (article) => {
-            close();
-            productPricing.open(article);
-          } : undefined);
-          const wrap = element("div", undefined, "repair-order-line-name-row");
-          const textWrap = element("span", undefined, "repair-order-line-name-text");
-          textWrap.append(name);
-          wrap.append(textWrap, actions);
-          return wrap;
-        }],
-        ...(data.hideArticles ? [] : [["Артикул", (row) => (row.article ? createCopyValueButton(row.article, { label: "артикул", fallbackContainer: dialog }) : ""), "repair-order-article", (row) => Boolean(row.article)]]),
-        ["Остаток", (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
-          "repair-order-numeric repair-order-stock", undefined, stockColumnHeader("Остаток")],
-        ["Цена", (row) => tableMoney.format(row.price), "repair-order-numeric repair-order-price"],
-        ["Кол-во", (row) => number.format(row.quantity), "repair-order-numeric repair-order-quantity"],
-        ...(data.goods.some(hasIncoming) ? [["К поступлению", (row) => incoming(row, supplySource, cardUrl), "repair-order-supply", canViewIncoming]] : []),
-        ...(data.goods.some((row) => row.returnDays !== null) ? [
-          ["Возврат, дн.", (row) => {
-            if (row.returnDays === null) return missing;
-            const days = number.format(row.returnDays);
-            return urgentReturn(row) ? element("span", days, "repair-order-return-days") : days;
-          }, "repair-order-numeric repair-order-extra", (row) => row.returnDays !== null],
-        ] : []),
-        ...(data.goods.some(hasDiscount) ? [["Скидка", (row) => discount(row, tableMoney), "repair-order-numeric repair-order-extra", hasDiscount]] : []),
-        ["Сумма", (row) => tableMoney.format(row.total), "repair-order-line-total"],
-        [hasAddedAt ? "Продавец / Добавлен" : "Продавец", sellerWithDate, "repair-order-desktop-only repair-order-seller"],
-      ], data.goods, "Товары");
-      panels[0].replaceChildren(...(useTabs ? [] : [buildSectionHead("Товары", goods, goodsTotal)]), goodsTable);
+
+    const showGoodsPanel = isOrder || useTabs || goods > 0 || goodsDrafts.total > 0;
+    if (showGoodsPanel) {
+      renderGoodsPanel(view, panels[0], data, goodsTotal, useTabs, isOrder, supplySource, cardUrl);
     } else {
       panels[0].replaceChildren();
     }
-    if (work) {
-      renderWorkPanel(panels[1], data.work, workTotal, useTabs);
+
+    if (!isOrder && (useTabs || work > 0 || workDrafts.total > 0)) {
+      renderWorkPanel(view, panels[1], data.work, workTotal, useTabs, editor);
     } else {
       panels[1].replaceChildren();
     }
-    showTab(goods ? 0 : work ? 1 : -1);
-    renderPayment(card, data, goodsTotal, workTotal);
+
+    const desiredTab = isOrder
+      ? 0
+      : typeof view.activeTab === "number" && (useTabs || view.activeTab === (goods ? 0 : work ? 1 : -1))
+        ? view.activeTab
+        : (goods || goodsDrafts.total || hasEditor ? 0 : work || workDrafts.total ? 1 : -1);
+    showTab(desiredTab);
+    renderPayment(fin.card, fin.data, goodsTotal, workTotal, documentType);
+    if (editor) {
+      editor.renderSaveBar(saveBar);
+    } else {
+      saveBar.hidden = true;
+      saveBar.replaceChildren();
+    }
+  };
+
+  const render = (view, card, data, options) => {
+    const {
+      requestId = null,
+      documentType = "workOrder",
+      canOpenProductCards = false,
+      canChangeStatus = false,
+      canOpenCustomers = false,
+      canEditPermanent = false,
+      canEditDrafts = false,
+      hasOneCUser = false,
+      drafts = data.drafts ?? [],
+    } = options;
+    view.editor?.destroy();
+    view.card = card;
+    view.data = data;
+    view.requestId = requestId;
+    view.documentType = documentType;
+    view.canOpenProductCards = canOpenProductCards;
+    view.canChangeStatus = canChangeStatus;
+    view.canOpenCustomers = canOpenCustomers;
+    view.searchQuery = { goods: "", work: "" };
+    showHeading(card, documentType);
+    renderFacts(card, data, requestId, canOpenCustomers);
+    renderStatusBar(view, card, documentType === "workOrder" && canChangeStatus);
+    view.editor = createOrderEditorController({
+      documentId: card.documentId,
+      documentNumber: card.number || "",
+      documentType,
+      hideArticles: data.hideArticles === true,
+      canEditPermanent,
+      canEditDrafts,
+      hasOneCUser,
+      initialDrafts: drafts,
+      getCommittedRows: () => ({
+        goods: view.data?.goods ?? [],
+        work: view.data?.work ?? [],
+      }),
+      onSwitchTab(tabKey) {
+        if (current !== view) return;
+        if (view.documentType !== "order") {
+          showTab(tabKey === "work" ? 1 : 0);
+        }
+      },
+      onStateChanged() {
+        if (current !== view) return;
+        dirtyConfirm.hidden = true;
+        paintBody(view);
+      },
+      onSaveBarChanged() {
+        if (current !== view) return;
+        dirtyConfirm.hidden = true;
+        paintTabsAndSaveBar(view);
+      },
+      onSaved(outcome) {
+        if (current !== view) return;
+        if (outcome.card) {
+          view.card = { ...view.card, ...outcome.card };
+          showHeading(view.card, documentType);
+        }
+        if (outcome.details) {
+          view.data = outcome.details;
+          renderFacts(view.card, view.data, requestId, canOpenCustomers);
+        }
+        paintBody(view);
+        onOrderUpdated?.({
+          documentId: view.card.documentId,
+          documentType,
+          card: outcome.card ?? view.card,
+          draftsCount: outcome.draftsCount,
+          missingDraftsCount: outcome.missingDraftsCount,
+        });
+      },
+    });
+    paintBody(view);
     details.hidden = footer.hidden = false;
     status.hidden = true;
   };
@@ -668,7 +1264,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId);
       if (!card) throw new Error("Заказ-наряд больше недоступен.");
       if (!refresh.details) throw new Error("Для открытия формы требуется обновить расширение 1С.");
-      render(view, card, refresh.details, requestId, refresh.canOpenProductCards === true, refresh.canChangeStatus === true, refresh.canOpenCustomers === true);
+      render(view, card, refresh.details, {
+        requestId,
+        documentType: "workOrder",
+        canOpenProductCards: refresh.canOpenProductCards === true,
+        canChangeStatus: refresh.canChangeStatus === true,
+        canOpenCustomers: refresh.canOpenCustomers === true,
+        canEditPermanent: refresh.canEditPermanent === true,
+        canEditDrafts: refresh.canEditDrafts === true,
+        hasOneCUser: refresh.hasOneCUser === true,
+        drafts: refresh.details.drafts ?? [],
+      });
     } catch (error) {
       if (current !== view) return;
       cancel(view.route);
@@ -681,33 +1287,103 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
   };
 
-  const close = () => {
+  const loadCustomerOrder = async (view) => {
+    const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(40_000)]);
+    retry.hidden = true;
+    status.hidden = false;
+    status.textContent = "Загружается заказ покупателя из 1С…";
+    dialog.setAttribute("aria-busy", "true");
+    try {
+      const response = await fetch(`/api/repairs/open-orders/${encodeURIComponent(view.card.documentId)}`, {
+        cache: "no-store",
+        signal,
+      });
+      const payload = await response.json().catch(() => null);
+      if (current !== view) return;
+      if (!response.ok) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить заказ покупателя.");
+      }
+      const orderCard = {
+        ...view.card,
+        ...payload.card,
+        counterpartyName: payload.card?.isLegalEntity ? payload.card?.customerName : undefined,
+        vehicleName: payload.card?.contractName || payload.card?.customerName || "",
+      };
+      render(view, orderCard, payload.details, {
+        requestId: null,
+        documentType: payload.documentType === "workOrder" ? "workOrder" : "order",
+        canOpenProductCards: payload.canOpenProductCards === true,
+        canChangeStatus: false,
+        canOpenCustomers: payload.canOpenCustomers === true,
+        canEditPermanent: payload.canEditPermanent === true,
+        canEditDrafts: payload.canEditDrafts === true,
+        hasOneCUser: payload.hasOneCUser === true,
+        drafts: payload.drafts ?? [],
+      });
+    } catch (error) {
+      if (current !== view) return;
+      status.textContent = error.name === "TimeoutError" ? "1С не ответила вовремя." :
+        error instanceof TypeError || error instanceof SyntaxError ? "Не удалось загрузить заказ покупателя." : error.message;
+      retry.hidden = false;
+    } finally {
+      if (current === view) dialog.removeAttribute("aria-busy");
+    }
+  };
+
+  const forceClose = () => {
     if (!current) return;
     const view = current;
     current = undefined;
     previewPayment = undefined;
+    view.editor?.destroy();
     view.controller.abort();
+    hidScanner.reset();
+    cancelBarcodeScanner();
     cancel(view.route);
     popover.close();
     inlineHistoryDialog.close();
     dialog.close();
     panels.forEach((panel) => panel.replaceChildren());
     summary.replaceChildren();
+    saveBar.replaceChildren();
+    saveBar.hidden = true;
     statusCurrent.textContent = "";
     statusCurrent.hidden = true;
     statusBar.hidden = true;
     statusConfirm.hidden = true;
+    dirtyConfirm.hidden = true;
     statusConfirmYes.onclick = null;
     statusConfirmNo.onclick = null;
     statusActions.replaceChildren();
     statusFeedback.textContent = "";
     totals.replaceChildren();
-    view.trigger.focus({ preventScroll: true });
+    view.trigger?.focus?.({ preventScroll: true });
   };
-  back.addEventListener("click", close);
-  dialog.querySelector(".repair-order-close").addEventListener("click", close);
-  retry.addEventListener("click", () => { if (current) void load(current); });
-  dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
+
+  const requestClose = () => {
+    if (!current) return;
+    if (current.editor?.isDirty()) {
+      dirtyConfirm.hidden = false;
+      dirtyStayBtn.focus();
+      return;
+    }
+    forceClose();
+  };
+
+  const close = () => forceClose();
+
+  dirtyDiscardBtn.addEventListener("click", forceClose);
+  dirtyStayBtn.addEventListener("click", () => {
+    dirtyConfirm.hidden = true;
+  });
+  back.addEventListener("click", requestClose);
+  dialog.querySelector(".repair-order-close").addEventListener("click", requestClose);
+  retry.addEventListener("click", () => {
+    if (!current) return;
+    if (current.documentType === "order") void loadCustomerOrder(current);
+    else void load(current);
+  });
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); requestClose(); });
   const onBackdrop = (event) => {
     if (event.target !== dialog) return false;
     const rect = dialog.getBoundingClientRect();
@@ -715,19 +1391,44 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
   let backdropPress = false;
   dialog.addEventListener("pointerdown", (event) => { backdropPress = onBackdrop(event); });
-  dialog.addEventListener("click", (event) => { if (backdropPress && onBackdrop(event)) close(); });
+  dialog.addEventListener("click", (event) => { if (backdropPress && onBackdrop(event)) requestClose(); });
   return {
     open(card, trigger) {
-      close();
-      current = { card, trigger, controller: new AbortController() };
-      showHeading(card);
+      forceClose();
+      current = { card, trigger, documentType: "workOrder", controller: new AbortController() };
+      showHeading(card, "workOrder");
       statusBar.hidden = true;
       statusConfirm.hidden = true;
+      dirtyConfirm.hidden = true;
       statusFeedback.textContent = "";
       details.hidden = footer.hidden = true;
       dialog.showModal();
       dialog.querySelector(".repair-order-scroll").scrollTop = 0;
       void load(current);
+    },
+    openCustomerOrder(item, trigger) {
+      forceClose();
+      const card = {
+        documentId: item.documentId,
+        number: item.number,
+        date: item.date,
+        status: item.status || "",
+        responsibleFio: item.responsibleFio || "",
+        counterpartyId: item.customerId || "",
+        counterpartyName: item.isLegalEntity ? item.customerName : undefined,
+        contractId: item.contractId || "",
+        vehicleName: item.contractName || item.customerName || "",
+      };
+      current = { card, trigger, documentType: "order", controller: new AbortController() };
+      showHeading(card, "order");
+      statusBar.hidden = true;
+      statusConfirm.hidden = true;
+      dirtyConfirm.hidden = true;
+      statusFeedback.textContent = "";
+      details.hidden = footer.hidden = true;
+      dialog.showModal();
+      dialog.querySelector(".repair-order-scroll").scrollTop = 0;
+      void loadCustomerOrder(current);
     },
     close,
   };
