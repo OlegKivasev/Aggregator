@@ -875,6 +875,18 @@ html:has(.repair-order[open]) { overflow: hidden; }
   color: #fff;
 }
 
+.order-inline-icon-btn--edit {
+  border-color: transparent;
+  background: transparent;
+  color: var(--order-muted);
+}
+
+.order-inline-icon-btn--edit:hover:enabled {
+  border-color: #c3cdd7;
+  background: #fff;
+  color: var(--order-ink);
+}
+
 .order-inline-icon-btn--remove {
   border-color: transparent;
   background: transparent;
@@ -887,19 +899,21 @@ html:has(.repair-order[open]) { overflow: hidden; }
   color: var(--order-danger);
 }
 
-.order-inline-row__top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+.order-inline-row__actions-cell {
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
-.order-inline-row__top-tools {
+.order-inline-row__end-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  flex: 0 0 auto;
+}
+
+.order-edit-input--total {
+  font-weight: 700;
 }
 
 .order-inline-search-input {
@@ -1713,6 +1727,18 @@ html:has(.repair-order[open]) { overflow: hidden; }
     margin-bottom: 8px;
     border: 1px solid var(--order-line);
     border-radius: 9px;
+  }
+  .repair-order-table .order-inline-row__actions-cell,
+  #repair-order-goods .order-inline-row__actions-cell {
+    order: -3;
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: flex-end;
+    padding: 0;
+    border: 0;
+  }
+  .order-inline-row__actions-cell .repair-order-cell-label {
+    display: none;
   }
   .repair-order-table tbody tr.order-inline-subrow,
   #repair-order-goods tbody tr.order-inline-subrow {

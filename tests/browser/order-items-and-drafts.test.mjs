@@ -98,6 +98,15 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
   }];
 
   const catalogGoods = [
+    ...Array.from({ length: 12 }, (_, idx) => ({
+      id: randomUUID(),
+      itemType: "goods",
+      name: `Фильтр воздушный нет на складе #${idx + 1}`,
+      article: `000-OUT-${idx + 1}`,
+      brand: "Generic",
+      stock: 0,
+      price: 450 + idx * 10,
+    })),
     { id: prodFilterId, itemType: "goods", name: "Фильтр масляный Toyota", article: "90915-YZZE1", brand: "Toyota", stock: 14, price: 650 },
     { id: prodSensorId, itemType: "goods", name: "Датчик давления масла", article: "83530-28020", brand: "Denso", stock: 3, price: 1450 },
     { id: prodPadsId, itemType: "goods", name: "Колодки тормозные передние", article: "DB1482", brand: "Brembo", stock: 6, price: 3200 },
@@ -475,8 +484,45 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     await mechPage.click('#repair-order-goods [data-order-add-row="goods"]');
     const firstGoodsRow = mechPage.locator('#repair-order-goods table.repair-order-table tbody tr >> nth=0');
     await firstGoodsRow.locator('[data-order-row-search="goods"]').fill("Фильтр");
+    await firstGoodsRow.locator('.order-composer__option >> nth=0').waitFor({ state: "visible" });
+
+    // In-stock item must appear BEFORE out-of-stock item even though server sent out-of-stock first
+    const firstOptText = await firstGoodsRow.locator('.order-composer__option >> nth=0').innerText();
+    const secondOptText = await firstGoodsRow.locator('.order-composer__option >> nth=1').innerText();
+    assert.match(firstOptText, /Фильтр масляный Toyota/, "In-stock item must be listed first");
+    assert.match(secondOptText, /Фильтр воздушный нет на складе/, "Out-of-stock item must follow in-stock items");
+
+    // Interacting with the dropdown scrollbar edge & wheel scrolling MUST NOT close the dropdown
+    const dropdownLoc = firstGoodsRow.locator(".order-inline-search-dropdown");
+    const scrollMetrics = await dropdownLoc.evaluate((node) => ({
+      scrollHeight: node.scrollHeight,
+      clientHeight: node.clientHeight,
+      offsetWidth: node.offsetWidth,
+      clientWidth: node.clientWidth,
+    }));
+    assert.ok(scrollMetrics.scrollHeight > scrollMetrics.clientHeight, "Dropdown must overflow vertically to render a scrollbar");
+    const dropdownBox = await dropdownLoc.boundingBox();
+    assert.ok(dropdownBox, "Dropdown must be visible");
+    const scrollbarX = dropdownBox.x + dropdownBox.width - Math.max(4, Math.floor((scrollMetrics.offsetWidth - scrollMetrics.clientWidth) / 2));
+    await mechPage.mouse.move(scrollbarX, dropdownBox.y + 30);
+    await mechPage.mouse.down();
+    await mechPage.mouse.move(scrollbarX, dropdownBox.y + 180, { steps: 6 });
+    await mechPage.waitForTimeout(200);
+    await mechPage.mouse.up();
+    await mechPage.waitForTimeout(200);
+    assert.equal(await dropdownLoc.isVisible(), true, "Dropdown must stay open after scrollbar interaction");
+    await mechPage.mouse.move(dropdownBox.x + 80, dropdownBox.y + 80);
+    await mechPage.mouse.wheel(0, 160);
+    await mechPage.waitForTimeout(100);
+    assert.equal(await dropdownLoc.isVisible(), true, "Dropdown must stay open after wheel scroll");
+    assert.ok((await dropdownLoc.evaluate((node) => node.scrollTop)) > 0, "Dropdown must scroll smoothly");
+
+    // Scroll back to top and click the first (in-stock) option
+    await dropdownLoc.evaluate((node) => { node.scrollTop = 0; });
     await firstGoodsRow.locator('.order-composer__option >> nth=0').click();
     await mechPage.waitForSelector('#repair-order-goods tr.order-inline-row.order-table-row--draft');
+    assert.equal(await mechPage.locator('#repair-order-goods tr.order-inline-row .order-inline-row__actions-cell [data-order-row-edit="true"]').isVisible(), true);
+    assert.equal(await mechPage.locator('#repair-order-goods tr.order-inline-row .order-inline-row__actions-cell [data-order-row-remove="true"]').isVisible(), true);
 
     // Click «+ Добавить товар» again -> add missing-from-1C product as custom draft (must glow light red at top of table!)
     await mechPage.click('#repair-order-goods [data-order-add-row="goods"]');
@@ -489,12 +535,19 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     );
     assert.equal(missingBgMech, "rgb(253, 236, 236)", "Missing item row must glow light red (#fdecec)");
 
-    // Switch to Works tab, click «+ Добавить работу» and add existing work draft right in works table
+    // Switch to Works tab, click «+ Добавить работу», pick work, and edit Кратность / Цена / Сумма
     await mechPage.click("#repair-order-work-tab");
     await mechPage.click('#repair-order-work [data-order-add-row="work"]');
     const firstWorkRow = mechPage.locator('#repair-order-work table.repair-order-table tbody tr >> nth=0');
     await firstWorkRow.locator('[data-order-row-search="work"]').fill("Диагностика");
     await firstWorkRow.locator('.order-composer__option >> nth=0').click();
+    const workRowAfterPick = mechPage.locator('#repair-order-work tr.order-inline-row >> nth=0');
+    await workRowAfterPick.locator('[data-order-row-qty="multiplier"]').fill("2");
+    await workRowAfterPick.locator('[data-order-row-total="true"]').fill("3000");
+    assert.equal(await workRowAfterPick.locator('[data-order-row-price="true"]').inputValue(), "1500", "Changing work total must recalculate unit price");
+    if (screenshotDir) {
+      await mechPage.screenshot({ path: join(screenshotDir, "05-mechanic-work-row-desktop.png") });
+    }
 
     // Save drafts via «Сохранить»
     const saveBtnMech = mechPage.locator('[data-order-save-btn="true"]');

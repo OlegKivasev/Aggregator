@@ -3,7 +3,7 @@ import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-sto
 import { productCardButton } from "./product-card.js?v=oil-3";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-3";
+import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-5";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -704,17 +704,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       { key: "name", label: "Наименование", value: (row) => row.name },
       { key: "performer", label: "Исполнитель", value: (row) => row.performer, className: "repair-order-performer-col" },
       { key: "price", label: "Цена", value: (row) => tableMoney.format(row.price), className: "repair-order-numeric repair-order-price" },
-      ...(hasHours || hasEditable ? [{
-        key: "quantity",
-        label: hasHours ? "Норма времени" : "Кол-во",
+      ...(hasHours ? [{
+        key: "hours",
+        label: "Норма времени",
         value: (row) => number.format(row.hours),
-        className: "repair-order-numeric repair-order-quantity",
+        className: "repair-order-numeric",
       }] : []),
-      ...(hasMultiplier ? [{
+      ...(hasMultiplier || hasEditable ? [{
         key: "multiplier",
         label: "Кратность",
         value: (row) => number.format(row.multiplier),
-        className: "repair-order-numeric",
+        className: "repair-order-numeric repair-order-quantity",
       }] : []),
       { key: "total", label: "Сумма", value: (row) => tableMoney.format(row.total), className: "repair-order-line-total" },
       {

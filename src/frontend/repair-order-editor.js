@@ -8,11 +8,33 @@ const missingDash = "—";
 let performersPromise = null;
 let cachedPerformers = null;
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const ICON_EDIT_PATHS = ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 7.6-7.6Z", "M10.2 4 12.6 6.4"];
+
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function editIconSvg() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ICON_EDIT_PATHS) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
 }
 
 function formatAddedAt(iso) {
@@ -34,6 +56,15 @@ function parseNonNegativeMoney(raw, fallback = 0) {
   const value = Number(normalized);
   if (!Number.isFinite(value) || value < 0) return fallback;
   return Math.round(value * 100) / 100;
+}
+
+function sortCatalogItemsInStockFirst(items, itemType) {
+  if (!Array.isArray(items) || itemType !== "goods") return Array.isArray(items) ? items : [];
+  return [...items].sort((a, b) => {
+    const aIn = typeof a?.stock === "number" && a.stock > 0 ? 0 : 1;
+    const bIn = typeof b?.stock === "number" && b.stock > 0 ? 0 : 1;
+    return aIn - bIn;
+  });
 }
 
 function matchesFilterText(filterNeedle, ...values) {
@@ -118,6 +149,7 @@ export function createOrderEditorController({
 
   // Active AbortControllers & debounce timers for inline row catalog searches
   const rowSearchControls = new Map(); // localId -> { timer, abort }
+  const rowUiListeners = new Map(); // localId -> AbortController
 
   if (canEdit && documentType === "workOrder") {
     void loadPerformersOnce(controller.signal).then((items) => {
@@ -136,8 +168,17 @@ export function createOrderEditorController({
     }
   };
 
+  const cleanupRowUi = (localId) => {
+    const uiAbort = rowUiListeners.get(localId);
+    if (uiAbort) {
+      uiAbort.abort();
+      rowUiListeners.delete(localId);
+    }
+  };
+
   const cleanupAllRowSearches = () => {
     for (const localId of [...rowSearchControls.keys()]) cleanupRowSearch(localId);
+    for (const localId of [...rowUiListeners.keys()]) cleanupRowUi(localId);
   };
 
   const getDraftDecision = (draft) => {
@@ -326,6 +367,7 @@ export function createOrderEditorController({
   const removeNewRow = (localId) => {
     clearFeedback();
     cleanupRowSearch(localId);
+    cleanupRowUi(localId);
     if (openWorkCreateTarget?.kind === "newRow" && openWorkCreateTarget.localId === localId) {
       openWorkCreateTarget = null;
     }
@@ -336,6 +378,7 @@ export function createOrderEditorController({
   const applyCatalogItemToRow = (row, item) => {
     clearFeedback();
     cleanupRowSearch(row.localId);
+    cleanupRowUi(row.localId);
     row.productId = item.id;
     row.existsInBase = true;
     row.confirmedMissing = false;
@@ -541,14 +584,23 @@ export function createOrderEditorController({
           list.replaceChildren(el("div", "Ничего не найдено в базе 1С.", "order-composer__status"));
           return;
         }
+        const sorted = sortCatalogItemsInStockFirst(payload.items, draft.itemType);
         const frag = document.createDocumentFragment();
-        for (const item of payload.items) {
+        for (const item of sorted) {
           const btn = el("button", undefined, "order-composer__option");
           btn.type = "button";
           const main = el("span", undefined, "order-composer__option-main");
           main.append(el("span", item.name, "order-composer__option-name"));
           if (!hideArticles && item.article) main.append(el("span", `Арт. ${item.article}`, "order-composer__option-meta"));
-          const right = el("span", moneyFmt.format(item.price || 0), "order-composer__price");
+          const right = el("span", undefined, "order-composer__option-right");
+          if (draft.itemType === "goods" && typeof item.stock === "number") {
+            right.append(el(
+              "span",
+              item.stock > 0 ? `Ост.: ${numberFmt.format(item.stock)}` : "Нет",
+              item.stock > 0 ? "order-composer__stock order-composer__stock--in" : "order-composer__stock order-composer__stock--out",
+            ));
+          }
+          right.append(el("span", moneyFmt.format(item.price || 0), "order-composer__price"));
           btn.append(main, right);
           btn.addEventListener("click", () => linkDraftToProduct(draft, item, true));
           frag.append(btn);
@@ -768,7 +820,7 @@ export function createOrderEditorController({
         if (!res.ok || !Array.isArray(payload?.items)) {
           throw new Error(payload?.message || "Не удалось выполнить поиск в 1С.");
         }
-        results = payload.items;
+        results = sortCatalogItemsInStockFirst(payload.items, row.itemType);
       } catch (error) {
         const currentCtrl = rowSearchControls.get(row.localId);
         if (error?.name === "AbortError" || !currentCtrl || currentCtrl.abort !== abort) return;
@@ -820,12 +872,34 @@ export function createOrderEditorController({
       }
     });
 
-    input.addEventListener("blur", () => {
-      setTimeout(() => {
-        open = false;
-        renderDropdown();
-      }, 160);
-    });
+    // Keep dropdown open while dragging/clicking its scrollbar or interacting inside searchWrap.
+    // Close deterministically on outside pointerdown, focus moving outside searchWrap (Tab), or Escape.
+    cleanupRowUi(row.localId);
+    const uiAbort = new AbortController();
+    rowUiListeners.set(row.localId, uiAbort);
+    const uiSignal = AbortSignal.any([controller.signal, uiAbort.signal]);
+
+    document.addEventListener("pointerdown", (event) => {
+      if (!open) return;
+      if (searchWrap.contains(event.target)) return;
+      open = false;
+      renderDropdown();
+    }, { capture: true, signal: uiSignal });
+
+    document.addEventListener("focusin", (event) => {
+      if (!open) return;
+      if (searchWrap.contains(event.target)) return;
+      open = false;
+      renderDropdown();
+    }, { capture: true, signal: uiSignal });
+
+    document.addEventListener("keydown", (event) => {
+      if (!open || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      open = false;
+      renderDropdown();
+    }, { capture: true, signal: uiSignal });
 
     input.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
@@ -934,15 +1008,6 @@ export function createOrderEditorController({
       input.addEventListener("input", syncMissingBtn);
       inputRow.append(missingIconBtn);
     }
-
-    const cancelRowBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove");
-    cancelRowBtn.type = "button";
-    cancelRowBtn.dataset.orderRowRemove = "true";
-    cancelRowBtn.title = "Убрать строку";
-    cancelRowBtn.setAttribute("aria-label", "Убрать строку");
-    cancelRowBtn.addEventListener("mousedown", (e) => e.preventDefault());
-    cancelRowBtn.addEventListener("click", () => removeNewRow(row.localId));
-    inputRow.append(cancelRowBtn);
 
     container.append(inputRow);
 
@@ -1061,9 +1126,17 @@ export function createOrderEditorController({
         if (!row.existsInBase) tr.classList.add("is-missing");
       }
 
+      const isWorkRow = row.itemType === "work";
+      const canEditPrice = isAdmin || (isMechanic && isWorkRow);
+      const canEditTotal = isWorkRow && (isAdmin || isMechanic);
+      let priceInputRef = null;
+      let totalInputRef = null;
       const sumSpan = el("span", tableMoneyFmt.format(Math.round(row.quantity * row.price * 100) / 100));
-      const refreshSum = () => {
-        sumSpan.textContent = tableMoneyFmt.format(Math.round(row.quantity * row.price * 100) / 100);
+      const calcTotal = () => Math.round(row.quantity * row.price * 100) / 100;
+      const syncSumDisplay = () => {
+        const total = calcTotal();
+        if (totalInputRef) totalInputRef.value = String(total);
+        else sumSpan.textContent = tableMoneyFmt.format(total);
       };
 
       for (const [index, col] of columnSpecs.entries()) {
@@ -1073,7 +1146,6 @@ export function createOrderEditorController({
             nameContent = buildRowCatalogSearch(row, tr);
           } else {
             const box = el("div", undefined, "order-inline-row__info");
-            const topBar = el("div", undefined, "order-inline-row__top");
             const titleLine = el("div", undefined, "order-draft-row__title-line");
             titleLine.append(el("span", row.name, "order-draft-row__name"));
             if (isAdmin) {
@@ -1086,25 +1158,7 @@ export function createOrderEditorController({
             if (documentType === "order") {
               titleLine.append(el("span", row.itemType === "work" ? "Услуга" : "Товар", "order-draft-badge order-draft-badge--type"));
             }
-
-            const topTools = el("div", undefined, "order-inline-row__top-tools");
-            const editBtn = el("button", "Изменить", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
-            editBtn.type = "button";
-            editBtn.addEventListener("click", () => {
-              row.editingSearch = true;
-              row.focusPending = true;
-              notify();
-            });
-            const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
-            removeBtn.type = "button";
-            removeBtn.dataset.orderRowRemove = "true";
-            removeBtn.title = "Убрать строку";
-            removeBtn.setAttribute("aria-label", "Убрать строку");
-            removeBtn.addEventListener("click", () => removeNewRow(row.localId));
-            topTools.append(editBtn, removeBtn);
-
-            topBar.append(titleLine, topTools);
-            box.append(topBar);
+            box.append(titleLine);
 
             if (isMechanic && !row.existsInBase) {
               const commentInput = el("input", undefined, "order-edit-input order-edit-input--comment");
@@ -1135,51 +1189,105 @@ export function createOrderEditorController({
             : missingDash;
           tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !isAdmin }));
         } else if (col.key === "price") {
-          if (isAdmin) {
+          if (canEditPrice) {
             const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
             priceInput.type = "number";
             priceInput.min = "0";
             priceInput.step = "0.01";
+            priceInput.dataset.orderRowPrice = "true";
             priceInput.setAttribute("aria-label", "Цена");
             priceInput.value = String(row.price);
+            priceInputRef = priceInput;
             priceInput.addEventListener("input", () => {
               row.price = parseNonNegativeMoney(priceInput.value, row.price);
-              refreshSum();
+              syncSumDisplay();
               notifySaveBar();
             });
             priceInput.addEventListener("change", () => {
               row.price = parseNonNegativeMoney(priceInput.value, row.price);
               priceInput.value = String(row.price);
-              refreshSum();
+              syncSumDisplay();
               notifySaveBar();
             });
             tr.append(buildCell(col, index, priceInput));
           } else {
             tr.append(buildCell(col, index, row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash));
           }
-        } else if (col.key === "quantity") {
+        } else if (col.key === "quantity" || col.key === "multiplier") {
           const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
           qtyInput.type = "number";
           qtyInput.min = "0.001";
           qtyInput.step = "any";
-          qtyInput.setAttribute("aria-label", "Количество");
+          qtyInput.dataset.orderRowQty = col.key;
+          qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
           qtyInput.value = String(row.quantity);
           qtyInput.addEventListener("input", () => {
             row.quantity = parsePositiveNumber(qtyInput.value, row.quantity);
-            refreshSum();
+            syncSumDisplay();
             notifySaveBar();
           });
           qtyInput.addEventListener("change", () => {
             row.quantity = parsePositiveNumber(qtyInput.value, row.quantity);
             qtyInput.value = String(row.quantity);
-            refreshSum();
+            syncSumDisplay();
             notifySaveBar();
           });
           tr.append(buildCell(col, index, qtyInput));
         } else if (col.key === "total") {
-          tr.append(buildCell(col, index, sumSpan));
+          if (canEditTotal) {
+            const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+            totalInput.type = "number";
+            totalInput.min = "0";
+            totalInput.step = "0.01";
+            totalInput.dataset.orderRowTotal = "true";
+            totalInput.setAttribute("aria-label", "Сумма");
+            totalInput.value = String(calcTotal());
+            totalInputRef = totalInput;
+            const applyTotal = (normalize) => {
+              const nextTotal = parseNonNegativeMoney(totalInput.value, calcTotal());
+              if (normalize) totalInput.value = String(nextTotal);
+              const mult = row.quantity > 0 ? row.quantity : 1;
+              row.price = Math.round((nextTotal / mult) * 100) / 100;
+              if (priceInputRef) priceInputRef.value = String(row.price);
+              notifySaveBar();
+            };
+            totalInput.addEventListener("input", () => applyTotal(false));
+            totalInput.addEventListener("change", () => applyTotal(true));
+            tr.append(buildCell(col, index, totalInput));
+          } else {
+            tr.append(buildCell(col, index, sumSpan));
+          }
         } else if (col.key === "seller") {
-          tr.append(buildCell(col, index, el("span", "Новая строка", "order-inline-row__seller-tag")));
+          const endActions = el("div", undefined, "order-inline-row__end-actions");
+          if (!row.editingSearch) {
+            const editBtn = el("button", undefined, "order-inline-icon-btn order-inline-icon-btn--edit order-inline-icon-btn--compact");
+            editBtn.type = "button";
+            editBtn.dataset.orderRowEdit = "true";
+            editBtn.title = "Изменить позицию";
+            editBtn.setAttribute("aria-label", "Изменить позицию");
+            editBtn.append(editIconSvg());
+            editBtn.addEventListener("click", () => {
+              row.editingSearch = true;
+              row.focusPending = true;
+              notify();
+            });
+            endActions.append(editBtn);
+          }
+          const removeBtn = el("button", "×", "order-inline-icon-btn order-inline-icon-btn--remove order-inline-icon-btn--compact");
+          removeBtn.type = "button";
+          removeBtn.dataset.orderRowRemove = "true";
+          removeBtn.title = "Убрать строку";
+          removeBtn.setAttribute("aria-label", "Убрать строку");
+          removeBtn.addEventListener("mousedown", (e) => e.preventDefault());
+          removeBtn.addEventListener("click", () => removeNewRow(row.localId));
+          endActions.append(removeBtn);
+
+          const actionsCell = buildCell(
+            { ...col, label: "", className: "order-inline-row__actions-cell" },
+            index,
+            endActions,
+          );
+          tr.append(actionsCell);
         } else {
           tr.append(buildCell(col, index, missingDash, { hideEmptyOnMobile: true }));
         }
@@ -1244,17 +1352,30 @@ export function createOrderEditorController({
       if (isMarkedRemove || isReject) tr.classList.add("is-removing");
       if (isApprove) tr.classList.add("is-approving");
 
-      const currentQty = isAdmin
-        ? dec.quantity
-        : isMechanic
-          ? (stagedDraftUpdates.get(draft.id)?.quantity ?? draft.quantity)
-          : draft.quantity;
-      const currentPrice = isAdmin ? dec.price : draft.price;
-      const sumSpan = el("span", tableMoneyFmt.format(Math.round(currentQty * currentPrice * 100) / 100));
+      const isWorkDraft = draft.itemType === "work";
+      const mechPatch = isMechanic ? stagedDraftUpdates.get(draft.id) : null;
+      const getDraftQty = () => (isAdmin ? dec.quantity : isMechanic ? (mechPatch?.quantity ?? stagedDraftUpdates.get(draft.id)?.quantity ?? draft.quantity) : draft.quantity);
+      const getDraftPrice = () => (isAdmin ? dec.price : isMechanic ? (stagedDraftUpdates.get(draft.id)?.price ?? draft.price) : draft.price);
+      const setMechDraftPatch = (nextQty, nextPrice) => {
+        const sameQty = Math.abs(nextQty - draft.quantity) < 0.0001;
+        const samePrice = Math.abs(nextPrice - draft.price) < 0.005;
+        if (sameQty && samePrice) {
+          stagedDraftUpdates.delete(draft.id);
+        } else {
+          stagedDraftUpdates.set(draft.id, { quantity: nextQty, price: nextPrice, comment: draft.comment || "" });
+        }
+      };
+
+      const canEditDraftPrice = isAdmin || (isMechanic && isWorkDraft);
+      const canEditDraftTotal = isWorkDraft && (isAdmin || isMechanic);
+      let draftPriceInputRef = null;
+      let draftTotalInputRef = null;
+      const calcDraftTotal = () => Math.round(getDraftQty() * getDraftPrice() * 100) / 100;
+      const sumSpan = el("span", tableMoneyFmt.format(calcDraftTotal()));
       const refreshDraftSum = () => {
-        const q = isAdmin ? dec.quantity : (stagedDraftUpdates.get(draft.id)?.quantity ?? draft.quantity);
-        const p = isAdmin ? dec.price : draft.price;
-        sumSpan.textContent = tableMoneyFmt.format(Math.round(q * p * 100) / 100);
+        const total = calcDraftTotal();
+        if (draftTotalInputRef) draftTotalInputRef.value = String(total);
+        else sumSpan.textContent = tableMoneyFmt.format(total);
       };
 
       const displayName = dec?.linkedProduct?.name || draft.name;
@@ -1404,47 +1525,44 @@ export function createOrderEditorController({
             : (draft.performerName || missingDash);
           tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !isAdmin && !draft.performerName }));
         } else if (col.key === "price") {
-          if (isAdmin) {
+          if (canEditDraftPrice) {
             const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
             priceInput.type = "number";
             priceInput.min = "0";
             priceInput.step = "0.01";
             priceInput.setAttribute("aria-label", "Цена");
-            priceInput.value = String(dec.price);
-            priceInput.disabled = isReject;
-            priceInput.addEventListener("input", () => {
-              dec.price = parseNonNegativeMoney(priceInput.value, dec.price);
+            priceInput.value = String(getDraftPrice());
+            priceInput.disabled = isReject || isMarkedRemove;
+            draftPriceInputRef = priceInput;
+            const applyPrice = (normalize) => {
+              clearFeedback();
+              const nextPrice = parseNonNegativeMoney(priceInput.value, getDraftPrice());
+              if (normalize) priceInput.value = String(nextPrice);
+              if (isAdmin) dec.price = nextPrice;
+              else setMechDraftPatch(getDraftQty(), nextPrice);
               refreshDraftSum();
               notifySaveBar();
-            });
-            priceInput.addEventListener("change", () => {
-              dec.price = parseNonNegativeMoney(priceInput.value, dec.price);
-              priceInput.value = String(dec.price);
-              refreshDraftSum();
-              notifySaveBar();
-            });
+            };
+            priceInput.addEventListener("input", () => applyPrice(false));
+            priceInput.addEventListener("change", () => applyPrice(true));
             tr.append(buildCell(col, index, priceInput));
           } else {
             tr.append(buildCell(col, index, draft.price > 0 ? tableMoneyFmt.format(draft.price) : missingDash));
           }
-        } else if (col.key === "quantity") {
+        } else if (col.key === "quantity" || col.key === "multiplier") {
           if (isMechanic) {
             const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
             qtyInput.type = "number";
             qtyInput.min = "0.001";
             qtyInput.step = "any";
-            qtyInput.setAttribute("aria-label", "Количество");
-            qtyInput.value = String(currentQty);
+            qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
+            qtyInput.value = String(getDraftQty());
             qtyInput.disabled = isMarkedRemove;
             const applyQty = (normalize) => {
               clearFeedback();
-              const next = parsePositiveNumber(qtyInput.value, draft.quantity);
+              const next = parsePositiveNumber(qtyInput.value, getDraftQty());
               if (normalize) qtyInput.value = String(next);
-              if (Math.abs(next - draft.quantity) < 0.0001) {
-                stagedDraftUpdates.delete(draft.id);
-              } else {
-                stagedDraftUpdates.set(draft.id, { quantity: next, comment: draft.comment || "" });
-              }
+              setMechDraftPatch(next, getDraftPrice());
               refreshDraftSum();
               notifySaveBar();
             };
@@ -1456,7 +1574,7 @@ export function createOrderEditorController({
             qtyInput.type = "number";
             qtyInput.min = "0.001";
             qtyInput.step = "any";
-            qtyInput.setAttribute("aria-label", "Количество");
+            qtyInput.setAttribute("aria-label", col.key === "multiplier" ? "Кратность" : "Количество");
             qtyInput.value = String(dec.quantity);
             qtyInput.disabled = isReject;
             qtyInput.addEventListener("input", () => {
@@ -1475,7 +1593,32 @@ export function createOrderEditorController({
             tr.append(buildCell(col, index, numberFmt.format(draft.quantity)));
           }
         } else if (col.key === "total") {
-          tr.append(buildCell(col, index, sumSpan));
+          if (canEditDraftTotal) {
+            const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+            totalInput.type = "number";
+            totalInput.min = "0";
+            totalInput.step = "0.01";
+            totalInput.setAttribute("aria-label", "Сумма");
+            totalInput.value = String(calcDraftTotal());
+            totalInput.disabled = isReject || isMarkedRemove;
+            draftTotalInputRef = totalInput;
+            const applyTotal = (normalize) => {
+              clearFeedback();
+              const nextTotal = parseNonNegativeMoney(totalInput.value, calcDraftTotal());
+              if (normalize) totalInput.value = String(nextTotal);
+              const q = getDraftQty() > 0 ? getDraftQty() : 1;
+              const nextPrice = Math.round((nextTotal / q) * 100) / 100;
+              if (isAdmin) dec.price = nextPrice;
+              else setMechDraftPatch(q, nextPrice);
+              if (draftPriceInputRef) draftPriceInputRef.value = String(nextPrice);
+              notifySaveBar();
+            };
+            totalInput.addEventListener("input", () => applyTotal(false));
+            totalInput.addEventListener("change", () => applyTotal(true));
+            tr.append(buildCell(col, index, totalInput));
+          } else {
+            tr.append(buildCell(col, index, sumSpan));
+          }
         } else if (col.key === "seller") {
           const added = formatAddedAt(draft.addedAt);
           const sellerFrag = document.createDocumentFragment();
@@ -1562,6 +1705,7 @@ export function createOrderEditorController({
           .map(([id, patch]) => ({
             id,
             quantity: patch.quantity,
+            ...(patch.price !== undefined ? { price: patch.price } : {}),
             ...(patch.comment ? { comment: patch.comment } : {}),
           }));
         const remove = [...stagedDraftRemovals];
