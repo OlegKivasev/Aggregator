@@ -1873,3 +1873,162 @@
     align-items: stretch;
   }
 }
+
+/* --- Oil Specifications inside Product Card & Editor --- */
+.oil-card-section {
+  border-left: 3px solid var(--oil-amber, #b45309);
+  padding-left: .85rem;
+}
+.oil-card-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .55rem;
+}
+.oil-card-section__head h3 {
+  margin: 0;
+}
+.oil-card-section__edit {
+  font-size: .86rem;
+  font-weight: 600;
+  color: var(--oil-amber-ink, #853d06);
+  text-decoration-color: var(--oil-border, #ecd7a8);
+}
+.oil-card-empty {
+  margin: 0;
+  font-size: .88rem;
+  line-height: 1.45;
+  max-width: 64ch;
+}
+.oil-card-sae {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin-bottom: .65rem;
+}
+.oil-card-sae__label {
+  font-size: .85rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.oil-card-standards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .45rem .85rem;
+  margin: 0 0 .7rem;
+  padding: .6rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafbfc;
+}
+.oil-card-standards__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.oil-card-standards__item dt {
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.oil-card-standards__item dd {
+  margin: 0;
+  font-size: .9rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.oil-card-oem-group {
+  margin-top: .55rem;
+}
+.oil-card-oem-group__title {
+  margin: 0 0 .35rem;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.oil-card-oem-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.oil-specs-editor {
+  display: grid;
+  gap: .75rem;
+  padding: .85rem .95rem;
+  border: 1px solid var(--oil-border, #ecd7a8);
+  border-left: 3px solid var(--oil-amber, #b45309);
+  border-radius: 10px;
+  background: #fffdf8;
+}
+.oil-specs-editor[hidden] { display: none; }
+.oil-specs-editor__head {
+  display: grid;
+  gap: 2px;
+}
+.oil-specs-editor__title {
+  margin: 0;
+  font-size: .95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.oil-specs-editor__hint {
+  margin: 0;
+  font-size: .82rem;
+}
+.oil-specs-sae-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.oil-specs-sae-row input {
+  width: 140px;
+  flex: 0 1 140px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.oil-specs-sae-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.oil-specs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+}
+.oil-specs-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 54px;
+  padding: .5rem .65rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: .9rem;
+  line-height: 1.4;
+  resize: vertical;
+}
+.oil-specs-editor textarea:focus {
+  border-color: var(--oil-amber, #b45309);
+  outline: 2px solid rgba(180, 83, 9, 0.2);
+}
+
+@media (max-width: 600px) {
+  .oil-card-standards,
+  .oil-specs-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .oil-specs-sae-row input {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}

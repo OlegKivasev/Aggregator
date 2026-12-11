@@ -139,6 +139,7 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
         generateBarcode: input.generateBarcode,
         integerOnly: input.integerOnly,
         ...(input.purchasePrice === undefined ? {} : { purchasePrice: input.purchasePrice }),
+        ...(input.oilSpecs === undefined ? {} : { oilSpecs: input.oilSpecs }),
       }, controller.signal);
       if (response.destroyed) return;
       if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");

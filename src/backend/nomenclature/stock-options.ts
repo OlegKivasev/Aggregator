@@ -21,7 +21,7 @@ export const inventoryParameters = ["inventory", "receiptFrom", "receiptTo", "re
 
 export interface StockOptions {
   availability: "available" | "all" | "absent"; priceType: string | null;
-  searchMode?: "text" | "oem"; category?: string | null; group?: string | null; oemBrand?: string | null; navigation?: boolean;
+  searchMode?: "text" | "oem" | "oil"; category?: string | null; group?: string | null; oemBrand?: string | null; oilApprovedOnly?: true; navigation?: boolean;
   inventory?: true;
   receipts?: StockPeriod;
   sales?: StockPeriod;
@@ -56,14 +56,20 @@ export function parseStockOptions(availability: string | null, priceType: string
     throw new NomenclatureError(400, "invalid_stock_filter", "Неизвестный отбор по остатку.");
   }
   const options: StockOptions = { availability: (availability ?? "available") as StockOptions["availability"], priceType: priceType === null ? null : parseUuid(priceType) };
-  if (search && ["searchMode", "category", "group", "oemBrand", "navigation"].some((key) => search.has(key))) {
+  if (search && ["searchMode", "category", "group", "oemBrand", "oilApprovedOnly", "navigation"].some((key) => search.has(key))) {
     const mode = search.get("searchMode") ?? "text";
-    if (!["text", "oem"].includes(mode) || search.has("navigation") && !["0", "1"].includes(search.get("navigation")!)) {
+    if (!["text", "oem", "oil"].includes(mode)
+      || search.has("navigation") && !["0", "1"].includes(search.get("navigation")!)
+      || search.has("oilApprovedOnly") && !["0", "1"].includes(search.get("oilApprovedOnly")!)) {
       throw new NomenclatureError(400, "invalid_stock_filter", "Некорректные настройки поиска.");
     }
-    options.searchMode = mode as "text" | "oem";
+    options.searchMode = mode as "text" | "oem" | "oil";
     for (const key of ["category", "group", "oemBrand"] as const) options[key] = search.has(key) ? parseUuid(search.get(key)) : null;
     if (mode !== "oem" && options.oemBrand) throw new NomenclatureError(400, "invalid_stock_filter", "Бренд OEM доступен в поиске по OEM-артикулу.");
+    if (search.get("oilApprovedOnly") === "1") {
+      if (mode !== "oil") throw new NomenclatureError(400, "invalid_stock_filter", "Фильтр «Только Approved» доступен в поиске по допускам масла.");
+      options.oilApprovedOnly = true;
+    }
     options.navigation = search.get("navigation") === "1";
   }
   if (search && inventoryParameters.some((key) => search.has(key))) {

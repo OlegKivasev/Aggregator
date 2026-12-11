@@ -18,6 +18,7 @@ import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=split-5";
+import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-1";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -672,14 +673,15 @@ function createView() {
       });
   }
 
-  function showProductEdit(page, card, productId, trigger) {
+  function showProductEdit(page, card, productId, trigger, { focusOil = false } = {}) {
     if (page.drafts.edit) {
       page.disarmHidScan?.();
       page.scroll = dialog.scrollTop;
       page.activeView = "edit";
       content.replaceChildren(page.drafts.edit.bar, page.drafts.edit.body);
       dialog.scrollTop = page.drafts.edit.scroll ?? 0;
-      page.drafts.edit.focusInput?.focus();
+      if (focusOil && page.drafts.edit.focusOil) page.drafts.edit.focusOil();
+      else page.drafts.edit.focusInput?.focus();
       return;
     }
     const { bar, body } = createSubviewNodes(
@@ -852,7 +854,17 @@ function createView() {
     const cancelBtn = button("Отмена", () => goBack(page, trigger, { discardDraft: true }));
     actions.append(cancelBtn, saveBtn);
 
-    form.append(nameField, articleField, brandField, categoryField);
+    const oilEditor = createOilSpecsEditor(card.oilSpecs, { idPrefix: "product-card-edit-oil" });
+    const syncOilEditorVisibility = () => {
+      const selectedVal = categorySelect.value;
+      const selectedLabel = categorySelect.selectedOptions[0]?.textContent || "";
+      const matchesInitialOil = Boolean(card.isOilCategory && selectedVal && selectedVal === (card.categoryId ?? ""));
+      const visible = matchesInitialOil || isOilCategoryName(selectedLabel) || oilEditor.hasAny() || hasAnyOilSpecs(card.oilSpecs);
+      oilEditor.setVisible(visible);
+    };
+    syncOilEditorVisibility();
+
+    form.append(nameField, articleField, brandField, categoryField, oilEditor.element);
     if (applyReplacementsLabel) form.append(applyReplacementsLabel);
     form.append(autoConfirmBox, editFeedback, actions);
     body.append(form);
@@ -889,6 +901,7 @@ function createView() {
       autoChangedCategoryName = matchedLabel;
       categoryHint.textContent = `Категория подобрана автоматически: «${matchedLabel}».`;
       hideAutoConfirm();
+      syncOilEditorVisibility();
     };
 
     nameInput.addEventListener("input", () => {
@@ -900,6 +913,7 @@ function createView() {
       autoChangedCategoryName = "";
       categoryHint.textContent = "";
       hideAutoConfirm();
+      syncOilEditorVisibility();
     });
 
     rulesBtn.addEventListener("click", async () => {
@@ -946,7 +960,14 @@ function createView() {
     });
 
     const editAbort = new AbortController();
-    page.drafts.edit = { bar, body, controller: editAbort, scroll: 0, focusInput: nameInput };
+    page.drafts.edit = {
+      bar,
+      body,
+      controller: editAbort,
+      scroll: 0,
+      focusInput: nameInput,
+      focusOil: () => oilEditor.focusSae(),
+    };
     const combinedSignal = () => AbortSignal.any([page.controller.signal, editAbort.signal]);
 
     const showEditStatus = (message, isError = false) => {
@@ -1046,6 +1067,7 @@ function createView() {
       }
       categorySelect.value = currentVal;
       if (!autoChangedCategoryId) categoryHint.textContent = "";
+      syncOilEditorVisibility();
     }).catch((error) => {
       if (editAbort.signal.aborted || current !== page) return;
       categoryHint.textContent = error instanceof Error ? error.message : "Не удалось загрузить категории.";
@@ -1068,6 +1090,7 @@ function createView() {
       cancelBtn.disabled = true;
       showEditStatus("Сохраняем изменения в 1С…");
       try {
+        const includeOilSpecs = oilEditor.isVisible() || oilEditor.isDirty() || hasAnyOilSpecs(card.oilSpecs);
         const payload = await read(`/api/nomenclature/products/${encodeURIComponent(productId)}`, combinedSignal(), {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -1077,6 +1100,7 @@ function createView() {
             brandId: selectedBrandId,
             categoryId: categorySelect.value || null,
             applyNameToReplacements: Boolean(applyReplacementsInput?.checked),
+            ...(includeOilSpecs ? { oilSpecs: oilEditor.getValue() } : {}),
           }),
         });
         if (page.controller.signal.aborted || editAbort.signal.aborted) return;
@@ -1086,6 +1110,8 @@ function createView() {
         card.brandId = payload.brandId ?? null;
         card.category = payload.category;
         card.categoryId = payload.categoryId ?? null;
+        if (typeof payload.isOilCategory === "boolean") card.isOilCategory = payload.isOilCategory;
+        if (payload.oilSpecs && typeof payload.oilSpecs === "object") card.oilSpecs = payload.oilSpecs;
         if (Array.isArray(payload.replacements)) card.replacements = payload.replacements;
         if (typeof payload.stock === "number" && payload.stockDetails) {
           card.stock = payload.stock;
@@ -1155,7 +1181,8 @@ function createView() {
       await performSave();
     });
 
-    nameInput.focus();
+    if (focusOil && oilEditor.isVisible()) oilEditor.focusSae();
+    else nameInput.focus();
   }
 
   function showProductReceipt(page, card, productId, trigger) {
@@ -1895,7 +1922,20 @@ function createView() {
     const recommendationContent = element("div");
     const sales = section("Продажи и закупка", salesContent, recommendationContent,
       button("История продаж", (event) => showHistory(page, event.currentTarget)));
-    offers.append(identity, availability, sales);
+    const showOilSection = Boolean(card.isOilCategory || isOilCategoryName(card.category) || hasAnyOilSpecs(card.oilSpecs));
+    if (showOilSection) {
+      offers.append(
+        identity,
+        renderOilSpecsSection(card, {
+          canEdit: page.canEdit,
+          onEdit: (triggerBtn) => showProductEdit(page, card, productId, triggerBtn, { focusOil: true }),
+        }),
+        availability,
+        sales,
+      );
+    } else {
+      offers.append(identity, availability, sales);
+    }
 
     const catalog = element("div", undefined, "product-card-column");
     const photo = element("div", undefined, "product-card-photo");

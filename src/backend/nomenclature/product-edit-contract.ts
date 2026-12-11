@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseBarcode, parseUuid } from "./contract.ts";
+import { parseOilSpecsInput, parseOilSpecsResult, type OilSpecs } from "./oil-specs.ts";
 import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 import type { ReplacementItem } from "./replacements-contract.ts";
 
@@ -187,6 +188,7 @@ export type ProductEditRequest =
     brandId: string | null;
     categoryId: string | null;
     applyNameToReplacements: boolean;
+    oilSpecs?: OilSpecs;
     actionId: string;
   }
   | {
@@ -272,6 +274,7 @@ export type ProductEditRequest =
     generateBarcode: boolean;
     integerOnly: boolean;
     purchasePrice?: number;
+    oilSpecs?: OilSpecs;
   };
 
 export interface WriteOffReasonOption {
@@ -319,6 +322,7 @@ export interface CreateProductInput {
   generateBarcode: boolean;
   integerOnly: boolean;
   purchasePrice?: number;
+  oilSpecs?: OilSpecs;
 }
 
 export interface CreatedProductSummary {
@@ -364,6 +368,8 @@ export type ProductEditResult =
     brandId?: string | null;
     category?: string;
     categoryId?: string | null;
+    isOilCategory?: boolean;
+    oilSpecs?: OilSpecs;
     renamedReplacementsCount?: number;
     replacements?: ReplacementItem[];
     stock?: number;
@@ -617,9 +623,10 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
   brandId: string | null;
   categoryId: string | null;
   applyNameToReplacements: boolean;
+  oilSpecs?: OilSpecs;
 } {
   const normalizedId = parseUuid(productId);
-  const fields = objectFields(body, ["name", "article", "brandId", "categoryId", "applyNameToReplacements"]);
+  const fields = objectFields(body, ["name", "article", "brandId", "categoryId", "applyNameToReplacements", "oilSpecs"]);
   if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
     throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 100 символов.");
   }
@@ -643,7 +650,8 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
   if (typeof applyNameToReplacements !== "boolean") {
     throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр переименования взаимозаменяемых товаров.");
   }
-  return { productId: normalizedId, name, article, brandId, categoryId, applyNameToReplacements };
+  const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsInput(fields.oilSpecs);
+  return { productId: normalizedId, name, article, brandId, categoryId, applyNameToReplacements, ...(oilSpecs === undefined ? {} : { oilSpecs }) };
 }
 
 export function parseBulkEditProductsInput(body: unknown): {
@@ -878,7 +886,7 @@ export function parseSplitProductInput(productId: string, body: unknown): {
 
 export function parseCreateProductInput(body: unknown): CreateProductInput {
   const fields = objectFields(body, [
-    "name", "article", "brandId", "categoryId", "barcode", "generateBarcode", "integerOnly", "purchasePrice",
+    "name", "article", "brandId", "categoryId", "barcode", "generateBarcode", "integerOnly", "purchasePrice", "oilSpecs",
   ]);
   if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
     throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 200 символов.");
@@ -918,6 +926,7 @@ export function parseCreateProductInput(body: unknown): CreateProductInput {
     }
     purchasePrice = Math.round(fields.purchasePrice * 100) / 100;
   }
+  const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsInput(fields.oilSpecs);
   return {
     name,
     article,
@@ -927,6 +936,7 @@ export function parseCreateProductInput(body: unknown): CreateProductInput {
     generateBarcode,
     integerOnly,
     ...(purchasePrice === undefined ? {} : { purchasePrice }),
+    ...(oilSpecs === undefined ? {} : { oilSpecs }),
   };
 }
 
@@ -1374,7 +1384,7 @@ export function parseLookupByPartRequest(params: URLSearchParams): { article: st
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
-    "category", "categoryId", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
+    "category", "categoryId", "isOilCategory", "oilSpecs", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
     "previousName", "updatedProductsCount",
     "product", "barcodes", "locations", "barcode", "status", "candidates",
     "duplicateConflict", "resortingDocumentNumber", "priceDocumentNumber", "movedQuantity", "sourceRemainingStock",
@@ -1531,6 +1541,8 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     });
     const stock = nonNegativeNumber(fields.stock);
     const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
+    if (fields.isOilCategory !== undefined && typeof fields.isOilCategory !== "boolean") return invalid();
+    const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsResult(fields.oilSpecs, invalid);
     return {
       action: "update",
       productId,
@@ -1541,6 +1553,8 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       brandId,
       category,
       categoryId,
+      ...(fields.isOilCategory === undefined ? {} : { isOilCategory: fields.isOilCategory }),
+      ...(oilSpecs === undefined ? {} : { oilSpecs }),
       renamedReplacementsCount: fields.renamedReplacementsCount as number,
       replacements,
       stock,

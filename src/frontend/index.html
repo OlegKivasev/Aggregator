@@ -14,8 +14,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=repairs-split-3" />
-    <link rel="stylesheet" href="/product-card.css?v=hid-scan-2" />
+    <link rel="stylesheet" href="/styles.css?v=oil-1" />
+    <link rel="stylesheet" href="/product-card.css?v=oil-1" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=repairs-redesign-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
@@ -534,17 +534,20 @@
               <input id="nomenclature-stock-query" type="search" maxlength="100" placeholder="Название или артикул товара" autocomplete="off" enterkeyhint="search" aria-controls="nomenclature-stock-rows">
               <label class="visually-hidden" for="nomenclature-oem-brand">Бренд OEM</label>
               <select id="nomenclature-oem-brand" aria-label="Бренд OEM" hidden><option value="">Все бренды OEM</option></select>
+              <button type="button" id="nomenclature-oil-approved" class="nomenclature-oil-approved-toggle" aria-pressed="false" title="Показывать только масла с официальным допуском автопроизводителя (Approved)" hidden>Только Approved</button>
             </form>
             <div class="nomenclature-search-settings">
               <button type="button" class="nomenclature-tool" id="nomenclature-search-settings" aria-label="Настройки поиска" title="Настройки поиска" aria-expanded="false" aria-controls="nomenclature-search-menu"><img src="/nomenclature-search.png" alt=""></button>
               <div class="nomenclature-search-menu card" id="nomenclature-search-menu" hidden>
                 <button type="button" class="garage-vehicles__button" data-nomenclature-mode="text" aria-pressed="true">Обычный поиск</button>
                 <button type="button" class="garage-vehicles__button" data-nomenclature-mode="oem" aria-pressed="false">Поиск по OEM-артикулу</button>
+                <button type="button" class="garage-vehicles__button" data-nomenclature-mode="oil" aria-pressed="false">Поиск по допускам масла</button>
               </div>
             </div>
             <button type="button" class="nomenclature-tool" id="nomenclature-stock-refresh" aria-label="Обновить список" title="Обновить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/></svg></button>
           </div>
         </div>
+        <div class="nomenclature-oil-bar" id="nomenclature-oil-bar" hidden aria-label="Критерии подбора масла"></div>
         <p class="nomenclature-feedback" id="nomenclature-feedback" role="status" aria-live="polite"></p>
         <div class="nomenclature-result" id="nomenclature-result" hidden>
           <label for="nomenclature-code">Штрихкод</label>

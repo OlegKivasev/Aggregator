@@ -2,7 +2,8 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
 import { getCartQuantityForNomenclature } from "./cart-ui.js";
 import { stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=hid-scan-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=oil-1";
+import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-1";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
@@ -58,6 +59,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   let showSalesCount = false;
   let showPurchaseRecommendation = false;
   let preparedHighlightTerms = [];
+  let oilMatchedKeys = null;
   const currencyFormats = new Map();
   const priceText = (price) => {
     if (!price) return "—";
@@ -244,6 +246,10 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           const name = productCardButton(product);
           appendHighlighted(name, product.name, product.nameMatches);
           nameCell.append(name);
+          if (product.oilSpecs) {
+            const oilBadges = buildOilSpecRowBadges(product.oilSpecs, oilMatchedKeys);
+            if (oilBadges) nameCell.append(oilBadges);
+          }
           row.append(nameCell);
           const articleCell = document.createElement("td");
           const articleValue = document.createElement("span");
@@ -308,13 +314,16 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     rebuildOffsets(); render(true);
   }).observe(rows.closest("table"));
   return {
-    reset(price = false, query = "", salesCount = false, purchaseRecommendation = false) {
+    reset(price = false, query = "", salesCount = false, purchaseRecommendation = false, oilKeys = null) {
       incomingPopover.close(); showPrice = price; showSalesCount = salesCount; showPurchaseRecommendation = purchaseRecommendation;
+      oilMatchedKeys = oilKeys && oilKeys.size > 0 ? oilKeys : null;
       const seen = new Set();
       preparedHighlightTerms = [];
-      for (const raw of query.split(/\s+/).filter(Boolean)) {
-        const item = prepareTerm(raw);
-        if (item && !seen.has(item.term)) { seen.add(item.term); preparedHighlightTerms.push(item); }
+      if (!oilKeys) {
+        for (const raw of query.split(/\s+/).filter(Boolean)) {
+          const item = prepareTerm(raw);
+          if (item && !seen.has(item.term)) { seen.add(item.term); preparedHighlightTerms.push(item); }
+        }
       }
       chunks = []; offsets = [0]; rendered.clear(); productsById.clear(); selected.clear(); selectionAnchor = undefined; range = ""; rows.replaceChildren(); spacer(before, 0); spacer(after, 0); selectionChanged(0);
     },

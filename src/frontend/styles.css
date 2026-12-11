@@ -6,6 +6,13 @@
   --line: #e4eaf0;
   --surface: #ffffff;
   --page: #f4f6f9;
+  --oil-amber: #b45309;
+  --oil-amber-ink: #853d06;
+  --oil-tint: #fef9ee;
+  --oil-border: #ecd7a8;
+  --oil-approved: #15623d;
+  --oil-approved-bg: #eef8f2;
+  --oil-approved-border: #b8e2cc;
   --bs-primary: #ff4b13;
   --bs-primary-rgb: 255, 75, 19;
 }
@@ -8007,5 +8014,242 @@ body:has(.settings-drawer:not([hidden])) {
   .product-warnings-form__grid,
   .product-warnings-test__inputs {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Oil Approvals Search & Badges --- */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.nomenclature-stock-search[data-search-mode="oil"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(620px, 52vw);
+}
+.nomenclature-stock-search[data-search-mode="oil"] input {
+  flex: 1 1 200px;
+  border-color: var(--oil-border);
+  box-shadow: inset 3px 0 0 var(--oil-amber);
+}
+.nomenclature-stock-search[data-search-mode="oil"] input:focus {
+  border-color: var(--oil-amber);
+  outline: 2px solid rgba(180, 83, 9, 0.22);
+}
+.nomenclature-oil-approved-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.nomenclature-oil-approved-toggle[hidden] { display: none; }
+.nomenclature-oil-approved-toggle:hover {
+  border-color: var(--oil-approved-border);
+  background: var(--oil-approved-bg);
+  color: var(--oil-approved);
+}
+.nomenclature-oil-approved-toggle.is-active,
+.nomenclature-oil-approved-toggle[aria-pressed="true"] {
+  border-color: var(--oil-approved);
+  background: var(--oil-approved-bg);
+  color: var(--oil-approved);
+}
+.nomenclature-oil-approved-toggle:focus-visible {
+  outline: 2px solid var(--oil-approved);
+  outline-offset: 2px;
+}
+
+.nomenclature-oil-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  min-height: 28px;
+}
+.nomenclature-oil-bar[hidden] { display: none; }
+.nomenclature-oil-bar__hint {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.oil-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--oil-border);
+  border-radius: 999px;
+  background: var(--oil-tint);
+  color: var(--oil-amber-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.oil-preset-chip:hover {
+  border-color: var(--oil-amber);
+  background: #fdecc8;
+}
+.oil-preset-chip[aria-pressed="true"] {
+  border-color: var(--oil-amber);
+  background: var(--oil-amber);
+  color: #ffffff;
+}
+.oil-preset-chip:focus-visible {
+  outline: 2px solid var(--oil-amber);
+  outline-offset: 2px;
+}
+
+.oil-query-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.oil-query-chip--sae {
+  border-color: var(--oil-border);
+  background: var(--oil-tint);
+  color: var(--oil-amber-ink);
+  font-weight: 700;
+}
+.oil-query-chip--oem {
+  border-color: var(--oil-approved-border);
+  background: var(--oil-approved-bg);
+  color: var(--oil-approved);
+}
+.oil-query-chip:hover {
+  border-color: var(--ink);
+}
+.oil-query-chip:focus-visible {
+  outline: 2px solid var(--oil-amber);
+  outline-offset: 2px;
+}
+.oil-query-chip__remove {
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.7;
+}
+.oil-query-clear {
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.oil-query-clear:hover { color: var(--ink); }
+
+.oil-row-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+}
+.oil-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border: 1px solid #dbe2ea;
+  border-radius: 5px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.oil-badge--sae {
+  border-color: var(--oil-border);
+  background: var(--oil-tint);
+  color: var(--oil-amber-ink);
+  font-weight: 700;
+}
+.oil-badge--lg {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.oil-badge--approved {
+  border-color: var(--oil-approved-border);
+  background: var(--oil-approved-bg);
+  color: var(--oil-approved);
+}
+.oil-badge--meets {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+}
+.oil-badge.is-matched {
+  border-color: var(--oil-amber);
+  background: #fdecc8;
+  color: #6b2f04;
+  box-shadow: 0 0 0 1px rgba(180, 83, 9, 0.18);
+}
+.oil-badge--approved.is-matched {
+  border-color: var(--oil-approved);
+  background: #d5f2e2;
+  color: #0d4a2d;
+  box-shadow: 0 0 0 1px rgba(21, 98, 61, 0.18);
+}
+
+@media (max-width: 800px) {
+  .nomenclature-stock-search[data-search-mode="oil"] {
+    width: 100%;
+  }
+}
+@media (max-width: 520px) {
+  .nomenclature-stock-search[data-search-mode="oil"] {
+    flex-wrap: wrap;
+  }
+  .nomenclature-stock-search[data-search-mode="oil"] input {
+    flex: 1 1 100%;
+  }
+  .nomenclature-oil-approved-toggle {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nomenclature-oil-approved-toggle,
+  .oil-preset-chip {
+    transition: none;
   }
 }
