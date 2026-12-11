@@ -339,7 +339,7 @@ html:has(.repair-order[open]) { overflow: hidden; }
 }
 
 .repair-order-body {
-  padding: 16px 24px 24px;
+  padding: 16px 24px 64px;
 }
 
 /* Tabs with inline category subtotals */
@@ -506,7 +506,7 @@ html:has(.repair-order[open]) { overflow: hidden; }
 }
 .repair-order-table th { text-align: left; }
 @media (hover: hover) {
-  .repair-order-table tbody tr:hover { background: #f8fafc; }
+  .repair-order-table tbody tr:not(.order-inline-row):not(.order-table-row--draft):not(.order-inline-subrow):hover { background: #f8fafc; }
 }
 .repair-order-line-name { min-width: 150px; font-weight: 600; }
 .repair-order-numeric, .repair-order-line-total { font-variant-numeric: tabular-nums; }
@@ -654,6 +654,222 @@ html:has(.repair-order[open]) { overflow: hidden; }
   background: #fafcfd;
   color: var(--order-muted);
   font-size: 13px;
+}
+
+.repair-order-panel-empty--search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Panel toolbar: table search + explicit «+ Добавить» button */
+.order-panel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.order-table-search {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+}
+
+.order-table-search__input {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #c5d0dc;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--order-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+
+.order-table-search__input:focus {
+  outline: none;
+  border-color: #456177;
+  box-shadow: 0 0 0 3px rgb(69 97 119 / 12%);
+}
+
+.order-panel-toolbar__add {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 6px 14px;
+}
+
+/* Admin compact bulk drafts bar above table */
+.order-drafts-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-bottom: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--order-draft-border);
+  border-radius: 8px;
+  background: var(--order-draft-bg);
+}
+
+.order-drafts-bulk-bar__info,
+.order-drafts-bulk-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.order-drafts-bulk-bar__title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--order-draft-ink);
+}
+
+/* Inline editable rows & draft rows directly inside .repair-order-table */
+.repair-order-table tbody tr.order-inline-row.is-editing {
+  background: #f4f8fc;
+  box-shadow: inset 3px 0 0 #456177;
+}
+
+.repair-order-table tbody tr.order-table-row--draft {
+  background: var(--order-draft-bg);
+  box-shadow: inset 3px 0 0 var(--order-draft-border);
+}
+
+.repair-order-table tbody tr.order-table-row--draft.is-missing,
+.repair-order-table tbody tr.order-inline-row.is-missing {
+  background: var(--order-missing-bg);
+  box-shadow: inset 3px 0 0 var(--order-missing-border);
+}
+
+.repair-order-table tbody tr.order-table-row--draft.is-approving,
+.repair-order-table tbody tr.order-inline-row.is-approving {
+  background: var(--order-staged-add-bg);
+  box-shadow: inset 3px 0 0 var(--order-staged-add-border);
+}
+
+.repair-order-table tbody tr.order-table-row--draft.is-removing {
+  background: #f6f7f9;
+  box-shadow: inset 3px 0 0 #cbd4de;
+  opacity: .72;
+}
+
+.repair-order-table tbody tr.order-table-row--draft.is-removing .order-draft-row__name {
+  text-decoration: line-through;
+}
+
+.repair-order-table tbody tr.order-inline-subrow {
+  background: #f8fafc;
+}
+
+.repair-order-table tbody tr.order-inline-subrow > td {
+  padding: 8px 12px 12px;
+}
+
+.order-inline-search-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.order-inline-type-switch {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px;
+  border: 1px solid var(--order-line);
+  border-radius: 7px;
+  background: #fff;
+  gap: 2px;
+}
+
+.order-inline-type-btn {
+  min-height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--order-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.order-inline-type-btn[aria-pressed="true"] {
+  background: var(--order-ink);
+  color: #fff;
+}
+
+.order-inline-search-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.order-inline-search-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid #9db0c2;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--order-ink);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+
+.order-inline-search-input:focus {
+  outline: none;
+  border-color: var(--order-brand);
+  box-shadow: 0 0 0 3px rgb(200 62 17 / 12%);
+}
+
+.order-inline-search-dropdown {
+  min-width: min(460px, calc(100vw - 48px));
+  max-width: min(620px, calc(100vw - 32px));
+  right: auto;
+  z-index: 40;
+}
+
+.order-inline-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.order-inline-row__info .order-edit-input--comment {
+  width: 100%;
+  max-width: 320px;
+}
+
+.order-inline-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.order-inline-row__seller-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--order-muted);
+}
+
+.order-edit-btn--sm {
+  min-height: 27px;
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 6px;
 }
 
 /* Inline catalog composer */
@@ -1288,6 +1504,10 @@ html:has(.repair-order[open]) { overflow: hidden; }
   .repair-order-table .repair-order-line-total { white-space: normal; }
   .repair-order-table :is(th, td).repair-order-stock { min-width: 56px; padding-inline: 4px; }
   .repair-order-added-at { white-space: normal; }
+  .order-edit-input--qty { width: 62px; }
+  .order-edit-input--price { width: 82px; }
+  .order-edit-select { max-width: 135px; }
+  .order-inline-search-dropdown { min-width: min(420px, calc(100vw - 36px)); }
 }
 
 @media (max-width: 880px) {
@@ -1386,9 +1606,46 @@ html:has(.repair-order[open]) { overflow: hidden; }
   .repair-order-total-item dd { font-size: 18px; }
   .order-composer__bar { flex-direction: column; align-items: stretch; }
   .order-composer__search-wrap { flex: 1 1 auto; }
+  .order-panel-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .order-table-search { flex: 1 1 auto; }
+  .order-table-search__input { min-height: 40px; }
+  .order-panel-toolbar__add { width: 100%; min-height: 40px; }
+  .order-drafts-bulk-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .order-drafts-bulk-bar__actions { justify-content: flex-start; }
+  .order-inline-search-dropdown { min-width: 0; max-width: 100%; left: 0; right: 0; }
+  .repair-order-table tbody tr:is(.order-inline-row, .order-table-row--draft),
+  #repair-order-goods tbody tr:is(.order-inline-row, .order-table-row--draft) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 10px;
+    margin-bottom: 8px;
+    border: 1px solid var(--order-line);
+    border-radius: 9px;
+  }
+  .repair-order-table tbody tr.order-inline-subrow,
+  #repair-order-goods tbody tr.order-inline-subrow {
+    display: block;
+    padding: 0;
+    margin: -4px 0 8px;
+    border: 0;
+    background: transparent;
+  }
+  .repair-order-table tbody tr.order-inline-subrow > td,
+  #repair-order-goods tbody tr.order-inline-subrow > td {
+    display: block;
+    width: 100%;
+    padding: 0;
+  }
+  .repair-order-table .order-edit-input,
+  .repair-order-table .order-edit-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
   .order-draft-row__main { flex-direction: column; align-items: stretch; }
   .order-draft-row__controls { width: 100%; justify-content: flex-start; }
   .order-edit-input, .order-edit-select, .order-edit-btn { min-height: 38px; }
+  .order-edit-btn--sm { min-height: 34px; padding: 4px 10px; }
   .order-edit-input--comment { width: 100%; flex: 1 1 100%; }
   .order-save-bar { padding: 8px 10px; gap: 6px; }
   .order-save-bar__row { flex-direction: column; align-items: stretch; gap: 6px; }

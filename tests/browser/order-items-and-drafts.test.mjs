@@ -458,29 +458,43 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     await mechPage.waitForSelector("#repairs-rows tr[data-repair-document-id]");
 
     await mechPage.click(`tr[data-repair-document-id="${workOrderId}"] .repair-order-link`);
-    await mechPage.waitForSelector("dialog.repair-order[open] .order-composer__input");
+    await mechPage.waitForSelector('dialog.repair-order[open] [data-order-add-row="goods"]');
 
-    // Add existing catalog product as draft
-    await mechPage.fill('#repair-order-goods .order-composer__input', "Фильтр");
-    await mechPage.waitForSelector('#repair-order-goods .order-composer__option');
-    await mechPage.click('#repair-order-goods .order-composer__option >> nth=0');
-    await mechPage.waitForSelector('#repair-order-goods .order-draft-row');
+    // Table search filters committed goods in-memory (0 extra network calls)
+    let catalogCallsBeforeFilter = 0;
+    mechPage.on("request", (req) => {
+      if (req.url().includes("/api/repairs/catalog-search")) catalogCallsBeforeFilter += 1;
+    });
+    await mechPage.fill('#repair-order-goods [data-order-table-search="goods"]', "несуществующийтовар");
+    await mechPage.waitForSelector('#repair-order-goods .repair-order-panel-empty--search');
+    assert.equal(catalogCallsBeforeFilter, 0, "Table search must filter locally with 0 catalog API calls");
+    await mechPage.click('#repair-order-goods .repair-order-panel-empty--search button:has-text("Сбросить поиск")');
+    await mechPage.waitForSelector('#repair-order-goods table.repair-order-table tbody tr');
 
-    // Add missing-from-1C product as custom draft (must glow light red!)
-    await mechPage.fill('#repair-order-goods .order-composer__input', "Редкий датчик X99");
-    await mechPage.waitForSelector('#repair-order-goods [data-order-add-missing="goods"]');
-    await mechPage.click('#repair-order-goods [data-order-add-missing="goods"]');
+    // Click «+ Добавить товар» -> inserts editable row at top of goods table
+    await mechPage.click('#repair-order-goods [data-order-add-row="goods"]');
+    const firstGoodsRow = mechPage.locator('#repair-order-goods table.repair-order-table tbody tr >> nth=0');
+    await firstGoodsRow.locator('[data-order-row-search="goods"]').fill("Фильтр");
+    await firstGoodsRow.locator('.order-composer__option >> nth=0').click();
+    await mechPage.waitForSelector('#repair-order-goods tr.order-inline-row.order-table-row--draft');
 
-    const missingBgMech = await mechPage.locator('#repair-order-goods .order-draft-row.is-missing').evaluate(
+    // Click «+ Добавить товар» again -> add missing-from-1C product as custom draft (must glow light red at top of table!)
+    await mechPage.click('#repair-order-goods [data-order-add-row="goods"]');
+    const newTopRow = mechPage.locator('#repair-order-goods table.repair-order-table tbody tr >> nth=0');
+    await newTopRow.locator('[data-order-row-search="goods"]').fill("Редкий датчик X99");
+    await newTopRow.locator('[data-order-add-missing="goods"]').click();
+
+    const missingBgMech = await mechPage.locator('#repair-order-goods tr.order-inline-row.is-missing').evaluate(
       (node) => getComputedStyle(node).backgroundColor,
     );
     assert.equal(missingBgMech, "rgb(253, 236, 236)", "Missing item row must glow light red (#fdecec)");
 
-    // Switch to Works tab and add existing work draft
+    // Switch to Works tab, click «+ Добавить работу» and add existing work draft right in works table
     await mechPage.click("#repair-order-work-tab");
-    await mechPage.fill('#repair-order-work .order-composer__input', "Диагностика");
-    await mechPage.waitForSelector('#repair-order-work .order-composer__option');
-    await mechPage.click('#repair-order-work .order-composer__option >> nth=0');
+    await mechPage.click('#repair-order-work [data-order-add-row="work"]');
+    const firstWorkRow = mechPage.locator('#repair-order-work table.repair-order-table tbody tr >> nth=0');
+    await firstWorkRow.locator('[data-order-row-search="work"]').fill("Диагностика");
+    await firstWorkRow.locator('.order-composer__option >> nth=0').click();
 
     // Save drafts via «Сохранить»
     const saveBtnMech = mechPage.locator('[data-order-save-btn="true"]');
@@ -498,28 +512,29 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     const draftPillText = await mechPage.locator(`tr[data-repair-document-id="${workOrderId}"] .repairs-draft-pill--missing`).textContent();
     assert.match(draftPillText, /Черновики: 3 \(нет в базе: 1\)/);
 
-    // Open «Заказы покупателя» mode and add a draft there too
+    // Open «Заказы покупателя» mode and add a draft via «+ Добавить строку»
     await mechPage.click('#repairs-mode-switch [data-repairs-mode="orders"]');
     await mechPage.waitForSelector(`tr[data-open-order-document-id="${customerOrderId}"]`);
     await mechPage.click(`tr[data-open-order-document-id="${customerOrderId}"] .repair-order-link`);
-    await mechPage.waitForSelector("dialog.repair-order[open] .order-composer__input");
-    await mechPage.fill('#repair-order-goods .order-composer__input', "Колодки");
-    await mechPage.waitForSelector('#repair-order-goods .order-composer__option');
-    await mechPage.click('#repair-order-goods .order-composer__option >> nth=0');
+    await mechPage.waitForSelector('dialog.repair-order[open] [data-order-add-row="order"]');
+    await mechPage.click('#repair-order-goods [data-order-add-row="order"]');
+    const orderTopRow = mechPage.locator('#repair-order-goods table.repair-order-table tbody tr >> nth=0');
+    await orderTopRow.locator('[data-order-row-search="goods"]').fill("Колодки");
+    await orderTopRow.locator('.order-composer__option >> nth=0').click();
     await mechPage.click('[data-order-save-btn="true"]');
     await mechPage.waitForFunction(() => document.querySelector(".order-save-bar__feedback--success")?.textContent?.includes("Черновики сохранены"));
     await mechPage.click("dialog.repair-order[open] .repair-order-close");
     await mechCtx.close();
 
-    // === PART 3: Admin reviews drafts, links light-red missing draft, confirms & rejects, adds permanent work, saves & posts ===
+    // === PART 3: Admin reviews drafts inline in table, links light-red missing draft, confirms & rejects, adds permanent work, saves & posts ===
     await adminPage.click("#repairs-function-tab");
     await adminPage.click("#repairs-refresh");
     await adminPage.waitForSelector(`tr[data-repair-document-id="${workOrderId}"] .repairs-draft-pill--missing`);
     await adminPage.click(`tr[data-repair-document-id="${workOrderId}"] .repair-order-link`);
-    await adminPage.waitForSelector("dialog.repair-order[open] .order-draft-row.is-missing");
+    await adminPage.waitForSelector("dialog.repair-order[open] tr.order-table-row--draft.is-missing");
 
-    // Verify missing item is highlighted light red for Admin and checkbox is disabled until linked
-    const missingRow = adminPage.locator('#repair-order-goods .order-draft-row.is-missing');
+    // Verify missing item is highlighted light red right in the goods table and checkbox is disabled until linked
+    const missingRow = adminPage.locator('#repair-order-goods tr.order-table-row--draft.is-missing');
     assert.equal(await missingRow.evaluate((n) => getComputedStyle(n).backgroundColor), "rgb(253, 236, 236)");
     assert.equal(await missingRow.locator('input[type="checkbox"]').isDisabled(), true);
 
@@ -527,24 +542,25 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
       await adminPage.screenshot({ path: join(screenshotDir, "02-admin-review-desktop.png") });
     }
 
-    // Link missing light-red draft to an existing 1C product via «Подобрать из базы»
+    // Link missing light-red draft to an existing 1C product via «Подобрать из базы» (subrow right under draft row)
     await missingRow.locator('button:has-text("Подобрать из базы")').click();
-    await missingRow.locator('.order-draft-link-picker input[type="search"]').fill("Датчик");
-    await adminPage.waitForSelector('.order-draft-link-picker .order-composer__option');
-    await adminPage.click('.order-draft-link-picker .order-composer__option >> nth=0');
-    assert.equal(await adminPage.locator('#repair-order-goods .order-draft-row.is-missing').count(), 0, "Light-red state clears once linked to 1C item");
+    await adminPage.locator('#repair-order-goods tr.order-inline-subrow .order-draft-link-picker input[type="search"]').fill("Датчик");
+    await adminPage.waitForSelector('#repair-order-goods .order-draft-link-picker .order-composer__option');
+    await adminPage.click('#repair-order-goods .order-draft-link-picker .order-composer__option >> nth=0');
+    assert.equal(await adminPage.locator('#repair-order-goods tr.order-table-row--draft.is-missing').count(), 0, "Light-red state clears once linked to 1C item");
 
     // Confirm existing filter draft too
-    await adminPage.locator('#repair-order-goods .order-draft-row:not(.is-approving) button:has-text("Подтвердить")').click();
+    await adminPage.locator('#repair-order-goods tr.order-table-row--draft:not(.is-approving) button:has-text("Подтвердить")').click();
 
-    // Switch to Works tab: reject mechanic's diagnostic draft + create new work in 1C permanently
+    // Switch to Works tab: reject mechanic's diagnostic draft + click «+ Добавить работу» and create new work in 1C permanently
     await adminPage.click("#repair-order-work-tab");
-    await adminPage.locator('#repair-order-work .order-draft-row button:has-text("Отклонить")').click();
-    await adminPage.click('#repair-order-work button:has-text("+ Новая работа")');
-    await adminPage.fill(".order-create-work-form__name", "Замена датчика давления");
-    await adminPage.fill(".order-create-work-form__price", "1600");
-    await adminPage.click('.order-create-work-form button[type="submit"]');
-    await adminPage.waitForSelector('#repair-order-work .order-staged-add-block');
+    await adminPage.locator('#repair-order-work tr.order-table-row--draft button:has-text("Отклонить")').click();
+    await adminPage.click('#repair-order-work [data-order-add-row="work"]');
+    await adminPage.click('#repair-order-work tr.order-inline-row button:has-text("+ Новая работа в 1С")');
+    await adminPage.fill("#repair-order-work tr.order-inline-subrow .order-create-work-form__name", "Замена датчика давления");
+    await adminPage.fill("#repair-order-work tr.order-inline-subrow .order-create-work-form__price", "1600");
+    await adminPage.click('#repair-order-work tr.order-inline-subrow .order-create-work-form button[type="submit"]');
+    await adminPage.waitForSelector('#repair-order-work tr.order-inline-row.is-approving');
 
     // Responsive check BEFORE saving (sticky save bar visible on tablet & mobile too)
     await adminPage.setViewportSize({ width: 1024, height: 640 });
@@ -569,11 +585,15 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     assert.equal(applyCalls[0].rejectDraftIds.length, 1);
     assert.equal(applyCalls[0].addItems.length, 1);
 
-    // Verify committed ledger now shows approved goods & created work
+    // Verify committed ledger now shows approved goods & created work AND table search filters works too
     await adminPage.click("#repair-order-goods-tab");
     const goodsText = await adminPage.locator("#repair-order-goods").innerText();
     assert.match(goodsText, /Фильтр масляный Toyota/);
     assert.match(goodsText, /Датчик давления масла/);
+    await adminPage.fill('#repair-order-goods [data-order-table-search="goods"]', "Датчик");
+    assert.equal(await adminPage.locator("#repair-order-goods table.repair-order-table tbody tr").count(), 1);
+    await adminPage.fill('#repair-order-goods [data-order-table-search="goods"]', "");
+
     await adminPage.click("#repair-order-work-tab");
     const workText = await adminPage.locator("#repair-order-work").innerText();
     assert.match(workText, /Замена датчика давления/);
