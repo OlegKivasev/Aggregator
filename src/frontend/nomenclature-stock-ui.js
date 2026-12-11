@@ -3,6 +3,7 @@ import { createStockTable } from "./nomenclature-stock-table.js?v=oil-3";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
+import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-1";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
 import { openProductCard } from "./product-card.js?v=oil-3";
@@ -34,6 +35,7 @@ export function bootstrapNomenclatureStock() {
   const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
   const createProductButton = document.querySelector("#nomenclature-create-open");
+  const oilImportOpenButton = document.querySelector("#nomenclature-oil-import-open");
   const brandsOpenButton = document.querySelector("#nomenclature-brands-open");
   const availabilityEnabled = document.querySelector("#nomenclature-availability-enabled");
   const availability = document.querySelector("#nomenclature-availability");
@@ -160,6 +162,16 @@ export function bootstrapNomenclatureStock() {
       }
     },
   });
+  const oilImportDialog = createNomenclatureOilImportDialog({
+    onApplied() {
+      if (active && loaded) {
+        query = normalize(input.value);
+        restart();
+      } else if (!active) {
+        loaded = false;
+      }
+    },
+  });
   createProductButton?.addEventListener("click", () => {
     openCreateNomenclatureDialog({
       initialQuery: input?.value?.trim() || "",
@@ -185,6 +197,9 @@ export function bootstrapNomenclatureStock() {
   });
   brandsOpenButton?.addEventListener("click", () => {
     brandsDialog.open(brandsOpenButton);
+  });
+  oilImportOpenButton?.addEventListener("click", () => {
+    oilImportDialog.open(oilImportOpenButton);
   });
   selectModeButton?.addEventListener("click", () => {
     selectionMode = !selectionMode;

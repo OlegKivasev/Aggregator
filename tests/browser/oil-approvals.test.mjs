@@ -76,10 +76,10 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
       signal: workerAbort.signal,
     });
 
-    // Background mock 1C worker (v32)
+    // Background mock 1C worker (v33)
     workerLoop = (async () => {
       while (workerRunning) {
-        const res = await req("/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=32", {
+        const res = await req("/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=33", {
           headers,
           signal: workerAbort.signal,
         }).catch(() => null);
@@ -137,6 +137,55 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
             });
           } else if (pe.action === "categoryRules") {
             await complete(job, { productEdit: { action: "categoryRules", rules: [] } });
+          } else if (pe.action === "bulkOilSpecsPreview") {
+            await complete(job, {
+              productEdit: {
+                action: "bulkOilSpecsPreview",
+                ok: true,
+                matches: [
+                  {
+                    id: oil1Id,
+                    name: "Масло моторное ESP 5W-30 4л | MOBIL",
+                    article: "154285",
+                    searchKey: "154285",
+                    brand: "MOBIL",
+                    category: "Масло",
+                    isOilCategory: true,
+                    oilSpecs: currentOil1Specs,
+                  },
+                  {
+                    id: oil2Id,
+                    name: "Масло моторное SynPower FE 5W-30 4л | VALVOLINE",
+                    article: "872551",
+                    searchKey: "872551",
+                    brand: "VALVOLINE",
+                    category: "Масло",
+                    isOilCategory: true,
+                    oilSpecs: oilSpecs2,
+                  },
+                ].filter((m) => pe.articles.includes(m.article)),
+              },
+            });
+          } else if (pe.action === "bulkOilSpecsApply") {
+            let updatedCount = 0;
+            for (const entry of pe.items) {
+              if (entry.productId === oil1Id) {
+                currentOil1Specs = { ...entry.oilSpecs };
+                updatedCount += 1;
+              } else if (entry.productId === oil2Id) {
+                updatedCount += 1;
+              }
+            }
+            await complete(job, {
+              productEdit: {
+                action: "bulkOilSpecsApply",
+                ok: true,
+                updatedCount,
+                unchangedCount: pe.items.length - updatedCount,
+                failedCount: 0,
+                errors: [],
+              },
+            });
           } else if (pe.action === "update") {
             if (pe.oilSpecs) currentOil1Specs = { ...pe.oilSpecs };
             await complete(job, {
@@ -322,6 +371,41 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
     assert.match(currentOil1Specs.oemApprovals, /Porsche C30/);
 
     await page.locator("dialog.product-card[open] .product-card-close-trigger").click();
+
+    // Test Bulk Oil Specs Import modal ("Импорт допусков")
+    await page.locator("#nomenclature-oil-import-open").click();
+    await page.locator("#nomenclature-oil-import-dialog[open]").waitFor({ state: "visible" });
+    await page.locator("#nomenclature-oil-import-text").fill(JSON.stringify([
+      {
+        articles: ["154285", "872551"],
+        label: "5W-30 batch",
+        sae: "5W-30",
+        api: "SP, SQ",
+        acea: "C3",
+        ilsac: "GF-6A",
+        jaso: "",
+        oemApprovals: "VW 504.00/507.00, MB 229.52",
+        oemRecommendations: "GM dexos2",
+      },
+      {
+        article: "9999999",
+        label: "Отсутствующий артикул",
+        sae: "10W-40",
+        api: "SG, CD",
+      },
+    ], null, 2));
+    await page.locator("#nomenclature-oil-import-preview").click();
+    await page.locator("#nomenclature-oil-import-preview-step").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#nomenclature-oil-import-list .oil-import-row").count(), 3);
+    assert.equal(await page.locator("#nomenclature-oil-import-list .oil-import-row.is-missing").count(), 1);
+    assert.match(await page.locator("#nomenclature-oil-import-apply").textContent(), /Записать в 1С \(2\)/);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "oil-import-preview-desktop.png"), fullPage: false });
+    }
+    await page.locator("#nomenclature-oil-import-apply").click();
+    await page.waitForFunction(() => /Обновлено карточек: 2/.test(document.querySelector("#nomenclature-oil-import-status")?.textContent ?? ""));
+    assert.equal(currentOil1Specs.api, "SP, SQ");
+    await page.locator("#nomenclature-oil-import-close").click();
 
     // Verify tablet (1024x640) & phone (390x844) have 0 horizontal overflow
     for (const [label, size] of [["tablet", { width: 1024, height: 640 }], ["mobile", { width: 390, height: 844 }]]) {

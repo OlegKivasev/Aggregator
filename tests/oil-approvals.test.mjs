@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { parseOilQueryTokens, isOilCategoryName } from "../src/frontend/oil-specs.js";
+import { parseBulkOilSpecsText, mergeOilSpecsPreview, oilSpecsEqual } from "../src/frontend/nomenclature-oil-import-dialog.js";
 
 const json = (value, headers = {}) => ({
   headers: { "Content-Type": "application/json", ...headers },
@@ -210,10 +211,127 @@ test("HTTP oil search and oilSpecs edit enforce v32 worker gate and round-trip o
     const patchBody = await patchRes.json();
     assert.equal(patchBody.isOilCategory, true);
     assert.deepEqual(patchBody.oilSpecs, oilSpecs);
+
+    // Worker v32 must reject bulk oil specs preview/apply with 503
+    const oldBulkRes = await req("/api/nomenclature/oil-specs/bulk-preview", {
+      method: "POST",
+      ...json({ articles: ["2255948"] }),
+    });
+    assert.equal(oldBulkRes.status, 503);
+    assert.match((await oldBulkRes.json()).message, /массовый импорт допусков масла/);
+
+    // Connect v33 worker and verify bulk-preview + bulk-apply round-trip
+    assert.equal(await poll(33, 0), null);
+    const previewPromise = req("/api/nomenclature/oil-specs/bulk-preview", {
+      method: "POST",
+      ...json({ articles: ["2255948", "2255947"] }),
+    });
+    const previewJob = await poll(33, 20);
+    assert.equal(previewJob.options.productEdit.action, "bulkOilSpecsPreview");
+    assert.deepEqual(previewJob.options.productEdit.articles, ["2255948", "2255947"]);
+    const completePreview = await req("/api/integration/1c/nomenclature/stock-results?nextStock=33", {
+      method: "POST",
+      ...json({
+        requestId: previewJob.id,
+        leaseId: previewJob.leaseId,
+        status: "completed",
+        products: [],
+        hasMore: false,
+        productEdit: {
+          action: "bulkOilSpecsPreview",
+          ok: true,
+          matches: [{
+            id: productId,
+            name: "Масло моторное GENESIS ARMORTECH 5W-40 (4л) | LUKOIL",
+            article: "2255948",
+            searchKey: "2255948",
+            brand: "LUKOIL",
+            category: "Масло",
+            isOilCategory: true,
+            oilSpecs: { sae: "", api: "", acea: "", ilsac: "", jaso: "", oemApprovals: "", oemRecommendations: "" },
+          }],
+        },
+      }, headers),
+    });
+    assert.equal(completePreview.status, 200);
+    const previewRes = await previewPromise;
+    assert.equal(previewRes.status, 200);
+    assert.match(previewRes.headers.get("server-timing") ?? "", /bulkOilSpecsPreview/);
+    const previewBody = await previewRes.json();
+    assert.equal(previewBody.matches.length, 1);
+    assert.equal(previewBody.matches[0].article, "2255948");
+
+    const applyPromise = req("/api/nomenclature/oil-specs/bulk-apply", {
+      method: "POST",
+      ...json({
+        items: [{ productId, oilSpecs, onlyEmpty: true }],
+      }),
+    });
+    const applyJob = await poll(33, 20);
+    assert.equal(applyJob.options.productEdit.action, "bulkOilSpecsApply");
+    assert.equal(applyJob.options.productEdit.items.length, 1);
+    assert.equal(applyJob.options.productEdit.items[0].onlyEmpty, true);
+    const completeApply = await req("/api/integration/1c/nomenclature/stock-results?nextStock=33", {
+      method: "POST",
+      ...json({
+        requestId: applyJob.id,
+        leaseId: applyJob.leaseId,
+        status: "completed",
+        products: [],
+        hasMore: false,
+        productEdit: {
+          action: "bulkOilSpecsApply",
+          ok: true,
+          updatedCount: 1,
+          unchangedCount: 0,
+          failedCount: 0,
+          errors: [],
+        },
+      }, headers),
+    });
+    assert.equal(completeApply.status, 200);
+    const applyRes = await applyPromise;
+    assert.equal(applyRes.status, 200);
+    assert.match(applyRes.headers.get("server-timing") ?? "", /bulkOilSpecsApply/);
+    const applyBody = await applyRes.json();
+    assert.equal(applyBody.updatedCount, 1);
+    assert.equal(applyBody.failedCount, 0);
   } finally {
     await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH;
     else process.env.GARAGE_DB_PATH = previous;
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("parseBulkOilSpecsText parses fenced JSON, articles arrays, TSV rows and merges onlyEmpty", () => {
+  const fenced = "```json\n" + JSON.stringify([
+    {
+      articles: ["2255948", "2255947"],
+      label: "ARMORTECH 5W-40",
+      sae: "5W-40",
+      api: "SP, CF",
+      acea: "A3/B4",
+      meets: "MB 229.5, VW 502.00",
+    },
+  ]) + "\n```";
+  const fromJson = parseBulkOilSpecsText(fenced);
+  assert.equal(fromJson.error, "");
+  assert.equal(fromJson.items.length, 2);
+  assert.equal(fromJson.items[0].article, "2255948");
+  assert.equal(fromJson.items[1].article, "2255947");
+  assert.equal(fromJson.items[0].oilSpecs.oemRecommendations, "MB 229.5, VW 502.00");
+
+  const tsv = "Артикул\tSAE\tAPI\tACEA\tILSAC\tJASO\tApproved\tMeets\n3149902, 3149900\t5W-30\tSP\t\tGF-6A\t\t\tFord WSS-M2C929-A";
+  const fromTsv = parseBulkOilSpecsText(tsv);
+  assert.equal(fromTsv.error, "");
+  assert.equal(fromTsv.items.length, 2);
+  assert.equal(fromTsv.items[1].oilSpecs.ilsac, "GF-6A");
+
+  const cur = { sae: "5W-40", api: "", acea: "", ilsac: "", jaso: "", oemApprovals: "", oemRecommendations: "" };
+  const inc = { sae: "5W-30", api: "SP", acea: "C3", ilsac: "", jaso: "", oemApprovals: "", oemRecommendations: "" };
+  const merged = mergeOilSpecsPreview(cur, inc, true);
+  assert.equal(merged.sae, "5W-40");
+  assert.equal(merged.api, "SP");
+  assert.equal(oilSpecsEqual(cur, merged), false);
 });

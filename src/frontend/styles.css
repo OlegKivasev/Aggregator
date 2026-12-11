@@ -8501,3 +8501,321 @@ body:has(.settings-drawer:not([hidden])) {
     transition: none;
   }
 }
+
+/* --- Bulk Oil Specs Import Dialog --- */
+.nomenclature-oil-import-button {
+  border-color: var(--oil-border);
+  background: var(--oil-tint);
+  color: var(--oil-amber-ink);
+  font-weight: 700;
+}
+.nomenclature-oil-import-button:hover,
+.nomenclature-oil-import-button:focus-visible {
+  border-color: var(--oil-amber);
+  background: #fdecc8;
+  color: #6b2f04;
+}
+dialog.nomenclature-oil-import-dialog {
+  width: min(780px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+}
+.nomenclature-oil-import-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.nomenclature-oil-import-dialog__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px;
+  min-height: 0;
+  overflow: hidden;
+}
+.nomenclature-oil-import-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.nomenclature-oil-import-dialog__header button,
+.oil-import-toolbar button {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nomenclature-oil-import-dialog__header button:hover,
+.oil-import-toolbar button:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+}
+.nomenclature-oil-import-dialog__header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.nomenclature-oil-import-dialog__sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.oil-import-step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.oil-import-step[hidden] {
+  display: none;
+}
+.oil-import-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.oil-import-textarea {
+  width: 100%;
+  min-height: 210px;
+  max-height: 46dvh;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.oil-import-textarea:focus {
+  border-color: var(--oil-amber);
+  background: #ffffff;
+  outline: 2px solid rgba(180, 83, 9, 0.2);
+}
+.oil-import-status {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.oil-import-status.is-error {
+  color: #b42318;
+  font-weight: 600;
+}
+.oil-import-preview-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.oil-import-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.oil-import-kpi {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.oil-import-kpi.is-ready {
+  border-color: var(--oil-approved-border);
+  background: var(--oil-approved-bg);
+  color: var(--oil-approved);
+}
+.oil-import-kpi.is-warn {
+  border-color: var(--oil-border);
+  background: var(--oil-tint);
+  color: var(--oil-amber-ink);
+}
+.oil-import-kpi.is-error {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.oil-import-only-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.oil-import-only-empty input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--oil-amber);
+}
+.oil-import-list {
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+  max-height: min(440px, 50dvh);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.oil-import-row {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--oil-amber);
+  border-radius: 10px;
+  background: #ffffff;
+}
+.oil-import-row.is-unchanged {
+  border-left-color: #cbd5e1;
+  background: #f8fafc;
+}
+.oil-import-row.is-missing {
+  border-left-color: #ef4444;
+  background: #fff8f8;
+}
+.oil-import-row.is-ambiguous {
+  border-left-color: #d97706;
+  background: #fffdf5;
+}
+.oil-import-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.oil-import-row__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.oil-import-row__check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--oil-amber);
+}
+.oil-import-row__article {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0666d6;
+}
+.oil-import-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.oil-import-state--ready {
+  background: var(--oil-approved-bg);
+  color: var(--oil-approved);
+}
+.oil-import-state--update {
+  background: var(--oil-tint);
+  color: var(--oil-amber-ink);
+}
+.oil-import-state--warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+.oil-import-state--muted {
+  background: #e2e8f0;
+  color: #475569;
+}
+.oil-import-state--error {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.oil-import-row__product {
+  display: grid;
+  gap: 3px;
+}
+.oil-import-row__name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.oil-import-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.oil-import-cat {
+  display: inline-flex;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 600;
+}
+.oil-import-cat.is-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+.oil-import-row__sub,
+.oil-import-row__prev {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.oil-import-picker {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+}
+.oil-import-picker__hint {
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #92400e;
+}
+.oil-import-picker__option {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.oil-import-picker__option input {
+  margin-top: 2px;
+  accent-color: var(--oil-amber);
+}
+@media (max-width: 600px) {
+  .nomenclature-oil-import-dialog__inner {
+    padding: 14px;
+  }
+  .nomenclature-oil-import-dialog__header {
+    flex-wrap: wrap;
+  }
+}

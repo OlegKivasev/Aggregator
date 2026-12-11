@@ -18,6 +18,8 @@ import {
 import {
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
+  parseBulkOilSpecsApplyInput,
+  parseBulkOilSpecsPreviewInput,
   parseCheckSplitBarcodeRequest,
   parseCreateBrandInput,
   parseCreateProductInput,
@@ -162,7 +164,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|[12][0-9]|3[0-2])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|[12][0-9]|3[0-3])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -174,7 +176,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[12][0-9]|3[0-2])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[12][0-9]|3[0-3])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -538,6 +540,72 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (result.action !== "lookupByPart") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует поиску карточки.");
         response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="lookupByPart"`);
         serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/oil-specs/bulk-preview") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseBulkOilSpecsPreviewInput(await jsonBody(64 * 1024));
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "bulkOilSpecsPreview",
+          articles: input.articles,
+          ...(input.productIds.length ? { productIds: input.productIds } : {}),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "bulkOilSpecsPreview") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует предпросмотру импорта допусков масла.");
+        }
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="bulkOilSpecsPreview"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "product_edit_failed", message: result.error || "Не удалось проверить артикулы в 1С." });
+        } else {
+          serveJson(response, 200, { ok: true, matches: result.matches ?? [] });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/oil-specs/bulk-apply") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseBulkOilSpecsApplyInput(await jsonBody(128 * 1024));
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "bulkOilSpecsApply",
+          items: input.items,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "bulkOilSpecsApply") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует массовому обновлению допусков масла.");
+        }
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="bulkOilSpecsApply"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "product_edit_failed", message: result.error || "Не удалось обновить допуски масла." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            updatedCount: result.updatedCount ?? 0,
+            unchangedCount: result.unchangedCount ?? 0,
+            failedCount: result.failedCount ?? 0,
+            errors: result.errors ?? [],
+          });
+        }
       } finally { response.removeListener("close", abort); }
       return true;
     }
