@@ -2,7 +2,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productCardButton } from "./product-card.js?v=hid-scan-2";
 import { productRowActions } from "./product-row-actions.js";
-import { createRepairHistoryDialog } from "./customer-history-view.js?v=customers-1";
+import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -327,6 +327,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           customerId,
           contractId: scope === "contract" && hasContract ? contractId : "",
           customerName: customerLabel,
+          contractName: scope === "contract" && hasContract ? (data.contract || "") : "",
           returnTo: { type: "activeRepair", documentId: card.documentId, number: card.number },
         };
         close();
@@ -368,7 +369,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       ["Покупатель", customerValue],
       ...(data.contract ? [["Договор", contractValue]] : []),
       ...(data.mileage ? [["Пробег", `${number.format(data.mileage)} км`]] : []),
-      ...(data.vin ? [["VIN", data.vin]] : []),
+      ...(data.vin ? [["VIN", createCopyValueButton(data.vin, { label: "VIN", fallbackContainer: dialog })]] : []),
       ...(card.contactPhone ? [["Телефон контрагента", card.contactPhone]] : []),
       ...(data.keySlot ? [["Ячейка для ключей", number.format(data.keySlot)]] : []),
       ["Ответственный", card.responsibleFio || missing],
@@ -600,7 +601,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           wrap.append(textWrap, actions);
           return wrap;
         }],
-        ...(data.hideArticles ? [] : [["Артикул", (row) => row.article, "repair-order-article", (row) => Boolean(row.article)]]),
+        ...(data.hideArticles ? [] : [["Артикул", (row) => (row.article ? createCopyValueButton(row.article, { label: "артикул", fallbackContainer: dialog }) : ""), "repair-order-article", (row) => Boolean(row.article)]]),
         ["Остаток", (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
           "repair-order-numeric repair-order-stock", undefined, stockColumnHeader("Остаток")],
         ["Цена", (row) => tableMoney.format(row.price), "repair-order-numeric repair-order-price"],

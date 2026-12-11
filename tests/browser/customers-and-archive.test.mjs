@@ -27,6 +27,7 @@ test("Покупатели (список, карточка, договоры, т
   const customerIndivId = randomUUID();
   const contract1Id = randomUUID();
   const contract2Id = randomUUID();
+  const contract3Id = randomUUID();
   const activeRepairId = randomUUID();
   const archivedWorkOrderId = randomUUID();
   const archivedSaleOrderId = randomUUID();
@@ -115,15 +116,21 @@ test("Покупатели (список, карточка, договоры, т
               comment: "Корпоративный клиент, безнал",
             },
             contracts: [
+              // Intentionally unsorted to verify frontend sorts newest lastDocumentDate first!
               {
-                id: contract1Id, name: "ГАЗель NEXT | В456ОР163", isMain: false, inactive: false,
-                plate: "В456ОР163", vin: "X96A21R22K0004567", vehicleBrand: "ГАЗ", vehicleModel: "ГАЗель NEXT",
-                vehicleYear: 2022, comment: "", documentsCount: 4, lastDocumentDate: "2026-11-20T14:00:00",
+                id: contract3Id, name: "УАЗ Профи | Е001КХ163", isMain: false, inactive: false,
+                plate: "Е001КХ163", vin: "XTT236021K0000001", vehicleBrand: "УАЗ", vehicleModel: "Профи",
+                vehicleYear: 2020, comment: "", documentsCount: 0, lastDocumentDate: null,
               },
               {
                 id: contract2Id, name: "Lada Largus | К789МН163", isMain: false, inactive: false,
                 plate: "К789МН163", vin: "XTAKS045LK0007890", vehicleBrand: "LADA", vehicleModel: "Largus",
                 vehicleYear: 2021, comment: "", documentsCount: 2, lastDocumentDate: "2026-10-12T09:30:00",
+              },
+              {
+                id: contract1Id, name: "ГАЗель NEXT | В456ОР163", isMain: false, inactive: false,
+                plate: "В456ОР163", vin: "X96A21R22K0004567", vehicleBrand: "ГАЗ", vehicleModel: "ГАЗель NEXT",
+                vehicleYear: 2022, comment: "", documentsCount: 4, lastDocumentDate: "2026-11-20T14:00:00",
               },
             ],
           };
@@ -342,19 +349,86 @@ test("Покупатели (список, карточка, договоры, т
       return url.startsWith(origin) ? route.continue() : route.abort();
     });
 
-    // 1. Login as Admin -> browse Покупатели -> open Legal Entity -> view Goods/Works & temporary highlight -> switch Contract -> check caching
+    // 1. Login as Admin -> browse Покупатели -> verify minimal list (only Name + blue type below)
     await page.request.post(`${origin}/api/auth/login`, { data: { fio: "Администратор", password: "admin-pass" } });
     await page.goto(origin);
     await page.waitForSelector("#customers-function-tab:not([hidden])");
     await page.click("#customers-function-tab");
     await page.locator("#customers-rows").getByText("ООО «Автопарк»").waitFor();
-    await page.locator("#customers-rows").getByText("Toyota Camry").waitFor();
+    await page.locator("#customers-rows").getByText("Toyota Camry | А123ВС163").waitFor();
 
-    // Open ООО «Автопарк»
-    await page.getByRole("button", { name: "ООО «Автопарк»" }).click();
-    await page.getByText("Договоры (2)").waitFor();
+    const listAudit = await page.locator("#customers-rows").evaluate((list) => {
+      const text = list.innerText;
+      const types = [...list.querySelectorAll(".customers-list-item__type")].map((el) => ({
+        text: el.textContent?.trim(),
+        color: getComputedStyle(el).color,
+        bg: getComputedStyle(el).backgroundColor,
+      }));
+      return { text, types };
+    });
+    assert.deepEqual(listAudit.types.map((t) => t.text), ["Юр. лицо", "Физ. лицо"]);
+    assert.ok(listAudit.types.every((t) => t.color === "rgb(6, 102, 214)"), "customer type shown in blue");
+    assert.ok(listAudit.types.every((t) => t.bg === "rgba(0, 0, 0, 0)"), "customer type is plain blue text without pill background");
+    assert.equal(listAudit.text.includes("6312000555"), false, "no INN in customer list");
+    assert.equal(listAudit.text.includes("JTNBF4HK003001234"), false, "no VIN in customer list");
+    assert.equal(listAudit.text.includes("+7 927"), false, "no phone in customer list");
+    assert.equal(listAudit.text.includes("договор"), false, "no contracts count badge in customer list");
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-list-desktop.png"), fullPage: false });
+    }
+
+    // Open ООО «Автопарк» -> should show ONLY card + sorted contracts list, WITHOUT loading or showing Goods & Works!
+    const historyCallsBeforeOpen = workerCalls.filter((c) => c.view === "history").length;
+    await page.locator("#customers-rows .customers-list-item", { hasText: "ООО «Автопарк»" }).click();
+    await page.locator("#customers-contracts-count", { hasText: "3" }).waitFor();
+    assert.equal(await page.locator("#customers-card-section").isVisible(), true);
+    assert.equal(await page.locator("#customers-history-view").isVisible(), false, "goods & works are NOT shown inline on customer card");
+    assert.equal(workerCalls.filter((c) => c.view === "history").length, historyCallsBeforeOpen, "opening customer card makes 0 history 1C calls");
+
+    // Verify no «Копировать» button anywhere (phone has no copy button; INN/KPP use blue click-to-copy)
+    assert.equal(await page.locator("#customers-card-hero .customer-copy-btn").count(), 0);
+    assert.equal(await page.locator("#customers-card-hero").getByRole("button", { name: "Копировать", exact: true }).count(), 0);
+    assert.equal(await page.locator("#customers-card-hero .customer-card-fact__phone").textContent(), "+7 927 123-45-67");
+    assert.equal(await page.locator("#customers-card-hero .customer-card-fact", { hasText: "Телефон:" }).locator("button").count(), 0, "no copy button on phone");
+    const innCopyBtn = page.locator('#customers-card-hero .copy-value-btn[data-copy-value="6312000555"]');
+    await innCopyBtn.waitFor();
+    assert.equal(await innCopyBtn.evaluate((el) => getComputedStyle(el).color), "rgb(6, 102, 214)");
+
+    // Verify contracts list is sorted newest lastDocumentDate first, and does NOT repeat plate or VIN below name
+    const contractRowsAudit = await page.locator("#customers-contracts-grid .customer-contract-row").evaluateAll((rows) => rows.map((row) => ({
+      id: row.dataset.contractSelect,
+      name: row.querySelector(".customer-contract-row__name")?.textContent?.trim() || "",
+      meta: row.querySelector(".customer-contract-row__meta")?.textContent?.trim() || "",
+    })));
+    assert.deepEqual(contractRowsAudit.map((r) => r.id), [contract1Id, contract2Id, contract3Id], "contracts sorted newest lastDocumentDate first");
+    assert.equal(contractRowsAudit[0].name, "ГАЗель NEXT | В456ОР163");
+    assert.equal(contractRowsAudit[0].meta.includes("В456ОР163"), false, "plate not duplicated under contract name");
+    assert.equal(contractRowsAudit[0].meta.includes("X96A21R22K0004567"), false, "VIN not shown under contract name");
+    assert.ok(contractRowsAudit[0].meta.includes("4 документа") && contractRowsAudit[0].meta.includes("20.11.2026"));
+    assert.ok(contractRowsAudit[1].meta.includes("2 документа") && contractRowsAudit[1].meta.includes("12.10.2026"));
+    assert.ok(contractRowsAudit[2].meta.includes("Документов нет"));
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-card-desktop.png"), fullPage: false });
+    }
+
+    // Open separate Goods & Works form for whole customer
+    await page.locator("#customers-open-all-history-btn").click();
+    await page.locator("#customers-history-view").waitFor();
+    assert.equal(await page.locator("#customers-card-section").isVisible(), false, "card hidden while separate history form is open");
+    await page.locator("#customers-history-header", { hasText: "Весь контрагент" }).waitFor();
     await page.getByText("Фильтр масляный | MANN").waitFor();
     await page.getByText("Прокладка коллектора (временный)").waitFor();
+
+    // Verify «Синонимы 1С» button is completely removed and Date + Order are merged into a single column
+    assert.equal(await page.locator(".customer-synonym-btn").count(), 0, "no Synonyms 1C button");
+    assert.equal(await page.getByText("Синонимы 1С").count(), 0, "no Synonyms 1C text");
+    const historyHeaders = await page.locator("#customers-history-host .customer-history-table thead th").evaluateAll((ths) => ths.map((th) => th.textContent?.replace(/[↑↓]/g, "").trim()));
+    assert.deepEqual(historyHeaders, ["Номенклатура", "Артикул", "Цена", "Кол-во", "Сумма", "Дата и заказ", "Договор"]);
+
+    // Verify article uses blue click-to-copy button
+    const articleCopyBtn = page.locator('#customers-history-host .copy-value-btn[data-copy-value="W712/95"]');
+    await articleCopyBtn.waitFor();
+    assert.equal(await articleCopyBtn.evaluate((el) => getComputedStyle(el).color), "rgb(6, 102, 214)");
 
     // Verify 1C temporary good purple highlight rgb(237, 230, 255)
     const tempBg = await page.locator(".customer-history-table tbody tr.is-temporary").evaluate((tr) => getComputedStyle(tr).backgroundColor);
@@ -384,25 +458,35 @@ test("Покупатели (список, карточка, договоры, т
     assert.equal(workerCalls.length, callsBeforeSearch, "local filter inside loaded history makes 0 server calls");
     await page.locator("#customers-history-host .customers-search__clear").click();
 
-    // Select specific contract ГАЗель NEXT | В456ОР163 -> only its 2 goods shown, NGK (Largus) hidden
+    // Return to customer card (0 network calls!) and open specific contract ГАЗель NEXT | В456ОР163 in its own form
+    const callsBeforeCardReturn = workerCalls.length;
+    await page.click("#customers-back-btn");
+    await page.locator("#customers-card-section").waitFor();
+    assert.equal(workerCalls.length, callsBeforeCardReturn, "returning from history to customer card makes 0 1C calls");
+
     await page.locator('[data-contract-select="' + contract1Id + '"]').click();
-    await page.locator(".customer-history-scope__pill", { hasText: "Договор: ГАЗель NEXT | В456ОР163" }).waitFor();
+    await page.locator("#customers-history-header .customer-history-scope__pill", { hasText: "Договор: ГАЗель NEXT | В456ОР163" }).waitFor();
+    await page.locator('#customers-history-header .copy-value-btn[data-copy-value="X96A21R22K0004567"]').waitFor();
     assert.equal(await page.getByText("Свеча зажигания | NGK").count(), 0);
     assert.equal(await page.getByText("Фильтр масляный | MANN").isVisible(), true);
 
-    // Switch back to Весь покупатель -> served from session cache (0 new worker calls!)
-    const callsBeforeBack = workerCalls.length;
-    await page.locator('[data-contract-select=""]').click();
+    // Go back to customer card -> re-open whole customer -> served from session cache (0 new worker calls!)
+    const callsBeforeCachedWhole = workerCalls.length;
+    await page.click("#customers-back-btn");
+    await page.locator("#customers-open-all-history-btn").click();
     await page.getByText("Свеча зажигания | NGK").waitFor();
-    assert.equal(workerCalls.length, callsBeforeBack, "returning to cached scope makes 0 1C calls");
+    assert.equal(workerCalls.length, callsBeforeCachedWhole, "returning to cached scope makes 0 1C calls");
 
-    // Click Works tab and open document preview modal
+    // Click Works tab and open document preview modal (verify blue click-to-copy VIN and no Копировать button)
     await page.locator('#customers-history-host [data-history-tab="works"]').click();
     await page.getByText("Замена масла ДВС и фильтра").waitFor();
     await page.locator("#customers-history-host .customer-history-doc-link").first().click();
     const docDialog = page.locator(".customer-doc-dialog[open]");
     await docDialog.waitFor();
     await docDialog.getByText("Плановое ТО 110 000").waitFor();
+    assert.equal(await docDialog.locator(".customer-copy-btn").count(), 0, "no old Копировать button in doc modal");
+    assert.equal(await docDialog.getByRole("button", { name: "Копировать", exact: true }).count(), 0, "no exact Копировать button in doc modal");
+    await docDialog.locator('.copy-value-btn[data-copy-value="X96A21R22K0004567"]').waitFor();
     await docDialog.locator(".repair-order-close").click();
 
     // 2. Navigate to Заказ-наряды -> open active Work Order -> click clickable Contract link -> return back!
@@ -428,10 +512,24 @@ test("Покупатели (список, карточка, договоры, т
     await page.locator("dialog.repair-order[open]").getByText("№ НФНФ-003001").waitFor();
     await page.locator("dialog.repair-order[open] .repair-order-close").click();
 
-    // 3. Switch to Архив in Заказ-наряды -> see completed Work Order & Customer Order together!
+    // 3. Switch to Архив in Заказ-наряды -> verify strictly 3 columns (Наименование, Дата и заказ, Сумма), no payment status or clutter!
     await page.click('#repairs-mode-switch [data-repairs-mode="archive"]');
     await page.locator("#repairs-archive-rows").getByText("№ 2100").waitFor();
     await page.locator("#repairs-archive-rows").getByText("№ 1905").waitFor();
+
+    const archiveAudit = await page.evaluate(() => {
+      const headers = [...document.querySelectorAll(".repairs-archive-data-table thead th")].map((th) => th.textContent?.trim());
+      const firstRowText = document.querySelector("#repairs-archive-rows tr")?.innerText || "";
+      const cellCount = document.querySelectorAll("#repairs-archive-rows tr:first-child td").length;
+      return { headers, firstRowText, cellCount };
+    });
+    assert.deepEqual(archiveAudit.headers, ["Наименование", "Дата и заказ", "Сумма"]);
+    assert.equal(archiveAudit.cellCount, 3, "archive rows have strictly 3 columns");
+    assert.equal(archiveAudit.firstRowText.includes("Оплачен"), false, "no payment status in archive list");
+    assert.equal(archiveAudit.firstRowText.includes("Иван Механик"), false, "no responsible person in archive list");
+    assert.equal(archiveAudit.firstRowText.includes("112 400"), false, "no mileage in archive list");
+    assert.equal(archiveAudit.firstRowText.includes("+7 927"), false, "no phone in archive list");
+    assert.equal(archiveAudit.firstRowText.includes("Тов:"), false, "no goods/works counts in archive list");
 
     // Verify zero horizontal overflow on desktop 1440px (including inside .repairs-archive-table)
     const archiveDesktopCheck = await page.evaluate(() => {
@@ -580,6 +678,11 @@ test("Покупатели (список, карточка, договоры, т
     }
 
     await page.click("#customers-back-btn");
+    await page.locator("#customers-card-section").waitFor();
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-card-mobile.png"), fullPage: false });
+    }
+    await page.click("#customers-back-btn");
     await page.locator("#customers-rows").getByText("ООО «Автопарк»").waitFor();
     const mobileListOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     assert.equal(mobileListOverflow, false, "no horizontal overflow on mobile list view at 390px");
@@ -610,6 +713,7 @@ test("Покупатели (список, карточка, договоры, т
     const inlineHistory = mechPage.locator(".customer-history-dialog[open]");
     await inlineHistory.waitFor();
     await inlineHistory.getByText("Фильтр масляный").waitFor();
+    assert.equal(await inlineHistory.locator(".customer-synonym-btn").count(), 0, "no Synonyms 1C button in inline history dialog");
     assert.equal(await inlineHistory.getByText("W712/95").count(), 0, "articles hidden for restricted mechanic");
     assert.equal(await inlineHistory.getByText("MANN").count(), 0, "brands hidden for restricted mechanic");
     await inlineHistory.locator(".repair-order-close").click();

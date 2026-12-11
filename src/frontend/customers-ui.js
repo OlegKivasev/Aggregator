@@ -1,26 +1,16 @@
-import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import {
-  copyTextWithFeedback,
+  createCopyValueButton,
   createCustomerDocumentDialog,
   createCustomerHistoryPanel,
   formatDocumentFullTitle,
   formatShortDocDate,
-} from "./customer-history-view.js?v=customers-1";
+} from "./customer-history-view.js?v=customers-4";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = String(text);
   if (className) node.className = className;
   return node;
-}
-
-function pluralContracts(count) {
-  const n = Math.abs(Number(count) || 0) % 100;
-  const n1 = n % 10;
-  if (n > 10 && n < 20) return `${count} договоров`;
-  if (n1 > 1 && n1 < 5) return `${count} договора`;
-  if (n1 === 1) return `${count} договор`;
-  return `${count} договоров`;
 }
 
 function pluralDocs(count) {
@@ -30,6 +20,20 @@ function pluralDocs(count) {
   if (n1 > 1 && n1 < 5) return `${count} документа`;
   if (n1 === 1) return `${count} документ`;
   return `${count} документов`;
+}
+
+export function sortContractsByRecent(contracts) {
+  return [...contracts].sort((a, b) => {
+    const inactiveDiff = Number(Boolean(a.inactive)) - Number(Boolean(b.inactive));
+    if (inactiveDiff !== 0) return inactiveDiff;
+    const aDate = typeof a.lastDocumentDate === "string" ? a.lastDocumentDate : "";
+    const bDate = typeof b.lastDocumentDate === "string" ? b.lastDocumentDate : "";
+    if (aDate && bDate && aDate !== bDate) return bDate.localeCompare(aDate);
+    if (aDate !== bDate) return aDate ? -1 : 1;
+    const countDiff = (Number(b.documentsCount) || 0) - (Number(a.documentsCount) || 0);
+    if (countDiff !== 0) return countDiff;
+    return String(a.name || "").localeCompare(String(b.name || ""), "ru-RU");
+  });
 }
 
 export function bootstrapCustomers(section, { productPricing, onReturnToRepair } = {}) {
@@ -56,17 +60,20 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   const moreLoadingEl = section.querySelector("#customers-more-loading");
   const moreBtn = section.querySelector("#customers-more-btn");
 
-  // Detail view elements
+  // Detail & History view elements
   const detailView = section.querySelector("#customers-detail-view");
   const returnRepairBtn = section.querySelector("#customers-return-repair-btn");
   const backBtn = section.querySelector("#customers-back-btn");
   const detailRefreshBtn = section.querySelector("#customers-detail-refresh-btn");
+  const cardSection = section.querySelector("#customers-card-section");
   const detailFeedback = section.querySelector("#customers-detail-feedback");
   const cardHero = section.querySelector("#customers-card-hero");
   const contractsPanel = section.querySelector("#customers-contracts-panel");
-  const contractsTitle = section.querySelector("#customers-contracts-title");
+  const contractsCountBadge = section.querySelector("#customers-contracts-count");
   const contractsFilter = section.querySelector("#customers-contracts-filter");
-  const contractsGrid = section.querySelector("#customers-contracts-grid");
+  const contractsList = section.querySelector("#customers-contracts-grid");
+  const historyView = section.querySelector("#customers-history-view");
+  const historyHeader = section.querySelector("#customers-history-header");
   const historyHost = section.querySelector("#customers-history-host");
 
   const docDialog = createCustomerDocumentDialog({ productPricing });
@@ -84,11 +91,14 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   let listController = null;
   let searchDebounce = null;
 
-  // Detail view state
-  let mode = "list"; // "list" | "detail"
+  // Detail / History state
+  let mode = "list"; // "list" | "detail" | "history"
   let currentCustomerId = "";
+  let currentCustomerFallbackName = "";
   let currentContractId = "";
+  let currentContractFallbackName = "";
   let currentCard = null; // { customer, contracts }
+  let currentHistoryData = null;
   let contractsFilterText = "";
   let returnContext = null;
   let cardController = null;
@@ -97,6 +107,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
   const historyPanel = createCustomerHistoryPanel(historyHost, {
     productPricing,
+    showHeader: false,
     onOpenDocument(row, trigger) {
       const docType = row.documentType === "receipt" ? "receipt" : "order";
       docDialog.open({
@@ -106,9 +117,9 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
         trigger,
       });
     },
-    onSelectContract(contractId) {
+    onSelectContract(contractId, contractName) {
       if (!currentCustomerId || !contractId || contractId === currentContractId) return;
-      selectScope(contractId);
+      openHistoryView(contractId, { contractName: contractName || "" });
     },
     onServerSearch(query) {
       if (!currentCustomerId) return;
@@ -136,7 +147,14 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
   const syncMode = () => {
     listView.hidden = mode !== "list";
-    detailView.hidden = mode !== "detail";
+    detailView.hidden = mode === "list";
+    cardSection.hidden = mode !== "detail";
+    historyView.hidden = mode !== "history";
+    backBtn.textContent = mode === "history" ? "← К покупателю" : "← К списку покупателей";
+    detailRefreshBtn.setAttribute(
+      "aria-label",
+      mode === "history" ? "Обновить товары и работы из 1С" : "Обновить данные покупателя из 1С",
+    );
     if (returnContext) {
       const labelPrefix = returnContext.type === "archiveOrder"
         ? (returnContext.documentType === "order" ? "к заказу" : "к заказ-наряду (архив)")
@@ -169,97 +187,29 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
     const frag = document.createDocumentFragment();
     for (const item of listItems) {
-      const tr = document.createElement("tr");
-      tr.className = "customers-row";
-      tr.dataset.customerId = item.id;
+      const li = el("li", undefined, "customers-list__entry");
+      li.dataset.customerId = item.id;
 
-      // Buyer name + badges + matched contracts
-      const nameTd = el("td");
-      const mainBox = el("div", undefined, "customers-row__main");
-      const nameLine = el("div", undefined, "customers-row__name-line");
-      const split = !item.isLegalEntity ? splitRepairVehicleName(item.name) : { name: item.name, plate: "" };
-      const nameBtn = el("button", split.name || item.name || "—", "customers-row__name-btn");
-      nameBtn.type = "button";
-      nameBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        openCustomer(item.id);
-      });
-      nameLine.append(nameBtn);
+      const rowBtn = el("button", undefined, "customers-list-item");
+      rowBtn.type = "button";
+      rowBtn.addEventListener("click", () => openCustomer(item.id, { fallbackName: item.name }));
 
-      const plateText = item.plate || split.plate;
-      if (plateText) {
-        nameLine.append(el("span", plateText, "customers-badge customers-badge--plate"));
-      }
-      nameLine.append(el(
-        "span",
-        item.isLegalEntity ? "Юр. лицо" : "Физ. лицо",
-        `customers-badge ${item.isLegalEntity ? "customers-badge--legal" : "customers-badge--individual"}`,
-      ));
+      const body = el("span", undefined, "customers-list-item__body");
+      body.append(el("span", item.name || "—", "customers-list-item__name"));
+
+      const meta = el("span", undefined, "customers-list-item__meta");
+      meta.append(el("span", item.isLegalEntity ? "Юр. лицо" : "Физ. лицо", "customers-list-item__type"));
       if (item.inactive) {
-        nameLine.append(el("span", "Недействителен", "customers-badge customers-badge--inactive"));
+        meta.append(el("span", "Недействителен", "customers-list-item__inactive"));
       }
-      mainBox.append(nameLine);
+      body.append(meta);
 
-      if (Array.isArray(item.matchedContracts) && item.matchedContracts.length > 0) {
-        const matchedWrap = el("div", undefined, "customers-matched-contracts");
-        for (const contract of item.matchedContracts) {
-          const cBtn = el("button", `Договор: ${contract.name}`, "customers-matched-contract-btn");
-          cBtn.type = "button";
-          cBtn.title = "Открыть товары и работы по этому договору";
-          cBtn.addEventListener("click", (event) => {
-            event.stopPropagation();
-            openCustomer(item.id, { contractId: contract.id });
-          });
-          matchedWrap.append(cBtn);
-        }
-        mainBox.append(matchedWrap);
-      }
-      nameTd.append(mainBox);
+      const arrow = el("span", "›", "customers-list-item__arrow");
+      arrow.setAttribute("aria-hidden", "true");
 
-      // Contact / phone
-      const contactTd = el("td");
-      if (item.contactName || item.phone) {
-        const stack = el("div", undefined, "customers-cell-stack");
-        if (item.phone) {
-          const line = el("div");
-          line.append(el("span", "Телефон:", "customer-mobile-label"), el("span", item.phone, "customers-mono"));
-          stack.append(line);
-        }
-        if (item.contactName) {
-          stack.append(el("div", item.contactName, "customers-cell-muted"));
-        }
-        contactTd.append(stack);
-      }
-
-      // VIN / INN
-      const idTd = el("td");
-      if (item.vin || item.inn) {
-        const stack = el("div", undefined, "customers-cell-stack");
-        if (item.vin) {
-          const line = el("div");
-          line.append(el("span", "VIN:", "customer-mobile-label"), el("span", item.vin, "customers-mono"));
-          stack.append(line);
-        }
-        if (item.inn) {
-          const line = el("div");
-          line.append(el("span", "ИНН:", "customer-mobile-label"), el("span", item.inn, "customers-cell-muted customers-mono"));
-          stack.append(line);
-        }
-        idTd.append(stack);
-      }
-
-      // Contracts count
-      const contractsTd = el("td");
-      if (item.contractsCount > 0) {
-        contractsTd.append(el("span", pluralContracts(item.contractsCount), "customers-badge customers-badge--contracts"));
-      }
-
-      tr.append(nameTd, contactTd, idTd, contractsTd);
-      tr.addEventListener("click", (event) => {
-        if (event.target.closest("button, a")) return;
-        openCustomer(item.id);
-      });
-      frag.append(tr);
+      rowBtn.append(body, arrow);
+      li.append(rowBtn);
+      frag.append(li);
     }
 
     rowsBody.replaceChildren(frag);
@@ -377,21 +327,25 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       return;
     }
     cardHero.hidden = false;
+
     const head = el("div", undefined, "customer-card-hero__head");
-    const titleGroup = el("div", undefined, "customer-card-hero__title-group");
-    titleGroup.append(el("h3", customer.name || "Покупатель", "customer-card-hero__title"));
-    titleGroup.append(el(
-      "span",
-      customer.isLegalEntity ? "Юр. лицо" : "Физ. лицо",
-      `customers-badge ${customer.isLegalEntity ? "customers-badge--legal" : "customers-badge--individual"}`,
-    ));
+    const identity = el("div", undefined, "customer-card-hero__identity");
+    identity.append(el("h3", customer.name || "Покупатель", "customer-card-hero__title"));
+
+    const subline = el("div", undefined, "customer-card-hero__subline");
+    subline.append(el("span", customer.isLegalEntity ? "Юр. лицо" : "Физ. лицо", "customers-list-item__type"));
     if (customer.inactive) {
-      titleGroup.append(el("span", "Недействителен", "customers-badge customers-badge--inactive"));
+      subline.append(el("span", "Недействителен", "customers-list-item__inactive"));
     }
-    if (customer.plate) {
-      titleGroup.append(el("span", customer.plate, "customers-badge customers-badge--plate"));
-    }
-    head.append(titleGroup);
+    identity.append(subline);
+
+    const openAllBtn = el("button", "Товары и работы", "customer-card-hero__action");
+    openAllBtn.type = "button";
+    openAllBtn.id = "customers-open-all-history-btn";
+    openAllBtn.dataset.openCustomerHistory = "customer";
+    openAllBtn.addEventListener("click", () => openHistoryView(""));
+
+    head.append(identity, openAllBtn);
 
     const facts = el("div", undefined, "customer-card-facts");
     const addFact = (label, contentNode) => {
@@ -401,31 +355,28 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     };
 
     if (customer.phone) {
-      const wrap = el("span");
-      const link = el("a", customer.phone);
+      const link = el("a", customer.phone, "customer-card-fact__phone");
       link.href = `tel:${customer.phone.replace(/[^+\d]/g, "")}`;
-      const cp = el("button", "Копировать", "customer-copy-btn");
-      cp.type = "button";
-      cp.addEventListener("click", () => copyTextWithFeedback(customer.phone, cp));
-      wrap.append(link, " ", cp);
-      addFact("Телефон", wrap);
+      addFact("Телефон", link);
     }
     if (customer.contactName) addFact("Контакт", el("span", customer.contactName));
     if (customer.vin) {
-      const wrap = el("span");
-      const cp = el("button", "Копировать", "customer-copy-btn");
-      cp.type = "button";
-      cp.addEventListener("click", () => copyTextWithFeedback(customer.vin, cp));
-      wrap.append(el("span", customer.vin, "customers-mono"), " ", cp);
-      addFact("VIN", wrap);
+      addFact("VIN", createCopyValueButton(customer.vin, { label: "VIN" }));
     }
     if (customer.vehicleBrand || customer.vehicleModel || customer.vehicleYear) {
       const vehicleText = [customer.vehicleBrand, customer.vehicleModel, customer.vehicleYear ? `${customer.vehicleYear} г.` : ""].filter(Boolean).join(" ");
       if (vehicleText) addFact("Автомобиль", el("span", vehicleText));
     }
     if (customer.inn) {
-      const innText = customer.kpp ? `${customer.inn} / КПП ${customer.kpp}` : customer.inn;
-      addFact("ИНН", el("span", innText, "customers-mono"));
+      const innWrap = el("span", undefined, "customer-card-fact__inline");
+      innWrap.append(createCopyValueButton(customer.inn, { label: "ИНН" }));
+      if (customer.kpp) {
+        innWrap.append(
+          el("span", "/ КПП", "customer-card-fact__label"),
+          createCopyValueButton(customer.kpp, { label: "КПП" }),
+        );
+      }
+      addFact("ИНН", innWrap);
     }
 
     cardHero.replaceChildren(head);
@@ -436,70 +387,125 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   };
 
   const renderContracts = () => {
-    const contracts = currentCard?.contracts ?? [];
+    const rawContracts = currentCard?.contracts ?? [];
     const isLegal = currentCard?.customer?.isLegalEntity === true;
-    if (!contracts.length && !isLegal) {
+    if (!rawContracts.length && !isLegal) {
       contractsPanel.hidden = true;
       return;
     }
+
+    const sortedContracts = sortContractsByRecent(rawContracts);
     contractsPanel.hidden = false;
-    contractsTitle.textContent = `Договоры (${contracts.length})`;
-    contractsFilter.hidden = contracts.length <= 6;
+    if (contractsCountBadge) {
+      contractsCountBadge.textContent = String(sortedContracts.length);
+      contractsCountBadge.hidden = false;
+    }
+    contractsFilter.hidden = sortedContracts.length <= 5;
 
     const term = contractsFilterText.trim().toLocaleLowerCase("ru-RU").replace(/ё/g, "е");
     const filtered = term
-      ? contracts.filter((c) => `${c.name} ${c.plate} ${c.vin} ${c.vehicleBrand} ${c.vehicleModel}`.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").includes(term))
-      : contracts;
+      ? sortedContracts.filter((c) => `${c.name} ${c.plate} ${c.vin} ${c.vehicleBrand} ${c.vehicleModel}`.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").includes(term))
+      : sortedContracts;
 
     const frag = document.createDocumentFragment();
+    if (!sortedContracts.length) {
+      frag.append(el("li", "Договоров пока нет.", "customer-contracts-empty"));
+    } else if (term && !filtered.length) {
+      frag.append(el("li", "Договоры по фильтру не найдены.", "customer-contracts-empty"));
+    } else {
+      for (const contract of filtered) {
+        const li = el("li", undefined, "customer-contract-item");
+        const rowBtn = el("button", undefined, "customer-contract-row");
+        rowBtn.type = "button";
+        rowBtn.dataset.contractSelect = contract.id;
 
-    // Always include "All contracts / Whole customer" card first
-    const allCard = el("button", undefined, "customer-contract-card");
-    allCard.type = "button";
-    allCard.dataset.contractSelect = "";
-    allCard.setAttribute("aria-pressed", String(!currentContractId));
-    allCard.append(
-      el("span", "Весь покупатель", "customer-contract-card__name"),
-      el("span", "Все договоры и документы", "customer-contract-card__meta"),
-    );
-    allCard.addEventListener("click", () => selectScope(""));
-    frag.append(allCard);
+        const body = el("span", undefined, "customer-contract-row__body");
+        const nameLine = el("span", undefined, "customer-contract-row__name-line");
+        nameLine.append(el("span", contract.name || "Без названия", "customer-contract-row__name"));
+        if (contract.inactive) {
+          nameLine.append(el("span", "Недействителен", "customers-list-item__inactive"));
+        }
 
-    for (const contract of filtered) {
-      const card = el("button", undefined, "customer-contract-card");
-      card.type = "button";
-      card.dataset.contractSelect = contract.id;
-      card.setAttribute("aria-pressed", String(currentContractId === contract.id));
+        const meta = el("span", undefined, "customer-contract-row__meta");
+        if (contract.documentsCount > 0) {
+          meta.append(el("span", pluralDocs(contract.documentsCount)));
+        }
+        if (contract.lastDocumentDate) {
+          meta.append(el("span", `Последний ${formatShortDocDate(contract.lastDocumentDate)}`));
+        }
+        if (!meta.childElementCount) {
+          meta.append(el("span", "Документов нет", "customer-contract-row__empty"));
+        }
 
-      const nameEl = el("span", contract.name || "Без названия", "customer-contract-card__name");
-      const meta = el("div", undefined, "customer-contract-card__meta");
-      if (contract.plate) meta.append(el("span", contract.plate, "customers-badge customers-badge--plate"));
-      if (contract.vin) meta.append(el("span", `VIN: ${contract.vin}`, "customers-mono"));
-      if (contract.documentsCount > 0) meta.append(el("span", pluralDocs(contract.documentsCount)));
-      if (contract.lastDocumentDate) meta.append(el("span", `посл. ${formatShortDocDate(contract.lastDocumentDate)}`));
-      if (contract.inactive) meta.append(el("span", "Недейств.", "customers-badge customers-badge--inactive"));
-      card.append(nameEl, meta);
-      card.addEventListener("click", () => selectScope(contract.id));
-      frag.append(card);
+        body.append(nameLine, meta);
+
+        const arrow = el("span", "›", "customers-list-item__arrow");
+        arrow.setAttribute("aria-hidden", "true");
+
+        rowBtn.append(body, arrow);
+        rowBtn.addEventListener("click", () => openHistoryView(contract.id, { contractName: contract.name }));
+        li.append(rowBtn);
+        frag.append(li);
+      }
     }
 
-    if (term && !filtered.length) {
-      frag.append(el("div", "Договоры по фильтру не найдены.", "customers-cell-muted"));
+    contractsList.replaceChildren(frag);
+  };
+
+  const renderHistoryHeader = () => {
+    const customer = currentCard?.customer || currentHistoryData?.customer || null;
+    const contractFromCard = currentContractId
+      ? (currentCard?.contracts || []).find((c) => c.id === currentContractId) || null
+      : null;
+    const contractFromHistory = currentContractId && currentHistoryData?.contract?.id === currentContractId
+      ? currentHistoryData.contract
+      : null;
+    const contract = contractFromCard || contractFromHistory;
+
+    const customerName = customer?.name || currentCustomerFallbackName || "Покупатель";
+    const contractName = contract?.name || currentContractFallbackName || "";
+    const vin = currentContractId ? (contract?.vin || "") : (customer?.vin || "");
+
+    const head = el("div", undefined, "customer-history-header__main");
+    head.append(el("h3", "Товары и работы", "customer-history-header__title"));
+
+    const scopeRow = el("div", undefined, "customer-history-header__scope");
+    if (currentContractId) {
+      const scopeLabel = el("span", `Договор: ${contractName || "загрузка…"}`, "customer-history-scope__pill");
+      scopeRow.append(scopeLabel);
+      if (customerName) {
+        scopeRow.append(el("span", customerName, "customer-history-header__parent"));
+      }
+    } else {
+      scopeRow.append(el("span", customerName, "customer-history-header__entity"));
+      scopeRow.append(el("span", "Весь контрагент", "customer-history-scope__pill"));
     }
 
-    contractsGrid.replaceChildren(frag);
+    if (vin) {
+      const vinBox = el("span", undefined, "customer-history-header__vin");
+      vinBox.append(el("span", "VIN:", "customer-card-fact__label"), createCopyValueButton(vin, { label: "VIN" }));
+      scopeRow.append(vinBox);
+    }
+
+    head.append(scopeRow);
+    historyHeader.replaceChildren(head);
   };
 
   const loadHistory = async (customerId, contractId, query = "", { resetTab = false, resetSearch = false, force = false } = {}) => {
     const cacheKey = `${customerId}|${contractId}|${query}`;
     if (!force && historyCache.has(cacheKey)) {
-      historyPanel.setData(historyCache.get(cacheKey), { resetTab, resetSearch });
+      const cached = historyCache.get(cacheKey);
+      currentHistoryData = cached;
+      renderHistoryHeader();
+      historyPanel.setData(cached, { resetTab, resetSearch });
       return;
     }
 
     historyController?.abort();
     const controller = new AbortController();
     historyController = controller;
+    currentHistoryData = null;
+    renderHistoryHeader();
     historyPanel.setLoading("Загружаем товары и работы из 1С…", { keepData: Boolean(query) });
 
     const params = new URLSearchParams();
@@ -516,6 +522,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       if (controller !== historyController || currentCustomerId !== customerId || currentContractId !== contractId) return;
       if (!res.ok) throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить товары и работы.");
       historyCache.set(cacheKey, payload);
+      currentHistoryData = payload;
+      renderHistoryHeader();
       historyPanel.setData(payload, { resetTab, resetSearch });
     } catch (error) {
       if (error?.name === "AbortError" || controller !== historyController || currentCustomerId !== customerId) return;
@@ -549,15 +557,16 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
   const loadCard = async (customerId) => {
     cardController?.abort();
-    cardController = new AbortController();
+    const controller = new AbortController();
+    cardController = controller;
     setDetailFeedback("Загружаем карточку покупателя из 1С…", "info");
     try {
       const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}`, {
         cache: "no-store",
-        signal: AbortSignal.any([cardController.signal, AbortSignal.timeout(35_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
       });
       const payload = await res.json().catch(() => null);
-      if (currentCustomerId !== customerId) return;
+      if (controller !== cardController || currentCustomerId !== customerId) return;
       if (!res.ok || !payload?.customer) {
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить карточку покупателя.");
       }
@@ -565,24 +574,35 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       setDetailFeedback("");
       renderCardHero(payload.customer);
       renderContracts();
+      if (mode === "history") renderHistoryHeader();
     } catch (error) {
-      if (error?.name === "AbortError" || currentCustomerId !== customerId) return;
+      if (error?.name === "AbortError" || controller !== cardController || currentCustomerId !== customerId) return;
       setDetailFeedback(error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить карточку покупателя."), "error");
     }
   };
 
-  const selectScope = (contractId) => {
+  const openHistoryView = (contractId = "", { contractName = "" } = {}) => {
+    if (!currentCustomerId) return;
+    mode = "history";
     currentContractId = contractId || "";
-    renderContracts();
+    currentContractFallbackName = contractName || "";
+    currentHistoryData = null;
+    historyPanel.reset();
+    renderHistoryHeader();
+    syncMode();
     void loadHistory(currentCustomerId, currentContractId, "", { resetTab: true, resetSearch: true });
   };
 
-  const openCustomer = (customerId, { contractId = "", returnTo = null, fallbackName = "" } = {}) => {
+  const openCustomer = (customerId, { fallbackName = "", returnTo = null } = {}) => {
+    historyController?.abort();
     mode = "detail";
     currentCustomerId = customerId;
-    currentContractId = contractId || "";
+    currentCustomerFallbackName = fallbackName || "";
+    currentContractId = "";
+    currentContractFallbackName = "";
     returnContext = returnTo;
     currentCard = null;
+    currentHistoryData = null;
     contractsFilterText = "";
     contractsFilter.value = "";
     contractsPanel.hidden = true;
@@ -592,9 +612,30 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
     historyPanel.reset();
     syncMode();
-    // Parallel fetch: card + requested history load simultaneously (zero waterfall!)
+    // Load ONLY the customer card & contracts list — Goods & Works open in their own separate form.
     void loadCard(customerId);
+  };
+
+  const openFromRepair = ({ customerId, contractId = "", customerName = "", contractName = "", returnTo = null }) => {
+    if (!customerId) return;
+    mode = "history";
+    currentCustomerId = customerId;
+    currentCustomerFallbackName = customerName || "";
+    currentContractId = contractId || "";
+    currentContractFallbackName = contractName || "";
+    returnContext = returnTo;
+    currentCard = null;
+    currentHistoryData = null;
+    contractsFilterText = "";
+    contractsFilter.value = "";
+    contractsPanel.hidden = true;
+    cardHero.hidden = true;
+    historyPanel.reset();
+    renderHistoryHeader();
+    syncMode();
+    // Load history immediately and prefetch card in parallel so «← К покупателю» is instant.
     void loadHistory(customerId, currentContractId, "", { resetTab: true, resetSearch: true });
+    void loadCard(customerId);
   };
 
   // Wire up list events
@@ -658,8 +699,20 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }, { rootMargin: "320px 0px" }).observe(moreWrap);
   }
 
-  // Wire up detail view events
+  // Wire up detail & history view events
   backBtn.addEventListener("click", () => {
+    if (mode === "history") {
+      historyController?.abort();
+      mode = "detail";
+      syncMode();
+      if (!currentCard && currentCustomerId) {
+        void loadCard(currentCustomerId);
+      } else if (currentCard) {
+        renderCardHero(currentCard.customer);
+        renderContracts();
+      }
+      return;
+    }
     cardController?.abort();
     historyController?.abort();
     mode = "list";
@@ -678,11 +731,14 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
   detailRefreshBtn.addEventListener("click", () => {
     if (!currentCustomerId) return;
-    for (const key of [...historyCache.keys()]) {
-      if (key.startsWith(`${currentCustomerId}|`)) historyCache.delete(key);
+    if (mode === "history") {
+      for (const key of [...historyCache.keys()]) {
+        if (key.startsWith(`${currentCustomerId}|`)) historyCache.delete(key);
+      }
+      void loadHistory(currentCustomerId, currentContractId, historyPanel.getSearchQuery(), { resetTab: false, resetSearch: false, force: true });
+      return;
     }
     void loadCard(currentCustomerId);
-    void loadHistory(currentCustomerId, currentContractId, historyPanel.getSearchQuery(), { resetTab: false, resetSearch: false, force: true });
   });
 
   contractsFilter.addEventListener("input", () => {
@@ -699,9 +755,6 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
         void loadList();
       }
     },
-    openFromRepair({ customerId, contractId = "", customerName = "", returnTo = null }) {
-      if (!customerId) return;
-      openCustomer(customerId, { contractId, returnTo, fallbackName: customerName });
-    },
+    openFromRepair,
   };
 }
