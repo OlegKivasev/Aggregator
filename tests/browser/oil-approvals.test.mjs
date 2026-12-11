@@ -138,6 +138,7 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
           } else if (pe.action === "categoryRules") {
             await complete(job, { productEdit: { action: "categoryRules", rules: [] } });
           } else if (pe.action === "bulkOilSpecsPreview") {
+            const dupId = randomUUID();
             await complete(job, {
               productEdit: {
                 action: "bulkOilSpecsPreview",
@@ -152,6 +153,16 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
                     category: "Масло",
                     isOilCategory: true,
                     oilSpecs: currentOil1Specs,
+                  },
+                  {
+                    id: dupId,
+                    name: "5W-30 SynPower FE (старая карточка)",
+                    article: "872551",
+                    searchKey: "872551",
+                    brand: "",
+                    category: "Запчасти ЛАДА",
+                    isOilCategory: false,
+                    oilSpecs: { sae: "", api: "", acea: "", ilsac: "", jaso: "", oemApprovals: "", oemRecommendations: "" },
                   },
                   {
                     id: oil2Id,
@@ -398,6 +409,17 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
     await page.locator("#nomenclature-oil-import-preview-step").waitFor({ state: "visible" });
     assert.equal(await page.locator("#nomenclature-oil-import-list .oil-import-row").count(), 3);
     assert.equal(await page.locator("#nomenclature-oil-import-list .oil-import-row.is-missing").count(), 1);
+    assert.equal(await page.locator("#nomenclature-oil-import-list .oil-import-row.is-ambiguous").count(), 1);
+    // Verify checkboxes and ambiguous radio buttons are clickable (not stuck disabled!)
+    const firstRowCheckbox = page.locator('#nomenclature-oil-import-list .oil-import-row:first-child input[type="checkbox"]');
+    assert.equal(await firstRowCheckbox.isDisabled(), false, "Matched row checkbox must be enabled");
+    const radios = page.locator('#nomenclature-oil-import-list .oil-import-picker input[type="radio"]');
+    assert.equal(await radios.count(), 2);
+    assert.equal(await radios.first().isDisabled(), false, "Ambiguous radio button must be clickable");
+    // Oil-category card should be sorted first in the picker
+    const firstOptionText = await page.locator("#nomenclature-oil-import-list .oil-import-picker__option").first().textContent();
+    assert.match(firstOptionText, /VALVOLINE/);
+    await radios.first().check();
     assert.match(await page.locator("#nomenclature-oil-import-apply").textContent(), /Записать в 1С \(2\)/);
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "oil-import-preview-desktop.png"), fullPage: false });

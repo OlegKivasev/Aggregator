@@ -277,6 +277,9 @@ export function createNomenclatureOilImportDialog({ onApplied } = {}) {
     if (clearButton) clearButton.disabled = nextBusy;
     if (onlyEmptyCheckbox) onlyEmptyCheckbox.disabled = nextBusy;
     if (backButton) backButton.disabled = nextBusy;
+    if (previewStep && !previewStep.hidden) {
+      renderPreview();
+    }
     syncParseUi();
     syncApplyButton();
   };
@@ -566,12 +569,13 @@ export function createNomenclatureOilImportDialog({ onApplied } = {}) {
         } else if (item.searchKey) {
           found = bySearchKey.get(item.searchKey) ?? [];
         }
-        const single = found.length === 1 ? found[0] : null;
+        const foundSorted = [...found].sort((a, b) => Number(Boolean(b.isOilCategory)) - Number(Boolean(a.isOilCategory)));
+        const single = foundSorted.length === 1 ? foundSorted[0] : null;
         const effective = single ? mergeOilSpecsPreview(single.oilSpecs, item.oilSpecs, onlyEmpty) : item.oilSpecs;
         const changed = single ? !oilSpecsEqual(single.oilSpecs, effective) : false;
         return {
           ...item,
-          matches: found,
+          matches: foundSorted,
           selectedMatchId: single ? single.id : "",
           checked: Boolean(single && changed),
         };
