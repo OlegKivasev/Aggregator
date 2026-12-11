@@ -60,13 +60,58 @@ export function formatDocumentFullTitle(docType, docNumber, dateIso) {
   return `${kind} ${shortNum || docNumber} от ${dateText}`;
 }
 
-export function copyTextWithFeedback(textValue, button) {
-  if (!textValue) return;
-  const original = button.textContent;
-  navigator.clipboard?.writeText(textValue).then(() => {
-    button.textContent = "Скопировано";
-    setTimeout(() => { if (button.isConnected) button.textContent = original; }, 1400);
-  }).catch(() => {});
+const copyValueIcons = '<svg class="copy-value-btn__icon copy-value-btn__icon--copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.75 5.25V3.6A1.35 1.35 0 0 0 9.4 2.25H3.6A1.35 1.35 0 0 0 2.25 3.6v5.8A1.35 1.35 0 0 0 3.6 10.75h1.65" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><svg class="copy-value-btn__icon copy-value-btn__icon--done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.25 8.5 6.5 11.75 12.75 4.75" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+async function copyTextToClipboard(text, fallbackContainer) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* Fall back to a temporary textarea when Clipboard API is blocked. */ }
+  }
+  const host = fallbackContainer || document.body;
+  const previousFocus = document.activeElement;
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.className = "visually-hidden";
+  host.append(field);
+  field.select();
+  field.setSelectionRange(0, text.length);
+  let copied = false;
+  try { copied = document.execCommand("copy"); }
+  catch { copied = false; }
+  finally {
+    field.remove();
+    previousFocus?.focus?.({ preventScroll: true });
+  }
+  return copied;
+}
+
+export function createCopyValueButton(value, { label = "", mono = true, fallbackContainer } = {}) {
+  const text = String(value ?? "").trim();
+  const btn = el("button", undefined, `copy-value-btn${mono ? " copy-value-btn--mono" : ""}`);
+  btn.type = "button";
+  btn.dataset.copyValue = text;
+  btn.title = "Нажмите, чтобы скопировать";
+  btn.setAttribute("aria-label", label ? `Скопировать ${label} ${text}` : `Скопировать ${text}`);
+  const textSpan = el("span", text, "copy-value-btn__text");
+  btn.append(textSpan);
+  btn.insertAdjacentHTML("beforeend", copyValueIcons);
+  let timer = null;
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!text) return;
+    void copyTextToClipboard(text, fallbackContainer || btn.closest("dialog") || document.body).then((copied) => {
+      if (!copied || !btn.isConnected) return;
+      clearTimeout(timer);
+      btn.classList.add("is-copied");
+      timer = setTimeout(() => {
+        btn.classList.remove("is-copied");
+      }, 1600);
+    });
+  });
+  return btn;
 }
 
 function normalizeSearchText(value) {
@@ -111,6 +156,7 @@ export function createCustomerHistoryPanel(container, {
   onServerSearch,
   onLoadMore,
   modalMode = false,
+  showHeader = true,
 } = {}) {
   container.classList.add("customer-history-panel");
   if (modalMode) container.classList.add("customer-history-panel--modal");
@@ -136,6 +182,7 @@ export function createCustomerHistoryPanel(container, {
   scopePill.hidden = true;
   scopeBox.append(scopeTitle, scopePill);
   bar.append(scopeBox);
+  if (!showHeader) bar.hidden = true;
 
   const controls = el("div", undefined, "customer-history-controls");
   const tabsWrap = el("div", undefined, "customer-history-tabs");
@@ -168,10 +215,7 @@ export function createCustomerHistoryPanel(container, {
   searchClear.hidden = true;
   searchWrap.append(searchInput, searchClear);
 
-  const synonymBtn = el("button", "Синонимы 1С", "customer-synonym-btn");
-  synonymBtn.type = "button";
-  synonymBtn.title = "Выполнить поиск в 1С с учётом синонимов и всей истории";
-  searchGroup.append(searchWrap, synonymBtn);
+  searchGroup.append(searchWrap);
   controls.append(tabsWrap, searchGroup);
 
   const metaLine = el("div", undefined, "customer-history-meta");
@@ -205,7 +249,11 @@ export function createCustomerHistoryPanel(container, {
   moreBtn.type = "button";
   moreWrap.append(moreLoadingBox, moreBtn);
 
-  root.append(bar, controls, metaLine, statusEl, loadingBox, tableHost, moreWrap);
+  if (showHeader) {
+    root.append(bar, controls, metaLine, statusEl, loadingBox, tableHost, moreWrap);
+  } else {
+    root.append(controls, metaLine, statusEl, loadingBox, tableHost, moreWrap);
+  }
   container.replaceChildren(root);
 
   const updateTabButton = (btn, label, count, sum, selected) => {
@@ -270,19 +318,18 @@ export function createCustomerHistoryPanel(container, {
     updateTabButton(goodsTab, "Товары", goodsCount, goodsSum, isGoods);
     updateTabButton(worksTab, "Работы", worksCount, worksSum, !isGoods);
 
-    synonymBtn.hidden = !canServerFilter;
-    synonymBtn.disabled = state.loading || !queryText;
-    synonymBtn.dataset.active = String(serverMatched);
-
     metaLine.replaceChildren();
     if (serverMatched) {
-      metaLine.append(el("span", data.usedSynonyms
-        ? `Поиск 1С с синонимами по «${queryText}»`
-        : `Поиск 1С по «${queryText}»`));
+      metaLine.append(el("span", `Результаты по запросу «${queryText}»`));
     } else if (terms.length) {
-      metaLine.append(el("span", `Найдено в загруженных: ${shownRows.length} из ${rawRows.length} · ${moneyFmt.format(sumTotals(shownRows))}`));
+      const summaryWrap = el("span", undefined, "customer-history-meta__summary");
+      summaryWrap.append(
+        el("span", `Найдено: ${shownRows.length} из ${rawRows.length}`),
+        el("span", moneyFmt.format(sumTotals(shownRows)), "customer-history-meta__sum"),
+      );
+      metaLine.append(summaryWrap);
       if ((data.goodsHasMore || data.worksHasMore || shownRows.length === 0) && canServerFilter) {
-        const hintBtn = el("button", "Искать в 1С с синонимами →", "customer-history-doc-link");
+        const hintBtn = el("button", "Искать по всей истории в 1С", "customer-history-doc-link");
         hintBtn.type = "button";
         hintBtn.addEventListener("click", () => triggerServerSearch(queryText));
         metaLine.append(hintBtn);
@@ -385,7 +432,10 @@ export function createCustomerHistoryPanel(container, {
       if (isGoods && !hideArticles) {
         const artTd = el("td");
         if (row.article) {
-          artTd.append(el("span", "Артикул:", "customer-mobile-label"), el("span", row.article, "customers-mono"));
+          artTd.append(
+            el("span", "Артикул:", "customer-mobile-label"),
+            createCopyValueButton(row.article, { label: "артикул" }),
+          );
         }
         tr.append(artTd);
       } else if (!isGoods && showPerformerCol) {
@@ -516,12 +566,6 @@ export function createCustomerHistoryPanel(container, {
     searchInput.focus();
   });
 
-  synonymBtn.addEventListener("click", () => {
-    const q = searchInput.value.trim();
-    searchInput.blur();
-    if (q) triggerServerSearch(q);
-  });
-
   const triggerLoadMore = () => {
     if (state.loadingMore || state.loading || !state.data || typeof onLoadMore !== "function") return;
     if (moreWrap.hidden) return;
@@ -549,7 +593,6 @@ export function createCustomerHistoryPanel(container, {
       moreWrap.hidden = true;
       moreLoadingBox.hidden = true;
       moreBtn.hidden = false;
-      synonymBtn.disabled = true;
       const titleNode = loadingBox.querySelector("strong");
       if (titleNode) titleNode.textContent = message || "Выполняется поиск";
       loadingBox.hidden = false;
@@ -788,13 +831,7 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
     }
     if (doc.mileage > 0) entries.push(["Пробег", `${numberFmt.format(doc.mileage)} км`]);
     if (doc.vin) {
-      const vinWrap = document.createDocumentFragment();
-      vinWrap.append(el("span", doc.vin, "customers-mono"), " ");
-      const cp = el("button", "Копировать", "customer-copy-btn");
-      cp.type = "button";
-      cp.addEventListener("click", () => copyTextWithFeedback(doc.vin, cp));
-      vinWrap.append(cp);
-      entries.push(["VIN", vinWrap]);
+      entries.push(["VIN", createCopyValueButton(doc.vin, { label: "VIN", fallbackContainer: dialog })]);
     }
     if (doc.contactPhone) entries.push(["Телефон", doc.contactPhone]);
     if (doc.responsibleFio) entries.push(["Ответственный", doc.responsibleFio]);
@@ -838,7 +875,7 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
           }
           return rowBox;
         }],
-        ...(!hideArticles ? [["Артикул", (r) => r.article, "repair-order-article"]] : []),
+        ...(!hideArticles ? [["Артикул", (r) => (r.article ? createCopyValueButton(r.article, { label: "артикул", fallbackContainer: dialog }) : ""), "repair-order-article"]] : []),
         ["Кол-во", (r) => numberFmt.format(r.quantity), "repair-order-numeric"],
         ["Цена", (r) => tableMoneyFmt.format(r.price), "repair-order-numeric"],
         ...(hasDisc ? [["Скидка", (r) => [r.discountPercent && `${numberFmt.format(r.discountPercent)}%`, r.discountAmount && tableMoneyFmt.format(r.discountAmount)].filter(Boolean).join(" / "), "repair-order-numeric"]] : []),
@@ -1025,6 +1062,7 @@ export function createRepairHistoryDialog({ productPricing } = {}) {
   const panel = createCustomerHistoryPanel(bodyEl, {
     productPricing,
     modalMode: true,
+    showHeader: false,
     onOpenDocument(row, trigger) {
       if (!current) return;
       const docType = row.documentType === "receipt" ? "receipt" : "order";
@@ -1149,7 +1187,7 @@ export function createRepairHistoryDialog({ productPricing } = {}) {
       };
       titleEl.textContent = "Товары и работы";
       subtitleEl.textContent = current.hasContract && current.scope === "contract"
-        ? `${current.customerName} · ${current.contractName}`
+        ? `${current.contractName} — ${current.customerName}`
         : current.customerName;
       paintScopeSwitch(current);
       dialog.showModal();

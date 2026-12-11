@@ -1,13 +1,13 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=customers-1";
+import { createRepairOrderView } from "./repair-order-view.js?v=customers-2";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
   formatDocumentFullTitle,
   formatShortDocDate,
   formatShortDocNumber,
-} from "./customer-history-view.js?v=customers-1";
+} from "./customer-history-view.js?v=customers-2";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
@@ -158,6 +158,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
           customerId: target.customerId,
           contractId: target.scope === "contract" ? target.contractId : "",
           customerName: target.customerName,
+          contractName: target.scope === "contract" ? (target.contractName || "") : "",
           returnTo: {
             type: "archiveOrder",
             documentId: target.documentId,
@@ -189,7 +190,6 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   let archiveDebounce = null;
   let lastArchiveQueryKey = null;
   const archiveMoneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
-  const archiveMileageFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
@@ -754,7 +754,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       const row = document.createElement("tr");
       row.className = "results-table__empty";
       const cell = document.createElement("td");
-      cell.colSpan = 5;
+      cell.colSpan = 3;
       cell.textContent = view.search.value.trim() || archiveDocType !== "all" || view.clientFilter !== "all"
         || view.archiveDateFrom?.value || view.archiveDateTo?.value
         ? "По текущему отбору завершённых заказов не найдено."
@@ -768,89 +768,67 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     const frag = document.createDocumentFragment();
     for (const item of archiveItems) {
       const tr = document.createElement("tr");
+      tr.className = "repairs-archive-row";
       tr.dataset.archiveDocumentId = item.documentId;
 
-      // Doc type + number + date
+      // Наименование
+      const nameTd = document.createElement("td");
+      nameTd.className = "repairs-archive-cell-name";
+      const primaryText = item.isLegalEntity
+        ? (item.contractName || item.customerName || "—")
+        : (item.customerName || item.vehicleName || "—");
+      const { name: vName, plate } = splitRepairVehicleName(primaryText);
+      const nameLine = document.createElement("div");
+      nameLine.className = "repairs-archive-name-line";
+      const buyerBtn = document.createElement("button");
+      buyerBtn.type = "button";
+      buyerBtn.className = "repair-order-link";
+      buyerBtn.setAttribute("aria-haspopup", "dialog");
+      buyerBtn.textContent = vName || primaryText;
+      buyerBtn.addEventListener("click", () => openArchiveOrder(item.documentId, item, buyerBtn));
+      nameLine.append(buyerBtn);
+      if (plate) {
+        const plateSpan = document.createElement("span");
+        plateSpan.className = "repairs-vehicle-plate";
+        plateSpan.textContent = plate;
+        nameLine.append(plateSpan);
+      }
+      nameTd.append(nameLine);
+      if (item.isLegalEntity && item.customerName && item.customerName !== primaryText) {
+        const cp = document.createElement("div");
+        cp.className = "repairs-counterparty panel__meta";
+        cp.textContent = item.customerName;
+        nameTd.append(cp);
+      }
+
+      // Дата и заказ
       const docTd = document.createElement("td");
-      const docTop = document.createElement("div");
-      docTop.className = "customers-row__name-line";
+      docTd.className = "repairs-archive-cell-doc";
+      const dateEl = document.createElement("div");
+      dateEl.className = "repairs-archive-date";
+      dateEl.textContent = formatShortDocDate(item.date);
+      const docLine = document.createElement("div");
+      docLine.className = "repairs-archive-order-line";
       const typeBadge = document.createElement("span");
       typeBadge.className = `repairs-archive-doc-badge repairs-archive-doc-badge--${item.documentType}`;
       typeBadge.textContent = item.documentType === "workOrder" ? "ЗН" : "Заказ";
       const openBtn = document.createElement("button");
       openBtn.type = "button";
-      openBtn.className = "repair-order-link";
+      openBtn.className = "repair-order-link repairs-archive-order-num";
       openBtn.setAttribute("aria-haspopup", "dialog");
       const shortNum = formatShortDocNumber(item.number);
       openBtn.textContent = `№ ${shortNum || item.number}`;
       openBtn.addEventListener("click", () => openArchiveOrder(item.documentId, item, openBtn));
-      docTop.append(typeBadge, openBtn);
+      docLine.append(typeBadge, openBtn);
       if (item.cancelled) {
         const cancelBadge = document.createElement("span");
         cancelBadge.className = "repairs-archive-doc-badge repairs-archive-doc-badge--cancelled";
         cancelBadge.textContent = "Отменён";
-        docTop.append(cancelBadge);
+        docLine.append(cancelBadge);
       }
-      const dateEl = document.createElement("div");
-      dateEl.className = "customers-cell-muted";
-      dateEl.textContent = formatShortDocDate(item.date);
-      docTd.append(docTop, dateEl);
+      docTd.append(dateEl, docLine);
 
-      // Vehicle / Buyer
-      const buyerTd = document.createElement("td");
-      const primaryText = item.isLegalEntity
-        ? (item.contractName || item.customerName || "—")
-        : (item.customerName || item.vehicleName || "—");
-      const { name: vName, plate } = splitRepairVehicleName(primaryText);
-      const buyerBtn = document.createElement("button");
-      buyerBtn.type = "button";
-      buyerBtn.className = "repair-order-link";
-      buyerBtn.textContent = vName || primaryText;
-      buyerBtn.addEventListener("click", () => openArchiveOrder(item.documentId, item, buyerBtn));
-      buyerTd.append(buyerBtn);
-      if (plate) {
-        const plateSpan = document.createElement("span");
-        plateSpan.className = "repairs-vehicle-plate";
-        plateSpan.textContent = plate;
-        buyerTd.append(plateSpan);
-      }
-      if (item.isLegalEntity && item.customerName && item.customerName !== primaryText) {
-        const cp = document.createElement("span");
-        cp.className = "repairs-counterparty panel__meta";
-        cp.textContent = item.customerName;
-        buyerTd.append(cp);
-      }
-      if (item.contactPhone) {
-        const ph = document.createElement("span");
-        ph.className = "repairs-contact-phone repairs-contact";
-        ph.textContent = item.contactPhone;
-        buyerTd.append(ph);
-      }
-
-      // Responsible & mileage
-      const metaTd = document.createElement("td");
-      metaTd.className = "repairs-archive-cell-meta";
-      if (item.responsibleFio) {
-        const resp = document.createElement("div");
-        resp.className = "repairs-archive-responsible";
-        resp.textContent = item.responsibleFio;
-        metaTd.append(resp);
-      }
-      const metaBadges = document.createElement("div");
-      metaBadges.className = "repairs-archive-meta-sub";
-      if (item.mileage > 0) {
-        const mil = document.createElement("span");
-        mil.className = "customer-history-mileage";
-        mil.textContent = `${archiveMileageFmt.format(item.mileage)} км`;
-        metaBadges.append(mil);
-      }
-      const counts = document.createElement("span");
-      counts.className = "customers-cell-muted";
-      counts.textContent = `Тов: ${item.goodsCount} · Раб: ${item.worksCount}`;
-      metaBadges.append(counts);
-      metaTd.append(metaBadges);
-
-      // Total
+      // Сумма
       const totalTd = document.createElement("td");
       totalTd.className = "is-num repairs-archive-cell-total";
       const totalLabel = document.createElement("span");
@@ -860,23 +838,11 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       totalStrong.textContent = archiveMoneyFmt.format(item.total);
       totalTd.append(totalLabel, totalStrong);
 
-      // Payment status
-      const payTd = document.createElement("td");
-      payTd.className = "repairs-archive-cell-pay";
-      const badge = document.createElement("span");
-      badge.className = "repairs-payment";
-      if (item.cancelled) {
-        badge.dataset.status = "unknown";
-        badge.textContent = "Отменён";
-      } else {
-        badge.dataset.status = item.paymentStatus;
-        badge.textContent = item.paymentStatus === "paid" ? "Оплачен"
-          : item.paymentStatus === "partially_paid" ? `Частично (${archiveMoneyFmt.format(item.amountDue)})`
-            : `Не оплачен (${archiveMoneyFmt.format(item.amountDue)})`;
-      }
-      payTd.append(badge);
-
-      tr.append(docTd, buyerTd, metaTd, totalTd, payTd);
+      tr.append(nameTd, docTd, totalTd);
+      tr.addEventListener("click", (event) => {
+        if (event.target.closest("button, a")) return;
+        openArchiveOrder(item.documentId, item, buyerBtn);
+      });
       frag.append(tr);
     }
     view.archiveRows.replaceChildren(frag);

@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
-    <link rel="stylesheet" href="/customers.css?v=customers-1" />
+    <link rel="stylesheet" href="/customers.css?v=customers-2" />
     <link rel="stylesheet" href="/ny-theme.css?v=cart-actions-1" />
   </head>
   <body>
@@ -1138,18 +1138,8 @@
             </div>
           </div>
           <p class="customers-feedback" id="customers-list-feedback" role="status" aria-live="polite" hidden></p>
-          <div class="customers-table-wrap" id="customers-table-wrap" hidden>
-            <table class="customers-table">
-              <thead>
-                <tr>
-                  <th scope="col">Покупатель</th>
-                  <th scope="col">Контакт / Телефон</th>
-                  <th scope="col">VIN / ИНН</th>
-                  <th scope="col">Договоры</th>
-                </tr>
-              </thead>
-              <tbody id="customers-rows"></tbody>
-            </table>
+          <div class="customers-list-wrap" id="customers-table-wrap" hidden>
+            <ul class="customers-list" id="customers-rows" aria-label="Список покупателей"></ul>
             <div class="search-loading nomenclature-loading customers-search-loading" id="customers-list-loading" role="status" aria-live="polite" hidden>
               <div class="search-loading__content">
                 <span class="search-loading__spinner" aria-hidden="true"></span>
@@ -1180,16 +1170,24 @@
               </svg>
             </button>
           </div>
-          <p class="customers-feedback" id="customers-detail-feedback" role="status" aria-live="polite" hidden></p>
-          <div class="customer-card-hero" id="customers-card-hero" hidden></div>
-          <div class="customer-contracts-panel" id="customers-contracts-panel" hidden>
-            <div class="customer-contracts-panel__head">
-              <h3 class="customer-contracts-panel__title" id="customers-contracts-title">Договоры</h3>
-              <input type="search" class="customer-contracts-filter" id="customers-contracts-filter" placeholder="Фильтр договоров по авто, госномеру, VIN…" aria-label="Фильтр договоров" autocomplete="off" hidden>
+          <div id="customers-card-section">
+            <p class="customers-feedback" id="customers-detail-feedback" role="status" aria-live="polite" hidden></p>
+            <div class="customer-card-hero" id="customers-card-hero" hidden></div>
+            <div class="customer-contracts-panel" id="customers-contracts-panel" hidden>
+              <div class="customer-contracts-panel__head">
+                <div class="customer-contracts-panel__heading">
+                  <h3 class="customer-contracts-panel__title" id="customers-contracts-title">Договоры</h3>
+                  <span class="customers-count-badge" id="customers-contracts-count" hidden>0</span>
+                </div>
+                <input type="search" class="customer-contracts-filter" id="customers-contracts-filter" placeholder="Фильтр договоров по авто, госномеру, VIN…" aria-label="Фильтр договоров" autocomplete="off" hidden>
+              </div>
+              <ul class="customer-contracts-list" id="customers-contracts-grid" aria-label="Договоры покупателя"></ul>
             </div>
-            <div class="customer-contracts-grid" id="customers-contracts-grid"></div>
           </div>
-          <div id="customers-history-host"></div>
+          <div id="customers-history-view" hidden>
+            <div class="customer-history-header" id="customers-history-header"></div>
+            <div id="customers-history-host"></div>
+          </div>
         </div>
       </section>
       <section id="repairs-function" class="repairs-function results-panel card border-0 shadow-sm overflow-hidden" aria-labelledby="repairs-title" hidden>
@@ -1241,19 +1239,15 @@
           <div class="results-table repairs-archive-table" id="repairs-archive-table-wrap">
             <table class="table table-hover align-middle mb-0 repairs-archive-data-table">
               <colgroup>
+                <col class="repairs-archive-col-name">
                 <col class="repairs-archive-col-doc">
-                <col class="repairs-archive-col-buyer">
-                <col class="repairs-archive-col-meta">
                 <col class="repairs-archive-col-total">
-                <col class="repairs-archive-col-pay">
               </colgroup>
               <thead>
                 <tr>
-                  <th scope="col">Документ</th>
-                  <th scope="col">Автомобиль / Покупатель</th>
-                  <th scope="col">Ответственный / Состав</th>
+                  <th scope="col">Наименование</th>
+                  <th scope="col">Дата и заказ</th>
                   <th scope="col" class="is-num">Сумма</th>
-                  <th scope="col">Оплата</th>
                 </tr>
               </thead>
               <tbody id="repairs-archive-rows"></tbody>
@@ -2640,7 +2634,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=history-search-2"></script>
-    <script type="module" src="/applicability.js?v=customers-1"></script>
+    <script type="module" src="/applicability.js?v=customers-2"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>
