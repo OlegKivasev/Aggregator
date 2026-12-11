@@ -45,11 +45,12 @@ function optionalLineNumber(value: unknown): number | undefined {
 
 function parseGoods(value: unknown) {
   const row = object(value, ["rowId", "lineNumber", "name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
-    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "stockDetails"]);
+    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "stockDetails"]);
   const productId = label(row.productId, 36);
   if (productId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(productId)) invalid();
   if (row.awaitingDelivery !== undefined && typeof row.awaitingDelivery !== "boolean") invalid();
   if (row.priceFromSupplierOrder !== undefined && typeof row.priceFromSupplierOrder !== "boolean") invalid();
+  if (row.noDiscount !== undefined && typeof row.noDiscount !== "boolean") invalid();
   const rowId = optionalUuid(row.rowId);
   const lineNumber = optionalLineNumber(row.lineNumber);
   const stock = row.stock === null ? null : numeric(row.stock);
@@ -68,6 +69,7 @@ function parseGoods(value: unknown) {
     ...(addedAt === undefined ? {} : { addedAt }),
     ...(row.awaitingDelivery === undefined ? {} : { awaitingDelivery: row.awaitingDelivery }),
     ...(row.priceFromSupplierOrder === true ? { priceFromSupplierOrder: true } : {}),
+    ...(row.noDiscount === true ? { noDiscount: true } : {}),
   };
 }
 

@@ -208,6 +208,20 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
           let orderEdit = null;
           if (oe.action === "listPerformers") {
             orderEdit = { view: "listPerformers", items: performersList };
+          } else if (oe.action === "scanBarcode") {
+            const code = String(oe.barcode || "").trim();
+            let items = [];
+            if (code === "4601234567890") {
+              items = [catalogGoods.find((c) => c.id === prodOilId)].filter(Boolean);
+            } else if (code === "4609999999999") {
+              items = [catalogGoods.find((c) => c.id === prodFilterId)].filter(Boolean);
+            } else if (code === "4600000000002") {
+              items = [
+                catalogGoods.find((c) => c.id === prodFilterId),
+                catalogGoods.find((c) => c.id === prodSensorId),
+              ].filter(Boolean);
+            }
+            orderEdit = { view: "scanBarcode", ok: true, barcode: code, items };
           } else if (oe.action === "resolvePrices") {
             resolvePricesCalls.push(oe);
             const items = (oe.productIds || []).map((pid) => {
@@ -311,10 +325,13 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
                 quantity: add.quantity || 1,
                 price: add.price > 0 ? add.price : (found ? found.price : 0),
                 performerId: add.performerId || "",
-                performerName: add.performerId === perfId ? "Петров Алексей" : "",
+                performerName: performersList.find((p) => p.id === add.performerId)?.name || "",
                 authorName: oe.authorName,
                 addedAt: "2026-12-10T11:00:00",
                 comment: add.comment || "",
+                draftAction: add.draftAction || "add",
+                targetRowId: add.targetRowId || "",
+                targetLineNumber: add.targetLineNumber || 0,
               });
             }
             if (oe.documentId === customerOrderId) customerOrderDrafts = nextList;
@@ -363,7 +380,17 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
                   row.total = Math.round(row.price * (row.hours || 1) * (row.multiplier || 1) * 100) / 100;
                 } else {
                   if (upd.quantity !== undefined) row.quantity = upd.quantity;
-                  row.total = Math.round(row.price * row.quantity * 100) / 100;
+                  const gross = Math.round(row.price * row.quantity * 100) / 100;
+                  if (upd.discountMode === "amount" || (upd.discountAmount !== undefined && upd.discountMode !== "percent")) {
+                    const discAmt = Math.min(gross, Math.max(0, Number(upd.discountAmount) || 0));
+                    row.discountAmount = discAmt;
+                    row.discountPercent = gross > 0 ? Math.round((discAmt / gross) * 10000) / 100 : 0;
+                  } else if (upd.discountPercent !== undefined) {
+                    const discPct = Math.min(100, Math.max(0, Number(upd.discountPercent) || 0));
+                    row.discountPercent = discPct;
+                    row.discountAmount = Math.round(gross * discPct) / 100;
+                  }
+                  row.total = Math.max(0, Math.round((gross - (row.discountAmount || 0)) * 100) / 100);
                 }
                 updatedCount += 1;
               }
@@ -389,26 +416,60 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
               if (rejectSet.has(d.id)) continue;
               const appr = approveMap.get(d.id);
               if (appr) {
-                const pid = appr.productId || d.productId;
-                const cat = allCatalog.find((c) => c.id === pid);
-                const qty = appr.quantity ?? d.quantity;
-                const price = appr.price ?? (cat?.price || d.price);
-                const total = Math.round(qty * price * 100) / 100;
-                if (d.itemType === "work" && !isCustOrder) {
-                  targetWorks.push({
-                    rowId: randomUUID(), lineNumber: targetWorks.length + 1, productId: pid,
-                    performerId: appr.performerId || d.performerId || perfId,
-                    name: cat?.name || d.name, performer: findPerformerName(appr.performerId || d.performerId || perfId),
-                    price, hours: 1, multiplier: qty, total, seller: oe.userName,
-                  });
+                const action = d.draftAction || "add";
+                const list = d.itemType === "work" && !isCustOrder ? targetWorks : targetGoods;
+                if (action === "delete") {
+                  const idx = list.findIndex((r, i) => (d.targetRowId && r.rowId === d.targetRowId) || (d.targetLineNumber && (r.lineNumber === d.targetLineNumber || i + 1 === d.targetLineNumber)));
+                  if (idx >= 0) list.splice(idx, 1);
+                  deletedCount += 1;
+                  approvedCount += 1;
+                } else if (action === "edit") {
+                  const idx = list.findIndex((r, i) => (d.targetRowId && r.rowId === d.targetRowId) || (d.targetLineNumber && (r.lineNumber === d.targetLineNumber || i + 1 === d.targetLineNumber)));
+                  const pid = appr.productId || d.productId;
+                  const cat = allCatalog.find((c) => c.id === pid);
+                  const qty = appr.quantity ?? d.quantity;
+                  const price = appr.price ?? (cat?.price || d.price);
+                  if (idx >= 0) {
+                    const row = list[idx];
+                    if (cat) { row.productId = cat.id; row.name = cat.name; if ("article" in row) row.article = cat.article || ""; }
+                    row.price = price;
+                    if (d.itemType === "work" && !isCustOrder) {
+                      row.multiplier = qty;
+                      if (appr.performerId || d.performerId) {
+                        row.performerId = appr.performerId || d.performerId;
+                        row.performer = findPerformerName(row.performerId);
+                      }
+                      row.total = Math.round(row.price * (row.hours || 1) * (row.multiplier || 1) * 100) / 100;
+                    } else {
+                      row.quantity = qty;
+                      const gross = Math.round(row.price * row.quantity * 100) / 100;
+                      row.total = Math.max(0, Math.round((gross - (row.discountAmount || 0)) * 100) / 100);
+                    }
+                    updatedCount += 1;
+                  }
+                  approvedCount += 1;
                 } else {
-                  targetGoods.push({
-                    rowId: randomUUID(), lineNumber: targetGoods.length + 1,
-                    name: cat?.name || d.name, article: cat?.article || "", productId: pid, stock: cat?.stock ?? 0,
-                    quantity: qty, price, original: 0, replacement: 0, returnDays: null, discountAmount: 0, discountPercent: 0, total, seller: oe.userName,
-                  });
+                  const pid = appr.productId || d.productId;
+                  const cat = allCatalog.find((c) => c.id === pid);
+                  const qty = appr.quantity ?? d.quantity;
+                  const price = appr.price ?? (cat?.price || d.price);
+                  const total = Math.round(qty * price * 100) / 100;
+                  if (d.itemType === "work" && !isCustOrder) {
+                    targetWorks.push({
+                      rowId: randomUUID(), lineNumber: targetWorks.length + 1, productId: pid,
+                      performerId: appr.performerId || d.performerId || perfId,
+                      name: cat?.name || d.name, performer: findPerformerName(appr.performerId || d.performerId || perfId),
+                      price, hours: 1, multiplier: qty, total, seller: oe.userName,
+                    });
+                  } else {
+                    targetGoods.push({
+                      rowId: randomUUID(), lineNumber: targetGoods.length + 1,
+                      name: cat?.name || d.name, article: cat?.article || "", productId: pid, stock: cat?.stock ?? 0,
+                      quantity: qty, price, original: 0, replacement: 0, returnDays: null, discountAmount: 0, discountPercent: 0, total, seller: oe.userName,
+                    });
+                  }
+                  approvedCount += 1;
                 }
-                approvedCount += 1;
               } else {
                 remaining.push(d);
               }
@@ -465,8 +526,12 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
             } else {
               workOrderDrafts = remaining;
               const newTotal = [...workOrderDetails.goods, ...workOrderDetails.work].reduce((s, r) => s + r.total, 0);
+              const totalDisc = workOrderDetails.goods.reduce((s, r) => s + (r.discountAmount || 0), 0);
+              const totalGrossGoods = workOrderDetails.goods.reduce((s, r) => s + r.price * r.quantity, 0);
               workOrderDetails.total = Math.round(newTotal * 100) / 100;
               workOrderDetails.cardTotal = workOrderDetails.total;
+              workOrderDetails.discountAmount = Math.round(totalDisc * 100) / 100;
+              workOrderDetails.discountPercent = totalGrossGoods > 0 ? Math.round((totalDisc / totalGrossGoods) * 10000) / 100 : 0;
               workOrderCard = {
                 ...workOrderCard,
                 amountDue: workOrderDetails.total,
@@ -757,7 +822,21 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     }
     await adminPage.setViewportSize({ width: 1440, height: 900 });
 
-    // Click «Сохранить» -> posts document in 1C!
+    // Verify top-mounted save bar is above .repair-order-scroll and button label is «Провести» (like 1C)
+    const adminSaveBarPlacement = await adminPage.evaluate(() => {
+      const bar = document.querySelector("dialog.repair-order[open] .order-save-bar");
+      const scroll = document.querySelector("dialog.repair-order[open] .repair-order-scroll");
+      const btn = document.querySelector('[data-order-save-btn="true"]');
+      return {
+        barTop: bar?.getBoundingClientRect().top ?? 9999,
+        scrollTop: scroll?.getBoundingClientRect().top ?? 0,
+        btnText: btn?.textContent?.trim() ?? "",
+      };
+    });
+    assert.ok(adminSaveBarPlacement.barTop < adminSaveBarPlacement.scrollTop, "Save bar must be pinned at top above scrollable body");
+    assert.equal(adminSaveBarPlacement.btnText, "Провести", "Admin submit button must say «Провести» when posting to 1C");
+
+    // Click «Провести» -> posts document in 1C!
     await adminPage.click('[data-order-save-btn="true"]');
     await adminPage.waitForFunction(() => document.querySelector(".order-save-bar__feedback--success")?.textContent?.includes("проведён в 1С"));
 
@@ -873,6 +952,139 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     assert.equal(applyCalls.length, 3);
     assert.equal(applyCalls[2].addItems.length, 4);
     assert.equal(applyCalls[2].addItems.some((i) => i.priceFromSupplierOrder === true && i.preserveOriginalPrice === true), true);
+    await adminPage.click("dialog.repair-order[open] .repair-order-close");
+
+    // === PART 5: Admin Barcode Scanning (USB HID burst + manual duplicate chooser) & Overall/Per-Row Discounts ===
+    await adminPage.click('#repairs-mode-switch [data-repairs-mode="active"]');
+    await adminPage.waitForSelector(`tr[data-repair-document-id="${workOrderId}"]`);
+    await adminPage.click(`tr[data-repair-document-id="${workOrderId}"] .repair-order-link`);
+    await adminPage.waitForSelector('dialog.repair-order[open] [data-order-scan-btn="goods"]');
+
+    // Focus dialog heading (simulating normal open modal without typing in any input) and emit a USB HID barcode burst!
+    await adminPage.locator("#repair-order-title").focus();
+    // 1) Scan existing committed Oil (4601234567890) -> increments quantity 2 -> 3 (1C behavior!)
+    await adminPage.keyboard.type("4601234567890", { delay: 5 });
+    await adminPage.keyboard.press("Enter");
+    await adminPage.waitForFunction(() => document.querySelector(".order-clipboard-banner")?.textContent?.includes("количество в заказе увеличено до 3"));
+
+    // 2) Scan a brand new item (4609999999999 -> Filter) -> adds new staged row at top!
+    await adminPage.locator("#repair-order-title").focus();
+    await adminPage.keyboard.type("4609999999999", { delay: 5 });
+    await adminPage.keyboard.press("Enter");
+    await adminPage.waitForSelector('#repair-order-goods tr.order-inline-row.is-approving');
+    assert.match(await adminPage.locator('#repair-order-goods tr.order-inline-row >> nth=0').innerText(), /Фильтр масляный Toyota/);
+
+    // 3) Scan same new item again -> increments staged row quantity 1 -> 2!
+    await adminPage.locator("#repair-order-title").focus();
+    await adminPage.keyboard.type("4609999999999", { delay: 5 });
+    await adminPage.keyboard.press("Enter");
+    await adminPage.waitForFunction(() => document.querySelector(".order-clipboard-banner")?.textContent?.includes("увеличено до 2"));
+
+    // 4) Open manual scan bar via «Сканер» button and enter duplicate barcode 4600000000002 -> duplicate chooser appears
+    await adminPage.click('[data-order-scan-btn="goods"]');
+    await adminPage.fill('[data-order-barcode-input="true"]', "4600000000002");
+    await adminPage.locator('[data-order-barcode-manual="true"] button[type="submit"]').click();
+    await adminPage.waitForSelector('[data-order-barcode-duplicates="true"]');
+    // Pick 2nd item (Датчик давления масла)
+    await adminPage.locator('[data-order-barcode-duplicates="true"] .order-composer__option >> nth=1').click();
+    assert.equal(await adminPage.locator('#repair-order-goods tr.order-inline-row.is-approving').count(), 2);
+
+    // 5) Discounts: set overall goods discount = 10% -> applies to all goods (committed + new), updates live footer!
+    await adminPage.locator('[data-order-total-discount-pct="true"]').fill("10");
+    await adminPage.locator('[data-order-total-discount-pct="true"]').press("Enter");
+    await adminPage.waitForFunction(() => document.querySelector('[data-order-total-discount-pct="true"]')?.value === "10");
+
+    // Verify per-row discount editing: click discount trigger on committed Oil row and set 500 ₽
+    const oilCommittedRow = adminPage.locator("#repair-order-goods tr.order-committed-row").nth(0);
+    await oilCommittedRow.locator("[data-order-committed-discount-btn]").click();
+    const rowDiscAmtInput = oilCommittedRow.locator('[data-order-committed-discount-amt="true"]');
+    await rowDiscAmtInput.fill("500");
+    await rowDiscAmtInput.blur();
+    await oilCommittedRow.locator("[data-order-committed-done]").click();
+    // Verify footer shows live «Ручная скидка»
+    assert.match(await adminPage.locator("dialog.repair-order[open] .repair-order-footer").innerText(), /Ручная скидка/);
+
+    if (screenshotDir) {
+      await adminPage.screenshot({ path: join(screenshotDir, "09-admin-barcode-discounts-desktop.png") });
+    }
+    await adminPage.setViewportSize({ width: 1024, height: 640 });
+    await checkNoOverflow(adminPage, "admin barcode discounts tablet 1024x640");
+    await adminPage.setViewportSize({ width: 390, height: 844 });
+    await checkNoOverflow(adminPage, "admin barcode discounts mobile 390x844");
+    await adminPage.setViewportSize({ width: 1440, height: 900 });
+
+    // Click «Провести» at top!
+    await adminPage.click('[data-order-save-btn="true"]');
+    await adminPage.waitForFunction(() => document.querySelector(".order-save-bar__feedback--success")?.textContent?.includes("проведён в 1С"));
+    assert.equal(applyCalls.length, 4);
+    assert.equal(applyCalls[3].addItems.length, 2, "2 newly scanned goods added");
+    assert.equal(applyCalls[3].updateItems.length, 1, "committed oil updated (qty=3, discountAmount=500)");
+    assert.equal(applyCalls[3].updateItems[0].quantity, 3);
+    assert.equal(applyCalls[3].updateItems[0].discountAmount, 500);
+    assert.equal(applyCalls[3].updateItems[0].discountMode, "amount");
+    await adminPage.click("dialog.repair-order[open] .repair-order-close");
+
+    // === PART 6: Senior Mechanic proposes corrections on committed goods & work -> Admin reviews & approves/rejects ===
+    const mechCtx2 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mechPage2 = await mechCtx2.newPage();
+    mechPage2.on("pageerror", (err) => pageErrors.push(`mech2 pageerror: ${err.message}`));
+
+    await mechPage2.goto(origin);
+    await mechPage2.fill("#auth-fio", "Старший Механик");
+    await mechPage2.fill("#auth-password", "user-pass");
+    await mechPage2.click("#auth-login-button");
+    await mechPage2.waitForSelector(`tr[data-repair-document-id="${workOrderId}"]`);
+    await mechPage2.click(`tr[data-repair-document-id="${workOrderId}"] .repair-order-link`);
+    await mechPage2.waitForSelector("#repair-order-goods tr.order-committed-row");
+
+    // Mechanic clicks [ ✎ ] on committed Oil row and proposes quantity 3 -> 4
+    const mechOilRow = mechPage2.locator("#repair-order-goods tr.order-committed-row >> nth=0");
+    await mechOilRow.locator("[data-order-committed-edit]").click();
+    await mechOilRow.locator("[data-order-committed-qty]").fill("4");
+    await mechOilRow.locator("[data-order-committed-done]").click();
+    assert.equal(await mechPage2.locator("#repair-order-goods tr.order-committed-row.is-mechanic-correction").count(), 1);
+
+    // Mechanic switches to Works tab and proposes deleting the committed work row via [ × ]
+    await mechPage2.click("#repair-order-work-tab");
+    await mechPage2.locator("#repair-order-work tr.order-committed-row").nth(0).locator("[data-order-committed-delete]").click();
+    assert.equal(await mechPage2.locator("#repair-order-work tr.order-committed-row.is-removing").count(), 1);
+    if (screenshotDir) {
+      await mechPage2.click("#repair-order-goods-tab");
+      await mechPage2.screenshot({ path: join(screenshotDir, "10-mechanic-committed-correction-desktop.png") });
+    }
+
+    // Mechanic clicks «Сохранить» at top -> saves correction drafts!
+    assert.equal(await mechPage2.locator('[data-order-save-btn="true"]').textContent(), "Сохранить");
+    await mechPage2.click('[data-order-save-btn="true"]');
+    await mechPage2.waitForFunction(() => document.querySelector(".order-save-bar__feedback--success")?.textContent?.includes("Черновики сохранены"));
+    await mechPage2.click("dialog.repair-order[open] .repair-order-close");
+    await mechCtx2.close();
+
+    // Admin reopens Work Order, sees «Корректировка строки» with diff & «Запрос на удаление»
+    await adminPage.click("#repairs-refresh");
+    await adminPage.click(`tr[data-repair-document-id="${workOrderId}"] .repair-order-link`);
+    await adminPage.waitForSelector("#repair-order-goods tr.order-table-row--draft .order-draft-row__diff");
+    assert.match(await adminPage.locator("#repair-order-goods tr.order-table-row--draft").innerText(), /Корректировка строки/);
+    assert.match(await adminPage.locator("#repair-order-goods tr.order-table-row--draft .order-draft-row__diff").innerText(), /Кол-во: 3 → 4/);
+    if (screenshotDir) {
+      await adminPage.screenshot({ path: join(screenshotDir, "11-admin-review-corrections-desktop.png") });
+    }
+    // Approve goods edit correction
+    await adminPage.locator('#repair-order-goods tr.order-table-row--draft button:has-text("Принять правку")').click();
+
+    // Switch to Works tab: see «Запрос на удаление» and reject it
+    await adminPage.click("#repair-order-work-tab");
+    assert.match(await adminPage.locator("#repair-order-work tr.order-table-row--draft").innerText(), /Запрос на удаление/);
+    await adminPage.locator('#repair-order-work tr.order-table-row--draft button:has-text("Отклонить")').click();
+
+    // Click «Провести» -> applies goods correction (qty -> 4) & keeps work!
+    await adminPage.click('[data-order-save-btn="true"]');
+    await adminPage.waitForFunction(() => document.querySelector(".order-save-bar__feedback--success")?.textContent?.includes("проведён в 1С"));
+    assert.equal(applyCalls.length, 5);
+    assert.equal(applyCalls[4].approveDrafts.length, 1);
+    assert.equal(applyCalls[4].rejectDraftIds.length, 1);
+    assert.equal(workOrderDetails.goods[0].quantity, 4, "Approved mechanic edit updated committed goods quantity to 4");
+    assert.equal(workOrderDetails.work.length, 1, "Rejected delete request preserved committed work row");
     await adminPage.click("dialog.repair-order[open] .repair-order-close");
 
     await adminCtx.close();

@@ -4,6 +4,7 @@ import { parseRepairDetails, repairDetailsForUser, repairProductForUser, type Re
 import type { RepairVisibility } from "../auth/user-position-store.ts";
 
 export type OrderItemType = "goods" | "work";
+export type OrderDraftAction = "add" | "edit" | "delete";
 
 export interface OrderDraft {
   id: string;
@@ -20,6 +21,9 @@ export interface OrderDraft {
   authorName: string;
   addedAt: string;
   comment: string;
+  draftAction?: OrderDraftAction;
+  targetRowId?: string;
+  targetLineNumber?: number;
 }
 
 export interface OpenCustomerOrderSummary {
@@ -70,6 +74,9 @@ export interface OrderDraftAddInput {
   price?: number;
   performerId?: string;
   comment?: string;
+  draftAction?: OrderDraftAction;
+  targetRowId?: string;
+  targetLineNumber?: number;
 }
 
 export interface OrderDraftUpdateInput {
@@ -82,6 +89,9 @@ export interface OrderDraftUpdateInput {
   price?: number;
   performerId?: string;
   comment?: string;
+  draftAction?: OrderDraftAction;
+  targetRowId?: string;
+  targetLineNumber?: number;
 }
 
 export interface AdminDirectItemInput {
@@ -104,6 +114,9 @@ export interface AdminUpdateItemInput {
   quantity?: number;
   price?: number;
   performerId?: string;
+  discountPercent?: number;
+  discountAmount?: number;
+  discountMode?: "percent" | "amount";
 }
 
 export interface AdminDeleteItemInput {
@@ -181,6 +194,11 @@ export type OrderEditRequest =
     action: "resolvePrices";
     documentId: string;
     productIds: string[];
+  }
+  | {
+    action: "scanBarcode";
+    documentId: string;
+    barcode: string;
   };
 
 export type OrderEditResult =
@@ -264,6 +282,17 @@ export type OrderEditResult =
     view: "resolvePrices";
     ok: true;
     items: { productId: string; price: number }[];
+  }
+  | {
+    view: "scanBarcode";
+    ok: false;
+    error: string;
+  }
+  | {
+    view: "scanBarcode";
+    ok: true;
+    barcode: string;
+    items: OrderCatalogItem[];
   };
 
 function invalid(message = "Некорректные данные редактирования заказа."): never {
@@ -305,12 +334,24 @@ function parseItemType(value: unknown): OrderItemType {
   return value;
 }
 
+function parseDraftAction(value: unknown): OrderDraftAction {
+  if (value === undefined || value === null || value === "") return "add";
+  if (value !== "add" && value !== "edit" && value !== "delete") invalid("Некорректное действие черновика.");
+  return value;
+}
+
 export function parseOrderDraft(value: unknown): OrderDraft {
   const row = objectFields(value, [
     "id", "itemType", "existsInBase", "productId", "name", "enteredName", "article",
     "quantity", "price", "performerId", "performerName", "authorName", "addedAt", "comment",
+    "draftAction", "targetRowId", "targetLineNumber",
   ]);
   if (typeof row.existsInBase !== "boolean") invalid();
+  const draftAction = parseDraftAction(row.draftAction);
+  const targetRowId = optionalUuid(row.targetRowId);
+  const targetLineNumber = row.targetLineNumber === undefined || row.targetLineNumber === null
+    ? undefined
+    : intCount(row.targetLineNumber, 100_000);
   return {
     id: parseUuid(row.id),
     itemType: parseItemType(row.itemType),
@@ -326,6 +367,9 @@ export function parseOrderDraft(value: unknown): OrderDraft {
     authorName: cleanText(row.authorName, 200, true),
     addedAt: cleanText(row.addedAt, 25, true),
     comment: cleanText(row.comment, 300, true),
+    ...(draftAction !== "add" ? { draftAction } : {}),
+    ...(targetRowId ? { targetRowId } : {}),
+    ...(targetLineNumber && targetLineNumber > 0 ? { targetLineNumber } : {}),
   };
 }
 
@@ -586,6 +630,32 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
     };
   }
 
+  if (view === "scanBarcode") {
+    if (record.ok === false) {
+      const data = objectFields(record, ["view", "ok", "error"]);
+      return { view: "scanBarcode", ok: false, error: cleanText(data.error, 500, false) };
+    }
+    const data = objectFields(record, ["view", "ok", "barcode", "items"]);
+    if (data.ok !== true || !Array.isArray(data.items) || data.items.length > 50) invalid();
+    return {
+      view: "scanBarcode",
+      ok: true,
+      barcode: cleanText(data.barcode, 200, false),
+      items: data.items.map((item) => {
+        const row = objectFields(item, ["id", "name", "article", "brand", "itemType", "stock", "price"]);
+        return {
+          id: parseUuid(row.id),
+          name: cleanText(row.name, 250, false),
+          article: cleanText(row.article, 100, true),
+          brand: cleanText(row.brand, 150, true),
+          itemType: parseItemType(row.itemType),
+          stock: row.stock === null || row.stock === undefined ? null : num(row.stock, -1e9, 1e9),
+          price: num(row.price, 0, 1_000_000_000),
+        };
+      }),
+    };
+  }
+
   invalid("Неизвестный тип ответа редактирования заказа.");
 }
 
@@ -658,7 +728,10 @@ export function parseSaveDraftsBody(body: unknown): {
     invalid("Слишком много позиций за одно сохранение (максимум 100).");
   }
   const add: OrderDraftAddInput[] = addRaw.map((entry) => {
-    const row = objectFields(entry, ["id", "itemType", "productId", "name", "article", "quantity", "price", "performerId", "comment"]);
+    const row = objectFields(entry, [
+      "id", "itemType", "productId", "name", "article", "quantity", "price", "performerId", "comment",
+      "draftAction", "targetRowId", "targetLineNumber",
+    ]);
     const id = optionalUuid(row.id);
     const productId = optionalUuid(row.productId);
     const performerId = optionalUuid(row.performerId);
@@ -667,6 +740,11 @@ export function parseSaveDraftsBody(body: unknown): {
     const comment = cleanText(row.comment, 300, true);
     const quantity = num(row.quantity ?? 1, 0.001, 1_000_000);
     const price = row.price === undefined || row.price === null ? 0 : num(row.price, 0, 1_000_000_000);
+    const draftAction = parseDraftAction(row.draftAction);
+    const targetRowId = optionalUuid(row.targetRowId);
+    const targetLineNumber = row.targetLineNumber === undefined || row.targetLineNumber === null
+      ? undefined
+      : intCount(row.targetLineNumber, 100_000);
     return {
       ...(id ? { id } : {}),
       itemType: parseItemType(row.itemType),
@@ -677,11 +755,21 @@ export function parseSaveDraftsBody(body: unknown): {
       ...(price ? { price } : {}),
       ...(performerId ? { performerId } : {}),
       ...(comment ? { comment } : {}),
+      ...(draftAction !== "add" ? { draftAction } : {}),
+      ...(targetRowId ? { targetRowId } : {}),
+      ...(targetLineNumber && targetLineNumber > 0 ? { targetLineNumber } : {}),
     };
   });
   const update: OrderDraftUpdateInput[] = updateRaw.map((entry) => {
-    const row = objectFields(entry, ["id", "itemType", "productId", "name", "article", "quantity", "price", "performerId", "comment"]);
+    const row = objectFields(entry, [
+      "id", "itemType", "productId", "name", "article", "quantity", "price", "performerId", "comment",
+      "draftAction", "targetRowId", "targetLineNumber",
+    ]);
     const id = parseUuid(row.id);
+    const targetRowId = row.targetRowId === undefined ? undefined : optionalUuid(row.targetRowId);
+    const targetLineNumber = row.targetLineNumber === undefined || row.targetLineNumber === null
+      ? undefined
+      : intCount(row.targetLineNumber, 100_000);
     return {
       id,
       ...(row.itemType !== undefined ? { itemType: parseItemType(row.itemType) } : {}),
@@ -692,6 +780,9 @@ export function parseSaveDraftsBody(body: unknown): {
       ...(row.price !== undefined ? { price: num(row.price, 0, 1_000_000_000) } : {}),
       ...(row.performerId !== undefined ? { performerId: optionalUuid(row.performerId) } : {}),
       ...(row.comment !== undefined ? { comment: cleanText(row.comment, 300, true) } : {}),
+      ...(row.draftAction !== undefined ? { draftAction: parseDraftAction(row.draftAction) } : {}),
+      ...(targetRowId !== undefined ? { targetRowId } : {}),
+      ...(targetLineNumber !== undefined ? { targetLineNumber } : {}),
     };
   });
   const remove = removeRaw.map((id) => parseUuid(id));
@@ -746,7 +837,10 @@ export function parseAdminApplyBody(body: unknown): {
     };
   });
   const updateItems: AdminUpdateItemInput[] = updateRaw.map((entry) => {
-    const row = objectFields(entry, ["itemType", "rowId", "lineNumber", "productId", "quantity", "price", "performerId"]);
+    const row = objectFields(entry, [
+      "itemType", "rowId", "lineNumber", "productId", "quantity", "price", "performerId",
+      "discountPercent", "discountAmount", "discountMode",
+    ]);
     const rowId = optionalUuid(row.rowId);
     const lineNumber = row.lineNumber === undefined || row.lineNumber === null ? undefined : intCount(row.lineNumber, 100_000);
     if (!rowId && (!lineNumber || lineNumber < 1)) {
@@ -754,6 +848,11 @@ export function parseAdminApplyBody(body: unknown): {
     }
     const productId = row.productId === undefined ? undefined : optionalUuid(row.productId);
     const performerId = row.performerId === undefined ? undefined : optionalUuid(row.performerId);
+    let discountMode: "percent" | "amount" | undefined;
+    if (row.discountMode !== undefined && row.discountMode !== null && row.discountMode !== "") {
+      if (row.discountMode !== "percent" && row.discountMode !== "amount") invalid("Некорректный режим скидки.");
+      discountMode = row.discountMode;
+    }
     return {
       itemType: parseItemType(row.itemType),
       ...(rowId ? { rowId } : {}),
@@ -762,6 +861,9 @@ export function parseAdminApplyBody(body: unknown): {
       ...(row.quantity !== undefined ? { quantity: num(row.quantity, 0.001, 1_000_000) } : {}),
       ...(row.price !== undefined ? { price: num(row.price, 0, 1_000_000_000) } : {}),
       ...(performerId !== undefined ? { performerId } : {}),
+      ...(row.discountPercent !== undefined ? { discountPercent: num(row.discountPercent, 0, 100) } : {}),
+      ...(row.discountAmount !== undefined ? { discountAmount: num(row.discountAmount, 0, 1_000_000_000) } : {}),
+      ...(discountMode ? { discountMode } : {}),
     };
   });
   const deleteItems: AdminDeleteItemInput[] = deleteRaw.map((entry) => {
@@ -812,6 +914,11 @@ export function parseResolvePricesBody(body: unknown): { productIds: string[] } 
     }
   }
   return { productIds };
+}
+
+export function parseScanBarcodeBody(body: unknown): { barcode: string } {
+  const data = objectFields(body, ["barcode"]);
+  return { barcode: cleanText(data.barcode, 200, false) };
 }
 
 export function parseCreateWorkBody(body: unknown): { name: string; price: number } {

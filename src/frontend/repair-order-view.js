@@ -3,7 +3,9 @@ import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-sto
 import { productCardButton } from "./product-card.js?v=oil-3";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-7";
+import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-8";
+import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-2";
+import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -192,6 +194,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       </div>
       <p class="repair-order-status-feedback" role="status" aria-live="polite"></p>
     </header>
+    <div class="order-save-bar" hidden></div>
     <div class="repair-order-scroll">
       <p class="repair-order-status" role="status"></p>
       <button type="button" class="btn btn-light repair-order-retry" hidden>Повторить</button>
@@ -209,7 +212,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       </div>
     </div>
     <footer class="repair-order-footer" hidden>
-      <div class="order-save-bar" hidden></div>
       <div class="repair-order-footer__ledger">
         <div class="repair-order-payment" role="group" aria-label="Способ оплаты">
           <button type="button" data-payment="cash">Наличными</button>
@@ -251,6 +253,35 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const totals = footerLedger.querySelector("dl");
   let current;
   let previewPayment;
+
+  const hidScanner = createHidBarcodeScanner({
+    isActive: () => Boolean(current?.editor?.isAdmin && dialog.open),
+    canScanWhenDialogOpen: (openDialog) => openDialog === dialog,
+    onScan: (barcode) => {
+      if (current?.editor?.isAdmin && dialog.open) {
+        void current.editor.handleBarcodeScan(barcode);
+      }
+    },
+  });
+
+  const openCameraScan = (trigger) => {
+    const view = current;
+    if (!view?.editor?.isAdmin || !dialog.open) return;
+    void openBarcodeScanner({
+      trigger,
+      isActive: () => current === view && dialog.open,
+      onResult(code) {
+        if (current === view && dialog.open) {
+          void view.editor.handleBarcodeScan(code);
+        }
+      },
+      onFeedback(message, tone) {
+        if (current === view && message) {
+          view.editor.showScanFeedback(message, tone === "error" ? "error" : "warn");
+        }
+      },
+    });
+  };
 
   document.addEventListener("aggregator-auth-ready", () => {
     resetPerformersCache();
@@ -339,8 +370,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const showBreakdown = isLegal || mode === amounts.selected;
       const breakdown = showBreakdown && !isOrder
         ? [
-          ...(data.goods.length ? [["Товары", money.format(goodsTotal), "repair-order-subtotal-item"]] : []),
-          ...(data.work.length ? [["Работы", money.format(workTotal), "repair-order-subtotal-item"]] : []),
+          ...(data.goods.length || goodsTotal > 0 ? [["Товары", money.format(goodsTotal), "repair-order-subtotal-item"]] : []),
+          ...(data.work.length || workTotal > 0 ? [["Работы", money.format(workTotal), "repair-order-subtotal-item"]] : []),
         ]
         : [];
       const dueLabel = isLegal ? "Доплатить" : mode === "cash" ? "Доплатить наличными" : "Доплатить картой";
@@ -512,8 +543,29 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     return head;
   };
 
+  const barcodeIconSvg = () => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 20 16");
+    svg.setAttribute("width", "15");
+    svg.setAttribute("height", "13");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("fill", "currentColor");
+    for (const [x, w] of [[1, 2], [4, 1], [6, 2], [9, 1], [11, 2], [14, 1], [16, 2]]) {
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("x", String(x));
+      rect.setAttribute("y", "1");
+      rect.setAttribute("width", String(w));
+      rect.setAttribute("height", "14");
+      rect.setAttribute("rx", "0.4");
+      svg.append(rect);
+    }
+    return svg;
+  };
+
   const buildPanelToolbar = ({
-    panelKey, searchPlaceholder, addLabel, queryValue, canEdit, pasteInfo, onSearchInput, onAddClick, onPasteClick,
+    panelKey, searchPlaceholder, addLabel, queryValue, canEdit, canScan, pasteInfo,
+    onSearchInput, onAddClick, onPasteClick, onScanClick,
   }) => {
     const toolbar = element("div", undefined, "order-panel-toolbar");
     const searchLabel = element("label", undefined, "order-table-search");
@@ -537,6 +589,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
     if (canEdit) {
       const actionsWrap = element("div", undefined, "order-panel-toolbar__actions");
+      if (canScan && typeof onScanClick === "function") {
+        const scanBtn = element("button", undefined, "order-edit-btn order-edit-btn--secondary order-panel-toolbar__scan");
+        scanBtn.type = "button";
+        scanBtn.dataset.orderScanBtn = panelKey;
+        scanBtn.title = "Сканировать штрихкод (сканер работает автоматически) или ввести вручную";
+        scanBtn.append(barcodeIconSvg(), element("span", "Сканер"));
+        scanBtn.addEventListener("click", onScanClick);
+        actionsWrap.append(scanBtn);
+      }
       if (pasteInfo && pasteInfo.count > 0 && typeof onPasteClick === "function") {
         const pasteBtn = element(
           "button",
@@ -659,12 +720,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-numeric repair-order-extra",
         showOnMobile: (row) => row.returnDays !== null,
       }] : []),
-      ...(data.goods.some(hasDiscount) ? [{
+      ...(data.goods.some(hasDiscount) || editor?.isAdmin ? [{
         key: "discount",
         label: "Скидка",
         value: (row) => discount(row, tableMoney),
-        className: "repair-order-numeric repair-order-extra",
-        showOnMobile: hasDiscount,
+        className: editor?.isAdmin ? "repair-order-numeric repair-order-discount-col" : "repair-order-numeric repair-order-extra",
+        showOnMobile: (row) => Boolean(editor?.isAdmin) || hasDiscount(row),
       }] : []),
       {
         key: "total",
@@ -727,7 +788,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         delete columns[0].headerContent;
       }
 
-      const table = editor?.isAdmin
+      const table = editor?.canEdit
         ? lines(
           columns,
           filteredIndexed,
@@ -745,6 +806,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       addLabel: isOrder ? "+ Добавить строку" : "+ Добавить товар",
       queryValue: view.searchQuery.goods,
       canEdit: Boolean(editor?.canEdit),
+      canScan: Boolean(editor?.isAdmin),
       pasteInfo: editor?.getClipboardInfo("goods"),
       onSearchInput(val) {
         view.searchQuery.goods = val;
@@ -756,9 +818,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       onPasteClick() {
         editor?.startPaste("goods");
       },
+      onScanClick() {
+        editor?.toggleManualScan();
+      },
     });
     searchInputRef = searchInput;
 
+    const barcodeBanner = editor?.buildBarcodeBanner({ onOpenCamera: openCameraScan });
+    const discountBar = editor?.buildDiscountBar("goods");
     const pastePromptBar = editor?.buildPastePromptBar("goods");
     const committedBulkBar = editor?.buildCommittedBulkBar("goods", data.goods);
     const bulkBar = editor?.buildDraftsBulkBar("goods");
@@ -766,6 +833,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     panel.replaceChildren(
       ...(useTabs ? [] : [buildSectionHead(isOrder ? "Товары и услуги" : "Товары", data.goods.length, goodsTotal)]),
       toolbar,
+      ...(barcodeBanner ? [barcodeBanner] : []),
+      ...(discountBar ? [discountBar] : []),
       ...(pastePromptBar ? [pastePromptBar] : []),
       ...(committedBulkBar ? [committedBulkBar] : []),
       ...(bulkBar ? [bulkBar] : []),
@@ -852,7 +921,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         delete columns[0].headerContent;
       }
 
-      const table = editor?.isAdmin
+      const table = editor?.canEdit
         ? lines(
           columns,
           shownIndexed,
@@ -958,15 +1027,52 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     );
   };
 
+  const computeDisplayFinancials = (view) => {
+    const { card, data, editor } = view;
+    if (editor?.isAdmin && editor.isDirty()) {
+      const live = editor.computeLiveTotals();
+      const origTotal = Number(data.total) || 0;
+      const delta = live.grandTotal - origTotal;
+      const shiftMoney = (val) => (val == null ? val : Math.max(0, Math.round((val + delta) * 100) / 100));
+      const paid = data.paidAmount ?? (card.amountDue > 0 ? origTotal - card.amountDue : undefined);
+      const liveCard = {
+        ...card,
+        amountDue: paid !== undefined
+          ? Math.max(0, Math.round(live.grandTotal * 100) - Math.round(paid * 100)) / 100
+          : card.amountDue,
+      };
+      const liveData = {
+        ...data,
+        total: live.grandTotal,
+        cashTotal: shiftMoney(data.cashTotal),
+        cardTotal: shiftMoney(data.cardTotal),
+        discountAmount: live.discountAmount,
+        discountPercent: live.discountPercent,
+      };
+      return {
+        card: liveCard,
+        data: liveData,
+        goodsTotal: live.goodsTotal,
+        workTotal: live.workTotal,
+      };
+    }
+    return {
+      card,
+      data,
+      goodsTotal: sumTotals(data.goods),
+      workTotal: sumTotals(data.work),
+    };
+  };
+
   const paintTabsAndSaveBar = (view) => {
     const { data, documentType = "workOrder", editor } = view;
     const isOrder = documentType === "order";
-    const goodsTotal = sumTotals(data.goods);
-    const workTotal = sumTotals(data.work);
+    const fin = computeDisplayFinancials(view);
     const goodsDrafts = editor ? editor.tabDraftCounts("goods") : { total: 0, missing: 0 };
     const workDrafts = editor ? editor.tabDraftCounts("work") : { total: 0, missing: 0 };
-    renderTabContent(tabs[0], isOrder ? "Товары и услуги" : "Товары", data.goods.length, goodsTotal, goodsDrafts);
-    renderTabContent(tabs[1], "Работы", data.work.length, workTotal, workDrafts);
+    renderTabContent(tabs[0], isOrder ? "Товары и услуги" : "Товары", data.goods.length, fin.goodsTotal, goodsDrafts);
+    renderTabContent(tabs[1], "Работы", data.work.length, fin.workTotal, workDrafts);
+    renderPayment(fin.card, fin.data, fin.goodsTotal, fin.workTotal, documentType);
     if (editor) {
       editor.renderSaveBar(saveBar);
     } else {
@@ -977,7 +1083,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const paintBody = (view) => {
     const {
-      card, data, requestId, documentType = "workOrder",
+      data, requestId, documentType = "workOrder",
       canOpenProductCards, editor,
     } = view;
     const isOrder = documentType === "order";
@@ -989,10 +1095,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         ? (row) => row.id ? `/api/nomenclature/products/${row.id}` : null
         : undefined;
 
+    const fin = computeDisplayFinancials(view);
     const goods = data.goods.length;
     const work = data.work.length;
-    const goodsTotal = sumTotals(data.goods);
-    const workTotal = sumTotals(data.work);
+    const goodsTotal = fin.goodsTotal;
+    const workTotal = fin.workTotal;
     const goodsDrafts = editor ? editor.tabDraftCounts("goods") : { total: 0, missing: 0 };
     const workDrafts = editor ? editor.tabDraftCounts("work") : { total: 0, missing: 0 };
     const hasEditor = Boolean(editor?.canEdit);
@@ -1035,7 +1142,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         ? view.activeTab
         : (goods || goodsDrafts.total || hasEditor ? 0 : work || workDrafts.total ? 1 : -1);
     showTab(desiredTab);
-    renderPayment(card, data, goodsTotal, workTotal, documentType);
+    renderPayment(fin.card, fin.data, goodsTotal, workTotal, documentType);
     if (editor) {
       editor.renderSaveBar(saveBar);
     } else {
@@ -1077,6 +1184,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       canEditDrafts,
       hasOneCUser,
       initialDrafts: drafts,
+      getCommittedRows: () => ({
+        goods: view.data?.goods ?? [],
+        work: view.data?.work ?? [],
+      }),
+      onSwitchTab(tabKey) {
+        if (current !== view) return;
+        if (view.documentType !== "order") {
+          showTab(tabKey === "work" ? 1 : 0);
+        }
+      },
       onStateChanged() {
         if (current !== view) return;
         dirtyConfirm.hidden = true;
@@ -1220,6 +1337,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     previewPayment = undefined;
     view.editor?.destroy();
     view.controller.abort();
+    hidScanner.reset();
+    cancelBarcodeScanner();
     cancel(view.route);
     popover.close();
     inlineHistoryDialog.close();

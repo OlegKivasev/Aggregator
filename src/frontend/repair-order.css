@@ -67,12 +67,13 @@ html:has(.repair-order[open]) { overflow: hidden; }
   -webkit-tap-highlight-color: transparent;
 }
 
-.repair-order[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.repair-order[open] { display: flex; flex-direction: column; }
 .repair-order::backdrop { background: rgb(16 30 44 / 44%); }
 .repair-order [hidden] { display: none; }
 
 /* Unified compact header */
 .repair-order-heading {
+  flex: 0 0 auto;
   padding: 14px 24px 16px;
   border-bottom: 1px solid var(--order-line);
   background: #fff;
@@ -298,6 +299,8 @@ html:has(.repair-order[open]) { overflow: hidden; }
 
 /* Scrollable document body */
 .repair-order-scroll {
+  flex: 1 1 0;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0;
@@ -1019,6 +1022,11 @@ html:has(.repair-order[open]) { overflow: hidden; }
   box-shadow: inset 3px 0 0 #3b82c4;
 }
 
+.repair-order-table tbody tr.order-committed-row.is-mechanic-correction {
+  background: var(--order-draft-bg);
+  box-shadow: inset 3px 0 0 var(--order-draft-border);
+}
+
 .repair-order-table tbody tr.order-committed-row.is-editing {
   background: #f8fbff;
   box-shadow: inset 3px 0 0 var(--order-brand);
@@ -1156,6 +1164,142 @@ html:has(.repair-order[open]) { overflow: hidden; }
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.order-panel-toolbar__scan {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.order-barcode-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.order-barcode-manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border: 1px solid #bdd3e7;
+  border-radius: 8px;
+  background: #f4f9ff;
+}
+
+.order-barcode-manual__input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.order-barcode-dups {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.order-barcode-dups__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.order-barcode-dups__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.order-discount-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-bottom: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--order-line);
+  border-radius: 8px;
+  background: var(--order-surface);
+}
+
+.order-discount-bar__label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--order-ink);
+}
+
+.order-discount-bar__controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.order-discount-inputs {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.order-discount-inputs__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.order-discount-inputs__unit {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--order-muted);
+}
+
+.order-edit-input--disc-pct { width: 54px; padding: 0 5px; }
+.order-edit-input--disc-amt { width: 70px; padding: 0 5px; }
+.order-edit-input--disc-total-pct { width: 66px; }
+.order-edit-input--disc-total-amt { width: 88px; }
+
+.order-discount-cell-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 1px dashed transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color .14s ease, background-color .14s ease;
+}
+
+.order-discount-cell-trigger:hover {
+  border-color: #9db0c2;
+  background: #fff;
+}
+
+.order-draft-row__diff {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #7c4d12;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .order-edit-input--total {
@@ -1773,15 +1917,21 @@ html:has(.repair-order[open]) { overflow: hidden; }
   border-radius: 6px;
 }
 
-/* Sticky Save Bar inside modal footer */
+/* Top-mounted Save / Post Bar (directly under modal header, like 1C command bar) */
 .order-save-bar {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 14px;
-  border: 1px solid #e7c5b6;
-  border-radius: 9px;
+  gap: 6px;
+  padding: 9px 24px;
+  border: 0;
+  border-bottom: 1px solid #e7c5b6;
+  border-radius: 0;
   background: #fff8f5;
+}
+
+.order-save-bar[hidden] {
+  display: none;
 }
 
 .order-save-bar__row {
@@ -1859,6 +2009,10 @@ html:has(.repair-order[open]) { overflow: hidden; }
   .repair-order-added-at { white-space: normal; }
   .order-edit-input--qty { width: 62px; }
   .order-edit-input--price { width: 82px; }
+  .order-edit-input--disc-pct { width: 46px; padding: 0 4px; }
+  .order-edit-input--disc-amt { width: 60px; padding: 0 4px; }
+  .order-discount-inputs { flex-wrap: wrap; gap: 3px; }
+  .order-save-bar { padding: 8px 16px; }
   .order-edit-select { max-width: 135px; }
   .order-performer-combo { min-width: 120px; max-width: 150px; }
   .order-inline-search-dropdown { min-width: min(420px, calc(100vw - 36px)); }
@@ -1934,6 +2088,7 @@ html:has(.repair-order[open]) { overflow: hidden; }
   #repair-order-goods .repair-order-stock .stock-details-replacement .stock-split-mobile-tag { color: inherit; }
   #repair-order-goods .repair-order-stock .stock-details-replacement { min-width: 44px; min-height: 44px; padding-inline: 6px; }
   #repair-order-goods .repair-order-line-total { order: 4; }
+  #repair-order-goods .repair-order-discount-col { order: 5; grid-column: 1 / -1; text-align: left; }
   #repair-order-goods .repair-order-extra { order: 5; grid-column: span 2; text-align: left; }
   #repair-order-goods .repair-order-supply:not(.repair-order-desktop-only) {
     order: 6;
@@ -1962,10 +2117,21 @@ html:has(.repair-order[open]) { overflow: hidden; }
   .order-composer__search-wrap { flex: 1 1 auto; }
   .order-panel-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
   .order-panel-toolbar__actions { display: flex; flex-wrap: wrap; width: 100%; }
+  .order-panel-toolbar__scan { flex: 0 1 auto; min-height: 40px; }
   .order-panel-toolbar__paste { flex: 1 1 auto; min-height: 40px; }
   .order-table-search { flex: 1 1 auto; }
   .order-table-search__input { min-height: 40px; }
-  .order-panel-toolbar__add { flex: 1 1 auto; width: 100%; min-height: 40px; }
+  .order-panel-toolbar__add { flex: 1 1 160px; min-height: 40px; }
+  .order-discount-bar { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 10px; }
+  .order-discount-bar__controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .order-discount-bar__controls .order-edit-input--disc-total-pct,
+  .order-discount-bar__controls .order-edit-input--disc-total-amt { width: 100%; min-width: 0; }
+  .order-discount-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 6px; }
+  .order-discount-inputs__field { width: 100%; }
+  .order-discount-inputs .order-edit-input--disc-pct,
+  .order-discount-inputs .order-edit-input--disc-amt { width: 100%; min-width: 0; }
+  .order-barcode-manual { padding: 8px 10px; }
+  .order-barcode-manual__input { flex: 1 1 100%; }
   .order-committed-bulk-bar,
   .order-paste-prompt { flex-direction: column; align-items: stretch; }
   .order-committed-bulk-bar__actions,
@@ -2023,7 +2189,7 @@ html:has(.repair-order[open]) { overflow: hidden; }
   .order-inline-icon-btn { width: 38px; height: 38px; }
   .order-inline-icon-btn--compact { width: 32px; height: 32px; }
   .order-edit-input--comment { width: 100%; flex: 1 1 100%; }
-  .order-save-bar { padding: 8px 10px; gap: 6px; }
+  .order-save-bar { padding: 8px 12px; gap: 6px; }
   .order-save-bar__row { flex-direction: column; align-items: stretch; gap: 6px; }
   .order-save-bar__actions { width: 100%; display: grid; grid-template-columns: auto 1fr; }
   .order-save-bar__submit { min-height: 40px; }

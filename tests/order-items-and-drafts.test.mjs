@@ -501,5 +501,197 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
     assert.equal(adminEdited.details.goods[0].rowId, rowGoodId);
     assert.equal(adminEdited.details.goods[0].priceFromSupplierOrder, true);
     assert.equal(adminEdited.details.work[0].performerId, perfId);
+
+    // 13. Admin barcode scanning endpoint (403 for senior mechanic, 200 for admin with Server-Timing)
+    assert.equal((await request(`/api/repairs/${ownWorkOrder.documentId}/scan-barcode`, {
+      method: "POST",
+      ...json({ barcode: "4601234567890" }, seniorCookie),
+    })).status, 403);
+
+    const scanPending = request(`/api/repairs/${ownWorkOrder.documentId}/scan-barcode`, {
+      method: "POST",
+      ...json({ barcode: "4601234567890" }, adminCookie),
+    });
+    const scanJob = await claimStock(34, 2);
+    assert.equal(scanJob.options.orderEdit.action, "scanBarcode");
+    assert.equal(scanJob.options.orderEdit.barcode, "4601234567890");
+    await completeStock(scanJob, {
+      view: "scanBarcode",
+      ok: true,
+      barcode: "4601234567890",
+      items: [{
+        id: productId,
+        itemType: "goods",
+        name: "Фильтр масляный",
+        article: "OC-196",
+        brand: "Mahle",
+        price: 650,
+        stock: 8,
+      }],
+    });
+    const scanRes = await scanPending;
+    assert.equal(scanRes.status, 200);
+    assert.match(scanRes.headers.get("server-timing") ?? "", /desc="scan-barcode"/);
+    const scanned = await scanRes.json();
+    assert.equal(scanned.items.length, 1);
+    assert.equal(scanned.items[0].id, productId);
+
+    // 14. Senior mechanic committed-row edit & delete correction drafts + Admin per-row discount update
+    const corrEditDraftId = randomUUID();
+    const corrDelDraftId = randomUUID();
+    const saveCorrPending = request(`/api/repairs/${ownWorkOrder.documentId}/drafts`, {
+      method: "POST",
+      ...json({
+        add: [
+          {
+            itemType: "goods",
+            productId,
+            name: "Фильтр масляный",
+            quantity: 5,
+            price: 680,
+            draftAction: "edit",
+            targetRowId: rowGoodId,
+            targetLineNumber: 1,
+          },
+          {
+            itemType: "work",
+            productId: newWorkId,
+            name: "Замена датчика XYZ",
+            quantity: 1,
+            price: 1800,
+            draftAction: "delete",
+            targetRowId: rowWorkId,
+            targetLineNumber: 1,
+          },
+        ],
+        update: [],
+        remove: [],
+      }, seniorCookie),
+    });
+    const saveCorrJob = await claimStock(34, 2);
+    assert.equal(saveCorrJob.options.orderEdit.action, "saveDrafts");
+    assert.equal(saveCorrJob.options.orderEdit.add[0].draftAction, "edit");
+    assert.equal(saveCorrJob.options.orderEdit.add[0].targetRowId, rowGoodId);
+    assert.equal(saveCorrJob.options.orderEdit.add[1].draftAction, "delete");
+    assert.equal(saveCorrJob.options.orderEdit.add[1].targetRowId, rowWorkId);
+    await completeStock(saveCorrJob, {
+      view: "saveDrafts",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      draftsCount: 2,
+      missingDraftsCount: 0,
+      drafts: [
+        {
+          id: corrEditDraftId,
+          itemType: "goods",
+          existsInBase: true,
+          productId,
+          name: "Фильтр масляный",
+          enteredName: "Фильтр масляный",
+          article: "OC-196",
+          quantity: 5,
+          price: 680,
+          performerId: "",
+          performerName: "",
+          authorName: "Старший Механик",
+          addedAt: "2026-12-12T01:00:00",
+          comment: "",
+          draftAction: "edit",
+          targetRowId: rowGoodId,
+          targetLineNumber: 1,
+        },
+        {
+          id: corrDelDraftId,
+          itemType: "work",
+          existsInBase: true,
+          productId: newWorkId,
+          name: "Замена датчика XYZ",
+          enteredName: "Замена датчика XYZ",
+          article: "",
+          quantity: 1,
+          price: 1800,
+          performerId: "",
+          performerName: "",
+          authorName: "Старший Механик",
+          addedAt: "2026-12-12T01:00:00",
+          comment: "",
+          draftAction: "delete",
+          targetRowId: rowWorkId,
+          targetLineNumber: 1,
+        },
+      ],
+    });
+    const saveCorrRes = await saveCorrPending;
+    assert.equal(saveCorrRes.status, 200);
+    const savedCorr = await saveCorrRes.json();
+    assert.equal(savedCorr.drafts[0].draftAction, "edit");
+    assert.equal(savedCorr.drafts[1].draftAction, "delete");
+
+    // Admin applies discount on goods + approves delete draft without productId
+    const discApplyPending = request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
+      method: "POST",
+      ...json({
+        addItems: [],
+        updateItems: [
+          {
+            itemType: "goods",
+            rowId: rowGoodId,
+            lineNumber: 1,
+            quantity: 4,
+            price: 700,
+            discountPercent: 10,
+            discountAmount: 280,
+            discountMode: "percent",
+          },
+        ],
+        deleteItems: [],
+        approveDrafts: [{ draftId: corrDelDraftId }],
+        rejectDraftIds: [corrEditDraftId],
+        linkDrafts: [],
+      }, adminCookie),
+    });
+    const discApplyJob = await claimStock(34, 2);
+    assert.equal(discApplyJob.options.orderEdit.updateItems[0].discountPercent, 10);
+    assert.equal(discApplyJob.options.orderEdit.updateItems[0].discountAmount, 280);
+    assert.equal(discApplyJob.options.orderEdit.updateItems[0].discountMode, "percent");
+    assert.deepEqual(discApplyJob.options.orderEdit.approveDrafts, [{ draftId: corrDelDraftId }]);
+    await completeStock(discApplyJob, {
+      view: "applyAdminChanges",
+      ok: true,
+      documentId: ownWorkOrder.documentId,
+      posted: true,
+      addedCount: 0,
+      updatedCount: 1,
+      deletedCount: 1,
+      approvedCount: 1,
+      rejectedCount: 1,
+      draftsCount: 0,
+      missingDraftsCount: 0,
+      details: {
+        customer: "Toyota Camry | А101ВС163",
+        contract: "",
+        mileage: 0,
+        vin: "",
+        keySlot: 0,
+        cashPayment: false,
+        total: 2520,
+        cashTotal: null,
+        discountAmount: 280,
+        discountPercent: 10,
+        goods: [{
+          rowId: rowGoodId, lineNumber: 1, name: "Фильтр масляный", article: "OC-196", productId,
+          stock: 8, quantity: 4, price: 700, original: 0, replacement: 0, returnDays: null,
+          discountAmount: 280, discountPercent: 10, total: 2520, seller: "Администратор 1С",
+          noDiscount: false,
+        }],
+        work: [],
+      },
+      drafts: [],
+    });
+    const discApplyRes = await discApplyPending;
+    assert.equal(discApplyRes.status, 200);
+    const discApplied = await discApplyRes.json();
+    assert.equal(discApplied.details.discountAmount, 280);
+    assert.equal(discApplied.details.goods[0].discountPercent, 10);
   });
 });

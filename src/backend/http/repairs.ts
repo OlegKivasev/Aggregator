@@ -12,6 +12,7 @@ import {
   parseOpenOrdersQuery,
   parseResolvePricesBody,
   parseSaveDraftsBody,
+  parseScanBarcodeBody,
   projectDetailsAndDrafts,
 } from "../repairs/order-edit-contract.ts";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
@@ -84,12 +85,13 @@ export async function serveRepairs(
   const draftsRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/drafts$/i.exec(url.pathname);
   const applyAdminRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/apply$/i.exec(url.pathname);
   const resolvePricesRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/resolve-prices$/i.exec(url.pathname);
+  const scanBarcodeRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/scan-barcode$/i.exec(url.pathname);
   const integration = importCard || checkStatus || saveStatuses || clearProduction || workerRequests || workerResults;
   if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute
     && !refreshHistoryRoute && !refreshHistoryDocRoute
     && !archiveListRoute && !archiveDocRoute && !archiveHistoryRoute && !archiveHistoryDocRoute
     && !statusRoute && !openOrdersListRoute && !openOrderDocRoute && !performersRoute
-    && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !applyAdminRoute && !resolvePricesRoute
+    && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !applyAdminRoute && !resolvePricesRoute && !scanBarcodeRoute
     && url.pathname !== "/api/repairs") return false;
   response.setHeader("Cache-Control", "no-store");
   let resultWaitSeconds = 0;
@@ -115,7 +117,7 @@ export async function serveRepairs(
     resultWaitSeconds = Number(url.searchParams.get("waitSeconds") ?? "0");
   }
   const method = saveStatuses ? "PUT" : deleteCard || clearProduction ? "DELETE"
-    : importCard || workerResults || statusRoute || createWorkRoute || draftsRoute || applyAdminRoute || resolvePricesRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
+    : importCard || workerResults || statusRoute || createWorkRoute || draftsRoute || applyAdminRoute || resolvePricesRoute || scanBarcodeRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
   const methods = refreshRoute?.[1] ? ["GET", "DELETE"] : [method];
   if (!methods.includes(request.method ?? "")) {
     response.setHeader("Allow", importCard ? "POST, DELETE" : methods.join(", "));
@@ -461,6 +463,40 @@ export async function serveRepairs(
           serveJson(response, 400, { message: result.error });
         } else {
           serveJson(response, 200, { items: result.items });
+        }
+      } finally { response.removeListener("close", stop); }
+    } else if (scanBarcodeRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(scanBarcodeRoute[1]);
+      const current = currentRepairsPermissionUser();
+      if (!canEditPermanentOrders(current)) {
+        throw new RepairRefreshError(403, "Добавление товаров сканированием штрихкода доступно только администратору.");
+      }
+      const body = parseScanBarcodeBody(await readJsonBody(request, 8 * 1024));
+      if (response.destroyed) return true;
+      const started = performance.now();
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit({
+          action: "scanBarcode",
+          documentId,
+          barcode: body.barcode,
+        }, abort.signal);
+        if (response.destroyed) return true;
+        const refreshedUser = currentRepairsPermissionUser();
+        if (result.view !== "scanBarcode") throw new NomenclatureError(503, "stock_failed", "Не удалось найти товар по штрихкоду в 1С.");
+        response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="scan-barcode"`);
+        if (!result.ok) {
+          serveJson(response, 400, { message: result.error });
+        } else {
+          serveJson(response, 200, {
+            barcode: result.barcode,
+            items: result.items.map((item) => catalogItemForUser(item, refreshedUser?.repairVisibility)),
+          });
         }
       } finally { response.removeListener("close", stop); }
     } else if (archiveListRoute) {
