@@ -93,6 +93,7 @@ function formatSae(token) {
 function isApiGrade(token) {
   const c = compactKey(token).toUpperCase();
   if (/^[SC][A-Z]$/.test(c)) return true;
+  if (/^GL[1-5]\+?$/.test(c)) return c === "GL4+" || !c.endsWith("+");
   return ["SNPLUS", "SN+", "CH4", "CI4", "CI4+", "CJ4", "CK4", "FA4", "CF4", "CG4"].includes(c);
 }
 
@@ -110,13 +111,16 @@ function isIlsacGrade(token) {
   return /^GF\d[A-Z]?$/.test(c);
 }
 
-function isJasoGrade(token) {
-  return JASO_GRADES.has(compactKey(token).toUpperCase());
+function isJasoGrade(token, allowFa = false) {
+  const c = compactKey(token).toUpperCase();
+  if (allowFa && c === "FA") return true;
+  return JASO_GRADES.has(c);
 }
 
 function formatAcea(token) {
   const c = compactKey(token).toUpperCase();
   if (/^A\dB\d$/.test(c)) return `${c.slice(0, 2)}/${c.slice(2)}`;
+  if (/^A\d\/B\d$/.test(String(token ?? "").trim().toUpperCase())) return String(token).trim().toUpperCase();
   return c;
 }
 
@@ -124,6 +128,7 @@ function formatApi(token) {
   const c = compactKey(token).toUpperCase();
   if (c === "SNPLUS" || c === "SN+") return "SN Plus";
   if (/^(C[FGHIJK]|FA)4(\+?)$/.test(c)) return `${c.slice(0, 2)}-${c.slice(2)}`;
+  if (/^GL[1-5]\+?$/.test(c)) return `GL-${c.slice(2)}`;
   return c;
 }
 
@@ -138,10 +143,158 @@ function formatJaso(token) {
   return c;
 }
 
+const API_S_CHAIN = ["sa", "sb", "sc", "sd", "se", "sf", "sg", "sh", "sj", "sl", "sm", "sn", "snplus", "sp", "sq"];
+const API_C_CHAIN = ["ca", "cb", "cc", "cd", "ce", "cf", "cf4", "cg4", "ch4", "ci4", "ci4+", "cj4", "ck4"];
+const API_GL_CHAIN = ["gl1", "gl2", "gl3", "gl4", "gl4+", "gl5"];
+const ACEA_CHAINS = [
+  ["a1/b1", "a5/b5", "a7/b7"],
+  ["a3/b3", "a3/b4"],
+  ["a1", "a5", "a7"],
+  ["b1", "b5", "b7"],
+  ["b3", "b4"],
+  ["c5", "c6"],
+  ["e6", "e8"],
+  ["e9", "e11"],
+];
+const JASO_CHAINS = [
+  ["fa", "fb", "fc", "fd"],
+  ["ma1", "ma2"],
+  ["dh1", "dh2"],
+];
+const OEM_CHAINS = [
+  ["dexos1", "dexos1gen2", "dexos1gen3"],
+  ["mb229.3", "mb229.5"],
+  ["229.3", "229.5"],
+  ["mb229.31", "mb229.51", "mb229.52"],
+  ["229.31", "229.51", "229.52"],
+];
+const DEXRON_FULL_CHAIN = ["dexronii", "dexron2", "dexroniid", "dexroniie", "dexroniii", "dexron3", "dexroniiig", "dexroniiih", "dexronvi", "dexron6"];
+const SCALE_POPOVER_CODES = new Set([
+  ...API_S_CHAIN,
+  "cf", "cf4", "cg4", "ch4", "ci4", "ci4+", "cj4", "ck4", "fa4",
+  "gf1", "gf2", "gf3", "gf4", "gf5", "gf6", "gf6a", "gf6b", "gf7", "gf7a", "gf7b",
+]);
+
+function tailFrom(value, list) {
+  const idx = list.indexOf(value);
+  return idx >= 0 ? list.slice(idx) : null;
+}
+
+/**
+ * Mirrors 1C АС_ИндексДопусковМаслаСервер.РасширитьКлассПоШкале.
+ * Returns array of normalized class codes for "value and higher", or null if no upward scale exists.
+ */
+export function expandOilClassAtLeast(kind, compact) {
+  if (kind === "api") {
+    const s = tailFrom(compact, API_S_CHAIN);
+    if (s) return s;
+    const c = tailFrom(compact, API_C_CHAIN);
+    if (c) return c;
+    if (compact === "fa4") return ["fa4"];
+    const gl = tailFrom(compact, API_GL_CHAIN);
+    if (gl) return gl;
+    return null;
+  }
+  if (kind === "ilsac") {
+    const base = tailFrom(compact, ["gf1", "gf2", "gf3", "gf4", "gf5"]);
+    if (base) return [...base, "gf6", "gf6a", "gf7", "gf7a"];
+    if (compact === "gf6a") return ["gf6a", "gf6", "gf7a", "gf7"];
+    if (compact === "gf7a") return ["gf7a", "gf7"];
+    if (compact === "gf6b") return ["gf6b", "gf7b"];
+    if (compact === "gf7b") return ["gf7b"];
+    if (compact === "gf6") return ["gf6", "gf6a", "gf6b", "gf7", "gf7a", "gf7b"];
+    if (compact === "gf7") return ["gf7", "gf7a", "gf7b"];
+    return null;
+  }
+  if (kind === "acea") {
+    for (const chain of ACEA_CHAINS) {
+      const tail = tailFrom(compact, chain);
+      if (tail) return tail;
+    }
+    return null;
+  }
+  if (kind === "jaso") {
+    if (compact === "ma") return ["ma", "ma1", "ma2"];
+    for (const chain of JASO_CHAINS) {
+      const tail = tailFrom(compact, chain);
+      if (tail) return tail;
+    }
+    return null;
+  }
+  if (kind === "oem") {
+    for (const chain of OEM_CHAINS) {
+      const tail = tailFrom(compact, chain);
+      if (tail) return tail;
+    }
+    if (compact === "dexronii" || compact === "dexron2") return [...DEXRON_FULL_CHAIN];
+    if (compact === "dexroniid" || compact === "dexroniie") return tailFrom(compact, DEXRON_FULL_CHAIN);
+    if (compact === "dexroniii" || compact === "dexron3") return DEXRON_FULL_CHAIN.slice(4);
+    if (compact === "dexroniiig" || compact === "dexroniiih") return tailFrom(compact, DEXRON_FULL_CHAIN);
+    if (compact === "dexronvi" || compact === "dexron6") return ["dexronvi", "dexron6"];
+  }
+  return null;
+}
+
+function formatExpandedCode(kind, code) {
+  if (kind === "api") return formatApi(code);
+  if (kind === "ilsac") return formatIlsac(code);
+  if (kind === "acea") return formatAcea(code);
+  if (kind === "jaso") return formatJaso(code);
+  if (kind === "oem") {
+    if (code.startsWith("mb")) return `MB ${code.slice(2)}`;
+    if (code === "dexos1") return "dexos1";
+    if (code.startsWith("dexos1gen")) return `dexos1 Gen ${code.slice(9)}`;
+    if (code === "dexronii" || code === "dexron2") return "DEXRON II";
+    if (code === "dexroniid") return "DEXRON IID";
+    if (code === "dexroniie") return "DEXRON IIE";
+    if (code === "dexroniii" || code === "dexron3") return "DEXRON III";
+    if (code === "dexroniiig") return "DEXRON IIIG";
+    if (code === "dexroniiih") return "DEXRON IIIH";
+    if (code === "dexronvi" || code === "dexron6") return "DEXRON VI";
+  }
+  return code.toUpperCase();
+}
+
+function buildExpandedLabels(kind, codes) {
+  const labels = [];
+  const seen = new Set();
+  for (const code of codes) {
+    if (kind === "ilsac" && ((code === "gf6" && codes.includes("gf6a")) || (code === "gf7" && codes.includes("gf7a")))) {
+      continue;
+    }
+    const label = formatExpandedCode(kind, code);
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      labels.push(label);
+    }
+  }
+  return labels;
+}
+
+function parseSlashApiPart(part, sharedAtLeast) {
+  let clean = part;
+  let atLeast = sharedAtLeast;
+  if (clean.endsWith("<=") || clean.endsWith(">=")) {
+    clean = clean.slice(0, -2);
+    atLeast = true;
+  } else if (clean.endsWith("<")) {
+    clean = clean.slice(0, -1);
+    atLeast = true;
+  }
+  if (clean.startsWith(">=")) {
+    clean = clean.slice(2);
+    atLeast = true;
+  } else if (clean.startsWith(">")) {
+    clean = clean.slice(1);
+    atLeast = true;
+  }
+  return { token: clean, atLeast };
+}
+
 /**
  * Mirrors 1C АС_ИндексДопусковМаслаСервер.РазобратьСпецификации so the live chip bar
- * and table-row highlights match the exact server search semantics.
- * Returns [{ key, keys, label, raw, kind }].
+ * and table-row highlights match the exact server search semantics (including "<" = and higher).
+ * Returns [{ key, keys, searchKeys, label, raw, kind, atLeast, expandedLabels, scaleCodes }].
  */
 export function parseOilQueryTokens(input) {
   const text = String(input ?? "")
@@ -152,15 +305,31 @@ export function parseOilQueryTokens(input) {
   if (!text) return [];
 
   const result = [];
-  const seenKeys = new Set();
+  const seenSignatures = new Set();
 
-  const pushToken = (key, keys, label, raw, kind) => {
-    if (!key || seenKeys.has(key)) return;
-    seenKeys.add(key);
-    result.push({ key, keys: [...new Set([key, ...keys].filter(Boolean))], label, raw, kind });
+  const pushToken = (key, keys, label, raw, kind, extra = {}) => {
+    if (!key) return;
+    const searchKeys = extra.searchKeys?.length ? [...new Set(extra.searchKeys.filter(Boolean))] : [key];
+    const signature = searchKeys.join("|");
+    if (!signature || seenSignatures.has(signature)) return;
+    seenSignatures.add(signature);
+    const scaleCodes = extra.scaleCodes?.length
+      ? [...new Set(extra.scaleCodes.filter((c) => SCALE_POPOVER_CODES.has(c)))]
+      : [];
+    result.push({
+      key,
+      keys: [...new Set([key, ...keys, ...searchKeys].filter(Boolean))],
+      searchKeys,
+      label,
+      raw,
+      kind,
+      atLeast: Boolean(extra.atLeast),
+      expandedLabels: extra.expandedLabels ?? [],
+      scaleCodes,
+    });
   };
 
-  const pushClass = (kind, value, explicitPrefix, raw) => {
+  const pushClass = (kind, value, explicitPrefix, raw, atLeast = false) => {
     let c = compactKey(value);
     if (!c) return;
     if (kind === "sae") {
@@ -170,87 +339,266 @@ export function parseOilQueryTokens(input) {
     }
     if (kind === "api") {
       if (c === "sn+") c = "snplus";
-      const label = `API ${formatApi(value)}`;
-      pushToken(explicitPrefix ? `api:${c}` : c, [c, `api:${c}`], label, raw, "api");
+      const isGl = c.startsWith("gl");
+      const prefix = explicitPrefix && !isGl ? "api:" : "";
+      const baseLabel = `API ${formatApi(value)}`;
+      const expanded = atLeast ? expandOilClassAtLeast("api", c) : null;
+      if (expanded) {
+        const searchKeys = expanded.map((code) => `${prefix}${code}`);
+        const allKeys = expanded.flatMap((code) => [code, `api:${code}`]);
+        pushToken(`${prefix}${c}`, allKeys, `${baseLabel} и выше`, raw, "api", {
+          searchKeys,
+          atLeast: true,
+          expandedLabels: buildExpandedLabels("api", expanded),
+          scaleCodes: expanded,
+        });
+        return;
+      }
+      pushToken(`${prefix}${c}`, [c, `api:${c}`], baseLabel, raw, "api", {
+        scaleCodes: [c],
+      });
       return;
     }
     if (kind === "acea") {
       if (/^a\db\d$/.test(c)) {
         const slashed = `${c.slice(0, 2)}/${c.slice(2)}`;
+        const prefix = explicitPrefix ? "acea:" : "";
+        const baseLabel = `ACEA ${slashed.toUpperCase()}`;
+        const expanded = atLeast ? expandOilClassAtLeast("acea", slashed) : null;
+        if (expanded) {
+          const searchKeys = expanded.map((code) => `${prefix}${code}`);
+          const allKeys = expanded.flatMap((code) => {
+            const compactItem = compactKey(code);
+            return [code, compactItem, `acea:${code}`, `acea:${compactItem}`, compactItem.slice(0, 2), compactItem.slice(2)];
+          });
+          pushToken(`${prefix}${slashed}`, allKeys, `${baseLabel} и выше`, raw, "acea", {
+            searchKeys,
+            atLeast: true,
+            expandedLabels: buildExpandedLabels("acea", expanded),
+          });
+          return;
+        }
         pushToken(
-          explicitPrefix ? `acea:${slashed}` : slashed,
+          `${prefix}${slashed}`,
           [slashed, c, `acea:${slashed}`, `acea:${c}`, c.slice(0, 2), c.slice(2)],
-          `ACEA ${slashed.toUpperCase()}`,
+          baseLabel,
           raw,
           "acea",
         );
         return;
       }
-      pushToken(explicitPrefix ? `acea:${c}` : c, [c, `acea:${c}`], `ACEA ${formatAcea(value)}`, raw, "acea");
+      const singleAb = /^[ab]\d$/.test(c);
+      const prefix = explicitPrefix && !(atLeast && singleAb) ? "acea:" : "";
+      const baseLabel = `ACEA ${formatAcea(value)}`;
+      const expanded = atLeast ? expandOilClassAtLeast("acea", c) : null;
+      if (expanded) {
+        const searchKeys = expanded.map((code) => `${prefix}${code}`);
+        const allKeys = expanded.flatMap((code) => [code, `acea:${code}`]);
+        pushToken(`${prefix}${c}`, allKeys, `${baseLabel} и выше`, raw, "acea", {
+          searchKeys,
+          atLeast: true,
+          expandedLabels: buildExpandedLabels("acea", expanded),
+        });
+        return;
+      }
+      pushToken(`${prefix}${c}`, [c, `acea:${c}`], baseLabel, raw, "acea");
       return;
     }
     if (kind === "ilsac") {
-      pushToken(explicitPrefix ? `ilsac:${c}` : c, [c, `ilsac:${c}`], `ILSAC ${formatIlsac(value)}`, raw, "ilsac");
+      const prefix = explicitPrefix ? "ilsac:" : "";
+      const baseLabel = `ILSAC ${formatIlsac(value)}`;
+      const expanded = atLeast ? expandOilClassAtLeast("ilsac", c) : null;
+      if (expanded) {
+        const searchKeys = expanded.map((code) => `${prefix}${code}`);
+        const allKeys = expanded.flatMap((code) => [code, `ilsac:${code}`]);
+        pushToken(`${prefix}${c}`, allKeys, `${baseLabel} и выше`, raw, "ilsac", {
+          searchKeys,
+          atLeast: true,
+          expandedLabels: buildExpandedLabels("ilsac", expanded),
+          scaleCodes: expanded,
+        });
+        return;
+      }
+      pushToken(`${prefix}${c}`, [c, `ilsac:${c}`], baseLabel, raw, "ilsac", {
+        scaleCodes: [c],
+      });
       return;
     }
     if (kind === "jaso") {
-      pushToken(explicitPrefix ? `jaso:${c}` : c, [c, `jaso:${c}`], `JASO ${formatJaso(value)}`, raw, "jaso");
+      const prefix = explicitPrefix ? "jaso:" : "";
+      const baseLabel = `JASO ${formatJaso(value)}`;
+      const expanded = atLeast ? expandOilClassAtLeast("jaso", c) : null;
+      if (expanded) {
+        const searchKeys = expanded.map((code) => `${prefix}${code}`);
+        const allKeys = expanded.flatMap((code) => [code, `jaso:${code}`]);
+        pushToken(`${prefix}${c}`, allKeys, `${baseLabel} и выше`, raw, "jaso", {
+          searchKeys,
+          atLeast: true,
+          expandedLabels: buildExpandedLabels("jaso", expanded),
+        });
+        return;
+      }
+      pushToken(`${prefix}${c}`, [c, `jaso:${c}`], baseLabel, raw, "jaso");
     }
   };
 
-  const pushOem = (brand, codeStr, raw) => {
+  const pushOem = (brand, codeStr, raw, atLeast = false) => {
     const parts = String(codeStr).split("/").filter(Boolean);
-    for (const part of parts) {
+    for (const rawPart of parts) {
+      const parsedPart = parseSlashApiPart(rawPart, atLeast);
+      const part = parsedPart.token;
+      const partAtLeast = parsedPart.atLeast;
       let code = compactKey(part);
       if (!code) continue;
+      let canonical = "";
+      let extraKeys = [];
+      let baseLabel = "";
       if (brand === "vw") {
         if (code.startsWith("vw") && code.length > 2) code = code.slice(2);
-        pushToken(`vw${code}`, [`vw${code}`, code], `VW ${part.toUpperCase()}`, raw, "oem");
+        canonical = `vw${code}`;
+        extraKeys = [canonical, code];
+        baseLabel = `VW ${part.toUpperCase()}`;
       } else if (brand === "mb") {
         if (code.startsWith("mb") && code.length > 2) code = code.slice(2);
-        pushToken(`mb${code}`, [`mb${code}`, code], `MB ${part.toUpperCase()}`, raw, "oem");
+        canonical = `mb${code}`;
+        extraKeys = [canonical, code];
+        baseLabel = `MB ${part.toUpperCase()}`;
       } else if (brand === "bmw") {
         code = code.replace(/longlife/g, "ll");
         if (code.startsWith("bmw") && code.length > 3) code = code.slice(3);
         if (!code.startsWith("ll") && /^\d/.test(code)) code = `ll${code}`;
         const nice = code.startsWith("ll") ? `LL-${code.slice(2).toUpperCase()}` : part.toUpperCase();
-        pushToken(`bmw${code}`, [`bmw${code}`, code], `BMW ${nice}`, raw, "oem");
+        canonical = `bmw${code}`;
+        extraKeys = [canonical, code];
+        baseLabel = `BMW ${nice}`;
       } else if (brand === "renault") {
         if (code.startsWith("renault") && code.length > 7) code = code.slice(7);
         if (!code.startsWith("rn") && /^\d/.test(code)) code = `rn${code}`;
-        pushToken(code, [code, `renault${code}`], code.toUpperCase(), raw, "oem");
+        canonical = code;
+        extraKeys = [code, `renault${code}`];
+        baseLabel = code.toUpperCase();
       } else if (brand === "gm") {
         if (code.startsWith("gm") && code.length > 2) code = code.slice(2);
         if (code.startsWith("dexos")) {
           const extra = code.startsWith("dexos1gen") ? ["dexos1", "gmdexos1"] : [];
-          pushToken(code, [code, `gm${code}`, ...extra], `GM ${part}`, raw, "oem");
+          canonical = code;
+          extraKeys = [code, `gm${code}`, ...extra];
+          baseLabel = code.startsWith("dexos1gen") ? `GM dexos1 Gen ${code.slice(9)}` : `GM ${part}`;
         } else {
-          pushToken(`gm${code}`, [`gm${code}`, code], `GM ${part.toUpperCase()}`, raw, "oem");
+          canonical = `gm${code}`;
+          extraKeys = [canonical, code];
+          baseLabel = `GM ${part.toUpperCase()}`;
         }
       } else if (brand === "ford") {
         if (code.startsWith("ford") && code.length > 4) code = code.slice(4);
         const extra = code.startsWith("wssm2c") && code.length > 6 ? [code.slice(3), code.slice(6)] : [];
-        pushToken(code, [code, `ford${code}`, ...extra], `Ford ${part.toUpperCase()}`, raw, "oem");
+        canonical = code;
+        extraKeys = [code, `ford${code}`, ...extra];
+        baseLabel = `Ford ${part.toUpperCase()}`;
       } else if (brand === "psa") {
         if (code.startsWith("psa") && code.length > 3) code = code.slice(3);
-        pushToken(`psa${code}`, [`psa${code}`, code], `PSA ${part.toUpperCase()}`, raw, "oem");
+        canonical = `psa${code}`;
+        extraKeys = [canonical, code];
+        baseLabel = `PSA ${part.toUpperCase()}`;
       } else if (brand) {
         const prettyBrand = brand.length <= 3 ? brand.toUpperCase() : brand[0].toUpperCase() + brand.slice(1);
-        pushToken(`${brand}${code}`, [`${brand}${code}`, code], `${prettyBrand} ${part.toUpperCase()}`, raw, "oem");
+        canonical = `${brand}${code}`;
+        extraKeys = [canonical, code];
+        baseLabel = `${prettyBrand} ${part.toUpperCase()}`;
       } else {
-        pushToken(code, [code], part.toUpperCase(), raw, "oem");
+        canonical = code;
+        extraKeys = [code];
+        baseLabel = part.toUpperCase();
+      }
+
+      const expanded = partAtLeast ? expandOilClassAtLeast("oem", canonical) : null;
+      if (expanded) {
+        const allKeys = [...extraKeys];
+        for (const itemCode of expanded) {
+          allKeys.push(itemCode);
+          if (itemCode.startsWith("mb")) allKeys.push(itemCode.slice(2));
+          else if (/^229\./.test(itemCode)) allKeys.push(`mb${itemCode}`);
+          else if (itemCode.startsWith("dexos")) allKeys.push(`gm${itemCode}`);
+        }
+        pushToken(canonical, allKeys, `${baseLabel} и выше`, raw, "oem", {
+          searchKeys: expanded,
+          atLeast: true,
+          expandedLabels: buildExpandedLabels("oem", expanded),
+        });
+      } else {
+        pushToken(canonical, extraKeys, baseLabel, raw, "oem");
       }
     }
   };
 
   for (const segment of text.split(";")) {
     const rawTokens = segment.trim().split(/\s+/).filter(Boolean);
-    const tokens = [];
+    const cleanedRaw = [];
     for (const rawTok of rawTokens) {
-      let norm = normalizeChars(rawTok).replace(/^[()[\]":]+|[()[\]":.]+$/g, "");
-      if (norm) tokens.push({ norm, orig: rawTok.replace(/^[()[\]":]+|[()[\]":.]+$/g, "") });
+      const norm = normalizeChars(rawTok).replace(/^[()[\]":]+|[()[\]":.]+$/g, "");
+      const orig = rawTok.replace(/^[()[\]":]+|[()[\]":.]+$/g, "");
+      if (norm) cleanedRaw.push({ norm, orig });
     }
+
+    const tokens = [];
+    let pendingAtLeast = false;
+    let pendingPrefixOrig = "";
+    for (let idx = 0; idx < cleanedRaw.length; idx += 1) {
+      let { norm, orig } = cleanedRaw[idx];
+      if (norm === "<" || norm === "<=") {
+        if (tokens.length > 0) {
+          tokens[tokens.length - 1].atLeast = true;
+          tokens[tokens.length - 1].orig = `${tokens[tokens.length - 1].orig} ${orig}`;
+        }
+        continue;
+      }
+      if (norm === ">=" || norm === ">") {
+        if (idx + 1 < cleanedRaw.length) {
+          pendingAtLeast = true;
+          pendingPrefixOrig = orig;
+        } else if (tokens.length > 0) {
+          tokens[tokens.length - 1].atLeast = true;
+          tokens[tokens.length - 1].orig = `${tokens[tokens.length - 1].orig} ${orig}`;
+        }
+        continue;
+      }
+
+      let atLeast = pendingAtLeast;
+      if (pendingPrefixOrig) {
+        orig = `${pendingPrefixOrig} ${orig}`;
+        pendingPrefixOrig = "";
+      }
+      pendingAtLeast = false;
+
+      const hasSlash = norm.includes("/");
+      if (norm.startsWith(">=")) {
+        norm = norm.slice(2);
+        atLeast = true;
+      } else if (norm.startsWith(">")) {
+        norm = norm.slice(1);
+        atLeast = true;
+      }
+
+      if (norm.endsWith("<=") || norm.endsWith(">=")) {
+        const stripped = norm.slice(0, -2);
+        if (!hasSlash || isAceaGrade(stripped)) {
+          norm = stripped;
+          atLeast = true;
+        }
+      } else if (norm.endsWith("<")) {
+        const stripped = norm.slice(0, -1);
+        if (!hasSlash || isAceaGrade(stripped)) {
+          norm = stripped;
+          atLeast = true;
+        }
+      }
+
+      norm = norm.replace(/[()[\]":.]+$/, "");
+      if (norm) tokens.push({ norm, orig, atLeast });
+    }
+
     let i = 0;
+    const hasAtLeast = (count) => tokens.slice(i, i + count).some((item) => item.atLeast);
     while (i < tokens.length) {
       const t = tokens[i].norm;
       const n1 = tokens[i + 1]?.norm ?? "";
@@ -265,35 +613,38 @@ export function parseOilQueryTokens(input) {
       if (isSaeViscosity(t)) { pushClass("sae", t, false, joinOrig(1)); i += 1; continue; }
 
       if (t === "API" && n1) {
-        if (n1 === "SN" && n2 === "PLUS") { pushClass("api", "SNPLUS", true, joinOrig(3)); i += 3; continue; }
-        if (n1.includes("/") && n1.split("/").every((p) => p && isApiGrade(p))) {
-          for (const p of n1.split("/")) pushClass("api", p, true, joinOrig(2));
-          i += 2; continue;
+        if (n1 === "SN" && n2 === "PLUS") { pushClass("api", "SNPLUS", true, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (n1.includes("/")) {
+          const parsedParts = n1.split("/").map((p) => parseSlashApiPart(p, hasAtLeast(2)));
+          if (parsedParts.length >= 2 && parsedParts.every((p) => p.token && isApiGrade(p.token))) {
+            for (const p of parsedParts) pushClass("api", p.token, true, joinOrig(2), p.atLeast);
+            i += 2; continue;
+          }
         }
-        if (isApiGrade(n1)) { pushClass("api", n1, true, joinOrig(2)); i += 2; continue; }
+        if (isApiGrade(n1)) { pushClass("api", n1, true, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
-      if (t === "SN" && n1 === "PLUS") { pushClass("api", "SNPLUS", false, joinOrig(2)); i += 2; continue; }
-      if (t === "ACEA" && n1 && isAceaGrade(n1)) { pushClass("acea", n1, true, joinOrig(2)); i += 2; continue; }
+      if (t === "SN" && n1 === "PLUS") { pushClass("api", "SNPLUS", false, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
+      if (t === "ACEA" && n1 && isAceaGrade(n1)) { pushClass("acea", n1, true, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
 
       if (t === "ILSAC" && n1) {
-        if (isIlsacGrade(n1)) { pushClass("ilsac", n1, true, joinOrig(2)); i += 2; continue; }
-        if (n1 === "GF" && n2 && isIlsacGrade(`GF-${n2}`)) { pushClass("ilsac", `GF-${n2}`, true, joinOrig(3)); i += 3; continue; }
+        if (isIlsacGrade(n1)) { pushClass("ilsac", n1, true, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
+        if (n1 === "GF" && n2 && isIlsacGrade(`GF-${n2}`)) { pushClass("ilsac", `GF-${n2}`, true, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
       }
-      if (t === "GF" && n1 && isIlsacGrade(`GF-${n1}`)) { pushClass("ilsac", `GF-${n1}`, false, joinOrig(2)); i += 2; continue; }
-      if (t === "JASO" && n1 && isJasoGrade(n1)) { pushClass("jaso", n1, true, joinOrig(2)); i += 2; continue; }
+      if (t === "GF" && n1 && isIlsacGrade(`GF-${n1}`)) { pushClass("ilsac", `GF-${n1}`, false, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
+      if (t === "JASO" && n1 && isJasoGrade(n1, true)) { pushClass("jaso", n1, true, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
 
       if ((t === "VW" || t === "VAG" || t === "VOLKSWAGEN") && n1 && !KNOWN_PREFIXES.has(n1)) {
-        if (n1 === "TL" && /\d/.test(n2)) { pushOem("vw", `TL${n2}`, joinOrig(3)); i += 3; continue; }
-        if (/^\d{3}$/.test(n1) && /^\d{2}$/.test(n2)) { pushOem("vw", `${n1}.${n2}`, joinOrig(3)); i += 3; continue; }
-        if (/\d/.test(n1)) { pushOem("vw", n1, joinOrig(2)); i += 2; continue; }
+        if (n1 === "TL" && /\d/.test(n2)) { pushOem("vw", `TL${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (/^\d{3}$/.test(n1) && /^\d{2}$/.test(n2)) { pushOem("vw", `${n1}.${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (/\d/.test(n1)) { pushOem("vw", n1, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
       if ((t === "MB" || t === "MERCEDES" || t === "MERCEDES-BENZ" || t === "MB-APPROVAL") && n1) {
-        if ((n1 === "APPROVAL" || n1 === "BENZ") && /\d/.test(n2)) { pushOem("mb", n2, joinOrig(3)); i += 3; continue; }
-        if (/\d/.test(n1)) { pushOem("mb", n1, joinOrig(2)); i += 2; continue; }
+        if ((n1 === "APPROVAL" || n1 === "BENZ") && /\d/.test(n2)) { pushOem("mb", n2, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (/\d/.test(n1)) { pushOem("mb", n1, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
       if (t === "BMW" && n1) {
-        if ((n1 === "LONGLIFE" || n1 === "LL") && /\d/.test(n2)) { pushOem("bmw", `LL${n2}`, joinOrig(3)); i += 3; continue; }
-        if (/\d/.test(n1)) { pushOem("bmw", n1, joinOrig(2)); i += 2; continue; }
+        if ((n1 === "LONGLIFE" || n1 === "LL") && /\d/.test(n2)) { pushOem("bmw", `LL${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (/\d/.test(n1)) { pushOem("bmw", n1, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
       if ((t === "LONGLIFE" || t === "LL") && /\d/.test(n1)) {
         const key = `ll${compactKey(n1)}`;
@@ -306,11 +657,11 @@ export function parseOilQueryTokens(input) {
         i += 1; continue;
       }
       if (t === "RENAULT" && n1) {
-        if (n1 === "RN" && /\d/.test(n2)) { pushOem("renault", `RN${n2}`, joinOrig(3)); i += 3; continue; }
-        if (/\d/.test(n1)) { pushOem("renault", n1, joinOrig(2)); i += 2; continue; }
+        if (n1 === "RN" && /\d/.test(n2)) { pushOem("renault", `RN${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (/\d/.test(n1)) { pushOem("renault", n1, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
-      if (t === "RN" && /\d/.test(n1)) { pushOem("renault", `RN${n1}`, joinOrig(2)); i += 2; continue; }
-      if (t.startsWith("RN") && /\d/.test(t)) { pushOem("renault", t, joinOrig(1)); i += 1; continue; }
+      if (t === "RN" && /\d/.test(n1)) { pushOem("renault", `RN${n1}`, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
+      if (t.startsWith("RN") && /\d/.test(t)) { pushOem("renault", t, joinOrig(1), hasAtLeast(1)); i += 1; continue; }
 
       if ((t === "GM" || t === "OPEL" || t === "VAUXHALL" || t === "OPEL-VAUXHALL") && n1) {
         if (n1 === "DEXOS" && n2) {
@@ -319,62 +670,65 @@ export function parseOilQueryTokens(input) {
           const n4 = tokens[i + 4]?.norm ?? "";
           if (n3 === "GEN2" || n3 === "GEN3") { code += n3; step = 4; }
           else if (n3 === "GEN" && /^\d+$/.test(n4)) { code += `GEN${n4}`; step = 5; }
-          pushOem("gm", code, joinOrig(step)); i += step; continue;
+          pushOem("gm", code, joinOrig(step), hasAtLeast(step)); i += step; continue;
         }
         if (n1.startsWith("DEXOS")) {
           let code = n1; let step = 2;
           const n3 = tokens[i + 3]?.norm ?? "";
           if (n2 === "GEN2" || n2 === "GEN3") { code += n2; step = 3; }
           else if (n2 === "GEN" && /^\d+$/.test(n3)) { code += `GEN${n3}`; step = 4; }
-          pushOem("gm", code, joinOrig(step)); i += step; continue;
+          pushOem("gm", code, joinOrig(step), hasAtLeast(step)); i += step; continue;
         }
-        if (/\d/.test(n1)) { pushOem("gm", n1, joinOrig(2)); i += 2; continue; }
+        if (/\d/.test(n1)) { pushOem("gm", n1, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
       if (t === "DEXOS" && n1) {
         let code = `DEXOS${n1}`; let step = 2;
         const n3 = tokens[i + 3]?.norm ?? "";
         if (n2 === "GEN2" || n2 === "GEN3") { code += n2; step = 3; }
         else if (n2 === "GEN" && /^\d+$/.test(n3)) { code += `GEN${n3}`; step = 4; }
-        pushOem("gm", code, joinOrig(step)); i += step; continue;
+        pushOem("gm", code, joinOrig(step), hasAtLeast(step)); i += step; continue;
       }
       if (t.startsWith("DEXOS") && t.length >= 6) {
         let code = t; let step = 1;
         if (n1 === "GEN2" || n1 === "GEN3") { code += n1; step = 2; }
         else if (n1 === "GEN" && /^\d+$/.test(n2)) { code += `GEN${n2}`; step = 3; }
-        pushOem("gm", code, joinOrig(step)); i += step; continue;
+        pushOem("gm", code, joinOrig(step), hasAtLeast(step)); i += step; continue;
       }
 
       if (t === "FORD" && n1) {
-        if (n1 === "WSS" && /\d/.test(n2)) { pushOem("ford", `WSS${n2}`, joinOrig(3)); i += 3; continue; }
-        if (/\d/.test(n1)) { pushOem("ford", n1, joinOrig(2)); i += 2; continue; }
+        if (n1 === "WSS" && /\d/.test(n2)) { pushOem("ford", `WSS${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (/\d/.test(n1)) { pushOem("ford", n1, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
-      if (t.startsWith("WSS-M2C") || t.startsWith("WSSM2C")) { pushOem("ford", t, joinOrig(1)); i += 1; continue; }
+      if (t.startsWith("WSS-M2C") || t.startsWith("WSSM2C")) { pushOem("ford", t, joinOrig(1), hasAtLeast(1)); i += 1; continue; }
       if (t === "PSA" && n1) {
-        if (n1 === "B71" && /\d/.test(n2)) { pushOem("psa", `B71${n2}`, joinOrig(3)); i += 3; continue; }
-        if (/\d/.test(n1)) { pushOem("psa", n1, joinOrig(2)); i += 2; continue; }
+        if (n1 === "B71" && /\d/.test(n2)) { pushOem("psa", `B71${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
+        if (/\d/.test(n1)) { pushOem("psa", n1, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       }
-      if (t === "B71" && /\d/.test(n1)) { pushOem("psa", `B71${n1}`, joinOrig(2)); i += 2; continue; }
+      if (t === "B71" && /\d/.test(n1)) { pushOem("psa", `B71${n1}`, joinOrig(2), hasAtLeast(2)); i += 2; continue; }
       if (["PORSCHE", "FIAT", "IVECO", "VOLVO", "CHRYSLER", "MAN"].includes(t) && /\d/.test(n1)) {
-        if (t === "VOLVO" && n1 === "VCC" && /\d/.test(n2)) { pushOem("volvo", `VCC${n2}`, joinOrig(3)); i += 3; continue; }
+        if (t === "VOLVO" && n1 === "VCC" && /\d/.test(n2)) { pushOem("volvo", `VCC${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue; }
         if (t === "IVECO" && n2 && !KNOWN_PREFIXES.has(n2) && /^[A-Z0-9-]+$/.test(n2) && /\d/.test(n2)) {
-          pushOem("iveco", `${n1}-${n2}`, joinOrig(3)); i += 3; continue;
+          pushOem("iveco", `${n1}-${n2}`, joinOrig(3), hasAtLeast(3)); i += 3; continue;
         }
-        pushOem(t.toLowerCase(), n1, joinOrig(2)); i += 2; continue;
+        pushOem(t.toLowerCase(), n1, joinOrig(2), hasAtLeast(2)); i += 2; continue;
       }
       if ((t === "DEXRON" || t === "ATF") && n1 && !KNOWN_PREFIXES.has(n1)) {
-        pushOem(t.toLowerCase(), n1, joinOrig(2)); i += 2; continue;
+        pushOem(t.toLowerCase(), n1, joinOrig(2), hasAtLeast(2)); i += 2; continue;
       }
 
-      if (isAceaGrade(t)) { pushClass("acea", t, false, joinOrig(1)); i += 1; continue; }
-      if (isIlsacGrade(t)) { pushClass("ilsac", t, false, joinOrig(1)); i += 1; continue; }
-      if (isJasoGrade(t)) { pushClass("jaso", t, false, joinOrig(1)); i += 1; continue; }
-      if (t.includes("/") && t.split("/").every((p) => p && isApiGrade(p))) {
-        for (const p of t.split("/")) pushClass("api", p, false, joinOrig(1));
-        i += 1; continue;
+      if (isAceaGrade(t)) { pushClass("acea", t, false, joinOrig(1), hasAtLeast(1)); i += 1; continue; }
+      if (isIlsacGrade(t)) { pushClass("ilsac", t, false, joinOrig(1), hasAtLeast(1)); i += 1; continue; }
+      if (isJasoGrade(t)) { pushClass("jaso", t, false, joinOrig(1), hasAtLeast(1)); i += 1; continue; }
+      if (t.includes("/")) {
+        const parsedParts = t.split("/").map((p) => parseSlashApiPart(p, hasAtLeast(1)));
+        if (parsedParts.length >= 2 && parsedParts.every((p) => p.token && isApiGrade(p.token))) {
+          for (const p of parsedParts) pushClass("api", p.token, false, joinOrig(1), p.atLeast);
+          i += 1; continue;
+        }
       }
-      if (isApiGrade(t)) { pushClass("api", t, false, joinOrig(1)); i += 1; continue; }
+      if (isApiGrade(t)) { pushClass("api", t, false, joinOrig(1), hasAtLeast(1)); i += 1; continue; }
 
-      pushOem("", t, joinOrig(1));
+      pushOem("", t, joinOrig(1), hasAtLeast(1));
       i += 1;
     }
   }
@@ -423,9 +777,8 @@ function extractScaleCodes(raw, kind) {
   const tokens = parseOilQueryTokens(kind ? `${kind.toUpperCase()} ${raw}` : raw);
   const codes = new Set();
   for (const t of tokens) {
-    if (t.kind === "api" || t.kind === "ilsac") {
-      const bare = t.key.replace(/^(?:api|ilsac):/, "");
-      if (bare) codes.add(bare);
+    if (t.scaleCodes?.length) {
+      for (const code of t.scaleCodes) codes.add(code);
     }
   }
   return [...codes];
@@ -464,7 +817,7 @@ const API_C_STAGES = [
   { code: "cf4", label: "CF-4", zone: "obsolete" },
   { code: "cg4", label: "CG-4", zone: "obsolete" },
   { code: "ch4", label: "CH-4", zone: "active" },
-  { code: "ci4", label: "CI-4", zone: "active" },
+  { codes: ["ci4", "ci4+"], label: "CI-4", zone: "active" },
   { code: "cj4", label: "CJ-4", zone: "active" },
   { code: "ck4", label: "CK-4", zone: "active" },
   { code: "fa4", label: "FA-4", zone: "active" },
@@ -566,7 +919,8 @@ export function installOilScaleTooltip() {
     const dieselBar = el("div", undefined, "oil-scale-diesel__bar");
     for (const stage of API_C_STAGES) {
       const cell = el("span", stage.label, `oil-scale-cell oil-scale-cell--${stage.zone}`);
-      cell.dataset.scaleCode = stage.code;
+      if (stage.codes) cell.dataset.scaleCodes = stage.codes.join(",");
+      else cell.dataset.scaleCode = stage.code;
       dieselBar.append(cell);
     }
     dieselWrap.append(dieselBar);
@@ -611,7 +965,7 @@ export function installOilScaleTooltip() {
       cell.classList.toggle("is-current", list.some((c) => codeSet.has(c)));
     }
     const dieselWrap = node.querySelector(".oil-scale-diesel");
-    const hasDiesel = API_C_STAGES.some((s) => codeSet.has(s.code));
+    const hasDiesel = API_C_STAGES.some((s) => (s.codes ? s.codes.some((c) => codeSet.has(c)) : codeSet.has(s.code)));
     if (dieselWrap) dieselWrap.hidden = !hasDiesel;
 
     node.hidden = false;
@@ -658,7 +1012,10 @@ export function installOilScaleTooltip() {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && popover && !popover.hidden) hideNow();
+    if (event.key === "Escape" && popover && !popover.hidden) {
+      event.preventDefault();
+      hideNow();
+    }
   });
 
   document.addEventListener("pointerdown", (event) => {

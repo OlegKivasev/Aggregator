@@ -148,7 +148,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.orderEdit ? "редактирование заказов и черновиков"
+        const list = options?.searchMode === "oil" && /[<>]/.test(query) ? "поиск по допускам масла «и выше» (<)"
+          : options?.orderEdit ? "редактирование заказов и черновиков"
           : options?.productEdit?.action === "bulkOilSpecsPreview"
           || options?.productEdit?.action === "bulkOilSpecsApply" ? "массовый импорт допусков масла"
           : options?.searchMode === "oil" || options?.oilApprovedOnly ? "поиск по допускам масла"

@@ -45,6 +45,96 @@ test("parseOilQueryTokens parses space, comma, semicolon, mixed separators and C
   );
 });
 
+test("parseOilQueryTokens expands '<' (and '<=', '>=', '>') upward across all oil classifications", () => {
+  // API S (petrol): sp<, API SP<, sn<, sn+<, sn plus<, space before <, >=sp, sp<=, Cyrillic СР<
+  const spUp = parseOilQueryTokens("5W-30 sp<");
+  assert.equal(spUp.length, 2);
+  assert.equal(spUp[0].key, "5w30");
+  assert.equal(spUp[0].atLeast, false);
+  assert.equal(spUp[1].key, "sp");
+  assert.equal(spUp[1].atLeast, true);
+  assert.equal(spUp[1].label, "API SP и выше");
+  assert.deepEqual(spUp[1].searchKeys, ["sp", "sq"]);
+  assert.deepEqual(spUp[1].scaleCodes, ["sp", "sq"]);
+  assert.deepEqual(spUp[1].expandedLabels, ["SP", "SQ"]);
+
+  const apiSpUp = parseOilQueryTokens("API SP<");
+  assert.deepEqual(apiSpUp[0].searchKeys, ["api:sp", "api:sq"]);
+  assert.equal(apiSpUp[0].label, "API SP и выше");
+
+  const snUp = parseOilQueryTokens("sn<");
+  assert.deepEqual(snUp[0].searchKeys, ["sn", "snplus", "sp", "sq"]);
+
+  const snPlusUp = parseOilQueryTokens("sn+<");
+  assert.deepEqual(snPlusUp[0].searchKeys, ["snplus", "sp", "sq"]);
+  assert.deepEqual(parseOilQueryTokens("API SN Plus<")[0].searchKeys, ["api:snplus", "api:sp", "api:sq"]);
+  assert.deepEqual(parseOilQueryTokens("sp <")[0].searchKeys, ["sp", "sq"]);
+  assert.deepEqual(parseOilQueryTokens("sp<=")[0].searchKeys, ["sp", "sq"]);
+  assert.deepEqual(parseOilQueryTokens(">=sp")[0].searchKeys, ["sp", "sq"]);
+  assert.deepEqual(parseOilQueryTokens(">= sp")[0].searchKeys, ["sp", "sq"]);
+  assert.deepEqual(parseOilQueryTokens("API >= SP")[0].searchKeys, ["api:sp", "api:sq"]);
+
+  // API C (diesel 4T): ch-4< excludes FA-4 (not backward compatible)
+  const ch4Up = parseOilQueryTokens("ch-4<");
+  assert.deepEqual(ch4Up[0].searchKeys, ["ch4", "ci4", "ci4+", "cj4", "ck4"]);
+  assert.equal(ch4Up[0].label, "API CH-4 и выше");
+  assert.deepEqual(parseOilQueryTokens("ci-4+<")[0].searchKeys, ["ci4+", "cj4", "ck4"]);
+  assert.deepEqual(parseOilQueryTokens("ck-4<")[0].searchKeys, ["ck4"]);
+  assert.deepEqual(parseOilQueryTokens("fa-4<")[0].searchKeys, ["fa4"]);
+
+  // API GL (gear): bare keys for index compatibility
+  const gl4Up = parseOilQueryTokens("API GL-4<");
+  assert.deepEqual(gl4Up[0].searchKeys, ["gl4", "gl4+", "gl5"]);
+  assert.equal(gl4Up[0].label, "API GL-4 и выше");
+  assert.deepEqual(gl4Up[0].scaleCodes, []);
+  assert.deepEqual(parseOilQueryTokens("gl-4<")[0].searchKeys, ["gl4", "gl4+", "gl5"]);
+
+  // Compound API slash: SP</CF and SP/CF<
+  const slash1 = parseOilQueryTokens("API SP</CF");
+  assert.deepEqual(slash1.map((t) => t.searchKeys), [["api:sp", "api:sq"], ["api:cf"]]);
+  const slash2 = parseOilQueryTokens("SP/CF<");
+  assert.deepEqual(slash2.map((t) => t.searchKeys), [["sp"], ["cf", "cf4", "cg4", "ch4", "ci4", "ci4+", "cj4", "ck4"]]);
+
+  // ILSAC: GF-5< excludes 0W-16 B-branch; GF-6B< -> GF-7B; generic GF-6< covers both
+  const gf5Up = parseOilQueryTokens("gf-5<");
+  assert.deepEqual(gf5Up[0].searchKeys, ["gf5", "gf6", "gf6a", "gf7", "gf7a"]);
+  assert.deepEqual(gf5Up[0].expandedLabels, ["GF-5", "GF-6A", "GF-7A"]);
+  assert.deepEqual(parseOilQueryTokens("ILSAC GF 6A<")[0].searchKeys, ["ilsac:gf6a", "ilsac:gf6", "ilsac:gf7a", "ilsac:gf7"]);
+  assert.deepEqual(parseOilQueryTokens("gf-6b<")[0].searchKeys, ["gf6b", "gf7b"]);
+  assert.deepEqual(parseOilQueryTokens("gf-6<")[0].searchKeys, ["gf6", "gf6a", "gf6b", "gf7", "gf7a", "gf7b"]);
+
+  // ACEA: backward-compatible progressions only (C3 has no upward successor!)
+  assert.deepEqual(parseOilQueryTokens("a1/b1<")[0].searchKeys, ["a1/b1", "a5/b5", "a7/b7"]);
+  assert.deepEqual(parseOilQueryTokens("ACEA A5/B5<")[0].searchKeys, ["acea:a5/b5", "acea:a7/b7"]);
+  assert.deepEqual(parseOilQueryTokens("a3/b3<")[0].searchKeys, ["a3/b3", "a3/b4"]);
+  assert.deepEqual(parseOilQueryTokens("ACEA A5<")[0].searchKeys, ["a5", "a7"]);
+  assert.deepEqual(parseOilQueryTokens("c5<")[0].searchKeys, ["c5", "c6"]);
+  assert.deepEqual(parseOilQueryTokens("e6<")[0].searchKeys, ["e6", "e8"]);
+  assert.deepEqual(parseOilQueryTokens("e9<")[0].searchKeys, ["e9", "e11"]);
+  const c3NoRange = parseOilQueryTokens("c3<");
+  assert.equal(c3NoRange[0].atLeast, false);
+  assert.deepEqual(c3NoRange[0].searchKeys, ["c3"]);
+
+  // JASO: 2T (FA..FD), 4T wet clutch (MA/MA1..MA2), DH (DH1..DH2); MB isolated
+  assert.deepEqual(parseOilQueryTokens("JASO FA<")[0].searchKeys, ["jaso:fa", "jaso:fb", "jaso:fc", "jaso:fd"]);
+  assert.deepEqual(parseOilQueryTokens("fb<")[0].searchKeys, ["fb", "fc", "fd"]);
+  assert.deepEqual(parseOilQueryTokens("ma1<")[0].searchKeys, ["ma1", "ma2"]);
+  assert.deepEqual(parseOilQueryTokens("ma<")[0].searchKeys, ["ma", "ma1", "ma2"]);
+  assert.deepEqual(parseOilQueryTokens("dh-1<")[0].searchKeys, ["dh1", "dh2"]);
+  assert.equal(parseOilQueryTokens("mb<")[0].atLeast, false);
+
+  // OEM chains: MB 229.x, GM dexos1, DEXRON
+  assert.deepEqual(parseOilQueryTokens("MB 229.51<")[0].searchKeys, ["mb229.51", "mb229.52"]);
+  assert.deepEqual(parseOilQueryTokens("229.31<")[0].searchKeys, ["229.31", "229.51", "229.52"]);
+  assert.deepEqual(parseOilQueryTokens("MB 229.3<")[0].searchKeys, ["mb229.3", "mb229.5"]);
+  assert.deepEqual(parseOilQueryTokens("GM dexos1 Gen 2<")[0].searchKeys, ["dexos1gen2", "dexos1gen3"]);
+  assert.deepEqual(parseOilQueryTokens("DEXRON III<")[0].searchKeys, ["dexroniii", "dexron3", "dexroniiig", "dexroniiih", "dexronvi", "dexron6"]);
+
+  // Lone operator produces no garbage tokens
+  assert.deepEqual(parseOilQueryTokens("<"), []);
+  assert.deepEqual(parseOilQueryTokens(">="), []);
+});
+
 test("isOilCategoryName matches oil categories and rejects oil filters/parts", () => {
   for (const ok of ["Масло", "Масла", "Моторное масло", "Моторные масла", "Трансмиссионное масло АКПП", "Масла ГУР"]) {
     assert.equal(isOilCategoryName(ok), true, `Expected true for "${ok}"`);
@@ -296,6 +386,43 @@ test("HTTP oil search and oilSpecs edit enforce v32 worker gate and round-trip o
     const applyBody = await applyRes.json();
     assert.equal(applyBody.updatedCount, 1);
     assert.equal(applyBody.failedCount, 0);
+
+    // Worker v34 must reject range oil query ("sp<") immediately with 503, while allowing exact oil query
+    assert.equal(await poll(34, 0), null);
+    const oldRangeRes = await req(`/api/nomenclature/stock?details=1&inventory=1&availability=available&searchMode=oil&q=${encodeURIComponent("5W-30 sp<")}`);
+    assert.equal(oldRangeRes.status, 503);
+    assert.match((await oldRangeRes.json()).message, /«и выше»/);
+
+    // Connect v35 worker and verify range oil query passes through cleanly
+    assert.equal(await poll(35, 0), null);
+    const rangePromise = req(`/api/nomenclature/stock?details=1&inventory=1&availability=available&searchMode=oil&navigation=0&q=${encodeURIComponent("5W-30 sp<")}`);
+    const rangeJob = await poll(35, 20);
+    assert.equal(rangeJob.options.searchMode, "oil");
+    assert.equal(rangeJob.query, "5w-30 sp<");
+    const completeRange = await req("/api/integration/1c/nomenclature/stock-results?nextStock=35", {
+      method: "POST",
+      ...json({
+        requestId: rangeJob.id,
+        leaseId: rangeJob.leaseId,
+        status: "completed",
+        hasMore: false,
+        lastSortValue: null,
+        totalCount: 1,
+        priceTypes: [],
+        products: [{
+          id: productId,
+          name: "Масло моторное ESP 5W-30 4л | MOBIL",
+          article: "154285",
+          quantity: 12,
+          incoming: { original: 0, replacement: 0 },
+          oilSpecs: { ...oilSpecs, api: "SQ" },
+        }],
+      }, headers),
+    });
+    assert.equal(completeRange.status, 200);
+    const rangeRes = await rangePromise;
+    assert.equal(rangeRes.status, 200);
+    assert.equal((await rangeRes.json()).products[0].oilSpecs.api, "SQ");
   } finally {
     await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH;

@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=oil-3";
+import { createStockTable } from "./nomenclature-stock-table.js?v=oil-4";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
@@ -8,7 +8,7 @@ import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
 import { openProductCard } from "./product-card.js?v=oil-3";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
-import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-3";
+import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-4";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -300,13 +300,15 @@ export function bootstrapNomenclatureStock() {
         const token = tokens[idx];
         const chip = document.createElement("button");
         chip.type = "button";
-        chip.className = `oil-query-chip oil-query-chip--${token.kind}`;
-        if (token.kind === "api" || token.kind === "ilsac") {
-          const bare = token.key.replace(/^(?:api|ilsac):/, "");
-          if (bare) {
-            chip.dataset.oilScale = bare;
-            chip.classList.add("oil-badge--has-scale");
-          }
+        chip.className = `oil-query-chip oil-query-chip--${token.kind}${token.atLeast ? " oil-query-chip--range" : ""}`;
+        if (token.atLeast && token.expandedLabels?.length) {
+          chip.title = token.expandedLabels.length > 1
+            ? `${token.label}: ${token.expandedLabels.join(", ")}`
+            : `${token.label} (максимальный класс шкалы)`;
+        }
+        if (token.scaleCodes?.length) {
+          chip.dataset.oilScale = token.scaleCodes.join(",");
+          chip.classList.add("oil-badge--has-scale");
         }
         chip.setAttribute("aria-label", `Убрать критерий ${token.label}`);
         const textSpan = document.createElement("span");
@@ -565,7 +567,7 @@ export function bootstrapNomenclatureStock() {
     input.placeholder = searchMode === "oem"
       ? "OEM-артикул"
       : searchMode === "oil"
-        ? "5W-30 C3 MB 229.51 (пробел, запятая или ;)"
+        ? "5W-30 SP< C3 MB 229.51 (знак < — класс и выше)"
         : "Название или артикул товара";
     input.setAttribute("aria-label", searchMode === "oem"
       ? "Поиск по OEM-артикулу"

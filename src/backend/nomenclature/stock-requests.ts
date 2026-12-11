@@ -46,7 +46,9 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const removeFromAllReplacement = options?.replacements?.action === "remove" && options.replacements.removeFromAll === true;
   const oilEdit = (options?.productEdit?.action === "update" || options?.productEdit?.action === "createProduct")
     && options.productEdit.oilSpecs !== undefined;
-  return options?.orderEdit ? 34
+  const oilRange = options?.searchMode === "oil" && /[<>]/.test(query);
+  return oilRange ? 35
+    : options?.orderEdit ? 34
     : options?.productEdit?.action === "bulkOilSpecsPreview"
     || options?.productEdit?.action === "bulkOilSpecsApply" ? 33
     : options?.searchMode === "oil" || options?.oilApprovedOnly || oilEdit ? 32

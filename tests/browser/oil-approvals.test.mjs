@@ -60,9 +60,9 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
     };
     const oilSpecs2 = {
       sae: "5W-30",
-      api: "SP, SN Plus",
+      api: "SQ",
       acea: "A5/B5",
-      ilsac: "GF-6A",
+      ilsac: "GF-7A",
       jaso: "",
       oemApprovals: "Ford WSS-M2C913-D",
       oemRecommendations: "Renault RN0700",
@@ -76,10 +76,10 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
       signal: workerAbort.signal,
     });
 
-    // Background mock 1C worker (v33)
+    // Background mock 1C worker (v35)
     workerLoop = (async () => {
       while (workerRunning) {
-        const res = await req("/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=33", {
+        const res = await req("/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=35", {
           headers,
           signal: workerAbort.signal,
         }).catch(() => null);
@@ -341,6 +341,28 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
     }
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".oil-scale-popover")?.hidden === true);
+
+    // Test "sp<" range chip ("API SP и выше"), multi-stage scale popover (SP + SQ), and row badge highlighting for SQ oil
+    await page.locator("#nomenclature-stock-query").fill("5W-30 sp<");
+    await page.waitForFunction(() => document.querySelectorAll("#nomenclature-oil-bar .oil-query-chip").length === 2);
+    const rangeChipTexts = await page.locator("#nomenclature-oil-bar .oil-query-chip span:first-child").allTextContents();
+    assert.deepEqual(rangeChipTexts, ["5W-30", "API SP и выше"]);
+    const spRangeChip = page.locator("#nomenclature-oil-bar .oil-query-chip--range");
+    assert.equal(await spRangeChip.count(), 1);
+    assert.equal(await spRangeChip.getAttribute("data-oil-scale"), "sp,sq");
+    await spRangeChip.hover();
+    await page.locator(".oil-scale-popover").waitFor({ state: "visible" });
+    assert.equal(await page.locator('.oil-scale-popover [data-scale-code="sp"].is-current').count(), 1);
+    assert.equal(await page.locator('.oil-scale-popover [data-scale-code="sq"].is-current').count(), 1);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "oil-range-tooltip-desktop.png"), fullPage: false });
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".oil-scale-popover")?.hidden === true);
+    await page.waitForFunction(() => document.querySelectorAll("#nomenclature-stock-rows tr").length === 2);
+    // Oil 2 has API SQ, which must be highlighted as matched for "sp<"
+    const row2Html = await page.locator("#nomenclature-stock-rows tr:nth-child(2)").innerHTML();
+    assert.ok(await page.locator("#nomenclature-stock-rows tr:nth-child(2) .oil-badge--std.is-matched").isVisible(), `Expected matched SQ badge in row 2, got: ${row2Html}`);
 
     // Restore query for product card test
     await page.locator("#nomenclature-stock-query").fill("5W-30 C3, MB 229.51");
