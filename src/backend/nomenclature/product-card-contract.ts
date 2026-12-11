@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseUuid } from "./contract.ts";
+import { parseOilSpecsResult } from "./oil-specs.ts";
 import { validCalendarDate } from "./incoming-contract.ts";
 import { parseStockDetails } from "./stock-details.ts";
 import { repairProductForUser } from "../repairs/repair-details.ts";
@@ -62,13 +63,15 @@ function parseDetails(fields: Record<string, unknown>) {
 }
 
 function parseCard(value: unknown) {
-  const fields = objectFields(value, ["name", "article", "brand", "brandId", "category", "categoryId", "unit", "stock", "stockDetails",
+  const fields = objectFields(value, ["name", "article", "brand", "brandId", "category", "categoryId", "isOilCategory", "oilSpecs", "unit", "stock", "stockDetails",
     ...detailFields, "period", "prices", "oem", "applicability", "replacements", "canEditReplacements", "canEditProduct", "detailsPending", "priceTypes", "defaultPriceTypes"]);
   const stock = number(fields.stock, 0);
   const dates = objectFields(fields.period, ["from", "to"]);
   if (fields.detailsPending !== undefined && typeof fields.detailsPending !== "boolean") return invalid();
   if (fields.canEditReplacements !== undefined && typeof fields.canEditReplacements !== "boolean") return invalid();
   if (fields.canEditProduct !== undefined && typeof fields.canEditProduct !== "boolean") return invalid();
+  if (fields.isOilCategory !== undefined && typeof fields.isOilCategory !== "boolean") return invalid();
+  const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsResult(fields.oilSpecs, invalid);
   const brandId = fields.brandId === undefined ? undefined : fields.brandId === null ? null : parseUuid(fields.brandId);
   const categoryId = fields.categoryId === undefined ? undefined : fields.categoryId === null ? null : parseUuid(fields.categoryId);
   return {
@@ -76,6 +79,8 @@ function parseCard(value: unknown) {
     ...(brandId === undefined ? {} : { brandId }),
     category: label(fields.category, 150),
     ...(categoryId === undefined ? {} : { categoryId }),
+    ...(fields.isOilCategory === undefined ? {} : { isOilCategory: fields.isOilCategory }),
+    ...(oilSpecs === undefined ? {} : { oilSpecs }),
     unit: label(fields.unit, 100), stock, stockDetails: parseStockDetails(fields.stockDetails, stock, invalid),
     ...parseDetails(fields),
     ...(fields.detailsPending === undefined ? {} : { detailsPending: fields.detailsPending }),

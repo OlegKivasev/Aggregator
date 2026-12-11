@@ -1,4 +1,4 @@
-import { openProductCard } from "./product-card.js?v=hid-scan-2";
+import { openProductCard } from "./product-card.js?v=oil-3";
 import { createCartToast } from "./cart-toast.js";
 
 let lookupToast = null;

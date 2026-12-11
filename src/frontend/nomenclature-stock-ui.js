@@ -1,12 +1,14 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=hid-scan-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=oil-3";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
+import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
-import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
-import { openProductCard } from "./product-card.js?v=hid-scan-1";
+import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
+import { openProductCard } from "./product-card.js?v=oil-3";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
+import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-3";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -33,6 +35,7 @@ export function bootstrapNomenclatureStock() {
   const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
   const createProductButton = document.querySelector("#nomenclature-create-open");
+  const oilImportOpenButton = document.querySelector("#nomenclature-oil-import-open");
   const brandsOpenButton = document.querySelector("#nomenclature-brands-open");
   const availabilityEnabled = document.querySelector("#nomenclature-availability-enabled");
   const availability = document.querySelector("#nomenclature-availability");
@@ -56,12 +59,15 @@ export function bootstrapNomenclatureStock() {
   const priceLabel = document.querySelector("#nomenclature-stock-price-label");
   const loadingCell = document.querySelector(".nomenclature-stock-loading-cell");
   const brand = document.querySelector("#nomenclature-oem-brand");
+  const oilApprovedToggle = document.querySelector("#nomenclature-oil-approved");
+  const oilBar = document.querySelector("#nomenclature-oil-bar");
   const settings = document.querySelector("#nomenclature-search-settings");
   const menu = document.querySelector("#nomenclature-search-menu");
   let searchMode = "text";
+  let oilApprovedOnly = false;
   let navigationLoaded = false;
   let requestNavigation = true;
-  const queries = { text: "", oem: "" };
+  const queries = { text: "", oem: "", oil: "" };
   const navigation = createNomenclatureNavigation(() => { query = normalize(input.value); restart(); });
   let totalCount;
   priceEnabled.disabled = true;
@@ -156,6 +162,16 @@ export function bootstrapNomenclatureStock() {
       }
     },
   });
+  const oilImportDialog = createNomenclatureOilImportDialog({
+    onApplied() {
+      if (active && loaded) {
+        query = normalize(input.value);
+        restart();
+      } else if (!active) {
+        loaded = false;
+      }
+    },
+  });
   createProductButton?.addEventListener("click", () => {
     openCreateNomenclatureDialog({
       initialQuery: input?.value?.trim() || "",
@@ -181,6 +197,9 @@ export function bootstrapNomenclatureStock() {
   });
   brandsOpenButton?.addEventListener("click", () => {
     brandsDialog.open(brandsOpenButton);
+  });
+  oilImportOpenButton?.addEventListener("click", () => {
+    oilImportDialog.open(oilImportOpenButton);
   });
   selectModeButton?.addEventListener("click", () => {
     selectionMode = !selectionMode;
@@ -238,6 +257,92 @@ export function bootstrapNomenclatureStock() {
   };
   const preloadDistance = 2000;
   const nearEnd = () => sentinel.getBoundingClientRect().top < window.innerHeight + preloadDistance;
+  const currentOilHighlightKeys = (rawQuery) => {
+    if (searchMode !== "oil") return null;
+    const tokens = parseOilQueryTokens(rawQuery);
+    const set = new Set();
+    for (const token of tokens) {
+      set.add(token.key);
+      for (const k of token.keys) set.add(k);
+    }
+    return set;
+  };
+  const renderOilBar = () => {
+    if (!oilBar) return;
+    oilBar.hidden = searchMode !== "oil";
+    if (searchMode !== "oil") {
+      oilBar.replaceChildren();
+      return;
+    }
+    const tokens = parseOilQueryTokens(input.value);
+    const fragment = document.createDocumentFragment();
+    if (!tokens.length) {
+      const hint = document.createElement("span");
+      hint.className = "nomenclature-oil-bar__hint";
+      hint.textContent = "Быстрый выбор вязкости:";
+      fragment.append(hint);
+      for (const grade of SAE_PRESETS) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "oil-preset-chip";
+        chip.textContent = grade;
+        chip.addEventListener("click", () => {
+          input.value = grade;
+          renderOilBar();
+          query = normalize(input.value);
+          restart();
+          input.focus();
+        });
+        fragment.append(chip);
+      }
+    } else {
+      for (let idx = 0; idx < tokens.length; idx += 1) {
+        const token = tokens[idx];
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = `oil-query-chip oil-query-chip--${token.kind}`;
+        if (token.kind === "api" || token.kind === "ilsac") {
+          const bare = token.key.replace(/^(?:api|ilsac):/, "");
+          if (bare) {
+            chip.dataset.oilScale = bare;
+            chip.classList.add("oil-badge--has-scale");
+          }
+        }
+        chip.setAttribute("aria-label", `Убрать критерий ${token.label}`);
+        const textSpan = document.createElement("span");
+        textSpan.textContent = token.label;
+        const removeSpan = document.createElement("span");
+        removeSpan.className = "oil-query-chip__remove";
+        removeSpan.setAttribute("aria-hidden", "true");
+        removeSpan.textContent = "×";
+        chip.append(textSpan, removeSpan);
+        chip.addEventListener("click", () => {
+          const remaining = tokens.filter((_, i) => i !== idx).map((item) => item.raw || item.label);
+          input.value = remaining.join(", ");
+          renderOilBar();
+          query = normalize(input.value);
+          restart();
+          input.focus();
+        });
+        fragment.append(chip);
+      }
+      if (tokens.length >= 2) {
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "oil-query-clear";
+        clearBtn.textContent = "Очистить";
+        clearBtn.addEventListener("click", () => {
+          input.value = "";
+          renderOilBar();
+          query = "";
+          restart();
+          input.focus();
+        });
+        fragment.append(clearBtn);
+      }
+    }
+    oilBar.replaceChildren(fragment);
+  };
   const buildParameters = (forQuery, forCursor, includeNavigation) => {
     const parameters = new URLSearchParams();
     parameters.set("details", "1"); parameters.set("inventory", "1"); parameters.set("availability", selectedAvailability());
@@ -262,6 +367,7 @@ export function bootstrapNomenclatureStock() {
     if (navigation.selected.category) parameters.set("category", navigation.selected.category);
     if (navigation.selected.group) parameters.set("group", navigation.selected.group);
     if (searchMode === "oem" && brand.value) parameters.set("oemBrand", brand.value);
+    if (searchMode === "oil" && oilApprovedOnly) parameters.set("oilApprovedOnly", "1");
     if (selectedPrice()) parameters.set("priceType", selectedPrice());
     if (forCursor) parameters.set("after", forCursor);
     if (forQuery) parameters.set("q", forQuery);
@@ -399,7 +505,7 @@ export function bootstrapNomenclatureStock() {
     ].filter(Boolean).join(" · ");
     requestNavigation = !navigationLoaded;
     loaded = false; savedScrollY = 0;
-    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount(), showPurchaseRecommendation()); identities.clear(); cursors.clear();
+    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount(), showPurchaseRecommendation(), currentOilHighlightKeys(query)); identities.clear(); cursors.clear();
     total = 0; nextCursor = null; blocked = false; table.hidden = !active;
     progress.textContent = "";
     priceHeading.hidden = !selectedPrice();
@@ -425,10 +531,11 @@ export function bootstrapNomenclatureStock() {
     } else void load(true);
   };
   const search = () => {
+    if (searchMode === "oil") renderOilBar();
     const nextQuery = normalize(input.value);
     if (nextQuery === query && !timer) return;
     loaded = false; savedScrollY = 0;
-    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount(), showPurchaseRecommendation()); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
+    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount(), showPurchaseRecommendation(), currentOilHighlightKeys(nextQuery)); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
     table.hidden = false; blocked = true;
     status.textContent = ""; progress.textContent = "";
     timer = setTimeout(() => { query = nextQuery; restart(); }, nextQuery ? 150 : 120);
@@ -453,11 +560,30 @@ export function bootstrapNomenclatureStock() {
     closeMenu();
     if (next === searchMode) return;
     queries[searchMode] = input.value; searchMode = next; input.value = queries[searchMode];
-    input.placeholder = searchMode === "oem" ? "OEM-артикул" : "Название или артикул товара";
-    input.setAttribute("aria-label", searchMode === "oem" ? "Поиск по OEM-артикулу" : "Поиск по наименованию или артикулу");
+    form.dataset.searchMode = searchMode;
+    input.maxLength = searchMode === "oil" ? 200 : 100;
+    input.placeholder = searchMode === "oem"
+      ? "OEM-артикул"
+      : searchMode === "oil"
+        ? "5W-30 C3 MB 229.51 (пробел, запятая или ;)"
+        : "Название или артикул товара";
+    input.setAttribute("aria-label", searchMode === "oem"
+      ? "Поиск по OEM-артикулу"
+      : searchMode === "oil"
+        ? "Поиск по допускам масла"
+        : "Поиск по наименованию или артикулу");
     brand.hidden = searchMode !== "oem";
+    if (oilApprovedToggle) oilApprovedToggle.hidden = searchMode !== "oil";
+    renderOilBar();
     for (const item of menu.querySelectorAll("[data-nomenclature-mode]")) item.setAttribute("aria-pressed", String(item.dataset.nomenclatureMode === searchMode));
     query = normalize(input.value); restart(); input.focus();
+  });
+  oilApprovedToggle?.addEventListener("click", () => {
+    oilApprovedOnly = !oilApprovedOnly;
+    oilApprovedToggle.setAttribute("aria-pressed", String(oilApprovedOnly));
+    oilApprovedToggle.classList.toggle("is-active", oilApprovedOnly);
+    query = normalize(input.value);
+    restart();
   });
   brand.addEventListener("change", () => { query = normalize(input.value); restart(); });
   retry.addEventListener("click", () => { if (!active || busy) return; blocked = false; void load(); });

@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseUuid } from "./contract.ts";
+import { parseOilSpecsResult, type OilSpecs } from "./oil-specs.ts";
 import { parsePricingStockMatches, type PricingStockMatch } from "./pricing-stock-contract.ts";
 import { parseStockNavigation, type StockNavigation } from "./stock-navigation.ts";
 import { parseIncomingDetails, type IncomingDetails } from "./incoming-contract.ts";
@@ -16,7 +17,7 @@ export const stockPageSize = 100;
 export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
-export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails }
+export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; oilSpecs?: OilSpecs }
 export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; repairStatus?: RepairStatusChangeResult; customers?: CustomersResult }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
@@ -37,12 +38,12 @@ export interface StockResult {
   customers?: CustomersResult;
 }
 
-export function parseStockQuery(value: unknown, preserveOrder = false): string {
-  if (typeof value !== "string" || value.length > 100 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) {
-    throw new NomenclatureError(400, "invalid_stock_query", "Поиск должен содержать не более 100 символов без переносов строк.");
+export function parseStockQuery(value: unknown, preserveOrder = false, maxLength = 100): string {
+  if (typeof value !== "string" || value.length > maxLength || /[\u0000-\u001f\u007f-\u009f]/.test(value)) {
+    throw new NomenclatureError(400, "invalid_stock_query", `Поиск должен содержать не более ${maxLength} символов без переносов строк.`);
   }
   const query = value.normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase("ru-RU");
-  if (query.length > 100) throw new NomenclatureError(400, "invalid_stock_query", "Поиск после нормализации должен содержать не более 100 символов.");
+  if (query.length > maxLength) throw new NomenclatureError(400, "invalid_stock_query", `Поиск после нормализации должен содержать не более ${maxLength} символов.`);
   if (preserveOrder) return query;
   const terms = [...new Set(query.split(" ").filter(Boolean))];
   return terms.sort().join(" ");
@@ -62,7 +63,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
   }
   const identities = new Set<string>();
   const products = data.products.map((value): StockProduct => {
-    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails"]);
+    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails", "oilSpecs"]);
     const id = parseUuid(item.id);
     if (identities.has(id) || typeof item.name !== "string" || !item.name.trim() || item.name.length > 500
       || typeof item.article !== "string" || item.article.length > 50
@@ -107,10 +108,13 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     }
     const stockDetails = item.stockDetails === undefined ? undefined : parseStockDetails(item.stockDetails, item.quantity,
       () => { throw new NomenclatureError(400, "invalid_stock", "Некорректная расшифровка остатка."); });
+    const oilSpecs = item.oilSpecs === undefined ? undefined : parseOilSpecsResult(item.oilSpecs,
+      () => { throw new NomenclatureError(400, "invalid_stock", "Некорректные допуски масла."); });
     return { id, name: item.name.trim(), article: item.article.trim(), quantity: item.quantity,
       ...(salesCount === undefined ? {} : { salesCount }),
       ...(purchaseRecommendation === undefined ? {} : { purchaseRecommendation }),
       ...(stockDetails === undefined ? {} : { stockDetails }),
+      ...(oilSpecs === undefined ? {} : { oilSpecs }),
       ...(nameMatches === undefined ? {} : { nameMatches }),
       ...(incoming === undefined ? {} : { incoming }), ...(price === undefined ? {} : { price }) };
   });

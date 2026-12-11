@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseBarcode, parseUuid } from "./contract.ts";
+import { parseOilSpecsInput, parseOilSpecsResult, type OilSpecs } from "./oil-specs.ts";
 import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 import type { ReplacementItem } from "./replacements-contract.ts";
 
@@ -6,6 +7,7 @@ export const brandSearchMaxResults = 50;
 export const categoriesMaxResults = 500;
 export const categoryRulesMaxCount = 500;
 export const bulkEditMaxItems = 50;
+export const bulkOilSpecsMaxItems = 100;
 export const splitMaxItems = 20;
 export const mergeMaxItems = 20;
 
@@ -187,6 +189,7 @@ export type ProductEditRequest =
     brandId: string | null;
     categoryId: string | null;
     applyNameToReplacements: boolean;
+    oilSpecs?: OilSpecs;
     actionId: string;
   }
   | {
@@ -272,7 +275,41 @@ export type ProductEditRequest =
     generateBarcode: boolean;
     integerOnly: boolean;
     purchasePrice?: number;
+    oilSpecs?: OilSpecs;
+  }
+  | {
+    action: "bulkOilSpecsPreview";
+    articles: string[];
+    productIds?: string[];
+  }
+  | {
+    action: "bulkOilSpecsApply";
+    actionId: string;
+    items: BulkOilSpecsApplyItemInput[];
   };
+
+export interface BulkOilSpecsPreviewMatch {
+  id: string;
+  name: string;
+  article: string;
+  searchKey: string;
+  brand: string;
+  category: string;
+  isOilCategory: boolean;
+  oilSpecs: OilSpecs;
+}
+
+export interface BulkOilSpecsApplyItemInput {
+  productId: string;
+  oilSpecs: OilSpecs;
+  onlyEmpty?: boolean;
+}
+
+export interface BulkOilSpecsApplyErrorItem {
+  productId: string;
+  name: string;
+  error: string;
+}
 
 export interface WriteOffReasonOption {
   id: string;
@@ -319,6 +356,7 @@ export interface CreateProductInput {
   generateBarcode: boolean;
   integerOnly: boolean;
   purchasePrice?: number;
+  oilSpecs?: OilSpecs;
 }
 
 export interface CreatedProductSummary {
@@ -364,6 +402,8 @@ export type ProductEditResult =
     brandId?: string | null;
     category?: string;
     categoryId?: string | null;
+    isOilCategory?: boolean;
+    oilSpecs?: OilSpecs;
     renamedReplacementsCount?: number;
     replacements?: ReplacementItem[];
     stock?: number;
@@ -374,6 +414,21 @@ export type ProductEditResult =
     ok: boolean;
     error?: string;
     updatedCount?: number;
+  }
+  | {
+    action: "bulkOilSpecsPreview";
+    ok: boolean;
+    error?: string;
+    matches?: BulkOilSpecsPreviewMatch[];
+  }
+  | {
+    action: "bulkOilSpecsApply";
+    ok: boolean;
+    error?: string;
+    updatedCount?: number;
+    unchangedCount?: number;
+    failedCount?: number;
+    errors?: BulkOilSpecsApplyErrorItem[];
   }
   | {
     action: "splitContext";
@@ -617,9 +672,10 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
   brandId: string | null;
   categoryId: string | null;
   applyNameToReplacements: boolean;
+  oilSpecs?: OilSpecs;
 } {
   const normalizedId = parseUuid(productId);
-  const fields = objectFields(body, ["name", "article", "brandId", "categoryId", "applyNameToReplacements"]);
+  const fields = objectFields(body, ["name", "article", "brandId", "categoryId", "applyNameToReplacements", "oilSpecs"]);
   if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
     throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 100 символов.");
   }
@@ -643,7 +699,8 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
   if (typeof applyNameToReplacements !== "boolean") {
     throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр переименования взаимозаменяемых товаров.");
   }
-  return { productId: normalizedId, name, article, brandId, categoryId, applyNameToReplacements };
+  const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsInput(fields.oilSpecs);
+  return { productId: normalizedId, name, article, brandId, categoryId, applyNameToReplacements, ...(oilSpecs === undefined ? {} : { oilSpecs }) };
 }
 
 export function parseBulkEditProductsInput(body: unknown): {
@@ -878,7 +935,7 @@ export function parseSplitProductInput(productId: string, body: unknown): {
 
 export function parseCreateProductInput(body: unknown): CreateProductInput {
   const fields = objectFields(body, [
-    "name", "article", "brandId", "categoryId", "barcode", "generateBarcode", "integerOnly", "purchasePrice",
+    "name", "article", "brandId", "categoryId", "barcode", "generateBarcode", "integerOnly", "purchasePrice", "oilSpecs",
   ]);
   if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
     throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 200 символов.");
@@ -918,6 +975,7 @@ export function parseCreateProductInput(body: unknown): CreateProductInput {
     }
     purchasePrice = Math.round(fields.purchasePrice * 100) / 100;
   }
+  const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsInput(fields.oilSpecs);
   return {
     name,
     article,
@@ -927,6 +985,7 @@ export function parseCreateProductInput(body: unknown): CreateProductInput {
     generateBarcode,
     integerOnly,
     ...(purchasePrice === undefined ? {} : { purchasePrice }),
+    ...(oilSpecs === undefined ? {} : { oilSpecs }),
   };
 }
 
@@ -1371,10 +1430,78 @@ export function parseLookupByPartRequest(params: URLSearchParams): { article: st
   return { article, brand, title };
 }
 
+export function parseBulkOilSpecsPreviewInput(value: unknown): { articles: string[]; productIds: string[] } {
+  const fields = objectFields(value, ["articles", "productIds"]);
+  const rawArticles = fields.articles === undefined ? [] : fields.articles;
+  const rawProductIds = fields.productIds === undefined ? [] : fields.productIds;
+  if (!Array.isArray(rawArticles) || rawArticles.length > bulkOilSpecsMaxItems) {
+    throw new NomenclatureError(400, "invalid_bulk_oil_specs", `Укажите не более ${bulkOilSpecsMaxItems} артикулов за один раз.`);
+  }
+  if (!Array.isArray(rawProductIds) || rawProductIds.length > bulkOilSpecsMaxItems) {
+    throw new NomenclatureError(400, "invalid_bulk_oil_specs", `Укажите не более ${bulkOilSpecsMaxItems} карточек за один раз.`);
+  }
+  const articles: string[] = [];
+  const seenArticles = new Set<string>();
+  for (const raw of rawArticles) {
+    const clean = text(raw, 100, true);
+    if (!clean) continue;
+    const key = clean.toUpperCase();
+    if (!seenArticles.has(key)) {
+      seenArticles.add(key);
+      articles.push(clean);
+    }
+  }
+  const productIds: string[] = [];
+  const seenIds = new Set<string>();
+  for (const raw of rawProductIds) {
+    const id = parseUuid(raw);
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      productIds.push(id);
+    }
+  }
+  if (articles.length === 0 && productIds.length === 0) {
+    throw new NomenclatureError(400, "invalid_bulk_oil_specs", "Укажите хотя бы один артикул или идентификатор товара.");
+  }
+  return { articles, productIds };
+}
+
+export function parseBulkOilSpecsApplyInput(value: unknown): { items: BulkOilSpecsApplyItemInput[] } {
+  const fields = objectFields(value, ["items"]);
+  if (!Array.isArray(fields.items) || fields.items.length === 0 || fields.items.length > bulkOilSpecsMaxItems) {
+    throw new NomenclatureError(400, "invalid_bulk_oil_specs", `Укажите от 1 до ${bulkOilSpecsMaxItems} товаров для обновления допусков.`);
+  }
+  const seen = new Set<string>();
+  const items: BulkOilSpecsApplyItemInput[] = [];
+  for (const entry of fields.items) {
+    const row = objectFields(entry, ["productId", "oilSpecs", "onlyEmpty"]);
+    const productId = parseUuid(row.productId);
+    if (seen.has(productId)) continue;
+    seen.add(productId);
+    const oilSpecs = parseOilSpecsInput(row.oilSpecs);
+    if (!oilSpecs) {
+      throw new NomenclatureError(400, "invalid_bulk_oil_specs", "Укажите объект допусков масла (oilSpecs) для каждой позиции.");
+    }
+    if (row.onlyEmpty !== undefined && typeof row.onlyEmpty !== "boolean") {
+      throw new NomenclatureError(400, "invalid_bulk_oil_specs", "Некорректный флаг onlyEmpty.");
+    }
+    items.push({
+      productId,
+      oilSpecs,
+      ...(row.onlyEmpty ? { onlyEmpty: true } : {}),
+    });
+  }
+  if (items.length === 0) {
+    throw new NomenclatureError(400, "invalid_bulk_oil_specs", "Список позиций для обновления пуст.");
+  }
+  return { items };
+}
+
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
-    "category", "categoryId", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
+    "category", "categoryId", "isOilCategory", "oilSpecs", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
+    "matches", "unchangedCount", "failedCount", "errors",
     "previousName", "updatedProductsCount",
     "product", "barcodes", "locations", "barcode", "status", "candidates",
     "duplicateConflict", "resortingDocumentNumber", "priceDocumentNumber", "movedQuantity", "sourceRemainingStock",
@@ -1531,6 +1658,8 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     });
     const stock = nonNegativeNumber(fields.stock);
     const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
+    if (fields.isOilCategory !== undefined && typeof fields.isOilCategory !== "boolean") return invalid();
+    const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsResult(fields.oilSpecs, invalid);
     return {
       action: "update",
       productId,
@@ -1541,6 +1670,8 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       brandId,
       category,
       categoryId,
+      ...(fields.isOilCategory === undefined ? {} : { isOilCategory: fields.isOilCategory }),
+      ...(oilSpecs === undefined ? {} : { oilSpecs }),
       renamedReplacementsCount: fields.renamedReplacementsCount as number,
       replacements,
       stock,
@@ -1998,6 +2129,62 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
         retailPrice,
       },
       ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+    };
+  }
+  if (action === "bulkOilSpecsPreview") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "bulkOilSpecsPreview", ok: false, ...(error ? { error } : {}) };
+    }
+    if (!Array.isArray(fields.matches) || fields.matches.length > 500) return invalid();
+    const matches: BulkOilSpecsPreviewMatch[] = fields.matches.map((entry) => {
+      const row = objectFields(entry, [
+        "id", "name", "article", "searchKey", "brand", "category", "isOilCategory", "oilSpecs",
+      ]);
+      return {
+        id: parseUuid(row.id),
+        name: text(row.name, 500, false),
+        article: text(row.article ?? "", 100, true),
+        searchKey: text(row.searchKey ?? "", 100, true),
+        brand: text(row.brand ?? "", 150, true),
+        category: text(row.category ?? "", 150, true),
+        isOilCategory: row.isOilCategory === true,
+        oilSpecs: parseOilSpecsResult(row.oilSpecs, invalid),
+      };
+    });
+    return { action: "bulkOilSpecsPreview", ok: true, matches };
+  }
+  if (action === "bulkOilSpecsApply") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "bulkOilSpecsApply", ok: false, ...(error ? { error } : {}) };
+    }
+    const updatedCount = Number(fields.updatedCount ?? 0);
+    const unchangedCount = Number(fields.unchangedCount ?? 0);
+    const failedCount = Number(fields.failedCount ?? 0);
+    if (!Number.isSafeInteger(updatedCount) || updatedCount < 0 || updatedCount > bulkOilSpecsMaxItems
+      || !Number.isSafeInteger(unchangedCount) || unchangedCount < 0 || unchangedCount > bulkOilSpecsMaxItems
+      || !Number.isSafeInteger(failedCount) || failedCount < 0 || failedCount > bulkOilSpecsMaxItems
+      || !Array.isArray(fields.errors) || fields.errors.length > bulkOilSpecsMaxItems) {
+      return invalid();
+    }
+    const errors: BulkOilSpecsApplyErrorItem[] = fields.errors.map((entry) => {
+      const row = objectFields(entry, ["productId", "name", "error"]);
+      return {
+        productId: parseUuid(row.productId),
+        name: text(row.name ?? "", 500, true),
+        error: text(row.error ?? "Не удалось сохранить.", 500, false),
+      };
+    });
+    return {
+      action: "bulkOilSpecsApply",
+      ok: true,
+      updatedCount,
+      unchangedCount,
+      failedCount,
+      errors,
     };
   }
   return invalid();

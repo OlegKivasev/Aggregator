@@ -14,8 +14,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=repairs-split-3" />
-    <link rel="stylesheet" href="/product-card.css?v=hid-scan-2" />
+    <link rel="stylesheet" href="/styles.css?v=oil-4" />
+    <link rel="stylesheet" href="/product-card.css?v=oil-3" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
     <link rel="stylesheet" href="/repair-order.css?v=repairs-redesign-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
@@ -476,6 +476,7 @@
           <h2 id="nomenclature-title">Номенклатура</h2>
           <div class="nomenclature-header-actions">
             <button type="button" class="btn btn-primary nomenclature-create-button" id="nomenclature-create-open">+ Создать товар</button>
+            <button type="button" class="btn btn-light nomenclature-oil-import-button" id="nomenclature-oil-import-open">Импорт допусков</button>
             <button type="button" class="btn btn-light nomenclature-brands-button" id="nomenclature-brands-open">Бренды</button>
           </div>
         </header>
@@ -534,17 +535,20 @@
               <input id="nomenclature-stock-query" type="search" maxlength="100" placeholder="Название или артикул товара" autocomplete="off" enterkeyhint="search" aria-controls="nomenclature-stock-rows">
               <label class="visually-hidden" for="nomenclature-oem-brand">Бренд OEM</label>
               <select id="nomenclature-oem-brand" aria-label="Бренд OEM" hidden><option value="">Все бренды OEM</option></select>
+              <button type="button" id="nomenclature-oil-approved" class="nomenclature-oil-approved-toggle" aria-pressed="false" title="Показывать только масла с официальным допуском автопроизводителя (Approved)" hidden>Только Approved</button>
             </form>
             <div class="nomenclature-search-settings">
               <button type="button" class="nomenclature-tool" id="nomenclature-search-settings" aria-label="Настройки поиска" title="Настройки поиска" aria-expanded="false" aria-controls="nomenclature-search-menu"><img src="/nomenclature-search.png" alt=""></button>
               <div class="nomenclature-search-menu card" id="nomenclature-search-menu" hidden>
                 <button type="button" class="garage-vehicles__button" data-nomenclature-mode="text" aria-pressed="true">Обычный поиск</button>
                 <button type="button" class="garage-vehicles__button" data-nomenclature-mode="oem" aria-pressed="false">Поиск по OEM-артикулу</button>
+                <button type="button" class="garage-vehicles__button" data-nomenclature-mode="oil" aria-pressed="false">Поиск по допускам масла</button>
               </div>
             </div>
             <button type="button" class="nomenclature-tool" id="nomenclature-stock-refresh" aria-label="Обновить список" title="Обновить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/></svg></button>
           </div>
         </div>
+        <div class="nomenclature-oil-bar" id="nomenclature-oil-bar" hidden aria-label="Критерии подбора масла"></div>
         <p class="nomenclature-feedback" id="nomenclature-feedback" role="status" aria-live="polite"></p>
         <div class="nomenclature-result" id="nomenclature-result" hidden>
           <label for="nomenclature-code">Штрихкод</label>
@@ -1420,6 +1424,47 @@
         </div>
       </header>
       <div class="product-card-content" id="nomenclature-merge-body"></div>
+    </dialog>
+
+    <dialog class="supplier-note-dialog nomenclature-oil-import-dialog" id="nomenclature-oil-import-dialog" aria-labelledby="nomenclature-oil-import-title">
+      <div class="nomenclature-oil-import-dialog__inner">
+        <header class="nomenclature-oil-import-dialog__header">
+          <div>
+            <h2 id="nomenclature-oil-import-title">Массовый импорт допусков масла</h2>
+            <p class="nomenclature-oil-import-dialog__sub">Вставьте JSON или таблицу из Excel (до 100 артикулов за раз) — мы сверим карточки в 1С перед записью.</p>
+          </div>
+          <button type="button" class="btn btn-light" id="nomenclature-oil-import-close">Закрыть</button>
+        </header>
+
+        <div id="nomenclature-oil-import-input-step" class="oil-import-step">
+          <div class="oil-import-toolbar">
+            <button type="button" class="btn btn-light" id="nomenclature-oil-import-example">Вставить пример</button>
+            <button type="button" class="btn btn-light" id="nomenclature-oil-import-clear">Очистить</button>
+          </div>
+          <label class="visually-hidden" for="nomenclature-oil-import-text">Список допусков масла</label>
+          <textarea id="nomenclature-oil-import-text" class="oil-import-textarea" rows="11" spellcheck="false" placeholder='[{"articles": ["2255948", "2255947"], "sae": "5W-40", "api": "SP, CF", "acea": "A3/B4", "oemRecommendations": "MB 229.5, VW 502.00, VW 505.00"}]&#10;&#10;Или вставьте строки из Excel (разделитель Tab или «;»):&#10;Артикул	SAE	API	ACEA	ILSAC	JASO	Approved	Meets'></textarea>
+          <p id="nomenclature-oil-import-parse-status" class="oil-import-status" role="status" aria-live="polite"></p>
+          <div class="supplier-note-actions">
+            <button type="button" class="btn btn-primary" id="nomenclature-oil-import-preview" disabled>Проверить в 1С</button>
+          </div>
+        </div>
+
+        <div id="nomenclature-oil-import-preview-step" class="oil-import-step" hidden>
+          <div class="oil-import-preview-controls">
+            <div id="nomenclature-oil-import-summary" class="oil-import-kpis"></div>
+            <label class="oil-import-only-empty">
+              <input type="checkbox" id="nomenclature-oil-import-only-empty">
+              <span>Заполнять только пустые поля (не перезаписывать уже указанные)</span>
+            </label>
+          </div>
+          <div id="nomenclature-oil-import-list" class="oil-import-list" role="list" aria-label="Предпросмотр допусков масла"></div>
+          <p id="nomenclature-oil-import-status" class="oil-import-status" role="status" aria-live="polite"></p>
+          <div class="supplier-note-actions">
+            <button type="button" class="btn btn-light" id="nomenclature-oil-import-back">← Изменить список</button>
+            <button type="button" class="btn btn-primary" id="nomenclature-oil-import-apply" disabled>Записать в 1С</button>
+          </div>
+        </div>
+      </div>
     </dialog>
 
     <dialog class="supplier-note-dialog nomenclature-brands-dialog" id="nomenclature-brands-dialog" aria-labelledby="nomenclature-brands-title">

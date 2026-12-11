@@ -2,6 +2,7 @@ import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v
 import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
+import { createOilSpecsEditor, isOilCategoryName } from "./oil-specs.js?v=oil-3";
 
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -187,7 +188,15 @@ export function openCreateNomenclatureDialog({
   catSelect.append(emptyCatOpt);
   catField.append(catHead, catSelect);
 
-  mainCard.append(nameField, topGrid, catField);
+  const oilEditor = createOilSpecsEditor(null, { idPrefix: "product-create-oil" });
+  oilEditor.setVisible(false);
+  const syncOilEditorVisibility = () => {
+    const selectedName = catSelect.selectedOptions[0]?.textContent || "";
+    const matchedName = catAutoHint.textContent.replace(/^Подобрано автоматически:\s*/, "");
+    oilEditor.setVisible(isOilCategoryName(selectedName) || isOilCategoryName(matchedName) || oilEditor.hasAny());
+  };
+
+  mainCard.append(nameField, topGrid, catField, oilEditor.element);
 
   // Card 2: Штрихкод и цена
   const extraCard = el("section", undefined, "product-receipt-card");
@@ -349,6 +358,7 @@ export function openCreateNomenclatureDialog({
     } else {
       catAutoHint.textContent = "";
     }
+    syncOilEditorVisibility();
   };
 
   nameInput.addEventListener("input", () => {
@@ -358,6 +368,7 @@ export function openCreateNomenclatureDialog({
   catSelect.addEventListener("change", () => {
     manualCategorySelected = Boolean(catSelect.value);
     catAutoHint.textContent = "";
+    syncOilEditorVisibility();
   });
 
   // Footer actions
@@ -413,6 +424,7 @@ export function openCreateNomenclatureDialog({
           generateBarcode: !barcode && genBarcodeCheck.checked,
           integerOnly: intOnlyCheck.checked,
           ...(purchasePrice === undefined ? {} : { purchasePrice }),
+          ...(oilEditor.isVisible() && oilEditor.hasAny() ? { oilSpecs: oilEditor.getValue() } : {}),
         }),
         signal: controller.signal,
       });

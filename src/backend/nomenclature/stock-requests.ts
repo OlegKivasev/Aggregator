@@ -30,6 +30,7 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.productEdit?.action === "writeOffProduct"
       || options?.productEdit?.action === "serviceExpenseProduct"
       || options?.productEdit?.action === "createProduct"
+      || options?.productEdit?.action === "bulkOilSpecsApply"
       || options?.supplierOrders?.view === "updateProduct"
       || options?.supplierOrders?.view === "removeProduct" ? splitProductTtl
     : ttl;
@@ -39,7 +40,12 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const view = options?.productCard?.view;
   const barcodeReplacement = options?.replacements?.action === "add" && "barcode" in options.replacements;
   const removeFromAllReplacement = options?.replacements?.action === "remove" && options.replacements.removeFromAll === true;
-  return options?.customers ? 31
+  const oilEdit = (options?.productEdit?.action === "update" || options?.productEdit?.action === "createProduct")
+    && options.productEdit.oilSpecs !== undefined;
+  return options?.productEdit?.action === "bulkOilSpecsPreview"
+    || options?.productEdit?.action === "bulkOilSpecsApply" ? 33
+    : options?.searchMode === "oil" || options?.oilApprovedOnly || oilEdit ? 32
+    : options?.customers ? 31
     : options?.productEdit?.action === "createProduct"
     || options?.repairStatus ? 30
     : options?.productEdit?.action === "writeOffContext"
