@@ -360,8 +360,8 @@ export function createCustomerHistoryPanel(container, {
       ? [
         ["Номенклатура", "ch-col-name"],
         ...(!hideArticles ? [["Артикул", "ch-col-art"]] : []),
-        ["Кол-во", "is-num ch-col-qty"],
         ["Цена", "is-num ch-col-price"],
+        ["Кол-во", "is-num ch-col-qty"],
         ["Сумма", "is-num ch-col-total"],
         ["Дата и заказ", "ch-col-doc", true],
         ...(showContractCol ? [["Договор", "ch-col-contract"]] : []),
@@ -369,8 +369,8 @@ export function createCustomerHistoryPanel(container, {
       : [
         ["Наименование", "ch-col-name"],
         ...(showPerformerCol ? [["Исполнитель", "ch-col-perf"]] : []),
-        ["Кол-во", "is-num ch-col-qty"],
         ["Цена", "is-num ch-col-price"],
+        ["Кол-во", "is-num ch-col-qty"],
         ["Сумма", "is-num ch-col-total"],
         ["Дата и заказ", "ch-col-doc", true],
         ...(showContractCol ? [["Договор", "ch-col-contract"]] : []),
@@ -444,19 +444,19 @@ export function createCustomerHistoryPanel(container, {
         tr.append(perfTd);
       }
 
-      const qtyTd = el("td", undefined, "is-num");
-      qtyTd.append(el("span", "Кол-во:", "customer-mobile-label"), document.createTextNode(numberFmt.format(row.quantity)));
-      tr.append(qtyTd);
-
-      const priceTd = el("td", undefined, "is-num");
+      const priceTd = el("td", undefined, "is-num ch-col-price");
       priceTd.append(el("span", "Цена:", "customer-mobile-label"), document.createTextNode(tableMoneyFmt.format(row.unitPrice)));
       tr.append(priceTd);
 
-      const totalTd = el("td", undefined, "is-num");
+      const qtyTd = el("td", undefined, "is-num ch-col-qty");
+      qtyTd.append(el("span", "Кол-во:", "customer-mobile-label"), document.createTextNode(numberFmt.format(row.quantity)));
+      tr.append(qtyTd);
+
+      const totalTd = el("td", undefined, "is-num ch-col-total");
       totalTd.append(el("span", "Сумма:", "customer-mobile-label"), el("strong", tableMoneyFmt.format(row.total)));
       tr.append(totalTd);
 
-      const docTd = el("td");
+      const docTd = el("td", undefined, "ch-col-doc");
       docTd.append(el("span", "Дата и заказ:", "customer-mobile-label"));
       const docCell = el("div", undefined, "customer-history-doc-cell");
       const docTop = el("div", undefined, "customer-history-doc-top");

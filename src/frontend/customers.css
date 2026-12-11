@@ -962,6 +962,16 @@
   white-space: nowrap;
 }
 
+.customer-history-table thead th.ch-col-total,
+.customer-history-table tbody td.ch-col-total {
+  padding-right: 20px;
+}
+
+.customer-history-table thead th.ch-col-doc,
+.customer-history-table tbody td.ch-col-doc {
+  padding-left: 18px;
+}
+
 .customer-history-table tbody td {
   padding: 9px 11px;
   border-bottom: 1px solid #edf2f7;
@@ -1461,13 +1471,23 @@
     font-size: 11.5px;
   }
 
-  .customer-history-table .ch-col-name { width: 32%; }
+  .customer-history-table thead th.ch-col-total,
+  .customer-history-table tbody td.ch-col-total {
+    padding-right: 14px;
+  }
+
+  .customer-history-table thead th.ch-col-doc,
+  .customer-history-table tbody td.ch-col-doc {
+    padding-left: 14px;
+  }
+
+  .customer-history-table .ch-col-name { width: 30%; }
   .customer-history-table .ch-col-art { width: 15%; }
   .customer-history-table .ch-col-perf { width: 16%; }
-  .customer-history-table .ch-col-qty { width: 8%; }
   .customer-history-table .ch-col-price { width: 11%; }
-  .customer-history-table .ch-col-total { width: 13%; }
-  .customer-history-table .ch-col-doc { width: 21%; }
+  .customer-history-table .ch-col-qty { width: 8%; }
+  .customer-history-table .ch-col-total { width: 14%; }
+  .customer-history-table .ch-col-doc { width: 22%; }
   .customer-history-table .ch-col-contract { width: 15%; }
 
   .customer-history-name-cell {

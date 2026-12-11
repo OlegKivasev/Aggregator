@@ -1,13 +1,13 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=customers-3";
+import { createRepairOrderView } from "./repair-order-view.js?v=customers-4";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
   formatDocumentFullTitle,
   formatShortDocDate,
   formatShortDocNumber,
-} from "./customer-history-view.js?v=customers-3";
+} from "./customer-history-view.js?v=customers-4";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],

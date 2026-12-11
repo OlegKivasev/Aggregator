@@ -2,7 +2,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productCardButton } from "./product-card.js?v=hid-scan-2";
 import { productRowActions } from "./product-row-actions.js";
-import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-3";
+import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
