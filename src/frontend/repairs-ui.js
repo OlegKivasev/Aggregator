@@ -1,6 +1,6 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=customers-4";
+import { createRepairOrderView } from "./repair-order-view.js?v=order-edit-1";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -53,6 +53,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     archiveMoreWrap: document.querySelector("#repairs-archive-more-wrap"),
     archiveMoreLoading: document.querySelector("#repairs-archive-more-loading"),
     archiveMoreButton: document.querySelector("#repairs-archive-more"),
+    openOrdersView: document.querySelector("#repairs-open-orders-view"),
+    openOrdersTableWrap: document.querySelector("#repairs-open-orders-table-wrap"),
+    openOrdersRows: document.querySelector("#repairs-open-orders-rows"),
+    openOrdersLoading: document.querySelector("#repairs-open-orders-loading"),
+    openOrdersMoreWrap: document.querySelector("#repairs-open-orders-more-wrap"),
+    openOrdersMoreLoading: document.querySelector("#repairs-open-orders-more-loading"),
+    openOrdersMoreButton: document.querySelector("#repairs-open-orders-more"),
     dateSortHeader: document.querySelector("#repairs-active-table-wrap .repairs-date-header"),
     dateSortButton: document.querySelector("#repairs-date-sort"),
     mobileDateSortButton: document.querySelector("#repairs-mobile-date-sort"),
@@ -151,6 +158,40 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const orderView = createRepairOrderView(productPricing, {
     onStatusChange: changeRepairStatus,
     onOpenCustomerHistory,
+    onOrderUpdated({ documentId, documentType, card: updatedCard, draftsCount, missingDraftsCount }) {
+      if (documentType === "order") {
+        if (openOrdersItems.length) {
+          openOrdersItems = openOrdersItems.map((item) => {
+            if (item.documentId !== documentId) return item;
+            return {
+              ...item,
+              ...(updatedCard && typeof updatedCard.total === "number" ? { total: updatedCard.total } : {}),
+              ...(updatedCard && typeof updatedCard.status === "string" ? { status: updatedCard.status } : {}),
+              ...(typeof draftsCount === "number" ? { draftsCount } : {}),
+              ...(typeof missingDraftsCount === "number" ? { missingDraftsCount } : {}),
+            };
+          });
+          if (view.mode === "orders") renderOpenOrdersRows();
+        }
+      } else if (Array.isArray(view.repairs)) {
+        view.repairs = view.repairs.map((item) => {
+          if (item.documentId !== documentId) return item;
+          const next = updatedCard && typeof updatedCard.vehicleName === "string"
+            ? { ...item, ...updatedCard }
+            : { ...item };
+          if (typeof draftsCount === "number") {
+            if (draftsCount > 0) next.draftsCount = draftsCount;
+            else delete next.draftsCount;
+          }
+          if (typeof missingDraftsCount === "number") {
+            if (missingDraftsCount > 0) next.missingDraftsCount = missingDraftsCount;
+            else delete next.missingDraftsCount;
+          }
+          return next;
+        });
+        if (view.mode === "active") renderRows();
+      }
+    },
   });
   const archiveHistoryDialog = createRepairHistoryDialog({ productPricing });
   const archiveDocDialog = createCustomerDocumentDialog({
@@ -193,6 +234,17 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   let archiveController = null;
   let archiveDebounce = null;
   let lastArchiveQueryKey = null;
+
+  // Open customer orders state (loaded on-demand when user switches to «Заказы покупателя»)
+  let openOrdersLoaded = false;
+  let openOrdersLoading = false;
+  let openOrdersAutoLoadPaused = false;
+  let openOrdersItems = [];
+  let openOrdersHasMore = false;
+  let openOrdersTotalCount = null;
+  let openOrdersController = null;
+  let openOrdersDebounce = null;
+  let lastOpenOrdersQueryKey = null;
   const archiveMoneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
   const initialAuthState = window.aggregatorAuthState;
@@ -222,7 +274,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
 
   const scheduleRefresh = () => {
     clearRefreshTimer();
-    if (!document.hidden && view.mode !== "archive") {
+    if (!document.hidden && view.mode === "active") {
       refreshTimer = window.setTimeout(() => { void refresh({ background: true }); }, 10_000);
     }
   };
@@ -403,6 +455,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
           || /[\u0000-\u001f\u007f-\u009f]/u.test(card[field])))
       || !validReadiness(card.goodsReadiness) || fresh && !card.goodsReadiness
       || card.urgentReturnDays !== undefined && (!Number.isSafeInteger(card.urgentReturnDays) || card.urgentReturnDays < 0 || card.urgentReturnDays > 5)
+      || card.draftsCount !== undefined && (!Number.isSafeInteger(card.draftsCount) || card.draftsCount < 0)
+      || card.missingDraftsCount !== undefined && (!Number.isSafeInteger(card.missingDraftsCount) || card.missingDraftsCount < 0)
       || !validPayment(card) || !validPaymentOptions(card.paymentOptions)
       || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(card.date))) {
       throw new Error("Invalid repairs response");
@@ -452,7 +506,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     }
     if (view.mobileDateSortButton) {
       view.mobileDateSortButton.textContent = `Дата ${arrow}`;
-      view.mobileDateSortButton.hidden = view.mode === "archive";
+      view.mobileDateSortButton.hidden = view.mode !== "active";
     }
   };
 
@@ -493,6 +547,16 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       contact.className = `${className} repairs-contact`;
       contact.textContent = card[field];
       vehicleCell.append(contact);
+    }
+    if (card.draftsCount > 0) {
+      const draftPill = document.createElement("span");
+      draftPill.className = card.missingDraftsCount > 0
+        ? "repairs-draft-pill repairs-draft-pill--missing"
+        : "repairs-draft-pill";
+      draftPill.textContent = card.missingDraftsCount > 0
+        ? `Черновики: ${card.draftsCount} (нет в базе: ${card.missingDraftsCount})`
+        : `Черновики: ${card.draftsCount}`;
+      vehicleCell.append(draftPill);
     }
     row.append(vehicleCell, dateCell(card.date));
     for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status", field));
@@ -998,17 +1062,294 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     });
   };
 
+  // --- Unfinished Customer Orders («Заказы покупателя») ---
+  const openOrdersQueryKey = () => [view.search.value.trim(), view.clientFilter].join("|");
+
+  const renderOpenOrdersRows = () => {
+    if (!view.openOrdersRows) return;
+    if (view.openOrdersLoading) view.openOrdersLoading.hidden = true;
+    if (view.openOrdersMoreLoading) view.openOrdersMoreLoading.hidden = true;
+    if (typeof openOrdersTotalCount === "number") {
+      view.count.textContent = String(openOrdersTotalCount);
+      view.count.hidden = false;
+    } else {
+      view.count.hidden = true;
+    }
+    if (!openOrdersItems.length) {
+      const row = document.createElement("tr");
+      row.className = "results-table__empty";
+      const cell = document.createElement("td");
+      cell.colSpan = 4;
+      cell.textContent = view.search.value.trim() || view.clientFilter !== "all"
+        ? "По текущему отбору незавершённых заказов покупателя не найдено."
+        : "Незавершённых заказов покупателя сейчас нет.";
+      row.append(cell);
+      view.openOrdersRows.replaceChildren(row);
+      if (view.openOrdersMoreWrap) view.openOrdersMoreWrap.hidden = true;
+      if (view.openOrdersMoreButton) view.openOrdersMoreButton.hidden = true;
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const item of openOrdersItems) {
+      const tr = document.createElement("tr");
+      tr.className = "repairs-archive-row repairs-open-order-row";
+      tr.dataset.openOrderDocumentId = item.documentId;
+
+      // Покупатель и договор
+      const nameTd = document.createElement("td");
+      nameTd.className = "repairs-archive-cell-name";
+      const primaryText = item.isLegalEntity
+        ? (item.contractName || item.customerName || "—")
+        : (item.customerName || "—");
+      const { name: vName, plate } = splitRepairVehicleName(primaryText);
+      const nameLine = document.createElement("div");
+      nameLine.className = "repairs-archive-name-line";
+      const buyerBtn = document.createElement("button");
+      buyerBtn.type = "button";
+      buyerBtn.className = "repair-order-link";
+      buyerBtn.setAttribute("aria-haspopup", "dialog");
+      buyerBtn.textContent = vName || primaryText;
+      buyerBtn.addEventListener("click", () => orderView.openCustomerOrder(item, buyerBtn));
+      nameLine.append(buyerBtn);
+      if (plate) {
+        const plateSpan = document.createElement("span");
+        plateSpan.className = "repairs-vehicle-plate";
+        plateSpan.textContent = plate;
+        nameLine.append(plateSpan);
+      }
+      nameTd.append(nameLine);
+      if (item.isLegalEntity && item.customerName && item.customerName !== primaryText) {
+        const cp = document.createElement("div");
+        cp.className = "repairs-counterparty panel__meta";
+        cp.textContent = item.customerName;
+        nameTd.append(cp);
+      }
+      if (item.draftsCount > 0) {
+        const draftPill = document.createElement("span");
+        draftPill.className = item.missingDraftsCount > 0
+          ? "repairs-draft-pill repairs-draft-pill--missing"
+          : "repairs-draft-pill";
+        draftPill.textContent = item.missingDraftsCount > 0
+          ? `Черновики: ${item.draftsCount} (нет в базе: ${item.missingDraftsCount})`
+          : `Черновики: ${item.draftsCount}`;
+        nameTd.append(draftPill);
+      }
+
+      // Дата и номер
+      const docTd = document.createElement("td");
+      docTd.className = "repairs-archive-cell-doc";
+      const dateEl = document.createElement("div");
+      dateEl.className = "repairs-archive-date";
+      dateEl.textContent = formatShortDocDate(item.date);
+      const docLine = document.createElement("div");
+      docLine.className = "repairs-archive-order-line";
+      const typeBadge = document.createElement("span");
+      typeBadge.className = "repairs-archive-doc-badge repairs-archive-doc-badge--order";
+      typeBadge.textContent = "Заказ";
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "repair-order-link repairs-archive-order-num";
+      openBtn.setAttribute("aria-haspopup", "dialog");
+      const shortNum = formatShortDocNumber(item.number);
+      openBtn.textContent = `№ ${shortNum || item.number}`;
+      openBtn.addEventListener("click", () => orderView.openCustomerOrder(item, openBtn));
+      docLine.append(typeBadge, openBtn);
+      docTd.append(dateEl, docLine);
+
+      // Статус
+      const statusTd = document.createElement("td");
+      statusTd.className = "repairs-open-order-cell-status";
+      const statusPill = document.createElement("span");
+      statusPill.className = "repairs-open-order-status";
+      statusPill.textContent = item.status || "—";
+      statusTd.append(statusPill);
+      if (item.responsibleFio) {
+        const resp = document.createElement("div");
+        resp.className = "panel__meta";
+        resp.textContent = item.responsibleFio;
+        statusTd.append(resp);
+      }
+
+      // Сумма
+      const totalTd = document.createElement("td");
+      totalTd.className = "is-num repairs-archive-cell-total";
+      const totalLabel = document.createElement("span");
+      totalLabel.className = "customer-mobile-label";
+      totalLabel.textContent = "Сумма:";
+      const totalStrong = document.createElement("strong");
+      totalStrong.textContent = archiveMoneyFmt.format(item.total || 0);
+      totalTd.append(totalLabel, totalStrong);
+
+      tr.append(nameTd, docTd, statusTd, totalTd);
+      tr.addEventListener("click", (event) => {
+        if (event.target.closest("button, a")) return;
+        orderView.openCustomerOrder(item, buyerBtn);
+      });
+      frag.append(tr);
+    }
+    view.openOrdersRows.replaceChildren(frag);
+    if (view.openOrdersLoading) view.openOrdersLoading.hidden = true;
+    if (view.openOrdersMoreLoading) view.openOrdersMoreLoading.hidden = true;
+    if (view.openOrdersMoreButton) view.openOrdersMoreButton.hidden = !openOrdersHasMore;
+    if (view.openOrdersMoreWrap) view.openOrdersMoreWrap.hidden = !openOrdersHasMore;
+    scheduleOpenOrdersAutoLoadCheck();
+  };
+
+  const showOpenOrdersSearching = () => {
+    openOrdersItems = [];
+    openOrdersHasMore = false;
+    openOrdersTotalCount = null;
+    openOrdersAutoLoadPaused = false;
+    if (view.mode !== "orders") return;
+    view.openOrdersRows?.replaceChildren();
+    if (view.openOrdersTableWrap) view.openOrdersTableWrap.scrollTop = 0;
+    view.count.hidden = true;
+    if (view.openOrdersMoreWrap) view.openOrdersMoreWrap.hidden = true;
+    if (view.openOrdersMoreLoading) view.openOrdersMoreLoading.hidden = true;
+    if (view.openOrdersMoreButton) view.openOrdersMoreButton.hidden = true;
+    if (view.openOrdersLoading) view.openOrdersLoading.hidden = false;
+    view.feedback.textContent = "";
+    delete view.feedback.dataset.tone;
+  };
+
+  const maybeAutoLoadOpenOrders = () => {
+    if (
+      view.mode !== "orders"
+      || !active
+      || !openOrdersHasMore
+      || openOrdersLoading
+      || openOrdersAutoLoadPaused
+      || openOrdersDebounce
+      || !openOrdersItems.length
+    ) return;
+    const scroller = view.openOrdersTableWrap;
+    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 320) {
+        void loadOpenOrders({ append: true });
+      }
+      return;
+    }
+    if (!view.openOrdersMoreWrap || view.openOrdersMoreWrap.hidden) return;
+    const moreRect = view.openOrdersMoreWrap.getBoundingClientRect();
+    if (moreRect.height > 0 && moreRect.top <= window.innerHeight + 320) {
+      void loadOpenOrders({ append: true });
+    }
+  };
+
+  const scheduleOpenOrdersAutoLoadCheck = () => {
+    if (!openOrdersHasMore || openOrdersLoading || openOrdersAutoLoadPaused || openOrdersDebounce || !openOrdersItems.length) return;
+    requestAnimationFrame(() => maybeAutoLoadOpenOrders());
+  };
+
+  const loadOpenOrders = async ({ append = false } = {}) => {
+    if (append && (openOrdersLoading || !openOrdersHasMore || openOrdersDebounce || !openOrdersItems.length)) return;
+    if (!append) {
+      clearTimeout(openOrdersDebounce);
+      openOrdersDebounce = null;
+    }
+    openOrdersController?.abort();
+    const controller = new AbortController();
+    openOrdersController = controller;
+    openOrdersLoading = true;
+    openOrdersAutoLoadPaused = false;
+
+    const requestKey = openOrdersQueryKey();
+    if (append) {
+      if (view.openOrdersMoreWrap) view.openOrdersMoreWrap.hidden = false;
+      if (view.openOrdersMoreLoading) view.openOrdersMoreLoading.hidden = false;
+      if (view.openOrdersMoreButton) view.openOrdersMoreButton.hidden = true;
+    } else {
+      showOpenOrdersSearching();
+      view.refreshButton.disabled = true;
+      view.section.setAttribute("aria-busy", "true");
+    }
+
+    const offset = append ? openOrdersItems.length : 0;
+    const params = new URLSearchParams({
+      clientType: view.clientFilter,
+      offset: String(offset),
+      limit: "50",
+    });
+    const q = view.search.value.trim();
+    if (q) params.set("query", q);
+
+    try {
+      const res = await fetch(`/api/repairs/open-orders?${params.toString()}`, {
+        cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
+      });
+      const payload = await res.json().catch(() => null);
+      if (controller !== openOrdersController) return;
+      if (!res.ok || !Array.isArray(payload?.items)) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить заказы покупателя.");
+      }
+      openOrdersLoaded = true;
+      lastOpenOrdersQueryKey = requestKey;
+      openOrdersItems = append ? [...openOrdersItems, ...payload.items] : payload.items;
+      openOrdersHasMore = payload.hasMore === true && payload.items.length > 0;
+      if (typeof payload.totalCount === "number") openOrdersTotalCount = payload.totalCount;
+      if (view.mode === "orders") {
+        view.feedback.textContent = "";
+        delete view.feedback.dataset.tone;
+        renderOpenOrdersRows();
+      }
+    } catch (error) {
+      if (error?.name === "AbortError" || controller !== openOrdersController) return;
+      if (append) openOrdersAutoLoadPaused = true;
+      if (view.mode === "orders") {
+        if (view.openOrdersLoading) view.openOrdersLoading.hidden = true;
+        view.feedback.dataset.tone = "error";
+        view.feedback.textContent = error?.name === "TimeoutError"
+          ? "1С не ответила вовремя при загрузке заказов покупателя."
+          : (error?.message || "Не удалось загрузить заказы покупателя.");
+      }
+    } finally {
+      if (controller !== openOrdersController) return;
+      openOrdersLoading = false;
+      if (view.mode === "orders") {
+        if (view.openOrdersLoading && !openOrdersDebounce) view.openOrdersLoading.hidden = true;
+        view.refreshButton.disabled = false;
+        view.section.setAttribute("aria-busy", "false");
+      }
+      if (view.openOrdersMoreLoading) view.openOrdersMoreLoading.hidden = true;
+      if (view.openOrdersMoreButton) {
+        view.openOrdersMoreButton.hidden = !openOrdersHasMore;
+        view.openOrdersMoreButton.disabled = false;
+        view.openOrdersMoreButton.textContent = "Показать ещё";
+      }
+      if (view.openOrdersMoreWrap) view.openOrdersMoreWrap.hidden = !openOrdersHasMore || !openOrdersItems.length;
+      if (openOrdersHasMore && !openOrdersAutoLoadPaused && openOrdersItems.length) scheduleOpenOrdersAutoLoadCheck();
+    }
+  };
+
   const setRepairsMode = (nextMode) => {
-    if (nextMode !== "active" && nextMode !== "archive") return;
+    if (nextMode !== "active" && nextMode !== "orders" && nextMode !== "archive") return;
     if (view.mode === nextMode) return;
     view.mode = nextMode;
     for (const btn of view.modeButtons) {
       btn.setAttribute("aria-pressed", String(btn.dataset.repairsMode === nextMode));
     }
+    const isActive = nextMode === "active";
+    const isOrders = nextMode === "orders";
     const isArchive = nextMode === "archive";
-    if (view.activeTableWrap) view.activeTableWrap.hidden = isArchive;
+    if (view.activeTableWrap) view.activeTableWrap.hidden = !isActive;
+    if (view.openOrdersView) view.openOrdersView.hidden = !isOrders;
     if (view.archiveView) view.archiveView.hidden = !isArchive;
     syncDateSortUi();
+    if (!isArchive) {
+      clearTimeout(archiveDebounce);
+      archiveDebounce = null;
+      archiveController?.abort();
+      archiveController = null;
+      archiveLoading = false;
+    }
+    if (!isOrders) {
+      clearTimeout(openOrdersDebounce);
+      openOrdersDebounce = null;
+      openOrdersController?.abort();
+      openOrdersController = null;
+      openOrdersLoading = false;
+    }
     if (isArchive) {
       clearRefreshTimer();
       view.search.placeholder = "Марка, модель или госномер";
@@ -1019,12 +1360,17 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         delete view.feedback.dataset.tone;
         renderArchiveRows();
       }
+    } else if (isOrders) {
+      clearRefreshTimer();
+      view.search.placeholder = "Покупатель, договор или номер заказа";
+      updateClientFilterCounts();
+      if (!openOrdersLoaded || lastOpenOrdersQueryKey !== openOrdersQueryKey()) void loadOpenOrders();
+      else {
+        view.feedback.textContent = "";
+        delete view.feedback.dataset.tone;
+        renderOpenOrdersRows();
+      }
     } else {
-      clearTimeout(archiveDebounce);
-      archiveDebounce = null;
-      archiveController?.abort();
-      archiveController = null;
-      archiveLoading = false;
       view.refreshButton.disabled = false;
       view.section.setAttribute("aria-busy", "false");
       const searchFields = [view.showStatus && "статус", view.showAssignee && "исполнитель"].filter(Boolean);
@@ -1063,6 +1409,16 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     archiveHasMore = false;
     archiveTotalCount = null;
     lastArchiveQueryKey = null;
+    clearTimeout(openOrdersDebounce);
+    openOrdersDebounce = null;
+    openOrdersController?.abort();
+    openOrdersController = null;
+    openOrdersLoaded = false;
+    openOrdersLoading = false;
+    openOrdersItems = [];
+    openOrdersHasMore = false;
+    openOrdersTotalCount = null;
+    lastOpenOrdersQueryKey = null;
     liveGeneration += 1;
     liveController?.abort();
     if (liveRequest) void fetch(liveRequest, { method: "DELETE", keepalive: true }).catch(() => {});
@@ -1075,7 +1431,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     view.failed = false; view.repairs = null; view.unverified.clear(); pendingStatusIds.clear(); view.rows.replaceChildren(); updateClientFilterCounts(); paintBusy(false);
     authReady = true;
     authUser = event.detail ?? null;
-    if (view.mode === "archive") setRepairsMode("active");
+    if (view.mode !== "active") setRepairsMode("active");
     void refresh();
   });
   const toggleDateSort = () => {
@@ -1125,8 +1481,23 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       if (entries.some((entry) => entry.isIntersecting)) maybeAutoLoadArchive();
     }, { rootMargin: "320px 0px" }).observe(view.archiveMoreWrap);
   }
+  view.openOrdersMoreButton?.addEventListener("click", () => {
+    if (view.mode === "orders") {
+      openOrdersAutoLoadPaused = false;
+      void loadOpenOrders({ append: true });
+    }
+  });
+  view.openOrdersTableWrap?.addEventListener("scroll", () => {
+    maybeAutoLoadOpenOrders();
+  }, { passive: true });
+  if (typeof IntersectionObserver === "function" && view.openOrdersMoreWrap) {
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) maybeAutoLoadOpenOrders();
+    }, { rootMargin: "320px 0px" }).observe(view.openOrdersMoreWrap);
+  }
   view.refreshButton.addEventListener("click", () => {
     if (view.mode === "archive") void loadArchive();
+    else if (view.mode === "orders") void loadOpenOrders();
     else void refresh({ live: true });
   });
   for (const button of view.clientFilterButtons) {
@@ -1138,6 +1509,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       syncClientFilterButtons();
       if (view.mode === "archive") {
         void loadArchive();
+      } else if (view.mode === "orders") {
+        void loadOpenOrders();
       } else if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
         renderRows();
         if (!view.failed && view.feedback.dataset.tone === "error") { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
@@ -1157,6 +1530,18 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       }, 250);
       return;
     }
+    if (view.mode === "orders") {
+      clearTimeout(openOrdersDebounce);
+      openOrdersController?.abort();
+      openOrdersController = null;
+      openOrdersLoading = false;
+      showOpenOrdersSearching();
+      openOrdersDebounce = setTimeout(() => {
+        openOrdersDebounce = null;
+        void loadOpenOrders();
+      }, 250);
+      return;
+    }
     if (view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") {
       renderRows();
       if (!view.failed && view.feedback.dataset.tone === "error") { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
@@ -1170,6 +1555,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         clearTimeout(archiveDebounce);
         archiveDebounce = null;
         void loadArchive();
+      } else if (view.mode === "orders") {
+        clearTimeout(openOrdersDebounce);
+        openOrdersDebounce = null;
+        void loadOpenOrders();
       }
     }
   });

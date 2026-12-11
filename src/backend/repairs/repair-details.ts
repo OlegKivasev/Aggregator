@@ -1,6 +1,7 @@
 import { RepairValidationError } from "./repair-card.ts";
 import type { RepairVisibility } from "../auth/user-position-store.ts";
 import { parseStockDetails } from "../nomenclature/stock-details.ts";
+import { orderDraftForUser, parseOrderDraft, type OrderDraft } from "./order-edit-contract.ts";
 
 function object(value: unknown, fields: string[]) {
   if (!value || typeof value !== "object" || Array.isArray(value)
@@ -77,12 +78,17 @@ function optionalUuid(value: unknown): string | undefined {
 }
 
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work",
+  const data = object(value, ["customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
   const customerId = optionalUuid(data.customerId);
   const contractId = optionalUuid(data.contractId);
+  let drafts: OrderDraft[] | undefined;
+  if (data.drafts !== undefined) {
+    if (!Array.isArray(data.drafts)) invalid();
+    try { drafts = data.drafts.map(parseOrderDraft); } catch { invalid(); }
+  }
   return {
     customer: label(data.customer),
     ...(customerId !== undefined ? { customerId } : {}),
@@ -91,7 +97,9 @@ export function parseRepairDetails(value: unknown) {
     ...(data.isLegalEntity !== undefined ? { isLegalEntity: data.isLegalEntity } : {}),
     mileage: numeric(data.mileage),
     vin: label(data.vin, 100), keySlot: numeric(data.keySlot), cashPayment: data.cashPayment,
-    goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork), total: numeric(data.total),
+    goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork),
+    ...(drafts !== undefined ? { drafts } : {}),
+    total: numeric(data.total),
     cashTotal: data.cashTotal === null ? null : numeric(data.cashTotal),
     ...(data.cardTotal === undefined ? {} : { cardTotal: data.cardTotal === null ? null : numeric(data.cardTotal) }),
     ...(data.paidAmount === undefined ? {} : { paidAmount: numeric(data.paidAmount) }),
@@ -123,5 +131,6 @@ export function repairDetailsForUser(details: RepairDetails, visibility?: Repair
       };
       return product;
     }),
+    ...(details.drafts ? { drafts: details.drafts.map((draft) => orderDraftForUser(draft, visibility)) } : {}),
   };
 }

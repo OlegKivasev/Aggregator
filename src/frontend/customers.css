@@ -1184,7 +1184,8 @@
   box-shadow: 0 1px 2px rgba(23, 32, 42, 0.08);
 }
 
-#repairs-archive-view {
+#repairs-archive-view,
+#repairs-open-orders-view {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -1192,8 +1193,24 @@
   overflow: hidden;
 }
 
-#repairs-archive-view[hidden] {
+#repairs-archive-view[hidden],
+#repairs-open-orders-view[hidden] {
   display: none;
+}
+
+.repairs-open-orders-col-status { width: 190px; }
+
+.repairs-open-order-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid #d5dfe9;
+  border-radius: 999px;
+  background: #f4f7fa;
+  color: #324556;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
 }
 
 .repairs-archive-toolbar {
@@ -1271,7 +1288,8 @@
   -webkit-overflow-scrolling: touch;
 }
 
-.repairs-archive-data-table {
+.repairs-archive-data-table,
+.repairs-open-orders-data-table {
   width: 100%;
   min-width: 0;
   table-layout: fixed;
@@ -1282,7 +1300,8 @@
 .repairs-archive-col-doc { width: 26%; }
 .repairs-archive-col-total { width: 20%; }
 
-.repairs-archive-data-table thead th {
+.repairs-archive-data-table thead th,
+.repairs-open-orders-data-table thead th {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -1299,11 +1318,13 @@
   vertical-align: middle;
 }
 
-.repairs-archive-data-table tbody tr.repairs-archive-row {
+.repairs-archive-data-table tbody tr.repairs-archive-row,
+.repairs-open-orders-data-table tbody tr.repairs-archive-row {
   cursor: pointer;
 }
 
-.repairs-archive-data-table tbody td {
+.repairs-archive-data-table tbody td,
+.repairs-open-orders-data-table tbody td {
   padding: 11px 14px;
   border-bottom: 1px solid #edf2f7;
   vertical-align: top;
@@ -1312,11 +1333,13 @@
   font-size: 13.5px;
 }
 
-.repairs-archive-data-table tbody tr:last-child td {
+.repairs-archive-data-table tbody tr:last-child td,
+.repairs-open-orders-data-table tbody tr:last-child td {
   border-bottom: 0;
 }
 
-.repairs-archive-data-table tbody tr:hover {
+.repairs-archive-data-table tbody tr:hover,
+.repairs-open-orders-data-table tbody tr:hover {
   background: #f8fafc;
 }
 
@@ -1600,9 +1623,20 @@
     padding: 12px 14px 18px;
   }
 
-  #repairs-archive-view {
+  #repairs-archive-view,
+  #repairs-open-orders-view {
     flex: 0 0 auto;
     overflow: visible;
+  }
+
+  .repairs-mode-switch {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .repairs-mode-switch__btn {
+    padding: 5px 9px;
+    font-size: 12.5px;
   }
 
   .repairs-archive-toolbar {
@@ -1621,18 +1655,22 @@
   }
 
   .repairs-archive-data-table,
-  .repairs-archive-data-table tbody {
+  .repairs-archive-data-table tbody,
+  .repairs-open-orders-data-table,
+  .repairs-open-orders-data-table tbody {
     display: block;
     width: 100%;
   }
 
-  .repairs-archive-data-table tbody {
+  .repairs-archive-data-table tbody,
+  .repairs-open-orders-data-table tbody {
     display: grid;
     gap: 10px;
     padding: 10px;
   }
 
-  .repairs-archive-data-table tbody tr {
+  .repairs-archive-data-table tbody tr,
+  .repairs-open-orders-data-table tbody tr {
     display: grid;
     gap: 7px;
     padding: 12px 14px;
@@ -1641,7 +1679,8 @@
     background: #ffffff;
   }
 
-  .repairs-archive-data-table tbody td {
+  .repairs-archive-data-table tbody td,
+  .repairs-open-orders-data-table tbody td {
     display: block;
     width: 100%;
     padding: 0;
@@ -1650,7 +1689,8 @@
     white-space: normal !important;
   }
 
-  .repairs-archive-data-table tbody td.repairs-archive-cell-total {
+  .repairs-archive-data-table tbody td.repairs-archive-cell-total,
+  .repairs-open-orders-data-table tbody td.repairs-archive-cell-total {
     padding-top: 6px;
     border-top: 1px solid #edf2f7;
   }

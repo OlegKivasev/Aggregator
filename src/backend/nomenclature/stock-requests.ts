@@ -12,6 +12,7 @@ import { validatePersonnelResponse } from "../personnel/personnel-contract.ts";
 import { validateCertificatesResponse } from "../sales/certificates-contract.ts";
 import { validateRepairStatusChangeResponse } from "../repairs/repair-status-contract.ts";
 import { validateCustomersResponse } from "../customers/customers-contract.ts";
+import { validateOrderEditResponse } from "../repairs/order-edit-contract.ts";
 import type { ProductCardProgress } from "./product-card-contract.ts";
 
 interface Row {
@@ -32,7 +33,10 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.productEdit?.action === "createProduct"
       || options?.productEdit?.action === "bulkOilSpecsApply"
       || options?.supplierOrders?.view === "updateProduct"
-      || options?.supplierOrders?.view === "removeProduct" ? splitProductTtl
+      || options?.supplierOrders?.view === "removeProduct"
+      || options?.orderEdit?.action === "applyAdminChanges"
+      || options?.orderEdit?.action === "saveDrafts"
+      || options?.orderEdit?.action === "createWork" ? splitProductTtl
     : ttl;
 
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
@@ -42,7 +46,8 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const removeFromAllReplacement = options?.replacements?.action === "remove" && options.replacements.removeFromAll === true;
   const oilEdit = (options?.productEdit?.action === "update" || options?.productEdit?.action === "createProduct")
     && options.productEdit.oilSpecs !== undefined;
-  return options?.productEdit?.action === "bulkOilSpecsPreview"
+  return options?.orderEdit ? 34
+    : options?.productEdit?.action === "bulkOilSpecsPreview"
     || options?.productEdit?.action === "bulkOilSpecsApply" ? 33
     : options?.searchMode === "oil" || options?.oilApprovedOnly || oilEdit ? 32
     : options?.customers ? 31
@@ -233,9 +238,10 @@ export class StockRequests {
           const current = this.database.prepare("SELECT * FROM nomenclature_stock_requests WHERE id=?").get(id) as unknown as Row | undefined;
           if (!current || this.now() >= current.expires_at) return finish(new NomenclatureError(504, "stock_timeout", "1С не ответила вовремя. Повторите загрузку остатков."));
           if (current.status === "completed") return finish(undefined, JSON.parse(current.result_json!) as StockPage);
-          if (current.status === "error" && current.result_json && (options?.inventory || options?.productCard || options?.supplierOrders || options?.replacements || options?.productEdit || options?.personnel || options?.repairStatus || options?.customers)) {
+          if (current.status === "error" && current.result_json && (options?.inventory || options?.productCard || options?.supplierOrders || options?.replacements || options?.productEdit || options?.personnel || options?.repairStatus || options?.customers || options?.orderEdit)) {
             return finish(new NomenclatureError(503, "stock_failed",
-              (options.customers ? "1С вернула ошибку при чтении данных покупателей."
+              (options.orderEdit ? "1С вернула ошибку при редактировании заказа или черновиков."
+                : options.customers ? "1С вернула ошибку при чтении данных покупателей."
                 : options.repairStatus ? "1С вернула ошибку при смене статуса заказ-наряда."
                 : options.personnel ? "1С вернула ошибку при расчёте данных персонала."
                 : options.productEdit ? "1С вернула ошибку при редактировании товара."
@@ -315,7 +321,20 @@ export class StockRequests {
     }
     const purchasing = options?.supplierOrders;
     const supplierOrders = data.supplierOrders;
-    if (options?.customers || data.customers) {
+    if (options?.orderEdit || data.orderEdit) {
+      const expected = options?.orderEdit;
+      const actual = data.orderEdit;
+      if (!expected || data.products.length || data.hasMore || data.lastSortValue != null
+        || data.totalCount !== undefined || data.priceTypes !== undefined || data.navigation !== undefined
+        || data.incomingDetails !== undefined || supplierOrders !== undefined || data.productCard !== undefined
+        || data.pricingStock !== undefined || data.replacements !== undefined || data.productEdit !== undefined
+        || data.personnel !== undefined || data.certificates !== undefined || data.repairStatus !== undefined
+        || data.customers !== undefined
+        || (data.status === "completed") !== (actual !== undefined)) {
+        throw new NomenclatureError(400, "invalid_order_edit", "Ответ не соответствует запросу редактирования заказа.");
+      }
+      if (actual) validateOrderEditResponse(expected, actual);
+    } else if (options?.customers || data.customers) {
       const expected = options?.customers;
       const actual = data.customers;
       if (!expected || data.products.length || data.hasMore || data.lastSortValue != null
@@ -449,6 +468,7 @@ export class StockRequests {
       ...(data.certificates === undefined ? {} : { certificates: data.certificates }),
       ...(data.repairStatus === undefined ? {} : { repairStatus: data.repairStatus }),
       ...(data.customers === undefined ? {} : { customers: data.customers }),
+      ...(data.orderEdit === undefined ? {} : { orderEdit: data.orderEdit }),
       ...(data.totalCount === undefined ? {} : { totalCount: data.totalCount }), ...(data.priceTypes === undefined ? {} : { priceTypes: data.priceTypes }) };
     // Keep the timestamp of an accepted result when an identical delivery is retried.
     if (row?.result_json) page.receivedAt = (JSON.parse(row.result_json) as StockPage).receivedAt;

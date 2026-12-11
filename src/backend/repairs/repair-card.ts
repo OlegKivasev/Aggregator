@@ -31,11 +31,13 @@ export interface RepairCard {
   paymentStatus?: RepairPaymentStatus;
   amountDue?: number;
   paymentOptions?: RepairPaymentOptions;
+  draftsCount?: number;
+  missingDraftsCount?: number;
 }
 
 export class RepairValidationError extends Error {}
 
-const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyId", "counterpartyName", "contractId", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "paymentOptions"];
+const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyId", "counterpartyName", "contractId", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "paymentOptions", "draftsCount", "missingDraftsCount"];
 
 export interface RepairAccess {
   responsibleFio?: string;
@@ -142,10 +144,17 @@ export function parseRepairCard(value: unknown): RepairCard {
   if (Object.keys(payload).some((key) => !fields.includes(key))) {
     throw new RepairValidationError(`Допустимы только поля ${fields.join(", ")}.`);
   }
-  const { urgentReturnDays } = payload;
+  const { urgentReturnDays, draftsCount, missingDraftsCount } = payload;
   if (urgentReturnDays !== undefined && (typeof urgentReturnDays !== "number" || !Number.isSafeInteger(urgentReturnDays)
     || urgentReturnDays < 0 || urgentReturnDays > 5)) {
     throw new RepairValidationError("urgentReturnDays: требуется целое число от 0 до 5.");
+  }
+  if (draftsCount !== undefined && (typeof draftsCount !== "number" || !Number.isSafeInteger(draftsCount) || draftsCount < 0 || draftsCount > 10_000)) {
+    throw new RepairValidationError("draftsCount: требуется целое число от 0 до 10000.");
+  }
+  if (missingDraftsCount !== undefined && (typeof missingDraftsCount !== "number" || !Number.isSafeInteger(missingDraftsCount)
+    || missingDraftsCount < 0 || missingDraftsCount > (draftsCount ?? 10_000))) {
+    throw new RepairValidationError("missingDraftsCount: требуется целое число не больше draftsCount.");
   }
   if (payload.paymentStatus !== undefined && payload.paymentStatus !== "paid" && payload.paymentStatus !== "payment_required" && payload.paymentStatus !== "partially_paid") {
     throw new RepairValidationError("paymentStatus: требуется paid, payment_required или partially_paid.");
@@ -198,5 +207,7 @@ export function parseRepairCard(value: unknown): RepairCard {
     ...(payload.paymentStatus !== undefined ? { paymentStatus: payload.paymentStatus } : {}),
     ...(payload.amountDue !== undefined ? { amountDue: payload.amountDue as number } : {}),
     ...(payload.paymentOptions !== undefined ? { paymentOptions: parseRepairPaymentOptions(payload.paymentOptions) } : {}),
+    ...(typeof draftsCount === "number" && draftsCount > 0 ? { draftsCount } : {}),
+    ...(typeof missingDraftsCount === "number" && missingDraftsCount > 0 ? { missingDraftsCount } : {}),
   };
 }

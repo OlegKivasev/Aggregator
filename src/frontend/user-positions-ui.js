@@ -19,6 +19,7 @@ export function setupUserPositions(messageFor) {
   const hideBrand = form.elements.namedItem("hideBrand");
   const showAllOpenRepairs = form.elements.namedItem("showAllOpenRepairs");
   const canChangeRepairStatus = form.elements.namedItem("canChangeRepairStatus");
+  const canAddOrderDrafts = form.elements.namedItem("canAddOrderDrafts");
   const showStatus = form.elements.namedItem("showStatus");
   const showAssignee = form.elements.namedItem("showAssignee");
   const statusChoices = form.querySelector("#user-position-statuses");
@@ -68,6 +69,7 @@ export function setupUserPositions(messageFor) {
     hideBrand.checked = item?.hideBrand ?? false;
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
     canChangeRepairStatus.checked = item?.canChangeRepairStatus ?? false;
+    canAddOrderDrafts.checked = item?.canAddOrderDrafts ?? false;
     showStatus.checked = item?.repairSettings?.showStatus ?? showAllOpenRepairs.checked;
     showAssignee.checked = item?.repairSettings?.showAssignee ?? showAllOpenRepairs.checked;
     selectedStatuses = new Set(item?.repairSettings?.statuses);
@@ -129,6 +131,7 @@ export function setupUserPositions(messageFor) {
       flags.className = "panel__meta";
       flags.textContent = [item.showAllOpenRepairs && "Все ответственные",
         item.canChangeRepairStatus && "Смена статуса",
+        item.canAddOrderDrafts && "Черновики в заказах",
         item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "), item.hideArticle && "Артикул скрыт",
         item.hideBrand && "Бренд скрыт"].filter(Boolean).join(" · ") || "Все поля видны";
       info.append(title, flags);
@@ -199,6 +202,7 @@ export function setupUserPositions(messageFor) {
       id: editing?.id, name: name.value, hideArticle: hideArticle.checked, hideBrand: hideBrand.checked,
       showAllOpenRepairs: showAllOpenRepairs.checked,
       canChangeRepairStatus: canChangeRepairStatus.checked,
+      canAddOrderDrafts: canAddOrderDrafts.checked,
       repairSettings: { statuses: [...selectedStatuses], showStatus: showStatus.checked, showAssignee: showAssignee.checked },
     });
   });

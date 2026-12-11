@@ -17,11 +17,11 @@
     <link rel="stylesheet" href="/styles.css?v=oil-4" />
     <link rel="stylesheet" href="/product-card.css?v=oil-3" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
-    <link rel="stylesheet" href="/repair-order.css?v=repairs-redesign-1" />
+    <link rel="stylesheet" href="/repair-order.css?v=order-edit-1" />
     <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
-    <link rel="stylesheet" href="/customers.css?v=customers-4" />
+    <link rel="stylesheet" href="/customers.css?v=order-edit-1" />
     <link rel="stylesheet" href="/ny-theme.css?v=cart-actions-1" />
   </head>
   <body>
@@ -1200,7 +1200,8 @@
             <h2 id="repairs-title">Заказ-наряды</h2>
             <span class="panel__meta results-count" id="repairs-count" aria-label="Количество заказ-нарядов" hidden></span>
             <div class="repairs-mode-switch" id="repairs-mode-switch" role="group" aria-label="Режим заказ-нарядов">
-              <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="active" aria-pressed="true">Активные</button>
+              <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="active" aria-pressed="true">Заказ-наряды</button>
+              <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="orders" aria-pressed="false">Заказы покупателя</button>
               <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="archive" aria-pressed="false">Архив</button>
             </div>
             <div class="repairs-client-filter" id="repairs-client-filter" role="group" aria-label="Тип клиентов">
@@ -1222,6 +1223,42 @@
             <thead><tr><th scope="col">Наименование</th><th scope="col" class="repairs-date-header" aria-sort="descending"><button type="button" class="repairs-sort-btn" id="repairs-date-sort" title="Сортировать по дате"><span>Дата</span><span class="repairs-sort-btn__dir" aria-hidden="true">↓</span></button></th><th scope="col" class="repairs-readiness-header">Готовность товаров</th><th scope="col">Оплата</th></tr></thead>
             <tbody id="repairs-rows"></tbody>
           </table>
+        </div>
+        <div id="repairs-open-orders-view" hidden>
+          <div class="results-table repairs-archive-table" id="repairs-open-orders-table-wrap">
+            <table class="table table-hover align-middle mb-0 repairs-open-orders-data-table">
+              <colgroup>
+                <col class="repairs-archive-col-name">
+                <col class="repairs-archive-col-doc">
+                <col class="repairs-open-orders-col-status">
+                <col class="repairs-archive-col-total">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Покупатель и заказ</th>
+                  <th scope="col">Дата и номер</th>
+                  <th scope="col">Статус</th>
+                  <th scope="col" class="is-num">Сумма</th>
+                </tr>
+              </thead>
+              <tbody id="repairs-open-orders-rows"></tbody>
+            </table>
+            <div class="search-loading nomenclature-loading customers-search-loading" id="repairs-open-orders-loading" role="status" aria-live="polite" hidden>
+              <div class="search-loading__content">
+                <span class="search-loading__spinner" aria-hidden="true"></span>
+                <div><strong>Загрузка заказов покупателя…</strong></div>
+              </div>
+            </div>
+            <div class="customers-more-wrap" id="repairs-open-orders-more-wrap" hidden>
+              <div class="search-loading nomenclature-loading customers-search-loading customers-search-loading--more" id="repairs-open-orders-more-loading" role="status" aria-live="polite" hidden>
+                <div class="search-loading__content">
+                  <span class="search-loading__spinner" aria-hidden="true"></span>
+                  <div><strong>Загружаются ещё заказы…</strong></div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-light" id="repairs-open-orders-more">Показать ещё</button>
+            </div>
+          </div>
         </div>
         <div id="repairs-archive-view" hidden>
           <div class="repairs-archive-toolbar">
@@ -2242,6 +2279,8 @@
           <label><input name="showAllOpenRepairs" type="checkbox"><span>Показывать наряды всех ответственных</span></label>
           <label><input name="canChangeRepairStatus" type="checkbox"><span>Менять статус («В работе», «Готов к проверке», «Готов к отправке»)</span></label>
           <p class="settings-drawer__hint">Доступно, если сотруднику назначен пользователь 1С.</p>
+          <label><input name="canAddOrderDrafts" type="checkbox"><span>Добавлять черновики товаров и работ в незавершённые заказы</span></label>
+          <p class="settings-drawer__hint">Позволяет добавлять и удалять черновики в незавершённых заказ-нарядах и заказах покупателя; подтверждает и проводит их администратор.</p>
           <label><input name="showStatus" type="checkbox"><span>Показывать статус</span></label>
           <label><input name="showAssignee" type="checkbox"><span>Показывать исполнителя</span></label>
         </fieldset>
@@ -2678,8 +2717,8 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
     </dialog>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
-    <script type="module" src="/app.js?v=history-search-2"></script>
-    <script type="module" src="/applicability.js?v=customers-4"></script>
+    <script type="module" src="/app.js?v=order-edit-1"></script>
+    <script type="module" src="/applicability.js?v=order-edit-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>

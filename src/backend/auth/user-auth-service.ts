@@ -19,6 +19,7 @@ export interface AuthenticatedUser {
   repairVisibility?: RepairVisibility;
   showAllOpenRepairs?: true;
   canChangeRepairStatus?: true;
+  canAddOrderDrafts?: true;
   repairSettings?: RepairPositionSettings;
   oneCUser?: { id: string; name: string };
 }
@@ -153,6 +154,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
       repairVisibility: { hideArticle: row.hide_article === 1, hideBrand: row.hide_brand === 1 },
       ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
       ...(row.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
+      ...(row.can_add_order_drafts === 1 ? { canAddOrderDrafts: true } : {}),
       ...storedRepairSettings(row.repair_settings),
     } : {}),
     ...(oneCUser ? { oneCUser } : {}),
@@ -227,7 +229,7 @@ export class UserAuthService {
       throw error;
     }
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
-      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.repair_settings
+      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);
