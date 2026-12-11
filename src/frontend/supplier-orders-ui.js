@@ -1,7 +1,7 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=oil-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=oil-3";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
 import {

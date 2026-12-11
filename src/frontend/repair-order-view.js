@@ -1,6 +1,6 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { productCardButton } from "./product-card.js?v=oil-1";
+import { productCardButton } from "./product-card.js?v=oil-3";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
 

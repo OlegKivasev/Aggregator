@@ -2,8 +2,8 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
 import { getCartQuantityForNomenclature } from "./cart-ui.js";
 import { stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=oil-1";
-import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=oil-3";
+import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-3";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });

@@ -1,4 +1,4 @@
-import { catalogueUrl, productCardButton } from "./product-card.js?v=oil-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=oil-3";
 import { productRowActions } from "./product-row-actions.js";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });

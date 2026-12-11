@@ -1942,6 +1942,12 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.oil-card-standards__has-scale {
+  width: fit-content;
+  cursor: help;
+  text-decoration: underline dotted rgba(100, 116, 139, 0.65);
+  text-underline-offset: 3px;
+}
 .oil-card-oem-group {
   margin-top: .55rem;
 }

@@ -2,7 +2,7 @@ import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v
 import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
-import { createOilSpecsEditor, isOilCategoryName } from "./oil-specs.js?v=oil-2";
+import { createOilSpecsEditor, isOilCategoryName } from "./oil-specs.js?v=oil-3";
 
 const el = (tag, text, className) => {
   const node = document.createElement(tag);

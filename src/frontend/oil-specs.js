@@ -419,6 +419,261 @@ function checkIconSvg() {
   return svg;
 }
 
+function extractScaleCodes(raw, kind) {
+  const tokens = parseOilQueryTokens(kind ? `${kind.toUpperCase()} ${raw}` : raw);
+  const codes = new Set();
+  for (const t of tokens) {
+    if (t.kind === "api" || t.kind === "ilsac") {
+      const bare = t.key.replace(/^(?:api|ilsac):/, "");
+      if (bare) codes.add(bare);
+    }
+  }
+  return [...codes];
+}
+
+const API_S_STAGES = [
+  { code: "sa", label: "API SA", year: "", zone: "danger" },
+  { code: "sb", label: "SB", year: "1930", zone: "danger" },
+  { code: "sc", label: "SC", year: "1951", zone: "danger" },
+  { code: "sd", label: "SD", year: "1967", zone: "danger" },
+  { code: "se", label: "SE", year: "1971", zone: "danger" },
+  { code: "sf", label: "SF", year: "1979", zone: "obsolete" },
+  { code: "sg", label: "SG", year: "1988", zone: "obsolete" },
+  { code: "sh", label: "SH", year: "1993", zone: "obsolete" },
+  { code: "sj", label: "SJ", year: "1996", zone: "active" },
+  { code: "sl", label: "SL", year: "2001", zone: "active" },
+  { code: "sm", label: "SM", year: "2004", zone: "active" },
+  { code: "sn", label: "SN", year: "2010", zone: "active" },
+  { code: "snplus", lines: ["SN", "PLUS"], year: "2018", zone: "active" },
+  { code: "sp", label: "SP", year: "2020", zone: "active" },
+  { code: "sq", label: "SQ", year: "2025", zone: "active" },
+];
+
+const ILSAC_STAGES = [
+  { codes: ["gf1"], label: "GF-1", zone: "obsolete", start: 8, span: 1 },
+  { codes: ["gf2"], label: "GF-2", zone: "obsolete", start: 9, span: 1 },
+  { codes: ["gf3"], label: "GF-3", zone: "obsolete", start: 10, span: 1 },
+  { codes: ["gf4"], label: "GF-4", zone: "obsolete", start: 11, span: 1 },
+  { codes: ["gf5"], label: "GF-5", zone: "active", start: 12, span: 2 },
+  { codes: ["gf6a", "gf6b", "gf6"], lines: ["GF-6A", "GF-6B"], zone: "active", start: 14, span: 1 },
+  { codes: ["gf7a", "gf7b", "gf7"], lines: ["GF-7A", "GF-7B"], zone: "active", start: 15, span: 1 },
+];
+
+const API_C_STAGES = [
+  { code: "cf", label: "CF", zone: "obsolete" },
+  { code: "cf4", label: "CF-4", zone: "obsolete" },
+  { code: "cg4", label: "CG-4", zone: "obsolete" },
+  { code: "ch4", label: "CH-4", zone: "active" },
+  { code: "ci4", label: "CI-4", zone: "active" },
+  { code: "cj4", label: "CJ-4", zone: "active" },
+  { code: "ck4", label: "CK-4", zone: "active" },
+  { code: "fa4", label: "FA-4", zone: "active" },
+];
+
+function appendStageLabel(cell, stage) {
+  if (Array.isArray(stage.lines) && stage.lines.length) {
+    for (const line of stage.lines) {
+      cell.append(el("span", line, "oil-scale-cell__line"));
+    }
+  } else {
+    cell.textContent = stage.label ?? "";
+  }
+}
+
+let scaleTooltipInstalled = false;
+
+export function installOilScaleTooltip() {
+  if (scaleTooltipInstalled || typeof document === "undefined") return;
+  scaleTooltipInstalled = true;
+
+  let popover = null;
+  let activeTrigger = null;
+  let showTimer = null;
+  let hideTimer = null;
+
+  const ensurePopover = () => {
+    if (popover && popover.isConnected) return popover;
+    popover = el("div", undefined, "oil-scale-popover");
+    popover.setAttribute("role", "tooltip");
+    popover.hidden = true;
+
+    const head = el("div", undefined, "oil-scale-popover__head");
+    head.append(
+      el("strong", "Шкала классов API и ILSAC", "oil-scale-popover__title"),
+      el("span", "Классы правее перекрывают требования более ранних", "oil-scale-popover__note"),
+    );
+
+    const chartScroll = el("div", undefined, "oil-scale-chart-scroll");
+    const chart = el("div", undefined, "oil-scale-chart");
+
+    // Row 1: Year ticks aligned to the left boundary where each class was introduced
+    const yearsRow = el("div", undefined, "oil-scale-years");
+    for (let idx = 0; idx < API_S_STAGES.length; idx += 1) {
+      const stage = API_S_STAGES[idx];
+      const cell = el("span", undefined, "oil-scale-year");
+      cell.style.gridColumn = String(idx + 1);
+      if (stage.year) {
+        cell.classList.add("has-tick");
+        cell.append(el("span", stage.year, "oil-scale-year__text"));
+      }
+      yearsRow.append(cell);
+    }
+
+    // Row 2: API S classes (15 weighted columns)
+    const apiRow = el("div", undefined, "oil-scale-bar");
+    for (let idx = 0; idx < API_S_STAGES.length; idx += 1) {
+      const stage = API_S_STAGES[idx];
+      const cell = el("span", undefined, `oil-scale-cell oil-scale-cell--${stage.zone}`);
+      if (idx === API_S_STAGES.length - 1) cell.classList.add("oil-scale-cell--arrow-top");
+      appendStageLabel(cell, stage);
+      cell.dataset.scaleCode = stage.code;
+      cell.style.gridColumn = String(idx + 1);
+      apiRow.append(cell);
+    }
+
+    // Row 3: Status strip directly beneath API S (5 danger + 3 obsolete + 7 active = 15)
+    const statusRow = el("div", undefined, "oil-scale-statuses");
+    const sDanger = el("span", "Устаревшие. Могут навредить новым двигателям", "oil-scale-status oil-scale-status--danger");
+    sDanger.style.gridColumn = "1 / span 5";
+    const sObs = el("span", "Устаревшие", "oil-scale-status oil-scale-status--obsolete");
+    sObs.style.gridColumn = "6 / span 3";
+    const sAct = el("span", "Действующие", "oil-scale-status oil-scale-status--active");
+    sAct.style.gridColumn = "9 / span 7";
+    statusRow.append(sDanger, sObs, sAct);
+
+    // Row 4: Aligned ILSAC strip (GF-1..GF-7A/7B under SH..SQ)
+    const ilsacRow = el("div", undefined, "oil-scale-ilsac");
+    const ilsacLabel = el("span", "ILSAC", "oil-scale-ilsac__label");
+    ilsacLabel.style.gridColumn = "1 / span 7";
+    ilsacRow.append(ilsacLabel);
+    for (let idx = 0; idx < ILSAC_STAGES.length; idx += 1) {
+      const stage = ILSAC_STAGES[idx];
+      const cell = el("span", undefined, `oil-scale-cell oil-scale-cell--${stage.zone} oil-scale-cell--ilsac`);
+      if (idx === ILSAC_STAGES.length - 1) cell.classList.add("oil-scale-cell--arrow-bottom");
+      appendStageLabel(cell, stage);
+      cell.dataset.scaleCodes = stage.codes.join(",");
+      cell.style.gridColumn = `${stage.start} / span ${stage.span}`;
+      ilsacRow.append(cell);
+    }
+
+    chart.append(yearsRow, apiRow, statusRow, ilsacRow);
+    chartScroll.append(chart);
+
+    // Optional diesel API C row (shown when hovering diesel C-class)
+    const dieselWrap = el("div", undefined, "oil-scale-diesel");
+    dieselWrap.hidden = true;
+    dieselWrap.append(el("span", "API C (дизель)", "oil-scale-diesel__label"));
+    const dieselBar = el("div", undefined, "oil-scale-diesel__bar");
+    for (const stage of API_C_STAGES) {
+      const cell = el("span", stage.label, `oil-scale-cell oil-scale-cell--${stage.zone}`);
+      cell.dataset.scaleCode = stage.code;
+      dieselBar.append(cell);
+    }
+    dieselWrap.append(dieselBar);
+
+    popover.append(head, chartScroll, dieselWrap);
+    popover.addEventListener("pointerenter", () => clearTimeout(hideTimer));
+    popover.addEventListener("pointerleave", () => scheduleHide());
+    document.body.append(popover);
+    return popover;
+  };
+
+  const positionPopover = (trigger) => {
+    if (!popover || popover.hidden || !trigger?.isConnected) return;
+    const rect = trigger.getBoundingClientRect();
+    const pad = 10;
+    const popRect = popover.getBoundingClientRect();
+    let left = rect.left - 12;
+    left = Math.max(pad, Math.min(left, window.innerWidth - popRect.width - pad));
+    let top = rect.bottom + 8;
+    if (top + popRect.height > window.innerHeight - pad && rect.top - popRect.height - 8 >= pad) {
+      top = rect.top - popRect.height - 8;
+    } else {
+      top = Math.max(pad, Math.min(top, window.innerHeight - popRect.height - pad));
+    }
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  };
+
+  const showFor = (trigger) => {
+    clearTimeout(hideTimer);
+    const rawCodes = String(trigger.dataset.oilScale ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (!rawCodes.length) return;
+    const codeSet = new Set(rawCodes);
+    const node = ensurePopover();
+    activeTrigger = trigger;
+
+    for (const cell of node.querySelectorAll("[data-scale-code]")) {
+      cell.classList.toggle("is-current", codeSet.has(cell.dataset.scaleCode));
+    }
+    for (const cell of node.querySelectorAll("[data-scale-codes]")) {
+      const list = cell.dataset.scaleCodes.split(",");
+      cell.classList.toggle("is-current", list.some((c) => codeSet.has(c)));
+    }
+    const dieselWrap = node.querySelector(".oil-scale-diesel");
+    const hasDiesel = API_C_STAGES.some((s) => codeSet.has(s.code));
+    if (dieselWrap) dieselWrap.hidden = !hasDiesel;
+
+    node.hidden = false;
+    positionPopover(trigger);
+  };
+
+  const hideNow = () => {
+    clearTimeout(showTimer);
+    clearTimeout(hideTimer);
+    activeTrigger = null;
+    if (popover) popover.hidden = true;
+  };
+
+  const scheduleHide = () => {
+    clearTimeout(showTimer);
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideNow, 120);
+  };
+
+  document.addEventListener("pointerover", (event) => {
+    const trigger = event.target?.closest?.("[data-oil-scale]");
+    if (!trigger) return;
+    clearTimeout(hideTimer);
+    if (trigger === activeTrigger && popover && !popover.hidden) return;
+    clearTimeout(showTimer);
+    showTimer = setTimeout(() => showFor(trigger), 90);
+  });
+
+  document.addEventListener("pointerout", (event) => {
+    const trigger = event.target?.closest?.("[data-oil-scale]");
+    if (!trigger) return;
+    if (event.relatedTarget && (trigger.contains(event.relatedTarget) || popover?.contains(event.relatedTarget))) return;
+    scheduleHide();
+  });
+
+  document.addEventListener("focusin", (event) => {
+    const trigger = event.target?.closest?.("[data-oil-scale]");
+    if (trigger) showFor(trigger);
+  });
+
+  document.addEventListener("focusout", (event) => {
+    const trigger = event.target?.closest?.("[data-oil-scale]");
+    if (trigger) scheduleHide();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && popover && !popover.hidden) hideNow();
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (popover && !popover.hidden && !popover.contains(event.target)) hideNow();
+  });
+
+  window.addEventListener("scroll", () => {
+    if (popover && !popover.hidden && activeTrigger) positionPopover(activeTrigger);
+  }, { passive: true });
+}
+
+if (typeof document !== "undefined") {
+  installOilScaleTooltip();
+}
+
 /**
  * Compact inline badges shown below an oil product's name in the nomenclature list
  * during Oil Approvals search mode. Zero middle dots, instant visual hierarchy.
@@ -432,15 +687,22 @@ export function buildOilSpecRowBadges(specs, matchedKeys = null) {
     if (tokenMatchesSet(specs.sae, "SAE", matchedKeys)) badge.classList.add("is-matched");
     wrap.append(badge);
   }
-  for (const [label, value] of [
-    ["API", specs.api],
-    ["ACEA", specs.acea],
-    ["ILSAC", specs.ilsac],
-    ["JASO", specs.jaso],
+  for (const [label, value, kind] of [
+    ["API", specs.api, "api"],
+    ["ACEA", specs.acea, "acea"],
+    ["ILSAC", specs.ilsac, "ilsac"],
+    ["JASO", specs.jaso, "jaso"],
   ]) {
     if (!value) continue;
     const badge = el("span", `${label} ${value}`, "oil-badge oil-badge--std");
     if (tokenMatchesSet(value, label, matchedKeys)) badge.classList.add("is-matched");
+    if (kind === "api" || kind === "ilsac") {
+      const codes = extractScaleCodes(value, kind);
+      if (codes.length) {
+        badge.dataset.oilScale = codes.join(",");
+        badge.classList.add("oil-badge--has-scale");
+      }
+    }
     wrap.append(badge);
   }
 
@@ -498,17 +760,25 @@ export function renderOilSpecsSection(card, { canEdit = false, onEdit = null } =
   }
 
   const standards = [
-    ["API", specs.api],
-    ["ACEA", specs.acea],
-    ["ILSAC", specs.ilsac],
-    ["JASO", specs.jaso],
+    ["API", specs.api, "api"],
+    ["ACEA", specs.acea, "acea"],
+    ["ILSAC", specs.ilsac, "ilsac"],
+    ["JASO", specs.jaso, "jaso"],
   ].filter(([, val]) => Boolean(val));
 
   if (standards.length) {
     const grid = el("dl", undefined, "oil-card-standards");
-    for (const [label, value] of standards) {
+    for (const [label, value, kind] of standards) {
       const item = el("div", undefined, "oil-card-standards__item");
-      item.append(el("dt", label), el("dd", value));
+      const dd = el("dd", value);
+      if (kind === "api" || kind === "ilsac") {
+        const codes = extractScaleCodes(value, kind);
+        if (codes.length) {
+          dd.dataset.oilScale = codes.join(",");
+          dd.classList.add("oil-card-standards__has-scale");
+        }
+      }
+      item.append(el("dt", label), dd);
       grid.append(item);
     }
     node.append(grid);

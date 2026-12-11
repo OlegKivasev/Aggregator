@@ -251,6 +251,41 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
       await page.screenshot({ path: join(screenshotDir, "oil-search-desktop.png"), fullPage: false });
     }
 
+    // Hover over row API badge ("API SP, SN Plus") and verify API/ILSAC scale popover
+    await page.locator('#nomenclature-stock-rows .oil-badge--has-scale[data-oil-scale*="sp"]').first().hover();
+    await page.locator(".oil-scale-popover").waitFor({ state: "visible" });
+    assert.equal(await page.locator('.oil-scale-popover [data-scale-code="sp"].is-current').count(), 1);
+    assert.equal(await page.locator('.oil-scale-popover [data-scale-code="snplus"].is-current').count(), 1);
+    const popoverBounds = await page.locator(".oil-scale-popover").evaluate((node) => {
+      const r = node.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+    });
+    assert.ok(popoverBounds.left >= 0 && popoverBounds.right <= 1440, `Popover fits horizontally: ${JSON.stringify(popoverBounds)}`);
+    assert.ok(popoverBounds.top >= 0 && popoverBounds.bottom <= 900, `Popover fits vertically: ${JSON.stringify(popoverBounds)}`);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "oil-api-tooltip-desktop.png"), fullPage: false });
+    }
+
+    // Hover over query API / ILSAC chips as well ("gf-5 sn")
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".oil-scale-popover")?.hidden === true);
+    await page.locator("#nomenclature-stock-query").fill("gf-5 sn");
+    await page.waitForFunction(() => document.querySelectorAll("#nomenclature-oil-bar .oil-query-chip").length === 2);
+    await page.locator('#nomenclature-oil-bar .oil-query-chip[data-oil-scale="sn"]').hover();
+    await page.locator(".oil-scale-popover").waitFor({ state: "visible" });
+    assert.equal(await page.locator('.oil-scale-popover [data-scale-code="sn"].is-current').count(), 1);
+    await page.locator('#nomenclature-oil-bar .oil-query-chip[data-oil-scale="gf5"]').hover();
+    await page.waitForFunction(() => document.querySelectorAll('.oil-scale-popover [data-scale-codes*="gf5"].is-current').length === 1);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "oil-ilsac-tooltip-desktop.png"), fullPage: false });
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".oil-scale-popover")?.hidden === true);
+
+    // Restore query for product card test
+    await page.locator("#nomenclature-stock-query").fill("5W-30 C3, MB 229.51");
+    await page.waitForFunction(() => document.querySelectorAll("#nomenclature-stock-rows tr").length === 1);
+
     // Check zero horizontal overflow on desktop
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     assert.equal(desktopOverflow, false, "No horizontal overflow on desktop 1440px");

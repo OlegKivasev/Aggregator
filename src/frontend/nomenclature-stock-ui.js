@@ -1,13 +1,13 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=oil-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=oil-3";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
-import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-1";
-import { openProductCard } from "./product-card.js?v=oil-1";
+import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
+import { openProductCard } from "./product-card.js?v=oil-3";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
-import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-2";
+import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-3";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(
@@ -286,6 +286,13 @@ export function bootstrapNomenclatureStock() {
         const chip = document.createElement("button");
         chip.type = "button";
         chip.className = `oil-query-chip oil-query-chip--${token.kind}`;
+        if (token.kind === "api" || token.kind === "ilsac") {
+          const bare = token.key.replace(/^(?:api|ilsac):/, "");
+          if (bare) {
+            chip.dataset.oilScale = bare;
+            chip.classList.add("oil-badge--has-scale");
+          }
+        }
         chip.setAttribute("aria-label", `Убрать критерий ${token.label}`);
         const textSpan = document.createElement("span");
         textSpan.textContent = token.label;
