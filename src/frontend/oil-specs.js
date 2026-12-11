@@ -745,7 +745,134 @@ export function splitOilItems(raw) {
 function tokenMatchesSet(rawValue, prefix, matchedKeys) {
   if (!matchedKeys || matchedKeys.size === 0) return false;
   const parsed = parseOilQueryTokens(prefix ? `${prefix} ${rawValue}` : rawValue);
-  return parsed.some((item) => item.keys.some((k) => matchedKeys.has(k)));
+  if (parsed.some((item) => item.keys.some((k) => matchedKeys.has(k)))) return true;
+  if (prefix === "API") {
+    const withoutRc = String(rawValue ?? "").trim().replace(/(?:[-\s]+RC)$/i, "").trim();
+    if (withoutRc && withoutRc !== String(rawValue ?? "").trim()) {
+      const parsedBase = parseOilQueryTokens(`API ${withoutRc}`);
+      if (parsedBase.some((item) => item.keys.some((k) => matchedKeys.has(k)))) return true;
+    }
+  }
+  return false;
+}
+
+function splitStandardBadgeParts(value, kind) {
+  const chunks = String(value ?? "").split(/(\s*[,;]\s*)/);
+  const parts = [];
+  for (let idx = 0; idx < chunks.length; idx += 1) {
+    const chunk = chunks[idx];
+    if (!chunk) continue;
+    if (idx % 2 === 1) {
+      parts.push({ text: chunk, isSep: true });
+      continue;
+    }
+    if (kind === "api" && chunk.includes("/")) {
+      const subChunks = chunk.split(/(\s*\/\s*)/);
+      const itemSubs = subChunks.filter((_, subIdx) => subIdx % 2 === 0 && subChunks[subIdx].trim());
+      if (itemSubs.length >= 2 && itemSubs.every((sub) => isApiGrade(sub.trim()))) {
+        for (let subIdx = 0; subIdx < subChunks.length; subIdx += 1) {
+          const sub = subChunks[subIdx];
+          if (!sub) continue;
+          parts.push({ text: sub, isSep: subIdx % 2 === 1 });
+        }
+        continue;
+      }
+    }
+    parts.push({ text: chunk, isSep: false });
+  }
+  return parts;
+}
+
+function appendStandardBadgeContent(badge, label, value, kind, matchedKeys) {
+  if (!matchedKeys || matchedKeys.size === 0) {
+    badge.textContent = `${label} ${value}`;
+    return;
+  }
+  const parts = splitStandardBadgeParts(value, kind);
+  let matchedCount = 0;
+  let unmatchedCount = 0;
+  const evaluated = parts.map((part) => {
+    if (part.isSep) return { ...part, matched: false };
+    const matched = tokenMatchesSet(part.text.trim(), label, matchedKeys);
+    if (matched) matchedCount += 1;
+    else unmatchedCount += 1;
+    return { ...part, matched };
+  });
+
+  if (matchedCount === 0) {
+    if (tokenMatchesSet(value, label, matchedKeys)) {
+      badge.classList.add("is-matched");
+    }
+    badge.textContent = `${label} ${value}`;
+    return;
+  }
+
+  badge.classList.add("is-matched");
+  if (unmatchedCount === 0) {
+    badge.textContent = `${label} ${value}`;
+    return;
+  }
+
+  badge.classList.add("oil-badge--partial");
+  const textWrap = el("span", undefined, "oil-badge__text");
+  textWrap.append(el("span", label, "oil-badge__match"), document.createTextNode(" "));
+  for (const part of evaluated) {
+    if (part.isSep) {
+      textWrap.append(document.createTextNode(part.text));
+    } else if (part.matched) {
+      textWrap.append(el("span", part.text, "oil-badge__match"));
+    } else {
+      textWrap.append(el("span", part.text, "oil-badge__unmatched"));
+    }
+  }
+  badge.append(textWrap);
+}
+
+function appendOemBadgeText(container, item, matchedKeys) {
+  if (!matchedKeys || matchedKeys.size === 0 || !item.includes("/")) {
+    const matched = tokenMatchesSet(item, "", matchedKeys);
+    container.append(el("span", item));
+    return { matched, partial: false };
+  }
+  const slashMatch = /^((?:[A-Za-zА-Яа-яЁё-]+\s+)*)(.+)$/.exec(item.trim());
+  const prefixText = slashMatch?.[1] ?? "";
+  const body = slashMatch?.[2] ?? item;
+  const subChunks = body.split(/(\s*\/\s*)/);
+  let matchedCount = 0;
+  let unmatchedCount = 0;
+  const evaluated = subChunks.map((sub, idx) => {
+    if (idx % 2 === 1 || !sub) return { text: sub, isSep: true, matched: false };
+    const candidate = prefixText ? `${prefixText}${sub.trim()}` : sub.trim();
+    const matched = tokenMatchesSet(candidate, "", matchedKeys);
+    if (matched) matchedCount += 1;
+    else unmatchedCount += 1;
+    return { text: sub, isSep: false, matched };
+  });
+
+  if (matchedCount === 0) {
+    const matched = tokenMatchesSet(item, "", matchedKeys);
+    container.append(el("span", item));
+    return { matched, partial: false };
+  }
+  if (unmatchedCount === 0) {
+    container.append(el("span", item));
+    return { matched: true, partial: false };
+  }
+
+  const textWrap = el("span", undefined, "oil-badge__text");
+  if (prefixText) {
+    const trimmedPrefix = prefixText.trimEnd();
+    const trailingSpace = prefixText.slice(trimmedPrefix.length);
+    textWrap.append(el("span", trimmedPrefix, "oil-badge__match"), document.createTextNode(trailingSpace));
+  }
+  for (const part of evaluated) {
+    if (!part.text) continue;
+    if (part.isSep) textWrap.append(document.createTextNode(part.text));
+    else if (part.matched) textWrap.append(el("span", part.text, "oil-badge__match"));
+    else textWrap.append(el("span", part.text, "oil-badge__unmatched"));
+  }
+  container.append(textWrap);
+  return { matched: true, partial: true };
 }
 
 function el(tag, text, className) {
@@ -1051,8 +1178,8 @@ export function buildOilSpecRowBadges(specs, matchedKeys = null) {
     ["JASO", specs.jaso, "jaso"],
   ]) {
     if (!value) continue;
-    const badge = el("span", `${label} ${value}`, "oil-badge oil-badge--std");
-    if (tokenMatchesSet(value, label, matchedKeys)) badge.classList.add("is-matched");
+    const badge = el("span", undefined, "oil-badge oil-badge--std");
+    appendStandardBadgeContent(badge, label, value, kind, matchedKeys);
     if (kind === "api" || kind === "ilsac") {
       const codes = extractScaleCodes(value, kind);
       if (codes.length) {
@@ -1067,16 +1194,20 @@ export function buildOilSpecRowBadges(specs, matchedKeys = null) {
   for (const item of approved) {
     const badge = el("span", undefined, "oil-badge oil-badge--approved");
     badge.title = "Официальный допуск автопроизводителя (Approved)";
-    badge.append(checkIconSvg(), el("span", item));
-    if (tokenMatchesSet(item, "", matchedKeys)) badge.classList.add("is-matched");
+    badge.append(checkIconSvg());
+    const state = appendOemBadgeText(badge, item, matchedKeys);
+    if (state.matched) badge.classList.add("is-matched");
+    if (state.partial) badge.classList.add("oil-badge--partial");
     wrap.append(badge);
   }
 
   const meets = splitOilItems(specs.oemRecommendations);
   for (const item of meets) {
-    const badge = el("span", item, "oil-badge oil-badge--meets");
+    const badge = el("span", undefined, "oil-badge oil-badge--meets");
     badge.title = "Соответствие / рекомендация производителя масла (Meets / Recommended)";
-    if (tokenMatchesSet(item, "", matchedKeys)) badge.classList.add("is-matched");
+    const state = appendOemBadgeText(badge, item, matchedKeys);
+    if (state.matched) badge.classList.add("is-matched");
+    if (state.partial) badge.classList.add("oil-badge--partial");
     wrap.append(badge);
   }
 

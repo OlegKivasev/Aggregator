@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=oil-4";
+import { createStockTable } from "./nomenclature-stock-table.js?v=oil-5";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
@@ -8,7 +8,7 @@ import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
 import { openProductCard } from "./product-card.js?v=oil-3";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=split-5";
-import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-4";
+import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-5";
 
 const stockDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Samara", year: "numeric", month: "2-digit", day: "2-digit" });
 const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", "to", "source"].map(

@@ -1,5 +1,5 @@
 import { createCartToast } from "./cart-toast.js";
-import { buildOilSpecRowBadges, emptyOilSpecs, hasAnyOilSpecs } from "./oil-specs.js?v=oil-4";
+import { buildOilSpecRowBadges, emptyOilSpecs, hasAnyOilSpecs } from "./oil-specs.js?v=oil-5";
 
 export const maxBulkOilSpecsItems = 100;
 

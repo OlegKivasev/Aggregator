@@ -60,7 +60,7 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
     };
     const oilSpecs2 = {
       sae: "5W-30",
-      api: "SQ",
+      api: "SQ, CF",
       acea: "A5/B5",
       ilsac: "GF-7A",
       jaso: "",
@@ -360,9 +360,20 @@ test("oil approvals search mode, live chips, row badges, card view and editor wo
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".oil-scale-popover")?.hidden === true);
     await page.waitForFunction(() => document.querySelectorAll("#nomenclature-stock-rows tr").length === 2);
-    // Oil 2 has API SQ, which must be highlighted as matched for "sp<"
-    const row2Html = await page.locator("#nomenclature-stock-rows tr:nth-child(2)").innerHTML();
-    assert.ok(await page.locator("#nomenclature-stock-rows tr:nth-child(2) .oil-badge--std.is-matched").isVisible(), `Expected matched SQ badge in row 2, got: ${row2Html}`);
+    // Oil 1 ("API SP, SN Plus") and Oil 2 ("API SQ, CF") must keep the matched badge frame/bg
+    // while highlighting only "API" + matching grades and leaving non-matching grades dark/neutral
+    const row1ApiBadge = page.locator("#nomenclature-stock-rows tr:nth-child(1) .oil-badge--std.is-matched.oil-badge--partial");
+    assert.ok(await row1ApiBadge.isVisible());
+    assert.deepEqual(await row1ApiBadge.locator(".oil-badge__match").allTextContents(), ["API", "SP"]);
+    assert.deepEqual(await row1ApiBadge.locator(".oil-badge__unmatched").allTextContents(), ["SN Plus"]);
+
+    const row2ApiBadge = page.locator("#nomenclature-stock-rows tr:nth-child(2) .oil-badge--std.is-matched.oil-badge--partial");
+    assert.ok(await row2ApiBadge.isVisible());
+    assert.deepEqual(await row2ApiBadge.locator(".oil-badge__match").allTextContents(), ["API", "SQ"]);
+    assert.deepEqual(await row2ApiBadge.locator(".oil-badge__unmatched").allTextContents(), ["CF"]);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "oil-partial-badge-desktop.png"), fullPage: false });
+    }
 
     // Restore query for product card test
     await page.locator("#nomenclature-stock-query").fill("5W-30 C3, MB 229.51");

@@ -8230,11 +8230,38 @@ body:has(.settings-drawer:not([hidden])) {
   color: #6b2f04;
   box-shadow: 0 0 0 1px rgba(180, 83, 9, 0.18);
 }
+.oil-badge.is-matched.oil-badge--partial {
+  color: #1e293b;
+  font-weight: 500;
+}
+.oil-badge.is-matched.oil-badge--partial .oil-badge__match {
+  color: #9a3412;
+  font-weight: 700;
+}
+.oil-badge.is-matched.oil-badge--partial .oil-badge__unmatched {
+  color: #1e293b;
+  font-weight: 500;
+}
 .oil-badge--approved.is-matched {
   border-color: var(--oil-approved);
   background: #d5f2e2;
   color: #0d4a2d;
   box-shadow: 0 0 0 1px rgba(21, 98, 61, 0.18);
+}
+.oil-badge--approved.is-matched.oil-badge--partial {
+  color: #1e293b;
+  font-weight: 500;
+}
+.oil-badge--approved.is-matched.oil-badge--partial .oil-badge__match {
+  color: #0d4a2d;
+  font-weight: 700;
+}
+.oil-badge--approved.is-matched.oil-badge--partial .oil-badge__unmatched {
+  color: #1e293b;
+  font-weight: 500;
+}
+.oil-badge--approved.is-matched.oil-badge--partial > svg {
+  color: #0d4a2d;
 }
 .oil-badge--has-scale {
   cursor: help;
