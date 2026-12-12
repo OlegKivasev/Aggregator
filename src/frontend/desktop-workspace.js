@@ -563,6 +563,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   };
 
   let draggingFnKey = null;
+  let splitState = null; // null | { direction: "vertical" | "horizontal", primary: { kind, key }, secondary: { kind, key }, ratio: number }
+  let splitSyncing = false;
 
   // --- Build Desktop Shell DOM (strictly hidden unless html.desktop-workspace) ---
 
@@ -691,7 +693,37 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   productCardHost.id = "dw-product-card-host";
   productCardHost.hidden = true;
 
-  functionContent.prepend(homeView, productCardHost);
+  // 3b. Split View Controls (slim pane bar + draggable resizer + drag-drop zone overlay)
+  const splitBar = el("div", "dw-split-bar");
+  splitBar.id = "dw-split-bar";
+  splitBar.hidden = true;
+  splitBar.setAttribute("aria-label", "Управление разделённым экраном");
+
+  const splitResizer = el("div", "dw-split-resizer");
+  splitResizer.id = "dw-split-resizer";
+  splitResizer.hidden = true;
+  splitResizer.setAttribute("role", "separator");
+  splitResizer.title = "Перетащите для изменения размера · двойной клик — 50/50";
+
+  const splitDropOverlay = el("div", "dw-split-drop-overlay");
+  splitDropOverlay.id = "dw-split-drop-overlay";
+  splitDropOverlay.hidden = true;
+  splitDropOverlay.setAttribute("aria-label", "Выбор расположения формы");
+
+  for (const [zone, label] of [
+    ["left", "Слева (вертикально)"],
+    ["right", "Справа (вертикально)"],
+    ["top", "Сверху (горизонтально)"],
+    ["bottom", "Снизу (горизонтально)"],
+  ]) {
+    const target = el("div", `dw-split-drop-zone dw-split-drop-zone--${zone}`);
+    target.dataset.dwDropZone = zone;
+    target.append(el("span", "dw-split-drop-zone__label", label));
+    splitDropOverlay.append(target);
+  }
+
+  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost);
+  document.body.append(splitDropOverlay);
 
   // 4. Section Flyout Panel (1C-style — opens for the clicked static section: Продажи / Закупки / Склад / Работы / Подбор / Персонал)
   const flyoutBackdrop = el("div", "dw-flyout-backdrop");
@@ -844,7 +876,212 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     };
   }
 
+  function getPaneElement(pane) {
+    if (!pane) return null;
+    if (pane.kind === "card") return productCardHost;
+    const meta = FUNCTION_META[pane.key];
+    return meta ? document.getElementById(meta.sectionId) : null;
+  }
+
+  function getPaneTitle(pane) {
+    if (!pane) return "";
+    if (pane.kind === "card") {
+      const card = productCards.find((c) => c.key === pane.key);
+      return card ? card.title : "Карточка номенклатуры";
+    }
+    return getTabDisplay(pane.key).title;
+  }
+
+  function getCurrentPaneRef() {
+    if (activeView === "card" && activeCardKey) return { kind: "card", key: activeCardKey };
+    if (activeView === "function" && activeFunctionKey) return { kind: "function", key: activeFunctionKey };
+    return null;
+  }
+
+  function clearSplitPaneAttributes() {
+    for (const node of functionContent.querySelectorAll("[data-dw-pane]")) {
+      delete node.dataset.dwPane;
+    }
+    functionContent.classList.remove("dw-split-active", "dw-split--vertical", "dw-split--horizontal");
+    functionContent.style.removeProperty("--dw-split-a");
+    functionContent.style.removeProperty("--dw-split-b");
+    splitBar.hidden = true;
+    splitResizer.hidden = true;
+  }
+
+  function renderSplitBar() {
+    if (!splitState) {
+      splitBar.hidden = true;
+      return;
+    }
+    splitBar.hidden = false;
+    const isVert = splitState.direction === "vertical";
+
+    const makePaneTag = (pane, slot) => {
+      const wrap = el("div", `dw-split-bar__pane dw-split-bar__pane--${slot}`);
+      wrap.append(el("span", "dw-split-bar__title", getPaneTitle(pane)));
+      const closeBtn = el("button", "dw-split-bar__btn");
+      closeBtn.type = "button";
+      closeBtn.title = "Закрыть эту область";
+      closeBtn.setAttribute("aria-label", `Закрыть область «${getPaneTitle(pane)}»`);
+      closeBtn.append(createIcon("close"));
+      closeBtn.addEventListener("click", () => {
+        const survivor = slot === "primary" ? splitState.secondary : splitState.primary;
+        exitSplit(survivor);
+      });
+      wrap.append(closeBtn);
+      return wrap;
+    };
+
+    const actions = el("div", "dw-split-bar__actions");
+    const orientBtn = el("button", "dw-split-bar__mode-btn", isVert ? "Горизонтально" : "Вертикально");
+    orientBtn.type = "button";
+    orientBtn.id = "dw-split-toggle-dir";
+    orientBtn.title = isVert ? "Расположить друг под другом" : "Расположить рядом по вертикали";
+    orientBtn.addEventListener("click", () => {
+      if (!splitState) return;
+      splitState.direction = splitState.direction === "vertical" ? "horizontal" : "vertical";
+      syncSplitDom();
+    });
+
+    const swapBtn = el("button", "dw-split-bar__mode-btn", "⇄");
+    swapBtn.type = "button";
+    swapBtn.title = "Поменять области местами";
+    swapBtn.setAttribute("aria-label", "Поменять области местами");
+    swapBtn.addEventListener("click", () => {
+      if (!splitState) return;
+      const tmp = splitState.primary;
+      splitState.primary = splitState.secondary;
+      splitState.secondary = tmp;
+      syncSplitDom();
+    });
+
+    actions.append(orientBtn, swapBtn);
+    splitBar.replaceChildren(makePaneTag(splitState.primary, "primary"), actions, makePaneTag(splitState.secondary, "secondary"));
+  }
+
+  function syncSplitDom() {
+    if (!splitState || !activeMode) {
+      clearSplitPaneAttributes();
+      return;
+    }
+    const elA = getPaneElement(splitState.primary);
+    const elB = getPaneElement(splitState.secondary);
+    if (!elA || !elB || elA === elB) {
+      splitState = null;
+      clearSplitPaneAttributes();
+      return;
+    }
+
+    hideAllFunctionSections();
+    homeView.hidden = true;
+    productCardHost.hidden = true;
+    clearSplitPaneAttributes();
+
+    elA.hidden = false;
+    elB.hidden = false;
+    elA.dataset.dwPane = "primary";
+    elB.dataset.dwPane = "secondary";
+
+    const pct = Math.min(75, Math.max(25, Math.round((splitState.ratio ?? 0.5) * 100)));
+    functionContent.style.setProperty("--dw-split-a", `${pct}%`);
+    functionContent.style.setProperty("--dw-split-b", `${100 - pct}%`);
+    functionContent.classList.add("dw-split-active", splitState.direction === "vertical" ? "dw-split--vertical" : "dw-split--horizontal");
+    splitResizer.hidden = false;
+    splitResizer.setAttribute("aria-orientation", splitState.direction === "vertical" ? "vertical" : "horizontal");
+    renderSplitBar();
+    syncTopbarTitle();
+  }
+
+  function enterSplit(direction, primaryPane, secondaryPane) {
+    if (!activeMode || !primaryPane || !secondaryPane) return;
+    if (primaryPane.kind === secondaryPane.kind && primaryPane.key === secondaryPane.key) return;
+    closeFlyout();
+    hideGroupPopover();
+    closeContextMenu();
+
+    splitSyncing = true;
+    try {
+      for (const pane of [secondaryPane, primaryPane]) {
+        if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
+          if (!openFunctions.includes(pane.key)) openFunctions.push(pane.key);
+          activateFunction(pane.key);
+        } else if (pane.kind === "card") {
+          activateDesktopProductCard(pane.key);
+        }
+      }
+      splitState = { direction, primary: primaryPane, secondary: secondaryPane, ratio: 0.5 };
+      if (primaryPane.kind === "function") {
+        activeView = "function";
+        activeFunctionKey = primaryPane.key;
+        lastFunctionKey = primaryPane.key;
+      } else {
+        activeView = "card";
+        activeCardKey = primaryPane.key;
+      }
+    } finally {
+      splitSyncing = false;
+    }
+    persistState();
+    syncSplitDom();
+    renderOpenTabs();
+  }
+
+  function exitSplit(focusPane = null) {
+    if (!splitState) return;
+    const target = focusPane || splitState.primary;
+    splitState = null;
+    clearSplitPaneAttributes();
+    if (target?.kind === "card" && productCards.some((c) => c.key === target.key)) {
+      focusCardTab(target.key, { pushHistory: false });
+    } else if (target?.kind === "function" && isFunctionAllowed(target.key)) {
+      focusFunctionTab(target.key, { pushHistory: false });
+    } else if (openFunctions.length) {
+      focusFunctionTab(openFunctions[0], { pushHistory: false });
+    } else {
+      showHomeView({ pushHistory: false });
+    }
+  }
+
+  splitResizer.addEventListener("pointerdown", (event) => {
+    if (!splitState || event.button !== 0) return;
+    event.preventDefault();
+    splitResizer.setPointerCapture(event.pointerId);
+    const rect = functionContent.getBoundingClientRect();
+    const barHeight = splitBar.getBoundingClientRect().height || 30;
+    const onMove = (moveEv) => {
+      if (!splitState) return;
+      const ratio = splitState.direction === "vertical"
+        ? (moveEv.clientX - rect.left) / Math.max(1, rect.width)
+        : (moveEv.clientY - rect.top - barHeight) / Math.max(1, rect.height - barHeight);
+      splitState.ratio = Math.min(0.75, Math.max(0.25, ratio));
+      const pct = Math.round(splitState.ratio * 100);
+      functionContent.style.setProperty("--dw-split-a", `${pct}%`);
+      functionContent.style.setProperty("--dw-split-b", `${100 - pct}%`);
+    };
+    const onUp = () => {
+      splitResizer.removeEventListener("pointermove", onMove);
+      splitResizer.removeEventListener("pointerup", onUp);
+      splitResizer.removeEventListener("pointercancel", onUp);
+    };
+    splitResizer.addEventListener("pointermove", onMove);
+    splitResizer.addEventListener("pointerup", onUp);
+    splitResizer.addEventListener("pointercancel", onUp);
+  });
+  splitResizer.addEventListener("dblclick", () => {
+    if (!splitState) return;
+    splitState.ratio = 0.5;
+    syncSplitDom();
+  });
+
   function syncTopbarTitle() {
+    if (splitState) {
+      const label = `${getPaneTitle(splitState.primary)}  |  ${getPaneTitle(splitState.secondary)}`;
+      activeTitleEl.textContent = label;
+      activeTitleEl.title = label;
+      closeActiveBtn.hidden = false;
+      return;
+    }
     if (activeView === "home") {
       activeTitleEl.textContent = "Начальная страница";
       activeTitleEl.title = "Начальная страница";
@@ -1207,6 +1444,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function showHomeView({ pushHistory = true } = {}) {
     if (!activeMode) return;
+    if (splitState) {
+      splitState = null;
+      clearSplitPaneAttributes();
+    }
     const wasCard = activeView === "card";
     if (!wasCard) saveCurrentScroll();
 
@@ -1224,6 +1465,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null } = {}) {
     if (!FUNCTION_META[functionKey] || !isFunctionAllowed(functionKey)) return;
+    if (splitState && !splitSyncing) {
+      const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === functionKey)
+        || (splitState.secondary.kind === "function" && splitState.secondary.key === functionKey);
+      if (!inSplit) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      } else {
+        if (typeof subMode === "function") subMode();
+        syncSplitDom();
+        return;
+      }
+    }
     const wasCard = activeView === "card";
     if (!wasCard) saveCurrentScroll();
 
@@ -1284,6 +1537,21 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function closeFunctionTab(functionKey) {
     hideGroupPopover();
+    if (splitState) {
+      const isPrimary = splitState.primary.kind === "function" && splitState.primary.key === functionKey;
+      const isSecondary = splitState.secondary.kind === "function" && splitState.secondary.key === functionKey;
+      if (isPrimary || isSecondary) {
+        const survivor = isPrimary ? splitState.secondary : splitState.primary;
+        splitState = null;
+        clearSplitPaneAttributes();
+        const idx = openFunctions.indexOf(functionKey);
+        if (idx >= 0) openFunctions.splice(idx, 1);
+        persistState();
+        if (survivor.kind === "card") focusCardTab(survivor.key);
+        else focusFunctionTab(survivor.key);
+        return;
+      }
+    }
     if (functionKey === "nomenclature" && productCards.length) {
       for (const card of [...productCards]) {
         closeDesktopProductCard(card.key);
@@ -1715,6 +1983,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (target.kind === "function") {
       const favId = `fn:${target.key}`;
       actions.push({ id: "fav", label: favorites.has(favId) ? "Убрать из избранного" : "Добавить в избранное", disabled: false });
+      const curPane = getCurrentPaneRef();
+      const canSplit = Boolean(curPane && !(curPane.kind === "function" && curPane.key === target.key));
+      actions.push({ id: "sep" });
+      actions.push({ id: "split-v", label: "Показать рядом (вертикально)", disabled: !canSplit });
+      actions.push({ id: "split-h", label: "Показать снизу (горизонтально)", disabled: !canSplit });
+      if (splitState) actions.push({ id: "split-exit", label: "Убрать разделение экрана", disabled: false });
       actions.push({ id: "sep" });
     }
     actions.push(
@@ -1859,6 +2133,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   backBtn.addEventListener("click", () => navigateHistory(-1));
   forwardBtn.addEventListener("click", () => navigateHistory(1));
   closeActiveBtn.addEventListener("click", () => {
+    if (splitState) {
+      exitSplit(splitState.primary);
+      return;
+    }
     if (activeView === "card" && activeCardKey) closeCardTab(activeCardKey);
     else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
   });
@@ -1943,14 +2221,53 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
   });
 
-  // Vertical drag-and-drop reorder for function tabs
+  // Vertical drag-and-drop reorder for function tabs + drag onto workspace to split vertically/horizontally!
+  const hideSplitOverlay = () => {
+    splitDropOverlay.hidden = true;
+    for (const z of splitDropOverlay.querySelectorAll(".dw-split-drop-zone.is-over")) {
+      z.classList.remove("is-over");
+    }
+  };
+
   openTabsList.addEventListener("dragstart", (event) => {
     const row = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
     if (!row?.dataset.dwTabKey) return;
     draggingFnKey = row.dataset.dwTabKey;
+    hideGroupPopover();
     row.classList.add("is-dragging");
     event.dataTransfer?.setData("text/plain", draggingFnKey);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+    const curPane = getCurrentPaneRef();
+    if (activeMode && curPane && !(curPane.kind === "function" && curPane.key === draggingFnKey)) {
+      splitDropOverlay.hidden = false;
+    }
+  });
+
+  splitDropOverlay.addEventListener("dragover", (event) => {
+    if (!draggingFnKey) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    const zone = event.target.closest("[data-dw-drop-zone]");
+    for (const z of splitDropOverlay.querySelectorAll(".dw-split-drop-zone.is-over")) {
+      z.classList.toggle("is-over", z === zone);
+    }
+  });
+
+  splitDropOverlay.addEventListener("drop", (event) => {
+    if (!draggingFnKey) return;
+    event.preventDefault();
+    const zone = event.target.closest("[data-dw-drop-zone]")?.dataset.dwDropZone;
+    const droppedKey = draggingFnKey;
+    draggingFnKey = null;
+    hideSplitOverlay();
+    if (!zone || !droppedKey) return;
+    const curPane = getCurrentPaneRef();
+    if (!curPane) return;
+    const droppedPane = { kind: "function", key: droppedKey };
+    if (zone === "right") enterSplit("vertical", curPane, droppedPane);
+    else if (zone === "left") enterSplit("vertical", droppedPane, curPane);
+    else if (zone === "bottom") enterSplit("horizontal", curPane, droppedPane);
+    else if (zone === "top") enterSplit("horizontal", droppedPane, curPane);
   });
 
   openTabsList.addEventListener("dragover", (event) => {
@@ -1984,6 +2301,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   openTabsList.addEventListener("dragend", () => {
     draggingFnKey = null;
+    hideSplitOverlay();
     for (const node of openTabsList.querySelectorAll(".dw-open-tab.is-dragging, .dw-open-tab.is-drop-before, .dw-open-tab.is-drop-after")) {
       node.classList.remove("is-dragging", "is-drop-before", "is-drop-after");
     }
@@ -2014,6 +2332,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const action = btn.dataset.dwContextAction;
     closeContextMenu();
     if (action === "fav" && target.kind === "function") toggleFavorite(`fn:${target.key}`);
+    else if (action === "split-v" && target.kind === "function") {
+      const curPane = getCurrentPaneRef();
+      if (curPane) enterSplit("vertical", curPane, { kind: "function", key: target.key });
+    } else if (action === "split-h" && target.kind === "function") {
+      const curPane = getCurrentPaneRef();
+      if (curPane) enterSplit("horizontal", curPane, { kind: "function", key: target.key });
+    } else if (action === "split-exit") exitSplit();
     else if (action === "close") {
       if (target.kind === "card") closeCardTab(target.key);
       else closeFunctionTab(target.key);
@@ -2172,6 +2497,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderStaticSections();
       renderOpenTabs();
     } else {
+      splitState = null;
+      clearSplitPaneAttributes();
+      hideSplitOverlay();
       closeFlyout();
       hideGroupPopover();
       closeFavoritesPopover();
@@ -2199,7 +2527,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   return {
     isActive: () => activeMode,
     onFunctionActivated(name) {
-      if (!FUNCTION_META[name]) return;
+      if (!FUNCTION_META[name] || splitSyncing) return;
+      if (splitState) {
+        const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === name)
+          || (splitState.secondary.kind === "function" && splitState.secondary.key === name);
+        if (inSplit) {
+          syncSplitDom();
+          return;
+        }
+        splitState = null;
+        clearSplitPaneAttributes();
+      }
       if (activeMode && activeView === "card") {
         suspendActiveDesktopProductCard();
       }

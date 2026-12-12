@@ -138,7 +138,98 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
         });
       }
       if (url.pathname === "/api/repairs") {
-        return route.fulfill({ json: { enabled: true, repairs: [] } });
+        return route.fulfill({
+          json: {
+            allOpen: true,
+            repairs: [
+              {
+                documentId: "11111111-1111-4111-8111-111111111111",
+                number: "НФНФ-002394",
+                date: "2026-11-26T10:15:00",
+                vehicleName: "УАЗ Буханка | Х140СО163",
+                counterpartyName: "«АльтИнвест» ООО",
+                status: "В работе",
+                responsibleFio: "Булатов Марат Вячеславович",
+                contactName: "Алексей",
+                contactPhone: "89649795162",
+                goodsReadiness: { totalPositions: 10, availablePositions: 10 },
+                paymentStatus: "payment_required",
+                amountDue: 175330,
+                paymentOptions: { cardAmountDue: 175330, cashAmountDue: null, cashDiscountPercent: null },
+              },
+              {
+                documentId: "22222222-2222-4222-8222-222222222222",
+                number: "НФНФ-002401",
+                date: "2026-11-27T11:20:00",
+                vehicleName: "Chevrolet Lacetti | Р558НМ763",
+                status: "Готов к проверке",
+                responsibleFio: "Кивасёв Олег Владимирович",
+                contactPhone: "89991112233",
+                goodsReadiness: { totalPositions: 5, availablePositions: 3 },
+                paymentStatus: "partially_paid",
+                amountDue: 55170,
+                paymentOptions: { cardAmountDue: 55170, cashAmountDue: 52000, cashDiscountPercent: 5 },
+              },
+              {
+                documentId: "33333333-3333-4333-8333-333333333333",
+                number: "НФНФ-002408",
+                date: "2026-12-12T09:05:00",
+                vehicleName: "Lada Priora | Н734ОР763",
+                status: "Готов к отправке",
+                responsibleFio: "Спитышко Алексей Александрович",
+                goodsReadiness: { totalPositions: 4, availablePositions: 4 },
+                paymentStatus: "paid",
+                amountDue: 0,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === "/api/repairs/open-orders") {
+        return route.fulfill({
+          json: {
+            items: [
+              {
+                documentId: "44444444-4444-4444-8444-444444444444",
+                number: "НФНФ-003101",
+                date: "2026-12-10T10:00:00",
+                status: "В работе",
+                isLegalEntity: true,
+                customerId: "cust-1",
+                customerName: "«АльтИнвест» ООО",
+                contractId: "con-1",
+                contractName: "Основной договор",
+                responsibleFio: "Булатов Марат Вячеславович",
+                total: 42500,
+                paidAmount: 10000,
+                amountDue: 32500,
+                paymentStatus: "partially_paid",
+                draftsCount: 0,
+                missingDraftsCount: 0,
+              },
+              {
+                documentId: "55555555-5555-4555-8555-555555555555",
+                number: "НФНФ-003102",
+                date: "2026-12-11T14:30:00",
+                status: "Готов к проверке",
+                isLegalEntity: false,
+                customerId: "cust-2",
+                customerName: "Смирнов Алексей",
+                contractId: "con-2",
+                contractName: "Основной договор",
+                responsibleFio: "Кивасёв Олег Владимирович",
+                total: 9800,
+                paidAmount: 0,
+                amountDue: 9800,
+                paymentStatus: "payment_required",
+                draftsCount: 1,
+                missingDraftsCount: 0,
+              },
+            ],
+            totalCount: 2,
+            hasMore: false,
+          },
+        });
       }
       if (url.pathname === "/api/purchasing/supplier-orders") {
         return route.fulfill({ json: { items: [], total: 0, hasMore: false } });
@@ -291,19 +382,61 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
       const toolbarRect = document.getElementById("auth-toolbar").getBoundingClientRect();
       const sidebarRect = document.getElementById("dw-sidebar").getBoundingClientRect();
       const firstSectionRect = document.querySelector("#dw-sections-nav .dw-section-btn").getBoundingClientRect();
+      const activeSectionRect = document.getElementById("customers-function").getBoundingClientRect();
       return {
         toolbarTop: Math.round(toolbarRect.top),
         toolbarBottom: Math.round(toolbarRect.bottom),
         sidebarTop: Math.round(sidebarRect.top),
         firstSectionTop: Math.round(firstSectionRect.top),
+        activeSectionTop: Math.round(activeSectionRect.top),
+        duplicateTitleVisible: getComputedStyle(document.getElementById("customers-title")).display !== "none",
       };
     });
     assert.ok(nyGeometry.toolbarTop >= 44, `Expected garland clearance >= 44px, got ${nyGeometry.toolbarTop}`);
     assert.ok(nyGeometry.firstSectionTop >= nyGeometry.toolbarBottom, `First sidebar section must NOT be clipped by topbar (${nyGeometry.firstSectionTop} vs ${nyGeometry.toolbarBottom})`);
+    assert.ok(nyGeometry.activeSectionTop <= nyGeometry.toolbarBottom + 2, `Form must sit flush right below topbar with 0 dead gap in NY theme (got ${nyGeometry.activeSectionTop} vs toolbarBottom=${nyGeometry.toolbarBottom})`);
+    assert.equal(nyGeometry.duplicateTitleVisible, false, "Duplicate H2 form title must be hidden when topbar already shows it");
 
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "04-desktop-new-year-garland-1440.png") });
     }
+
+    // Open Заказ-наряды from Работы -> verify 1C-style dense PC table, Юр/Физ groups, right filter panel & Contact card!
+    await page.locator('#dw-sections-nav [data-dw-section-id="works"]').click();
+    await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:repairs"]').click();
+    await page.locator("#repairs-pc-active-rows tr.rpc-row").first().waitFor({ state: "visible" });
+    assert.equal(await page.locator("#repairs-pc-active-rows tr.repairs-group-row").count(), 2, "Expected Юр. лица and Физ. лица groups");
+    assert.equal(await page.locator("#repairs-pc-filters").isVisible(), true);
+    assert.match(await page.locator("#rpc-contact-body").textContent(), /89649795162/);
+
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "06-desktop-repairs-dense-1c-1440.png") });
+    }
+
+    // Filter by Responsible & Payment locally (0 network calls)
+    await page.locator("#rpc-filter-responsible").selectOption("Кивасёв Олег Владимирович");
+    assert.equal(await page.locator("#repairs-pc-active-rows tr.rpc-row").count(), 1);
+    await page.locator("#rpc-filters-reset").click();
+    assert.equal(await page.locator("#repairs-pc-active-rows tr.rpc-row").count(), 3);
+
+    // Switch to Заказы покупателя -> verify dense PC table with Юр/Физ groups!
+    await page.locator('#repairs-mode-switch [data-repairs-mode="orders"]').click();
+    await page.locator("#repairs-pc-orders-rows tr.rpc-row").first().waitFor({ state: "visible" });
+    assert.equal(await page.locator("#repairs-pc-orders-rows tr.repairs-group-row").count(), 2, "Expected Юр. лица and Физ. лица groups in З-П");
+
+    // Test Vertical & Horizontal Split View (context menu + toggle orientation)
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="markup"]').click({ button: "right" });
+    await page.locator('#dw-tab-context-menu [data-dw-context-action="split-v"]').click();
+    await page.locator(".function-content.dw-split--vertical").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#repairs-function").isVisible(), true);
+    assert.equal(await page.locator("#markup-function").isVisible(), true);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "07-desktop-split-vertical-1440.png") });
+    }
+    await page.locator("#dw-split-toggle-dir").click();
+    await page.locator(".function-content.dw-split--horizontal").waitFor({ state: "visible" });
+    await page.locator("#dw-close-active-tab").click();
+    await page.waitForFunction(() => !document.querySelector(".function-content").classList.contains("dw-split-active"));
 
     // Home view screenshot
     await page.locator("#dw-home-tab").click();
@@ -336,6 +469,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
       assert.equal(await p.evaluate(() => document.documentElement.classList.contains("desktop-workspace")), false, `${label} must not enter desktop mode`);
       assert.equal(await p.locator("#dw-sidebar").isVisible(), false, `${label} must hide desktop sidebar`);
       assert.equal(await p.locator("#dw-mode-toggle").isVisible(), false, `${label} must hide mode toggle`);
+      assert.equal(await p.locator("#repairs-pc-filters").isVisible(), false, `${label} must hide PC repairs filter sidebar`);
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, `${label} no overflow`);
       await ctx.close();
     }

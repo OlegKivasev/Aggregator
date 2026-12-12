@@ -39,8 +39,19 @@ html:not(.desktop-workspace) .dw-flyout-backdrop,
 html:not(.desktop-workspace) .dw-favorites-popover,
 html:not(.desktop-workspace) .dw-context-menu,
 html:not(.desktop-workspace) .dw-group-popover,
-html:not(.desktop-workspace) .dw-palette-backdrop {
+html:not(.desktop-workspace) .dw-palette-backdrop,
+html:not(.desktop-workspace) .dw-split-bar,
+html:not(.desktop-workspace) .dw-split-resizer,
+html:not(.desktop-workspace) .dw-split-drop-overlay,
+html:not(.desktop-workspace) .repairs-pc-table-wrap,
+html:not(.desktop-workspace) .repairs-pc-filters,
+html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   display: none !important;
+}
+
+.repairs-pc-shell,
+.repairs-pc-main {
+  display: contents;
 }
 
 .dw-mode-toggle {
@@ -117,7 +128,8 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     margin: 0;
   }
 
-  html.desktop-workspace .page {
+  html.desktop-workspace .page,
+  html.desktop-workspace[data-theme="new-year"][data-ny-garland="on"] .page {
     max-width: none;
     width: 100%;
     min-height: 100dvh;
@@ -801,14 +813,14 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
 
   html.desktop-workspace #markup-function,
   html.desktop-workspace #applicability-function {
-    padding: 10px 14px 16px;
+    padding: 8px 12px 12px;
     min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
     background: var(--page);
   }
 
   html.desktop-workspace #markup-function .search-tabs,
   html.desktop-workspace #applicability-function .applicability-tabs {
-    margin-bottom: 8px !important;
+    margin-bottom: 6px !important;
     padding: 4px 6px;
     border: 1px solid var(--dw-border) !important;
     border-radius: 8px;
@@ -816,7 +828,7 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   }
 
   html.desktop-workspace #markup-function .search-toolbar {
-    min-height: 40px;
+    min-height: 38px;
     padding: 2px 2px 6px 0;
     gap: 8px;
   }
@@ -843,31 +855,58 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     background: var(--surface);
   }
 
+  /* Hide duplicate form titles (the active title is already displayed once in the top bar) */
+  html.desktop-workspace #repairs-title,
+  html.desktop-workspace #nomenclature-title,
+  html.desktop-workspace #customers-title,
+  html.desktop-workspace #supplier-orders-title,
+  html.desktop-workspace #sales-title,
+  html.desktop-workspace #personnel-title,
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab #product-card-title,
+  html.desktop-workspace .dw-home__title {
+    display: none !important;
+  }
+
   html.desktop-workspace #nomenclature-function {
-    gap: 10px;
-    padding: 12px 18px 18px;
+    gap: 8px;
+    padding: 10px 16px 14px;
+  }
+
+  html.desktop-workspace #nomenclature-function .nomenclature-header {
+    justify-content: flex-start;
+    margin: 0;
+    padding: 0;
   }
 
   html.desktop-workspace #customers-function,
   html.desktop-workspace #purchasing-function,
   html.desktop-workspace #sales-function,
   html.desktop-workspace #personnel-function {
-    padding: 12px 18px 18px;
+    padding: 10px 16px 14px;
   }
 
-  html.desktop-workspace #nomenclature-function h2,
-  html.desktop-workspace #purchasing-function h2,
-  html.desktop-workspace #customers-function h2,
-  html.desktop-workspace #repairs-function h2,
-  html.desktop-workspace #sales-function h2,
-  html.desktop-workspace #personnel-function h2 {
-    font-size: 17px;
-    margin-bottom: 0;
+  html.desktop-workspace #customers-function .customers-header,
+  html.desktop-workspace #sales-function .sales-header,
+  html.desktop-workspace #personnel-function .personnel-header {
+    padding-bottom: 8px;
+  }
+
+  html.desktop-workspace #customers-function .customers-toolbar {
+    margin-top: 8px;
+  }
+
+  html.desktop-workspace #purchasing-function .supplier-orders-toolbar {
+    justify-content: flex-end;
+    margin: 0 0 10px;
   }
 
   html.desktop-workspace #repairs-function .results-panel__header,
   html.desktop-workspace #markup-function .results-panel__header {
-    padding: 10px 16px;
+    padding: 8px 14px;
+  }
+
+  html.desktop-workspace #repairs-function .repairs-feedback:empty {
+    display: none;
   }
 
   /* --- 5. Full-Workspace Flush Product Card Tab (1C-style × close button, zero rounding) --- */
@@ -899,7 +938,8 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     position: sticky;
     top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
     z-index: 12;
-    padding: 10px 18px;
+    justify-content: flex-end;
+    padding: 6px 16px;
     border-radius: 0;
     border-bottom: 1px solid var(--dw-border);
     background: var(--surface);
@@ -1319,23 +1359,16 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding-bottom: 14px;
-    margin-bottom: 16px;
+    padding-bottom: 10px;
+    margin-bottom: 14px;
     border-bottom: 1px solid var(--dw-border);
   }
 
-  html.desktop-workspace .dw-home__title {
-    margin: 0;
-    color: var(--ink);
-    font-size: 20px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-  }
-
   html.desktop-workspace .dw-home__subtitle {
-    margin: 3px 0 0;
+    margin: 0;
     color: var(--muted);
     font-size: 13px;
+    font-weight: 600;
   }
 
   html.desktop-workspace .dw-home__quick-btn {
@@ -1688,5 +1721,606 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     color: var(--muted);
     font-size: 13px;
     text-align: center;
+  }
+
+  /* ==========================================================================
+     10. 1C-Style Dense PC Tables + Right Filter Sidebar for З-Н & З-П (PC ONLY)
+     ========================================================================== */
+  html.desktop-workspace #repairs-active-table-wrap,
+  html.desktop-workspace #repairs-open-orders-table-wrap > .repairs-open-orders-data-table {
+    display: none !important;
+  }
+
+  html.desktop-workspace .repairs-pc-filters-toggle {
+    height: 34px;
+    padding: 0 11px;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    background: var(--surface);
+  }
+
+  html.desktop-workspace .repairs-pc-filters-toggle[aria-pressed="true"] {
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
+  }
+
+  html.desktop-workspace .repairs-pc-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    min-width: 0;
+  }
+
+  html.desktop-workspace .repairs-pc-shell.is-filters-open {
+    grid-template-columns: minmax(0, 1fr) 236px;
+  }
+
+  html.desktop-workspace .repairs-pc-main {
+    display: block;
+    min-width: 0;
+  }
+
+  /* In vertical split view, give the table full pane width by hiding the right filter sidebar */
+  html.desktop-workspace .dw-split--vertical .repairs-pc-shell.is-filters-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html.desktop-workspace .dw-split--vertical .repairs-pc-filters {
+    display: none !important;
+  }
+
+  html.desktop-workspace #repairs-function:has(.repairs-pc-shell.is-filters-open) #repairs-client-filter {
+    display: none;
+  }
+
+  html.desktop-workspace .repairs-pc-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border-top: 1px solid var(--dw-border);
+    background: var(--surface);
+  }
+
+  html.desktop-workspace .repairs-pc-table-wrap[hidden] {
+    display: none !important;
+  }
+
+  html.desktop-workspace .repairs-pc-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 12.5px;
+    color: var(--ink);
+  }
+
+  html.desktop-workspace .repairs-pc-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--dw-border-strong);
+    border-right: 1px solid #e6ecf2;
+    background: #f5f7fa;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 700;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .repairs-pc-table thead th:last-child {
+    border-right: 0;
+  }
+
+  html.desktop-workspace .repairs-pc-table th.rpc-col-ind {
+    width: 28px;
+    text-align: center;
+    padding: 6px 2px;
+  }
+
+  html.desktop-workspace .repairs-pc-table th.rpc-col-date { width: 82px; }
+  html.desktop-workspace .repairs-pc-table th.rpc-col-num { width: 102px; }
+  html.desktop-workspace .repairs-pc-table th.rpc-col-status { width: 118px; }
+  html.desktop-workspace .repairs-pc-table th.rpc-col-buyer { width: 21%; }
+  html.desktop-workspace .repairs-pc-table th.rpc-col-contract { width: 17%; }
+  html.desktop-workspace .repairs-pc-table th.rpc-col-money { width: 88px; text-align: right; }
+  html.desktop-workspace .repairs-pc-table th.rpc-col-resp { width: auto; }
+
+  html.desktop-workspace .repairs-pc-table tbody td {
+    padding: 4px 8px;
+    border-bottom: 1px solid #edf1f6;
+    vertical-align: middle;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .repairs-pc-table tbody tr.rpc-row {
+    height: 30px;
+    cursor: default;
+  }
+
+  html.desktop-workspace .repairs-pc-table tbody tr.rpc-row:hover {
+    background: #f5f8fc;
+  }
+
+  html.desktop-workspace .repairs-pc-table tbody tr.rpc-row[data-repair-signal="review"] {
+    background: #fffbeb;
+  }
+
+  html.desktop-workspace .repairs-pc-table tbody tr.rpc-row[data-repair-signal="send"] {
+    background: #effaf5;
+  }
+
+  html.desktop-workspace .repairs-pc-table tbody tr.rpc-row[data-repair-signal="attention"] {
+    background: #fff1f2;
+  }
+
+  html.desktop-workspace .repairs-pc-table tbody tr.rpc-row.is-selected {
+    background: #fef5d6 !important;
+  }
+
+  html.desktop-workspace .repairs-pc-table .repairs-group-row td {
+    padding: 5px 10px;
+    background: #eef3f8;
+    border-bottom: 1px solid var(--dw-border);
+  }
+
+  html.desktop-workspace .rpc-cell-ind {
+    text-align: center;
+    padding: 4px 2px !important;
+  }
+
+  html.desktop-workspace .rpc-dot {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    vertical-align: middle;
+    box-sizing: border-box;
+  }
+
+  html.desktop-workspace .rpc-dot[data-pay="paid"] {
+    background: #16a34a;
+  }
+
+  html.desktop-workspace .rpc-dot[data-pay="partially_paid"] {
+    background: linear-gradient(90deg, #16a34a 50%, #f59e0b 50%);
+    border: 1px solid #15803d;
+  }
+
+  html.desktop-workspace .rpc-dot[data-pay="payment_required"] {
+    background: transparent;
+    border: 2px solid #dc2626;
+  }
+
+  html.desktop-workspace .rpc-dot[data-pay="unknown"] {
+    background: transparent;
+    border: 2px solid #94a3b8;
+  }
+
+  html.desktop-workspace .rpc-dot[data-ready="ready"] {
+    background: #16a34a;
+  }
+
+  html.desktop-workspace .rpc-dot[data-ready="waiting"] {
+    background: #f59e0b;
+  }
+
+  html.desktop-workspace .rpc-dot[data-ready="empty"],
+  html.desktop-workspace .rpc-dot[data-ready="unknown"] {
+    background: transparent;
+    border: 2px solid #94a3b8;
+  }
+
+  html.desktop-workspace .rpc-dot.has-urgent {
+    box-shadow: 0 0 0 2px #dc2626;
+  }
+
+  html.desktop-workspace .rpc-cell-date,
+  html.desktop-workspace .rpc-cell-num,
+  html.desktop-workspace .rpc-cell-money {
+    font-variant-numeric: tabular-nums;
+  }
+
+  html.desktop-workspace .rpc-cell-money {
+    text-align: right;
+    font-weight: 700;
+  }
+
+  html.desktop-workspace .rpc-cell-money.is-paid {
+    color: #15803d;
+    font-weight: 600;
+  }
+
+  html.desktop-workspace .rpc-link {
+    display: inline;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    color: var(--ink);
+    background: transparent;
+    font: inherit;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  html.desktop-workspace .rpc-link--num {
+    color: #0b5ed7;
+    font-weight: 600;
+  }
+
+  html.desktop-workspace .rpc-link:hover,
+  html.desktop-workspace .rpc-link:focus-visible {
+    color: var(--accent-dark);
+    text-decoration: underline;
+    outline: 0;
+  }
+
+  html.desktop-workspace .rpc-draft-badge {
+    display: inline-block;
+    margin-left: 5px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 10.5px;
+    font-weight: 800;
+    vertical-align: middle;
+  }
+
+  html.desktop-workspace .rpc-draft-badge.is-missing {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  html.desktop-workspace .rpc-status-pill {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  html.desktop-workspace .rpc-status-pill.is-review { background: #fef3c7; color: #92400e; }
+  html.desktop-workspace .rpc-status-pill.is-send { background: #dcfce7; color: #166534; }
+  html.desktop-workspace .rpc-status-pill.is-attention { background: #fee2e2; color: #991b1b; }
+
+  /* Right-Hand 1C Filter Panel */
+  html.desktop-workspace .repairs-pc-filters {
+    position: sticky;
+    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset) - 52px);
+    padding: 10px 12px 14px;
+    border-top: 1px solid var(--dw-border);
+    border-left: 1px solid var(--dw-border);
+    background: #f8fafc;
+  }
+
+  html.desktop-workspace .repairs-pc-filters[hidden] {
+    display: none !important;
+  }
+
+  html.desktop-workspace .rpc-filter-field {
+    display: grid;
+    gap: 4px;
+  }
+
+  html.desktop-workspace .rpc-filter-field[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .rpc-filter-field > label,
+  html.desktop-workspace .rpc-filter-label {
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  html.desktop-workspace .rpc-filter-field select {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 6px;
+    color: var(--ink);
+    background: var(--surface);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  html.desktop-workspace .rpc-filter-field select:focus {
+    border-color: var(--accent);
+    outline: 2px solid rgba(255, 75, 19, 0.14);
+  }
+
+  html.desktop-workspace .rpc-client-chips {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  html.desktop-workspace .rpc-client-chip {
+    width: 100%;
+    padding: 5px 9px;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 6px;
+    color: var(--ink);
+    background: var(--surface);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .rpc-client-chip[aria-pressed="true"] {
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
+    font-weight: 700;
+  }
+
+  html.desktop-workspace .rpc-filter-actions {
+    display: flex;
+    justify-content: flex-start;
+  }
+
+  html.desktop-workspace .rpc-reset-btn {
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 5px;
+    color: var(--accent-dark);
+    background: transparent;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .rpc-reset-btn:hover:not(:disabled) {
+    background: var(--dw-accent-tint);
+  }
+
+  html.desktop-workspace .rpc-reset-btn:disabled {
+    color: #94a3b8;
+    cursor: default;
+  }
+
+  html.desktop-workspace .rpc-contact-card {
+    margin-top: 6px;
+    padding-top: 10px;
+    border-top: 1px solid var(--dw-border);
+  }
+
+  html.desktop-workspace .rpc-contact-card[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .rpc-contact-card__title {
+    margin: 0 0 6px;
+    color: #15803d;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  html.desktop-workspace .rpc-contact-name {
+    margin-bottom: 4px;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  html.desktop-workspace .rpc-contact-phone {
+    display: block;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid #ecd48a;
+    border-radius: 6px;
+    color: #3f2f08;
+    background: #fef6d8;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .rpc-contact-phone.is-copied {
+    border-color: #86efac;
+    color: #166534;
+    background: #dcfce7;
+  }
+
+  /* ==========================================================================
+     11. 1C-Style Drag-and-Drop Vertical / Horizontal Split View
+     ========================================================================== */
+  html.desktop-workspace .function-content.dw-split-active {
+    display: grid;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  html.desktop-workspace .function-content.dw-split--vertical {
+    grid-template-columns: minmax(260px, var(--dw-split-a, 50%)) 6px minmax(260px, 1fr);
+    grid-template-rows: 30px minmax(0, 1fr);
+    grid-template-areas:
+      "bar bar bar"
+      "a resizer b";
+  }
+
+  html.desktop-workspace .function-content.dw-split--horizontal {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 30px minmax(160px, var(--dw-split-a, 50%)) 6px minmax(160px, 1fr);
+    grid-template-areas:
+      "bar"
+      "a"
+      "resizer"
+      "b";
+  }
+
+  html.desktop-workspace .dw-split-bar {
+    grid-area: bar;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--dw-border);
+    background: var(--dw-open-bg);
+  }
+
+  html.desktop-workspace .dw-split-bar[hidden] { display: none; }
+
+  html.desktop-workspace .dw-split-bar__pane {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  html.desktop-workspace .dw-split-bar__pane--secondary {
+    justify-content: flex-end;
+  }
+
+  html.desktop-workspace .dw-split-bar__title {
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 800;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .dw-split-bar__btn {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-split-bar__btn svg { width: 12px; height: 12px; }
+  html.desktop-workspace .dw-split-bar__btn:hover { color: #b42318; background: rgba(180, 35, 24, 0.1); }
+
+  html.desktop-workspace .dw-split-bar__actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  html.desktop-workspace .dw-split-bar__mode-btn {
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 5px;
+    color: var(--ink);
+    background: var(--surface);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-split-bar__mode-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
+  }
+
+  html.desktop-workspace .dw-split-resizer {
+    grid-area: resizer;
+    background: var(--dw-border);
+    transition: background-color 0.12s ease;
+  }
+
+  html.desktop-workspace .dw-split--vertical .dw-split-resizer {
+    cursor: col-resize;
+  }
+
+  html.desktop-workspace .dw-split--horizontal .dw-split-resizer {
+    cursor: row-resize;
+  }
+
+  html.desktop-workspace .dw-split-resizer:hover {
+    background: var(--accent);
+  }
+
+  html.desktop-workspace .function-content.dw-split-active > [data-dw-pane="primary"] {
+    grid-area: a;
+    min-width: 0;
+    min-height: 0 !important;
+    height: 100%;
+    overflow: auto;
+  }
+
+  html.desktop-workspace .function-content.dw-split-active > [data-dw-pane="secondary"] {
+    grid-area: b;
+    min-width: 0;
+    min-height: 0 !important;
+    height: 100%;
+    overflow: auto;
+  }
+
+  /* Drag-and-drop Split Overlay over Workspace (Top / Left / Right / Bottom zones) */
+  html.desktop-workspace .dw-split-drop-overlay {
+    position: fixed;
+    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
+    right: 0;
+    bottom: 0;
+    left: var(--dw-rail-w);
+    z-index: 90;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 24% 1fr 24%;
+    grid-template-areas:
+      "top top"
+      "left right"
+      "bottom bottom";
+    gap: 10px;
+    padding: 14px;
+    background: rgba(241, 245, 249, 0.78);
+    backdrop-filter: blur(2px);
+  }
+
+  html.desktop-workspace .dw-split-drop-zone--top { grid-area: top; }
+  html.desktop-workspace .dw-split-drop-zone--left { grid-area: left; }
+  html.desktop-workspace .dw-split-drop-zone--right { grid-area: right; }
+  html.desktop-workspace .dw-split-drop-zone--bottom { grid-area: bottom; }
+
+  html.desktop-workspace .dw-split-drop-overlay[hidden] {
+    display: none !important;
+  }
+
+  html.desktop-workspace .dw-split-drop-zone {
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--dw-border-strong);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.78);
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 800;
+  }
+
+  html.desktop-workspace .dw-split-drop-zone.is-over {
+    border-color: var(--accent);
+    background: var(--dw-accent-tint);
+    color: var(--accent-dark);
+  }
+
+  html.desktop-workspace .dw-split-drop-zone__label {
+    pointer-events: none;
   }
 }
