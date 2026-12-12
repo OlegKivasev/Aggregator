@@ -2996,7 +2996,13 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     .repair-order-table tbody tr:nth-child(even):not([class]),
     .repair-order-table tbody tr:nth-child(even)[class="order-committed-row"] { background-color: #f6f9fc; }
     .repair-order-table tbody tr:not(.order-inline-row, .order-table-row--draft, .order-inline-subrow, .is-removing, .is-editing):is(:hover, :focus-within) {
-      background-color: #fff2cf;
+      background-color: #ffe8a3;
+    }
+    .repair-order-table tbody tr:not(.order-inline-row, .order-table-row--draft, .order-inline-subrow, .is-removing, .is-editing):hover > :is(th, td) {
+      background-color: #ffe8a3;
+    }
+    .repair-order-table tbody tr:not(.order-inline-row, .order-table-row--draft, .order-inline-subrow, .is-removing, .is-editing):hover > th:first-child {
+      box-shadow: inset 3px 0 0 #d97706;
     }
     .repair-order-table .repair-order-seller {
       color: #475b71;

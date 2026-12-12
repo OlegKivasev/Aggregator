@@ -2285,3 +2285,12 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   background-color: var(--stock-indication-bg) !important;
   color: #111827;
 }
+
+/* Crisp hover highlight for order rows (matching 1C row focus) */
+.repair-order-table tbody tr.order-committed-row:not(.is-removing, .is-editing):hover,
+.repair-order-table tbody tr.order-committed-row:not(.is-removing, .is-editing):hover > :is(th, td) {
+  background-color: #ffe8a3;
+}
+.repair-order-table tbody tr.order-committed-row:not(.is-removing, .is-editing):hover > th:first-child {
+  box-shadow: inset 3px 0 0 #d97706;
+}

@@ -481,6 +481,17 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
     assert.equal(await stockCell2.evaluate((el) => el.classList.contains("has-stock-indication")), true);
     assert.equal(await stockCell2.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 77, 77)");
 
+    // Hover row 1 -> crisp #ffe8a3 highlight + press KeyT (Russian 'е') to enter edit mode, Escape to exit edit mode
+    const firstCommittedRow = page.locator("#repair-order-goods table.repair-order-table tbody tr.order-committed-row").first();
+    await firstCommittedRow.hover();
+    const rowHoverBg = await firstCommittedRow.locator("th").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert.equal(rowHoverBg, "rgb(255, 232, 163)", "Hovered order row must have noticeable #ffe8a3 highlight");
+    await page.keyboard.press("KeyT");
+    await page.locator("#repair-order-goods table.repair-order-table tbody tr.order-committed-row.is-editing").waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.locator("#repair-order-goods table.repair-order-table tbody tr.order-committed-row.is-editing").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#repair-order-goods table.repair-order-table").isVisible(), true, "Escape must exit row edit without closing order");
+
     // --- TEST #5: Resize column 'article' in work order, then verify saved width persists in customer order ---
     const resizer = page.locator('#repair-order-goods .ro-col-resizer[data-col-resizer="article"]');
     const box = await resizer.boundingBox();

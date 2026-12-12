@@ -3997,6 +3997,17 @@ export function createOrderEditorController({
     container.append(row);
   };
 
+  const exitRowEdit = () => {
+    if (!editingCommittedKey) return false;
+    const key = editingCommittedKey;
+    cleanupRowSearch(`committed-edit-${key}`);
+    cleanupRowUi(`committed-edit-${key}`);
+    pruneUnchangedCommittedPatch(key);
+    editingCommittedKey = null;
+    notify();
+    return true;
+  };
+
   const destroy = () => {
     controller.abort();
     cleanupAllRowSearches();
@@ -4030,6 +4041,7 @@ export function createOrderEditorController({
     buildDraftsBulkBar,
     buildInlineTableRows,
     renderSaveBar,
+    exitRowEdit,
     destroy,
   };
 }

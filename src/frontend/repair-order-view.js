@@ -1835,7 +1835,36 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (current.documentType === "order") void loadCustomerOrder(current);
     else void load(current);
   });
-  dialog.addEventListener("cancel", (event) => { event.preventDefault(); requestClose(); });
+  document.addEventListener("keydown", (event) => {
+    if (!dialog.open || !current?.editor?.canEdit) return;
+    if (dialog.closest("[hidden]")) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (event.key === "Escape") {
+      if (current.editor.exitRowEdit()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+
+    if (event.code === "KeyT" || event.code === "KeyE") {
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.matches('input, textarea, select, [contenteditable="true"]')) return;
+      const hoveredRow = dialog.querySelector(".repair-order-table tbody tr.order-committed-row:hover");
+      const editBtn = hoveredRow?.querySelector("[data-order-committed-edit]");
+      if (editBtn) {
+        event.preventDefault();
+        editBtn.click();
+      }
+    }
+  }, true);
+
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (current?.editor?.exitRowEdit?.()) return;
+    requestClose();
+  });
   const onBackdrop = (event) => {
     if (dialog.classList.contains("repair-order--workspace-tab")) return false;
     if (event.target !== dialog) return false;
