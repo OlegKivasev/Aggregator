@@ -1,7 +1,7 @@
 import { createCartToast } from "./cart-toast.js";
 import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
-import { catalogueUrl, openProductCard } from "./product-card.js?v=writeoff-orders-1";
-import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=split-5";
+import { catalogueUrl, openProductCard } from "./product-card.js?v=dw-2";
+import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 
 const MAX_MERGE_ITEMS = 20;
 const MERGE_DOCK_KEY = "nomenclature-merge-dialog";

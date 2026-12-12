@@ -1,10 +1,10 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { productCardButton } from "./product-card.js?v=writeoff-orders-1";
+import { isProductCardHidScanArmed, productCardButton } from "./product-card.js?v=dw-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=order-edit-8";
-import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-2";
+import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=dw-6";
+import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -157,6 +157,20 @@ function lines(columns, rows, title, prependFragment = null, renderRow = null) {
   return table;
 }
 
+let desktopOrderController = null;
+
+function formatOrderLabels(card, documentType = "workOrder") {
+  const fullNumber = card.number || "";
+  const shortNumber = fullNumber.match(/[\d\s]+$/)?.[0].replace(/\s/g, "").replace(/^0+(?=\d)/, "") || fullNumber;
+  const prefix = documentType === "order" ? "Заказ покупателя" : "Заказ-наряд";
+  const parsedDate = card.date ? new Date(`${card.date}Z`) : null;
+  const formattedDate = parsedDate && !Number.isNaN(parsedDate.getTime()) ? ` от ${date.format(parsedDate)}` : "";
+  const shortTitle = `${prefix} ${shortNumber}`.trim();
+  const fullTitle = `${shortTitle}${formattedDate}`;
+  const subtitle = card.counterpartyName || card.vehicleName || (fullNumber ? `№ ${fullNumber}` : "");
+  return { shortTitle, fullTitle, subtitle };
+}
+
 export function createRepairOrderView(productPricing, { onStatusChange, onOpenCustomerHistory, onOrderUpdated } = {}) {
   const dialog = element("dialog", undefined, "repair-order");
   dialog.setAttribute("aria-labelledby", "repair-order-title");
@@ -171,6 +185,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           <div class="repair-order-title-row">
             <h2 id="repair-order-title" tabindex="-1" autofocus></h2>
             <span class="repair-order-status-bar__current" hidden></span>
+            <span class="repair-order-scanner-ready" hidden title="Сканер штрихкода активен автоматически — просто отсканируйте товар"><span class="repair-order-scanner-ready__dot" aria-hidden="true"></span>Сканер готов</span>
           </div>
           <div class="repair-order-number"></div>
         </div>
@@ -225,6 +240,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const popover = createIncomingPopover(dialog, "repair-order-incoming", productCardButton);
   const inlineHistoryDialog = createRepairHistoryDialog({ productPricing });
   const back = dialog.querySelector(".repair-order-back");
+  const headingTitle = dialog.querySelector("#repair-order-title");
+  const scrollContainer = dialog.querySelector(".repair-order-scroll");
   const status = dialog.querySelector(".repair-order-status");
   const retry = dialog.querySelector(".repair-order-retry");
   const details = dialog.querySelector(".repair-order-details");
@@ -233,6 +250,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const saveBar = dialog.querySelector(".order-save-bar");
   const summary = dialog.querySelector(".repair-order-facts");
   const statusCurrent = dialog.querySelector(".repair-order-status-bar__current");
+  const scannerReadyBadge = dialog.querySelector(".repair-order-scanner-ready");
   const statusBar = dialog.querySelector(".repair-order-status-bar");
   const statusActions = statusBar.querySelector(".repair-order-status-bar__actions");
   const statusConfirm = dialog.querySelector(".repair-order-status-confirm:not(.repair-order-dirty-confirm)");
@@ -253,12 +271,118 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const totals = footerLedger.querySelector("dl");
   let current;
   let previewPayment;
+  const suspendedOrders = new Map();
+  let closingForTabSwitch = false;
+
+  const isDesktopTabMode = () => {
+    if (!document.documentElement.classList.contains("desktop-workspace")) return false;
+    if (!document.getElementById("dw-order-host")) return false;
+    if (document.querySelector("dialog[open]:not(.repair-order):not(.product-card--workspace-tab)")) return false;
+    return true;
+  };
+
+  const isViewAlive = (view) => Boolean(view) && (current === view || suspendedOrders.get(view.card.documentId) === view);
+
+  const getOrdersSnapshot = () => {
+    const orders = [];
+    const seen = new Set();
+    const pushView = (view, isActive) => {
+      const id = view?.card?.documentId;
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const labels = formatOrderLabels(view.card, view.documentType);
+      orders.push({
+        key: id,
+        title: labels.shortTitle,
+        fullTitle: labels.fullTitle,
+        subtitle: labels.subtitle,
+        number: view.card.number || "",
+        documentType: view.documentType || "workOrder",
+        status: view.card.status || "",
+        isDirty: Boolean(view.editor?.isDirty()),
+        isActive,
+      });
+    };
+    for (const view of suspendedOrders.values()) pushView(view, false);
+    if (current) {
+      pushView(current, dialog.open && dialog.classList.contains("repair-order--workspace-tab"));
+    }
+    return {
+      activeKey: (current && dialog.open && dialog.classList.contains("repair-order--workspace-tab"))
+        ? current.card.documentId
+        : null,
+      orders,
+    };
+  };
+
+  const notifyOrdersChange = () => {
+    document.dispatchEvent(new CustomEvent("aggregator-repair-order-change", { detail: getOrdersSnapshot() }));
+  };
+
+  const mountDialogForCurrentMode = () => {
+    const tabMode = isDesktopTabMode();
+    const host = tabMode ? document.getElementById("dw-order-host") : document.body;
+    const targetParent = host || document.body;
+    if (dialog.open) {
+      const currentlyTab = dialog.classList.contains("repair-order--workspace-tab");
+      if (currentlyTab !== tabMode) {
+        closingForTabSwitch = true;
+        dialog.close();
+      }
+    }
+    if (dialog.parentElement !== targetParent) {
+      targetParent.append(dialog);
+    }
+    dialog.classList.toggle("repair-order--workspace-tab", tabMode);
+    return tabMode;
+  };
+
+  const showDialogForCurrentMode = () => {
+    const tabMode = mountDialogForCurrentMode();
+    if (tabMode) {
+      const host = document.getElementById("dw-order-host");
+      if (host) host.hidden = false;
+    }
+    if (!dialog.open) {
+      if (tabMode) dialog.show();
+      else dialog.showModal();
+    }
+    if (tabMode) {
+      headingTitle?.focus({ preventScroll: true });
+    }
+    notifyOrdersChange();
+    return tabMode;
+  };
+
+  const getActiveSearchInput = () => {
+    if (!dialog.open) return null;
+    const activePanel = panels[current?.activeTab === 1 ? 1 : 0];
+    return activePanel && !activePanel.hidden
+      ? activePanel.querySelector(".order-table-search__input")
+      : dialog.querySelector(".order-table-search__input");
+  };
 
   const hidScanner = createHidBarcodeScanner({
-    isActive: () => Boolean(current?.editor?.isAdmin && dialog.open),
-    canScanWhenDialogOpen: (openDialog) => openDialog === dialog,
+    isActive: () => Boolean(
+      current?.editor?.isAdmin
+      && dialog.open
+      && !dialog.closest("[hidden]")
+      && !isProductCardHidScanArmed(),
+    ),
+    searchInput: getActiveSearchInput,
+    canScanWhenDialogOpen: (openDialog) => (
+      openDialog === dialog
+      || openDialog.classList.contains("product-card--workspace-tab")
+    ),
+    onCancelSearchInput: (previousValue) => {
+      const input = getActiveSearchInput();
+      if (input) {
+        input.value = previousValue ?? "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    },
     onScan: (barcode) => {
-      if (current?.editor?.isAdmin && dialog.open) {
+      if (current?.editor?.isAdmin && dialog.open && !dialog.closest("[hidden]")) {
         void current.editor.handleBarcodeScan(barcode);
       }
     },
@@ -402,7 +526,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           contractName: scope === "contract" && hasContract ? (data.contract || "") : "",
           returnTo: { type: "activeRepair", documentId: card.documentId, number: card.number },
         };
-        close();
+        if (dialog.classList.contains("repair-order--workspace-tab")) suspendActiveForTabSwitch();
+        else close();
         onOpenCustomerHistory(target);
         return;
       }
@@ -515,6 +640,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       paint(updatedCard);
       statusFeedback.textContent = `Статус изменён: «${updatedCard.status}».`;
       statusFeedback.dataset.tone = "success";
+      notifyOrdersChange();
     };
     paint(card);
   };
@@ -658,7 +784,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           const name = url ? productCardButton(row, url) : row.name;
           if (data.hideArticles || !row.article) return name;
           const actions = productRowActions(row, productPricing?.available() ? (article) => {
-            forceClose();
+            if (dialog.classList.contains("repair-order--workspace-tab")) suspendActiveForTabSwitch();
+            else forceClose();
             productPricing.open(article);
           } : undefined);
           const wrap = element("div", undefined, "repair-order-line-name-row");
@@ -1172,9 +1299,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.canChangeStatus = canChangeStatus;
     view.canOpenCustomers = canOpenCustomers;
     view.searchQuery = { goods: "", work: "" };
-    showHeading(card, documentType);
-    renderFacts(card, data, requestId, canOpenCustomers);
-    renderStatusBar(view, card, documentType === "workOrder" && canChangeStatus);
+    view.statusText = "";
+    view.retryVisible = false;
     view.editor = createOrderEditorController({
       documentId: card.documentId,
       documentNumber: card.number || "",
@@ -1198,23 +1324,25 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         if (current !== view) return;
         dirtyConfirm.hidden = true;
         paintBody(view);
+        notifyOrdersChange();
       },
       onSaveBarChanged() {
         if (current !== view) return;
         dirtyConfirm.hidden = true;
         paintTabsAndSaveBar(view);
+        notifyOrdersChange();
       },
       onSaved(outcome) {
-        if (current !== view) return;
         if (outcome.card) {
           view.card = { ...view.card, ...outcome.card };
-          showHeading(view.card, documentType);
+          if (current === view) showHeading(view.card, documentType);
         }
         if (outcome.details) {
           view.data = outcome.details;
-          renderFacts(view.card, view.data, requestId, canOpenCustomers);
+          if (current === view) renderFacts(view.card, view.data, requestId, canOpenCustomers);
         }
-        paintBody(view);
+        if (current === view) paintBody(view);
+        notifyOrdersChange();
         onOrderUpdated?.({
           documentId: view.card.documentId,
           documentType,
@@ -1224,9 +1352,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         });
       },
     });
-    paintBody(view);
-    details.hidden = footer.hidden = false;
-    status.hidden = true;
+    if (current === view) {
+      showHeading(card, documentType);
+      renderFacts(card, data, requestId, canOpenCustomers);
+      renderStatusBar(view, card, documentType === "workOrder" && canChangeStatus);
+      scannerReadyBadge.hidden = !Boolean(view.editor?.isAdmin);
+      paintBody(view);
+      details.hidden = footer.hidden = false;
+      status.hidden = true;
+      retry.hidden = true;
+    }
+    notifyOrdersChange();
   };
 
   const cancel = (route) => {
@@ -1234,10 +1370,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
   const load = async (view) => {
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(63_000)]);
-    retry.hidden = true;
-    status.hidden = false;
-    status.textContent = "Загружается заказ-наряд из 1С…";
-    dialog.setAttribute("aria-busy", "true");
+    view.statusText = "Загружается заказ-наряд из 1С…";
+    view.retryVisible = false;
+    if (current === view) {
+      retry.hidden = true;
+      status.hidden = false;
+      status.textContent = view.statusText;
+      dialog.setAttribute("aria-busy", "true");
+    }
     try {
       const response = await fetch("/api/repairs/refresh", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000),
@@ -1249,7 +1389,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (!/^[a-f0-9-]{36}$/i.test(refresh?.id ?? "")) throw new TypeError("Invalid refresh ID");
       const requestId = refresh.id;
       const route = `/api/repairs/refresh/${requestId}`;
-      if (current !== view) { cancel(route); return; }
+      if (!isViewAlive(view)) { cancel(route); return; }
       view.route = route;
       while (refresh.status === "pending") {
         if (Date.now() >= Date.parse(refresh.expiresAt)) throw new Error("1С не ответила вовремя.");
@@ -1258,7 +1398,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         ({ refresh } = await response.json());
         if (refresh?.id !== requestId) throw new TypeError("Unrelated refresh reply");
       }
-      if (current !== view) return;
+      if (!isViewAlive(view)) return;
       if (refresh.status !== "completed") throw new TypeError("Incomplete refresh");
       view.route = undefined;
       const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId);
@@ -1276,12 +1416,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         drafts: refresh.details.drafts ?? [],
       });
     } catch (error) {
-      if (current !== view) return;
+      if (!isViewAlive(view)) return;
       cancel(view.route);
       view.route = undefined;
-      status.textContent = error.name === "TimeoutError" ? "1С не ответила вовремя." :
+      view.statusText = error.name === "TimeoutError" ? "1С не ответила вовремя." :
         error instanceof TypeError || error instanceof SyntaxError ? "Не удалось загрузить заказ-наряд." : error.message;
-      retry.hidden = false;
+      view.retryVisible = true;
+      if (current === view) {
+        status.textContent = view.statusText;
+        retry.hidden = false;
+      }
     } finally {
       if (current === view) dialog.removeAttribute("aria-busy");
     }
@@ -1289,17 +1433,21 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const loadCustomerOrder = async (view) => {
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(40_000)]);
-    retry.hidden = true;
-    status.hidden = false;
-    status.textContent = "Загружается заказ покупателя из 1С…";
-    dialog.setAttribute("aria-busy", "true");
+    view.statusText = "Загружается заказ покупателя из 1С…";
+    view.retryVisible = false;
+    if (current === view) {
+      retry.hidden = true;
+      status.hidden = false;
+      status.textContent = view.statusText;
+      dialog.setAttribute("aria-busy", "true");
+    }
     try {
       const response = await fetch(`/api/repairs/open-orders/${encodeURIComponent(view.card.documentId)}`, {
         cache: "no-store",
         signal,
       });
       const payload = await response.json().catch(() => null);
-      if (current !== view) return;
+      if (!isViewAlive(view)) return;
       if (!response.ok) {
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить заказ покупателя.");
       }
@@ -1321,34 +1469,36 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         drafts: payload.drafts ?? [],
       });
     } catch (error) {
-      if (current !== view) return;
-      status.textContent = error.name === "TimeoutError" ? "1С не ответила вовремя." :
+      if (!isViewAlive(view)) return;
+      view.statusText = error.name === "TimeoutError" ? "1С не ответила вовремя." :
         error instanceof TypeError || error instanceof SyntaxError ? "Не удалось загрузить заказ покупателя." : error.message;
-      retry.hidden = false;
+      view.retryVisible = true;
+      if (current === view) {
+        status.textContent = view.statusText;
+        retry.hidden = false;
+      }
     } finally {
       if (current === view) dialog.removeAttribute("aria-busy");
     }
   };
 
-  const forceClose = () => {
-    if (!current) return;
-    const view = current;
-    current = undefined;
-    previewPayment = undefined;
+  const destroyView = (view) => {
+    if (!view) return;
     view.editor?.destroy();
     view.controller.abort();
-    hidScanner.reset();
-    cancelBarcodeScanner();
     cancel(view.route);
-    popover.close();
-    inlineHistoryDialog.close();
-    dialog.close();
+    view.route = undefined;
+  };
+
+  const clearDialogDom = () => {
+    previewPayment = undefined;
     panels.forEach((panel) => panel.replaceChildren());
     summary.replaceChildren();
     saveBar.replaceChildren();
     saveBar.hidden = true;
     statusCurrent.textContent = "";
     statusCurrent.hidden = true;
+    scannerReadyBadge.hidden = true;
     statusBar.hidden = true;
     statusConfirm.hidden = true;
     dirtyConfirm.hidden = true;
@@ -1357,7 +1507,104 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     statusActions.replaceChildren();
     statusFeedback.textContent = "";
     totals.replaceChildren();
-    view.trigger?.focus?.({ preventScroll: true });
+  };
+
+  const suspendView = (view, { silent = false } = {}) => {
+    if (!view?.card?.documentId) return;
+    view.scrollTop = dialog.classList.contains("repair-order--workspace-tab")
+      ? (window.scrollY || 0)
+      : scrollContainer.scrollTop;
+    hidScanner.reset();
+    cancelBarcodeScanner();
+    popover.close();
+    inlineHistoryDialog.close();
+    suspendedOrders.set(view.card.documentId, view);
+    if (!silent) notifyOrdersChange();
+  };
+
+  const suspendActiveForTabSwitch = () => {
+    if (!current) return false;
+    const view = current;
+    current = undefined;
+    suspendView(view, { silent: true });
+    if (dialog.open) {
+      closingForTabSwitch = true;
+      dialog.close();
+    }
+    clearDialogDom();
+    notifyOrdersChange();
+    return true;
+  };
+
+  const hydrateDialogFromView = (view) => {
+    showHeading(view.card, view.documentType);
+    statusConfirm.hidden = true;
+    dirtyConfirm.hidden = true;
+    statusFeedback.textContent = "";
+    delete statusFeedback.dataset.tone;
+    if (view.data) {
+      renderFacts(view.card, view.data, view.requestId, view.canOpenCustomers);
+      renderStatusBar(view, view.card, view.documentType === "workOrder" && view.canChangeStatus);
+      scannerReadyBadge.hidden = !Boolean(view.editor?.isAdmin);
+      paintBody(view);
+      details.hidden = footer.hidden = false;
+      status.hidden = true;
+      retry.hidden = true;
+      dialog.removeAttribute("aria-busy");
+    } else {
+      scannerReadyBadge.hidden = true;
+      statusBar.hidden = true;
+      details.hidden = footer.hidden = true;
+      status.hidden = false;
+      status.textContent = view.statusText || "Загружается…";
+      retry.hidden = !view.retryVisible;
+      if (view.retryVisible) dialog.removeAttribute("aria-busy");
+      else dialog.setAttribute("aria-busy", "true");
+    }
+  };
+
+  const restoreOrder = (documentId, trigger) => {
+    if (current?.card?.documentId === documentId) {
+      if (!dialog.open) showDialogForCurrentMode();
+      else notifyOrdersChange();
+      return true;
+    }
+    const view = suspendedOrders.get(documentId);
+    if (!view) return false;
+    if (current) {
+      if (isDesktopTabMode()) suspendView(current, { silent: true });
+      else destroyView(current);
+      current = undefined;
+    }
+    suspendedOrders.delete(documentId);
+    if (trigger) view.trigger = trigger;
+    current = view;
+    hydrateDialogFromView(view);
+    const tabMode = showDialogForCurrentMode();
+    if (tabMode) {
+      requestAnimationFrame(() => window.scrollTo({ top: view.scrollTop || 0, behavior: "instant" }));
+    } else {
+      scrollContainer.scrollTop = view.scrollTop || 0;
+    }
+    return true;
+  };
+
+  const forceClose = () => {
+    if (!current) return;
+    const view = current;
+    const wasTabMode = dialog.classList.contains("repair-order--workspace-tab");
+    current = undefined;
+    destroyView(view);
+    hidScanner.reset();
+    cancelBarcodeScanner();
+    popover.close();
+    inlineHistoryDialog.close();
+    if (dialog.open) dialog.close();
+    clearDialogDom();
+    notifyOrdersChange();
+    if (!wasTabMode) {
+      view.trigger?.focus?.({ preventScroll: true });
+    }
   };
 
   const requestClose = () => {
@@ -1370,8 +1617,41 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     forceClose();
   };
 
+  const closeOrderByKey = (documentId) => {
+    if (current?.card?.documentId === documentId) {
+      requestClose();
+      return;
+    }
+    const view = suspendedOrders.get(documentId);
+    if (!view) return;
+    if (view.editor?.isDirty()) {
+      restoreOrder(documentId);
+      dirtyConfirm.hidden = false;
+      dirtyStayBtn.focus();
+      return;
+    }
+    suspendedOrders.delete(documentId);
+    destroyView(view);
+    notifyOrdersChange();
+  };
+
+  const exitDesktopHost = () => {
+    if (dialog.classList.contains("repair-order--workspace-tab")) {
+      if (current) suspendActiveForTabSwitch();
+      dialog.classList.remove("repair-order--workspace-tab");
+      if (dialog.parentElement !== document.body) {
+        document.body.append(dialog);
+      }
+    }
+  };
+
   const close = () => forceClose();
 
+  dialog.addEventListener("close", () => {
+    if (closingForTabSwitch) {
+      closingForTabSwitch = false;
+    }
+  });
   dirtyDiscardBtn.addEventListener("click", forceClose);
   dirtyStayBtn.addEventListener("click", () => {
     dirtyConfirm.hidden = true;
@@ -1385,6 +1665,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   });
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); requestClose(); });
   const onBackdrop = (event) => {
+    if (dialog.classList.contains("repair-order--workspace-tab")) return false;
     if (event.target !== dialog) return false;
     const rect = dialog.getBoundingClientRect();
     return event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom;
@@ -1392,22 +1673,64 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   let backdropPress = false;
   dialog.addEventListener("pointerdown", (event) => { backdropPress = onBackdrop(event); });
   dialog.addEventListener("click", (event) => { if (backdropPress && onBackdrop(event)) requestClose(); });
+
+  const openDocument = (card, trigger, documentType) => {
+    const docId = card.documentId;
+    if (current?.card?.documentId === docId) {
+      const tabMode = showDialogForCurrentMode();
+      if (tabMode) window.scrollTo({ top: 0, behavior: "instant" });
+      else scrollContainer.scrollTop = 0;
+      return;
+    }
+    if (suspendedOrders.has(docId)) {
+      restoreOrder(docId, trigger);
+      return;
+    }
+    if (current) {
+      if (isDesktopTabMode()) {
+        suspendView(current, { silent: true });
+        current = undefined;
+        clearDialogDom();
+      } else {
+        forceClose();
+      }
+    }
+    current = {
+      card,
+      trigger,
+      documentType,
+      controller: new AbortController(),
+      scrollTop: 0,
+      statusText: "",
+      retryVisible: false,
+    };
+    showHeading(card, documentType);
+    statusBar.hidden = true;
+    scannerReadyBadge.hidden = true;
+    statusConfirm.hidden = true;
+    dirtyConfirm.hidden = true;
+    statusFeedback.textContent = "";
+    details.hidden = footer.hidden = true;
+    const tabMode = showDialogForCurrentMode();
+    if (tabMode) window.scrollTo({ top: 0, behavior: "instant" });
+    else scrollContainer.scrollTop = 0;
+    if (documentType === "order") void loadCustomerOrder(current);
+    else void load(current);
+  };
+
+  desktopOrderController = {
+    getOrdersSnapshot,
+    activateOrder: (documentId) => restoreOrder(documentId),
+    suspendActiveForTabSwitch,
+    closeOrderByKey,
+    exitDesktopHost,
+  };
+
   return {
     open(card, trigger) {
-      forceClose();
-      current = { card, trigger, documentType: "workOrder", controller: new AbortController() };
-      showHeading(card, "workOrder");
-      statusBar.hidden = true;
-      statusConfirm.hidden = true;
-      dirtyConfirm.hidden = true;
-      statusFeedback.textContent = "";
-      details.hidden = footer.hidden = true;
-      dialog.showModal();
-      dialog.querySelector(".repair-order-scroll").scrollTop = 0;
-      void load(current);
+      openDocument(card, trigger, "workOrder");
     },
     openCustomerOrder(item, trigger) {
-      forceClose();
       const card = {
         documentId: item.documentId,
         number: item.number,
@@ -1419,17 +1742,28 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         contractId: item.contractId || "",
         vehicleName: item.contractName || item.customerName || "",
       };
-      current = { card, trigger, documentType: "order", controller: new AbortController() };
-      showHeading(card, "order");
-      statusBar.hidden = true;
-      statusConfirm.hidden = true;
-      dirtyConfirm.hidden = true;
-      statusFeedback.textContent = "";
-      details.hidden = footer.hidden = true;
-      dialog.showModal();
-      dialog.querySelector(".repair-order-scroll").scrollTop = 0;
-      void loadCustomerOrder(current);
+      openDocument(card, trigger, "order");
     },
     close,
   };
+}
+
+export function getDesktopRepairOrders() {
+  return desktopOrderController ? desktopOrderController.getOrdersSnapshot() : { activeKey: null, orders: [] };
+}
+
+export function activateDesktopRepairOrder(documentId) {
+  desktopOrderController?.activateOrder(documentId);
+}
+
+export function suspendActiveDesktopRepairOrder() {
+  return Boolean(desktopOrderController?.suspendActiveForTabSwitch());
+}
+
+export function closeDesktopRepairOrder(documentId) {
+  desktopOrderController?.closeOrderByKey(documentId);
+}
+
+export function exitDesktopRepairOrderHost() {
+  desktopOrderController?.exitDesktopHost();
 }

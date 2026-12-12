@@ -33,7 +33,7 @@
   white-space: nowrap;
 }
 
-html:has(.repair-order[open]) { overflow: hidden; }
+html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidden; }
 
 .repair-order {
   --order-line: #dde4eb;
@@ -179,6 +179,8 @@ html:has(.repair-order[open]) { overflow: hidden; }
   background: #fdeceb;
   color: #991b1b;
 }
+
+.repair-order-scanner-ready { display: none; }
 
 /* Integrated segmented status switcher */
 .repair-order-status-bar {

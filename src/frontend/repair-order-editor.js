@@ -3054,11 +3054,15 @@ export function createOrderEditorController({
     notify();
   };
 
+  const pendingBarcodeQueue = [];
   const handleBarcodeScan = async (rawBarcode) => {
     if (!isAdmin) return;
     const barcode = String(rawBarcode ?? "").trim();
     if (!barcode) return;
-    if (barcodeScanning) return;
+    if (barcodeScanning) {
+      if (pendingBarcodeQueue.length < 20) pendingBarcodeQueue.push(barcode);
+      return;
+    }
     clearFeedback();
     barcodeDuplicatesPrompt = null;
     barcodeScanning = true;
@@ -3090,6 +3094,7 @@ export function createOrderEditorController({
       }
       clipboardFeedback = null;
       barcodeDuplicatesPrompt = { barcode, items: payload.items };
+      pendingBarcodeQueue.length = 0;
       onSwitchTab?.("goods");
       notify();
     } catch (error) {
@@ -3101,6 +3106,10 @@ export function createOrderEditorController({
       notify();
     } finally {
       barcodeScanning = false;
+      if (!controller.signal.aborted && !barcodeDuplicatesPrompt && pendingBarcodeQueue.length > 0) {
+        const nextBarcode = pendingBarcodeQueue.shift();
+        if (nextBarcode) void handleBarcodeScan(nextBarcode);
+      }
     }
   };
 

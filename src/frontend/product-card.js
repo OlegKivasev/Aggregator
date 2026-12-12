@@ -17,7 +17,7 @@ import { renderProductServiceExpenseView } from "./product-service-expense-ui.js
 import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
-import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=split-5";
+import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 
 let cachedCategories = null;
@@ -277,7 +277,82 @@ function createView() {
   let current;
   let openingTrigger;
   let closingForMinimize = false;
+  let closingForTabSwitch = false;
   let pendingListRefresh = false;
+
+  const isDesktopTabMode = () => {
+    if (!document.documentElement.classList.contains("desktop-workspace")) return false;
+    if (!document.getElementById("dw-product-card-host")) return false;
+    // If another blocking modal <dialog> (e.g. supplier order or classic modal work order) is open, open product card as a modal on top of it.
+    if (document.querySelector("dialog[open]:not(.product-card):not(.repair-order--workspace-tab)")) return false;
+    return true;
+  };
+
+  const getCardsSnapshot = () => {
+    const cards = [];
+    const seen = new Set();
+    for (const [key, page] of suspendedPages) {
+      seen.add(key);
+      cards.push({
+        key,
+        title: page.cardData?.name || page.title || "Карточка товара",
+        subtitle: page.cardData?.article || "",
+        badge: computePageBadge(page),
+        hasDraft: hasAnyDraft(page),
+        isActive: false,
+      });
+    }
+    if (current && !seen.has(current.url)) {
+      cards.push({
+        key: current.url,
+        title: current.cardData?.name || current.title || "Карточка товара",
+        subtitle: current.cardData?.article || "",
+        badge: computePageBadge(current),
+        hasDraft: hasAnyDraft(current),
+        isActive: dialog.open && dialog.classList.contains("product-card--workspace-tab"),
+      });
+    }
+    return {
+      activeKey: (current && dialog.open && dialog.classList.contains("product-card--workspace-tab")) ? current.url : null,
+      cards,
+    };
+  };
+
+  const notifyCardsChange = () => {
+    document.dispatchEvent(new CustomEvent("aggregator-product-card-change", { detail: getCardsSnapshot() }));
+  };
+
+  const mountDialogForCurrentMode = () => {
+    const tabMode = isDesktopTabMode();
+    const host = tabMode ? document.getElementById("dw-product-card-host") : document.body;
+    const targetParent = host || document.body;
+    if (dialog.open) {
+      const currentlyTab = dialog.classList.contains("product-card--workspace-tab");
+      if (currentlyTab !== tabMode) {
+        closingForTabSwitch = true;
+        dialog.close();
+      }
+    }
+    if (dialog.parentElement !== targetParent) {
+      targetParent.append(dialog);
+    }
+    dialog.classList.toggle("product-card--workspace-tab", tabMode);
+    return tabMode;
+  };
+
+  const showDialogForCurrentMode = (trigger) => {
+    const tabMode = mountDialogForCurrentMode();
+    if (!dialog.open) {
+      openingTrigger = trigger;
+      if (tabMode) {
+        dialog.show();
+      } else {
+        dialog.showModal();
+      }
+    }
+    notifyCardsChange();
+    return tabMode;
+  };
 
   const hasAnyDraft = (page) => Boolean(page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit || page.drafts.receipt || page.drafts.writeOff || page.drafts.serviceExpense));
   const computePageBadge = (page) => {
@@ -364,7 +439,7 @@ function createView() {
     }
     if (flushIfClosed && !dialog.open) flushDirtyList();
   };
-  const suspendPage = (page) => {
+  const suspendPage = (page, { addToNomenclatureDock = true, silent = false } = {}) => {
     if (!page) return;
     page.disarmHidScan?.();
     page.closeQuickPricing?.();
@@ -376,37 +451,73 @@ function createView() {
     page.drafts?.writeOff?.view?.pause?.();
     page.drafts?.serviceExpense?.view?.pause?.();
     if (page === current) {
-      if (page.activeView === "main") page.scroll = dialog.scrollTop;
-      else page.subviewScroll = dialog.scrollTop;
+      if (page.activeView === "main") page.scroll = dialog.classList.contains("product-card--workspace-tab") ? window.scrollY : dialog.scrollTop;
+      else page.subviewScroll = dialog.classList.contains("product-card--workspace-tab") ? window.scrollY : dialog.scrollTop;
       page.suspendedNodes = [...content.childNodes];
       content.replaceChildren();
     }
     suspendedPages.set(page.url, page);
-    upsertDockedCard({
-      key: page.url,
-      title: page.cardData?.name || page.title || "Карточка товара",
-      subtitle: page.cardData?.article || "",
-      badge: computePageBadge(page),
-      hasDraft: hasAnyDraft(page),
-      onRestore: (restoreTrigger) => restorePage(page.url, restoreTrigger),
-      onClose: () => {
-        const target = suspendedPages.get(page.url);
-        suspendedPages.delete(page.url);
-        if (target) destroyPage(target, { flushIfClosed: true });
-      },
-    });
+    if (addToNomenclatureDock) {
+      upsertDockedCard({
+        key: page.url,
+        title: page.cardData?.name || page.title || "Карточка товара",
+        subtitle: page.cardData?.article || "",
+        badge: computePageBadge(page),
+        hasDraft: hasAnyDraft(page),
+        onRestore: (restoreTrigger) => restorePage(page.url, restoreTrigger),
+        onClose: () => {
+          const target = suspendedPages.get(page.url);
+          suspendedPages.delete(page.url);
+          if (target) destroyPage(target, { flushIfClosed: true });
+          notifyCardsChange();
+        },
+      });
+    }
     if (page.dirtyList) {
       page.dirtyList = false;
       pendingListRefresh = true;
     }
+    if (!silent) notifyCardsChange();
   };
   const minimizeCurrent = () => {
     if (!current || !dialog.open) return;
     const page = current;
-    suspendPage(page);
+    suspendPage(page, { addToNomenclatureDock: true, silent: true });
     current = undefined;
     closingForMinimize = true;
     dialog.close();
+    notifyCardsChange();
+  };
+  const suspendActiveForTabSwitch = () => {
+    if (!current || !dialog.open || !dialog.classList.contains("product-card--workspace-tab")) return false;
+    const page = current;
+    suspendPage(page, { addToNomenclatureDock: hasAnyDraft(page), silent: true });
+    current = undefined;
+    closingForTabSwitch = true;
+    dialog.close();
+    notifyCardsChange();
+    return true;
+  };
+  const closeCardByKey = (url) => {
+    if (current && current.url === url) {
+      removeDockedCard(url);
+      if (dialog.open) {
+        dialog.close();
+      } else {
+        destroyPage(current, { flushIfClosed: true });
+        current = undefined;
+        content.replaceChildren();
+        notifyCardsChange();
+      }
+      return;
+    }
+    const target = suspendedPages.get(url);
+    if (target) {
+      suspendedPages.delete(url);
+      removeDockedCard(url);
+      destroyPage(target, { flushIfClosed: true });
+      notifyCardsChange();
+    }
   };
   const restorePage = (url, trigger) => {
     const page = suspendedPages.get(url);
@@ -414,8 +525,11 @@ function createView() {
     suspendedPages.delete(url);
     removeDockedCard(url);
     if (current && current !== page) {
-      if (hasAnyDraft(current)) suspendPage(current);
-      else destroyPage(current);
+      if (isDesktopTabMode() || hasAnyDraft(current)) {
+        suspendPage(current, { addToNomenclatureDock: hasAnyDraft(current) });
+      } else {
+        destroyPage(current);
+      }
     }
     current = page;
     heading.textContent = page.cardData?.name || page.title || "Карточка товара";
@@ -429,12 +543,14 @@ function createView() {
     }
     syncHeaderUtility(page);
     syncToolbarDraftBadges(page);
-    if (!dialog.open) {
-      openingTrigger = trigger;
-      dialog.showModal();
+    const tabMode = showDialogForCurrentMode(trigger);
+    const targetScroll = page.activeView === "main" ? (page.scroll ?? 0) : (page.subviewScroll ?? 0);
+    if (tabMode) {
+      requestAnimationFrame(() => window.scrollTo({ top: targetScroll, behavior: "instant" }));
+    } else {
+      dialog.scrollTop = targetScroll;
+      close.focus();
     }
-    dialog.scrollTop = page.activeView === "main" ? (page.scroll ?? 0) : (page.subviewScroll ?? 0);
-    close.focus();
   };
 
   const status = (text, error = false) => {
@@ -2307,11 +2423,16 @@ function createView() {
   };
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    if (closingForTabSwitch) {
+      closingForTabSwitch = false;
+      return;
+    }
     if (closingForMinimize) {
       closingForMinimize = false;
       openingTrigger?.focus({ preventScroll: true });
       openingTrigger = undefined;
       flushDirtyList();
+      notifyCardsChange();
       return;
     }
     stop();
@@ -2320,9 +2441,32 @@ function createView() {
     openingTrigger?.focus({ preventScroll: true });
     openingTrigger = undefined;
     flushDirtyList();
+    notifyCardsChange();
   });
   return {
     dialog,
+    getCardsSnapshot,
+    activateCard(url) {
+      if (current && current.url === url) {
+        if (!dialog.open) showDialogForCurrentMode();
+        else notifyCardsChange();
+        return;
+      }
+      restorePage(url);
+    },
+    suspendActiveForTabSwitch,
+    closeCardByKey,
+    exitDesktopHost() {
+      if (dialog.classList.contains("product-card--workspace-tab")) {
+        if (dialog.open && current) {
+          suspendActiveForTabSwitch();
+        }
+        dialog.classList.remove("product-card--workspace-tab");
+        if (dialog.parentElement !== document.body) {
+          document.body.append(dialog);
+        }
+      }
+    },
     isIdleMain() {
       return dialog.open && Boolean(current) && current.activeView === "main";
     },
@@ -2340,14 +2484,21 @@ function createView() {
       return true;
     },
     open(product, trigger, url) {
-      if (dialog.open && current?.url === url) { dialog.scrollTop = 0; close.focus(); return; }
+      if (dialog.open && current?.url === url) {
+        if (dialog.classList.contains("product-card--workspace-tab")) window.scrollTo({ top: 0, behavior: "instant" });
+        else { dialog.scrollTop = 0; close.focus(); }
+        return;
+      }
       if (suspendedPages.has(url)) {
         restorePage(url, trigger);
         return;
       }
       if (current) {
-        if (hasAnyDraft(current)) suspendPage(current);
-        else destroyPage(current);
+        if (isDesktopTabMode() || hasAnyDraft(current)) {
+          suspendPage(current, { addToNomenclatureDock: hasAnyDraft(current) });
+        } else {
+          destroyPage(current);
+        }
         current = undefined;
       }
       const related = url.startsWith("/api/nomenclature/") ? catalogueUrl : (row) => {
@@ -2372,12 +2523,10 @@ function createView() {
       syncHeaderUtility(current);
       heading.textContent = product.name;
       minimizeButton.hidden = !document.getElementById("nomenclature-card-dock");
-      if (!dialog.open) {
-        openingTrigger = trigger;
-        dialog.showModal();
-      }
-      close.focus();
-      void load(current);
+      const tabMode = showDialogForCurrentMode(trigger);
+      if (!tabMode) close.focus();
+      else window.scrollTo({ top: 0, behavior: "instant" });
+      void load(current).finally(() => notifyCardsChange());
     },
   };
 }
@@ -2385,6 +2534,26 @@ function createView() {
 export function openProductCard(product, trigger, url = catalogueUrl(product)) {
   view ??= createView();
   view.open(product, trigger, url);
+}
+
+export function getDesktopProductCards() {
+  return view ? view.getCardsSnapshot() : { activeKey: null, cards: [] };
+}
+
+export function activateDesktopProductCard(url) {
+  view?.activateCard(url);
+}
+
+export function suspendActiveDesktopProductCard() {
+  return Boolean(view?.suspendActiveForTabSwitch());
+}
+
+export function closeDesktopProductCard(url) {
+  view?.closeCardByKey(url);
+}
+
+export function exitDesktopProductCardHost() {
+  view?.exitDesktopHost();
 }
 
 export function isProductCardIdleDialog(dialogElement) {

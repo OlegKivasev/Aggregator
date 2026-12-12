@@ -17,11 +17,12 @@
     <link rel="stylesheet" href="/styles.css?v=oil-6" />
     <link rel="stylesheet" href="/product-card.css?v=writeoff-orders-1" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
-    <link rel="stylesheet" href="/repair-order.css?v=order-edit-8" />
+    <link rel="stylesheet" href="/repair-order.css?v=dw-6" />
     <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/customers.css?v=order-edit-1" />
+    <link rel="stylesheet" href="/desktop-workspace.css?v=dw-6" />
     <link rel="stylesheet" href="/ny-theme.css?v=cart-actions-1" />
   </head>
   <body>
@@ -1212,16 +1213,37 @@
           </div>
           <div class="results-panel__controls">
             <label class="table-search-control repairs-search" for="repairs-search"><input id="repairs-search" type="search" enterkeyhint="search" placeholder="Марка, модель или госномер" aria-label="Поиск по заказ-нарядам" autocomplete="off" aria-controls="repairs-rows"></label>
+            <button type="button" class="btn btn-light repairs-pc-filters-toggle" id="repairs-pc-filters-toggle" aria-pressed="true" aria-controls="repairs-pc-filters" title="Показать или скрыть панель фильтров">Фильтры</button>
             <button type="button" class="btn btn-light repairs-mobile-date-sort" id="repairs-mobile-date-sort" title="Сортировать заказ-наряды по дате">Дата ↓</button>
             <button type="button" class="btn btn-primary garage-inline-action" id="repairs-refresh">Обновить</button>
           </div>
         </header>
         <p class="repairs-feedback panel__meta" id="repairs-feedback" role="status" aria-live="polite"></p>
+        <div class="repairs-pc-shell" id="repairs-pc-shell">
+        <div class="repairs-pc-main">
         <div class="results-table repairs-table" id="repairs-active-table-wrap">
           <table class="table table-hover align-middle mb-0 results-data-table">
             <colgroup><col class="repairs-name-column"><col class="repairs-date-column"><col class="repairs-readiness-column"><col class="repairs-payment-column"></colgroup>
             <thead><tr><th scope="col">Наименование</th><th scope="col" class="repairs-date-header" aria-sort="descending"><button type="button" class="repairs-sort-btn" id="repairs-date-sort" title="Сортировать по дате"><span>Дата</span><span class="repairs-sort-btn__dir" aria-hidden="true">↓</span></button></th><th scope="col" class="repairs-readiness-header">Готовность товаров</th><th scope="col">Оплата</th></tr></thead>
             <tbody id="repairs-rows"></tbody>
+          </table>
+        </div>
+        <div class="repairs-pc-table-wrap" id="repairs-pc-active-wrap" hidden>
+          <table class="repairs-pc-table" aria-label="Заказ-наряды (компактная таблица ПК)">
+            <thead>
+              <tr>
+                <th scope="col" class="rpc-col-ind" title="Оплата">₽</th>
+                <th scope="col" class="rpc-col-ind" title="Готовность товаров">●</th>
+                <th scope="col" class="rpc-col-date"><button type="button" class="repairs-sort-btn" id="repairs-pc-date-sort" title="Сортировать по дате"><span>Дата</span><span class="repairs-sort-btn__dir" aria-hidden="true">↓</span></button></th>
+                <th scope="col" class="rpc-col-num">Номер</th>
+                <th scope="col" class="rpc-col-status">Состояние</th>
+                <th scope="col" class="rpc-col-buyer">Покупатель</th>
+                <th scope="col" class="rpc-col-contract">Договор</th>
+                <th scope="col" class="rpc-col-money">К оплате</th>
+                <th scope="col" class="rpc-col-resp">Ответственный</th>
+              </tr>
+            </thead>
+            <tbody id="repairs-pc-active-rows"></tbody>
           </table>
         </div>
         <div id="repairs-open-orders-view" hidden>
@@ -1243,6 +1265,24 @@
               </thead>
               <tbody id="repairs-open-orders-rows"></tbody>
             </table>
+            <div class="repairs-pc-table-wrap" id="repairs-pc-orders-wrap" hidden>
+              <table class="repairs-pc-table" aria-label="Заказы покупателя (компактная таблица ПК)">
+                <thead>
+                  <tr>
+                    <th scope="col" class="rpc-col-ind" title="Оплата">₽</th>
+                    <th scope="col" class="rpc-col-date">Дата</th>
+                    <th scope="col" class="rpc-col-num">Номер</th>
+                    <th scope="col" class="rpc-col-status">Состояние</th>
+                    <th scope="col" class="rpc-col-buyer">Покупатель</th>
+                    <th scope="col" class="rpc-col-contract">Договор</th>
+                    <th scope="col" class="rpc-col-money">Сумма</th>
+                    <th scope="col" class="rpc-col-money">Оплачено</th>
+                    <th scope="col" class="rpc-col-resp">Ответственный</th>
+                  </tr>
+                </thead>
+                <tbody id="repairs-pc-orders-rows"></tbody>
+              </table>
+            </div>
             <div class="search-loading nomenclature-loading customers-search-loading" id="repairs-open-orders-loading" role="status" aria-live="polite" hidden>
               <div class="search-loading__content">
                 <span class="search-loading__spinner" aria-hidden="true"></span>
@@ -1309,6 +1349,51 @@
               <button type="button" class="btn btn-light" id="repairs-archive-more">Показать ещё</button>
             </div>
           </div>
+        </div>
+        </div>
+        <aside class="repairs-pc-filters" id="repairs-pc-filters" aria-label="Быстрые фильтры заказов">
+          <div class="rpc-filter-field">
+            <label for="rpc-filter-status">Состояние</label>
+            <select id="rpc-filter-status"><option value="">Все состояния</option></select>
+          </div>
+          <div class="rpc-filter-field">
+            <label for="rpc-filter-responsible">Ответственный</label>
+            <select id="rpc-filter-responsible"><option value="">Все ответственные</option></select>
+          </div>
+          <div class="rpc-filter-field">
+            <label for="rpc-filter-payment">Оплата</label>
+            <select id="rpc-filter-payment">
+              <option value="">Любая оплата</option>
+              <option value="payment_required">Не оплачен</option>
+              <option value="partially_paid">Частично оплачен</option>
+              <option value="paid">Оплачен</option>
+            </select>
+          </div>
+          <div class="rpc-filter-field" id="rpc-filter-readiness-wrap">
+            <label for="rpc-filter-readiness">Готовность товаров</label>
+            <select id="rpc-filter-readiness">
+              <option value="">Любая готовность</option>
+              <option value="ready">Все товары в наличии</option>
+              <option value="waiting">Есть товары к получению</option>
+              <option value="empty">Нет товаров</option>
+            </select>
+          </div>
+          <div class="rpc-filter-field">
+            <span class="rpc-filter-label">Вид контрагента</span>
+            <div class="rpc-client-chips" id="rpc-client-chips" role="group" aria-label="Вид контрагента">
+              <button type="button" class="rpc-client-chip" data-rpc-client="all" aria-pressed="true">Все</button>
+              <button type="button" class="rpc-client-chip" data-rpc-client="legal" aria-pressed="false">Юридическое лицо</button>
+              <button type="button" class="rpc-client-chip" data-rpc-client="individual" aria-pressed="false">Физическое лицо</button>
+            </div>
+          </div>
+          <div class="rpc-filter-actions">
+            <button type="button" class="rpc-reset-btn" id="rpc-filters-reset" disabled>Сбросить все</button>
+          </div>
+          <section class="rpc-contact-card" id="rpc-contact-card" hidden aria-label="Контактная информация">
+            <h3 class="rpc-contact-card__title">Контактная информация</h3>
+            <div class="rpc-contact-card__body" id="rpc-contact-body"></div>
+          </section>
+        </aside>
         </div>
       </section>
       </div>
@@ -2718,7 +2803,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=order-edit-1"></script>
-    <script type="module" src="/applicability.js?v=order-edit-8"></script>
+    <script type="module" src="/applicability.js?v=dw-6"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js"></script>

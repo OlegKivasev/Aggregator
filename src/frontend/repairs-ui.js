@@ -1,6 +1,6 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=order-edit-8";
+import { createRepairOrderView } from "./repair-order-view.js?v=dw-6";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -60,6 +60,23 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     openOrdersMoreWrap: document.querySelector("#repairs-open-orders-more-wrap"),
     openOrdersMoreLoading: document.querySelector("#repairs-open-orders-more-loading"),
     openOrdersMoreButton: document.querySelector("#repairs-open-orders-more"),
+    pcShell: document.querySelector("#repairs-pc-shell"),
+    pcActiveWrap: document.querySelector("#repairs-pc-active-wrap"),
+    pcActiveRows: document.querySelector("#repairs-pc-active-rows"),
+    pcDateSortButton: document.querySelector("#repairs-pc-date-sort"),
+    pcOrdersWrap: document.querySelector("#repairs-pc-orders-wrap"),
+    pcOrdersRows: document.querySelector("#repairs-pc-orders-rows"),
+    pcFiltersPanel: document.querySelector("#repairs-pc-filters"),
+    pcFiltersToggle: document.querySelector("#repairs-pc-filters-toggle"),
+    pcFilterStatus: document.querySelector("#rpc-filter-status"),
+    pcFilterResponsible: document.querySelector("#rpc-filter-responsible"),
+    pcFilterPayment: document.querySelector("#rpc-filter-payment"),
+    pcFilterReadinessWrap: document.querySelector("#rpc-filter-readiness-wrap"),
+    pcFilterReadiness: document.querySelector("#rpc-filter-readiness"),
+    pcClientChips: [...document.querySelectorAll("#rpc-client-chips [data-rpc-client]")],
+    pcFiltersReset: document.querySelector("#rpc-filters-reset"),
+    pcContactCard: document.querySelector("#rpc-contact-card"),
+    pcContactBody: document.querySelector("#rpc-contact-body"),
     dateSortHeader: document.querySelector("#repairs-active-table-wrap .repairs-date-header"),
     dateSortButton: document.querySelector("#repairs-date-sort"),
     mobileDateSortButton: document.querySelector("#repairs-mobile-date-sort"),
@@ -84,10 +101,408 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   let liveRequest;
   let liveGeneration = 0;
   const pendingStatusIds = new Set();
+  const pcFilters = { status: "", responsible: "", payment: "", readiness: "" };
+  let pcFiltersOpen = true;
+  let selectedPcRowId = null;
+
+  const isPcDenseMode = () => document.documentElement.classList.contains("desktop-workspace");
+
+  const hasActivePcFilters = () => Boolean(
+    pcFilters.status || pcFilters.responsible || pcFilters.payment || (view.mode === "active" && pcFilters.readiness)
+      || view.clientFilter !== "all",
+  );
+
+  const readinessToneOf = (readiness) => {
+    if (!readiness) return "unknown";
+    if (readiness.totalPositions === 0) return "empty";
+    return readiness.availablePositions === readiness.totalPositions ? "ready" : "waiting";
+  };
+
+  const matchesPcFilters = (item, isOrder = false) => {
+    if (!isPcDenseMode()) return true;
+    if (pcFilters.status && (item.status || "") !== pcFilters.status) return false;
+    if (pcFilters.responsible && (item.responsibleFio || "") !== pcFilters.responsible) return false;
+    if (pcFilters.payment && (item.paymentStatus || "") !== pcFilters.payment) return false;
+    if (!isOrder && pcFilters.readiness && readinessToneOf(item.goodsReadiness) !== pcFilters.readiness) return false;
+    return true;
+  };
+
+  const syncSelectOptions = (select, values, defaultLabel, currentValue) => {
+    if (!select) return;
+    const unique = [...new Set(values.filter((v) => typeof v === "string" && v.trim()))].sort((a, b) => a.localeCompare(b, "ru-RU"));
+    const frag = document.createDocumentFragment();
+    frag.append(new Option(defaultLabel, ""));
+    for (const val of unique) frag.append(new Option(val, val));
+    if (currentValue && !unique.includes(currentValue)) frag.append(new Option(currentValue, currentValue));
+    select.replaceChildren(frag);
+    select.value = currentValue;
+  };
+
+  const syncPcFilterUi = () => {
+    const dense = isPcDenseMode();
+    const showSidebar = dense && view.mode !== "archive" && pcFiltersOpen;
+    if (view.pcFiltersPanel) view.pcFiltersPanel.hidden = !showSidebar;
+    if (view.pcShell) view.pcShell.classList.toggle("is-filters-open", showSidebar);
+    if (view.pcFiltersToggle) {
+      view.pcFiltersToggle.hidden = !dense || view.mode === "archive";
+      view.pcFiltersToggle.setAttribute("aria-pressed", String(pcFiltersOpen));
+    }
+    if (view.pcFilterReadinessWrap) view.pcFilterReadinessWrap.hidden = view.mode !== "active";
+    if (view.pcActiveWrap) view.pcActiveWrap.hidden = !dense || view.mode !== "active";
+    if (view.pcOrdersWrap) view.pcOrdersWrap.hidden = !dense || view.mode !== "orders";
+    for (const chip of view.pcClientChips) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.rpcClient === view.clientFilter));
+    }
+    if (view.pcFiltersReset) view.pcFiltersReset.disabled = !hasActivePcFilters();
+  };
+
+  const renderPcContactCard = (card) => {
+    if (!view.pcContactCard || !view.pcContactBody) return;
+    if (!card || (!card.contactName && !card.contactPhone)) {
+      view.pcContactCard.hidden = true;
+      view.pcContactBody.replaceChildren();
+      return;
+    }
+    view.pcContactCard.hidden = false;
+    const frag = document.createDocumentFragment();
+    if (card.contactName) {
+      const nameEl = document.createElement("div");
+      nameEl.className = "rpc-contact-name";
+      nameEl.textContent = card.contactName;
+      frag.append(nameEl);
+    }
+    if (card.contactPhone) {
+      const phoneBtn = document.createElement("button");
+      phoneBtn.type = "button";
+      phoneBtn.className = "rpc-contact-phone";
+      phoneBtn.title = "Нажмите, чтобы скопировать телефон";
+      phoneBtn.textContent = `Телефон: ${card.contactPhone}`;
+      phoneBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(card.contactPhone);
+          phoneBtn.classList.add("is-copied");
+          window.setTimeout(() => phoneBtn.classList.remove("is-copied"), 1400);
+        } catch {
+          // Ignore clipboard denial.
+        }
+      });
+      frag.append(phoneBtn);
+    }
+    view.pcContactBody.replaceChildren(frag);
+  };
+
+  const formatPcShortDate = (isoDate) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(isoDate || "");
+    if (!match) return { text: "—", title: "" };
+    const dateStr = `${match[3]}.${match[2]}.${match[1]}`;
+    const timeStr = (match[4] !== "00" || match[5] !== "00") ? ` ${match[4]}:${match[5]}` : "";
+    return { text: dateStr, title: `${dateStr}${timeStr}` };
+  };
+
+  const paymentIndicatorCell = (paymentStatus, paymentOptions, amountDue) => {
+    const td = document.createElement("td");
+    td.className = "rpc-cell-ind";
+    const dot = document.createElement("span");
+    dot.className = "rpc-dot";
+    dot.dataset.pay = paymentStatus || "unknown";
+    const label = paymentStatus === "paid"
+      ? "Оплачен"
+      : paymentStatus === "partially_paid"
+        ? "Частично оплачен"
+        : paymentStatus === "payment_required"
+          ? "Не оплачен"
+          : "Оплата не проверена";
+    let tip = label;
+    if (paymentOptions && paymentStatus !== "paid") {
+      tip += ` · Картой: ${amountFormat.format(paymentOptions.cardAmountDue)}`;
+      if (paymentOptions.cashAmountDue != null) {
+        tip += ` · Наличка: ${amountFormat.format(paymentOptions.cashAmountDue)}`;
+      }
+    } else if (typeof amountDue === "number" && amountDue > 0) {
+      tip += ` · Осталось: ${amountFormat.format(amountDue)}`;
+    }
+    dot.title = tip;
+    dot.setAttribute("aria-label", tip);
+    td.append(dot);
+    return td;
+  };
+
+  const readinessIndicatorCell = (readiness, urgentReturnDays) => {
+    const td = document.createElement("td");
+    td.className = "rpc-cell-ind";
+    const dot = document.createElement("span");
+    dot.className = "rpc-dot";
+    const tone = readinessToneOf(readiness);
+    dot.dataset.ready = tone;
+    let tip = "Наличие не проверено";
+    if (readiness) {
+      tip = readiness.totalPositions === 0
+        ? "Нет товаров в заказе"
+        : readiness.availablePositions === readiness.totalPositions
+          ? `Все товары в наличии (${readiness.availablePositions} из ${readiness.totalPositions})`
+          : `Есть товары к получению (в наличии ${readiness.availablePositions} из ${readiness.totalPositions})`;
+    }
+    if (urgentReturnDays !== undefined) {
+      dot.classList.add("has-urgent");
+      tip += ` · Возврат: ${urgentReturnDays} дн.`;
+    }
+    dot.title = tip;
+    dot.setAttribute("aria-label", tip);
+    td.append(dot);
+    return td;
+  };
+
+  const buildPcActiveRow = (card) => {
+    const tr = document.createElement("tr");
+    tr.className = "rpc-row";
+    if (selectedPcRowId === card.documentId) tr.classList.add("is-selected");
+    tr.dataset.repairDocumentId = card.documentId;
+    tr.dataset.repairClientType = card.counterpartyName ? "legal" : "individual";
+    const signal = orderSignals.get((card.status || "").toLocaleLowerCase("ru-RU"));
+    if (signal) tr.dataset.repairSignal = signal;
+
+    const dt = formatPcShortDate(card.date);
+    const dateTd = document.createElement("td");
+    dateTd.className = "rpc-cell-date";
+    dateTd.textContent = dt.text;
+    dateTd.title = dt.title;
+
+    const numTd = document.createElement("td");
+    numTd.className = "rpc-cell-num";
+    const numBtn = document.createElement("button");
+    numBtn.type = "button";
+    numBtn.className = "rpc-link rpc-link--num";
+    numBtn.textContent = card.number;
+    numBtn.addEventListener("click", () => orderView.open(card, numBtn));
+    numTd.append(numBtn);
+
+    const statusTd = document.createElement("td");
+    statusTd.className = "rpc-cell-status";
+    const statusSpan = document.createElement("span");
+    statusSpan.className = signal ? `rpc-status-pill is-${signal}` : "rpc-status-text";
+    statusSpan.textContent = card.status || "—";
+    statusTd.append(statusSpan);
+
+    const isLegal = Boolean(card.counterpartyName);
+    const buyerText = isLegal ? card.counterpartyName : (card.vehicleName || "—");
+    const contractText = isLegal ? (card.vehicleName || "Основной договор") : "Основной договор";
+
+    const buyerTd = document.createElement("td");
+    buyerTd.className = "rpc-cell-buyer";
+    const buyerBtn = document.createElement("button");
+    buyerBtn.type = "button";
+    buyerBtn.className = "rpc-link repair-order-link";
+    buyerBtn.textContent = buyerText;
+    buyerBtn.title = buyerText;
+    buyerBtn.addEventListener("click", () => orderView.open(card, buyerBtn));
+    buyerTd.append(buyerBtn);
+    if (card.draftsCount > 0) {
+      const draftBadge = document.createElement("span");
+      draftBadge.className = card.missingDraftsCount > 0 ? "rpc-draft-badge is-missing" : "rpc-draft-badge";
+      draftBadge.textContent = `+${card.draftsCount}`;
+      draftBadge.title = card.missingDraftsCount > 0
+        ? `Черновики: ${card.draftsCount} (нет в базе: ${card.missingDraftsCount})`
+        : `Черновики: ${card.draftsCount}`;
+      buyerTd.append(draftBadge);
+    }
+
+    const contractTd = document.createElement("td");
+    contractTd.className = "rpc-cell-contract";
+    contractTd.textContent = contractText;
+    contractTd.title = contractText;
+
+    const moneyTd = document.createElement("td");
+    moneyTd.className = "rpc-cell-money";
+    if (card.paymentStatus === "paid") {
+      moneyTd.textContent = "Оплачен";
+      moneyTd.classList.add("is-paid");
+    } else if (card.paymentOptions) {
+      moneyTd.textContent = amountFormat.format(card.paymentOptions.cardAmountDue);
+      moneyTd.title = card.paymentOptions.cashAmountDue != null
+        ? `Картой: ${amountFormat.format(card.paymentOptions.cardAmountDue)} · Наличка: ${amountFormat.format(card.paymentOptions.cashAmountDue)}`
+        : `Картой: ${amountFormat.format(card.paymentOptions.cardAmountDue)}`;
+    } else if (typeof card.amountDue === "number") {
+      moneyTd.textContent = amountFormat.format(card.amountDue);
+    } else {
+      moneyTd.textContent = "—";
+    }
+
+    const respTd = document.createElement("td");
+    respTd.className = "rpc-cell-resp";
+    respTd.textContent = card.responsibleFio || "—";
+    respTd.title = card.responsibleFio || "";
+
+    tr.append(
+      paymentIndicatorCell(card.paymentStatus, card.paymentOptions, card.amountDue),
+      readinessIndicatorCell(card.goodsReadiness, card.urgentReturnDays),
+      dateTd,
+      numTd,
+      statusTd,
+      buyerTd,
+      contractTd,
+      moneyTd,
+      respTd,
+    );
+
+    tr.addEventListener("click", (event) => {
+      if (event.target.closest("button, a")) return;
+      selectedPcRowId = card.documentId;
+      for (const node of view.pcActiveRows.querySelectorAll(".rpc-row.is-selected")) node.classList.remove("is-selected");
+      tr.classList.add("is-selected");
+      renderPcContactCard(card);
+    });
+    tr.addEventListener("dblclick", () => orderView.open(card, buyerBtn));
+    return tr;
+  };
+
+  const renderPcActiveTable = (legal, individual, visible, showGroups, emptyText) => {
+    if (!view.pcActiveRows) return;
+    const frag = document.createDocumentFragment();
+    const colSpan = 9;
+    if (!visible.length) {
+      const tr = document.createElement("tr");
+      tr.className = "results-table__empty";
+      const td = document.createElement("td");
+      td.colSpan = colSpan;
+      td.textContent = emptyText;
+      tr.append(td);
+      frag.append(tr);
+      renderPcContactCard(null);
+    } else if (showGroups) {
+      frag.append(groupDividerRow("legal", "Юр. лица", legal.length, colSpan, false));
+      for (const card of legal) frag.append(buildPcActiveRow(card));
+      frag.append(groupDividerRow("individual", "Физ. лица", individual.length, colSpan, true));
+      for (const card of individual) frag.append(buildPcActiveRow(card));
+    } else {
+      for (const card of visible) frag.append(buildPcActiveRow(card));
+    }
+    view.pcActiveRows.replaceChildren(frag);
+    const selected = visible.find((c) => c.documentId === selectedPcRowId) || visible.find((c) => c.contactPhone || c.contactName) || null;
+    if (selected && !selectedPcRowId) {
+      selectedPcRowId = selected.documentId;
+      view.pcActiveRows.querySelector(`tr[data-repair-document-id="${selected.documentId}"]`)?.classList.add("is-selected");
+    }
+    renderPcContactCard(selected);
+  };
+
+  const buildPcOrderRow = (item) => {
+    const tr = document.createElement("tr");
+    tr.className = "rpc-row";
+    if (selectedPcRowId === item.documentId) tr.classList.add("is-selected");
+    tr.dataset.openOrderDocumentId = item.documentId;
+    tr.dataset.repairClientType = item.isLegalEntity ? "legal" : "individual";
+
+    const dt = formatPcShortDate(item.date);
+    const dateTd = document.createElement("td");
+    dateTd.className = "rpc-cell-date";
+    dateTd.textContent = dt.text;
+    dateTd.title = dt.title;
+
+    const numTd = document.createElement("td");
+    numTd.className = "rpc-cell-num";
+    const numBtn = document.createElement("button");
+    numBtn.type = "button";
+    numBtn.className = "rpc-link rpc-link--num";
+    numBtn.textContent = item.number;
+    numBtn.addEventListener("click", () => orderView.openCustomerOrder(item, numBtn));
+    numTd.append(numBtn);
+
+    const statusTd = document.createElement("td");
+    statusTd.className = "rpc-cell-status";
+    statusTd.textContent = item.status || "—";
+
+    const buyerTd = document.createElement("td");
+    buyerTd.className = "rpc-cell-buyer";
+    const buyerBtn = document.createElement("button");
+    buyerBtn.type = "button";
+    buyerBtn.className = "rpc-link repair-order-link";
+    buyerBtn.textContent = item.customerName || "—";
+    buyerBtn.title = item.customerName || "";
+    buyerBtn.addEventListener("click", () => orderView.openCustomerOrder(item, buyerBtn));
+    buyerTd.append(buyerBtn);
+    if (item.draftsCount > 0) {
+      const draftBadge = document.createElement("span");
+      draftBadge.className = item.missingDraftsCount > 0 ? "rpc-draft-badge is-missing" : "rpc-draft-badge";
+      draftBadge.textContent = `+${item.draftsCount}`;
+      buyerTd.append(draftBadge);
+    }
+
+    const contractTd = document.createElement("td");
+    contractTd.className = "rpc-cell-contract";
+    contractTd.textContent = item.contractName || "Основной договор";
+    contractTd.title = contractTd.textContent;
+
+    const sumTd = document.createElement("td");
+    sumTd.className = "rpc-cell-money";
+    sumTd.textContent = amountFormat.format(item.total || 0);
+
+    const paidTd = document.createElement("td");
+    paidTd.className = "rpc-cell-money";
+    paidTd.textContent = item.paidAmount > 0 ? amountFormat.format(item.paidAmount) : "";
+
+    const respTd = document.createElement("td");
+    respTd.className = "rpc-cell-resp";
+    respTd.textContent = item.responsibleFio || "—";
+    respTd.title = item.responsibleFio || "";
+
+    tr.append(
+      paymentIndicatorCell(item.paymentStatus, null, item.amountDue),
+      dateTd,
+      numTd,
+      statusTd,
+      buyerTd,
+      contractTd,
+      sumTd,
+      paidTd,
+      respTd,
+    );
+
+    tr.addEventListener("click", (event) => {
+      if (event.target.closest("button, a")) return;
+      selectedPcRowId = item.documentId;
+      for (const node of view.pcOrdersRows.querySelectorAll(".rpc-row.is-selected")) node.classList.remove("is-selected");
+      tr.classList.add("is-selected");
+    });
+    tr.addEventListener("dblclick", () => orderView.openCustomerOrder(item, buyerBtn));
+    return tr;
+  };
+
+  const renderPcOrdersTable = (filteredItems) => {
+    if (!view.pcOrdersRows) return;
+    const frag = document.createDocumentFragment();
+    const colSpan = 9;
+    if (!filteredItems.length) {
+      const tr = document.createElement("tr");
+      tr.className = "results-table__empty";
+      const td = document.createElement("td");
+      td.colSpan = colSpan;
+      td.textContent = view.search.value.trim() || hasActivePcFilters()
+        ? "По текущему отбору заказов покупателя не найдено."
+        : "Незавершённых заказов покупателя сейчас нет.";
+      tr.append(td);
+      frag.append(tr);
+    } else {
+      const legal = filteredItems.filter((item) => item.isLegalEntity);
+      const individual = filteredItems.filter((item) => !item.isLegalEntity);
+      const showGroups = view.clientFilter === "all" && legal.length > 0 && individual.length > 0;
+      if (showGroups) {
+        frag.append(groupDividerRow("legal", "Юр. лица", legal.length, colSpan, false));
+        for (const item of legal) frag.append(buildPcOrderRow(item));
+        frag.append(groupDividerRow("individual", "Физ. лица", individual.length, colSpan, true));
+        for (const item of individual) frag.append(buildPcOrderRow(item));
+      } else {
+        for (const item of filteredItems) frag.append(buildPcOrderRow(item));
+      }
+    }
+    view.pcOrdersRows.replaceChildren(frag);
+    renderPcContactCard(null);
+  };
+
   const syncClientFilterButtons = () => {
     for (const button of view.clientFilterButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.clientFilter === view.clientFilter));
     }
+    syncPcFilterUi();
   };
   syncClientFilterButtons();
   const updateClientFilterCounts = (allCount, legalCount, individualCount) => {
@@ -504,6 +919,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       if (dir) dir.textContent = arrow;
       view.dateSortButton.title = isAsc ? "Сначала старые (нажмите для сортировки по убыванию)" : "Сначала свежие (нажмите для сортировки по возрастанию)";
     }
+    if (view.pcDateSortButton) {
+      const dir = view.pcDateSortButton.querySelector(".repairs-sort-btn__dir");
+      if (dir) dir.textContent = arrow;
+    }
     if (view.mobileDateSortButton) {
       view.mobileDateSortButton.textContent = `Дата ${arrow}`;
       view.mobileDateSortButton.hidden = view.mode !== "active";
@@ -566,7 +985,11 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
 
   const renderRows = () => {
     const { rows, count, search, repairs } = view;
-    const searched = filterRepairCards(repairs, search.value, view);
+    if (Array.isArray(repairs)) {
+      syncSelectOptions(view.pcFilterStatus, repairs.map((c) => c.status), "Все состояния", pcFilters.status);
+      syncSelectOptions(view.pcFilterResponsible, repairs.map((c) => c.responsibleFio), "Все ответственные", pcFilters.responsible);
+    }
+    const searched = filterRepairCards(repairs, search.value, view).filter((card) => matchesPcFilters(card, false));
     const { legal, individual, visible } = partitionRepairCards(searched, view.clientFilter, view.dateSort);
     updateClientFilterCounts(searched.length, legal.length, individual.length);
     if (visible.some((card) => view.unverified.has(card.documentId))) { invalidateView([]); return; }
@@ -584,11 +1007,15 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       for (const card of visible) fragment.append(buildRepairRow(card, metaColumns));
     }
     rows.replaceChildren(fragment);
-    if (!repairs.length) showMessage(rows, view.extendedStatuses ? "По текущему отбору заказ-нарядов нет."
-      : "Заказ-нарядов в работе нет.");
-    else if (!searched.length) showMessage(rows, "По вашему запросу заказ-наряды не найдены.");
-    else if (!visible.length) showMessage(rows, view.clientFilter === "legal" ? "Заказ-нарядов юридических лиц нет." : "Заказ-нарядов физических лиц нет.");
-    count.textContent = search.value.trim() || view.clientFilter !== "all" ? `${visible.length} из ${repairs.length}` : String(repairs.length);
+    const emptyText = !repairs.length
+      ? (view.extendedStatuses ? "По текущему отбору заказ-нарядов нет." : "Заказ-нарядов в работе нет.")
+      : !searched.length
+        ? "По текущим фильтрам заказ-наряды не найдены."
+        : (view.clientFilter === "legal" ? "Заказ-нарядов юридических лиц нет." : "Заказ-нарядов физических лиц нет.");
+    if (!visible.length) showMessage(rows, emptyText);
+    renderPcActiveTable(legal, individual, visible, showGroups, emptyText);
+    syncPcFilterUi();
+    count.textContent = search.value.trim() || hasActivePcFilters() ? `${visible.length} из ${repairs.length}` : String(repairs.length);
     count.hidden = false;
   };
 
@@ -1069,8 +1496,15 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (!view.openOrdersRows) return;
     if (view.openOrdersLoading) view.openOrdersLoading.hidden = true;
     if (view.openOrdersMoreLoading) view.openOrdersMoreLoading.hidden = true;
+    syncSelectOptions(view.pcFilterStatus, openOrdersItems.map((i) => i.status), "Все состояния", pcFilters.status);
+    syncSelectOptions(view.pcFilterResponsible, openOrdersItems.map((i) => i.responsibleFio), "Все ответственные", pcFilters.responsible);
+    const displayedOrders = isPcDenseMode() ? openOrdersItems.filter((item) => matchesPcFilters(item, true)) : openOrdersItems;
+    renderPcOrdersTable(displayedOrders);
+    syncPcFilterUi();
     if (typeof openOrdersTotalCount === "number") {
-      view.count.textContent = String(openOrdersTotalCount);
+      view.count.textContent = isPcDenseMode() && (pcFilters.status || pcFilters.responsible || pcFilters.payment)
+        ? `${displayedOrders.length} из ${openOrdersTotalCount}`
+        : String(openOrdersTotalCount);
       view.count.hidden = false;
     } else {
       view.count.hidden = true;
@@ -1336,6 +1770,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.openOrdersView) view.openOrdersView.hidden = !isOrders;
     if (view.archiveView) view.archiveView.hidden = !isArchive;
     syncDateSortUi();
+    syncPcFilterUi();
     if (!isArchive) {
       clearTimeout(archiveDebounce);
       archiveDebounce = null;
@@ -1442,8 +1877,67 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     }
   };
   view.dateSortButton?.addEventListener("click", toggleDateSort);
+  view.pcDateSortButton?.addEventListener("click", toggleDateSort);
   view.mobileDateSortButton?.addEventListener("click", toggleDateSort);
   syncDateSortUi();
+
+  // Desktop PC right-hand 1C filters (0 HTTP requests — 100% local in-memory filtering)
+  const applyPcFiltersChange = () => {
+    syncPcFilterUi();
+    if (view.mode === "orders") renderOpenOrdersRows();
+    else if (view.mode === "active" && view.repairs !== null && view.section.getAttribute("aria-busy") !== "true") renderRows();
+  };
+
+  view.pcFiltersToggle?.addEventListener("click", () => {
+    pcFiltersOpen = !pcFiltersOpen;
+    syncPcFilterUi();
+  });
+  view.pcFilterStatus?.addEventListener("change", () => {
+    pcFilters.status = view.pcFilterStatus.value;
+    applyPcFiltersChange();
+  });
+  view.pcFilterResponsible?.addEventListener("change", () => {
+    pcFilters.responsible = view.pcFilterResponsible.value;
+    applyPcFiltersChange();
+  });
+  view.pcFilterPayment?.addEventListener("change", () => {
+    pcFilters.payment = view.pcFilterPayment.value;
+    applyPcFiltersChange();
+  });
+  view.pcFilterReadiness?.addEventListener("change", () => {
+    pcFilters.readiness = view.pcFilterReadiness.value;
+    applyPcFiltersChange();
+  });
+  for (const chip of view.pcClientChips) {
+    chip.addEventListener("click", () => {
+      const target = chip.dataset.rpcClient;
+      const topBtn = view.clientFilterButtons.find((b) => b.dataset.clientFilter === target);
+      if (topBtn) topBtn.click();
+    });
+  }
+  view.pcFiltersReset?.addEventListener("click", () => {
+    pcFilters.status = "";
+    pcFilters.responsible = "";
+    pcFilters.payment = "";
+    pcFilters.readiness = "";
+    if (view.pcFilterStatus) view.pcFilterStatus.value = "";
+    if (view.pcFilterResponsible) view.pcFilterResponsible.value = "";
+    if (view.pcFilterPayment) view.pcFilterPayment.value = "";
+    if (view.pcFilterReadiness) view.pcFilterReadiness.value = "";
+    if (view.clientFilter !== "all") {
+      view.clientFilterButtons.find((b) => b.dataset.clientFilter === "all")?.click();
+    } else {
+      applyPcFiltersChange();
+    }
+  });
+
+  // React instantly when Desktop PC Workspace mode toggles on/off
+  new MutationObserver(() => {
+    syncPcFilterUi();
+    if (view.mode === "active" && view.repairs !== null) renderRows();
+    else if (view.mode === "orders" && openOrdersLoaded) renderOpenOrdersRows();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  syncPcFilterUi();
 
   for (const button of view.modeButtons) {
     button.addEventListener("click", () => setRepairsMode(button.dataset.repairsMode));

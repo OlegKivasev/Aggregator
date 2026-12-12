@@ -1,0 +1,2846 @@
+import {
+  activateDesktopProductCard,
+  closeDesktopProductCard,
+  exitDesktopProductCardHost,
+  getDesktopProductCards,
+  suspendActiveDesktopProductCard,
+} from "./product-card.js?v=dw-2";
+import {
+  activateDesktopRepairOrder,
+  closeDesktopRepairOrder,
+  exitDesktopRepairOrderHost,
+  getDesktopRepairOrders,
+  suspendActiveDesktopRepairOrder,
+} from "./repair-order-view.js?v=dw-6";
+
+const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
+const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
+const RAIL_STORAGE_KEY = "autoservice.desktopRailMode";
+const STATE_STORAGE_PREFIX = "autoservice.dw.state.v2";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const ICONS = {
+  home: [
+    "M3.2 9.4 10 3.6l6.8 5.8",
+    "M5 8.5V16.5h10V8.5",
+    "M8.4 16.5v-4.2h3.2v4.2",
+  ],
+  sourcing: [
+    "M9.2 15.2a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z",
+    "m13.8 13.8 3.2 3.2",
+    "M7.4 9.2h3.6M9.2 7.4v3.6",
+  ],
+  applicability: [
+    "M4.2 10.6 5.5 6.8a1.6 1.6 0 0 1 1.5-1.1h6a1.6 1.6 0 0 1 1.5 1.1l1.3 3.8",
+    "M3.2 10.6h13.6a1.2 1.2 0 0 1 1.2 1.2v3a.8.8 0 0 1-.8.8h-1.4v1.1h-2.1v-1.1H6.3v1.1H4.2v-1.1H2.8a.8.8 0 0 1-.8-.8v-3a1.2 1.2 0 0 1 1.2-1.2Z",
+    "M5.7 13.1h.6M13.7 13.1h.6",
+  ],
+  sales: [
+    "M3.2 7.2h13.6v9.3H3.2z",
+    "M2.6 4.6h14.8v2.6H2.6z",
+    "M10 4.6v11.9",
+    "M10 4.6c-.4-1.4-2.4-2.1-3.1-1.1-.7 1 .8 1.9 3.1 1.1Z",
+    "M10 4.6c.4-1.4 2.4-2.1 3.1-1.1.7 1-.8 1.9-3.1 1.1Z",
+  ],
+  purchasing: [
+    "M3 5.5h9.5v8H3z",
+    "M12.5 8h3l2 2.5v3h-5V8Z",
+    "M6 15.2a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z",
+    "M15 15.2a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z",
+  ],
+  warehouse: [
+    "M3.5 6.4 10 3.2l6.5 3.2v7.2L10 16.8l-6.5-3.2V6.4Z",
+    "M3.5 6.4 10 9.6l6.5-3.2",
+    "M10 9.6v7.2",
+  ],
+  works: [
+    "M12.8 4.4a3.4 3.4 0 0 0-4.4 4.4l-4.6 4.6a1.4 1.4 0 0 0 2 2l4.6-4.6a3.4 3.4 0 0 0 4.4-4.4l-1.9 1.9-2-2 1.9-1.9Z",
+  ],
+  customers: [
+    "M7.6 9.6a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8Z",
+    "M3 16.4c.5-2.6 2.3-4.1 4.6-4.1s4.1 1.5 4.6 4.1",
+    "M13.5 9.2a2.3 2.3 0 1 0 0-4.6",
+    "M13.8 12.6c1.7.3 3 1.5 3.3 3.8",
+  ],
+  personnel: [
+    "M3.5 16h13",
+    "M5.5 13.5v-3.5",
+    "M10 13.5V5.5",
+    "M14.5 13.5v-5.5",
+  ],
+  oil: [
+    "M10 3.2S5.4 8.6 5.4 12a4.6 4.6 0 0 0 9.2 0c0-3.4-4.6-8.8-4.6-8.8Z",
+  ],
+  cart: [
+    "M3 4.2h2.2l1.6 7.8h8.1l1.5-5.6H6.2",
+    "M8.1 15.6a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Z",
+    "M13.9 15.6a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Z",
+  ],
+  history: [
+    "M4.2 10a5.8 5.8 0 1 0 1.7-4.1L3.6 8.1",
+    "M3.6 4.5v3.6h3.6",
+    "M10 6.8v3.4l2.4 1.4",
+  ],
+  archive: [
+    "M3.2 4.2h13.6v3H3.2z",
+    "M4.4 7.2h11.2v8.8H4.4z",
+    "M8 10.6h4",
+  ],
+  document: [
+    "M5 3.4h7l3.2 3.2v10H5z",
+    "M12 3.4v3.2h3.2",
+    "M7.5 10h5M7.5 13h3.6",
+  ],
+  card: [
+    "M3.8 4.6h12.4v10.8H3.8z",
+    "M6.8 8h6.4M6.8 11.4h4.2",
+  ],
+  tag: [
+    "M3.5 9.8V4.2h5.6l7.2 7.2-5.6 5.6-7.2-7.2Z",
+    "M6.8 7.5a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z",
+  ],
+  upload: [
+    "M10 13.5V4.5",
+    "m6.5 8 3.5-3.5L13.5 8",
+    "M4 15.5h12",
+  ],
+  plus: ["M10 4.2v11.6", "M4.2 10h11.6"],
+  star: [
+    "m10 3.1 2.1 4.3 4.7.7-3.4 3.3.8 4.7L10 13.9l-4.2 2.2.8-4.7-3.4-3.3 4.7-.7L10 3.1Z",
+  ],
+  search: [
+    "M9.1 14.8a5.7 5.7 0 1 0 0-11.4 5.7 5.7 0 0 0 0 11.4Z",
+    "m13.4 13.4 3.4 3.4",
+  ],
+  settings: [
+    "M10 12.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2Z",
+    "M15.8 11.2a6.1 6.1 0 0 0 0-2.4l1.5-1.2-1.5-2.6-1.9.8a6.2 6.2 0 0 0-2-1.2L11.5 2.6h-3l-.4 2a6.2 6.2 0 0 0-2 1.2l-1.9-.8-1.5 2.6 1.5 1.2a6.1 6.1 0 0 0 0 2.4l-1.5 1.2 1.5 2.6 1.9-.8a6.2 6.2 0 0 0 2 1.2l.4 2h3l.4-2a6.2 6.2 0 0 0 2-1.2l1.9.8 1.5-2.6-1.5-1.2Z",
+  ],
+  back: ["M12.5 5 7.5 10l5 5"],
+  forward: ["M7.5 5 12.5 10l-5 5"],
+  collapse: ["M12.2 5.2 7.4 10l4.8 4.8", "M15.5 5.2 10.7 10l4.8 4.8"],
+  expand: ["M7.8 5.2 12.6 10l-4.8 4.8", "M4.5 5.2 9.3 10l-4.8 4.8"],
+  close: ["M6 6l8 8", "M14 6l-8 8"],
+  chevron: ["M8 5.5 12.5 10 8 14.5"],
+  workspace: [
+    "M3.2 4.2h13.6v11.6H3.2z",
+    "M7.4 4.2v11.6",
+    "M3.2 9.8h4.2",
+  ],
+};
+
+function createIcon(name, className = "dw-icon") {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("class", className);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.65");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  for (const d of ICONS[name] ?? ICONS.document) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const FUNCTION_META = {
+  markup: { key: "markup", title: "Проценка", tabButtonId: "markup-function-tab", sectionId: "markup-function", icon: "sourcing" },
+  applicability: { key: "applicability", title: "Применимость", tabButtonId: "applicability-function-tab", sectionId: "applicability-function", icon: "applicability" },
+  nomenclature: { key: "nomenclature", title: "Номенклатура", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "warehouse" },
+  purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
+  repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
+  customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
+  sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
+  personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
+};
+
+// All launchable forms & actions in the aggregator
+const FORM_ITEMS = {
+  "fn:markup": {
+    id: "fn:markup",
+    functionKey: "markup",
+    title: "Проценка",
+    description: "Поиск запчастей и аналогов у поставщиков",
+    icon: "sourcing",
+    keywords: "проценка поиск поставщики цены аналоги артикул",
+  },
+  "fn:applicability": {
+    id: "fn:applicability",
+    functionKey: "applicability",
+    title: "Применимость",
+    description: "Подбор автомобилей по OEM-артикулам",
+    icon: "applicability",
+    keywords: "применимость oem авто модели каталог",
+  },
+  "act:cart": {
+    id: "act:cart",
+    functionKey: "markup",
+    title: "Корзина поставщиков",
+    description: "Оформление заказов у поставщиков",
+    icon: "cart",
+    keywords: "корзина заказ оформить поставщик",
+    isAction: true,
+    isAvailable: () => {
+      const btn = document.getElementById("cart-toggle");
+      return Boolean(btn && !btn.hidden);
+    },
+    run: () => document.getElementById("cart-toggle")?.click(),
+  },
+  "act:history": {
+    id: "act:history",
+    functionKey: "markup",
+    title: "История заказов",
+    description: "Ранее оформленные заказы на сайтах поставщиков",
+    icon: "history",
+    keywords: "история заказов отмены сверка поставщики",
+    isAction: true,
+    run: () => document.getElementById("history-toggle")?.click(),
+  },
+  "fn:nomenclature": {
+    id: "fn:nomenclature",
+    functionKey: "nomenclature",
+    title: "Номенклатура",
+    description: "Справочник товаров, остатки и цены 1С",
+    icon: "warehouse",
+    keywords: "номенклатура склад товары остатки цены каталог",
+    subMode: () => {
+      const btn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode="text"]');
+      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
+    },
+  },
+  "fn:nomenclature:oil": {
+    id: "fn:nomenclature:oil",
+    functionKey: "nomenclature",
+    title: "Подбор масла по допускам",
+    description: "SAE, API, ACEA, ILSAC, JASO и OEM-допуски",
+    icon: "oil",
+    keywords: "масло допуски sae api acea ilsac jaso 5w30 5w40",
+    subMode: () => {
+      const btn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode="oil"]');
+      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
+      window.setTimeout(() => document.getElementById("nomenclature-stock-query")?.focus(), 40);
+    },
+  },
+  "fn:nomenclature:oem": {
+    id: "fn:nomenclature:oem",
+    functionKey: "nomenclature",
+    title: "Поиск по OEM-артикулу",
+    description: "Найти товары склада по оригинальному номеру",
+    icon: "search",
+    keywords: "oem оем артикул номенклатура поиск оригинал",
+    subMode: () => {
+      const btn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode="oem"]');
+      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
+      window.setTimeout(() => document.getElementById("nomenclature-stock-query")?.focus(), 40);
+    },
+  },
+  "act:create-product": {
+    id: "act:create-product",
+    functionKey: "nomenclature",
+    title: "Создать товар",
+    description: "Новая карточка номенклатуры в 1С",
+    icon: "plus",
+    keywords: "создать товар новая номенклатура карточка",
+    isAction: true,
+    run: () => document.getElementById("nomenclature-create-open")?.click(),
+  },
+  "act:oil-import": {
+    id: "act:oil-import",
+    functionKey: "nomenclature",
+    title: "Импорт допусков масла",
+    description: "Пакетное заполнение допусков по артикулам",
+    icon: "upload",
+    keywords: "импорт допусков масло пакетно",
+    isAction: true,
+    isAvailable: () => {
+      const btn = document.getElementById("nomenclature-oil-import-open");
+      return Boolean(btn && !btn.hidden);
+    },
+    run: () => document.getElementById("nomenclature-oil-import-open")?.click(),
+  },
+  "act:brands": {
+    id: "act:brands",
+    functionKey: "nomenclature",
+    title: "Бренды",
+    description: "Справочник производителей номенклатуры",
+    icon: "tag",
+    keywords: "бренды производители справочник",
+    isAction: true,
+    isAvailable: () => {
+      const btn = document.getElementById("nomenclature-brands-open");
+      return Boolean(btn && !btn.hidden);
+    },
+    run: () => document.getElementById("nomenclature-brands-open")?.click(),
+  },
+  "fn:purchasing": {
+    id: "fn:purchasing",
+    functionKey: "purchasing",
+    title: "Заказы поставщикам",
+    description: "Документы заказов поставщикам из 1С",
+    icon: "purchasing",
+    keywords: "закупки заказы поставщикам 1с поступления",
+  },
+  "fn:repairs": {
+    id: "fn:repairs",
+    functionKey: "repairs",
+    title: "Заказ-наряды",
+    description: "Заказ-наряды, заказы покупателя и архив",
+    icon: "works",
+    keywords: "заказ наряды заказы покупателя архив ремонт сервис автомобили",
+  },
+  "fn:customers": {
+    id: "fn:customers",
+    functionKey: "customers",
+    title: "Покупатели",
+    description: "Контрагенты, договоры, история товаров и работ",
+    icon: "customers",
+    keywords: "покупатели клиенты контрагенты договоры история",
+  },
+  "fn:sales": {
+    id: "fn:sales",
+    functionKey: "sales",
+    title: "Подарочные сертификаты",
+    description: "Выпуск, пополнение и печать сертификатов",
+    icon: "sales",
+    keywords: "продажи подарочные сертификаты печать",
+  },
+  "fn:personnel": {
+    id: "fn:personnel",
+    functionKey: "personnel",
+    title: "Валовая прибыль",
+    description: "Показатели и отчёты по сотрудникам",
+    icon: "personnel",
+    keywords: "персонал валовая прибыль отчёты сотрудники",
+  },
+  "act:settings": {
+    id: "act:settings",
+    functionKey: null,
+    adminOnly: true,
+    title: "Настройки агрегатора",
+    description: "Поставщики, 1С, пользователи, оформление",
+    icon: "settings",
+    keywords: "настройки поставщики пользователи оформление 1с",
+    isAction: true,
+    run: () => document.getElementById("settings-toggle")?.click(),
+  },
+};
+
+// 1C-style Unified Static Sections (top zone of left sidebar).
+// Clicking a section opens THAT section's grouped menu panel right beside the sidebar.
+const UNIFIED_SECTIONS = [
+  {
+    id: "sourcing",
+    title: "Подбор",
+    icon: "sourcing",
+    columns: [
+      {
+        title: "Подбор запчастей",
+        items: ["fn:markup", "fn:applicability"],
+      },
+      {
+        title: "Заказы у поставщиков",
+        items: ["act:cart", "act:history"],
+      },
+    ],
+  },
+  {
+    id: "sales",
+    title: "Продажи",
+    icon: "sales",
+    columns: [
+      {
+        title: "Продажи",
+        items: ["fn:customers", "fn:sales"],
+      },
+      {
+        title: "Товары и услуги",
+        items: ["fn:nomenclature", "fn:nomenclature:oil"],
+      },
+    ],
+  },
+  {
+    id: "purchasing",
+    title: "Закупки",
+    icon: "purchasing",
+    columns: [
+      {
+        title: "Закупки",
+        items: ["fn:purchasing", "act:cart", "act:history"],
+      },
+      {
+        title: "Товары и услуги",
+        items: ["fn:nomenclature", "act:create-product"],
+      },
+    ],
+  },
+  {
+    id: "warehouse",
+    title: "Склад",
+    icon: "warehouse",
+    columns: [
+      {
+        title: "Номенклатура",
+        items: ["fn:nomenclature", "act:create-product", "act:brands"],
+      },
+      {
+        title: "Подбор и сервис",
+        items: ["fn:nomenclature:oil", "fn:nomenclature:oem", "act:oil-import"],
+      },
+    ],
+  },
+  {
+    id: "works",
+    title: "Работы",
+    icon: "works",
+    columns: [
+      {
+        title: "Автосервис",
+        items: ["fn:repairs"],
+      },
+      {
+        title: "Клиенты",
+        items: ["fn:customers"],
+      },
+    ],
+  },
+  {
+    id: "personnel",
+    title: "Персонал",
+    icon: "personnel",
+    columns: [
+      {
+        title: "Аналитика",
+        items: ["fn:personnel"],
+      },
+      {
+        title: "Администрирование",
+        items: ["act:settings"],
+      },
+    ],
+  },
+];
+
+function readBooleanPreference(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    // Ignore storage access errors.
+  }
+  return fallback;
+}
+
+function writePreference(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function currentUserStorageKey() {
+  const user = window.aggregatorAuthState?.user;
+  const identity = user?.id || user?.fio || "default";
+  return `${STATE_STORAGE_PREFIX}:${String(identity).trim().toLowerCase()}`;
+}
+
+function loadUserWorkspaceState() {
+  try {
+    const raw = window.localStorage.getItem(currentUserStorageKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      openFunctions: Array.isArray(parsed.openFunctions) ? parsed.openFunctions.filter((k) => typeof k === "string" && FUNCTION_META[k]) : [],
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
+      recent: Array.isArray(parsed.recent) ? parsed.recent.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveUserWorkspaceState(state) {
+  try {
+    window.localStorage.setItem(currentUserStorageKey(), JSON.stringify({
+      openFunctions: state.openFunctions,
+      favorites: [...state.favorites],
+      recent: state.recent.slice(0, 8),
+    }));
+  } catch {
+    // Ignore quota errors.
+  }
+}
+
+function isFunctionAllowed(functionKey) {
+  if (!functionKey) return true;
+  const meta = FUNCTION_META[functionKey];
+  if (!meta) return false;
+  const tabBtn = document.getElementById(meta.tabButtonId);
+  return Boolean(tabBtn && !tabBtn.hidden);
+}
+
+function isFormItemAllowed(item) {
+  if (!item) return false;
+  if (item.adminOnly) {
+    const settingsBtn = document.getElementById("settings-toggle");
+    if (!settingsBtn || settingsBtn.hidden) return false;
+  }
+  if (item.functionKey && !isFunctionAllowed(item.functionKey)) return false;
+  if (typeof item.isAvailable === "function" && !item.isAvailable()) return false;
+  return true;
+}
+
+function getAllowedSections() {
+  const result = [];
+  for (const section of UNIFIED_SECTIONS) {
+    const columns = [];
+    for (const col of section.columns) {
+      const items = col.items.map((id) => FORM_ITEMS[id]).filter(isFormItemAllowed);
+      if (items.length) columns.push({ title: col.title, items });
+    }
+    if (columns.length) {
+      result.push({ ...section, columns });
+    }
+  }
+  return result;
+}
+
+function truncateLabel(text, maxLen = 28) {
+  const clean = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction }) {
+  const html = document.documentElement;
+  const page = document.querySelector(".page");
+  const authToolbar = document.getElementById("auth-toolbar");
+  const functionLayout = document.querySelector(".function-layout");
+  const functionTabs = document.querySelector(".function-tabs");
+  const functionContent = document.querySelector(".function-content");
+  if (!page || !authToolbar || !functionLayout || !functionTabs || !functionContent) {
+    return {
+      onFunctionActivated() {},
+      isActive: () => false,
+    };
+  }
+
+  const mql = window.matchMedia(DESKTOP_MEDIA);
+  let userEnabled = readBooleanPreference(MODE_STORAGE_KEY, true);
+  // Default expanded (212px) like 1C so both static sections and vertical open tabs are immediately legible
+  let railCollapsed = readBooleanPreference(RAIL_STORAGE_KEY, false);
+  let activeMode = false;
+
+  // Workspace open-tabs & view state
+  let openFunctions = [];
+  let activeView = "function"; // "function" | "home" | "card" | "order"
+  let activeFunctionKey = getCurrentFunction?.() || "markup";
+  let lastFunctionKey = activeFunctionKey;
+  let activeCardKey = null;
+  let productCards = [];
+  let activeOrderKey = null;
+  let repairOrders = [];
+  let returnOrderKeyAfterCard = null;
+  const scrollByFunction = new Map();
+  let favorites = new Set();
+  let recentIds = [];
+  let openFlyoutSectionId = null;
+
+  // Navigation history (<- ->)
+  let navHistory = [];
+  let navIndex = -1;
+  let navigatingHistory = false;
+
+  // Dynamic context subtitles
+  const dynamicContext = {
+    repairs: { title: null, tag: null },
+    nomenclature: { title: null, tag: null },
+    customers: { title: null, tag: null },
+  };
+
+  let draggingFnKey = null;
+  let splitState = null; // null | { direction: "vertical" | "horizontal", primary: { kind, key }, secondary: { kind, key }, ratio: number }
+  let splitSyncing = false;
+
+  // --- Build Desktop Shell DOM (strictly hidden unless html.desktop-workspace) ---
+
+  // 1. Topbar controls injected into #auth-toolbar (history arrows, active title, Ctrl+K, mode toggle)
+  const topNavGroup = el("div", "dw-topbar-nav");
+  const backBtn = el("button", "dw-topbar-icon-btn");
+  backBtn.type = "button";
+  backBtn.id = "dw-nav-back";
+  backBtn.title = "Назад (Alt+←)";
+  backBtn.setAttribute("aria-label", "Предыдущая вкладка");
+  backBtn.disabled = true;
+  backBtn.append(createIcon("back"));
+
+  const forwardBtn = el("button", "dw-topbar-icon-btn");
+  forwardBtn.type = "button";
+  forwardBtn.id = "dw-nav-forward";
+  forwardBtn.title = "Вперёд (Alt+→)";
+  forwardBtn.setAttribute("aria-label", "Следующая вкладка");
+  forwardBtn.disabled = true;
+  forwardBtn.append(createIcon("forward"));
+
+  const activeTitleEl = el("span", "dw-topbar-title", "Проценка");
+  activeTitleEl.id = "dw-active-title";
+
+  const closeActiveBtn = el("button", "dw-topbar-icon-btn dw-topbar-close-btn");
+  closeActiveBtn.type = "button";
+  closeActiveBtn.id = "dw-close-active-tab";
+  closeActiveBtn.title = "Закрыть текущую форму (Alt+W)";
+  closeActiveBtn.setAttribute("aria-label", "Закрыть текущую форму");
+  closeActiveBtn.append(createIcon("close"));
+
+  topNavGroup.append(backBtn, forwardBtn, activeTitleEl, closeActiveBtn);
+
+  const commandTrigger = el("button", "dw-topbar-search");
+  commandTrigger.type = "button";
+  commandTrigger.id = "dw-command-trigger";
+  commandTrigger.setAttribute("aria-label", "Быстрый переход к форме (Ctrl+K)");
+  commandTrigger.append(
+    createIcon("search", "dw-topbar-search__icon"),
+    el("span", "dw-topbar-search__text", "Поиск формы…"),
+    el("kbd", "dw-kbd", "Ctrl+K"),
+  );
+
+  const modeToggleBtn = el("button", "dw-mode-toggle");
+  modeToggleBtn.type = "button";
+  modeToggleBtn.id = "dw-mode-toggle";
+  modeToggleBtn.append(
+    createIcon("workspace", "dw-mode-toggle__icon"),
+    el("span", "dw-mode-toggle__label", "Обычный вид"),
+  );
+
+  const brandEl = authToolbar.querySelector(".app-topbar__brand");
+  if (brandEl?.nextSibling) {
+    authToolbar.insertBefore(topNavGroup, brandEl.nextSibling);
+  } else {
+    authToolbar.prepend(topNavGroup);
+  }
+  const userBadgeEl = document.getElementById("auth-user-badge");
+  if (userBadgeEl) {
+    authToolbar.insertBefore(commandTrigger, userBadgeEl);
+    authToolbar.insertBefore(modeToggleBtn, userBadgeEl);
+  } else {
+    authToolbar.append(commandTrigger, modeToggleBtn);
+  }
+
+  // 2. Two-Zone 1C-Style Left Sidebar (#dw-sidebar)
+  //    Top zone: Unified Static Sections (#dw-sections-nav)
+  //    Bottom zone: Open Tabs (#dw-open-panel) — Начальная страница + all opened forms & product cards
+  const sidebar = el("aside", "dw-sidebar");
+  sidebar.id = "dw-sidebar";
+  sidebar.setAttribute("aria-label", "Навигация и открытые формы");
+
+  const sectionsNav = el("nav", "dw-sections-nav");
+  sectionsNav.id = "dw-sections-nav";
+  sectionsNav.setAttribute("aria-label", "Разделы");
+
+  const openPanel = el("section", "dw-open-panel");
+  openPanel.id = "dw-open-panel";
+  openPanel.setAttribute("aria-label", "Открытые вкладки");
+
+  const homeBtn = el("button", "dw-open-item dw-open-item--home");
+  homeBtn.type = "button";
+  homeBtn.id = "dw-home-tab";
+  homeBtn.title = "Начальная страница";
+  homeBtn.append(
+    createIcon("home", "dw-open-item__icon"),
+    el("span", "dw-open-item__title", "Начальная страница"),
+  );
+
+  const openTabsList = el("div", "dw-open-list");
+  openTabsList.id = "dw-open-tabs-list";
+  openTabsList.setAttribute("role", "tablist");
+  openTabsList.setAttribute("aria-orientation", "vertical");
+  openTabsList.setAttribute("aria-label", "Открытые вкладки");
+
+  openPanel.append(homeBtn, openTabsList);
+
+  const sidebarFooter = el("div", "dw-sidebar-footer");
+  const favoritesBtn = el("button", "dw-sidebar-footer__btn");
+  favoritesBtn.type = "button";
+  favoritesBtn.id = "dw-favorites-btn";
+  favoritesBtn.title = "Избранные формы";
+  favoritesBtn.setAttribute("aria-haspopup", "menu");
+  favoritesBtn.setAttribute("aria-expanded", "false");
+  favoritesBtn.append(createIcon("star", "dw-sidebar-footer__icon"), el("span", "dw-sidebar-footer__label", "Избранное"));
+
+  const railToggleBtn = el("button", "dw-sidebar-footer__btn dw-sidebar-footer__toggle");
+  railToggleBtn.type = "button";
+  railToggleBtn.id = "dw-rail-toggle";
+  const railToggleIconHost = el("span", "dw-sidebar-footer__icon");
+  const railToggleLabel = el("span", "dw-sidebar-footer__label", "Свернуть");
+  railToggleBtn.append(railToggleIconHost, railToggleLabel);
+
+  sidebarFooter.append(favoritesBtn, railToggleBtn);
+  sidebar.append(sectionsNav, openPanel, sidebarFooter);
+
+  functionLayout.insertBefore(sidebar, functionContent);
+
+  // 3. Home View & Product Card Workspace Host inside .function-content
+  const homeView = el("section", "dw-home-view");
+  homeView.id = "dw-home-view";
+  homeView.hidden = true;
+  homeView.setAttribute("aria-label", "Начальная страница");
+
+  const productCardHost = el("div", "dw-product-card-host");
+  productCardHost.id = "dw-product-card-host";
+  productCardHost.hidden = true;
+
+  const orderHost = el("div", "dw-order-host");
+  orderHost.id = "dw-order-host";
+  orderHost.hidden = true;
+
+  // 3b. Split View Controls (slim pane bar + draggable resizer + drag-drop zone overlay)
+  const splitBar = el("div", "dw-split-bar");
+  splitBar.id = "dw-split-bar";
+  splitBar.hidden = true;
+  splitBar.setAttribute("aria-label", "Управление разделённым экраном");
+
+  const splitResizer = el("div", "dw-split-resizer");
+  splitResizer.id = "dw-split-resizer";
+  splitResizer.hidden = true;
+  splitResizer.setAttribute("role", "separator");
+  splitResizer.title = "Перетащите для изменения размера · двойной клик — 50/50";
+
+  const splitDropOverlay = el("div", "dw-split-drop-overlay");
+  splitDropOverlay.id = "dw-split-drop-overlay";
+  splitDropOverlay.hidden = true;
+  splitDropOverlay.setAttribute("aria-label", "Выбор расположения формы");
+
+  for (const [zone, label] of [
+    ["left", "Слева (вертикально)"],
+    ["right", "Справа (вертикально)"],
+    ["top", "Сверху (горизонтально)"],
+    ["bottom", "Снизу (горизонтально)"],
+  ]) {
+    const target = el("div", `dw-split-drop-zone dw-split-drop-zone--${zone}`);
+    target.dataset.dwDropZone = zone;
+    target.append(el("span", "dw-split-drop-zone__label", label));
+    splitDropOverlay.append(target);
+  }
+
+  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost, orderHost);
+  document.body.append(splitDropOverlay);
+
+  // 4. Section Flyout Panel (1C-style — opens for the clicked static section: Продажи / Закупки / Склад / Работы / Подбор / Персонал)
+  const flyoutBackdrop = el("div", "dw-flyout-backdrop");
+  flyoutBackdrop.id = "dw-flyout-backdrop";
+  flyoutBackdrop.hidden = true;
+
+  const flyout = el("aside", "dw-section-flyout");
+  flyout.id = "dw-section-flyout";
+  flyout.hidden = true;
+  flyout.setAttribute("role", "dialog");
+  flyout.setAttribute("aria-label", "Функции раздела");
+
+  const flyoutHead = el("div", "dw-flyout__header");
+  const flyoutTitle = el("h2", "dw-flyout__title");
+  flyoutTitle.id = "dw-flyout-title";
+  const flyoutCloseBtn = el("button", "dw-icon-btn dw-flyout__close");
+  flyoutCloseBtn.type = "button";
+  flyoutCloseBtn.setAttribute("aria-label", "Закрыть меню раздела");
+  flyoutCloseBtn.append(createIcon("close"));
+  flyoutHead.append(flyoutTitle, flyoutCloseBtn);
+
+  const flyoutBody = el("div", "dw-flyout__grid");
+  flyoutBody.id = "dw-flyout-grid";
+
+  flyout.append(flyoutHead, flyoutBody);
+
+  // 5. Favorites Quick Popover
+  const favoritesPopover = el("div", "dw-favorites-popover");
+  favoritesPopover.id = "dw-favorites-popover";
+  favoritesPopover.hidden = true;
+  favoritesPopover.setAttribute("role", "menu");
+  favoritesPopover.setAttribute("aria-label", "Избранные формы");
+
+  // 6. Right-click Context Menu for Open Tabs
+  const contextMenu = el("div", "dw-context-menu");
+  contextMenu.id = "dw-tab-context-menu";
+  contextMenu.hidden = true;
+  contextMenu.setAttribute("role", "menu");
+  let contextTarget = null; // { kind: "function" | "card", key }
+
+  // 6b. Hover-Stack Group Popover (shows list first, then opened child documents/cards/tabs)
+  const groupPopover = el("div", "dw-group-popover");
+  groupPopover.id = "dw-tab-group-popover";
+  groupPopover.hidden = true;
+  groupPopover.setAttribute("role", "menu");
+  groupPopover.setAttribute("aria-label", "Открытые окна раздела");
+  let hoveredGroupKey = null;
+  let groupHideTimer = null;
+
+  // 7. Command Palette (Ctrl+K)
+  const paletteBackdrop = el("div", "dw-palette-backdrop");
+  paletteBackdrop.id = "dw-command-palette";
+  paletteBackdrop.hidden = true;
+  paletteBackdrop.setAttribute("role", "dialog");
+  paletteBackdrop.setAttribute("aria-modal", "true");
+  paletteBackdrop.setAttribute("aria-label", "Быстрый переход к форме");
+
+  const paletteCard = el("div", "dw-palette");
+  const paletteInputWrap = el("div", "dw-palette__input-wrap");
+  paletteInputWrap.append(createIcon("search", "dw-palette__search-icon"));
+  const paletteInput = el("input", "dw-palette__input");
+  paletteInput.id = "dw-palette-input";
+  paletteInput.type = "search";
+  paletteInput.placeholder = "Найти форму, раздел или открытую карточку…";
+  paletteInput.autocomplete = "off";
+  paletteInputWrap.append(paletteInput, el("kbd", "dw-kbd", "Esc"));
+
+  const paletteList = el("div", "dw-palette__list");
+  paletteList.id = "dw-palette-list";
+  paletteList.setAttribute("role", "listbox");
+
+  paletteCard.append(paletteInputWrap, paletteList);
+  paletteBackdrop.append(paletteCard);
+
+  document.body.append(flyoutBackdrop, flyout, favoritesPopover, contextMenu, groupPopover, paletteBackdrop);
+
+  // --- Helpers ---
+
+  function syncRailToggleVisual() {
+    html.dataset.dwRail = railCollapsed ? "collapsed" : "expanded";
+    railToggleIconHost.replaceChildren(createIcon(railCollapsed ? "expand" : "collapse"));
+    railToggleLabel.textContent = railCollapsed ? "Развернуть" : "Свернуть";
+    railToggleBtn.title = railCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
+    railToggleBtn.setAttribute("aria-expanded", String(!railCollapsed));
+  }
+
+  function syncModeToggleVisual() {
+    const label = modeToggleBtn.querySelector(".dw-mode-toggle__label");
+    if (userEnabled && mql.matches) {
+      if (label) label.textContent = "Обычный вид";
+      modeToggleBtn.title = "Переключиться на классический интерфейс";
+      modeToggleBtn.dataset.dwActive = "true";
+    } else {
+      if (label) label.textContent = "Вкладки ПК (тест)";
+      modeToggleBtn.title = "Включить рабочий стол с вкладками для ПК";
+      modeToggleBtn.dataset.dwActive = "false";
+    }
+    modeToggleBtn.hidden = !mql.matches;
+  }
+
+  function persistState() {
+    saveUserWorkspaceState({
+      openFunctions,
+      favorites,
+      recent: recentIds,
+    });
+  }
+
+  function updateHistoryButtons() {
+    backBtn.disabled = navIndex <= 0;
+    forwardBtn.disabled = navIndex < 0 || navIndex >= navHistory.length - 1;
+  }
+
+  function pushNavHistory(entry) {
+    if (navigatingHistory) return;
+    const cur = navHistory[navIndex];
+    if (cur && cur.view === entry.view && cur.key === entry.key) return;
+    navHistory = navHistory.slice(0, navIndex + 1);
+    navHistory.push(entry);
+    if (navHistory.length > 40) navHistory = navHistory.slice(navHistory.length - 40);
+    navIndex = navHistory.length - 1;
+    updateHistoryButtons();
+  }
+
+  function recordRecent(catalogId) {
+    if (!catalogId) return;
+    recentIds = [catalogId, ...recentIds.filter((id) => id !== catalogId)].slice(0, 8);
+    persistState();
+  }
+
+  function saveCurrentScroll() {
+    if (!activeMode || activeView !== "function" || !activeFunctionKey) return;
+    scrollByFunction.set(activeFunctionKey, window.scrollY || 0);
+  }
+
+  function restoreScrollFor(key) {
+    if (!activeMode) return;
+    const saved = scrollByFunction.get(key) ?? 0;
+    requestAnimationFrame(() => window.scrollTo({ top: saved, behavior: "instant" }));
+  }
+
+  function getTabDisplay(functionKey) {
+    const meta = FUNCTION_META[functionKey];
+    if (!meta) return { title: functionKey, tag: null, icon: "document" };
+    const ctx = dynamicContext[functionKey];
+    return {
+      title: ctx?.title || meta.title,
+      tag: ctx?.tag || null,
+      icon: meta.icon,
+    };
+  }
+
+  function getPaneElement(pane) {
+    if (!pane) return null;
+    if (pane.kind === "card") return productCardHost;
+    if (pane.kind === "order") return orderHost;
+    const meta = FUNCTION_META[pane.key];
+    return meta ? document.getElementById(meta.sectionId) : null;
+  }
+
+  function getPaneTitle(pane) {
+    if (!pane) return "";
+    if (pane.kind === "card") {
+      const card = productCards.find((c) => c.key === pane.key);
+      return card ? card.title : "Карточка номенклатуры";
+    }
+    if (pane.kind === "order") {
+      const ord = repairOrders.find((o) => o.key === pane.key);
+      return ord ? ord.fullTitle : "Заказ-наряд";
+    }
+    return getTabDisplay(pane.key).title;
+  }
+
+  function getCurrentPaneRef() {
+    if (activeView === "card" && activeCardKey) return { kind: "card", key: activeCardKey };
+    if (activeView === "order" && activeOrderKey) return { kind: "order", key: activeOrderKey };
+    if (activeView === "function" && activeFunctionKey) return { kind: "function", key: activeFunctionKey };
+    return null;
+  }
+
+  function clearSplitPaneAttributes() {
+    for (const node of functionContent.querySelectorAll("[data-dw-pane]")) {
+      delete node.dataset.dwPane;
+    }
+    functionContent.classList.remove("dw-split-active", "dw-split--vertical", "dw-split--horizontal");
+    functionContent.style.removeProperty("--dw-split-a");
+    functionContent.style.removeProperty("--dw-split-b");
+    splitBar.hidden = true;
+    splitResizer.hidden = true;
+  }
+
+  function renderSplitBar() {
+    if (!splitState) {
+      splitBar.hidden = true;
+      return;
+    }
+    splitBar.hidden = false;
+    const isVert = splitState.direction === "vertical";
+
+    const makePaneTag = (pane, slot) => {
+      const wrap = el("div", `dw-split-bar__pane dw-split-bar__pane--${slot}`);
+      wrap.append(el("span", "dw-split-bar__title", getPaneTitle(pane)));
+      const closeBtn = el("button", "dw-split-bar__btn");
+      closeBtn.type = "button";
+      closeBtn.title = "Закрыть эту область";
+      closeBtn.setAttribute("aria-label", `Закрыть область «${getPaneTitle(pane)}»`);
+      closeBtn.append(createIcon("close"));
+      closeBtn.addEventListener("click", () => {
+        const survivor = slot === "primary" ? splitState.secondary : splitState.primary;
+        exitSplit(survivor);
+      });
+      wrap.append(closeBtn);
+      return wrap;
+    };
+
+    const actions = el("div", "dw-split-bar__actions");
+    const orientBtn = el("button", "dw-split-bar__mode-btn", isVert ? "Горизонтально" : "Вертикально");
+    orientBtn.type = "button";
+    orientBtn.id = "dw-split-toggle-dir";
+    orientBtn.title = isVert ? "Расположить друг под другом" : "Расположить рядом по вертикали";
+    orientBtn.addEventListener("click", () => {
+      if (!splitState) return;
+      splitState.direction = splitState.direction === "vertical" ? "horizontal" : "vertical";
+      syncSplitDom();
+    });
+
+    const swapBtn = el("button", "dw-split-bar__mode-btn", "⇄");
+    swapBtn.type = "button";
+    swapBtn.title = "Поменять области местами";
+    swapBtn.setAttribute("aria-label", "Поменять области местами");
+    swapBtn.addEventListener("click", () => {
+      if (!splitState) return;
+      const tmp = splitState.primary;
+      splitState.primary = splitState.secondary;
+      splitState.secondary = tmp;
+      syncSplitDom();
+    });
+
+    actions.append(orientBtn, swapBtn);
+    splitBar.replaceChildren(makePaneTag(splitState.primary, "primary"), actions, makePaneTag(splitState.secondary, "secondary"));
+  }
+
+  function syncSplitDom() {
+    if (!splitState || !activeMode) {
+      clearSplitPaneAttributes();
+      return;
+    }
+    const elA = getPaneElement(splitState.primary);
+    const elB = getPaneElement(splitState.secondary);
+    if (!elA || !elB || elA === elB) {
+      splitState = null;
+      clearSplitPaneAttributes();
+      return;
+    }
+
+    hideAllFunctionSections();
+    homeView.hidden = true;
+    productCardHost.hidden = true;
+    orderHost.hidden = true;
+    clearSplitPaneAttributes();
+
+    elA.hidden = false;
+    elB.hidden = false;
+    elA.dataset.dwPane = "primary";
+    elB.dataset.dwPane = "secondary";
+
+    const pct = Math.min(75, Math.max(25, Math.round((splitState.ratio ?? 0.5) * 100)));
+    functionContent.style.setProperty("--dw-split-a", `${pct}%`);
+    functionContent.style.setProperty("--dw-split-b", `${100 - pct}%`);
+    functionContent.classList.add("dw-split-active", splitState.direction === "vertical" ? "dw-split--vertical" : "dw-split--horizontal");
+    splitResizer.hidden = false;
+    splitResizer.setAttribute("aria-orientation", splitState.direction === "vertical" ? "vertical" : "horizontal");
+    renderSplitBar();
+    syncTopbarTitle();
+  }
+
+  function enterSplit(direction, primaryPane, secondaryPane) {
+    if (!activeMode || !primaryPane || !secondaryPane) return;
+    if (primaryPane.kind === secondaryPane.kind && primaryPane.key === secondaryPane.key) return;
+    closeFlyout();
+    hideGroupPopover();
+    closeContextMenu();
+
+    splitSyncing = true;
+    try {
+      for (const pane of [secondaryPane, primaryPane]) {
+        if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
+          if (!openFunctions.includes(pane.key)) openFunctions.push(pane.key);
+          activateFunction(pane.key);
+        } else if (pane.kind === "card") {
+          activateDesktopProductCard(pane.key);
+        } else if (pane.kind === "order") {
+          activateDesktopRepairOrder(pane.key);
+        }
+      }
+      splitState = { direction, primary: primaryPane, secondary: secondaryPane, ratio: 0.5 };
+      if (primaryPane.kind === "function") {
+        activeView = "function";
+        activeFunctionKey = primaryPane.key;
+        lastFunctionKey = primaryPane.key;
+      } else if (primaryPane.kind === "order") {
+        activeView = "order";
+        activeOrderKey = primaryPane.key;
+      } else {
+        activeView = "card";
+        activeCardKey = primaryPane.key;
+      }
+    } finally {
+      splitSyncing = false;
+    }
+    persistState();
+    syncSplitDom();
+    renderOpenTabs();
+  }
+
+  function exitSplit(focusPane = null) {
+    if (!splitState) return;
+    const target = focusPane || splitState.primary;
+    splitState = null;
+    clearSplitPaneAttributes();
+    if (target?.kind === "card" && productCards.some((c) => c.key === target.key)) {
+      focusCardTab(target.key, { pushHistory: false });
+    } else if (target?.kind === "order" && repairOrders.some((o) => o.key === target.key)) {
+      focusOrderTab(target.key, { pushHistory: false });
+    } else if (target?.kind === "function" && isFunctionAllowed(target.key)) {
+      focusFunctionTab(target.key, { pushHistory: false });
+    } else if (openFunctions.length) {
+      focusFunctionTab(openFunctions[0], { pushHistory: false });
+    } else {
+      showHomeView({ pushHistory: false });
+    }
+  }
+
+  splitResizer.addEventListener("pointerdown", (event) => {
+    if (!splitState || event.button !== 0) return;
+    event.preventDefault();
+    splitResizer.setPointerCapture(event.pointerId);
+    const rect = functionContent.getBoundingClientRect();
+    const barHeight = splitBar.getBoundingClientRect().height || 30;
+    const onMove = (moveEv) => {
+      if (!splitState) return;
+      const ratio = splitState.direction === "vertical"
+        ? (moveEv.clientX - rect.left) / Math.max(1, rect.width)
+        : (moveEv.clientY - rect.top - barHeight) / Math.max(1, rect.height - barHeight);
+      splitState.ratio = Math.min(0.75, Math.max(0.25, ratio));
+      const pct = Math.round(splitState.ratio * 100);
+      functionContent.style.setProperty("--dw-split-a", `${pct}%`);
+      functionContent.style.setProperty("--dw-split-b", `${100 - pct}%`);
+    };
+    const onUp = () => {
+      splitResizer.removeEventListener("pointermove", onMove);
+      splitResizer.removeEventListener("pointerup", onUp);
+      splitResizer.removeEventListener("pointercancel", onUp);
+    };
+    splitResizer.addEventListener("pointermove", onMove);
+    splitResizer.addEventListener("pointerup", onUp);
+    splitResizer.addEventListener("pointercancel", onUp);
+  });
+  splitResizer.addEventListener("dblclick", () => {
+    if (!splitState) return;
+    splitState.ratio = 0.5;
+    syncSplitDom();
+  });
+
+  function syncTopbarTitle() {
+    if (splitState) {
+      const label = `${getPaneTitle(splitState.primary)}  |  ${getPaneTitle(splitState.secondary)}`;
+      activeTitleEl.textContent = label;
+      activeTitleEl.title = label;
+      closeActiveBtn.hidden = false;
+      return;
+    }
+    if (activeView === "home") {
+      activeTitleEl.textContent = "Начальная страница";
+      activeTitleEl.title = "Начальная страница";
+      closeActiveBtn.hidden = true;
+      return;
+    }
+    closeActiveBtn.hidden = false;
+    if (activeView === "card" && activeCardKey) {
+      const card = productCards.find((c) => c.key === activeCardKey);
+      const label = card ? `${card.title} (Номенклатура)` : "Карточка номенклатуры";
+      activeTitleEl.textContent = label;
+      activeTitleEl.title = label;
+      return;
+    }
+    if (activeView === "order" && activeOrderKey) {
+      const ord = repairOrders.find((o) => o.key === activeOrderKey);
+      const label = ord ? `${ord.fullTitle}${ord.subtitle ? ` · ${ord.subtitle}` : ""}` : "Заказ-наряд";
+      activeTitleEl.textContent = label;
+      activeTitleEl.title = label;
+      return;
+    }
+    const display = getTabDisplay(activeFunctionKey);
+    const full = display.tag ? `${display.title} · ${display.tag}` : display.title;
+    activeTitleEl.textContent = full;
+    activeTitleEl.title = full;
+  }
+
+  function hideAllFunctionSections() {
+    for (const meta of Object.values(FUNCTION_META)) {
+      const section = document.getElementById(meta.sectionId);
+      if (section) section.hidden = true;
+    }
+  }
+
+  // --- Render Top Zone: Unified 1C Static Sections ---
+
+  function renderStaticSections() {
+    const allowed = getAllowedSections();
+    const isSingle = functionLayout.classList.contains("function-layout--single");
+    sidebar.hidden = isSingle && productCards.length === 0 && repairOrders.length === 0;
+
+    const fragment = document.createDocumentFragment();
+    for (const sec of allowed) {
+      const isFlyoutOpen = openFlyoutSectionId === sec.id && !flyout.hidden;
+      const btn = el("button", `dw-section-btn${isFlyoutOpen ? " is-open" : ""}`);
+      btn.type = "button";
+      btn.dataset.dwSectionId = sec.id;
+      btn.dataset.dwTooltip = sec.title;
+      btn.title = sec.title;
+      btn.setAttribute("aria-haspopup", "dialog");
+      btn.setAttribute("aria-expanded", String(isFlyoutOpen));
+      btn.append(
+        createIcon(sec.icon, "dw-section-btn__icon"),
+        el("span", "dw-section-btn__label", sec.title),
+        createIcon("chevron", "dw-section-btn__chevron"),
+      );
+      fragment.append(btn);
+    }
+    sectionsNav.replaceChildren(fragment);
+  }
+
+  // --- Build Grouped Children for Each Open Tab (list first, then opened docs/cards/subtabs) ---
+
+  function getGroupItemsForFunction(functionKey) {
+    const display = getTabDisplay(functionKey);
+    const items = [];
+
+    if (functionKey === "nomenclature") {
+      items.push({
+        kind: "list",
+        title: "Номенклатура (список)",
+        subtitle: display.tag || "Справочник товаров и остатки",
+        icon: "warehouse",
+        isActive: activeView === "function" && activeFunctionKey === "nomenclature",
+        onSelect: () => focusFunctionTab("nomenclature"),
+      });
+      for (const card of productCards) {
+        items.push({
+          kind: "card",
+          cardKey: card.key,
+          title: card.title,
+          subtitle: card.badge?.text || card.subtitle || "Карточка номенклатуры",
+          icon: "card",
+          hasDraft: card.hasDraft,
+          isActive: activeView === "card" && activeCardKey === card.key,
+          onSelect: () => focusCardTab(card.key),
+          onClose: () => closeCardTab(card.key),
+        });
+      }
+      return items;
+    }
+
+    if (functionKey === "repairs") {
+      if (repairOrders.length) {
+        items.push({
+          kind: "list",
+          title: "Заказ-наряды (список)",
+          subtitle: "Активные, заказы покупателя, архив",
+          icon: "works",
+          isActive: activeView === "function" && activeFunctionKey === "repairs",
+          onSelect: () => focusFunctionTab("repairs"),
+        });
+        for (const ord of repairOrders) {
+          items.push({
+            kind: "order",
+            orderKey: ord.key,
+            title: ord.title,
+            subtitle: ord.isDirty
+              ? `Не сохранено · ${ord.subtitle || ord.number}`
+              : (ord.subtitle || ord.status || ord.number || "Документ 1С"),
+            icon: "document",
+            hasDraft: ord.isDirty,
+            isActive: activeView === "order" && activeOrderKey === ord.key,
+            onSelect: () => focusOrderTab(ord.key),
+            onClose: () => closeOrderTab(ord.key),
+          });
+        }
+      }
+      return items;
+    }
+
+    if (functionKey === "customers") {
+      const detailView = document.getElementById("customers-detail-view");
+      const historyView = document.getElementById("customers-history-view");
+      const customerTag = dynamicContext.customers.tag;
+      if (detailView && !detailView.hidden && customerTag) {
+        items.push({
+          kind: "list",
+          title: "Список покупателей",
+          subtitle: "Все контрагенты",
+          icon: "customers",
+          isActive: false,
+          onSelect: () => {
+            focusFunctionTab("customers");
+            document.getElementById("customers-back-btn")?.click();
+          },
+        });
+        items.push({
+          kind: "sub",
+          title: customerTag,
+          subtitle: (historyView && !historyView.hidden) ? "Товары и работы" : "Карточка покупателя",
+          icon: "document",
+          isActive: activeView === "function" && activeFunctionKey === "customers",
+          onSelect: () => focusFunctionTab("customers"),
+        });
+      }
+      return items;
+    }
+
+    if (functionKey === "markup") {
+      const searchTabs = [...document.querySelectorAll("#search-tabs-list [role='tab']")];
+      if (searchTabs.length > 1) {
+        for (const tabBtn of searchTabs) {
+          const titleNode = tabBtn.querySelector(".search-tab__title, .search-tab__label") || tabBtn;
+          const label = titleNode.textContent.replace(/×/g, "").trim() || "Поиск";
+          const isCurrent = tabBtn.getAttribute("aria-selected") === "true" || tabBtn.classList.contains("active");
+          items.push({
+            kind: "sub",
+            title: label,
+            subtitle: "Вкладка проценки",
+            icon: "sourcing",
+            isActive: activeView === "function" && activeFunctionKey === "markup" && isCurrent,
+            onSelect: () => {
+              focusFunctionTab("markup");
+              tabBtn.click();
+            },
+          });
+        }
+      }
+      return items;
+    }
+
+    if (functionKey === "applicability") {
+      const appTabs = [...document.querySelectorAll("#applicability-tabs-list [role='tab']")];
+      if (appTabs.length > 1) {
+        for (const tabBtn of appTabs) {
+          const label = tabBtn.textContent.replace(/×/g, "").trim() || "Подбор";
+          const isCurrent = tabBtn.getAttribute("aria-selected") === "true" || tabBtn.classList.contains("active");
+          items.push({
+            kind: "sub",
+            title: label,
+            subtitle: "Вкладка применимости",
+            icon: "applicability",
+            isActive: activeView === "function" && activeFunctionKey === "applicability" && isCurrent,
+            onSelect: () => {
+              focusFunctionTab("applicability");
+              tabBtn.click();
+            },
+          });
+        }
+      }
+      return items;
+    }
+
+    return items;
+  }
+
+  function hideGroupPopover() {
+    if (groupHideTimer !== null) {
+      window.clearTimeout(groupHideTimer);
+      groupHideTimer = null;
+    }
+    hoveredGroupKey = null;
+    groupPopover.hidden = true;
+  }
+
+  function scheduleHideGroupPopover() {
+    if (groupHideTimer !== null) window.clearTimeout(groupHideTimer);
+    groupHideTimer = window.setTimeout(() => {
+      groupHideTimer = null;
+      hoveredGroupKey = null;
+      groupPopover.hidden = true;
+    }, 150);
+  }
+
+  function showGroupPopover(functionKey, anchorRow) {
+    if (!activeMode || !flyout.hidden || !contextMenu.hidden) return;
+    const groupItems = getGroupItemsForFunction(functionKey);
+    if (groupItems.length <= 1) {
+      hideGroupPopover();
+      return;
+    }
+    if (groupHideTimer !== null) {
+      window.clearTimeout(groupHideTimer);
+      groupHideTimer = null;
+    }
+    hoveredGroupKey = functionKey;
+
+    const meta = FUNCTION_META[functionKey];
+    const header = el("div", "dw-group-popover__head");
+    header.append(
+      el("span", "dw-group-popover__title", meta?.title || functionKey),
+      el("span", "dw-group-popover__count", String(groupItems.length)),
+    );
+
+    const list = el("div", "dw-group-popover__list");
+    for (const item of groupItems) {
+      const row = el("div", `dw-group-popover__row${item.isActive ? " is-active" : ""}${item.hasDraft ? " has-draft" : ""}`);
+      const btn = el("button", "dw-group-popover__item");
+      btn.type = "button";
+      btn.append(createIcon(item.icon, "dw-group-popover__icon"));
+      const copy = el("span", "dw-group-popover__copy");
+      copy.append(
+        el("span", "dw-group-popover__item-title", item.title),
+        el("span", "dw-group-popover__item-sub", item.subtitle),
+      );
+      btn.append(copy);
+      btn.addEventListener("click", () => {
+        hideGroupPopover();
+        item.onSelect();
+      });
+      row.append(btn);
+
+      if (typeof item.onClose === "function") {
+        const closeBtn = el("button", "dw-group-popover__close");
+        closeBtn.type = "button";
+        closeBtn.setAttribute("aria-label", `Закрыть «${item.title}»`);
+        closeBtn.title = "Закрыть";
+        closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+        closeBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          item.onClose();
+          const updated = getGroupItemsForFunction(functionKey);
+          if (updated.length <= 1) hideGroupPopover();
+          else showGroupPopover(functionKey, anchorRow);
+        });
+        row.append(closeBtn);
+      }
+
+      list.append(row);
+    }
+
+    groupPopover.replaceChildren(header, list);
+    groupPopover.hidden = false;
+
+    const anchorRect = anchorRow.getBoundingClientRect();
+    const sidebarRect = sidebar.getBoundingClientRect();
+    const popRect = groupPopover.getBoundingClientRect();
+    const left = sidebarRect.right + 4;
+    const maxTop = window.innerHeight - popRect.height - 10;
+    const top = Math.max(parseFloat(getComputedStyle(sidebar).top) || 40, Math.min(anchorRect.top - 4, maxTop));
+    groupPopover.style.left = `${left}px`;
+    groupPopover.style.top = `${top}px`;
+  }
+
+  // --- Render Bottom Zone: Grouped Open Tabs ("Открытые вкладки" below static sections) ---
+
+  function renderOpenTabs() {
+    homeBtn.classList.toggle("is-active", activeView === "home");
+    homeBtn.setAttribute("aria-pressed", String(activeView === "home"));
+
+    const fragment = document.createDocumentFragment();
+    const renderedKeys = [...openFunctions];
+    // If product cards are open even before nomenclature list was explicitly added, group them under nomenclature!
+    if (productCards.length && !renderedKeys.includes("nomenclature") && isFunctionAllowed("nomenclature")) {
+      renderedKeys.push("nomenclature");
+    }
+    if (repairOrders.length && !renderedKeys.includes("repairs") && isFunctionAllowed("repairs")) {
+      renderedKeys.push("repairs");
+    }
+
+    for (const key of renderedKeys) {
+      if (!isFunctionAllowed(key)) continue;
+      const isNomGroup = key === "nomenclature";
+      const isRepairsGroup = key === "repairs";
+      const isAct = (activeView === "function" && activeFunctionKey === key)
+        || (isNomGroup && activeView === "card" && Boolean(activeCardKey))
+        || (isRepairsGroup && activeView === "order" && Boolean(activeOrderKey));
+      const display = getTabDisplay(key);
+      const groupItems = getGroupItemsForFunction(key);
+      const groupCount = groupItems.length > 1 ? groupItems.length : 0;
+
+      // Active subtitle: if viewing a product card inside Номенклатура or an order inside Заказ-наряды, show its title right on the grouped row!
+      let subtitleText = display.tag || "";
+      let hasDraft = false;
+      if (isNomGroup && productCards.length) {
+        hasDraft = productCards.some((c) => c.hasDraft);
+        const activeCard = activeView === "card"
+          ? productCards.find((c) => c.key === activeCardKey)
+          : productCards[productCards.length - 1];
+        if (activeView === "card" && activeCard) {
+          subtitleText = activeCard.title;
+        } else if (!subtitleText && productCards.length === 1) {
+          subtitleText = `Открыт товар: ${truncateLabel(productCards[0].title, 22)}`;
+        } else if (!subtitleText && productCards.length > 1) {
+          subtitleText = `Открыто товаров: ${productCards.length}`;
+        }
+      } else if (isRepairsGroup && repairOrders.length) {
+        hasDraft = repairOrders.some((o) => o.isDirty);
+        const activeOrd = activeView === "order"
+          ? repairOrders.find((o) => o.key === activeOrderKey)
+          : repairOrders[repairOrders.length - 1];
+        if (activeView === "order" && activeOrd) {
+          subtitleText = activeOrd.subtitle
+            ? `${activeOrd.title} · ${truncateLabel(activeOrd.subtitle, 18)}`
+            : activeOrd.title;
+        } else if (!subtitleText && repairOrders.length === 1) {
+          subtitleText = `Открыт: ${truncateLabel(repairOrders[0].title, 22)}`;
+        } else if (!subtitleText && repairOrders.length > 1) {
+          subtitleText = `Открыто документов: ${repairOrders.length}`;
+        }
+      }
+
+      const row = el("div", `dw-open-tab${isAct ? " is-active" : ""}${hasDraft ? " has-draft" : ""}`);
+      row.dataset.dwTabKind = "function";
+      row.dataset.dwTabKey = key;
+      if (groupCount > 1) row.dataset.dwGroupCount = String(groupCount);
+      row.setAttribute("role", "tab");
+      row.setAttribute("aria-selected", String(isAct));
+      row.draggable = true;
+
+      const mainBtn = el("button", "dw-open-tab__main");
+      mainBtn.type = "button";
+      mainBtn.title = subtitleText ? `${display.title} — ${subtitleText}` : display.title;
+      mainBtn.dataset.dwTooltip = mainBtn.title;
+      mainBtn.append(createIcon(display.icon, "dw-open-tab__icon"));
+
+      const textCol = el("span", "dw-open-tab__text");
+      const titleLine = el("span", "dw-open-tab__title-line");
+      titleLine.append(el("span", "dw-open-tab__title", display.title));
+      if (groupCount > 1) {
+        titleLine.append(el("span", "dw-open-tab__count", String(groupCount)));
+      }
+      textCol.append(titleLine);
+      if (subtitleText) {
+        textCol.append(el("span", `dw-open-tab__sub${hasDraft ? " is-draft" : ""}`, subtitleText));
+      }
+      mainBtn.append(textCol);
+
+      const closeBtn = el("button", "dw-open-tab__close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", `Закрыть «${display.title}»`);
+      closeBtn.title = "Закрыть вкладку (СКМ)";
+      closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+
+      row.append(mainBtn, closeBtn);
+      fragment.append(row);
+    }
+
+    // Fallback: if user does NOT have nomenclature permission (e.g. mechanic opening a card from a work order), show open cards directly
+    if (productCards.length && !isFunctionAllowed("nomenclature")) {
+      for (const card of productCards) {
+        const isAct = activeView === "card" && activeCardKey === card.key;
+        const row = el("div", `dw-open-tab dw-open-tab--card${isAct ? " is-active" : ""}${card.hasDraft ? " has-draft" : ""}`);
+        row.dataset.dwTabKind = "card";
+        row.dataset.dwCardKey = card.key;
+        row.setAttribute("role", "tab");
+        row.setAttribute("aria-selected", String(isAct));
+
+        const mainBtn = el("button", "dw-open-tab__main");
+        mainBtn.type = "button";
+        mainBtn.title = `${card.title} (Номенклатура)`;
+        mainBtn.append(createIcon("card", "dw-open-tab__icon"));
+        const textCol = el("span", "dw-open-tab__text");
+        textCol.append(
+          el("span", "dw-open-tab__title", card.title),
+          el("span", "dw-open-tab__sub", card.subtitle || "Номенклатура"),
+        );
+        mainBtn.append(textCol);
+
+        const closeBtn = el("button", "dw-open-tab__close");
+        closeBtn.type = "button";
+        closeBtn.setAttribute("aria-label", `Закрыть «${card.title}»`);
+        closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+        row.append(mainBtn, closeBtn);
+        fragment.append(row);
+      }
+    }
+
+    openTabsList.replaceChildren(fragment);
+    syncTopbarTitle();
+  }
+
+  // --- View Switching ---
+
+  function showHomeView({ pushHistory = true } = {}) {
+    if (!activeMode) return;
+    if (splitState) {
+      splitState = null;
+      clearSplitPaneAttributes();
+    }
+    const wasCard = activeView === "card";
+    const wasOrder = activeView === "order";
+    if (!wasCard && !wasOrder) saveCurrentScroll();
+
+    activeView = "home";
+    activeCardKey = null;
+    activeOrderKey = null;
+    if (wasCard) suspendActiveDesktopProductCard();
+    if (wasOrder) suspendActiveDesktopRepairOrder();
+    productCardHost.hidden = true;
+    orderHost.hidden = true;
+    hideAllFunctionSections();
+    homeView.hidden = false;
+    renderHomeView();
+    if (pushHistory) pushNavHistory({ view: "home", key: "home" });
+    renderOpenTabs();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null } = {}) {
+    if (!FUNCTION_META[functionKey] || !isFunctionAllowed(functionKey)) return;
+    if (splitState && !splitSyncing) {
+      const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === functionKey)
+        || (splitState.secondary.kind === "function" && splitState.secondary.key === functionKey);
+      if (!inSplit) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      } else {
+        if (typeof subMode === "function") subMode();
+        syncSplitDom();
+        return;
+      }
+    }
+    const wasCard = activeView === "card";
+    const wasOrder = activeView === "order";
+    if (!wasCard && !wasOrder) saveCurrentScroll();
+
+    homeView.hidden = true;
+    productCardHost.hidden = true;
+    orderHost.hidden = true;
+    activeView = "function";
+    activeCardKey = null;
+    activeOrderKey = null;
+    if (wasCard) suspendActiveDesktopProductCard();
+    if (wasOrder) suspendActiveDesktopRepairOrder();
+    activeFunctionKey = functionKey;
+    lastFunctionKey = functionKey;
+
+    if (!openFunctions.includes(functionKey)) {
+      openFunctions.push(functionKey);
+    }
+
+    activateFunction(functionKey);
+    if (typeof subMode === "function") subMode();
+    recordRecent(catalogId || `fn:${functionKey}`);
+    if (pushHistory) pushNavHistory({ view: "function", key: functionKey });
+    persistState();
+    renderOpenTabs();
+    restoreScrollFor(functionKey);
+  }
+
+  function focusCardTab(cardKey, { pushHistory = true } = {}) {
+    if (!activeMode || !cardKey) return;
+    hideGroupPopover();
+    if (splitState) {
+      const inSplit = (splitState.primary.kind === "card" && splitState.primary.key === cardKey)
+        || (splitState.secondary.kind === "card" && splitState.secondary.key === cardKey);
+      if (!inSplit) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      } else {
+        syncSplitDom();
+        return;
+      }
+    }
+    const wasOrder = activeView === "order";
+    if (activeView === "function") saveCurrentScroll();
+    homeView.hidden = true;
+    orderHost.hidden = true;
+    hideAllFunctionSections();
+    activeView = "card";
+    activeCardKey = cardKey;
+    activeOrderKey = null;
+    if (wasOrder) suspendActiveDesktopRepairOrder();
+    productCardHost.hidden = false;
+    activateDesktopProductCard(cardKey);
+    if (pushHistory) pushNavHistory({ view: "card", key: cardKey });
+    renderOpenTabs();
+  }
+
+  function focusOrderTab(orderKey, { pushHistory = true } = {}) {
+    if (!activeMode || !orderKey) return;
+    hideGroupPopover();
+    if (splitState) {
+      const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === orderKey)
+        || (splitState.secondary.kind === "order" && splitState.secondary.key === orderKey);
+      if (!inSplit) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      } else {
+        syncSplitDom();
+        return;
+      }
+    }
+    const wasCard = activeView === "card";
+    if (activeView === "function") saveCurrentScroll();
+    homeView.hidden = true;
+    productCardHost.hidden = true;
+    hideAllFunctionSections();
+    activeView = "order";
+    activeOrderKey = orderKey;
+    activeCardKey = null;
+    if (wasCard) suspendActiveDesktopProductCard();
+    orderHost.hidden = false;
+    activateDesktopRepairOrder(orderKey);
+    if (pushHistory) pushNavHistory({ view: "order", key: orderKey });
+    renderOpenTabs();
+  }
+
+  function openFormItem(item) {
+    if (!item || !isFormItemAllowed(item)) return;
+    closeFlyout();
+    closeFavoritesPopover();
+    closePalette();
+
+    if (item.isAction) {
+      if (item.functionKey) {
+        focusFunctionTab(item.functionKey, { catalogId: item.id });
+      }
+      window.setTimeout(() => item.run?.(), 0);
+      return;
+    }
+
+    focusFunctionTab(item.functionKey, {
+      subMode: item.subMode,
+      catalogId: item.id,
+    });
+  }
+
+  function closeFunctionTab(functionKey) {
+    hideGroupPopover();
+    if (splitState) {
+      const isPrimary = splitState.primary.kind === "function" && splitState.primary.key === functionKey;
+      const isSecondary = splitState.secondary.kind === "function" && splitState.secondary.key === functionKey;
+      if (isPrimary || isSecondary) {
+        const survivor = isPrimary ? splitState.secondary : splitState.primary;
+        splitState = null;
+        clearSplitPaneAttributes();
+        const idx = openFunctions.indexOf(functionKey);
+        if (idx >= 0) openFunctions.splice(idx, 1);
+        persistState();
+        if (survivor.kind === "card") focusCardTab(survivor.key);
+        else if (survivor.kind === "order") focusOrderTab(survivor.key);
+        else focusFunctionTab(survivor.key);
+        return;
+      }
+    }
+    if (functionKey === "nomenclature" && productCards.length) {
+      for (const card of [...productCards]) {
+        closeDesktopProductCard(card.key);
+      }
+    }
+    if (functionKey === "repairs" && repairOrders.length) {
+      for (const ord of [...repairOrders]) {
+        closeDesktopRepairOrder(ord.key);
+      }
+      if (getDesktopRepairOrders().orders.length > 0) {
+        // Dirty order prompted user confirmation — keep tab open
+        return;
+      }
+    }
+    const idx = openFunctions.indexOf(functionKey);
+    if (idx >= 0) openFunctions.splice(idx, 1);
+    scrollByFunction.delete(functionKey);
+    persistState();
+
+    if (
+      (activeView === "function" && activeFunctionKey === functionKey)
+      || (functionKey === "nomenclature" && activeView === "card")
+      || (functionKey === "repairs" && activeView === "order")
+    ) {
+      const nextKey = openFunctions[idx] || openFunctions[idx - 1] || null;
+      if (nextKey) focusFunctionTab(nextKey);
+      else showHomeView();
+    } else {
+      renderOpenTabs();
+    }
+  }
+
+  function closeCardTab(cardKey) {
+    const wasActive = activeView === "card" && activeCardKey === cardKey;
+    closeDesktopProductCard(cardKey);
+    if (wasActive) {
+      const remainingCard = productCards.find((c) => c.key !== cardKey);
+      if (lastFunctionKey && openFunctions.includes(lastFunctionKey)) {
+        focusFunctionTab(lastFunctionKey);
+      } else if (openFunctions.length) {
+        focusFunctionTab(openFunctions[openFunctions.length - 1]);
+      } else if (remainingCard) {
+        focusCardTab(remainingCard.key);
+      } else {
+        showHomeView();
+      }
+    }
+  }
+
+  function closeOrderTab(orderKey) {
+    closeDesktopRepairOrder(orderKey);
+  }
+
+  function closeOtherTabs(target) {
+    const keepFn = target.kind === "function" ? target.key : null;
+    const keepCard = target.kind === "card" ? target.key : null;
+    const keepOrder = target.kind === "order" ? target.key : null;
+    openFunctions = keepFn ? openFunctions.filter((k) => k === keepFn) : [];
+    for (const key of [...scrollByFunction.keys()]) {
+      if (key !== keepFn) scrollByFunction.delete(key);
+    }
+    for (const card of [...productCards]) {
+      if (card.key !== keepCard) closeDesktopProductCard(card.key);
+    }
+    for (const ord of [...repairOrders]) {
+      if (ord.key !== keepOrder) closeDesktopRepairOrder(ord.key);
+    }
+    persistState();
+    if (keepFn) focusFunctionTab(keepFn);
+    else if (keepCard) focusCardTab(keepCard);
+    else if (keepOrder) focusOrderTab(keepOrder);
+    else showHomeView();
+  }
+
+  function closeAllTabs() {
+    openFunctions = [];
+    scrollByFunction.clear();
+    for (const card of [...productCards]) {
+      closeDesktopProductCard(card.key);
+    }
+    for (const ord of [...repairOrders]) {
+      closeDesktopRepairOrder(ord.key);
+    }
+    persistState();
+    if (getDesktopRepairOrders().orders.length === 0) {
+      showHomeView();
+    }
+  }
+
+  function navigateHistory(delta) {
+    const targetIdx = navIndex + delta;
+    if (targetIdx < 0 || targetIdx >= navHistory.length) return;
+    const entry = navHistory[targetIdx];
+    navigatingHistory = true;
+    navIndex = targetIdx;
+    try {
+      if (entry.view === "home") {
+        showHomeView({ pushHistory: false });
+      } else if (entry.view === "card" && productCards.some((c) => c.key === entry.key)) {
+        focusCardTab(entry.key, { pushHistory: false });
+      } else if (entry.view === "order" && repairOrders.some((o) => o.key === entry.key)) {
+        focusOrderTab(entry.key, { pushHistory: false });
+      } else if (entry.view === "function" && entry.key && isFunctionAllowed(entry.key)) {
+        focusFunctionTab(entry.key, { pushHistory: false });
+      }
+    } finally {
+      navigatingHistory = false;
+      updateHistoryButtons();
+    }
+  }
+
+  function toggleFavorite(catalogId) {
+    if (favorites.has(catalogId)) favorites.delete(catalogId);
+    else favorites.add(catalogId);
+    persistState();
+    if (!flyout.hidden && openFlyoutSectionId) renderSectionFlyout(openFlyoutSectionId);
+    if (!homeView.hidden) renderHomeView();
+    if (!favoritesPopover.hidden) renderFavoritesPopover();
+  }
+
+  // --- Render 1C-Style Per-Section Flyout Menu ---
+
+  function renderSectionFlyout(sectionId) {
+    const sec = getAllowedSections().find((s) => s.id === sectionId);
+    if (!sec) {
+      closeFlyout();
+      return;
+    }
+    flyoutTitle.textContent = sec.title;
+    const openSet = new Set(openFunctions);
+    const fragment = document.createDocumentFragment();
+
+    for (const col of sec.columns) {
+      const colEl = el("section", "dw-flyout__col");
+      colEl.append(el("h3", "dw-flyout__col-title", col.title));
+      const list = el("ul", "dw-flyout__list");
+
+      for (const item of col.items) {
+        const li = el("li", "dw-flyout__li");
+        const isFav = favorites.has(item.id);
+        const isOpen = !item.isAction && item.id === `fn:${item.functionKey}` && openSet.has(item.functionKey);
+
+        const starBtn = el("button", `dw-flyout__star${isFav ? " is-starred" : ""}`);
+        starBtn.type = "button";
+        starBtn.dataset.dwStarId = item.id;
+        starBtn.setAttribute("aria-pressed", String(isFav));
+        starBtn.title = isFav ? "Убрать из избранного" : "Добавить в избранное";
+        starBtn.setAttribute("aria-label", starBtn.title);
+        starBtn.append(createIcon("star", "dw-flyout__star-icon"));
+
+        const btn = el("button", "dw-flyout__item");
+        btn.type = "button";
+        btn.dataset.dwCatalogId = item.id;
+        const copy = el("span", "dw-flyout__item-text");
+        copy.append(
+          el("span", "dw-flyout__item-title", item.title),
+          el("span", "dw-flyout__item-desc", item.description),
+        );
+        btn.append(copy);
+        if (isOpen) btn.append(el("span", "dw-flyout__open-badge", "Открыто"));
+
+        li.append(btn, starBtn);
+        list.append(li);
+      }
+
+      colEl.append(list);
+      fragment.append(colEl);
+    }
+
+    flyoutBody.replaceChildren(fragment);
+  }
+
+  function openSectionFlyout(sectionId) {
+    if (!activeMode) return;
+    if (!flyout.hidden && openFlyoutSectionId === sectionId) {
+      closeFlyout();
+      return;
+    }
+    hideGroupPopover();
+    closeFavoritesPopover();
+    closeContextMenu();
+    closePalette();
+    openFlyoutSectionId = sectionId;
+    renderSectionFlyout(sectionId);
+    flyoutBackdrop.hidden = false;
+    flyout.hidden = false;
+    renderStaticSections();
+  }
+
+  function closeFlyout() {
+    if (flyout.hidden) return;
+    flyout.hidden = true;
+    flyoutBackdrop.hidden = true;
+    openFlyoutSectionId = null;
+    renderStaticSections();
+  }
+
+  // --- Favorites Popover ---
+
+  function renderFavoritesPopover() {
+    const allowedItems = Object.values(FORM_ITEMS).filter((item) => favorites.has(item.id) && isFormItemAllowed(item));
+    const head = el("div", "dw-favorites-popover__head", "Избранные формы");
+    if (!allowedItems.length) {
+      const empty = el("p", "dw-favorites-popover__empty", "Нажмите ★ рядом с любой формой в меню раздела, чтобы закрепить её здесь.");
+      favoritesPopover.replaceChildren(head, empty);
+      return;
+    }
+    const list = el("div", "dw-favorites-popover__list");
+    for (const item of allowedItems) {
+      const btn = el("button", "dw-favorites-popover__item");
+      btn.type = "button";
+      btn.dataset.dwCatalogId = item.id;
+      btn.append(createIcon(item.icon, "dw-favorites-popover__icon"), el("span", "", item.title));
+      list.append(btn);
+    }
+    favoritesPopover.replaceChildren(head, list);
+  }
+
+  function toggleFavoritesPopover() {
+    if (!favoritesPopover.hidden) {
+      closeFavoritesPopover();
+      return;
+    }
+    closeFlyout();
+    closeContextMenu();
+    renderFavoritesPopover();
+    favoritesPopover.hidden = false;
+    favoritesBtn.setAttribute("aria-expanded", "true");
+  }
+
+  function closeFavoritesPopover() {
+    if (favoritesPopover.hidden) return;
+    favoritesPopover.hidden = true;
+    favoritesBtn.setAttribute("aria-expanded", "false");
+  }
+
+  // --- Home View ("Начальная страница") ---
+
+  function renderHomeView() {
+    const allowedSections = getAllowedSections();
+    const allowedItems = Object.values(FORM_ITEMS).filter(isFormItemAllowed);
+    const openSet = new Set(openFunctions);
+    const userFio = window.aggregatorAuthState?.user?.fio || "";
+
+    const header = el("header", "dw-home__header");
+    const headText = el("div", "dw-home__heading");
+    headText.append(
+      el("h1", "dw-home__title", "Начальная страница"),
+      el("p", "dw-home__subtitle", userFio
+        ? `${userFio} — выберите раздел слева или откройте нужную форму ниже`
+        : "Выберите раздел слева — каждая форма и карточка номенклатуры открывается отдельной вкладкой"),
+    );
+    const quickBtn = el("button", "dw-home__quick-btn");
+    quickBtn.type = "button";
+    quickBtn.append(createIcon("search", "dw-home__quick-icon"), el("span", "", "Быстрый поиск"), el("kbd", "dw-kbd", "Ctrl+K"));
+    quickBtn.addEventListener("click", () => openPalette());
+    header.append(headText, quickBtn);
+
+    const blocks = [header];
+
+    const favItems = allowedItems.filter((item) => favorites.has(item.id));
+    if (favItems.length) {
+      const strip = el("section", "dw-home__strip");
+      strip.append(el("h2", "dw-home__strip-title", "Избранное"));
+      const chips = el("div", "dw-home__chips");
+      for (const item of favItems) {
+        const chip = el("button", "dw-home__chip");
+        chip.type = "button";
+        chip.dataset.dwCatalogId = item.id;
+        chip.append(createIcon(item.icon, "dw-home__chip-icon"), el("span", "", item.title));
+        chips.append(chip);
+      }
+      strip.append(chips);
+      blocks.push(strip);
+    }
+
+    const recentItems = recentIds.map((id) => FORM_ITEMS[id]).filter(isFormItemAllowed).slice(0, 6);
+    if (recentItems.length) {
+      const strip = el("section", "dw-home__strip");
+      strip.append(el("h2", "dw-home__strip-title", "Недавние формы"));
+      const chips = el("div", "dw-home__chips");
+      for (const item of recentItems) {
+        const chip = el("button", "dw-home__chip dw-home__chip--subtle");
+        chip.type = "button";
+        chip.dataset.dwCatalogId = item.id;
+        chip.append(createIcon(item.icon, "dw-home__chip-icon"), el("span", "", item.title));
+        chips.append(chip);
+      }
+      strip.append(chips);
+      blocks.push(strip);
+    }
+
+    const grid = el("div", "dw-home__directory");
+    for (const sec of allowedSections) {
+      const col = el("section", "dw-home__col");
+      const titleRow = el("h2", "dw-home__col-title");
+      titleRow.append(createIcon(sec.icon, "dw-home__col-icon"), el("span", "", sec.title));
+      col.append(titleRow);
+
+      const list = el("ul", "dw-home__list");
+      const seenIds = new Set();
+      for (const group of sec.columns) {
+        for (const item of group.items) {
+          if (seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          const li = el("li", "dw-home__li");
+          const isFav = favorites.has(item.id);
+          const isOpen = !item.isAction && item.id === `fn:${item.functionKey}` && openSet.has(item.functionKey);
+
+          const starBtn = el("button", `dw-flyout__star${isFav ? " is-starred" : ""}`);
+          starBtn.type = "button";
+          starBtn.dataset.dwStarId = item.id;
+          starBtn.setAttribute("aria-pressed", String(isFav));
+          starBtn.title = isFav ? "Убрать из избранного" : "Добавить в избранное";
+          starBtn.setAttribute("aria-label", starBtn.title);
+          starBtn.append(createIcon("star", "dw-flyout__star-icon"));
+
+          const btn = el("button", "dw-home__item");
+          btn.type = "button";
+          btn.dataset.dwCatalogId = item.id;
+          const copy = el("span", "dw-home__item-copy");
+          copy.append(el("span", "dw-home__item-title", item.title));
+          btn.append(copy);
+          if (isOpen) btn.append(el("span", "dw-flyout__open-badge", "Открыто"));
+
+          li.append(starBtn, btn);
+          list.append(li);
+        }
+      }
+      col.append(list);
+      grid.append(col);
+    }
+    blocks.push(grid);
+
+    const shortcuts = el("footer", "dw-home__shortcuts");
+    for (const [keycap, desc] of [
+      ["Ctrl+K", "поиск формы"],
+      ["Alt+← / →", "назад и вперёд"],
+      ["Alt+W", "закрыть вкладку"],
+      ["СКМ", "закрыть вкладку"],
+    ]) {
+      const pair = el("span", "dw-home__shortcut");
+      pair.append(el("kbd", "dw-kbd", keycap), el("span", "", desc));
+      shortcuts.append(pair);
+    }
+    blocks.push(shortcuts);
+
+    homeView.replaceChildren(...blocks);
+  }
+
+  // --- Command Palette (Ctrl+K) ---
+
+  let paletteItems = [];
+  let paletteSelectedIndex = 0;
+
+  function buildPaletteItems(query) {
+    const q = query.trim().toLowerCase();
+    const items = [];
+
+    for (const ord of repairOrders) {
+      const text = `${ord.fullTitle} ${ord.subtitle || ""} ${ord.number || ""} заказ наряд покупателя`.toLowerCase();
+      if (q && !text.includes(q)) continue;
+      items.push({
+        id: `order:${ord.key}`,
+        title: ord.fullTitle,
+        subtitle: ord.subtitle ? `Открытый документ · ${ord.subtitle}` : "Открытый заказ-наряд",
+        icon: "document",
+        badge: ord.isDirty ? "Не сохр." : "Открыт",
+        run: () => focusOrderTab(ord.key),
+      });
+    }
+
+    for (const card of productCards) {
+      const text = `${card.title} ${card.subtitle || ""} карточка номенклатура`.toLowerCase();
+      if (q && !text.includes(q)) continue;
+      items.push({
+        id: `card:${card.key}`,
+        title: card.title,
+        subtitle: card.subtitle ? `Карточка номенклатуры · ${card.subtitle}` : "Открытая карточка номенклатуры",
+        icon: "card",
+        badge: card.hasDraft ? "Черновик" : "Карточка",
+        run: () => focusCardTab(card.key),
+      });
+    }
+
+    for (const key of openFunctions) {
+      if (!isFunctionAllowed(key)) continue;
+      const display = getTabDisplay(key);
+      const text = `${display.title} ${display.tag || ""} открыто`.toLowerCase();
+      if (q && !text.includes(q)) continue;
+      items.push({
+        id: `open:${key}`,
+        title: display.title,
+        subtitle: display.tag ? `Открытая вкладка · ${display.tag}` : "Открытая вкладка",
+        icon: display.icon,
+        badge: "Открыто",
+        run: () => focusFunctionTab(key),
+      });
+    }
+
+    const openSet = new Set(openFunctions);
+    for (const entry of Object.values(FORM_ITEMS)) {
+      if (!isFormItemAllowed(entry)) continue;
+      if (!q && !entry.isAction && entry.id === `fn:${entry.functionKey}` && openSet.has(entry.functionKey)) continue;
+      const haystack = `${entry.title} ${entry.description} ${entry.keywords}`.toLowerCase();
+      if (q && !haystack.includes(q)) continue;
+      items.push({
+        id: entry.id,
+        title: entry.title,
+        subtitle: entry.description,
+        icon: entry.icon,
+        badge: favorites.has(entry.id) ? "★" : null,
+        run: () => openFormItem(entry),
+      });
+    }
+
+    return items;
+  }
+
+  function renderPalette() {
+    paletteItems = buildPaletteItems(paletteInput.value);
+    if (paletteSelectedIndex >= paletteItems.length) paletteSelectedIndex = 0;
+
+    if (!paletteItems.length) {
+      paletteList.replaceChildren(el("p", "dw-palette__empty", "Ничего не найдено"));
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    paletteItems.forEach((item, index) => {
+      const btn = el("button", `dw-palette__item${index === paletteSelectedIndex ? " is-selected" : ""}`);
+      btn.type = "button";
+      btn.dataset.dwPaletteIndex = String(index);
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(index === paletteSelectedIndex));
+      const copy = el("span", "dw-palette__copy");
+      copy.append(
+        el("span", "dw-palette__title", item.title),
+        el("span", "dw-palette__subtitle", item.subtitle),
+      );
+      btn.append(createIcon(item.icon, "dw-palette__icon"), copy);
+      if (item.badge) btn.append(el("span", "dw-palette__badge", item.badge));
+      fragment.append(btn);
+    });
+    paletteList.replaceChildren(fragment);
+  }
+
+  function openPalette() {
+    if (!activeMode) return;
+    closeFlyout();
+    closeFavoritesPopover();
+    closeContextMenu();
+    paletteInput.value = "";
+    paletteSelectedIndex = 0;
+    renderPalette();
+    paletteBackdrop.hidden = false;
+    requestAnimationFrame(() => paletteInput.focus());
+  }
+
+  function closePalette() {
+    if (paletteBackdrop.hidden) return;
+    paletteBackdrop.hidden = true;
+  }
+
+  // --- Right-click Context Menu for Open Tabs ---
+
+  function openContextMenu(target, clientX, clientY) {
+    contextTarget = target;
+    const totalCount = openFunctions.length + productCards.length + repairOrders.length;
+    const actions = [];
+    if (target.kind === "function") {
+      const favId = `fn:${target.key}`;
+      actions.push({ id: "fav", label: favorites.has(favId) ? "Убрать из избранного" : "Добавить в избранное", disabled: false });
+      const curPane = getCurrentPaneRef();
+      const canSplit = Boolean(curPane && !(curPane.kind === "function" && curPane.key === target.key));
+      actions.push({ id: "sep" });
+      actions.push({ id: "split-v", label: "Показать рядом (вертикально)", disabled: !canSplit });
+      actions.push({ id: "split-h", label: "Показать снизу (горизонтально)", disabled: !canSplit });
+      if (splitState) actions.push({ id: "split-exit", label: "Убрать разделение экрана", disabled: false });
+      actions.push({ id: "sep" });
+    }
+    actions.push(
+      { id: "close", label: "Закрыть вкладку", disabled: false },
+      { id: "close-others", label: "Закрыть другие", disabled: totalCount <= 1 },
+      { id: "close-all", label: "Закрыть все", disabled: totalCount === 0 },
+    );
+
+    const fragment = document.createDocumentFragment();
+    for (const act of actions) {
+      if (act.id === "sep") {
+        fragment.append(el("div", "dw-context-menu__sep"));
+        continue;
+      }
+      const btn = el("button", "dw-context-menu__item", act.label);
+      btn.type = "button";
+      btn.dataset.dwContextAction = act.id;
+      btn.disabled = act.disabled;
+      fragment.append(btn);
+    }
+
+    contextMenu.replaceChildren(fragment);
+    contextMenu.hidden = false;
+    const rect = contextMenu.getBoundingClientRect();
+    const x = Math.min(clientX, window.innerWidth - rect.width - 8);
+    const y = Math.min(clientY, window.innerHeight - rect.height - 8);
+    contextMenu.style.left = `${Math.max(8, x)}px`;
+    contextMenu.style.top = `${Math.max(8, y)}px`;
+  }
+
+  function closeContextMenu() {
+    if (contextMenu.hidden) return;
+    contextMenu.hidden = true;
+    contextTarget = null;
+  }
+
+  // --- Dynamic Context Observers ---
+
+  function syncNomenclatureContext() {
+    const activeBtn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode][aria-pressed="true"]');
+    const mode = activeBtn?.dataset.nomenclatureMode || "text";
+    if (mode === "oil") dynamicContext.nomenclature = { title: "Номенклатура", tag: "Подбор масла" };
+    else if (mode === "oem") dynamicContext.nomenclature = { title: "Номенклатура", tag: "Поиск по OEM" };
+    else dynamicContext.nomenclature = { title: "Номенклатура", tag: null };
+    if (activeMode) renderOpenTabs();
+  }
+
+  function syncCustomersContext() {
+    const detailView = document.getElementById("customers-detail-view");
+    const heroName = document.querySelector("#customers-card-hero .customer-card-hero__name, #customers-card-hero h2, #customers-card-hero h3");
+    if (detailView && !detailView.hidden && heroName?.textContent?.trim()) {
+      dynamicContext.customers = { title: "Покупатели", tag: truncateLabel(heroName.textContent.trim(), 22) };
+    } else {
+      dynamicContext.customers = { title: "Покупатели", tag: null };
+    }
+    if (activeMode) renderOpenTabs();
+  }
+
+  const nomenclatureSearchMenu = document.getElementById("nomenclature-search-menu");
+  if (nomenclatureSearchMenu) {
+    new MutationObserver(syncNomenclatureContext).observe(nomenclatureSearchMenu, { subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
+  }
+  const customersDetail = document.getElementById("customers-detail-view");
+  const customersHero = document.getElementById("customers-card-hero");
+  if (customersDetail && customersHero) {
+    const obs = new MutationObserver(syncCustomersContext);
+    obs.observe(customersDetail, { attributes: true, attributeFilter: ["hidden"] });
+    obs.observe(customersHero, { childList: true, subtree: true });
+  }
+
+  // --- Sync with Product Card Tab Lifecycle ---
+
+  const handleProductCardChange = (event) => {
+    const snap = event?.detail || getDesktopProductCards();
+    productCards = Array.isArray(snap.cards) ? snap.cards : [];
+    const nextActiveCard = snap.activeKey || null;
+
+    if (!activeMode) return;
+
+    if (nextActiveCard) {
+      hideGroupPopover();
+      if (splitState) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      }
+      if (activeView === "function") saveCurrentScroll();
+      if (activeView === "order") {
+        returnOrderKeyAfterCard = activeOrderKey;
+        activeOrderKey = null;
+        orderHost.hidden = true;
+        suspendActiveDesktopRepairOrder();
+      } else {
+        returnOrderKeyAfterCard = null;
+      }
+      activeView = "card";
+      activeCardKey = nextActiveCard;
+      homeView.hidden = true;
+      hideAllFunctionSections();
+      productCardHost.hidden = false;
+      pushNavHistory({ view: "card", key: nextActiveCard });
+    } else if (activeView === "card") {
+      // Active product card was closed or minimized -> return cleanly to Work Order or previous open form tab
+      activeCardKey = null;
+      productCardHost.hidden = true;
+      const backOrderKey = returnOrderKeyAfterCard;
+      returnOrderKeyAfterCard = null;
+      if (backOrderKey && repairOrders.some((o) => o.key === backOrderKey)) {
+        focusOrderTab(backOrderKey, { pushHistory: false });
+        return;
+      }
+      if (lastFunctionKey && openFunctions.includes(lastFunctionKey) && isFunctionAllowed(lastFunctionKey)) {
+        activeView = "function";
+        activeFunctionKey = lastFunctionKey;
+        activateFunction(lastFunctionKey);
+        restoreScrollFor(lastFunctionKey);
+      } else if (openFunctions.length) {
+        focusFunctionTab(openFunctions[openFunctions.length - 1], { pushHistory: false });
+      } else {
+        showHomeView({ pushHistory: false });
+      }
+    }
+
+    renderStaticSections();
+    renderOpenTabs();
+  };
+
+  document.addEventListener("aggregator-product-card-change", handleProductCardChange);
+
+  // --- Sync with Work Order / Customer Order Tab Lifecycle ---
+
+  const handleRepairOrderChange = (event) => {
+    const snap = event?.detail || getDesktopRepairOrders();
+    repairOrders = Array.isArray(snap.orders) ? snap.orders : [];
+    const nextActiveOrder = snap.activeKey || null;
+
+    if (!activeMode) return;
+
+    if (nextActiveOrder) {
+      hideGroupPopover();
+      if (splitState && !splitSyncing) {
+        const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === nextActiveOrder)
+          || (splitState.secondary.kind === "order" && splitState.secondary.key === nextActiveOrder);
+        if (!inSplit) {
+          splitState = null;
+          clearSplitPaneAttributes();
+        } else {
+          activeOrderKey = nextActiveOrder;
+          syncSplitDom();
+          renderStaticSections();
+          renderOpenTabs();
+          return;
+        }
+      }
+      if (activeView === "function") saveCurrentScroll();
+      if (activeView === "card") {
+        activeCardKey = null;
+        productCardHost.hidden = true;
+        suspendActiveDesktopProductCard();
+      }
+      activeView = "order";
+      activeOrderKey = nextActiveOrder;
+      homeView.hidden = true;
+      hideAllFunctionSections();
+      orderHost.hidden = false;
+      if (isFunctionAllowed("repairs") && !openFunctions.includes("repairs")) {
+        openFunctions.push("repairs");
+      }
+      pushNavHistory({ view: "order", key: nextActiveOrder });
+    } else if (activeView === "order") {
+      // Active order was closed -> return to another open order or repairs list
+      activeOrderKey = null;
+      orderHost.hidden = true;
+      if (splitState) {
+        const survivor = splitState.primary.kind === "order" ? splitState.secondary : splitState.primary;
+        exitSplit(survivor);
+        return;
+      }
+      if (repairOrders.length) {
+        focusOrderTab(repairOrders[repairOrders.length - 1].key, { pushHistory: false });
+        return;
+      }
+      if (isFunctionAllowed("repairs")) {
+        focusFunctionTab("repairs", { pushHistory: false });
+        return;
+      }
+      if (lastFunctionKey && openFunctions.includes(lastFunctionKey) && isFunctionAllowed(lastFunctionKey)) {
+        focusFunctionTab(lastFunctionKey, { pushHistory: false });
+        return;
+      }
+      if (openFunctions.length) {
+        focusFunctionTab(openFunctions[openFunctions.length - 1], { pushHistory: false });
+        return;
+      }
+      showHomeView({ pushHistory: false });
+      return;
+    }
+
+    renderStaticSections();
+    renderOpenTabs();
+  };
+
+  document.addEventListener("aggregator-repair-order-change", handleRepairOrderChange);
+
+  // --- Event Listeners ---
+
+  sectionsNav.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-dw-section-id]");
+    if (!btn) return;
+    openSectionFlyout(btn.dataset.dwSectionId);
+  });
+
+  flyoutCloseBtn.addEventListener("click", () => closeFlyout());
+  flyoutBackdrop.addEventListener("click", () => closeFlyout());
+
+  homeBtn.addEventListener("click", () => {
+    closeFlyout();
+    showHomeView();
+  });
+
+  favoritesBtn.addEventListener("click", () => toggleFavoritesPopover());
+
+  railToggleBtn.addEventListener("click", () => {
+    railCollapsed = !railCollapsed;
+    writePreference(RAIL_STORAGE_KEY, railCollapsed ? "1" : "0");
+    syncRailToggleVisual();
+  });
+
+  modeToggleBtn.addEventListener("click", () => {
+    userEnabled = !userEnabled;
+    writePreference(MODE_STORAGE_KEY, userEnabled ? "1" : "0");
+    syncEnabledState();
+  });
+
+  commandTrigger.addEventListener("click", () => openPalette());
+  backBtn.addEventListener("click", () => navigateHistory(-1));
+  forwardBtn.addEventListener("click", () => navigateHistory(1));
+  closeActiveBtn.addEventListener("click", () => {
+    if (splitState) {
+      exitSplit(splitState.primary);
+      return;
+    }
+    if (activeView === "card" && activeCardKey) closeCardTab(activeCardKey);
+    else if (activeView === "order" && activeOrderKey) closeOrderTab(activeOrderKey);
+    else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
+  });
+
+  // Clicks inside vertical Open Tabs panel
+  openTabsList.addEventListener("click", (event) => {
+    const closeBtn = event.target.closest(".dw-open-tab__close");
+    const row = event.target.closest(".dw-open-tab");
+    if (!row) return;
+    closeFlyout();
+    hideGroupPopover();
+
+    if (row.dataset.dwTabKind === "card") {
+      const cardKey = row.dataset.dwCardKey;
+      if (!cardKey) return;
+      if (closeBtn) closeCardTab(cardKey);
+      else focusCardTab(cardKey);
+      return;
+    }
+
+    const fnKey = row.dataset.dwTabKey;
+    if (!fnKey) return;
+    if (closeBtn) closeFunctionTab(fnKey);
+    else focusFunctionTab(fnKey);
+  });
+
+  // Hover on grouped Open Tab -> show hover-stack popover (list first, then opened docs/cards!)
+  openTabsList.addEventListener("pointerover", (event) => {
+    const row = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!row?.dataset.dwTabKey) return;
+    if (hoveredGroupKey === row.dataset.dwTabKey && !groupPopover.hidden) {
+      if (groupHideTimer !== null) { window.clearTimeout(groupHideTimer); groupHideTimer = null; }
+      return;
+    }
+    showGroupPopover(row.dataset.dwTabKey, row);
+  });
+
+  openTabsList.addEventListener("pointerleave", () => {
+    if (!groupPopover.hidden) scheduleHideGroupPopover();
+  });
+
+  groupPopover.addEventListener("pointerenter", () => {
+    if (groupHideTimer !== null) {
+      window.clearTimeout(groupHideTimer);
+      groupHideTimer = null;
+    }
+  });
+
+  groupPopover.addEventListener("pointerleave", () => {
+    scheduleHideGroupPopover();
+  });
+
+  // Keep search/applicability tab count synced on grouped open tabs
+  const searchTabsListEl = document.getElementById("search-tabs-list");
+  if (searchTabsListEl) {
+    new MutationObserver(() => { if (activeMode) renderOpenTabs(); }).observe(searchTabsListEl, { childList: true });
+  }
+  const appTabsListEl = document.getElementById("applicability-tabs-list");
+  if (appTabsListEl) {
+    new MutationObserver(() => { if (activeMode) renderOpenTabs(); }).observe(appTabsListEl, { childList: true });
+  }
+
+  // Middle-click closes open tab
+  openTabsList.addEventListener("auxclick", (event) => {
+    if (event.button !== 1) return;
+    const row = event.target.closest(".dw-open-tab");
+    if (!row) return;
+    event.preventDefault();
+    if (row.dataset.dwTabKind === "card" && row.dataset.dwCardKey) closeCardTab(row.dataset.dwCardKey);
+    else if (row.dataset.dwTabKey) closeFunctionTab(row.dataset.dwTabKey);
+  });
+
+  // Right-click context menu on open tabs
+  openTabsList.addEventListener("contextmenu", (event) => {
+    const row = event.target.closest(".dw-open-tab");
+    if (!row) return;
+    event.preventDefault();
+    if (row.dataset.dwTabKind === "card" && row.dataset.dwCardKey) {
+      openContextMenu({ kind: "card", key: row.dataset.dwCardKey }, event.clientX, event.clientY);
+    } else if (row.dataset.dwTabKey) {
+      openContextMenu({ kind: "function", key: row.dataset.dwTabKey }, event.clientX, event.clientY);
+    }
+  });
+
+  // Vertical drag-and-drop reorder for function tabs + drag onto workspace to split vertically/horizontally!
+  const hideSplitOverlay = () => {
+    splitDropOverlay.hidden = true;
+    for (const z of splitDropOverlay.querySelectorAll(".dw-split-drop-zone.is-over")) {
+      z.classList.remove("is-over");
+    }
+  };
+
+  openTabsList.addEventListener("dragstart", (event) => {
+    const row = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!row?.dataset.dwTabKey) return;
+    draggingFnKey = row.dataset.dwTabKey;
+    hideGroupPopover();
+    row.classList.add("is-dragging");
+    event.dataTransfer?.setData("text/plain", draggingFnKey);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+    const curPane = getCurrentPaneRef();
+    if (activeMode && curPane && !(curPane.kind === "function" && curPane.key === draggingFnKey)) {
+      splitDropOverlay.hidden = false;
+    }
+  });
+
+  splitDropOverlay.addEventListener("dragover", (event) => {
+    if (!draggingFnKey) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    const zone = event.target.closest("[data-dw-drop-zone]");
+    for (const z of splitDropOverlay.querySelectorAll(".dw-split-drop-zone.is-over")) {
+      z.classList.toggle("is-over", z === zone);
+    }
+  });
+
+  splitDropOverlay.addEventListener("drop", (event) => {
+    if (!draggingFnKey) return;
+    event.preventDefault();
+    const zone = event.target.closest("[data-dw-drop-zone]")?.dataset.dwDropZone;
+    const droppedKey = draggingFnKey;
+    draggingFnKey = null;
+    hideSplitOverlay();
+    if (!zone || !droppedKey) return;
+    const curPane = getCurrentPaneRef();
+    if (!curPane) return;
+    const droppedPane = { kind: "function", key: droppedKey };
+    if (zone === "right") enterSplit("vertical", curPane, droppedPane);
+    else if (zone === "left") enterSplit("vertical", droppedPane, curPane);
+    else if (zone === "bottom") enterSplit("horizontal", curPane, droppedPane);
+    else if (zone === "top") enterSplit("horizontal", droppedPane, curPane);
+  });
+
+  openTabsList.addEventListener("dragover", (event) => {
+    if (!draggingFnKey) return;
+    const targetRow = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!targetRow || targetRow.dataset.dwTabKey === draggingFnKey) return;
+    event.preventDefault();
+    for (const node of openTabsList.querySelectorAll(".dw-open-tab.is-drop-before, .dw-open-tab.is-drop-after")) {
+      node.classList.remove("is-drop-before", "is-drop-after");
+    }
+    const rect = targetRow.getBoundingClientRect();
+    const before = event.clientY < rect.top + rect.height / 2;
+    targetRow.classList.add(before ? "is-drop-before" : "is-drop-after");
+  });
+
+  openTabsList.addEventListener("drop", (event) => {
+    if (!draggingFnKey) return;
+    const targetRow = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!targetRow || targetRow.dataset.dwTabKey === draggingFnKey) return;
+    event.preventDefault();
+    const fromIdx = openFunctions.indexOf(draggingFnKey);
+    if (fromIdx < 0) return;
+    const rect = targetRow.getBoundingClientRect();
+    const before = event.clientY < rect.top + rect.height / 2;
+    const [moved] = openFunctions.splice(fromIdx, 1);
+    const insertAt = openFunctions.indexOf(targetRow.dataset.dwTabKey) + (before ? 0 : 1);
+    openFunctions.splice(insertAt, 0, moved);
+    persistState();
+    renderOpenTabs();
+  });
+
+  openTabsList.addEventListener("dragend", () => {
+    draggingFnKey = null;
+    hideSplitOverlay();
+    for (const node of openTabsList.querySelectorAll(".dw-open-tab.is-dragging, .dw-open-tab.is-drop-before, .dw-open-tab.is-drop-after")) {
+      node.classList.remove("is-dragging", "is-drop-before", "is-drop-after");
+    }
+  });
+
+  // Delegated clicks inside Section Flyout, Home View, and Favorites Popover
+  const handleCatalogClick = (event) => {
+    const starBtn = event.target.closest("[data-dw-star-id]");
+    if (starBtn) {
+      event.stopPropagation();
+      toggleFavorite(starBtn.dataset.dwStarId);
+      return;
+    }
+    const itemBtn = event.target.closest("[data-dw-catalog-id]");
+    if (itemBtn) {
+      const found = FORM_ITEMS[itemBtn.dataset.dwCatalogId];
+      if (found) openFormItem(found);
+    }
+  };
+  flyout.addEventListener("click", handleCatalogClick);
+  homeView.addEventListener("click", handleCatalogClick);
+  favoritesPopover.addEventListener("click", handleCatalogClick);
+
+  contextMenu.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-dw-context-action]");
+    if (!btn || btn.disabled || !contextTarget) return;
+    const target = contextTarget;
+    const action = btn.dataset.dwContextAction;
+    closeContextMenu();
+    if (action === "fav" && target.kind === "function") toggleFavorite(`fn:${target.key}`);
+    else if (action === "split-v" && target.kind === "function") {
+      const curPane = getCurrentPaneRef();
+      if (curPane) enterSplit("vertical", curPane, { kind: "function", key: target.key });
+    } else if (action === "split-h" && target.kind === "function") {
+      const curPane = getCurrentPaneRef();
+      if (curPane) enterSplit("horizontal", curPane, { kind: "function", key: target.key });
+    } else if (action === "split-exit") exitSplit();
+    else if (action === "close") {
+      if (target.kind === "card") closeCardTab(target.key);
+      else closeFunctionTab(target.key);
+    } else if (action === "close-others") closeOtherTabs(target);
+    else if (action === "close-all") closeAllTabs();
+  });
+
+  paletteBackdrop.addEventListener("click", (event) => {
+    if (event.target === paletteBackdrop) closePalette();
+  });
+  paletteInput.addEventListener("input", () => {
+    paletteSelectedIndex = 0;
+    renderPalette();
+  });
+  paletteInput.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (paletteItems.length) {
+        paletteSelectedIndex = (paletteSelectedIndex + 1) % paletteItems.length;
+        renderPalette();
+      }
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (paletteItems.length) {
+        paletteSelectedIndex = (paletteSelectedIndex - 1 + paletteItems.length) % paletteItems.length;
+        renderPalette();
+      }
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const chosen = paletteItems[paletteSelectedIndex];
+      if (chosen) {
+        closePalette();
+        chosen.run();
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closePalette();
+    }
+  });
+  paletteList.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-dw-palette-index]");
+    if (!btn) return;
+    const chosen = paletteItems[Number(btn.dataset.dwPaletteIndex)];
+    if (chosen) {
+      closePalette();
+      chosen.run();
+    }
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!contextMenu.hidden && !contextMenu.contains(event.target)) closeContextMenu();
+    if (!favoritesPopover.hidden && !favoritesPopover.contains(event.target) && !favoritesBtn.contains(event.target)) {
+      closeFavoritesPopover();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (!activeMode) return;
+    const authScreen = document.getElementById("auth-screen");
+    if (authScreen && !authScreen.hidden) return;
+    const hasModal = Boolean(document.querySelector("dialog[open]:not(.product-card--workspace-tab):not(.repair-order--workspace-tab)"));
+
+    const keyLower = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (keyLower === "k" || event.code === "KeyK")) {
+      if (hasModal) return;
+      event.preventDefault();
+      if (paletteBackdrop.hidden) openPalette();
+      else closePalette();
+      return;
+    }
+
+    if (event.key === "Escape") {
+      if (!paletteBackdrop.hidden) { event.preventDefault(); closePalette(); return; }
+      if (!flyout.hidden) { event.preventDefault(); closeFlyout(); return; }
+      if (!groupPopover.hidden) { event.preventDefault(); hideGroupPopover(); return; }
+      if (!favoritesPopover.hidden) { event.preventDefault(); closeFavoritesPopover(); return; }
+      if (!contextMenu.hidden) { event.preventDefault(); closeContextMenu(); return; }
+      return;
+    }
+
+    if (hasModal) return;
+
+    if (event.altKey && !event.ctrlKey && !event.metaKey && (keyLower === "w" || event.code === "KeyW")) {
+      if (activeView === "card" && activeCardKey) {
+        event.preventDefault();
+        closeCardTab(activeCardKey);
+      } else if (activeView === "order" && activeOrderKey) {
+        event.preventDefault();
+        closeOrderTab(activeOrderKey);
+      } else if (activeView === "function" && activeFunctionKey) {
+        event.preventDefault();
+        closeFunctionTab(activeFunctionKey);
+      }
+      return;
+    }
+
+    if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === "ArrowLeft") {
+      event.preventDefault();
+      navigateHistory(-1);
+    } else if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === "ArrowRight") {
+      event.preventDefault();
+      navigateHistory(1);
+    }
+  });
+
+  // Auth ready: hydrate user-scoped tabs & favorites
+  const hydrateUserState = () => {
+    const saved = loadUserWorkspaceState();
+    const allowedKeys = Object.keys(FUNCTION_META).filter(isFunctionAllowed);
+    favorites = new Set((saved?.favorites ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id])));
+    recentIds = (saved?.recent ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id]));
+
+    const currentFn = getCurrentFunction?.();
+    const restoredOpen = (saved?.openFunctions ?? []).filter((k) => allowedKeys.includes(k));
+    if (currentFn && allowedKeys.includes(currentFn) && !restoredOpen.includes(currentFn)) {
+      restoredOpen.unshift(currentFn);
+    }
+    if (!restoredOpen.length && allowedKeys.length) {
+      restoredOpen.push(allowedKeys[0]);
+    }
+    openFunctions = restoredOpen;
+    if (currentFn && allowedKeys.includes(currentFn)) {
+      activeFunctionKey = currentFn;
+      lastFunctionKey = currentFn;
+    } else if (openFunctions.length) {
+      activeFunctionKey = openFunctions[0];
+      lastFunctionKey = activeFunctionKey;
+    }
+
+    navHistory = activeFunctionKey ? [{ view: "function", key: activeFunctionKey }] : [];
+    navIndex = navHistory.length - 1;
+    updateHistoryButtons();
+    syncNomenclatureContext();
+    syncCustomersContext();
+    productCards = getDesktopProductCards().cards;
+    repairOrders = getDesktopRepairOrders().orders;
+    renderStaticSections();
+    renderOpenTabs();
+    if (!homeView.hidden) renderHomeView();
+  };
+
+  document.addEventListener("aggregator-auth-ready", hydrateUserState);
+
+  function syncEnabledState() {
+    const shouldBeActive = mql.matches && userEnabled;
+    activeMode = shouldBeActive;
+    html.classList.toggle("desktop-workspace", shouldBeActive);
+    syncModeToggleVisual();
+    syncRailToggleVisual();
+
+    if (shouldBeActive) {
+      if (!openFunctions.length) {
+        const cur = getCurrentFunction?.();
+        if (cur && isFunctionAllowed(cur)) {
+          openFunctions = [cur];
+          activeFunctionKey = cur;
+          lastFunctionKey = cur;
+        }
+      }
+      renderStaticSections();
+      renderOpenTabs();
+    } else {
+      splitState = null;
+      clearSplitPaneAttributes();
+      hideSplitOverlay();
+      closeFlyout();
+      hideGroupPopover();
+      closeFavoritesPopover();
+      closeContextMenu();
+      closePalette();
+      exitDesktopProductCardHost();
+      exitDesktopRepairOrderHost();
+      productCardHost.hidden = true;
+      orderHost.hidden = true;
+      if (activeView !== "function") {
+        homeView.hidden = true;
+        activeView = "function";
+        activeCardKey = null;
+        activeOrderKey = null;
+        const fallback = (lastFunctionKey && isFunctionAllowed(lastFunctionKey))
+          ? lastFunctionKey
+          : Object.keys(FUNCTION_META).find(isFunctionAllowed);
+        if (fallback) activateFunction(fallback);
+      }
+    }
+  }
+
+  mql.addEventListener("change", syncEnabledState);
+
+  hydrateUserState();
+  syncEnabledState();
+
+  return {
+    isActive: () => activeMode,
+    onFunctionActivated(name) {
+      if (!FUNCTION_META[name] || splitSyncing) return;
+      if (splitState) {
+        const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === name)
+          || (splitState.secondary.kind === "function" && splitState.secondary.key === name);
+        if (inSplit) {
+          syncSplitDom();
+          return;
+        }
+        splitState = null;
+        clearSplitPaneAttributes();
+      }
+      if (activeMode && activeView === "card") {
+        suspendActiveDesktopProductCard();
+      }
+      if (activeMode && activeView === "order") {
+        suspendActiveDesktopRepairOrder();
+      }
+      activeFunctionKey = name;
+      lastFunctionKey = name;
+      activeView = "function";
+      activeCardKey = null;
+      activeOrderKey = null;
+      homeView.hidden = true;
+      productCardHost.hidden = true;
+      orderHost.hidden = true;
+      if (!openFunctions.includes(name) && isFunctionAllowed(name)) {
+        openFunctions.push(name);
+      }
+      if (activeMode) {
+        pushNavHistory({ view: "function", key: name });
+        persistState();
+        renderStaticSections();
+        renderOpenTabs();
+        restoreScrollFor(name);
+      }
+    },
+  };
+}
