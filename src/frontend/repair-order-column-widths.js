@@ -1,0 +1,167 @@
+const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
+const MIN_COL_WIDTH = 44;
+const MAX_COL_WIDTH = 900;
+
+function getStorageKey() {
+  const userId = window.aggregatorAuthState?.user?.id || "default";
+  return `${STORAGE_PREFIX}.${userId}`;
+}
+
+export function loadRepairOrderColumnWidths() {
+  try {
+    const raw = localStorage.getItem(getStorageKey());
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const clean = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      const num = Math.round(Number(val));
+      if (Number.isFinite(num) && num >= MIN_COL_WIDTH && num <= MAX_COL_WIDTH) {
+        clean[key] = num;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRepairOrderColumnWidths(widths) {
+  try {
+    const clean = {};
+    for (const [key, val] of Object.entries(widths || {})) {
+      const num = Math.round(Number(val));
+      if (Number.isFinite(num) && num >= MIN_COL_WIDTH && num <= MAX_COL_WIDTH) {
+        clean[key] = num;
+      }
+    }
+    if (Object.keys(clean).length === 0) {
+      localStorage.removeItem(getStorageKey());
+    } else {
+      localStorage.setItem(getStorageKey(), JSON.stringify(clean));
+    }
+  } catch {
+    // Unavailable storage must not block order tables.
+  }
+}
+
+export function attachRepairOrderColumnResizers(table, columns) {
+  if (!table || !Array.isArray(columns) || !columns.length) return;
+  if (typeof window === "undefined") return;
+
+  const saved = loadRepairOrderColumnWidths();
+  const colgroup = document.createElement("colgroup");
+  const colElements = new Map();
+  let hasSavedForTable = false;
+
+  for (const col of columns) {
+    const colEl = document.createElement("col");
+    colEl.dataset.colKey = col.key;
+    if (saved[col.key]) {
+      colEl.style.width = `${saved[col.key]}px`;
+      hasSavedForTable = true;
+    }
+    colgroup.append(colEl);
+    colElements.set(col.key, colEl);
+  }
+
+  const existingColgroup = table.querySelector(":scope > colgroup");
+  if (existingColgroup) existingColgroup.replaceWith(colgroup);
+  else table.prepend(colgroup);
+
+  table.classList.toggle("has-custom-col-widths", hasSavedForTable);
+
+  const headerCells = [...table.querySelectorAll(":scope > thead > tr > th")];
+  headerCells.forEach((th, index) => {
+    const col = columns[index];
+    if (!col || col.key === "actions") return;
+    th.dataset.colKey = col.key;
+    th.classList.add("ro-col-resizable");
+
+    const handle = document.createElement("span");
+    handle.className = "ro-col-resizer";
+    handle.setAttribute("aria-hidden", "true");
+    handle.title = "Потяните, чтобы изменить ширину столбца. Двойной клик — сбросить.";
+    handle.dataset.colResizer = col.key;
+
+    handle.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = loadRepairOrderColumnWidths();
+      delete current[col.key];
+      saveRepairOrderColumnWidths(current);
+      const colEl = colElements.get(col.key);
+      if (colEl) colEl.style.width = "";
+      const stillHasAny = columns.some((c) => Boolean(current[c.key]));
+      table.classList.toggle("has-custom-col-widths", stillHasAny);
+    });
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      const startX = event.clientX;
+      // Lock all column widths to their current rendered pixel widths so resizing one column doesn't jump siblings.
+      const measuredWidths = new Map();
+      headerCells.forEach((cell, cellIdx) => {
+        const c = columns[cellIdx];
+        if (!c) return;
+        const w = Math.max(MIN_COL_WIDTH, Math.round(cell.getBoundingClientRect().width));
+        measuredWidths.set(c.key, w);
+        const targetCol = colElements.get(c.key);
+        if (targetCol && !targetCol.style.width) {
+          targetCol.style.width = `${w}px`;
+        }
+      });
+      const startWidth = measuredWidths.get(col.key) ?? Math.max(MIN_COL_WIDTH, Math.round(th.getBoundingClientRect().width));
+      let currentWidth = startWidth;
+
+      table.classList.add("has-custom-col-widths", "is-col-resizing");
+      handle.classList.add("is-active");
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      try {
+        handle.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not support capture.
+      }
+
+      const onMove = (moveEvent) => {
+        const dx = moveEvent.clientX - startX;
+        currentWidth = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, Math.round(startWidth + dx)));
+        const targetCol = colElements.get(col.key);
+        if (targetCol) targetCol.style.width = `${currentWidth}px`;
+      };
+
+      const finish = () => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", finish);
+        handle.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        handle.classList.remove("is-active");
+        table.classList.remove("is-col-resizing");
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        try {
+          handle.releasePointerCapture(event.pointerId);
+        } catch {
+          // Ignore.
+        }
+        const stored = loadRepairOrderColumnWidths();
+        stored[col.key] = currentWidth;
+        saveRepairOrderColumnWidths(stored);
+      };
+
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", finish);
+      handle.addEventListener("pointercancel", finish);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+    });
+
+    th.append(handle);
+  });
+}

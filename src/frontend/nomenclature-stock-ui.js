@@ -491,8 +491,8 @@ export function bootstrapNomenclatureStock() {
       receipts.from.value = today;
       receipts.to.value = today;
     }
-    if (!defaultDay) {
-      sales.from.value = stockDay.format(new Date(Date.now() - 7 * 86_400_000));
+    if (!defaultDay || sales.from.value === defaultDay && sales.to.value === defaultDay) {
+      sales.from.value = today;
       sales.to.value = today;
     }
     defaultDay = today;
@@ -597,6 +597,9 @@ export function bootstrapNomenclatureStock() {
     }
     if (event.target === sales.enabled) {
       if (sales.enabled.checked) {
+        const today = stockDay.format(new Date());
+        sales.from.value ||= today;
+        sales.to.value ||= today;
         previousStockFilter = [availabilityEnabled.checked, availability.value];
         availability.value = "all";
       } else if (previousStockFilter) {

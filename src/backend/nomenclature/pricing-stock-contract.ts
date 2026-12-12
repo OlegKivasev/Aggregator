@@ -5,7 +5,7 @@ const batchSize = 64;
 
 export type PricingStockKind = "original" | "replacement" | "oem";
 export interface PricingStockItem { article: string; brand: string }
-export interface PricingStockMatch { index: number; kind: PricingStockKind }
+export interface PricingStockMatch { index: number; kind: PricingStockKind; quantity?: number }
 
 function invalid() {
   return new NomenclatureError(400, "invalid_pricing_stock", "Некорректный пакет проверки наличия.");
@@ -31,10 +31,11 @@ export function parsePricingStockMatches(value: unknown): PricingStockMatch[] {
   if (!Array.isArray(value) || value.length > batchSize) throw invalid();
   const indices = new Set<number>();
   return value.map((item): PricingStockMatch => {
-    const { index, kind } = objectFields(item, ["index", "kind"]);
+    const { index, kind, quantity } = objectFields(item, ["index", "kind", "quantity"]);
     if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= batchSize
       || indices.has(index) || kind !== "original" && kind !== "replacement" && kind !== "oem") throw invalid();
+    if (quantity !== undefined && (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity < 0)) throw invalid();
     indices.add(index);
-    return { index, kind };
+    return quantity === undefined ? { index, kind } : { index, kind, quantity };
   }).sort((left, right) => left.index - right.index);
 }

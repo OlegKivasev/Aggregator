@@ -1481,7 +1481,10 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .nomenclature-stock .nomenclature-loading { min-height: 76px; padding: 12px; }
 .nomenclature-stock .nomenclature-loading strong { color: #000; }
 .nomenclature-stock tr[data-product-id] { cursor: pointer; }
-.nomenclature-stock tr[aria-selected='true'] { background: #fff0e8; }
+.nomenclature-stock tbody tr[data-product-id]:hover > td { background: #eaf2fb; }
+.nomenclature-stock tbody tr[data-product-id][aria-selected='true'] > td { background: #ffe6d6; }
+.nomenclature-stock tbody tr[data-product-id][aria-selected='true'] > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.nomenclature-stock tbody tr[data-product-id][aria-selected='true']:hover > td { background: #ffdec9; }
 .nomenclature-stock tr[data-product-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nomenclature-stock table.is-select-mode tbody tr[data-product-id] td:first-child {
   position: relative;
@@ -5413,27 +5416,49 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 
 .cart-in-cart-badge,
-.nomenclature-cart-badge {
-  display: block;
+.nomenclature-cart-badge,
+.product-card-cart-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   width: fit-content;
   margin-top: 3px;
-  padding: 1px 6px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.25;
   color: var(--accent-dark);
-  background: #fff4ef;
-  border: 1px solid rgba(255, 75, 19, 0.25);
+  background: #fff2eb;
+  border: 1px solid rgba(255, 75, 19, 0.35);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nomenclature-cart-badge::before,
+.product-card-cart-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
+
+.product-card-cart-badge {
+  margin-top: 0;
+  font-size: 12px;
+  padding: 3px 10px;
 }
 
 .cart-in-cart-badge {
+  display: block;
   margin-left: auto;
 }
 
 .cart-in-cart-badge[hidden],
-.nomenclature-cart-badge[hidden] {
+.nomenclature-cart-badge[hidden],
+.product-card-cart-badge[hidden] {
   display: none;
 }
 

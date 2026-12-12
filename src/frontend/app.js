@@ -231,14 +231,20 @@ let mainOfferWindow = "all";
 let analogOfferWindow = "all";
 let mainArticleProbe = null;
 const articleStockBadges = [document.querySelector("#results-stock-match"), document.querySelector("#article-analogs-stock-match")];
-const stockLabel = (kind) => kind === "original" ? "На складе"
-  : kind === "oem" ? "Совпадение по OEM"
-  : "Есть замена на складе";
-const paintSearchedArticleStock = (kind) => {
+const stockQuantityFormatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const stockLabel = (kind, quantity = null) => {
+  const qtySuffix = typeof quantity === "number" && Number.isFinite(quantity) && quantity > 0
+    ? ` · ${stockQuantityFormatter.format(quantity)} шт.`
+    : "";
+  if (kind === "original") return `На складе${qtySuffix}`;
+  if (kind === "oem") return `Совпадение по OEM${qtySuffix}`;
+  return `Есть замена на складе${qtySuffix}`;
+};
+const paintSearchedArticleStock = (kind, quantity = null) => {
   for (const badge of articleStockBadges) {
     badge.hidden = !kind;
     badge.dataset.stockKind = kind ?? "";
-    badge.textContent = kind ? stockLabel(kind) : "";
+    badge.textContent = kind ? stockLabel(kind, quantity) : "";
   }
 };
 const updateStockStatus = (element) => (message) => {
@@ -246,7 +252,7 @@ const updateStockStatus = (element) => (message) => {
   element.hidden = !message;
 };
 const mainStockLookup = createPricingStockLookup(() => {
-  paintSearchedArticleStock(mainStockLookup.get(mainArticleProbe));
+  paintSearchedArticleStock(mainStockLookup.get(mainArticleProbe), mainStockLookup.getQuantity(mainArticleProbe));
   const visible = getVisibleSupplierOffers(results.filter((result) => result.isAnalog !== true));
   showStockTab(mainDeliveryTabs, visible, mainStockLookup);
   if (mainOfferWindow === "stock") renderResults();
@@ -1332,17 +1338,24 @@ const syncOfferTabs = (buttons, items, lookup, selected, select) => {
 
 const localStockAttributes = (kind) => kind ? ` data-local-stock="${kind}"` : "";
 const partLookupAttrs = (result) => `data-open-nomenclature-part data-part-article="${escapeHtml(result?.article || "")}" data-part-brand="${escapeHtml(result?.brand || "")}" data-part-title="${escapeHtml(result?.title || "")}"`;
-const localStockBadge = (kind, result) => kind
-  ? `<button type="button" class="local-stock-badge local-stock-badge--interactive" data-stock-kind="${kind}" ${partLookupAttrs(result)} title="Открыть карточку товара в 1С">${stockLabel(kind)}</button>`
+const localStockBadge = (kind, result, quantity = null) => kind
+  ? `<button type="button" class="local-stock-badge local-stock-badge--interactive" data-stock-kind="${kind}" ${partLookupAttrs(result)} title="Открыть карточку товара в 1С">${stockLabel(kind, quantity)}</button>`
   : "";
 
 const paintLocalStock = (body, offers, index, lookup) => {
   for (const row of body.rows) {
     const offer = offers[row.dataset[index]];
     const kind = lookup.get(offer);
-    if (!kind || row.dataset.localStock === kind) continue;
+    const qty = lookup.getQuantity(offer);
+    if (!kind) continue;
+    const signature = `${kind}:${qty ?? ""}`;
+    if (row.dataset.localStockSignature === signature) continue;
     row.dataset.localStock = kind;
-    row.querySelector('[data-label="Артикул"]').insertAdjacentHTML("beforeend", localStockBadge(kind, offer));
+    row.dataset.localStockSignature = signature;
+    const articleCell = row.querySelector('[data-label="Артикул"]');
+    const existing = articleCell?.querySelector(".local-stock-badge");
+    if (existing) existing.remove();
+    articleCell?.insertAdjacentHTML("beforeend", localStockBadge(kind, offer, qty));
   }
 };
 
@@ -1423,7 +1436,7 @@ const renderResults = () => {
       <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-column="supplier" data-label="Поставщик">${escapeHtml(supplierName)}</td>
         <td data-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
-        <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result)}</td>
+        <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, mainStockLookup.getQuantity(result))}</td>
         <td data-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
         <td data-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>
@@ -2485,7 +2498,7 @@ const renderAnalogRows = () => {
       <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-analog-column="supplier" data-label="Поставщик">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}</td>
         <td data-analog-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
-        <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result)}</td>
+        <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, analogStockLookup.getQuantity(result))}</td>
         <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
         <td data-analog-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-analog-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}</td>

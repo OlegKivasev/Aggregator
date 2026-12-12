@@ -2195,4 +2195,87 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   .order-save-bar__row { flex-direction: column; align-items: stretch; gap: 6px; }
   .order-save-bar__actions { width: 100%; display: grid; grid-template-columns: auto 1fr; }
   .order-save-bar__submit { min-height: 40px; }
+  .ro-col-resizer { display: none; }
+}
+
+/* Scanned item row highlight (Requirement #7: green highlight at top, no "к проведению" badge) */
+.repair-order-table tbody tr.order-inline-row.is-scanned,
+.repair-order-table tbody tr.order-inline-row.is-scanned > :is(th, td) {
+  background-color: #e6f6ec !important;
+}
+.repair-order-table tbody tr.order-inline-row.is-scanned:hover,
+.repair-order-table tbody tr.order-inline-row.is-scanned:hover > :is(th, td) {
+  background-color: #dcf2e5 !important;
+}
+.repair-order-table tbody tr.order-inline-row.is-scanned > th:first-child {
+  box-shadow: inset 3px 0 0 #16a34a;
+}
+.repair-order-table tbody tr.order-inline-row.is-scanned .order-draft-row__name {
+  color: #14532d;
+  font-weight: 700;
+}
+
+/* Empty order quick-action bar when both Goods & Works are 0 */
+.repair-order-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.repair-order-empty[hidden] {
+  display: none;
+}
+.repair-order-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Resizable persistent table columns in work order & customer order (Requirement #5) */
+.repair-order-table.has-custom-col-widths {
+  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+}
+.repair-order-table.has-custom-col-widths :is(th, td) {
+  min-width: 0 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repair-order-table.has-custom-col-widths .repair-order-line-name {
+  width: auto !important;
+  min-width: 0 !important;
+}
+.repair-order-table thead th.ro-col-resizable {
+  position: relative;
+}
+.ro-col-resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 4;
+  touch-action: none;
+}
+.ro-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color 0.12s ease;
+}
+.ro-col-resizer:hover::after,
+.ro-col-resizer.is-active::after {
+  background: var(--order-brand, #ff4b13);
+}
+.repair-order-table.is-col-resizing {
+  user-select: none;
 }

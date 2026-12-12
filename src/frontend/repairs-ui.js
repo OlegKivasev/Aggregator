@@ -2071,5 +2071,24 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     openArchiveOrder(documentId, item, null);
   };
 
+  window.__aggregatorRepairsBridge = {
+    getSnapshot() {
+      return {
+        workOrders: Array.isArray(view.repairs) ? view.repairs : [],
+        customerOrders: Array.isArray(openOrdersItems) ? openOrdersItems : [],
+      };
+    },
+    openWorkOrder(card) {
+      if (!card?.documentId) return;
+      const existing = view.repairs?.find((item) => item.documentId === card.documentId) || card;
+      orderView.open(existing, view.refreshButton);
+    },
+    openCustomerOrder(item) {
+      if (!item?.documentId) return;
+      const existing = openOrdersItems.find((entry) => entry.documentId === item.documentId) || item;
+      orderView.openCustomerOrder(existing, view.refreshButton);
+    },
+  };
+
   return { setActive, start: resume, openRepairById, openArchiveById };
 }

@@ -712,9 +712,9 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     );
     assert.equal(missingBgMech, "rgb(253, 236, 236)", "Missing item row must glow light red (#fdecec)");
 
-    // Switch to Works tab, click «+ Добавить работу», pick work, and edit Кратность / Цена / Сумма
-    await mechPage.click("#repair-order-work-tab");
-    await mechPage.click('#repair-order-work [data-order-add-row="work"]');
+    // Works tab is hidden when work=0 (Requirement: hide empty table); click «+ Добавить работу» on goods toolbar to add a work and reveal Works tab
+    assert.equal(await mechPage.locator("#repair-order-work-tab").isVisible(), false, "Empty Works tab must be hidden when work count is 0");
+    await mechPage.click('#repair-order-goods .order-panel-toolbar__secondary-add');
     const firstWorkRow = mechPage.locator('#repair-order-work table.repair-order-table tbody tr >> nth=0');
     await firstWorkRow.locator('[data-order-row-search="work"]').fill("Диагностика");
     await firstWorkRow.locator('.order-composer__option >> nth=0').click();

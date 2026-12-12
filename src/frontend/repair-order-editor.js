@@ -1485,6 +1485,8 @@ export function createOrderEditorController({
         if (isMechanic && !row.productId && row.name.trim().length >= 2) {
           tr.classList.add("is-missing");
         }
+      } else if (row.scannedBadge) {
+        tr.classList.add("is-approving", "is-scanned");
       } else if (isAdmin && row.productId) {
         tr.classList.add("is-approving");
       } else if (isMechanic) {
@@ -1525,19 +1527,17 @@ export function createOrderEditorController({
             const box = el("div", undefined, "order-inline-row__info");
             const titleLine = el("div", undefined, "order-draft-row__title-line");
             titleLine.append(el("span", row.name, "order-draft-row__name"));
-            if (isAdmin) {
+            if (isAdmin && !row.scannedBadge) {
               titleLine.append(el(
                 "span",
-                row.scannedBadge
-                  ? "Сканер · к проведению"
-                  : row.pastedBadge
-                    ? "Вставлено · к проведению"
-                    : "К проведению",
+                row.pastedBadge
+                  ? "Вставлено · к проведению"
+                  : "К проведению",
                 "order-draft-badge order-draft-badge--approve",
               ));
-            } else if (!row.existsInBase) {
+            } else if (!isAdmin && !row.existsInBase) {
               titleLine.append(el("span", "Нет в базе 1С · не сохранён", "order-draft-badge order-draft-badge--missing"));
-            } else {
+            } else if (!isAdmin) {
               titleLine.append(el("span", "Новый черновик", "order-draft-badge order-draft-badge--pending"));
             }
             if (row.priceFromSupplierOrder) {
@@ -2997,6 +2997,12 @@ export function createOrderEditorController({
     const existingNew = stagedNewRows.find((r) => !r.editingSearch && r.productId === item.id && matchPanel(r, targetPanel));
     if (existingNew) {
       existingNew.quantity = Math.round((existingNew.quantity + 1) * 1000) / 1000;
+      existingNew.scannedBadge = true;
+      const existingIdx = stagedNewRows.indexOf(existingNew);
+      if (existingIdx > 0) {
+        stagedNewRows.splice(existingIdx, 1);
+        stagedNewRows.unshift(existingNew);
+      }
       if (existingNew.discountPercent > 0 && existingNew.discountMode !== "amount") {
         existingNew.discountAmount = Math.round(existingNew.price * existingNew.quantity * existingNew.discountPercent) / 100;
       }

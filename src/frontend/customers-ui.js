@@ -748,6 +748,13 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
   syncMode();
 
+  window.__aggregatorCustomersBridge = {
+    openCustomer(customerId, fallbackName = "") {
+      if (!customerId) return;
+      openCustomer(customerId, { fallbackName });
+    },
+  };
+
   return {
     setActive(isActive) {
       active = Boolean(isActive);
