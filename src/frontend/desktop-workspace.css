@@ -8,21 +8,23 @@
   --dw-topbar-h: 38px;
   --dw-rail-w: 212px;
   --dw-garland-offset: 0px;
-  --dw-border: var(--line, #dfe6ee);
-  --dw-border-strong: #cfd9e4;
-  --dw-sections-bg: #f7f9fb;
-  --dw-open-bg: #edf1f6;
-  --dw-hover-bg: #eef3f8;
-  --dw-accent-tint: #fff3ed;
+  --dw-border: #cfd8e3;
+  --dw-border-strong: #bcc8d6;
+  --dw-sections-bg: #f3ece4;
+  --dw-sections-border: #dfd3c5;
+  --dw-open-bg: #e5ebf2;
+  --dw-hover-bg: #dce4ee;
+  --dw-accent-tint: #fff1e8;
   --dw-star: #d97706;
 }
 
 html[data-theme="new-year"] {
-  --dw-border: #d0dfec;
-  --dw-border-strong: #bfd3e4;
-  --dw-sections-bg: #f2f7fb;
-  --dw-open-bg: #e7f0f7;
-  --dw-hover-bg: var(--ny-tint, #e6f4ef);
+  --dw-border: #bfd2e3;
+  --dw-border-strong: #a9c2d8;
+  --dw-sections-bg: #d7ece4;
+  --dw-sections-border: #b6d6c9;
+  --dw-open-bg: #dde8f3;
+  --dw-hover-bg: #cee0f0;
   --dw-accent-tint: var(--ny-tint, #e6f4ef);
 }
 
@@ -238,6 +240,22 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     white-space: nowrap;
   }
 
+  html.desktop-workspace .dw-topbar-close-btn {
+    margin-left: 4px;
+    color: var(--muted);
+  }
+
+  html.desktop-workspace .dw-topbar-close-btn[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-topbar-close-btn:hover,
+  html.desktop-workspace .dw-topbar-close-btn:focus-visible {
+    border-color: #f3c6c3;
+    color: #b42318;
+    background: #fff1f0;
+  }
+
   html.desktop-workspace .dw-topbar-search {
     display: inline-flex;
     align-items: center;
@@ -360,7 +378,7 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     flex-direction: column;
     gap: 1px;
     padding: 6px;
-    border-bottom: 1px solid var(--dw-border);
+    border-bottom: 1px solid var(--dw-sections-border);
     background: var(--dw-sections-bg);
   }
 
@@ -418,7 +436,7 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   html.desktop-workspace .dw-section-btn:hover,
   html.desktop-workspace .dw-section-btn:focus-visible {
     color: var(--accent-dark);
-    background: var(--dw-accent-tint);
+    background: rgba(255, 255, 255, 0.72);
     outline: 0;
   }
 
@@ -508,22 +526,22 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     align-items: center;
     min-height: 34px;
     border: 1px solid transparent;
-    border-radius: 7px;
-    color: #364556;
-    background: rgba(255, 255, 255, 0.45);
+    border-radius: 6px;
+    color: #2f3e4f;
+    background: rgba(255, 255, 255, 0.36);
   }
 
   html.desktop-workspace .dw-open-tab:hover:not(.is-active) {
     color: var(--ink);
-    border-color: rgba(207, 217, 228, 0.8);
-    background: rgba(255, 255, 255, 0.82);
+    border-color: var(--dw-border);
+    background: rgba(255, 255, 255, 0.76);
   }
 
   html.desktop-workspace .dw-open-tab.is-active {
-    border-color: var(--dw-border);
+    border-color: var(--dw-border-strong);
     color: var(--ink);
     background: var(--surface);
-    box-shadow: 0 1px 3px rgba(17, 24, 34, 0.05);
+    box-shadow: 0 1px 3px rgba(17, 24, 34, 0.08);
   }
 
   html.desktop-workspace .dw-open-tab.is-active::before {
@@ -764,12 +782,13 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     content: attr(data-dw-tooltip);
   }
 
-  /* --- 4. Workspace Content Canvas (Starts right below 38px Topbar!) --- */
+  /* --- 4. Flush Edge-to-Edge Workspace Canvas (NO "form inside a rounded form") --- */
   html.desktop-workspace .function-content {
     margin-left: var(--dw-rail-w);
     min-width: 0;
     min-height: 100dvh;
-    padding: calc(var(--dw-topbar-h) + var(--dw-garland-offset) + 8px) 14px 18px;
+    padding: calc(var(--dw-topbar-h) + var(--dw-garland-offset)) 0 0;
+    background: var(--surface);
   }
 
   html.desktop-workspace .function-layout--single .function-content {
@@ -780,13 +799,19 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     margin-left: var(--dw-rail-w);
   }
 
-  /* Compact inner section density */
+  html.desktop-workspace #markup-function,
+  html.desktop-workspace #applicability-function {
+    padding: 10px 14px 16px;
+    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
+    background: var(--page);
+  }
+
   html.desktop-workspace #markup-function .search-tabs,
   html.desktop-workspace #applicability-function .applicability-tabs {
     margin-bottom: 8px !important;
     padding: 4px 6px;
     border: 1px solid var(--dw-border) !important;
-    border-radius: 9px;
+    border-radius: 8px;
     box-shadow: none !important;
   }
 
@@ -797,28 +822,37 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   }
 
   html.desktop-workspace #markup-function .results-panel,
-  html.desktop-workspace #applicability-function .applicability-shell,
+  html.desktop-workspace #applicability-function .applicability-shell {
+    border: 1px solid var(--dw-border) !important;
+    border-radius: 8px;
+    box-shadow: none !important;
+  }
+
+  /* Flush full-bleed forms (zero outer border-radius, zero outer floating margin) */
   html.desktop-workspace #nomenclature-function,
   html.desktop-workspace #purchasing-function,
   html.desktop-workspace #customers-function,
   html.desktop-workspace #repairs-function,
   html.desktop-workspace #sales-function,
   html.desktop-workspace #personnel-function {
-    border: 1px solid var(--dw-border) !important;
-    border-radius: 10px;
-    box-shadow: 0 1px 2px rgba(17, 24, 34, 0.03) !important;
+    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: var(--surface);
   }
 
   html.desktop-workspace #nomenclature-function {
     gap: 10px;
-    padding: 12px 16px;
+    padding: 12px 18px 18px;
   }
 
   html.desktop-workspace #customers-function,
   html.desktop-workspace #purchasing-function,
   html.desktop-workspace #sales-function,
   html.desktop-workspace #personnel-function {
-    padding: 12px 16px;
+    padding: 12px 18px 18px;
   }
 
   html.desktop-workspace #nomenclature-function h2,
@@ -833,10 +867,10 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
 
   html.desktop-workspace #repairs-function .results-panel__header,
   html.desktop-workspace #markup-function .results-panel__header {
-    padding: 10px 14px;
+    padding: 10px 16px;
   }
 
-  /* --- 5. Full-Workspace Product Card Tab (Non-Modal inside #dw-product-card-host) --- */
+  /* --- 5. Full-Workspace Flush Product Card Tab (1C-style × close button, zero rounding) --- */
   html.desktop-workspace .dw-product-card-host[hidden] {
     display: none;
   }
@@ -850,14 +884,14 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     display: block;
     width: 100%;
     max-width: none;
-    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset) - 26px);
+    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
     max-height: none;
     margin: 0;
     padding: 0;
-    border: 1px solid var(--dw-border);
-    border-radius: 10px;
+    border: 0;
+    border-radius: 0;
     background: var(--surface);
-    box-shadow: 0 1px 3px rgba(17, 24, 34, 0.04);
+    box-shadow: none;
     overflow: visible;
   }
 
@@ -865,8 +899,51 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     position: sticky;
     top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
     z-index: 12;
-    border-radius: 10px 10px 0 0;
+    padding: 10px 18px;
+    border-radius: 0;
+    border-bottom: 1px solid var(--dw-border);
     background: var(--surface);
+  }
+
+  /* 1C-style crisp × close icon & compact — minimize icon (instead of bulky text pills) */
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab .product-card-minimize-trigger {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 6px;
+  }
+
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab .product-card-minimize-label {
+    display: none;
+  }
+
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab .product-card-close-trigger {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 6px;
+    font-size: 0;
+    line-height: 0;
+    color: var(--muted);
+  }
+
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab .product-card-close-trigger::before {
+    font-size: 20px;
+    font-weight: 500;
+    line-height: 1;
+    content: "×";
+  }
+
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab .product-card-close-trigger:hover,
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab .product-card-close-trigger:focus-visible {
+    border-color: #f3c6c3;
+    color: #b42318;
+    background: #fff1f0;
   }
 
   /* --- 6. Grouped Hover-Stack Popover (list first, then opened products/docs!) --- */
@@ -1222,13 +1299,14 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     height: 13px;
   }
 
-  /* --- 8. Home View ("Начальная страница") --- */
+  /* --- 8. Home View ("Начальная страница" — flush full-bleed) --- */
   html.desktop-workspace .dw-home-view {
-    max-width: 1380px;
-    margin: 0 auto;
-    padding: 18px 22px 20px;
-    border: 1px solid var(--dw-border);
-    border-radius: 10px;
+    max-width: none;
+    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
+    margin: 0;
+    padding: 18px 24px 24px;
+    border: 0;
+    border-radius: 0;
     background: var(--surface);
   }
 

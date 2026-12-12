@@ -289,37 +289,9 @@ const FORM_ITEMS = {
     id: "fn:repairs",
     functionKey: "repairs",
     title: "Заказ-наряды",
-    description: "Активные заказ-наряды автосервиса",
+    description: "Заказ-наряды, заказы покупателя и архив",
     icon: "works",
-    keywords: "заказ наряды ремонт сервис автомобили боксы",
-    subMode: () => {
-      const btn = document.querySelector('#repairs-mode-switch [data-repairs-mode="active"]');
-      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
-    },
-  },
-  "fn:repairs:orders": {
-    id: "fn:repairs:orders",
-    functionKey: "repairs",
-    title: "Заказы покупателя",
-    description: "Незавершённые заказы покупателей из 1С",
-    icon: "document",
-    keywords: "заказы покупателя клиенты продажи",
-    subMode: () => {
-      const btn = document.querySelector('#repairs-mode-switch [data-repairs-mode="orders"]');
-      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
-    },
-  },
-  "fn:repairs:archive": {
-    id: "fn:repairs:archive",
-    functionKey: "repairs",
-    title: "Архив заказов",
-    description: "Завершённые заказ-наряды и заказы покупателей",
-    icon: "archive",
-    keywords: "архив завершённые история заказ наряды",
-    subMode: () => {
-      const btn = document.querySelector('#repairs-mode-switch [data-repairs-mode="archive"]');
-      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
-    },
+    keywords: "заказ наряды заказы покупателя архив ремонт сервис автомобили",
   },
   "fn:customers": {
     id: "fn:customers",
@@ -383,7 +355,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Продажи",
-        items: ["fn:customers", "fn:repairs:orders", "fn:sales"],
+        items: ["fn:customers", "fn:sales"],
       },
       {
         title: "Товары и услуги",
@@ -428,7 +400,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Автосервис",
-        items: ["fn:repairs", "fn:repairs:orders", "fn:repairs:archive"],
+        items: ["fn:repairs"],
       },
       {
         title: "Клиенты",
@@ -614,7 +586,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   const activeTitleEl = el("span", "dw-topbar-title", "Проценка");
   activeTitleEl.id = "dw-active-title";
-  topNavGroup.append(backBtn, forwardBtn, activeTitleEl);
+
+  const closeActiveBtn = el("button", "dw-topbar-icon-btn dw-topbar-close-btn");
+  closeActiveBtn.type = "button";
+  closeActiveBtn.id = "dw-close-active-tab";
+  closeActiveBtn.title = "Закрыть текущую форму (Alt+W)";
+  closeActiveBtn.setAttribute("aria-label", "Закрыть текущую форму");
+  closeActiveBtn.append(createIcon("close"));
+
+  topNavGroup.append(backBtn, forwardBtn, activeTitleEl, closeActiveBtn);
 
   const commandTrigger = el("button", "dw-topbar-search");
   commandTrigger.type = "button";
@@ -868,8 +848,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (activeView === "home") {
       activeTitleEl.textContent = "Начальная страница";
       activeTitleEl.title = "Начальная страница";
+      closeActiveBtn.hidden = true;
       return;
     }
+    closeActiveBtn.hidden = false;
     if (activeView === "card" && activeCardKey) {
       const card = productCards.find((c) => c.key === activeCardKey);
       const label = card ? `${card.title} (Номенклатура)` : "Карточка номенклатуры";
@@ -972,29 +954,6 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           isActive: activeView === "function" && activeFunctionKey === "customers",
           onSelect: () => focusFunctionTab("customers"),
         });
-      }
-      return items;
-    }
-
-    if (functionKey === "repairs") {
-      const modeButtons = [...document.querySelectorAll("#repairs-mode-switch [data-repairs-mode]")].filter((b) => !b.hidden);
-      if (modeButtons.length > 1) {
-        const iconByMode = { active: "works", orders: "document", archive: "archive" };
-        for (const btn of modeButtons) {
-          const mode = btn.dataset.repairsMode;
-          const isCurrentMode = btn.getAttribute("aria-pressed") === "true";
-          items.push({
-            kind: "sub",
-            title: btn.textContent.trim(),
-            subtitle: mode === "archive" ? "Завершённые документы" : mode === "orders" ? "Незавершённые заказы" : "Активные заказ-наряды",
-            icon: iconByMode[mode] || "works",
-            isActive: activeView === "function" && activeFunctionKey === "repairs" && isCurrentMode,
-            onSelect: () => {
-              focusFunctionTab("repairs");
-              if (btn.getAttribute("aria-pressed") !== "true") btn.click();
-            },
-          });
-        }
       }
       return items;
     }
@@ -1794,15 +1753,6 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   // --- Dynamic Context Observers ---
 
-  function syncRepairsContext() {
-    const activeBtn = document.querySelector('#repairs-mode-switch [data-repairs-mode][aria-pressed="true"]');
-    const mode = activeBtn?.dataset.repairsMode || "active";
-    if (mode === "orders") dynamicContext.repairs = { title: "Заказы покупателя", tag: null };
-    else if (mode === "archive") dynamicContext.repairs = { title: "Архив заказов", tag: null };
-    else dynamicContext.repairs = { title: "Заказ-наряды", tag: null };
-    if (activeMode) renderOpenTabs();
-  }
-
   function syncNomenclatureContext() {
     const activeBtn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode][aria-pressed="true"]');
     const mode = activeBtn?.dataset.nomenclatureMode || "text";
@@ -1823,10 +1773,6 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (activeMode) renderOpenTabs();
   }
 
-  const repairsSwitch = document.getElementById("repairs-mode-switch");
-  if (repairsSwitch) {
-    new MutationObserver(syncRepairsContext).observe(repairsSwitch, { subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
-  }
   const nomenclatureSearchMenu = document.getElementById("nomenclature-search-menu");
   if (nomenclatureSearchMenu) {
     new MutationObserver(syncNomenclatureContext).observe(nomenclatureSearchMenu, { subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
@@ -1912,6 +1858,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   commandTrigger.addEventListener("click", () => openPalette());
   backBtn.addEventListener("click", () => navigateHistory(-1));
   forwardBtn.addEventListener("click", () => navigateHistory(1));
+  closeActiveBtn.addEventListener("click", () => {
+    if (activeView === "card" && activeCardKey) closeCardTab(activeCardKey);
+    else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
+  });
 
   // Clicks inside vertical Open Tabs panel
   openTabsList.addEventListener("click", (event) => {
@@ -2193,7 +2143,6 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     navHistory = activeFunctionKey ? [{ view: "function", key: activeFunctionKey }] : [];
     navIndex = navHistory.length - 1;
     updateHistoryButtons();
-    syncRepairsContext();
     syncNomenclatureContext();
     syncCustomersContext();
     productCards = getDesktopProductCards().cards;

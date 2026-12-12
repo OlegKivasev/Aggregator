@@ -193,12 +193,20 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     const topStart = await page.evaluate(() => Math.round(document.querySelector("#markup-function").getBoundingClientRect().top));
     assert.ok(topStart <= 50, `Expected content to start right below 38px topbar, got top=${topStart}px`);
 
-    // Click unified section "Продажи" -> opens per-section 1C flyout for Продажи
+    // Click unified section "Продажи" -> opens per-section 1C flyout for Продажи (without separate "Заказы покупателя")
     await page.locator('#dw-sections-nav [data-dw-section-id="sales"]').click();
     await page.locator("#dw-section-flyout:not([hidden])").waitFor({ state: "visible" });
     assert.equal(await page.locator("#dw-flyout-title").textContent(), "Продажи");
+    const salesFlyoutItems = await page.locator("#dw-flyout-grid .dw-flyout__item-title").allTextContents();
+    assert.equal(salesFlyoutItems.includes("Заказы покупателя"), false, "Продажи must not split out Заказы покупателя");
+
+    // Click unified section "Работы" -> single Заказ-наряды without splitting Заказы покупателя / Архив
+    await page.locator('#dw-sections-nav [data-dw-section-id="works"]').click();
+    assert.equal(await page.locator("#dw-flyout-title").textContent(), "Работы");
+    const worksFlyoutItems = await page.locator("#dw-flyout-grid .dw-flyout__item-title").allTextContents();
+    assert.deepEqual(worksFlyoutItems, ["Заказ-наряды", "Покупатели"]);
     if (screenshotDir) {
-      await page.screenshot({ path: join(screenshotDir, "01-desktop-section-sales-1440.png") });
+      await page.screenshot({ path: join(screenshotDir, "01-desktop-section-works-1440.png") });
     }
 
     // Switch flyout straight to "Закупки" -> open "Номенклатура" from Закупки
@@ -207,12 +215,23 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:nomenclature"]').click();
     await page.locator("#nomenclature-stock-rows button.product-card-link").first().waitFor({ state: "visible" });
 
-    // Open Product #1 -> opens as a FULL-WORKSPACE NON-MODAL TAB (sidebar stays visible & clickable!)
+    // Open Product #1 -> opens as a FLUSH FULL-WORKSPACE TAB with 1C-style × close button!
     await page.locator("#nomenclature-stock-rows button.product-card-link").nth(0).click();
     await page.locator("dialog.product-card.product-card--workspace-tab[open]").waitFor({ state: "visible" });
     assert.equal(await page.locator("#dw-sidebar").isVisible(), true);
     assert.match(await page.locator("#dw-active-title").textContent(), /Shell Helix/);
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="nomenclature"] .dw-open-tab__count').textContent(), "2");
+    const cardGeom = await page.evaluate(() => {
+      const dlg = document.querySelector("dialog.product-card.product-card--workspace-tab[open]");
+      const closeBtn = dlg.querySelector(".product-card-close-trigger");
+      const cs = getComputedStyle(dlg);
+      return {
+        borderRadius: cs.borderRadius,
+        closeWidth: Math.round(closeBtn.getBoundingClientRect().width),
+      };
+    });
+    assert.equal(cardGeom.borderRadius, "0px", "Workspace product card tab must sit flush with 0px outer radius");
+    assert.ok(cardGeom.closeWidth <= 36, `Expected compact 1C × close icon button, got width=${cardGeom.closeWidth}px`);
 
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "02-desktop-product-card-tab-1440.png") });
