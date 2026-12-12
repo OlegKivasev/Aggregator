@@ -50,7 +50,9 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const writeOffWithOrders = options?.productEdit?.action === "writeOffProduct"
     && Array.isArray(options.productEdit.orderRemovals)
     && options.productEdit.orderRemovals.length > 0;
-  return writeOffWithOrders ? 36
+  const headerEdit = options?.orderEdit?.action === "headerOptions"
+    || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
+  return headerEdit ? 37 : writeOffWithOrders ? 36
     : oilRange ? 35
     : options?.orderEdit ? 34
     : options?.productEdit?.action === "bulkOilSpecsPreview"

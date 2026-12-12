@@ -26,6 +26,9 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
   let customersRequests = 0;
   let orderRefreshRequests = 0;
   const scannedOrderBarcodes = [];
+  const headerChanges = [];
+  const headerLookups = [];
+  let firstOrder;
 
   const simulateHidScan = async (page, keys, { gapMs = 8, targetSelector = null } = {}) => {
     await page.evaluate(async ({ keys: keyList, gapMs: gap, targetSelector: sel }) => {
@@ -217,6 +220,19 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
           },
         });
       }
+      if (url.pathname.endsWith("/header-options")) {
+        const field = url.searchParams.get("field");
+        headerLookups.push(field);
+        return route.fulfill({ json: { items: field === "applied"
+          ? [{ id: "c1", name: "GC-001", amount: 500 }, { id: "c2", name: "GC-002", amount: 250 }]
+          : [{ id: "employee", name: "Смирнов Алексей" }] } });
+      }
+      if (url.pathname.endsWith("/apply")) {
+        const { header } = route.request().postDataJSON();
+        headerChanges.push(header);
+        return route.fulfill({ json: { posted: true, card: { ...firstOrder.card, status: header.status },
+          details: { ...firstOrder.details, mileage: header.mileage }, drafts: [] } });
+      }
       if (url.pathname === "/api/repairs/refresh" && route.request().method() === "POST") {
         orderRefreshRequests += 1;
         const body = route.request().postDataJSON();
@@ -250,7 +266,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
           };
         const goods = isFirst
           ? [
-            { productId: "prod-1", name: "Трос ручн. торм. пер. 2101-3508068-00 ДААЗ", article: "2101-3508068-00", stock: 0, originalStock: 0, replacementStock: 0, price: 180, quantity: 1, original: 1, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 180, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:05:00Z" },
+            { productId: "prod-1", name: "Трос ручн. торм. пер. 2101-3508068-00 ДААЗ", article: "2101-3508068-00", stock: 0, originalStock: 0, replacementStock: 0, price: 180, quantity: 1, original: 1, replacement: 2, returnDays: null, discountPercent: 0, discountAmount: 0, total: 180, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:05:00Z" },
             { productId: "prod-2", name: "Цилиндр тормозной задний 2105 | Hofer", article: "HF244185", stock: 7, originalStock: 1, replacementStock: 6, price: 490, quantity: 2, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 980, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:07:00Z" },
             { productId: "prod-3", name: "Колодки тормозные барабанные 2121 | BM", article: "BS1001", stock: 1, originalStock: 0, replacementStock: 1, price: 1400, quantity: 1, original: 2, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 1400, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:07:00Z" },
             { productId: "prod-4", name: "Ремкомплект задних тормозных колодок ВАЗ 2101 (набор) ТЗТО", article: "", stock: 8, originalStock: 8, replacementStock: 0, price: 870, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 870, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:08:00Z" },
@@ -262,7 +278,37 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
           : [
             { productId: "prod-2", name: "Фильтр масляный MANN W 712/95 | MANN", article: "W71295", stock: 8, originalStock: 8, replacementStock: 0, price: 890, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 890, seller: "Кивасёв Олег Владимирович", addedAt: "2026-12-11T12:00:00Z" },
           ];
-        const total = goods.reduce((acc, g) => acc + g.total, 0);
+        const work = isFirst ? [
+          { name: "Замена тормозных колодок", performer: "Киреев Андрей", price: 1800, hours: 1, multiplier: 1, total: 1800, seller: "Булатов Марат" },
+          { name: "Замена масла и фильтра", performer: "Мусин Максим", price: 900, hours: 1, multiplier: 1, total: 900, seller: "Булатов Марат" },
+        ] : [];
+        const total = [...goods, ...work].reduce((acc, g) => acc + g.total, 0);
+        const details = {
+          customer: card.counterpartyName || card.vehicleName,
+          customerId: card.counterpartyId || "cust-2",
+          contract: isFirst ? "УАЗ Буханка | Х140СО163" : "Основной договор",
+          contractId: card.contractId || "con-1",
+          isLegalEntity: isFirst,
+          vin: isFirst ? "XTT390995G1234567" : "",
+          mileage: isFirst ? 148200 : 0,
+          keySlot: isFirst ? 12 : 0,
+          header: isFirst ? {
+            organization: "ИП Кивасёв", kind: "Основной",
+            startedAt: "2026-11-26T10:20:00", finishedAt: "2026-12-11T15:59:00",
+            certificateCount: 2, certificateAmount: 750,
+          } : undefined,
+          cashPayment: false,
+          total,
+          cardTotal: total,
+          cashTotal: isFirst ? null : Math.round(total * 0.95),
+          paidAmount: 0,
+          discountPercent: 0,
+          discountAmount: 0,
+          goods,
+          work,
+          drafts: [],
+        };
+        if (isFirst) firstOrder = { card, details };
         return route.fulfill({
           json: {
             refresh: {
@@ -272,28 +318,12 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
               repairs: [card],
               canOpenProductCards: true,
               canChangeStatus: true,
+              canEditHeader: !docId.startsWith("33333333"),
               canOpenCustomers: true,
               canEditPermanent: true,
               canEditDrafts: true,
               hasOneCUser: true,
-              details: {
-                customer: card.counterpartyName || card.vehicleName,
-                customerId: card.counterpartyId || "cust-2",
-                contract: isFirst ? "УАЗ Буханка | Х140СО163" : "Основной договор",
-                contractId: card.contractId || "con-1",
-                vin: isFirst ? "XTT390995G1234567" : "",
-                mileage: isFirst ? 148200 : 0,
-                cashPayment: false,
-                total,
-                cardTotal: total,
-                cashTotal: isFirst ? null : Math.round(total * 0.95),
-                paidAmount: 0,
-                discountPercent: 0,
-                discountAmount: 0,
-                goods,
-                work: [],
-                drafts: [],
-              },
+              details,
             },
           },
         });
@@ -310,6 +340,13 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
         };
         const found = catalog[barcode];
         return route.fulfill({ json: { barcode, items: found ? [found] : [] } });
+      }
+      if (url.pathname.endsWith("/incoming")) {
+        return route.fulfill({ json: { orders: [], hasMore: false } });
+      }
+      if (url.pathname.startsWith("/api/repairs/open-orders/")) {
+        return route.fulfill({ json: { documentType: "order", canOpenProductCards: true,
+          details: { ...firstOrder.details, work: [], goods: [firstOrder.details.goods[0]] } } });
       }
       if (url.pathname === "/api/repairs/open-orders") {
         return route.fulfill({
@@ -547,14 +584,14 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
 
     // Open Work Order #1 from dense PC table -> opens as FULL NON-MODAL PC WORKSPACE TAB!
     await page.locator("#repairs-pc-active-rows tr.rpc-row").first().locator(".rpc-link--num").click();
-    await page.locator("dialog.repair-order.repair-order--workspace-tab[open] .repair-order-table").waitFor({ state: "visible" });
+    await page.locator("dialog.repair-order.repair-order--workspace-tab[open] #repair-order-goods .repair-order-table").waitFor({ state: "visible" });
     assert.equal(await page.locator("#dw-sidebar").isVisible(), true);
     assert.match(await page.locator("#dw-active-title").textContent(), /Заказ-наряд 2394/);
     assert.equal(await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-scanner-ready").isVisible(), true, "Live scanner-ready badge must be visible for admin");
 
     const orderGeom = await page.evaluate(() => {
       const dlg = document.querySelector("dialog.repair-order.repair-order--workspace-tab[open]");
-      const ths = [...dlg.querySelectorAll(".repair-order-table thead th:not(.repair-order-stock)")];
+      const ths = [...dlg.querySelectorAll("#repair-order-goods .repair-order-table thead th:not(.repair-order-stock, .repair-order-supply)")];
       const wrappedHeaders = ths.filter((th) => {
         const range = document.createRange();
         range.selectNodeContents(th.querySelector("span") || th);
@@ -562,7 +599,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
         return lines.size > 1;
       }).map((th) => th.textContent.trim());
       const headerRowHeight = Math.round(dlg.querySelector(".repair-order-table thead tr")?.getBoundingClientRect().height || 0);
-      const rows = [...dlg.querySelectorAll(".repair-order-table tbody tr")];
+      const rows = [...dlg.querySelectorAll("#repair-order-goods .repair-order-table tbody tr")];
       const avgRowHeight = rows.length ? Math.round(rows.reduce((s, r) => s + r.getBoundingClientRect().height, 0) / rows.length) : 0;
       return {
         borderRadius: getComputedStyle(dlg).borderRadius,
@@ -585,6 +622,72 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "08-desktop-work-order-tab-1440.png") });
     }
+
+    const form = page.locator("dialog.repair-order[open]");
+    const host = page.locator("#dw-order-host");
+    for (const width of [1920, 3200, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      if (width === 1440) await host.evaluate((node) => { node.style.width = "505px"; });
+      assert.equal(await form.evaluate((node) => node.scrollWidth <= node.clientWidth), true, "Only table may scroll horizontally");
+      if (screenshotDir) await form.screenshot({ path: join(screenshotDir, "order-" + (width === 1440 ? "split" : width) + ".png") });
+    }
+    await host.evaluate((node) => node.style.removeProperty("width"));
+    const fields = form.locator(".repair-order-facts");
+    const selector = form.getByRole("combobox", { name: "Статус заказ-наряда" });
+    const discount = form.locator(".repair-order-footer [data-order-total-discount-pct]");
+    assert.equal(await fields.locator("dt").count(), 15);
+    assert.match(await fields.innerText(), /ИП Кивасёв/);
+    assert.match(await fields.innerText(), /2 шт.*750,00/);
+    assert.match(await fields.innerText(), /26.11.2026 10:20/);
+    assert.equal(await discount.isVisible(), true);
+    assert.equal(await form.locator("#repair-order-goods .order-discount-bar").count(), 0);
+    assert.equal(await selector.inputValue(), "В работе");
+    await selector.selectOption("Готов к проверке");
+    await form.locator(".order-save-bar").getByText("Отменить").click();
+    assert.equal(await selector.inputValue(), "В работе");
+    assert.deepEqual(headerChanges, []);
+    assert.deepEqual(await form.locator("th.repair-order-supply .stock-split-header span").allTextContents(), ["О", "З"]);
+    assert.deepEqual(await form.locator("td.repair-order-supply").first().locator("button").allTextContents(), ["1", "2"]);
+    const verifyIncoming = async (endpoint, side) => {
+      const request = page.waitForRequest((req) => {
+        const url = new URL(req.url());
+        return url.pathname === endpoint && url.searchParams.get("side") === side && url.searchParams.get("product") === "prod-1";
+      }, { timeout: 4000 });
+      await form.locator("td.repair-order-supply").first().locator('[data-incoming-side="' + side + '"]').click();
+      await request;
+      await form.locator("#repair-order-incoming .nomenclature-incoming-close").click();
+    };
+    assert.deepEqual(headerLookups, [], "Read-only display needs no directory lookups");
+    await verifyIncoming("/api/repairs/refresh/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/incoming", "original");
+    await selector.selectOption("Готов к проверке");
+    await form.locator(".repair-header-edit").click();
+    await page.locator(".rh-certs input[type=number]").first().waitFor();
+    assert.deepEqual(headerLookups, ["applied"]);
+    await page.locator("#rh-vin").fill("XTT390995G1234568");
+    await page.locator(".rh-certs input[type=number]").first().fill("150");
+    await page.locator(".rh-shared").waitFor();
+    await page.locator(".rh-cancel").click();
+    assert.deepEqual(headerChanges, []);
+    await form.locator(".repair-header-edit").click();
+    assert.equal(await page.locator("#rh-vin").inputValue(), "XTT390995G1234567");
+    assert.equal(await page.locator(".rh-certs input[type=number]").first().inputValue(), "500");
+    await page.locator("#rh-mileage").fill("152000");
+    await page.locator("#rh-responsibleId").click();
+    await page.getByRole("button", { name: "Смирнов Алексей", exact: true }).click();
+    if (screenshotDir) await page.screenshot({ path: join(screenshotDir, "edit-header.png") });
+    await page.locator(".repair-header-dialog button[type=submit]").click();
+    assert.deepEqual(headerChanges, []);
+    await form.locator("[data-order-save-btn]").click();
+    await form.locator(".order-save-bar__feedback--success").waitFor();
+    assert.deepEqual(headerChanges, [{ status: "Готов к проверке", mileage: 152000, responsibleId: "employee" }]);
+    assert.equal(await selector.inputValue(), "Готов к проверке");
+    await form.locator("#repair-order-work-tab").click();
+    assert.equal(await discount.isVisible(), true);
+    assert.equal(await form.locator("#repair-order-work tbody tr").count(), 2);
+    if (screenshotDir) await page.screenshot({ path: join(screenshotDir, "work-1440.png") });
+    await form.locator("#repair-order-goods-tab").click();
+    assert.equal(orderRefreshRequests, 1);
+    await form.locator(".repair-order-number").click();
 
     // INSTANT HID BARCODE SCAN WITHOUT CLICKING ANY BUTTON:
     // (a) Immediate beep right after opening the Work Order tab!
@@ -612,10 +715,13 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
 
     // Open Work Order #2 -> now Заказ-наряды group has 3 items (list + 2 orders)!
     await page.locator('#repairs-pc-active-rows tr.rpc-row[data-repair-document-id="22222222-2222-4222-8222-222222222222"] .rpc-link--num').click();
-    await page.locator("dialog.repair-order.repair-order--workspace-tab[open] .repair-order-table").waitFor({ state: "visible" });
+    await page.locator("dialog.repair-order.repair-order--workspace-tab[open] #repair-order-goods .repair-order-table").waitFor({ state: "visible" });
     assert.match(await page.locator("#dw-active-title").textContent(), /Заказ-наряд 2401/);
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"] .dw-open-tab__count').textContent(), "3");
 
+    assert.equal(await selector.inputValue(), "Готов к проверке", "Admin can change individual order status");
+    assert.match(await fields.innerText(), /0 км/);
+    assert.doesNotMatch(await fields.innerText(), /ИП Кивасёв/);
     // Hover over Заказ-наряды tab -> grouped hover popover shows Список first, then both open orders!
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"]').hover();
     await page.locator("#dw-tab-group-popover:not([hidden])").waitFor({ state: "visible" });
@@ -635,6 +741,17 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(orderRefreshRequests, refreshReqsBefore, "Switching to already-open Work Order tab must trigger 0 extra 1C requests");
     await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-table tbody", { hasText: "Свеча зажигания NGK BKR6E" }).waitFor({ state: "visible" });
 
+    assert.equal(await selector.inputValue(), "Готов к проверке");
+    await discount.fill("10");
+    await discount.press("Enter");
+    assert.equal(await discount.inputValue(), "10");
+    assert.ok(Number(await form.locator(".repair-order-footer [data-order-total-discount-amt]").inputValue()) > 0);
+    const amountInput = form.locator(".repair-order-footer [data-order-total-discount-amt]");
+    await amountInput.fill("150");
+    await amountInput.press("Enter");
+    assert.equal(await amountInput.inputValue(), "150");
+    assert.equal(orderRefreshRequests, refreshReqsBefore);
+
     // Closing dirty Work Order #1 via topbar × triggers inline dirty confirmation -> discard closes cleanly!
     await page.locator("#dw-close-active-tab").click();
     await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-dirty-confirm:not([hidden])").waitFor({ state: "visible" });
@@ -644,10 +761,24 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await page.locator("#dw-close-active-tab").click();
     await page.locator("#repairs-pc-active-rows tr.rpc-row").first().waitFor({ state: "visible" });
 
+    await page.locator('#repairs-pc-active-rows tr[data-repair-document-id^="33333333"] .rpc-link--num').click();
+    await form.locator(".repair-order-facts").waitFor();
+    assert.equal(await form.locator(".repair-header-edit, .repair-order-status-select, .repair-order-status-btn").count(), 0);
+    assert.equal(await form.locator(".repair-order-status-bar__current").isVisible(), true);
+    await page.locator("#dw-close-active-tab").click();
+
     // Switch to Заказы покупателя -> verify dense PC table with Юр/Физ groups!
     await page.locator('#repairs-mode-switch [data-repairs-mode="orders"]').click();
     await page.locator("#repairs-pc-orders-rows tr.rpc-row").first().waitFor({ state: "visible" });
     assert.equal(await page.locator("#repairs-pc-orders-rows tr.repairs-group-row").count(), 2, "Expected Юр. лица and Физ. лица groups in З-П");
+
+    await page.locator("#repairs-pc-orders-rows tr.rpc-row .rpc-link--num").first().click();
+    await form.locator("td.repair-order-supply").first().waitFor();
+    assert.deepEqual(await form.locator("th.repair-order-supply .stock-split-header span").allTextContents(), ["О", "З"]);
+    assert.equal(await form.locator(".repair-header-edit").count(), 0);
+    await verifyIncoming("/api/nomenclature/incoming", "replacement");
+    if (screenshotDir) await page.screenshot({ path: join(screenshotDir, "customer-order.png") });
+    await page.locator("#dw-close-active-tab").click();
 
     // Test Vertical & Horizontal Split View (context menu + toggle orientation)
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="markup"]').click({ button: "right" });
@@ -688,6 +819,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
         data: { fio: "Администратор", password: "admin-dw-pass" },
       });
       const p = await ctx.newPage();
+      await p.addInitScript(() => localStorage.setItem("autoservice.activeFunction", "repairs"));
       await intercept(p, origin);
       await p.goto(origin);
       await p.waitForFunction(() => window.aggregatorAuthState?.ready);
@@ -696,6 +828,14 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
       assert.equal(await p.locator("#dw-mode-toggle").isVisible(), false, `${label} must hide mode toggle`);
       assert.equal(await p.locator("#repairs-pc-filters").isVisible(), false, `${label} must hide PC repairs filter sidebar`);
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, `${label} no overflow`);
+      await p.locator('#repairs-rows tr[data-repair-client-type="legal"] .repair-order-link').first().click();
+      const classic = p.locator("dialog.repair-order[open]");
+      await classic.locator(".repair-order-facts").waitFor();
+      assert.equal(await classic.locator(".repair-order-status-select").count(), 0);
+      assert.equal(await classic.locator(".repair-order-status-btn").count(), 3);
+      assert.equal(await classic.locator("#repair-order-goods .order-discount-bar").isVisible(), true);
+      assert.equal(await classic.locator(".repair-order-footer .order-discount-bar").count(), 0);
+      assert.doesNotMatch(await classic.locator(".repair-order-facts").innerText(), /Организация|Сертификаты|Оплата наличными/);
       await ctx.close();
     }
   } finally {

@@ -595,6 +595,7 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
 
     // === PART 1: Admin creates position with canAddOrderDrafts via UI ===
     const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await adminCtx.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     const adminPage = await adminCtx.newPage();
     adminPage.on("pageerror", (err) => pageErrors.push(`admin pageerror: ${err.message}`));
 
@@ -629,6 +630,7 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
 
     // === PART 2: Senior Mechanic adds catalog draft + light-red missing draft to Work Order & Customer Order ===
     const mechCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await mechCtx.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     const mechPage = await mechCtx.newPage();
     mechPage.on("pageerror", (err) => pageErrors.push(`mech pageerror: ${err.message}`));
 
@@ -740,6 +742,8 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
       await mechPage.screenshot({ path: join(screenshotDir, "01-mechanic-drafts-desktop.png") });
     }
     await checkNoOverflow(mechPage, "mechanic desktop");
+    // Commit the active field before using the toolbar, which is refreshed on change.
+    await mechPage.keyboard.press("Tab");
     await saveBtnMech.click();
     await mechPage.waitForFunction(() => document.querySelector(".order-save-bar__feedback--success")?.textContent?.includes("Черновики сохранены"));
     // Verify saved drafts for Senior Mechanic have editable price and right-side icon buttons (no text «Удалить» button)
@@ -1026,6 +1030,7 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
 
     // === PART 6: Senior Mechanic proposes corrections on committed goods & work -> Admin reviews & approves/rejects ===
     const mechCtx2 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await mechCtx2.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     const mechPage2 = await mechCtx2.newPage();
     mechPage2.on("pageerror", (err) => pageErrors.push(`mech2 pageerror: ${err.message}`));
 

@@ -275,6 +275,42 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
     });
     assert.equal(patchAdmin.status, 200);
 
+    const headerPath = "/api/repairs/" + ownWorkOrder.documentId;
+    const headerOptions = headerPath + "/header-options?field=responsibleId";
+    const applyHeader = (header, cookie = adminCookie) => request(headerPath + "/apply", {
+      method: "POST", ...json({ header }, cookie),
+    });
+    assert.equal((await request(headerOptions, { headers: seniorCookie })).status, 403);
+    assert.equal((await applyHeader({ mileage: 100 }, seniorCookie)).status, 403);
+    for (const header of [{ number: "123456789012" }, { keySlot: -1 }, { mileage: 1.5 },
+      { paidAt: "2026-02-31T12:15:00" }, { status: "Завершён" }, { customerId: randomUUID() },
+      { vin: null, previousVin: "", expectedCustomerId: randomUUID() },
+      { contractId: randomUUID(), vin: "TEST", previousVin: "", expectedCustomerId: randomUUID() },
+      { phone: "81111111111", expectedCustomerId: randomUUID() },
+      { paidAmount: 123 }, { certificates: [{ id: randomUUID(), amount: -1 }] }]) {
+      assert.equal((await applyHeader(header)).status, 400);
+    }
+    await claimStock(36, 0);
+    assert.equal((await applyHeader({ mileage: 100 })).status, 503);
+    assert.equal((await request(headerOptions, { headers: adminCookie })).status, 503);
+    await claimStock(37, 0);
+    const lookup = request(headerOptions, { headers: adminCookie });
+    const lookupJob = await claimStock(37, 2);
+    assert.equal(lookupJob.options.orderEdit.field, "responsibleId");
+    const employee = { id: randomUUID(), name: "Новый сотрудник" };
+    await completeStock(lookupJob, { view: "headerOptions", items: [employee] });
+    assert.deepEqual(await (await lookup).json(), { items: [employee] });
+    const header = { status: "Готов к проверке", number: "НФНФ-002494", mileage: 0, keySlot: 11,
+      date: "2026-12-10T10:49:22", finishedAt: "", paidAt: "2026-12-11T16:44:00",
+      customerId: randomUUID(), contractId: randomUUID(), responsibleId: employee.id,
+      organizationId: randomUUID(), kindId: randomUUID(), cashPayment: true,
+      certificates: [{ id: randomUUID(), amount: 350.25 }] };
+    const headerPending = applyHeader(header);
+    const headerJob = await claimStock(37, 2);
+    assert.deepEqual(headerJob.options.orderEdit.header, header);
+    await completeStock(headerJob, { view: "applyAdminChanges", ok: false, error: "Документ занят" });
+    assert.equal((await headerPending).status, 400);
+
     const newWorkId = randomUUID();
     const createWorkPending = request("/api/repairs/works", {
       method: "POST",
@@ -292,16 +328,20 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
     assert.equal(createWorkRes.status, 201);
     assert.equal((await createWorkRes.json()).work.id, newWorkId);
 
+    const contacts = { phone: "81111111111", previousPhone: "", vin: "XTT390995G1234567", previousVin: "",
+      expectedCustomerId: randomUUID(), expectedContractId: randomUUID() };
     const applyPending = request(`/api/repairs/${ownWorkOrder.documentId}/apply`, {
       method: "POST",
       ...json({
+        header: contacts,
         addItems: [{ itemType: "work", productId: newWorkId, quantity: 1, price: 1500 }],
         approveDrafts: [{ draftId: draftExistingId, productId, quantity: 2, price: 650 }],
         rejectDraftIds: [draftMissingId],
         linkDrafts: [],
       }, adminCookie),
     });
-    const applyJob = await claimStock(34, 2);
+    const applyJob = await claimStock(37, 2);
+    assert.deepEqual(applyJob.options.orderEdit.header, contacts);
     assert.equal(applyJob.options.orderEdit.action, "applyAdminChanges");
     assert.equal(applyJob.options.orderEdit.userId, adminOneCId);
     assert.equal(applyJob.options.orderEdit.addItems.length, 1);
@@ -319,6 +359,11 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
       missingDraftsCount: 0,
       card: { ...ownWorkOrder, goodsReadiness: { totalPositions: 2, availablePositions: 2 } },
       details: {
+        header: {
+          organization: "ИП Кивасёв", kind: "Основной", contractName: "Основной договор",
+          startedAt: "2026-12-10T12:15:00", paidAt: "2026-12-11T16:44:00",
+          certificateCount: 1, certificateAmount: 700,
+        },
         customer: "Toyota Camry | А101ВС163",
         contract: "",
         mileage: 0,
@@ -346,6 +391,8 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
     const applied = await applyRes.json();
     assert.equal(applied.posted, true);
     assert.equal(applied.draftsCount, 0);
+    assert.equal(applied.details.header.paidAt, "2026-12-11T16:44:00");
+    assert.equal(applied.details.header.certificateAmount, 700);
     assert.equal(applied.details.goods.length, 1);
     assert.equal(applied.details.work.length, 1);
     assert.equal(applied.details.goods[0].article, "OC-196", "admin sees full article");

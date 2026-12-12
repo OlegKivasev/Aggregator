@@ -1,6 +1,6 @@
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dw-6";
+import { createRepairOrderView } from "./repair-order-view.js?v=dw-7";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -573,7 +573,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const orderView = createRepairOrderView(productPricing, {
     onStatusChange: changeRepairStatus,
     onOpenCustomerHistory,
-    onOrderUpdated({ documentId, documentType, card: updatedCard, draftsCount, missingDraftsCount }) {
+    onOrderUpdated({ documentId, documentType, card: updatedCard, draftsCount, missingDraftsCount, headerChanged }) {
       if (documentType === "order") {
         if (openOrdersItems.length) {
           openOrdersItems = openOrdersItems.map((item) => {
@@ -592,7 +592,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         view.repairs = view.repairs.map((item) => {
           if (item.documentId !== documentId) return item;
           const next = updatedCard && typeof updatedCard.vehicleName === "string"
-            ? { ...item, ...updatedCard }
+            ? { ...(headerChanged ? {} : item), ...updatedCard }
             : { ...item };
           if (typeof draftsCount === "number") {
             if (draftsCount > 0) next.draftsCount = draftsCount;

@@ -16,6 +16,11 @@ const card = {
   date: "2026-11-03T14:30:00", vehicleName: "Тестовый контрагент", status: "В работе",
 };
 
+// These standalone servers have no user directory. Assert the exact default permissions too.
+const repairList = (repairs) => ({
+  repairs, canEditPermanent: true, canEditDrafts: true, hasOneCUser: true, canOpenCustomers: true,
+});
+
 async function withServer(configuredSecret, check) {
   const directory = await mkdtemp(join(tmpdir(), "aggregator-repairs-http-"));
   const previousPath = process.env.GARAGE_DB_PATH;
@@ -233,7 +238,7 @@ test("repair repository stores literal SQL-like text safely without duplicate ro
 
 test("HTTP repairs starts empty, atomically upserts by UUID, sorts and survives a server restart", async () => {
   await withServer(secret, async ({ baseUrl, close }, { start, reports }) => {
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([]));
     const created = await send(baseUrl, card);
     assert.equal(created.status, 200);
     assert.equal(created.headers.get("cache-control"), "no-store");
@@ -248,13 +253,13 @@ test("HTTP repairs starts empty, atomically upserts by UUID, sorts and survives 
     assert.equal((await send(baseUrl, other)).status, 200);
     const list = await fetch(`${baseUrl}/api/repairs`);
     assert.equal(list.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await list.json(), { repairs: [updated, other] });
+    assert.deepEqual(await list.json(), repairList([updated, other]));
     assert.deepEqual(await (await fetch(`${baseUrl}/api/suppliers/sessions`)).json(), { sessions: [] });
     const vehicle = await fetch(`${baseUrl}/api/garage/vehicles`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Отдельный гараж" }) });
     assert.equal(vehicle.status, 201);
     await close();
     const restarted = await start();
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [updated, other] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([updated, other]));
     assert.equal((await (await fetch(`${restarted.baseUrl}/api/garage/vehicles`)).json()).vehicles[0].name, "Отдельный гараж");
     assert.deepEqual(reports, []);
   });
@@ -263,7 +268,7 @@ test("HTTP repairs starts empty, atomically upserts by UUID, sorts and survives 
 test("HTTP repair import fails closed without a configured secret and leaves existing endpoints working", async () => {
   await withServer(null, async ({ baseUrl }) => {
     assert.equal((await send(baseUrl, card)).status, 503);
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([]));
     assert.equal((await fetch(baseUrl)).status, 200);
     assert.equal((await fetch(`${baseUrl}/api/suppliers/sessions`)).status, 200);
   });
@@ -290,7 +295,7 @@ test("HTTP repair import authorizes before reading the body and validates method
       assert.equal(response.headers.get("allow"), allow);
       assert.equal(response.headers.get("access-control-allow-origin"), null);
     }
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([]));
     assert.deepEqual(reports, []);
   });
 });
@@ -307,7 +312,7 @@ test("removed test platform endpoint is rejected and testPlatform field is rejec
       body: JSON.stringify({ confirmTestCleanup: true }),
     });
     assert.ok(removed.status === 404 || removed.status === 405);
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [card] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([card]));
   });
 });
 
@@ -321,7 +326,7 @@ test("integration status verifies the server secret without requiring or creatin
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.deepEqual(await response.json(), { ready: true, cards: { production: 0 } });
     assert.equal((await fetch(url, { method: "POST" })).status, 405);
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([]));
   });
 });
 
@@ -373,20 +378,20 @@ test("only In Progress repairs are listed and status changes hide, persist and r
     const legal = { ...card, vehicleName: "Автомобиль по договору", counterpartyName: 'ООО «Тестовая организация»' };
     const response = await send(baseUrl, legal);
     assert.deepEqual(await response.json(), { repair: legal });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [legal] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([legal]));
     for (const status of ["Завершен", "Ожидание", "Принят", "в работе", "В работе!"]) {
       const updated = await send(baseUrl, { ...legal, status });
       assert.equal(updated.status, 200);
       assert.equal((await updated.json()).repair.status, status);
-      assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
+      assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([]));
     }
     await close();
     const restarted = await start();
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([]));
     assert.deepEqual(await (await send(restarted.baseUrl, { ...legal, vehicleName: "" })).json(), { repair: { ...legal, vehicleName: "" } });
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [{ ...legal, vehicleName: "" }] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([{ ...legal, vehicleName: "" }]));
     assert.equal((await send(restarted.baseUrl, card)).status, 200);
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [card] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([card]));
   });
 });
 
@@ -445,7 +450,7 @@ test("HTTP readiness and urgent return persist and clear on newer snapshots", as
   await withServer(secret, async ({ baseUrl, close }, { start, reports }) => {
     const partial = { ...card, goodsReadiness: { totalPositions: 5, availablePositions: 2 }, urgentReturnDays: 0 };
     assert.deepEqual(await (await send(baseUrl, partial)).json(), { repair: partial });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [partial] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([partial]));
     for (const goodsReadiness of [null, { totalPositions: 1, availablePositions: 2 }]) {
       const invalid = await send(baseUrl, { ...card, goodsReadiness });
       assert.equal(invalid.status, 400);
@@ -456,15 +461,15 @@ test("HTTP readiness and urgent return persist and clear on newer snapshots", as
       assert.equal(invalid.status, 400);
       assert.match((await invalid.json()).message, /^urgentReturnDays:/);
     }
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [partial] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([partial]));
     await close();
     const restarted = await start();
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [partial] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([partial]));
     const empty = { ...card, goodsReadiness: { totalPositions: 0, availablePositions: 0 } };
     assert.deepEqual(await (await send(restarted.baseUrl, empty)).json(), { repair: empty });
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [empty] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([empty]));
     assert.equal((await send(restarted.baseUrl, card)).status, 200);
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [card] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([card]));
     assert.deepEqual(reports, []);
   });
 });
@@ -494,9 +499,9 @@ test("source removes an ineligible repair by UUID with strict authentication, id
     assert.deepEqual(await response.json(), { documentId: card.documentId, deleted: 1 });
     assert.deepEqual(await (await remove(restarted.baseUrl, { documentId: card.documentId })).json(), { documentId: card.documentId, deleted: 0 });
     assert.deepEqual(await status(restarted.baseUrl), { ready: true, cards: { production: 0 } });
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([]));
     assert.equal((await send(restarted.baseUrl, card)).status, 200);
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [card] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([card]));
   });
 });
 
@@ -525,10 +530,10 @@ test("card counts and explicitly confirmed production cleanup persist across res
     assert.deepEqual(await (await cleanup()).json(), { deleted: 1 });
     assert.deepEqual(await (await cleanup()).json(), { deleted: 0 });
     assert.deepEqual(await status(), { ready: true, cards: { production: 0 } });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([]));
     await close();
     const restarted = await start();
-    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), { repairs: [] });
+    assert.deepEqual(await (await fetch(`${restarted.baseUrl}/api/repairs`)).json(), repairList([]));
   });
 });
 
@@ -551,7 +556,7 @@ test("repair rechecks accept current 1C metadata and safely remove only the sele
     await close();
     const restarted = await start();
     baseUrl = restarted.baseUrl;
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [detailed, other] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([detailed, other]));
     const remove = (payload, options = {}) => fetch(`${baseUrl}/api/integration/1c/repairs`, {
       method: "DELETE", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload), ...options,
@@ -564,10 +569,10 @@ test("repair rechecks accept current 1C metadata and safely remove only the sele
     }
     assert.deepEqual(await (await remove(selection)).json(), { ...selection, deleted: 1 });
     assert.deepEqual(await (await remove(selection)).json(), { ...selection, deleted: 0 });
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [other] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([other]));
     // A full replacement also removes obsolete optional metadata.
     await send(baseUrl, card);
-    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), { repairs: [card, other] });
+    assert.deepEqual(await (await fetch(`${baseUrl}/api/repairs`)).json(), repairList([card, other]));
   });
 });
 
