@@ -8,6 +8,7 @@ import { createOrderEditorController, resetPerformersCache } from "./repair-orde
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1844,6 +1845,21 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (current.editor.exitRowEdit()) {
         event.preventDefault();
         event.stopPropagation();
+      }
+      return;
+    }
+
+    if (event.key === "F2" && canQuickEditNomenclature()) {
+      const hoveredRow = dialog.querySelector(".repair-order-table tbody tr.order-committed-row:hover");
+      const productId = hoveredRow?.dataset?.orderProductId;
+      if (productId) {
+        event.preventDefault();
+        event.stopPropagation();
+        openQuickEditProductDialog({
+          id: productId,
+          name: hoveredRow.dataset.orderProductName || "",
+          article: hoveredRow.dataset.orderProductArticle || "",
+        });
       }
       return;
     }

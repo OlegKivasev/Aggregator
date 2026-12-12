@@ -337,6 +337,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       rebuildOffsets(); render(true);
     },
     getSelectedProducts,
+    getProductById(id) { return productsById.get(id) ?? null; },
     setSelectionMode(enabled) {
       selectionMode = Boolean(enabled);
       rows.closest("table")?.classList.toggle("is-select-mode", selectionMode);

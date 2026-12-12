@@ -3290,6 +3290,9 @@ export function createOrderEditorController({
     const tr = el("tr", undefined, "order-committed-row");
     tr.setAttribute("role", "row");
     tr.dataset.committedRowKey = key;
+    if (row.productId) tr.dataset.orderProductId = row.productId;
+    if (row.name) tr.dataset.orderProductName = row.name;
+    if (row.article) tr.dataset.orderProductArticle = row.article;
     if (row.returnDays != null && row.returnDays <= 5) tr.classList.add("repair-order-return-urgent");
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
     if (isDeleting) tr.classList.add("is-removing");

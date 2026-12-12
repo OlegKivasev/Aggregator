@@ -184,7 +184,34 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
       });
     });
 
+    const quickEditPatches = [];
+    await page.route("**/api/nomenclature/categories**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [{ id: "cat-1", name: "Фильтры" }, { id: "cat-2", name: "Тормоза" }] }),
+      });
+    });
+
+    await page.route("**/api/nomenclature/brands**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [{ id: "br-1", name: "MANN" }, { id: "br-2", name: "BOSCH" }] }),
+      });
+    });
+
     await page.route("**/api/nomenclature/products/prod-1**", async (route) => {
+      if (route.request().method() === "PATCH") {
+        const body = route.request().postDataJSON();
+        quickEditPatches.push(body);
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, id: "prod-1", ...body }),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -193,6 +220,9 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
           name: "Фильтр масляный | MANN",
           article: "W712/75",
           brand: "MANN",
+          brandId: "br-1",
+          category: "Фильтры",
+          categoryId: "cat-1",
           unit: "шт",
           stock: 7,
           prices: [{ typeId: "p-1", name: "Розничная", amount: 650, currency: "RUB", unit: "шт", primary: true }],
@@ -491,6 +521,29 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
     await page.keyboard.press("Escape");
     await page.locator("#repair-order-goods table.repair-order-table tbody tr.order-committed-row.is-editing").waitFor({ state: "hidden" });
     assert.equal(await page.locator("#repair-order-goods table.repair-order-table").isVisible(), true, "Escape must exit row edit without closing order");
+
+    // Hover row 1 and press F2 -> opens Quick Edit dialog for Name, Article, Category, Brand and saves via PATCH
+    await firstCommittedRow.hover();
+    await page.keyboard.press("F2");
+    const qed = page.locator("#nomenclature-quick-edit-dialog");
+    await qed.waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.querySelector("#nqe-category")?.value === "cat-1");
+    await page.locator("#nqe-name").fill("Фильтр масляный усиленный | MANN");
+    await page.locator("#nqe-article").fill("W712/75-NEW");
+    await page.locator("#nqe-category").selectOption("cat-2");
+    await page.locator("#nqe-brand").fill("BOSCH");
+    await page.locator("#nqe-brand-list .product-card-brand-option", { hasText: "BOSCH" }).click();
+    assert.equal(await page.locator("#nqe-name").inputValue(), "Фильтр масляный усиленный | BOSCH", "Changing brand must update suffix in name");
+    await page.locator("#nqe-submit").click();
+    await qed.waitFor({ state: "hidden" });
+    assert.equal(quickEditPatches.length, 1);
+    assert.deepEqual(quickEditPatches[0], {
+      name: "Фильтр масляный усиленный | BOSCH",
+      article: "W712/75-NEW",
+      brandId: "br-2",
+      categoryId: "cat-2",
+      applyNameToReplacements: false,
+    });
 
     // --- TEST #5: Resize column 'article' in work order, then verify saved width persists in customer order ---
     const resizer = page.locator('#repair-order-goods .ro-col-resizer[data-col-resizer="article"]');

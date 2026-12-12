@@ -6,6 +6,7 @@ import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { openProductCard } from "./product-card.js?v=dw-2";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=dw-1";
 import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-5";
@@ -556,7 +557,34 @@ export function bootstrapNomenclatureStock() {
   const closeMenu = () => { menu.hidden = true; settings.setAttribute("aria-expanded", "false"); };
   settings.addEventListener("click", () => { menu.hidden = !menu.hidden; settings.setAttribute("aria-expanded", String(!menu.hidden)); });
   document.addEventListener("click", (event) => { if (!event.target.closest(".nomenclature-search-settings")) closeMenu(); });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !menu.hidden) { closeMenu(); settings.focus(); } });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.hidden) { closeMenu(); settings.focus(); return; }
+    if (event.key !== "F2" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!active || !canQuickEditNomenclature()) return;
+    if (document.querySelector("dialog[open]:not(.product-card--workspace-tab):not(.repair-order--workspace-tab)")) return;
+    const nomSection = document.getElementById("nomenclature-function");
+    if (!nomSection || nomSection.hidden) return;
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl.matches('input, textarea, select, [contenteditable="true"]')) return;
+    const selectedProducts = renderer.getSelectedProducts();
+    if (selectedProducts.length >= 2) {
+      event.preventDefault();
+      bulkEditDialog.open(selectedProducts);
+      return;
+    }
+    const hoveredRow = document.querySelector("#nomenclature-stock-rows tr[data-product-id]:hover");
+    const targetProduct = selectedProducts[0] || (hoveredRow ? renderer.getProductById(hoveredRow.dataset.productId) : null);
+    if (!targetProduct) return;
+    event.preventDefault();
+    openQuickEditProductDialog(targetProduct, {
+      onUpdated() {
+        if (active && loaded) {
+          query = normalize(input.value);
+          restart();
+        }
+      },
+    });
+  });
   for (const button of menu.querySelectorAll("[data-nomenclature-mode]")) button.addEventListener("click", () => {
     const next = button.dataset.nomenclatureMode;
     closeMenu();

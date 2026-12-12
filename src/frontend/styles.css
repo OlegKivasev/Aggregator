@@ -5468,6 +5468,158 @@ th[aria-sort="descending"] .analogs-sort span::after {
   max-width: 100%;
 }
 
+.nomenclature-quick-edit-dialog {
+  box-sizing: border-box;
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 18px 50px rgba(23, 43, 77, 0.24);
+  overflow: auto;
+}
+.nomenclature-quick-edit-dialog::backdrop {
+  background: rgba(23, 32, 42, 0.42);
+}
+.nomenclature-quick-edit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #f5f8fb;
+}
+.nomenclature-quick-edit-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nomenclature-quick-edit-heading h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.nomenclature-quick-edit-kbd {
+  padding: 2px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+}
+.nomenclature-quick-edit-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #526174;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.nomenclature-quick-edit-close:hover {
+  background: #e2e8f0;
+  color: var(--ink);
+}
+.nomenclature-quick-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+.nomenclature-quick-edit-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.nomenclature-quick-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.nomenclature-quick-edit-field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+.nomenclature-quick-edit-field input,
+.nomenclature-quick-edit-field select {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+}
+.nomenclature-quick-edit-field input:focus,
+.nomenclature-quick-edit-field select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+.nomenclature-quick-edit-brand-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nomenclature-quick-edit-brand-row input {
+  flex: 1 1 auto;
+}
+.nomenclature-quick-edit-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+.nomenclature-quick-edit-hint:empty {
+  display: none;
+}
+.nomenclature-quick-edit-brand-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.nomenclature-quick-edit-brand-list:empty {
+  display: none;
+}
+.nomenclature-quick-edit-status {
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569;
+}
+.nomenclature-quick-edit-status:empty {
+  display: none;
+}
+.nomenclature-quick-edit-status[data-tone="error"] {
+  color: #b42318;
+  font-weight: 600;
+}
+.nomenclature-quick-edit-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: #f8fafc;
+}
+@media (max-width: 560px) {
+  .nomenclature-quick-edit-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .nomenclature-add-order-dialog .btn-primary {
   color: #fff;
   border-color: var(--accent);
