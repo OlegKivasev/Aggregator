@@ -52,6 +52,22 @@ customersUi = bootstrapCustomers(customersFunction, {
 const nomenclatureFunction = document.querySelector("#nomenclature-function");
 const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature();
+import { bootstrapReceipts } from "./documents.js";
+import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
+const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
+const receiptUi = bootstrapReceipts(document.getElementById("receipts-function"));
+const extraFunctions = ["brands", "receipts"].map((key) => {
+  const section = document.getElementById(key + "-function");
+  const tab = document.getElementById(key + "-function-tab");
+  tab.onclick = () => setActiveFunction(key);
+  return [key, section, tab];
+});
+document.querySelectorAll("[data-directory]").forEach((button) => {
+  button.onclick = () => {
+    document.querySelector("#settings-close").click();
+    setActiveFunction(button.dataset.directory);
+  };
+});
 const purchasingFunction = document.querySelector("#purchasing-function");
 const purchasingTab = document.querySelector("#purchasing-function-tab");
 const supplierOrdersUi = bootstrapSupplierOrders(purchasingFunction, productPricing);
@@ -230,11 +246,12 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", sales: "sales", customers: "customers", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", brands: "admin", sales: "sales", customers: "customers", personnel: "personnel" };
   if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
     name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
   }
   if (!name) return;
+  if (name === "brands") document.querySelector("#brands-function-tab").hidden = false;
   currentFunctionName = name;
   const isApplicability = name === "applicability";
   if (!isApplicability) oemSidebar?.hide();
@@ -242,6 +259,7 @@ const setActiveFunction = (name) => {
     ["markup", markupFunction, markupTab], ["applicability", applicabilityFunction, applicabilityTab], ["repairs", repairsFunction, repairsTab],
     ["nomenclature", nomenclatureFunction, nomenclatureTab],
     ["purchasing", purchasingFunction, purchasingTab],
+    ...extraFunctions,
     ["sales", salesFunction, salesTab],
     ["customers", customersFunction, customersTab],
     ["personnel", personnelFunction, personnelTab],
@@ -262,6 +280,8 @@ const setActiveFunction = (name) => {
   repairsUi.setActive(name);
   nomenclatureUi.setActive(name);
   supplierOrdersUi.setActive(name);
+  receiptUi.setActive(name);
+  if (name === "brands") brandsDirectory.open();
   personnelUi.setActive(name);
   salesUi.setActive(name);
   customersUi?.setActive(name === "customers");
@@ -2123,7 +2143,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "sales", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }

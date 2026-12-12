@@ -742,3 +742,63 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
     assert.equal(discApplied.details.goods[0].discountPercent, 10);
   });
 });
+
+test("Документы версии 38: права, выбор состояния из 1С, запись строк и защита от устаревшего обработчика", async () => {
+  await withServer(async ({ request, login }) => {
+    const admin = await login("Администратор");
+    const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}, admin) })).json()).token;
+    const headers = { Authorization: "Bearer " + token };
+    const claim = async (version, wait = 0) => {
+      const res = await request("/api/integration/1c/nomenclature/requests?stock=" + version + "&waitSeconds=" + wait, { headers });
+      assert.equal(res.status, 200);
+      return (await res.json()).request;
+    };
+    const adminUser = (await (await request("/api/users", { headers: admin })).json()).users.find(u => u.isAdmin);
+    const userId = randomUUID();
+    const oneCUser = { id: userId, name: "Администратор 1С" };
+    assert.equal((await request("/api/users", { method: "PATCH", ...json({ id: adminUser.id, fio: adminUser.fio,
+      permissions: adminUser.permissions, oneCUser }, admin) })).status, 200);
+    assert.equal((await request("/api/users", { method: "POST", ...json({ fio: "Механик Тест", password: "user-pass",
+      permissions: ["repairs"] }, admin) })).status, 201);
+    const mechanic = await login("Механик Тест", "user-pass");
+    const send = (data, scope = "repairs", cookie = admin) => request("/api/" + scope + "/documents", { method: "POST", ...json(data, cookie) });
+    const documentId = randomUUID(), stateId = randomUUID();
+    const header = { partyId: randomUUID(), contractId: randomUUID(), organizationId: randomUUID(), warehouseId: randomUUID(), date: "2026-12-13T12:00:00" };
+    const create = { operation: "create", ...header, responsibleId: randomUUID(), kindId: "", mechanic: "", phone: "", workOrder: true };
+    const status = { documentId, operation: "states", workOrder: true, archive: true };
+    const save = { operation: "save", ...header, documentId, version: "v1", post: true, incomingNumber: "Н-123", incomingDate: "",
+      supplierOrderId: "", upd: true, comment: "", rows: [{ productId: randomUUID(), price: 36, quantity: 4, service: false, line: 1, discount: 0 }] };
+    assert.equal((await send(create, "repairs", mechanic)).status, 403);
+    assert.equal((await send(status, "repairs", mechanic)).status, 403);
+    assert.equal((await send(save, "purchasing", mechanic)).status, 403);
+    assert.equal((await send({ ...save, version: "" }, "purchasing")).status, 400);
+    assert.equal((await send({ ...save, rows: [...save.rows, ...save.rows] }, "purchasing")).status, 400);
+    await claim(37);
+    assert.equal((await send(create)).status, 503);
+    await claim(38);
+    const exchange = async (body, result, scope = "repairs", code = 200) => {
+      const response = send(body, scope);
+      const job = await claim(38, 2);
+      assert.equal(job.options.orderEdit.operation, body.operation);
+      assert.equal(job.options.orderEdit.userId, userId);
+      const ack = await request("/api/integration/1c/nomenclature/stock-results?nextStock=38", { method: "POST",
+        ...json({ requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false,
+          orderEdit: { view: "documents", operation: body.operation, ...result } }, headers) });
+      assert.equal(ack.status, 200, await ack.text());
+      const res = await response;
+      assert.equal(res.status, code, await res.clone().text());
+      return res.json();
+    };
+    assert.equal((await exchange(create, { documentId })).documentId, documentId);
+    await exchange({ ...create, workOrder: false }, { documentId });
+    await exchange(status, { documentId, version: "v1", items: [{ id: stateId, name: "На согласовании" }] });
+    await exchange({ ...status, operation: "setState", stateId, version: "v1" }, { documentId, state: "На согласовании", completed: false });
+    await exchange(save, { error: "Документ изменён" }, "purchasing", 409);
+    const document = { ...save, number: "001", posted: true, party: "ООО", warehouse: "Склад", supplierOrder: "",
+      contract: "Основной", organization: "ИП", vat: false, vatIncluded: false, total: 144, operationName: "Поступление от поставщика",
+      editable: true, rows: [{ ...save.rows[0], article: "316", name: "Эксцентрик", rate: 0, tax: 0, total: 144, buyer: "" }] };
+    for (const key of ["operation","documentId","version","post"]) delete document[key];
+    const result = await exchange(save, { document, documentId, version: "v2" }, "purchasing");
+    assert.equal(result.document.rows[0].total, 144);
+  });
+});

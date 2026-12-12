@@ -256,6 +256,9 @@ export async function serveRepairs(
           const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility);
           serveJson(response, 200, {
             documentType: result.documentType,
+            canChangeStatus: canChangeRepairStatus(current),
+            statusSource: "oneC",
+            canEditHeader: !!current?.isAdmin,
             card: result.card,
             details: projected.details,
             drafts: projected.drafts,
@@ -557,6 +560,7 @@ export async function serveRepairs(
         } else {
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility),
+            canChangeStatus: canChangeRepairStatus(current),
             canOpenCustomers: canReadCustomers(current),
             canOpenProductCards: canReadProductCards(current),
           });
@@ -913,7 +917,7 @@ export async function serveRepairs(
                 canEditPermanent: canEditPermanentOrders(current),
                 canEditDrafts: canEditOrderDrafts(current),
                 hasOneCUser: !current || Boolean(current.oneCUser),
-                ...(canChangeRepairStatus(current) && Boolean(refresh.repairs?.[0]?.counterpartyName) ? { canChangeStatus: true } : {}) }
+                ...(canChangeRepairStatus(current) ? { canChangeStatus: true, statusSource: "oneC" } : {}) }
               : refresh });
           }
         } finally { response.removeListener("close", stop); }

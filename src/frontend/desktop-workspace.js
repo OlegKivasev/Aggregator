@@ -161,6 +161,8 @@ const FUNCTION_META = {
   nomenclature: { key: "nomenclature", baseKey: "nomenclature", nomenclatureMode: "text", title: "Номенклатура", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "warehouse" },
   "nomenclature:oem": { key: "nomenclature:oem", baseKey: "nomenclature", nomenclatureMode: "oem", title: "Поиск по OEM-артикулу", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "search" },
   "nomenclature:oil": { key: "nomenclature:oil", baseKey: "nomenclature", nomenclatureMode: "oil", title: "Подбор масла по допускам", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "oil" },
+  brands: { key: "brands", title: "Бренды", tabButtonId: "brands-function-tab", sectionId: "brands-function", icon: "tag" },
+  receipts: { key: "receipts", title: "Приходные накладные", tabButtonId: "receipts-function-tab", sectionId: "receipts-function", icon: "purchasing" },
   purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
@@ -269,19 +271,9 @@ const FORM_ITEMS = {
     },
     run: () => document.getElementById("nomenclature-oil-import-open")?.click(),
   },
-  "act:brands": {
-    id: "act:brands",
-    functionKey: "nomenclature",
-    title: "Бренды",
-    description: "Справочник производителей номенклатуры",
-    icon: "tag",
-    keywords: "бренды производители справочник",
-    isAction: true,
-    isAvailable: () => {
-      const btn = document.getElementById("nomenclature-brands-open");
-      return Boolean(btn && !btn.hidden);
-    },
-    run: () => document.getElementById("nomenclature-brands-open")?.click(),
+  "fn:receipts": {
+    id: "fn:receipts", functionKey: "receipts", title: "Приходные накладные",
+    description: "Поступления от поставщиков", icon: "purchasing", keywords: "накладные приход поставщик",
   },
   "fn:purchasing": {
     id: "fn:purchasing",
@@ -376,7 +368,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Закупки",
-        items: ["fn:purchasing", "act:cart", "act:history"],
+        items: ["fn:purchasing", "fn:receipts", "act:cart", "act:history"],
       },
       {
         title: "Товары и услуги",
@@ -391,7 +383,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Номенклатура",
-        items: ["fn:nomenclature", "act:create-product", "act:brands"],
+        items: ["fn:nomenclature", "act:create-product"],
       },
       {
         title: "Подбор и сервис",

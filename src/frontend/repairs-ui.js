@@ -1,3 +1,4 @@
+import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
 import { createRepairOrderView } from "./repair-order-view.js?v=dw-7";
@@ -662,9 +663,28 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   let lastOpenOrdersQueryKey = null;
   const archiveMoneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
+  const createButton = document.getElementById("create-order");
+  const syncCreate = () => {
+    createButton.hidden = !authUser?.isAdmin || view.mode === "archive";
+    createButton.textContent = view.mode === "orders" ? "Создать заказ покупателя" : "Создать заказ-наряд";
+  };
+  createButton.onclick = () => {
+    const workOrder = view.mode === "active";
+    createOrder(workOrder, documentId => {
+      orderView.openCustomerOrder({ documentId, number: "", date: new Date().toISOString() }, createButton);
+      if (workOrder) void refresh({ live: true });
+      else void loadOpenOrders();
+    });
+  };
+  document.addEventListener("orders-updated", () => {
+    if (view.mode === "archive") void loadArchive();
+    else if (view.mode === "orders") void loadOpenOrders();
+    else void refresh({ live: true });
+  });
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
   let authUser = initialAuthState?.user ?? null;
+  syncCreate();
   const verificationKey = () => `autoservice.repairs-unverified.${authUser?.id ?? "shared"}`;
   const rememberVerification = () => {
     try {
@@ -1760,6 +1780,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (nextMode !== "active" && nextMode !== "orders" && nextMode !== "archive") return;
     if (view.mode === nextMode) return;
     view.mode = nextMode;
+    syncCreate();
     for (const btn of view.modeButtons) {
       btn.setAttribute("aria-pressed", String(btn.dataset.repairsMode === nextMode));
     }
@@ -1866,6 +1887,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     view.failed = false; view.repairs = null; view.unverified.clear(); pendingStatusIds.clear(); view.rows.replaceChildren(); updateClientFilterCounts(); paintBusy(false);
     authReady = true;
     authUser = event.detail ?? null;
+    syncCreate();
     if (view.mode !== "active") setRepairsMode("active");
     void refresh();
   });

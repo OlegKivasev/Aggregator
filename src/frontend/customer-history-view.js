@@ -1,3 +1,4 @@
+import { stateButton } from "./documents.js";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { productRowActions } from "./product-row-actions.js";
 
@@ -804,6 +805,12 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
 
     titleEl.textContent = formatDocumentFullTitle(doc.documentType, doc.number, doc.date);
     numberEl.textContent = `№ ${doc.number}`;
+    dialog.querySelector("[data-archive-state]")?.remove();
+    if (view.allowHistoryJump && payload.canChangeStatus && doc.documentType !== "receipt") {
+      const change = stateButton(doc.documentId, doc.documentType === "workOrder", true, close);
+      change.dataset.archiveState = "";
+      statusPill.after(change);
+    }
     const badgeText = doc.cancelled ? "Отменён" : doc.status;
     statusPill.textContent = badgeText;
     statusPill.hidden = !badgeText;
@@ -1031,6 +1038,7 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
       titleEl.textContent = title || "Документ";
       numberEl.textContent = number ? `№ ${number}` : "";
       statusPill.hidden = true;
+      dialog.querySelector("[data-archive-state]")?.remove();
       dialog.showModal();
       dialog.querySelector(".repair-order-scroll").scrollTop = 0;
       void load(current);

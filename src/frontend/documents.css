@@ -1,0 +1,61 @@
+.business-document, .business-document fieldset, .doc-journal, .doc-form {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.business-document { background: var(--bs-body-bg,white); color: var(--bs-body-color,#21324b); padding: 16px; font-size: 14px; }
+.business-document [hidden], .business-document[hidden], .doc-feedback:empty { display: none !important; }
+.doc-popup { width: min(820px,95vw); border: 0; border-radius: 14px; padding: 0; color: inherit; overflow: visible; }
+.doc-popup::backdrop { background: #14254066; }
+.doc-popup .business-document { border-radius: inherit; }
+.doc-popup .doc-bar { justify-content: space-between; }
+.doc-popup .business-document > button { justify-self: end; }
+.doc-popup .business-document > .doc-field { margin-bottom: 6px; }
+.doc-popup .doc-choices { max-height: 24vh; }
+.doc-bar, .doc-links { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.doc-links { border-bottom: 1px solid #cfdbea; margin-bottom: 10px; }
+.doc-links button { border: 0; border-radius: 0; background: transparent; color: #2163aa; padding: 8px 10px; border-bottom: 2px solid transparent; cursor: pointer; font-size: 14px; }
+.doc-links button[aria-pressed=true], .doc-links button:hover { background: #edf4fe; border-bottom-color: #246bd2; color: #163e7b; }
+.doc-bar h3 { margin: 0 14px 0 0; font-size: 18px; font-weight: 650; }
+.doc-bar strong { margin-left: auto; white-space: pre-wrap; }
+.doc-bar > input { margin-left: auto; max-width: 330px; }
+.doc-bar > .doc-picker, footer.doc-bar > label:first-child { flex: 1; max-width: 530px; min-width: min(280px, 100%); }
+.doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(245px,100%),1fr)); gap: 8px 16px; }
+.doc-field { display: grid; color: #475e77; gap: 4px; font-size: 13px; min-width: 0; }
+.business-document :is(input:not([type=checkbox]),select) { width: 100%; min-width: 0; padding: 6px 9px; border: 1px solid #cad5e1; border-radius: 6px; color: #172f49; background: white; font-size: 14px; }
+.business-document :is(input,select):focus { outline: 2px solid #2b7bdd; outline-offset: -1px; }
+.business-document .btn { font-size: 13px; padding: 6px 12px; }
+.doc-journal-grid { display: grid; grid-template-columns: minmax(0,1fr) 220px; gap: 15px; }
+.doc-filters { display: grid; align-content: start; gap: 10px; }
+.doc-journal > button { justify-self: center; }
+.doc-scroll { overflow: auto; min-height: 170px; max-height: 62vh; border: 1px solid #dbe3ee; border-radius: 6px; }
+.doc-form .doc-scroll { max-height: 46vh; }
+.doc-table { min-width: 100%; border-collapse: separate; border-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
+.doc-table th, .doc-table td { padding: 6px 9px; text-align: left; border-bottom: 1px solid #e4eaf2; }
+.doc-table th { background: #f1f5fa; color: #465e79; position: sticky; top: 0; font-weight: 600; }
+.doc-table tbody tr:nth-child(even) { background: #f9fbfd; }
+.doc-table tbody tr:hover, .doc-table tbody tr:focus-within { background: #fff2c6; }
+.doc-journal .doc-table tbody tr { cursor: pointer; }
+.doc-journal .doc-table :is(th,td):last-child { text-align: right; }
+.doc-table td:has(input) { width: 103px; min-width: 94px; padding: 3px; }
+.doc-table input { text-align: right; }
+.doc-picker { position: relative; }
+.doc-choices { position: absolute; z-index: 30; top: 100%; left: 0; width: max(100%,min(300px,75vw)); max-height: 245px; overflow-y: auto; background: white; border: 1px solid #c8d7e7; border-radius: 7px; padding: 4px; box-shadow: 0 8px 22px #1c365322; }
+.doc-choices .btn { display: block; background: transparent; width: 100%; text-align: left; border: 0; white-space: normal; }
+.doc-choices .btn:hover { background: #e2efff; }
+.doc-feedback { color: #77501b; margin: 0; }
+.repair-order .doc-flag { min-width: 98px; text-align: center; }
+.repair-order .doc-flag input { width: 16px; height: 16px; accent-color: #1465d2; }
+#brands-function .nomenclature-brands-dialog__inner { width: 100%; padding: 0; max-height: none; }
+@media (max-width: 800px) {
+  .doc-journal-grid { grid-template-columns: minmax(0,1fr); }
+  .doc-filters { grid-row: 1; grid-template-columns: 1fr 1fr; }
+  .doc-bar > input { margin-left: 0; }
+  .doc-popup { max-height: 90dvh; overflow: auto; }
+  .doc-choices { width: 100%; }
+  .business-document { padding: 10px; }
+}

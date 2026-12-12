@@ -25,7 +25,7 @@ const replaceSuffix1C = (rawName, oldName, newName) => {
   return `${base} | ${newName}`;
 };
 
-test("browser edits brands identically to 1C (dialog + product card) and renames all brand products", async () => {
+test("browser edits brands identically to 1C (directory + product card) and renames all brand products", async () => {
   const dir = await mkdtemp(join(tmpdir(), "nomenclature-browser-brand-edit-"));
   const previous = process.env.GARAGE_DB_PATH;
   process.env.GARAGE_DB_PATH = join(dir, "database.sqlite");
@@ -66,11 +66,11 @@ test("browser edits brands identically to 1C (dialog + product card) and renames
     const { token } = await keyRes.json();
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=22`, { headers: workerHeaders });
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=38`, { headers: workerHeaders });
 
     const workerLoop = (async () => {
       while (!stopWorker) {
-        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=22`, { headers: workerHeaders }).catch(() => null);
+        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=38`, { headers: workerHeaders }).catch(() => null);
         if (!res || !res.ok || stopWorker) break;
         const { request: job } = await res.json();
         if (!job) continue;
@@ -211,14 +211,17 @@ test("browser edits brands identically to 1C (dialog + product card) and renames
       return route.fulfill({ json: responses[url.pathname] ?? { articles: [], brandCounts: [], hasMore: false } });
     });
 
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     await page.goto(origin);
     await page.waitForFunction(() => window.aggregatorAuthState?.ready);
     await page.locator("#nomenclature-function-tab").click();
     await page.waitForSelector("#nomenclature-stock-rows tr");
 
-    // 1. Open Brands dialog from Nomenclature header
-    await page.click("#nomenclature-brands-open");
-    await page.waitForSelector("#nomenclature-brands-dialog[open] .nomenclature-brand-row");
+    // 1. Open the standalone Brands directory from settings
+    await page.click("#settings-toggle");
+    await page.click("#settings-tab-directories");
+    await page.click('[data-directory="brands"]');
+    await page.waitForSelector("#brands-function .nomenclature-brand-row");
     assert.equal(listBrandCalls, 1);
     assert.match(await page.locator("#nomenclature-brands-list").textContent(), /MANN/);
     assert.match(await page.locator("#nomenclature-brands-list").textContent(), /Синонимы: Mann Filter/);
@@ -252,8 +255,8 @@ test("browser edits brands identically to 1C (dialog + product card) and renames
     assert.match(await page.locator("#nomenclature-brands-list").textContent(), /MANN\+HUMMEL/);
 
     // Close dialog -> stock table refreshes automatically showing both renamed products!
-    await page.click("#nomenclature-brands-close");
-    await page.waitForSelector("#nomenclature-brands-dialog", { state: "hidden" });
+    await page.click("#nomenclature-function-tab");
+    await page.waitForSelector("#brands-function", { state: "hidden" });
     await page.waitForSelector('#nomenclature-stock-rows td:has-text("Фильтр масляный | MANN-FILTER")');
     await page.waitForSelector('#nomenclature-stock-rows td:has-text("Фильтр воздушный | MANN-FILTER")');
 
@@ -295,15 +298,17 @@ test("browser edits brands identically to 1C (dialog + product card) and renames
     await page.waitForSelector(".product-card", { state: "hidden" });
     await page.waitForSelector('#nomenclature-stock-rows td:has-text("Фильтр масляный | MAHLE")');
 
-    // 5. Verify mobile viewport (390px) has no horizontal overflow in Brands dialog
+    // 5. Verify mobile viewport (390px) has no horizontal overflow in Brands directory
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.click("#nomenclature-brands-open");
-    await page.waitForSelector("#nomenclature-brands-dialog[open] .nomenclature-brand-row");
-    const listOverflow = await page.locator("#nomenclature-brands-dialog").evaluate((el) => el.scrollWidth - el.clientWidth);
+    await page.click("#settings-toggle");
+    await page.click("#settings-tab-directories");
+    await page.click('[data-directory="brands"]');
+    await page.waitForSelector("#brands-function .nomenclature-brand-row");
+    const listOverflow = await page.locator("#brands-function").evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(listOverflow <= 1, `Mobile brands dialog list should not overflow (overflow=${listOverflow})`);
     await page.click(`.nomenclature-brand-row[data-brand-id="${brandMann}"]`);
     await page.waitForSelector("#nomenclature-brands-editor-view .brand-editor-form");
-    const editOverflow = await page.locator("#nomenclature-brands-dialog").evaluate((el) => el.scrollWidth - el.clientWidth);
+    const editOverflow = await page.locator("#brands-function").evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(editOverflow <= 1, `Mobile brands dialog editor should not overflow (overflow=${editOverflow})`);
 
     stopWorker = true;

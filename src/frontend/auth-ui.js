@@ -78,6 +78,8 @@ const applyAccess = (user) => {
   if (repairsTab) repairsTab.hidden = !canRepairs;
   if (nomenclatureTab) nomenclatureTab.hidden = !canNomenclature;
   if (purchasingTab) purchasingTab.hidden = !canPurchase;
+  document.querySelector("#receipts-function-tab").hidden = !canPurchase;
+  document.querySelector("#brands-function-tab").hidden = !user?.isAdmin || document.querySelector("#brands-function").hidden;
   if (salesTab) salesTab.hidden = !canSales;
   if (customersTab) customersTab.hidden = !canCustomers;
   if (personnelTab) personnelTab.hidden = !canPersonnel;

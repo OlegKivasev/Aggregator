@@ -2,7 +2,6 @@ import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=pan
 import { createStockTable } from "./nomenclature-stock-table.js?v=oil-5";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
-import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?v=brand-edit-1";
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
@@ -37,7 +36,7 @@ export function bootstrapNomenclatureStock() {
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
   const createProductButton = document.querySelector("#nomenclature-create-open");
   const oilImportOpenButton = document.querySelector("#nomenclature-oil-import-open");
-  const brandsOpenButton = document.querySelector("#nomenclature-brands-open");
+
   const availabilityEnabled = document.querySelector("#nomenclature-availability-enabled");
   const availability = document.querySelector("#nomenclature-availability");
   const receipts = readPeriod("receipt");
@@ -153,15 +152,9 @@ export function bootstrapNomenclatureStock() {
       }
     },
   });
-  const brandsDialog = createNomenclatureBrandsDialog({
-    onBrandRenamed() {
-      if (active && loaded) {
-        query = normalize(input.value);
-        restart();
-      } else if (!active) {
-        loaded = false;
-      }
-    },
+  document.addEventListener("brand-renamed", () => {
+    if (!active) loaded = false;
+    else if (loaded) { query = normalize(input.value); restart(); }
   });
   const oilImportDialog = createNomenclatureOilImportDialog({
     onApplied() {
@@ -195,9 +188,6 @@ export function bootstrapNomenclatureStock() {
         }
       },
     });
-  });
-  brandsOpenButton?.addEventListener("click", () => {
-    brandsDialog.open(brandsOpenButton);
   });
   oilImportOpenButton?.addEventListener("click", () => {
     oilImportDialog.open(oilImportOpenButton);

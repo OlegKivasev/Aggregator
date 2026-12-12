@@ -351,6 +351,7 @@ test("Покупатели (список, карточка, договоры, т
 
     // 1. Login as Admin -> browse Покупатели -> verify minimal list (only Name + blue type below)
     await page.request.post(`${origin}/api/auth/login`, { data: { fio: "Администратор", password: "admin-pass" } });
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     await page.goto(origin);
     await page.waitForSelector("#customers-function-tab:not([hidden])");
     await page.click("#customers-function-tab");
@@ -702,6 +703,7 @@ test("Покупатели (список, карточка, договоры, т
       return url.startsWith(origin) ? route.continue() : route.abort();
     });
     await mechPage.request.post(`${origin}/api/auth/login`, { data: { fio: "Иван Механик", password: "mech-password" } });
+    await mechPage.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     await mechPage.goto(origin);
     await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).waitFor();
     assert.equal(await mechPage.locator("#customers-function-tab").isVisible(), false);

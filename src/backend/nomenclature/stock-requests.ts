@@ -34,6 +34,7 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.productEdit?.action === "bulkOilSpecsApply"
       || options?.supplierOrders?.view === "updateProduct"
       || options?.supplierOrders?.view === "removeProduct"
+      || options?.orderEdit?.action === "documents"
       || options?.orderEdit?.action === "applyAdminChanges"
       || options?.orderEdit?.action === "saveDrafts"
       || options?.orderEdit?.action === "createWork" ? splitProductTtl
@@ -52,6 +53,9 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
     && options.productEdit.orderRemovals.length > 0;
   const headerEdit = options?.orderEdit?.action === "headerOptions"
     || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
+  const edit = options?.orderEdit;
+  if (edit?.action === "documents" || edit?.action === "applyAdminChanges" &&
+    [...(edit.addItems ?? []), ...(edit.updateItems ?? [])].some(row => "temporaryName" in row || "noWriteOff" in row || "noAccounting" in row)) return 38;
   return headerEdit ? 37 : writeOffWithOrders ? 36
     : oilRange ? 35
     : options?.orderEdit ? 34

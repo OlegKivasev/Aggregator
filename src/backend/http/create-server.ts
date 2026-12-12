@@ -39,6 +39,7 @@ import { createHttpGarageApplication } from "../garage/http-garage-application.t
 import { GarageConflictError, GarageNotFoundError, GarageOfferExpiredError, GarageValidationError } from "../garage/garage-application-service.ts";
 import { getGarageDatabasePath, readRepairIntegrationSecret } from "../config.ts";
 import { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
+import { serveDocuments } from "./documents.ts";
 import { serveRepairs } from "./repairs.ts";
 import { CartApplicationService, CartError, type RealOrderGateway } from "../purchasing/cart-application-service.ts";
 import { SqliteCartRepository } from "../purchasing/sqlite-cart-repository.ts";
@@ -299,6 +300,11 @@ export function createAggregatorServer({
     }
 
     const readCurrentUser = auth && authenticatedUser ? () => auth.currentUser(request) : undefined;
+    if (url.pathname === "/api/purchasing/documents" || url.pathname === "/api/repairs/documents") {
+      await serveDocuments(request, response, url.pathname.startsWith("/api/purchasing/"), nomenclature, repairs,
+        auth?.enabled ? readCurrentUser ?? (() => null) : undefined);
+      return;
+    }
     if (await serveRepairs(request, response, url, repairs, nomenclature, repairIntegrationSecret,
       () => reportError({ operation: "repairs", category: "internal" }), authenticatedUser ?? undefined, readCurrentUser)) return;
     if (url.pathname === supplierOrderReconciliationPath) {
