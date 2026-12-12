@@ -164,7 +164,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|[12][0-9]|3[0-5])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|[12][0-9]|3[0-6])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -176,7 +176,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[12][0-9]|3[0-5])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[12][0-9]|3[0-6])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -837,12 +837,15 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (!result.ok) {
           serveJson(response, 400, { code: "write_off_failed", message: result.error || "Не удалось получить данные для списания товара." });
         } else {
+          const workerVersion = service.stockVersion();
           serveJson(response, 200, {
             product: result.product,
             locations: result.locations ?? [],
             reasons: result.reasons ?? [],
             defaultReasonId: result.defaultReasonId ?? null,
             suppliers: result.suppliers ?? [],
+            orderItems: result.orderItems ?? [],
+            ordersCheckSupported: result.orderItems !== undefined || (workerVersion !== null && workerVersion >= 36),
           });
         }
       } finally { response.removeListener("close", abort); }
@@ -871,6 +874,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           reasonId: input.reasonId,
           ...(input.supplierId ? { supplierId: input.supplierId } : {}),
           comment: input.comment,
+          ...(input.orderRemovals.length > 0 ? { orderRemovals: input.orderRemovals } : {}),
         }, controller.signal);
         if (response.destroyed) return true;
         ensureNomenclatureAccess();
@@ -887,6 +891,8 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
             reasonName: result.reasonName ?? "",
             organizationName: result.organizationName ?? "",
             warehouseName: result.warehouseName ?? "",
+            updatedOrders: result.updatedOrders ?? [],
+            orderErrors: result.orderErrors ?? [],
             replacements: result.replacements ?? [],
             stock: result.stock ?? 0,
             stockDetails: result.stockDetails,

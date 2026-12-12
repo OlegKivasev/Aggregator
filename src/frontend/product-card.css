@@ -1807,6 +1807,141 @@
   color: #b42318;
 }
 
+.product-writeoff-orders {
+  border-color: #f0c36d;
+  background: #fffaf0;
+}
+.product-writeoff-orders-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .65rem;
+}
+.product-writeoff-orders-head .product-receipt-section-title {
+  margin: 0;
+  color: #8a4b08;
+}
+.product-writeoff-orders-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .18rem .55rem;
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 700;
+  color: #6b7280;
+  background: rgba(15, 23, 42, .06);
+}
+.product-writeoff-orders-badge.is-active {
+  color: #9a3412;
+  background: #ffedd5;
+}
+.product-writeoff-orders-hint {
+  margin: 0;
+  font-size: .84rem;
+  line-height: 1.4;
+  color: #6b4209;
+}
+.product-writeoff-orders-list {
+  display: grid;
+  gap: .5rem;
+}
+.product-writeoff-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  padding: .55rem .7rem;
+  border: 1px solid #ead8b1;
+  border-radius: 10px;
+  background: #fff;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+.product-writeoff-order-row.is-selected {
+  border-color: #d97706;
+  background: #fffbeb;
+}
+.product-writeoff-order-check {
+  display: flex;
+  align-items: flex-start;
+  gap: .55rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+.product-writeoff-order-check input[type="checkbox"] {
+  margin-top: .2rem;
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  accent-color: #b45309;
+}
+.product-writeoff-order-info {
+  display: grid;
+  gap: .15rem;
+  min-width: 0;
+}
+.product-writeoff-order-title {
+  font-size: .88rem;
+  font-weight: 700;
+  color: var(--ink);
+  word-break: break-word;
+}
+.product-writeoff-order-meta {
+  font-size: .79rem;
+  line-height: 1.35;
+  color: var(--muted);
+  word-break: break-word;
+}
+.product-writeoff-order-qty {
+  display: grid;
+  gap: .18rem;
+  flex: 0 0 auto;
+  justify-items: end;
+}
+.product-writeoff-order-qty-label {
+  font-size: .72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.product-writeoff-order-qty-input {
+  width: 5.2rem;
+  padding: .34rem .48rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  font-size: .88rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  background: #fff;
+  color: var(--ink);
+}
+.product-writeoff-orders-unchecked {
+  margin: 0;
+  font-size: .8rem;
+  color: var(--muted);
+}
+.product-writeoff-orders-unchecked[hidden] {
+  display: none;
+}
+.product-writeoff-orders-unsupported {
+  margin: 0;
+  font-size: .82rem;
+}
+
+@media (max-width: 600px) {
+  .product-writeoff-order-row {
+    flex-wrap: wrap;
+  }
+  .product-writeoff-order-qty {
+    width: 100%;
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 1.55rem;
+  }
+}
+
 .product-create-barcode-row {
   display: flex;
   align-items: center;

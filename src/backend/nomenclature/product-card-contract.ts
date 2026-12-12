@@ -153,9 +153,7 @@ export function productCardForRepair(result: ProductCardResult, visibility: { hi
   }
   const card = result.data;
   if (!(visibility.hideArticle || visibility.hideBrand)) {
-    return (card.canEditReplacements || card.canEditProduct)
-      ? { ...result, data: { ...card, canEditReplacements: false, canEditProduct: false } }
-      : result;
+    return result;
   }
   return { ...result, data: {
     ...repairProductForUser(card, visibility), brand: visibility.hideBrand ? "" : card.brand,

@@ -391,7 +391,62 @@ test("HTTP endpoints persist supplier priorities & product warnings and route v2
     });
     const woCtxRes = await woCtxPromise;
     assert.equal(woCtxRes.status, 200);
-    assert.equal((await woCtxRes.json()).defaultReasonId, reasonId);
+    const woCtxBody = await woCtxRes.json();
+    assert.equal(woCtxBody.defaultReasonId, reasonId);
+    assert.deepEqual(woCtxBody.orderItems, []);
+    assert.equal(woCtxBody.ordersCheckSupported, false);
+
+    // v29 worker rejects write-off with orderRemovals immediately (503, 0 queued jobs)
+    const customerOrderId1 = randomUUID();
+    const customerOrderId2 = randomUUID();
+    const woV29Reject = await fetch(`${baseUrl}/api/nomenclature/products/${productId}/write-off`, {
+      method: "POST",
+      ...json({
+        organizationId: orgId,
+        warehouseId,
+        cellId: null,
+        quantity: 2,
+        reasonId,
+        supplierId: null,
+        comment: "",
+        orderRemovals: [{ orderId: customerOrderId1, quantity: 1 }],
+      }),
+    });
+    assert.equal(woV29Reject.status, 503);
+    assert.equal((await woV29Reject.json()).code, "stock_unsupported");
+
+    // Validation errors for orderRemovals (400 before queueing)
+    const woOverQty = await fetch(`${baseUrl}/api/nomenclature/products/${productId}/write-off`, {
+      method: "POST",
+      ...json({
+        organizationId: orgId,
+        warehouseId,
+        cellId: null,
+        quantity: 1,
+        reasonId,
+        supplierId: null,
+        comment: "",
+        orderRemovals: [{ orderId: customerOrderId1, quantity: 2 }],
+      }),
+    });
+    assert.equal(woOverQty.status, 400);
+    const woDupOrder = await fetch(`${baseUrl}/api/nomenclature/products/${productId}/write-off`, {
+      method: "POST",
+      ...json({
+        organizationId: orgId,
+        warehouseId,
+        cellId: null,
+        quantity: 2,
+        reasonId,
+        supplierId: null,
+        comment: "",
+        orderRemovals: [
+          { orderId: customerOrderId1, quantity: 1 },
+          { orderId: customerOrderId1, quantity: 1 },
+        ],
+      }),
+    });
+    assert.equal(woDupOrder.status, 400);
 
     const woPostPromise = fetch(`${baseUrl}/api/nomenclature/products/${productId}/write-off`, {
       method: "POST",
@@ -400,6 +455,7 @@ test("HTTP endpoints persist supplier priorities & product warnings and route v2
     const woPostJob = await pollJob();
     assert.equal(woPostJob.options.productEdit.action, "writeOffProduct");
     assert.equal(woPostJob.options.productEdit.quantity, 2);
+    assert.equal(woPostJob.options.productEdit.orderRemovals, undefined);
     await replyJob(woPostJob, {
       productEdit: {
         action: "writeOffProduct",
@@ -417,7 +473,121 @@ test("HTTP endpoints persist supplier priorities & product warnings and route v2
     });
     const woPostRes = await woPostPromise;
     assert.equal(woPostRes.status, 200);
-    assert.equal((await woPostRes.json()).stock, 3);
+    const woPostBody = await woPostRes.json();
+    assert.equal(woPostBody.stock, 3);
+    assert.deepEqual(woPostBody.updatedOrders, []);
+    assert.deepEqual(woPostBody.orderErrors, []);
+
+    // 3c-2. Upgrade worker to v36: write-off-context returns orderItems and write-off removes from selected orders
+    const pollJobV36 = async () => {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const res = await fetch(`${baseUrl}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=36`, {
+          headers: { Authorization: `Bearer ${conn.token}` },
+        });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        if (body.stockRequest) return body.stockRequest;
+        if (body.request) return body.request;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      throw new Error("Timed out waiting for v36 1C worker job");
+    };
+    await fetch(`${baseUrl}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=36`, {
+      headers: { Authorization: `Bearer ${conn.token}` },
+    });
+
+    const woCtxV36Promise = fetch(`${baseUrl}/api/nomenclature/products/${productId}/write-off-context`);
+    const woCtxV36Job = await pollJobV36();
+    await replyJob(woCtxV36Job, {
+      productEdit: {
+        action: "writeOffContext",
+        productId,
+        ok: true,
+        product: {
+          id: productId,
+          name: "Ремень Miles 6PK1200",
+          article: "6PK1200",
+          brand: "Miles",
+          unit: "шт",
+          integerOnly: true,
+          canWriteOff: true,
+        },
+        locations: [sampleLocation],
+        reasons: [{ id: reasonId, name: "Брак", requiresSupplier: false }],
+        defaultReasonId: reasonId,
+        suppliers: [],
+        orderItems: [
+          {
+            orderId: customerOrderId1,
+            orderLabel: "Заказ-наряд НФ-000210 от 12.12.2026",
+            counterpartyName: "Иванов Иван",
+            supplierOrderLabel: "Заказ поставщику ЗП-101 от 10.12.2026",
+            hasSupplierOrder: true,
+            orderQuantity: 2,
+          },
+          {
+            orderId: customerOrderId2,
+            orderLabel: "Заказ покупателя НФ-000215 от 12.12.2026",
+            counterpartyName: "ООО Автопарк",
+            supplierOrderLabel: "Со склада",
+            hasSupplierOrder: false,
+            orderQuantity: 1,
+          },
+        ],
+      },
+    });
+    const woCtxV36Res = await woCtxV36Promise;
+    assert.equal(woCtxV36Res.status, 200);
+    const woCtxV36Body = await woCtxV36Res.json();
+    assert.equal(woCtxV36Body.ordersCheckSupported, true);
+    assert.equal(woCtxV36Body.orderItems.length, 2);
+    assert.equal(woCtxV36Body.orderItems[0].hasSupplierOrder, true);
+
+    const woOrdersPostPromise = fetch(`${baseUrl}/api/nomenclature/products/${productId}/write-off`, {
+      method: "POST",
+      ...json({
+        organizationId: orgId,
+        warehouseId,
+        cellId: null,
+        quantity: 2,
+        reasonId,
+        supplierId: null,
+        comment: "Брак при проверке",
+        orderRemovals: [
+          { orderId: customerOrderId1, quantity: 1 },
+          { orderId: customerOrderId2, quantity: 1 },
+        ],
+      }),
+    });
+    const woOrdersPostJob = await pollJobV36();
+    assert.deepEqual(woOrdersPostJob.options.productEdit.orderRemovals, [
+      { orderId: customerOrderId1, quantity: 1 },
+      { orderId: customerOrderId2, quantity: 1 },
+    ]);
+    await replyJob(woOrdersPostJob, {
+      productEdit: {
+        action: "writeOffProduct",
+        productId,
+        ok: true,
+        documentNumber: "НФНФ-000102",
+        quantity: 2,
+        reasonName: "Брак",
+        organizationName: "ИП Кивасёв",
+        warehouseName: "Основной склад",
+        updatedOrders: [
+          { orderId: customerOrderId1, orderLabel: "Заказ-наряд НФ-000210 от 12.12.2026" },
+        ],
+        orderErrors: ["Заказ покупателя НФ-000215 от 12.12.2026: заблокирован другим пользователем."],
+        replacements: [],
+        stock: 1,
+        stockDetails: { original: 1, replacements: [] },
+      },
+    });
+    const woOrdersPostRes = await woOrdersPostPromise;
+    assert.equal(woOrdersPostRes.status, 200);
+    const woOrdersPostBody = await woOrdersPostRes.json();
+    assert.equal(woOrdersPostBody.updatedOrders.length, 1);
+    assert.equal(woOrdersPostBody.orderErrors.length, 1);
 
     // 3d. POST service-expense
     const sePostPromise = fetch(`${baseUrl}/api/nomenclature/products/${productId}/service-expense`, {

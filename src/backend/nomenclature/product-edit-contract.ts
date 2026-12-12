@@ -249,6 +249,7 @@ export type ProductEditRequest =
     reasonId: string;
     supplierId?: string | null;
     comment: string;
+    orderRemovals?: WriteOffOrderRemovalInput[];
   }
   | { action: "serviceExpenseContext"; productId: string }
   | {
@@ -315,6 +316,25 @@ export interface WriteOffReasonOption {
   id: string;
   name: string;
   requiresSupplier: boolean;
+}
+
+export interface WriteOffOrderItem {
+  orderId: string;
+  orderLabel: string;
+  counterpartyName: string;
+  supplierOrderLabel: string;
+  hasSupplierOrder: boolean;
+  orderQuantity: number;
+}
+
+export interface WriteOffOrderRemovalInput {
+  orderId: string;
+  quantity: number;
+}
+
+export interface WriteOffUpdatedOrder {
+  orderId: string;
+  orderLabel: string;
 }
 
 export interface WriteOffProductMeta {
@@ -528,6 +548,7 @@ export type ProductEditResult =
     reasons?: WriteOffReasonOption[];
     defaultReasonId?: string | null;
     suppliers?: ReferenceOption[];
+    orderItems?: WriteOffOrderItem[];
   }
   | {
     action: "writeOffProduct";
@@ -539,6 +560,8 @@ export type ProductEditResult =
     reasonName?: string;
     organizationName?: string;
     warehouseName?: string;
+    updatedOrders?: WriteOffUpdatedOrder[];
+    orderErrors?: string[];
     replacements?: ReplacementItem[];
     stock?: number;
     stockDetails?: StockDetails;
@@ -1373,9 +1396,10 @@ export function parseWriteOffProductInput(productIdParam: string, body: unknown)
   reasonId: string;
   supplierId: string | null;
   comment: string;
+  orderRemovals: WriteOffOrderRemovalInput[];
 } {
   const productId = parseUuid(productIdParam);
-  const fields = objectFields(body, ["organizationId", "warehouseId", "cellId", "quantity", "reasonId", "supplierId", "comment"]);
+  const fields = objectFields(body, ["organizationId", "warehouseId", "cellId", "quantity", "reasonId", "supplierId", "comment", "orderRemovals"]);
   const organizationId = parseUuid(fields.organizationId);
   const warehouseId = parseUuid(fields.warehouseId);
   const cellId = fields.cellId === undefined || fields.cellId === null || fields.cellId === "" ? null : parseUuid(fields.cellId);
@@ -1387,7 +1411,35 @@ export function parseWriteOffProductInput(productIdParam: string, body: unknown)
   const quantity = Math.round(fields.quantity * 1000) / 1000;
   if (quantity <= 0) throw new NomenclatureError(400, "invalid_write_off", "Укажите количество списания больше нуля.");
   const comment = fields.comment === undefined || fields.comment === null ? "" : text(fields.comment, 300, true);
-  return { productId, organizationId, warehouseId, cellId, quantity, reasonId, supplierId, comment };
+  const orderRemovals: WriteOffOrderRemovalInput[] = [];
+  if (fields.orderRemovals !== undefined && fields.orderRemovals !== null) {
+    if (!Array.isArray(fields.orderRemovals) || fields.orderRemovals.length > 200) {
+      throw new NomenclatureError(400, "invalid_write_off", "Некорректный список заказов для удаления товара.");
+    }
+    const seenOrders = new Set<string>();
+    let totalRemoved = 0;
+    for (const entry of fields.orderRemovals) {
+      const row = objectFields(entry, ["orderId", "quantity"]);
+      const orderId = parseUuid(row.orderId);
+      if (seenOrders.has(orderId)) {
+        throw new NomenclatureError(400, "invalid_write_off", "Один и тот же заказ указан дважды.");
+      }
+      if (typeof row.quantity !== "number" || !Number.isFinite(row.quantity) || row.quantity <= 0 || row.quantity > 1_000_000_000) {
+        throw new NomenclatureError(400, "invalid_write_off", "Укажите количество к удалению из заказа больше нуля.");
+      }
+      const removeQty = Math.round(row.quantity * 1000) / 1000;
+      if (removeQty <= 0) {
+        throw new NomenclatureError(400, "invalid_write_off", "Укажите количество к удалению из заказа больше нуля.");
+      }
+      seenOrders.add(orderId);
+      totalRemoved = Math.round((totalRemoved + removeQty) * 1000) / 1000;
+      orderRemovals.push({ orderId, quantity: removeQty });
+    }
+    if (totalRemoved > quantity) {
+      throw new NomenclatureError(400, "invalid_write_off", "Количество к удалению из заказов превышает количество списания.");
+    }
+  }
+  return { productId, organizationId, warehouseId, cellId, quantity, reasonId, supplierId, comment, orderRemovals };
 }
 
 export function parseServiceExpenseProductInput(productIdParam: string, body: unknown): {
@@ -1512,6 +1564,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "organizations", "warehouses", "receiptDocumentNumber", "quantity", "price", "amount",
     "organizationName", "warehouseName", "prices",
     "reasons", "defaultReasonId", "suppliers", "documentNumber", "reasonName",
+    "orderItems", "updatedOrders", "orderErrors",
     "expenseAccounts", "defaultExpenseAccountId", "directions", "defaultDirectionId",
     "expenseAccountName", "directionName",
   ]);
@@ -1971,7 +2024,35 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     });
     const defaultReasonId = fields.defaultReasonId === undefined || fields.defaultReasonId === null ? null : parseUuid(fields.defaultReasonId);
     const suppliers = fields.suppliers === undefined ? [] : parseReferenceList(fields.suppliers, 500);
-    return { action: "writeOffContext", productId, ok: true, product, locations, reasons, defaultReasonId, suppliers };
+    let orderItems: WriteOffOrderItem[] | undefined;
+    if (fields.orderItems !== undefined) {
+      if (!Array.isArray(fields.orderItems) || fields.orderItems.length > 200) return invalid();
+      orderItems = fields.orderItems.map((entry) => {
+        const o = objectFields(entry, ["orderId", "orderLabel", "counterpartyName", "supplierOrderLabel", "hasSupplierOrder", "orderQuantity"]);
+        if (typeof o.hasSupplierOrder !== "boolean") return invalid();
+        const orderQuantity = nonNegativeNumber(o.orderQuantity, 1e9);
+        if (orderQuantity <= 0) return invalid();
+        return {
+          orderId: parseUuid(o.orderId),
+          orderLabel: text(o.orderLabel, 200, false),
+          counterpartyName: text(o.counterpartyName, 150, true),
+          supplierOrderLabel: text(o.supplierOrderLabel, 250, true),
+          hasSupplierOrder: o.hasSupplierOrder,
+          orderQuantity,
+        };
+      });
+    }
+    return {
+      action: "writeOffContext",
+      productId,
+      ok: true,
+      product,
+      locations,
+      reasons,
+      defaultReasonId,
+      suppliers,
+      ...(orderItems === undefined ? {} : { orderItems }),
+    };
   }
   if (action === "writeOffProduct") {
     if (typeof fields.ok !== "boolean") return invalid();
@@ -1986,6 +2067,19 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
     const quantity = nonNegativeNumber(fields.quantity, 1e9);
     if (quantity <= 0) return invalid();
+    let updatedOrders: WriteOffUpdatedOrder[] | undefined;
+    if (fields.updatedOrders !== undefined) {
+      if (!Array.isArray(fields.updatedOrders) || fields.updatedOrders.length > 200) return invalid();
+      updatedOrders = fields.updatedOrders.map((entry) => {
+        const u = objectFields(entry, ["orderId", "orderLabel"]);
+        return { orderId: parseUuid(u.orderId), orderLabel: text(u.orderLabel, 200, false) };
+      });
+    }
+    let orderErrors: string[] | undefined;
+    if (fields.orderErrors !== undefined) {
+      if (!Array.isArray(fields.orderErrors) || fields.orderErrors.length > 200) return invalid();
+      orderErrors = fields.orderErrors.map((entry) => text(entry, 500, false));
+    }
     return {
       action: "writeOffProduct",
       productId,
@@ -1995,6 +2089,8 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       reasonName: text(fields.reasonName ?? "", 150, true),
       organizationName: text(fields.organizationName ?? "", 150, true),
       warehouseName: text(fields.warehouseName ?? "", 150, true),
+      ...(updatedOrders === undefined ? {} : { updatedOrders }),
+      ...(orderErrors === undefined ? {} : { orderErrors }),
       replacements,
       stock,
       stockDetails,

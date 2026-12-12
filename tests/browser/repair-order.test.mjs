@@ -181,10 +181,14 @@ test("employee opens a single fresh repair order and its allowed supplier orders
       assert.equal((await publishCard(job, product, overrides)).status, 200);
       return (await response).json();
     };
-    const unrestrictedProduct = await openProduct(stock.name, stock);
+    const unrestrictedProduct = await openProduct(stock.name, stock, { canEditProduct: true, canEditReplacements: true });
     assert.equal(unrestrictedProduct.article, stock.article);
+    assert.equal(unrestrictedProduct.canEditProduct, true);
     const productDialog = page.getByRole("dialog", { name: stock.name, exact: true });
     await productDialog.getByText("Рекомендованная закупка").waitFor();
+    assert.equal(await productDialog.locator(".product-card-edit-trigger").isVisible(), true, "Unrestricted user gets product edit button from repair order");
+    assert.equal(await productDialog.locator(".product-card-writeoff-trigger").isVisible(), true, "Unrestricted user gets write-off action from repair order");
+    assert.equal(await productDialog.locator(".product-card-receipt-trigger").isVisible(), true, "Unrestricted user gets receipt action from repair order");
     await productDialog.getByRole("button", { name: "Закрыть", exact: true }).click();
     assert.equal(await dialog.isVisible(), true);
     const waitingRow = goodsTable.getByRole("row", { name: /Подшипник под заказ/ });
@@ -353,7 +357,10 @@ test("employee opens a single fresh repair order and its allowed supplier orders
     const related = { id: randomUUID(), name: "Комплект-замена | Закрытый бренд", article: "PRIVATE-REPLACEMENT", brand: "Закрытый бренд" };
     const limitedProduct = await openProduct("Комплект ГРМ", branded, {
       brand: "Закрытый бренд", stock: 20, stockDetails, replacements: [related],
+      canEditProduct: true, canEditReplacements: true,
     });
+    assert.equal(limitedProduct.canEditProduct, false, "Restricted repair visibility still hides editing");
+    assert.equal(limitedProduct.canEditReplacements, false, "Restricted repair visibility still hides replacement editing");
     assert.equal(limitedProduct.name, "Комплект ГРМ");
     assert.equal(limitedProduct.article, "");
     assert.equal(limitedProduct.brand, "");
