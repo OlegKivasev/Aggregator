@@ -432,6 +432,15 @@ export function createOrderEditorController({
     return false;
   };
 
+  const hasGoodsDiscount = () => {
+    if (stagedNewRows.some((row) => matchPanel(row, "goods") && (row.discountPercent > 0 || row.discountAmount > 0))) return true;
+    for (const upd of stagedCommittedUpdates.values()) {
+      if (matchPanel(upd, "goods") && (upd.discountPercent > 0 || upd.discountAmount > 0)) return true;
+    }
+    if (isAdmin && editingCommittedKey?.startsWith("goods:")) return true;
+    return false;
+  };
+
   const clearFeedback = () => {
     saveError = "";
     saveSuccess = "";
@@ -4003,6 +4012,7 @@ export function createOrderEditorController({
     headerChanged() { clearFeedback(); notifySaveBar(); },
     tabDraftCounts,
     hasEditableRows,
+    hasGoodsDiscount,
     addNewRow,
     getClipboardInfo,
     startPaste,

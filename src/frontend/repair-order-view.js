@@ -945,7 +945,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-numeric repair-order-extra",
         showOnMobile: (row) => row.returnDays !== null,
       }] : []),
-      ...(data.goods.some(hasDiscount) || editor?.isAdmin ? [{
+      ...(data.goods.some(hasDiscount) || editor?.hasGoodsDiscount?.() ? [{
         key: "discount",
         label: "Скидка",
         value: (row) => discount(row, tableMoney),
