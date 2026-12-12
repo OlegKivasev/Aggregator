@@ -1567,7 +1567,9 @@ export function createOrderEditorController({
           tr.append(buildCell(col, index, (!hideArticles && row.article) ? row.article : missingDash, { hideEmptyOnMobile: true }));
         } else if (col.key === "stock") {
           const stockText = typeof row.stock === "number" ? numberFmt.format(row.stock) : missingDash;
-          tr.append(buildCell(col, index, stockText, { hideEmptyOnMobile: true }));
+          const stockCell = buildCell(col, index, stockText, { hideEmptyOnMobile: true });
+          col.decorateCell?.(stockCell, row);
+          tr.append(stockCell);
         } else if (col.key === "performer") {
           const perfContent = canEdit && performers.length > 0
             ? buildPerformerCombobox(row.performerId, (val) => {
@@ -3669,6 +3671,7 @@ export function createOrderEditorController({
       } else {
         const cell = buildCell(col, index, renderDefaultCellValue(col, row) || missingDash);
         if (col.showOnMobile && !col.showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
+        col.decorateCell?.(cell, row);
         tr.append(cell);
       }
     }

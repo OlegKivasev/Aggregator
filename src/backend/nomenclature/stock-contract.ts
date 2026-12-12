@@ -18,7 +18,7 @@ export const stockPageSize = 100;
 export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
-export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; oilSpecs?: OilSpecs }
+export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; stockColor?: string; oilSpecs?: OilSpecs }
 export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; repairStatus?: RepairStatusChangeResult; customers?: CustomersResult; orderEdit?: OrderEditResult }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
@@ -65,7 +65,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
   }
   const identities = new Set<string>();
   const products = data.products.map((value): StockProduct => {
-    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails", "oilSpecs"]);
+    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails", "stockColor", "oilSpecs"]);
     const id = parseUuid(item.id);
     if (identities.has(id) || typeof item.name !== "string" || !item.name.trim() || item.name.length > 500
       || typeof item.article !== "string" || item.article.length > 50
@@ -110,12 +110,17 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     }
     const stockDetails = item.stockDetails === undefined ? undefined : parseStockDetails(item.stockDetails, item.quantity,
       () => { throw new NomenclatureError(400, "invalid_stock", "Некорректная расшифровка остатка."); });
+    const stockColor = item.stockColor === undefined ? undefined
+      : (typeof item.stockColor === "string" && (item.stockColor === "" || /^#[0-9a-fA-F]{6}$/.test(item.stockColor))
+        ? item.stockColor
+        : (() => { throw new NomenclatureError(400, "invalid_stock", "Некорректный цвет индикации остатка."); })());
     const oilSpecs = item.oilSpecs === undefined ? undefined : parseOilSpecsResult(item.oilSpecs,
       () => { throw new NomenclatureError(400, "invalid_stock", "Некорректные допуски масла."); });
     return { id, name: item.name.trim(), article: item.article.trim(), quantity: item.quantity,
       ...(salesCount === undefined ? {} : { salesCount }),
       ...(purchaseRecommendation === undefined ? {} : { purchaseRecommendation }),
       ...(stockDetails === undefined ? {} : { stockDetails }),
+      ...(stockColor === undefined ? {} : { stockColor }),
       ...(oilSpecs === undefined ? {} : { oilSpecs }),
       ...(nameMatches === undefined ? {} : { nameMatches }),
       ...(incoming === undefined ? {} : { incoming }), ...(price === undefined ? {} : { price }) };

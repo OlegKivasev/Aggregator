@@ -2279,3 +2279,9 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .repair-order-table.is-col-resizing {
   user-select: none;
 }
+
+/* Dynamic stock level indication matching 1C АС_НастройкиИндикацииОстатков */
+.repair-order-table tbody td.repair-order-stock.has-stock-indication {
+  background-color: var(--stock-indication-bg) !important;
+  color: #111827;
+}

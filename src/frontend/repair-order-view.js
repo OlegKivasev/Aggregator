@@ -1,6 +1,6 @@
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=1";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
-import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton } from "./product-card.js?v=dw-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
@@ -153,6 +153,7 @@ function lines(columns, rows, title, prependFragment = null, renderRow = null) {
         if (row.awaitingDelivery === true) cell.title = "Ожидает поставки по заказ-наряду";
       }
       cell.append(col.value(row) || missing);
+      col.decorateCell?.(cell, row);
       tr.append(cell);
     }
   }
@@ -897,13 +898,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-article",
         showOnMobile: (row) => Boolean(row.article),
       }]),
-      ...(!isOrder ? [{
-        key: "stock",
-        label: "Остаток",
-        value: (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
-        className: "repair-order-numeric repair-order-stock",
-        headerContent: stockColumnHeader("Остаток"),
-      }] : []),
+      {
+        key: "quantity",
+        label: "Кол-во",
+        value: (row) => number.format(row.quantity),
+        className: "repair-order-numeric repair-order-quantity",
+      },
       {
         key: "price",
         label: "Цена",
@@ -918,12 +918,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         },
         className: "repair-order-numeric repair-order-price",
       },
-      {
-        key: "quantity",
-        label: "Кол-во",
-        value: (row) => number.format(row.quantity),
-        className: "repair-order-numeric repair-order-quantity",
-      },
+      ...(!isOrder ? [{
+        key: "stock",
+        label: "Остаток",
+        value: (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
+        decorateCell: (cell, row) => applyStockIndication(cell, row, row.stock, { allowZeroFallback: true }),
+        className: "repair-order-numeric repair-order-stock",
+        headerContent: stockColumnHeader("Остаток"),
+      }] : []),
       ...(dialog.classList.contains("repair-order--workspace-tab") || (!isOrder && supplySource && data.goods.some(hasIncoming)) ? [{
         key: "incoming",
         label: "К поступлению",

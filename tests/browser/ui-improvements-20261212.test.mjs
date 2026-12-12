@@ -109,8 +109,8 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
       vehicleName: "ГАЗель NEXT | А777АА163",
       responsibleFio: "Сидоров Иван Петрович",
       total: 1300,
-      amountDue: 0,
-      paymentStatus: "paid",
+      amountDue: 650,
+      paymentStatus: "partially_paid",
     };
 
     const customerOrder1 = {
@@ -289,7 +289,8 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
               responsibleFio: "Сидоров Иван Петрович",
               total: 1300,
               goods: [
-                { rowId: "g-1", lineNumber: 1, productId: "prod-1", name: "Фильтр масляный | MANN", article: "W712/75", stock: 7, price: 650, quantity: 2, discountPercent: 0, discountAmount: 0, total: 1300, original: 0, replacement: 0, returnDays: null },
+                { rowId: "g-1", lineNumber: 1, productId: "prod-1", name: "Фильтр масляный | MANN", article: "W712/75", stock: 7, stockColor: "", price: 650, quantity: 2, discountPercent: 0, discountAmount: 0, total: 1300, original: 0, replacement: 0, returnDays: null },
+                { rowId: "g-2", lineNumber: 2, productId: "prod-99", name: "Ролик натяжителя | УАЗ", article: "40911-10080", stock: 0, stockColor: "#ff4d4d", price: 410, quantity: 1, discountPercent: 0, discountAmount: 0, total: 410, original: 0, replacement: 0, returnDays: null },
               ],
               work: [],
               drafts: [],
@@ -467,6 +468,19 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
     await page.locator("#repair-order-goods table.repair-order-table").waitFor({ state: "visible" });
     assert.equal(await page.locator("#repair-order-work-tab").isVisible(), false, "Empty Works tab must be hidden when works=0");
 
+    // Verify 1C column order: Наименование, Артикул, Кол-во, Цена, Остаток, ...
+    const colKeys = await page.locator("#repair-order-goods table.repair-order-table thead th").evaluateAll(
+      (ths) => ths.map((th) => th.dataset.colKey || ""),
+    );
+    assert.deepEqual(colKeys.slice(0, 5), ["name", "article", "quantity", "price", "stock"], "Column order must match 1C screenshot");
+
+    // Verify dynamic stock cell indication (row 2 has stock=0, stockColor=#ff4d4d -> red; row 1 has stock=7 -> not red)
+    const stockCell1 = page.locator("#repair-order-goods table.repair-order-table tbody tr").nth(0).locator("td.repair-order-stock");
+    const stockCell2 = page.locator("#repair-order-goods table.repair-order-table tbody tr").nth(1).locator("td.repair-order-stock");
+    assert.equal(await stockCell1.evaluate((el) => el.classList.contains("has-stock-indication")), false);
+    assert.equal(await stockCell2.evaluate((el) => el.classList.contains("has-stock-indication")), true);
+    assert.equal(await stockCell2.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 77, 77)");
+
     // --- TEST #5: Resize column 'article' in work order, then verify saved width persists in customer order ---
     const resizer = page.locator('#repair-order-goods .ro-col-resizer[data-col-resizer="article"]');
     const box = await resizer.boundingBox();
@@ -499,6 +513,14 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
     await page.locator("#repair-order-goods table.repair-order-table.has-custom-col-widths").waitFor({ state: "visible" });
     const coColWidth = await page.locator('#repair-order-goods col[data-col-key="article"]').evaluate((el) => parseInt(el.style.width, 10));
     assert.ok(Math.abs(coColWidth - widthAfter) <= 2, `Customer order must restore saved column width (${coColWidth} vs ${widthAfter})`);
+
+    // Verify partially_paid payment circle in PC repairs list is half-green / half-empty (no yellow)
+    await page.locator('.dw-section-btn[data-dw-section-id="works"]').click();
+    await page.locator('#dw-section-flyout [data-dw-catalog-id="fn:repairs"]').click();
+    const partialDot = page.locator('.repairs-pc-table .rpc-dot[data-pay="partially_paid"]').first();
+    await partialDot.waitFor({ state: "visible" });
+    const partialBg = await partialDot.evaluate((el) => getComputedStyle(el).backgroundImage);
+    assert.match(partialBg, /rgb\(22, 163, 74\) 50%, rgba\(0, 0, 0, 0\) 50%/, "Partially paid circle must be half-filled green and half-empty (no yellow)");
   } finally {
     await browser?.close();
     await server.close();

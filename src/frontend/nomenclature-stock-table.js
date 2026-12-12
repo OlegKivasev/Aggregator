@@ -1,7 +1,7 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
 import { getCartQuantityForNomenclature } from "./cart-ui.js?v=history-search-1";
-import { stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
 
@@ -265,6 +265,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           const quantityCell = document.createElement("td");
           quantityCell.className = "nomenclature-stock-split nomenclature-stock-split-values";
           quantityCell.append(stockQuantity(product, product.quantity, incomingPopover));
+          applyStockIndication(quantityCell, product, product.quantity, { allowZeroFallback: false });
           row.append(quantityCell);
           const incoming = document.createElement("td");
           incoming.className = "nomenclature-incoming nomenclature-incoming-values";

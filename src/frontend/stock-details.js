@@ -1,5 +1,29 @@
 const quantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const roundQuantity = (value) => Math.round(value * 1000) / 1000;
+const HEX_STOCK_COLOR = /^#[0-9a-f]{6}$/i;
+
+export function resolveStockIndicationColor(row, total, { allowZeroFallback = false } = {}) {
+  if (typeof row?.stockColor === "string") {
+    return HEX_STOCK_COLOR.test(row.stockColor) ? row.stockColor : "";
+  }
+  if (typeof total !== "number" || !Number.isFinite(total)) return "";
+  if (total <= 0) return allowZeroFallback ? "#ff4d4d" : "";
+  if (total <= 1) return "#f8a5a5";
+  if (total <= 2) return "#fbd5d5";
+  return "";
+}
+
+export function applyStockIndication(cell, row, total, options) {
+  if (!cell) return;
+  const color = resolveStockIndicationColor(row, total, options);
+  if (color) {
+    cell.classList.add("has-stock-indication");
+    cell.style.setProperty("--stock-indication-bg", color);
+  } else {
+    cell.classList.remove("has-stock-indication");
+    cell.style.removeProperty("--stock-indication-bg");
+  }
+}
 
 export function stockColumnHeader(label = "Остаток") {
   const fragment = document.createDocumentFragment();

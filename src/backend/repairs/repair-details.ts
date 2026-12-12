@@ -45,7 +45,7 @@ function optionalLineNumber(value: unknown): number | undefined {
 
 function parseGoods(value: unknown) {
   const row = object(value, ["rowId", "lineNumber", "name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
-    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "stockDetails"]);
+    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "stockDetails", "stockColor"]);
   const productId = label(row.productId, 36);
   if (productId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(productId)) invalid();
   if (row.awaitingDelivery !== undefined && typeof row.awaitingDelivery !== "boolean") invalid();
@@ -55,6 +55,8 @@ function parseGoods(value: unknown) {
   const lineNumber = optionalLineNumber(row.lineNumber);
   const stock = row.stock === null ? null : numeric(row.stock);
   const stockDetails = row.stockDetails === undefined ? undefined : parseStockDetails(row.stockDetails, stock ?? invalid(), invalid);
+  const stockColor = row.stockColor === undefined ? undefined
+    : (typeof row.stockColor === "string" && (row.stockColor === "" || /^#[0-9a-fA-F]{6}$/.test(row.stockColor)) ? row.stockColor : invalid());
   const addedAt = optionalIsoDateTime(row.addedAt);
   return {
     ...(rowId ? { rowId } : {}),
@@ -62,6 +64,7 @@ function parseGoods(value: unknown) {
     name: label(row.name), article: label(row.article), productId,
     stock, quantity: numeric(row.quantity), price: numeric(row.price),
     ...(stockDetails === undefined ? {} : { stockDetails }),
+    ...(stockColor === undefined ? {} : { stockColor }),
     original: numeric(row.original), replacement: numeric(row.replacement),
     returnDays: row.returnDays === null ? null : Math.max(0, numeric(row.returnDays)),
     discountPercent: numeric(row.discountPercent), discountAmount: numeric(row.discountAmount),
