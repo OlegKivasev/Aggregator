@@ -24,6 +24,38 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
 
   let prod1Requests = 0;
   let customersRequests = 0;
+  let orderRefreshRequests = 0;
+  const scannedOrderBarcodes = [];
+
+  const simulateHidScan = async (page, keys, { gapMs = 8, targetSelector = null } = {}) => {
+    await page.evaluate(async ({ keys: keyList, gapMs: gap, targetSelector: sel }) => {
+      const target = sel ? document.querySelector(sel) : (document.activeElement || document.body);
+      const isInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+      for (let i = 0; i < keyList.length; i += 1) {
+        const key = keyList[i];
+        const code = key === "Enter" ? "Enter"
+          : key === "Tab" ? "Tab"
+          : key === "F7" ? "F7"
+          : /^[0-9]$/.test(key) ? `Digit${key}`
+          : /^[a-zA-Z]$/.test(key) ? `Key${key.toUpperCase()}`
+          : "";
+        const ev = new KeyboardEvent("keydown", {
+          key,
+          code,
+          bubbles: true,
+          cancelable: true,
+        });
+        const ok = target.dispatchEvent(ev);
+        if (ok && isInput && key.length === 1) {
+          target.value += key;
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (gap > 0 && i < keyList.length - 1) {
+          await new Promise((r) => setTimeout(r, gap));
+        }
+      }
+    }, { keys, gapMs, targetSelector });
+  };
 
   const mockProducts = [
     {
@@ -184,6 +216,100 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
             ],
           },
         });
+      }
+      if (url.pathname === "/api/repairs/refresh" && route.request().method() === "POST") {
+        orderRefreshRequests += 1;
+        const body = route.request().postDataJSON();
+        const docId = body?.documentIds?.[0] || "11111111-1111-4111-8111-111111111111";
+        const isFirst = docId === "11111111-1111-4111-8111-111111111111";
+        const card = isFirst
+          ? {
+            documentId: "11111111-1111-4111-8111-111111111111",
+            number: "НФНФ-002394",
+            date: "2026-11-26T10:15:00",
+            vehicleName: "УАЗ Буханка | Х140СО163",
+            counterpartyName: "«АльтИнвест» ООО",
+            counterpartyId: "cust-1",
+            contractId: "con-1",
+            status: "В работе",
+            responsibleFio: "Булатов Марат Вячеславович",
+            contactPhone: "89649795162",
+            paymentStatus: "payment_required",
+            amountDue: 7160,
+          }
+          : {
+            documentId: docId,
+            number: docId === "33333333-3333-4333-8333-333333333333" ? "НФНФ-002408" : "НФНФ-002401",
+            date: docId === "33333333-3333-4333-8333-333333333333" ? "2026-12-12T09:05:00" : "2026-11-27T11:20:00",
+            vehicleName: docId === "33333333-3333-4333-8333-333333333333" ? "Lada Priora | Н734ОР763" : "Chevrolet Lacetti | Р558НМ763",
+            status: docId === "33333333-3333-4333-8333-333333333333" ? "Готов к отправке" : "Готов к проверке",
+            responsibleFio: docId === "33333333-3333-4333-8333-333333333333" ? "Спитышко Алексей Александрович" : "Кивасёв Олег Владимирович",
+            contactPhone: "89991112233",
+            paymentStatus: "partially_paid",
+            amountDue: 5170,
+          };
+        const goods = isFirst
+          ? [
+            { productId: "prod-1", name: "Трос ручн. торм. пер. 2101-3508068-00 ДААЗ", article: "2101-3508068-00", stock: 0, originalStock: 0, replacementStock: 0, price: 180, quantity: 1, original: 1, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 180, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:05:00Z" },
+            { productId: "prod-2", name: "Цилиндр тормозной задний 2105 | Hofer", article: "HF244185", stock: 7, originalStock: 1, replacementStock: 6, price: 490, quantity: 2, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 980, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:07:00Z" },
+            { productId: "prod-3", name: "Колодки тормозные барабанные 2121 | BM", article: "BS1001", stock: 1, originalStock: 0, replacementStock: 1, price: 1400, quantity: 1, original: 2, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 1400, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:07:00Z" },
+            { productId: "prod-4", name: "Ремкомплект задних тормозных колодок ВАЗ 2101 (набор) ТЗТО", article: "", stock: 8, originalStock: 8, replacementStock: 0, price: 870, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 870, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:08:00Z" },
+            { productId: "prod-5", name: "Гайка М12*10*1.25", article: "", stock: 36, originalStock: 36, replacementStock: 0, price: 40, quantity: 2, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 80, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:30:00Z" },
+            { productId: "prod-6", name: "Р/к полуоси! ВАЗ 2101-2107 | Trialli", article: "CS 768", stock: 0, originalStock: 0, replacementStock: 0, price: 1050, quantity: 2, original: 2, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 2100, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:53:00Z" },
+            { productId: "prod-7", name: "Фильтр масляный ВАЗ 2108-2112 | Fortech", article: "FO-014", stock: 9, originalStock: 9, replacementStock: 0, price: 330, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 10, discountAmount: 33, total: 297, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:55:00Z" },
+            { productId: "prod-8", name: "Антифриз красный G12+ (5кг) | X-FREEZE", article: "430140009", stock: 49, originalStock: 49, replacementStock: 0, price: 1200, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 1200, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:58:00Z" },
+          ]
+          : [
+            { productId: "prod-2", name: "Фильтр масляный MANN W 712/95 | MANN", article: "W71295", stock: 8, originalStock: 8, replacementStock: 0, price: 890, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 890, seller: "Кивасёв Олег Владимирович", addedAt: "2026-12-11T12:00:00Z" },
+          ];
+        const total = goods.reduce((acc, g) => acc + g.total, 0);
+        return route.fulfill({
+          json: {
+            refresh: {
+              id: isFirst ? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" : "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              status: "completed",
+              expiresAt: "2026-12-12T12:00:00Z",
+              repairs: [card],
+              canOpenProductCards: true,
+              canChangeStatus: true,
+              canOpenCustomers: true,
+              canEditPermanent: true,
+              canEditDrafts: true,
+              hasOneCUser: true,
+              details: {
+                customer: card.counterpartyName || card.vehicleName,
+                customerId: card.counterpartyId || "cust-2",
+                contract: isFirst ? "УАЗ Буханка | Х140СО163" : "Основной договор",
+                contractId: card.contractId || "con-1",
+                vin: isFirst ? "XTT390995G1234567" : "",
+                mileage: isFirst ? 148200 : 0,
+                cashPayment: false,
+                total,
+                cardTotal: total,
+                cashTotal: isFirst ? null : Math.round(total * 0.95),
+                paidAmount: 0,
+                discountPercent: 0,
+                discountAmount: 0,
+                goods,
+                work: [],
+                drafts: [],
+              },
+            },
+          },
+        });
+      }
+      if (/^\/api\/repairs\/[a-f0-9-]{36}\/scan-barcode$/i.test(url.pathname) && route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        const barcode = String(body?.barcode || "");
+        scannedOrderBarcodes.push(barcode);
+        const catalog = {
+          "4607024123456": { id: "scan-1", itemType: "goods", name: "Свеча зажигания NGK BKR6E | NGK", article: "BKR6E", stock: 14, price: 420 },
+          "4607024999999": { id: "scan-2", itemType: "goods", name: "Ремень ГРМ Gates 5468XS | GATES", article: "5468XS", stock: 5, price: 1650 },
+          "4607024888888": { id: "scan-3", itemType: "goods", name: "Лампа H7 Osram Original | OSRAM", article: "64210", stock: 22, price: 310 },
+          "4607024777777": { id: "scan-4", itemType: "goods", name: "Щётка стеклоочистителя Bosch Aero | BOSCH", article: "3397007", stock: 7, price: 950 },
+        };
+        const found = catalog[barcode];
+        return route.fulfill({ json: { barcode, items: found ? [found] : [] } });
       }
       if (url.pathname === "/api/repairs/open-orders") {
         return route.fulfill({
@@ -418,6 +544,105 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await page.locator("#repairs-pc-active-rows tr.rpc-row").count(), 1);
     await page.locator("#rpc-filters-reset").click();
     assert.equal(await page.locator("#repairs-pc-active-rows tr.rpc-row").count(), 3);
+
+    // Open Work Order #1 from dense PC table -> opens as FULL NON-MODAL PC WORKSPACE TAB!
+    await page.locator("#repairs-pc-active-rows tr.rpc-row").first().locator(".rpc-link--num").click();
+    await page.locator("dialog.repair-order.repair-order--workspace-tab[open] .repair-order-table").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#dw-sidebar").isVisible(), true);
+    assert.match(await page.locator("#dw-active-title").textContent(), /Заказ-наряд 2394/);
+    assert.equal(await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-scanner-ready").isVisible(), true, "Live scanner-ready badge must be visible for admin");
+
+    const orderGeom = await page.evaluate(() => {
+      const dlg = document.querySelector("dialog.repair-order.repair-order--workspace-tab[open]");
+      const ths = [...dlg.querySelectorAll(".repair-order-table thead th:not(.repair-order-stock)")];
+      const wrappedHeaders = ths.filter((th) => {
+        const range = document.createRange();
+        range.selectNodeContents(th.querySelector("span") || th);
+        const lines = new Set([...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1).map((r) => Math.round(r.top)));
+        return lines.size > 1;
+      }).map((th) => th.textContent.trim());
+      const headerRowHeight = Math.round(dlg.querySelector(".repair-order-table thead tr")?.getBoundingClientRect().height || 0);
+      const rows = [...dlg.querySelectorAll(".repair-order-table tbody tr")];
+      const avgRowHeight = rows.length ? Math.round(rows.reduce((s, r) => s + r.getBoundingClientRect().height, 0) / rows.length) : 0;
+      return {
+        borderRadius: getComputedStyle(dlg).borderRadius,
+        backVisible: getComputedStyle(dlg.querySelector(".repair-order-back")).display !== "none",
+        h2Visible: getComputedStyle(dlg.querySelector("#repair-order-title")).display !== "none",
+        wrappedHeaders,
+        headerRowHeight,
+        avgRowHeight,
+        noOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      };
+    });
+    assert.equal(orderGeom.borderRadius, "0px", "PC Work Order tab must sit flush with 0px border-radius");
+    assert.equal(orderGeom.backVisible, false, "Redundant mobile back link must be hidden on PC tab");
+    assert.equal(orderGeom.h2Visible, false, "Duplicate giant H2 title must be hidden on PC tab");
+    assert.deepEqual(orderGeom.wrappedHeaders, [], `Single-line table headers must not wrap: ${orderGeom.wrappedHeaders.join(", ")}`);
+    assert.ok(orderGeom.headerRowHeight <= 46, `Header row must stay compact, got ${orderGeom.headerRowHeight}px`);
+    assert.ok(orderGeom.avgRowHeight <= 42, `Expected dense 1C-style table rows, got avgRowHeight=${orderGeom.avgRowHeight}px`);
+    assert.equal(orderGeom.noOverflow, true, "PC Work Order tab must not overflow horizontally");
+
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "08-desktop-work-order-tab-1440.png") });
+    }
+
+    // INSTANT HID BARCODE SCAN WITHOUT CLICKING ANY BUTTON:
+    // (a) Immediate beep right after opening the Work Order tab!
+    await simulateHidScan(page, [..."4607024123456", "Enter"], { gapMs: 6 });
+    await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-table tbody", { hasText: "Свеча зажигания NGK BKR6E" }).waitFor({ state: "visible" });
+    assert.equal(scannedOrderBarcodes.at(-1), "4607024123456");
+
+    // (b) Beep with 1C F7 prefix while cursor is inside the order's table search input -> scans cleanly & leaves search empty!
+    const orderSearchSel = 'dialog.repair-order.repair-order--workspace-tab [data-order-table-search="goods"]';
+    await page.locator(orderSearchSel).focus();
+    await simulateHidScan(page, ["F7", ..."4607024999999", "Enter"], { gapMs: 6, targetSelector: orderSearchSel });
+    await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-table tbody", { hasText: "Ремень ГРМ Gates 5468XS" }).waitFor({ state: "visible" });
+    assert.equal(await page.locator(orderSearchSel).inputValue(), "", "Order search input must stay clean after F7 scan");
+
+    // (c) Plain fast beep without F7 while cursor is inside order search input -> restores search input & adds product!
+    await page.locator(orderSearchSel).focus();
+    await simulateHidScan(page, [..."4607024888888", "Enter"], { gapMs: 6, targetSelector: orderSearchSel });
+    await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-table tbody", { hasText: "Лампа H7 Osram Original" }).waitFor({ state: "visible" });
+    assert.equal(await page.locator(orderSearchSel).inputValue(), "", "Order search input must be restored after plain fast HID scan");
+
+    // Return to Заказ-наряды list via left sidebar -> Work Order #1 stays open with unsaved edits in group!
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"] .dw-open-tab__main').click();
+    await page.locator("#repairs-pc-active-rows tr.rpc-row").nth(1).waitFor({ state: "visible" });
+    assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"] .dw-open-tab__count').textContent(), "2");
+
+    // Open Work Order #2 -> now Заказ-наряды group has 3 items (list + 2 orders)!
+    await page.locator('#repairs-pc-active-rows tr.rpc-row[data-repair-document-id="22222222-2222-4222-8222-222222222222"] .rpc-link--num').click();
+    await page.locator("dialog.repair-order.repair-order--workspace-tab[open] .repair-order-table").waitFor({ state: "visible" });
+    assert.match(await page.locator("#dw-active-title").textContent(), /Заказ-наряд 2401/);
+    assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"] .dw-open-tab__count').textContent(), "3");
+
+    // Hover over Заказ-наряды tab -> grouped hover popover shows Список first, then both open orders!
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"]').hover();
+    await page.locator("#dw-tab-group-popover:not([hidden])").waitFor({ state: "visible" });
+    const repairsGroupTitles = await page.locator("#dw-tab-group-popover .dw-group-popover__item-title").allTextContents();
+    assert.equal(repairsGroupTitles[0], "Заказ-наряды (список)");
+    assert.ok(repairsGroupTitles.some((t) => /Заказ-наряд 2394/.test(t)), `Expected order 2394 in group popover: ${repairsGroupTitles}`);
+    assert.ok(repairsGroupTitles.some((t) => /Заказ-наряд 2401/.test(t)), `Expected order 2401 in group popover: ${repairsGroupTitles}`);
+
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "09-desktop-orders-hover-group-1440.png") });
+    }
+
+    // Switch back to Order #1 via hover popover -> 0 extra 1C refresh requests AND all 3 scanned items preserved!
+    const refreshReqsBefore = orderRefreshRequests;
+    await page.locator("#dw-tab-group-popover .dw-group-popover__item", { hasText: "Заказ-наряд 2394" }).click();
+    assert.match(await page.locator("#dw-active-title").textContent(), /Заказ-наряд 2394/);
+    assert.equal(orderRefreshRequests, refreshReqsBefore, "Switching to already-open Work Order tab must trigger 0 extra 1C requests");
+    await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-table tbody", { hasText: "Свеча зажигания NGK BKR6E" }).waitFor({ state: "visible" });
+
+    // Closing dirty Work Order #1 via topbar × triggers inline dirty confirmation -> discard closes cleanly!
+    await page.locator("#dw-close-active-tab").click();
+    await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-dirty-confirm:not([hidden])").waitFor({ state: "visible" });
+    await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-dirty-confirm__discard").click();
+    // Auto-returns to remaining open Work Order #2 -> close it cleanly via topbar × -> returns to Заказ-наряды list!
+    assert.match(await page.locator("#dw-active-title").textContent(), /Заказ-наряд 2401/);
+    await page.locator("#dw-close-active-tab").click();
+    await page.locator("#repairs-pc-active-rows tr.rpc-row").first().waitFor({ state: "visible" });
 
     // Switch to Заказы покупателя -> verify dense PC table with Юр/Физ groups!
     await page.locator('#repairs-mode-switch [data-repairs-mode="orders"]').click();

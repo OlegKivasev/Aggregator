@@ -131,28 +131,33 @@ export function createHidBarcodeScanner({
     f7PrefixAt = 0;
   };
 
-  const isContextAllowed = (target) => {
-    if (!isActive()) return { allowed: false, inSearch: false };
+  const resolveSearchInput = () => {
+    const el = typeof searchInput === "function" ? searchInput() : searchInput;
+    return el instanceof Element ? el : null;
+  };
 
-    // Ignore when settings drawer or camera/modal dialogs are open,
-    // except when the only open dialog is the idle (view-only) product card.
+  const isContextAllowed = (target) => {
+    if (!isActive()) return { allowed: false, inSearch: false, searchEl: null };
+
+    // Ignore when settings drawer or blocking modal dialogs are open.
     const settingsDrawer = document.querySelector("#settings-drawer");
-    if (settingsDrawer && !settingsDrawer.hidden) return { allowed: false, inSearch: false };
+    if (settingsDrawer && !settingsDrawer.hidden) return { allowed: false, inSearch: false, searchEl: null };
 
     const openDialogs = [...document.querySelectorAll("dialog[open]")];
     if (openDialogs.length > 0) {
-      if (openDialogs.length > 1) return { allowed: false, inSearch: false };
-      if (!canScanWhenDialogOpen?.(openDialogs[0])) return { allowed: false, inSearch: false };
+      const blocked = openDialogs.some((openDialog) => !canScanWhenDialogOpen?.(openDialog));
+      if (blocked) return { allowed: false, inSearch: false, searchEl: null };
     }
 
     const activeElement = target instanceof Element ? target : document.activeElement;
-    if (searchInput && activeElement === searchInput) {
-      return { allowed: true, inSearch: true };
+    const currentSearch = resolveSearchInput();
+    if (currentSearch && activeElement === currentSearch) {
+      return { allowed: true, inSearch: true, searchEl: currentSearch };
     }
     if (isEditableElement(activeElement)) {
-      return { allowed: false, inSearch: false };
+      return { allowed: false, inSearch: false, searchEl: null };
     }
-    return { allowed: true, inSearch: false };
+    return { allowed: true, inSearch: false, searchEl: null };
   };
 
   const finishScan = (rawCode, wasInSearch, previousSearchValue) => {
@@ -190,7 +195,7 @@ export function createHidBarcodeScanner({
       f7PrefixAt = ts;
       lastKeyAt = ts;
       inSearchInput = ctx.inSearch;
-      if (ctx.inSearch && searchInput) searchValueBeforeBurst = searchInput.value;
+      if (ctx.inSearch && ctx.searchEl) searchValueBeforeBurst = ctx.searchEl.value;
       return;
     }
 
@@ -230,7 +235,7 @@ export function createHidBarcodeScanner({
       clearF7Timer();
       buffer = ch;
       inSearchInput = ctx.inSearch;
-      searchValueBeforeBurst = ctx.inSearch && searchInput ? searchInput.value : "";
+      searchValueBeforeBurst = ctx.inSearch && ctx.searchEl ? ctx.searchEl.value : "";
       allFast = true;
       firstKeyAt = ts;
       if (!hasActiveF7) f7PrefixAt = 0;

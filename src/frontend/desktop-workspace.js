@@ -5,6 +5,13 @@ import {
   getDesktopProductCards,
   suspendActiveDesktopProductCard,
 } from "./product-card.js?v=dw-2";
+import {
+  activateDesktopRepairOrder,
+  closeDesktopRepairOrder,
+  exitDesktopRepairOrderHost,
+  getDesktopRepairOrders,
+  suspendActiveDesktopRepairOrder,
+} from "./repair-order-view.js?v=dw-6";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
@@ -540,11 +547,14 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   // Workspace open-tabs & view state
   let openFunctions = [];
-  let activeView = "function"; // "function" | "home" | "card"
+  let activeView = "function"; // "function" | "home" | "card" | "order"
   let activeFunctionKey = getCurrentFunction?.() || "markup";
   let lastFunctionKey = activeFunctionKey;
   let activeCardKey = null;
   let productCards = [];
+  let activeOrderKey = null;
+  let repairOrders = [];
+  let returnOrderKeyAfterCard = null;
   const scrollByFunction = new Map();
   let favorites = new Set();
   let recentIds = [];
@@ -693,6 +703,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   productCardHost.id = "dw-product-card-host";
   productCardHost.hidden = true;
 
+  const orderHost = el("div", "dw-order-host");
+  orderHost.id = "dw-order-host";
+  orderHost.hidden = true;
+
   // 3b. Split View Controls (slim pane bar + draggable resizer + drag-drop zone overlay)
   const splitBar = el("div", "dw-split-bar");
   splitBar.id = "dw-split-bar";
@@ -722,7 +736,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     splitDropOverlay.append(target);
   }
 
-  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost);
+  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost, orderHost);
   document.body.append(splitDropOverlay);
 
   // 4. Section Flyout Panel (1C-style — opens for the clicked static section: Продажи / Закупки / Склад / Работы / Подбор / Персонал)
@@ -879,6 +893,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function getPaneElement(pane) {
     if (!pane) return null;
     if (pane.kind === "card") return productCardHost;
+    if (pane.kind === "order") return orderHost;
     const meta = FUNCTION_META[pane.key];
     return meta ? document.getElementById(meta.sectionId) : null;
   }
@@ -889,11 +904,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const card = productCards.find((c) => c.key === pane.key);
       return card ? card.title : "Карточка номенклатуры";
     }
+    if (pane.kind === "order") {
+      const ord = repairOrders.find((o) => o.key === pane.key);
+      return ord ? ord.fullTitle : "Заказ-наряд";
+    }
     return getTabDisplay(pane.key).title;
   }
 
   function getCurrentPaneRef() {
     if (activeView === "card" && activeCardKey) return { kind: "card", key: activeCardKey };
+    if (activeView === "order" && activeOrderKey) return { kind: "order", key: activeOrderKey };
     if (activeView === "function" && activeFunctionKey) return { kind: "function", key: activeFunctionKey };
     return null;
   }
@@ -976,6 +996,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     hideAllFunctionSections();
     homeView.hidden = true;
     productCardHost.hidden = true;
+    orderHost.hidden = true;
     clearSplitPaneAttributes();
 
     elA.hidden = false;
@@ -1008,6 +1029,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           activateFunction(pane.key);
         } else if (pane.kind === "card") {
           activateDesktopProductCard(pane.key);
+        } else if (pane.kind === "order") {
+          activateDesktopRepairOrder(pane.key);
         }
       }
       splitState = { direction, primary: primaryPane, secondary: secondaryPane, ratio: 0.5 };
@@ -1015,6 +1038,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         activeView = "function";
         activeFunctionKey = primaryPane.key;
         lastFunctionKey = primaryPane.key;
+      } else if (primaryPane.kind === "order") {
+        activeView = "order";
+        activeOrderKey = primaryPane.key;
       } else {
         activeView = "card";
         activeCardKey = primaryPane.key;
@@ -1034,6 +1060,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     clearSplitPaneAttributes();
     if (target?.kind === "card" && productCards.some((c) => c.key === target.key)) {
       focusCardTab(target.key, { pushHistory: false });
+    } else if (target?.kind === "order" && repairOrders.some((o) => o.key === target.key)) {
+      focusOrderTab(target.key, { pushHistory: false });
     } else if (target?.kind === "function" && isFunctionAllowed(target.key)) {
       focusFunctionTab(target.key, { pushHistory: false });
     } else if (openFunctions.length) {
@@ -1096,6 +1124,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       activeTitleEl.title = label;
       return;
     }
+    if (activeView === "order" && activeOrderKey) {
+      const ord = repairOrders.find((o) => o.key === activeOrderKey);
+      const label = ord ? `${ord.fullTitle}${ord.subtitle ? ` · ${ord.subtitle}` : ""}` : "Заказ-наряд";
+      activeTitleEl.textContent = label;
+      activeTitleEl.title = label;
+      return;
+    }
     const display = getTabDisplay(activeFunctionKey);
     const full = display.tag ? `${display.title} · ${display.tag}` : display.title;
     activeTitleEl.textContent = full;
@@ -1114,7 +1149,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function renderStaticSections() {
     const allowed = getAllowedSections();
     const isSingle = functionLayout.classList.contains("function-layout--single");
-    sidebar.hidden = isSingle && productCards.length === 0;
+    sidebar.hidden = isSingle && productCards.length === 0 && repairOrders.length === 0;
 
     const fragment = document.createDocumentFragment();
     for (const sec of allowed) {
@@ -1163,6 +1198,35 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           onSelect: () => focusCardTab(card.key),
           onClose: () => closeCardTab(card.key),
         });
+      }
+      return items;
+    }
+
+    if (functionKey === "repairs") {
+      if (repairOrders.length) {
+        items.push({
+          kind: "list",
+          title: "Заказ-наряды (список)",
+          subtitle: "Активные, заказы покупателя, архив",
+          icon: "works",
+          isActive: activeView === "function" && activeFunctionKey === "repairs",
+          onSelect: () => focusFunctionTab("repairs"),
+        });
+        for (const ord of repairOrders) {
+          items.push({
+            kind: "order",
+            orderKey: ord.key,
+            title: ord.title,
+            subtitle: ord.isDirty
+              ? `Не сохранено · ${ord.subtitle || ord.number}`
+              : (ord.subtitle || ord.status || ord.number || "Документ 1С"),
+            icon: "document",
+            hasDraft: ord.isDirty,
+            isActive: activeView === "order" && activeOrderKey === ord.key,
+            onSelect: () => focusOrderTab(ord.key),
+            onClose: () => closeOrderTab(ord.key),
+          });
+        }
       }
       return items;
     }
@@ -1343,17 +1407,22 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (productCards.length && !renderedKeys.includes("nomenclature") && isFunctionAllowed("nomenclature")) {
       renderedKeys.push("nomenclature");
     }
+    if (repairOrders.length && !renderedKeys.includes("repairs") && isFunctionAllowed("repairs")) {
+      renderedKeys.push("repairs");
+    }
 
     for (const key of renderedKeys) {
       if (!isFunctionAllowed(key)) continue;
       const isNomGroup = key === "nomenclature";
+      const isRepairsGroup = key === "repairs";
       const isAct = (activeView === "function" && activeFunctionKey === key)
-        || (isNomGroup && activeView === "card" && Boolean(activeCardKey));
+        || (isNomGroup && activeView === "card" && Boolean(activeCardKey))
+        || (isRepairsGroup && activeView === "order" && Boolean(activeOrderKey));
       const display = getTabDisplay(key);
       const groupItems = getGroupItemsForFunction(key);
       const groupCount = groupItems.length > 1 ? groupItems.length : 0;
 
-      // Active subtitle: if viewing a product card inside Номенклатура, show that card's title right on the grouped row!
+      // Active subtitle: if viewing a product card inside Номенклатура or an order inside Заказ-наряды, show its title right on the grouped row!
       let subtitleText = display.tag || "";
       let hasDraft = false;
       if (isNomGroup && productCards.length) {
@@ -1367,6 +1436,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           subtitleText = `Открыт товар: ${truncateLabel(productCards[0].title, 22)}`;
         } else if (!subtitleText && productCards.length > 1) {
           subtitleText = `Открыто товаров: ${productCards.length}`;
+        }
+      } else if (isRepairsGroup && repairOrders.length) {
+        hasDraft = repairOrders.some((o) => o.isDirty);
+        const activeOrd = activeView === "order"
+          ? repairOrders.find((o) => o.key === activeOrderKey)
+          : repairOrders[repairOrders.length - 1];
+        if (activeView === "order" && activeOrd) {
+          subtitleText = activeOrd.subtitle
+            ? `${activeOrd.title} · ${truncateLabel(activeOrd.subtitle, 18)}`
+            : activeOrd.title;
+        } else if (!subtitleText && repairOrders.length === 1) {
+          subtitleText = `Открыт: ${truncateLabel(repairOrders[0].title, 22)}`;
+        } else if (!subtitleText && repairOrders.length > 1) {
+          subtitleText = `Открыто документов: ${repairOrders.length}`;
         }
       }
 
@@ -1449,12 +1532,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       clearSplitPaneAttributes();
     }
     const wasCard = activeView === "card";
-    if (!wasCard) saveCurrentScroll();
+    const wasOrder = activeView === "order";
+    if (!wasCard && !wasOrder) saveCurrentScroll();
 
     activeView = "home";
     activeCardKey = null;
+    activeOrderKey = null;
     if (wasCard) suspendActiveDesktopProductCard();
+    if (wasOrder) suspendActiveDesktopRepairOrder();
     productCardHost.hidden = true;
+    orderHost.hidden = true;
     hideAllFunctionSections();
     homeView.hidden = false;
     renderHomeView();
@@ -1478,13 +1565,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       }
     }
     const wasCard = activeView === "card";
-    if (!wasCard) saveCurrentScroll();
+    const wasOrder = activeView === "order";
+    if (!wasCard && !wasOrder) saveCurrentScroll();
 
     homeView.hidden = true;
     productCardHost.hidden = true;
+    orderHost.hidden = true;
     activeView = "function";
     activeCardKey = null;
+    activeOrderKey = null;
     if (wasCard) suspendActiveDesktopProductCard();
+    if (wasOrder) suspendActiveDesktopRepairOrder();
     activeFunctionKey = functionKey;
     lastFunctionKey = functionKey;
 
@@ -1504,14 +1595,58 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function focusCardTab(cardKey, { pushHistory = true } = {}) {
     if (!activeMode || !cardKey) return;
     hideGroupPopover();
+    if (splitState) {
+      const inSplit = (splitState.primary.kind === "card" && splitState.primary.key === cardKey)
+        || (splitState.secondary.kind === "card" && splitState.secondary.key === cardKey);
+      if (!inSplit) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      } else {
+        syncSplitDom();
+        return;
+      }
+    }
+    const wasOrder = activeView === "order";
     if (activeView === "function") saveCurrentScroll();
     homeView.hidden = true;
+    orderHost.hidden = true;
     hideAllFunctionSections();
-    productCardHost.hidden = false;
     activeView = "card";
     activeCardKey = cardKey;
+    activeOrderKey = null;
+    if (wasOrder) suspendActiveDesktopRepairOrder();
+    productCardHost.hidden = false;
     activateDesktopProductCard(cardKey);
     if (pushHistory) pushNavHistory({ view: "card", key: cardKey });
+    renderOpenTabs();
+  }
+
+  function focusOrderTab(orderKey, { pushHistory = true } = {}) {
+    if (!activeMode || !orderKey) return;
+    hideGroupPopover();
+    if (splitState) {
+      const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === orderKey)
+        || (splitState.secondary.kind === "order" && splitState.secondary.key === orderKey);
+      if (!inSplit) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      } else {
+        syncSplitDom();
+        return;
+      }
+    }
+    const wasCard = activeView === "card";
+    if (activeView === "function") saveCurrentScroll();
+    homeView.hidden = true;
+    productCardHost.hidden = true;
+    hideAllFunctionSections();
+    activeView = "order";
+    activeOrderKey = orderKey;
+    activeCardKey = null;
+    if (wasCard) suspendActiveDesktopProductCard();
+    orderHost.hidden = false;
+    activateDesktopRepairOrder(orderKey);
+    if (pushHistory) pushNavHistory({ view: "order", key: orderKey });
     renderOpenTabs();
   }
 
@@ -1548,6 +1683,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         if (idx >= 0) openFunctions.splice(idx, 1);
         persistState();
         if (survivor.kind === "card") focusCardTab(survivor.key);
+        else if (survivor.kind === "order") focusOrderTab(survivor.key);
         else focusFunctionTab(survivor.key);
         return;
       }
@@ -1557,12 +1693,25 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         closeDesktopProductCard(card.key);
       }
     }
+    if (functionKey === "repairs" && repairOrders.length) {
+      for (const ord of [...repairOrders]) {
+        closeDesktopRepairOrder(ord.key);
+      }
+      if (getDesktopRepairOrders().orders.length > 0) {
+        // Dirty order prompted user confirmation — keep tab open
+        return;
+      }
+    }
     const idx = openFunctions.indexOf(functionKey);
     if (idx >= 0) openFunctions.splice(idx, 1);
     scrollByFunction.delete(functionKey);
     persistState();
 
-    if ((activeView === "function" && activeFunctionKey === functionKey) || (functionKey === "nomenclature" && activeView === "card")) {
+    if (
+      (activeView === "function" && activeFunctionKey === functionKey)
+      || (functionKey === "nomenclature" && activeView === "card")
+      || (functionKey === "repairs" && activeView === "order")
+    ) {
       const nextKey = openFunctions[idx] || openFunctions[idx - 1] || null;
       if (nextKey) focusFunctionTab(nextKey);
       else showHomeView();
@@ -1588,9 +1737,14 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
   }
 
+  function closeOrderTab(orderKey) {
+    closeDesktopRepairOrder(orderKey);
+  }
+
   function closeOtherTabs(target) {
     const keepFn = target.kind === "function" ? target.key : null;
     const keepCard = target.kind === "card" ? target.key : null;
+    const keepOrder = target.kind === "order" ? target.key : null;
     openFunctions = keepFn ? openFunctions.filter((k) => k === keepFn) : [];
     for (const key of [...scrollByFunction.keys()]) {
       if (key !== keepFn) scrollByFunction.delete(key);
@@ -1598,9 +1752,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     for (const card of [...productCards]) {
       if (card.key !== keepCard) closeDesktopProductCard(card.key);
     }
+    for (const ord of [...repairOrders]) {
+      if (ord.key !== keepOrder) closeDesktopRepairOrder(ord.key);
+    }
     persistState();
     if (keepFn) focusFunctionTab(keepFn);
     else if (keepCard) focusCardTab(keepCard);
+    else if (keepOrder) focusOrderTab(keepOrder);
     else showHomeView();
   }
 
@@ -1610,8 +1768,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     for (const card of [...productCards]) {
       closeDesktopProductCard(card.key);
     }
+    for (const ord of [...repairOrders]) {
+      closeDesktopRepairOrder(ord.key);
+    }
     persistState();
-    showHomeView();
+    if (getDesktopRepairOrders().orders.length === 0) {
+      showHomeView();
+    }
   }
 
   function navigateHistory(delta) {
@@ -1625,6 +1788,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         showHomeView({ pushHistory: false });
       } else if (entry.view === "card" && productCards.some((c) => c.key === entry.key)) {
         focusCardTab(entry.key, { pushHistory: false });
+      } else if (entry.view === "order" && repairOrders.some((o) => o.key === entry.key)) {
+        focusOrderTab(entry.key, { pushHistory: false });
       } else if (entry.view === "function" && entry.key && isFunctionAllowed(entry.key)) {
         focusFunctionTab(entry.key, { pushHistory: false });
       }
@@ -1882,6 +2047,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const q = query.trim().toLowerCase();
     const items = [];
 
+    for (const ord of repairOrders) {
+      const text = `${ord.fullTitle} ${ord.subtitle || ""} ${ord.number || ""} заказ наряд покупателя`.toLowerCase();
+      if (q && !text.includes(q)) continue;
+      items.push({
+        id: `order:${ord.key}`,
+        title: ord.fullTitle,
+        subtitle: ord.subtitle ? `Открытый документ · ${ord.subtitle}` : "Открытый заказ-наряд",
+        icon: "document",
+        badge: ord.isDirty ? "Не сохр." : "Открыт",
+        run: () => focusOrderTab(ord.key),
+      });
+    }
+
     for (const card of productCards) {
       const text = `${card.title} ${card.subtitle || ""} карточка номенклатура`.toLowerCase();
       if (q && !text.includes(q)) continue;
@@ -1978,7 +2156,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function openContextMenu(target, clientX, clientY) {
     contextTarget = target;
-    const totalCount = openFunctions.length + productCards.length;
+    const totalCount = openFunctions.length + productCards.length + repairOrders.length;
     const actions = [];
     if (target.kind === "function") {
       const favId = `fn:${target.key}`;
@@ -2070,7 +2248,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     if (nextActiveCard) {
       hideGroupPopover();
+      if (splitState) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      }
       if (activeView === "function") saveCurrentScroll();
+      if (activeView === "order") {
+        returnOrderKeyAfterCard = activeOrderKey;
+        activeOrderKey = null;
+        orderHost.hidden = true;
+        suspendActiveDesktopRepairOrder();
+      } else {
+        returnOrderKeyAfterCard = null;
+      }
       activeView = "card";
       activeCardKey = nextActiveCard;
       homeView.hidden = true;
@@ -2078,9 +2268,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       productCardHost.hidden = false;
       pushNavHistory({ view: "card", key: nextActiveCard });
     } else if (activeView === "card") {
-      // Active product card was closed or minimized -> return cleanly to previous open form tab
+      // Active product card was closed or minimized -> return cleanly to Work Order or previous open form tab
       activeCardKey = null;
       productCardHost.hidden = true;
+      const backOrderKey = returnOrderKeyAfterCard;
+      returnOrderKeyAfterCard = null;
+      if (backOrderKey && repairOrders.some((o) => o.key === backOrderKey)) {
+        focusOrderTab(backOrderKey, { pushHistory: false });
+        return;
+      }
       if (lastFunctionKey && openFunctions.includes(lastFunctionKey) && isFunctionAllowed(lastFunctionKey)) {
         activeView = "function";
         activeFunctionKey = lastFunctionKey;
@@ -2098,6 +2294,81 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   };
 
   document.addEventListener("aggregator-product-card-change", handleProductCardChange);
+
+  // --- Sync with Work Order / Customer Order Tab Lifecycle ---
+
+  const handleRepairOrderChange = (event) => {
+    const snap = event?.detail || getDesktopRepairOrders();
+    repairOrders = Array.isArray(snap.orders) ? snap.orders : [];
+    const nextActiveOrder = snap.activeKey || null;
+
+    if (!activeMode) return;
+
+    if (nextActiveOrder) {
+      hideGroupPopover();
+      if (splitState && !splitSyncing) {
+        const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === nextActiveOrder)
+          || (splitState.secondary.kind === "order" && splitState.secondary.key === nextActiveOrder);
+        if (!inSplit) {
+          splitState = null;
+          clearSplitPaneAttributes();
+        } else {
+          activeOrderKey = nextActiveOrder;
+          syncSplitDom();
+          renderStaticSections();
+          renderOpenTabs();
+          return;
+        }
+      }
+      if (activeView === "function") saveCurrentScroll();
+      if (activeView === "card") {
+        activeCardKey = null;
+        productCardHost.hidden = true;
+        suspendActiveDesktopProductCard();
+      }
+      activeView = "order";
+      activeOrderKey = nextActiveOrder;
+      homeView.hidden = true;
+      hideAllFunctionSections();
+      orderHost.hidden = false;
+      if (isFunctionAllowed("repairs") && !openFunctions.includes("repairs")) {
+        openFunctions.push("repairs");
+      }
+      pushNavHistory({ view: "order", key: nextActiveOrder });
+    } else if (activeView === "order") {
+      // Active order was closed -> return to another open order or repairs list
+      activeOrderKey = null;
+      orderHost.hidden = true;
+      if (splitState) {
+        const survivor = splitState.primary.kind === "order" ? splitState.secondary : splitState.primary;
+        exitSplit(survivor);
+        return;
+      }
+      if (repairOrders.length) {
+        focusOrderTab(repairOrders[repairOrders.length - 1].key, { pushHistory: false });
+        return;
+      }
+      if (isFunctionAllowed("repairs")) {
+        focusFunctionTab("repairs", { pushHistory: false });
+        return;
+      }
+      if (lastFunctionKey && openFunctions.includes(lastFunctionKey) && isFunctionAllowed(lastFunctionKey)) {
+        focusFunctionTab(lastFunctionKey, { pushHistory: false });
+        return;
+      }
+      if (openFunctions.length) {
+        focusFunctionTab(openFunctions[openFunctions.length - 1], { pushHistory: false });
+        return;
+      }
+      showHomeView({ pushHistory: false });
+      return;
+    }
+
+    renderStaticSections();
+    renderOpenTabs();
+  };
+
+  document.addEventListener("aggregator-repair-order-change", handleRepairOrderChange);
 
   // --- Event Listeners ---
 
@@ -2138,6 +2409,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       return;
     }
     if (activeView === "card" && activeCardKey) closeCardTab(activeCardKey);
+    else if (activeView === "order" && activeOrderKey) closeOrderTab(activeOrderKey);
     else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
   });
 
@@ -2399,7 +2671,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (!activeMode) return;
     const authScreen = document.getElementById("auth-screen");
     if (authScreen && !authScreen.hidden) return;
-    const hasModal = Boolean(document.querySelector("dialog[open]:not(.product-card--workspace-tab)"));
+    const hasModal = Boolean(document.querySelector("dialog[open]:not(.product-card--workspace-tab):not(.repair-order--workspace-tab)"));
 
     const keyLower = event.key.toLowerCase();
     if ((event.ctrlKey || event.metaKey) && !event.altKey && (keyLower === "k" || event.code === "KeyK")) {
@@ -2425,6 +2697,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (activeView === "card" && activeCardKey) {
         event.preventDefault();
         closeCardTab(activeCardKey);
+      } else if (activeView === "order" && activeOrderKey) {
+        event.preventDefault();
+        closeOrderTab(activeOrderKey);
       } else if (activeView === "function" && activeFunctionKey) {
         event.preventDefault();
         closeFunctionTab(activeFunctionKey);
@@ -2471,6 +2746,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     syncNomenclatureContext();
     syncCustomersContext();
     productCards = getDesktopProductCards().cards;
+    repairOrders = getDesktopRepairOrders().orders;
     renderStaticSections();
     renderOpenTabs();
     if (!homeView.hidden) renderHomeView();
@@ -2506,11 +2782,14 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       closeContextMenu();
       closePalette();
       exitDesktopProductCardHost();
+      exitDesktopRepairOrderHost();
       productCardHost.hidden = true;
+      orderHost.hidden = true;
       if (activeView !== "function") {
         homeView.hidden = true;
         activeView = "function";
         activeCardKey = null;
+        activeOrderKey = null;
         const fallback = (lastFunctionKey && isFunctionAllowed(lastFunctionKey))
           ? lastFunctionKey
           : Object.keys(FUNCTION_META).find(isFunctionAllowed);
@@ -2541,12 +2820,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (activeMode && activeView === "card") {
         suspendActiveDesktopProductCard();
       }
+      if (activeMode && activeView === "order") {
+        suspendActiveDesktopRepairOrder();
+      }
       activeFunctionKey = name;
       lastFunctionKey = name;
       activeView = "function";
       activeCardKey = null;
+      activeOrderKey = null;
       homeView.hidden = true;
       productCardHost.hidden = true;
+      orderHost.hidden = true;
       if (!openFunctions.includes(name) && isFunctionAllowed(name)) {
         openFunctions.push(name);
       }

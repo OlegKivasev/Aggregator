@@ -283,8 +283,8 @@ function createView() {
   const isDesktopTabMode = () => {
     if (!document.documentElement.classList.contains("desktop-workspace")) return false;
     if (!document.getElementById("dw-product-card-host")) return false;
-    // If another modal <dialog> (e.g. work order or supplier order) is open, open product card as a modal on top of it.
-    if (document.querySelector("dialog[open]:not(.product-card)")) return false;
+    // If another blocking modal <dialog> (e.g. supplier order or classic modal work order) is open, open product card as a modal on top of it.
+    if (document.querySelector("dialog[open]:not(.product-card):not(.repair-order--workspace-tab)")) return false;
     return true;
   };
 

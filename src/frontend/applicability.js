@@ -5,13 +5,13 @@ import { applicabilityFileMaxBytes, decodeApplicabilityFile, parseApplicabilityF
 import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapRepairs } from "./repairs-ui.js?v=dw-5";
-import { bootstrapNomenclature } from "./nomenclature-ui.js?v=hid-scan-2";
+import { bootstrapRepairs } from "./repairs-ui.js?v=dw-6";
+import { bootstrapNomenclature } from "./nomenclature-ui.js?v=dw-6";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=supplier-export-2";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-4";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-5";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-6";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
