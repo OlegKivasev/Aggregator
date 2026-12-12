@@ -74,8 +74,10 @@ test("replacements contract validates inputs and 1C responses strictly", () => {
       canEditReplacements: true,
     },
   });
-  const repairCard = productCardForRepair(cardResult, { hideArticle: false, hideBrand: false });
-  assert.equal(repairCard.data.canEditReplacements, false);
+  const unrestrictedRepairCard = productCardForRepair(cardResult, { hideArticle: false, hideBrand: false });
+  assert.equal(unrestrictedRepairCard.data.canEditReplacements, true);
+  const restrictedRepairCard = productCardForRepair(cardResult, { hideArticle: true, hideBrand: false });
+  assert.equal(restrictedRepairCard.data.canEditReplacements, false);
 });
 
 test("interchangeable HTTP routes enforce worker v18, nomenclature permission, and full add/remove/link/search flow", async () => {

@@ -73,6 +73,8 @@ export function renderProductWriteOffView({
     const locations = Array.isArray(context.locations) ? context.locations : [];
     const reasons = Array.isArray(context.reasons) ? context.reasons : [];
     const suppliers = Array.isArray(context.suppliers) ? context.suppliers : [];
+    const orderItems = Array.isArray(context.orderItems) ? context.orderItems : [];
+    const ordersCheckSupported = context.ordersCheckSupported !== false;
     const unit = product.unit || card.unit || "шт.";
     const fmtQty = (value) => `${quantityFormat.format(normalizeQty(value))} ${unit}`;
 
@@ -239,6 +241,249 @@ export function renderProductWriteOffView({
 
     detailsCard.append(detailsGrid, commentField);
 
+    // Card 3 (conditional): Active customer orders / repair orders containing this product (mirrors 1C dialog)
+    const orderRows = [];
+    let ordersCard = null;
+    let ordersBadge = null;
+    let ordersUncheckedHint = null;
+    let ordersUnsupportedNote = null;
+
+    const getValidWriteOffQty = () => {
+      const parsed = parseNumericInput(qtyInput.value);
+      return Number.isFinite(parsed) && parsed > 0 ? normalizeQty(parsed) : 0;
+    };
+
+    const clampOrderQty = (raw) => {
+      const norm = normalizeQty(Math.max(0, raw));
+      return product.integerOnly ? Math.floor(norm) : norm;
+    };
+
+    const selectedOrderQtyExcluding = (excludeRow) => {
+      let total = 0;
+      for (const row of orderRows) {
+        if (row === excludeRow || !row.selected) continue;
+        total = normalizeQty(total + row.removeQty);
+      }
+      return total;
+    };
+
+    const syncOrderRowDom = (row) => {
+      row.checkbox.checked = row.selected;
+      row.qtyInput.value = row.selected && row.removeQty > 0 ? String(row.removeQty) : "0";
+      row.rowEl.classList.toggle("is-selected", row.selected && row.removeQty > 0);
+    };
+
+    const refreshOrdersSummary = () => {
+      if (!ordersCard) return;
+      const writeOffQty = getValidWriteOffQty();
+      let selectedTotal = 0;
+      let selectedCount = 0;
+      for (const row of orderRows) {
+        if (row.selected && row.removeQty > 0) {
+          selectedTotal = normalizeQty(selectedTotal + row.removeQty);
+          selectedCount += 1;
+        }
+      }
+      if (ordersBadge) {
+        ordersBadge.textContent = selectedCount > 0
+          ? `К удалению: ${fmtQty(selectedTotal)} из ${fmtQty(writeOffQty)}`
+          : "Без изменения заказов";
+        ordersBadge.classList.toggle("is-active", selectedCount > 0);
+      }
+      if (ordersUncheckedHint) {
+        ordersUncheckedHint.hidden = selectedCount > 0;
+      }
+    };
+
+    const syncOrdersToWriteOffQty = () => {
+      if (!orderRows.length) return;
+      const writeOffQty = getValidWriteOffQty();
+      if (orderRows.length === 1 && orderRows[0].selected && !orderRows[0].manuallyEdited) {
+        const autoQty = clampOrderQty(Math.min(orderRows[0].item.orderQuantity, writeOffQty));
+        orderRows[0].removeQty = autoQty;
+        syncOrderRowDom(orderRows[0]);
+        refreshOrdersSummary();
+        return;
+      }
+      let remaining = writeOffQty;
+      for (const row of orderRows) {
+        if (!row.selected) continue;
+        const allowed = clampOrderQty(Math.min(row.item.orderQuantity, remaining));
+        if (row.removeQty > allowed) {
+          row.removeQty = allowed;
+          if (row.removeQty <= 0) row.selected = false;
+          syncOrderRowDom(row);
+        }
+        remaining = normalizeQty(Math.max(0, remaining - row.removeQty));
+      }
+      refreshOrdersSummary();
+    };
+
+    if (orderItems.length > 0) {
+      ordersCard = el("section", undefined, "product-receipt-card product-writeoff-orders");
+      const ordersHead = el("div", undefined, "product-writeoff-orders-head");
+      ordersHead.append(
+        el(
+          "h3",
+          orderItems.length === 1
+            ? "Товар есть в активном заказе"
+            : `Товар найден в активных заказах (${orderItems.length})`,
+          "product-receipt-section-title",
+        ),
+      );
+      ordersBadge = el("span", "", "product-writeoff-orders-badge");
+      ordersHead.append(ordersBadge);
+
+      const single = orderItems.length === 1 ? orderItems[0] : null;
+      const hintText = single
+        ? (single.hasSupplierOrder
+          ? `Товар был заказан через заказ поставщику (${single.supplierOrderLabel}) для контрагента «${single.counterpartyName || "Не указан"}» (${single.orderLabel}). Отметьте галочку, чтобы при списании удалить (уменьшить) его из заказа.`
+          : `Товар находится в заказе контрагента «${single.counterpartyName || "Не указан"}» (${single.orderLabel}). Отметьте галочку, чтобы при списании удалить (уменьшить) его из заказа.`)
+        : "Отметьте галочками заказы, из которых нужно удалить (уменьшить) товар при списании. Если снять галочки, товар спишется со склада без изменения заказов.";
+      const ordersHint = el("p", hintText, "product-writeoff-orders-hint");
+
+      const ordersList = el("div", undefined, "product-writeoff-orders-list");
+      const initialWriteOffQty = getValidWriteOffQty();
+      const autoSelectSingle = orderItems.length === 1;
+
+      for (const item of orderItems) {
+        const rowEl = el("div", undefined, "product-writeoff-order-row");
+        const checkLabel = el("label", undefined, "product-writeoff-order-check");
+        const checkbox = el("input");
+        checkbox.type = "checkbox";
+
+        const info = el("div", undefined, "product-writeoff-order-info");
+        info.append(el("strong", item.orderLabel, "product-writeoff-order-title"));
+        const sourceText = item.hasSupplierOrder ? item.supplierOrderLabel : "Со склада";
+        const metaParts = [
+          item.counterpartyName || "Контрагент не указан",
+          sourceText,
+          `В заказе: ${fmtQty(item.orderQuantity)}`,
+        ];
+        info.append(el("span", metaParts.join(" · "), "product-writeoff-order-meta"));
+        checkLabel.append(checkbox, info);
+
+        const qtyWrap = el("label", undefined, "product-writeoff-order-qty");
+        qtyWrap.append(el("span", "К удалению", "product-writeoff-order-qty-label"));
+        const orderQtyInput = el("input", undefined, "product-writeoff-order-qty-input");
+        orderQtyInput.type = "number";
+        orderQtyInput.min = "0";
+        orderQtyInput.max = String(item.orderQuantity);
+        orderQtyInput.step = product.integerOnly ? "1" : "any";
+        orderQtyInput.inputMode = product.integerOnly ? "numeric" : "decimal";
+        orderQtyInput.setAttribute("aria-label", `Количество к удалению из заказа ${item.orderLabel}`);
+        qtyWrap.append(orderQtyInput);
+
+        const initialQty = autoSelectSingle
+          ? clampOrderQty(Math.min(item.orderQuantity, initialWriteOffQty))
+          : 0;
+        const row = {
+          item,
+          selected: autoSelectSingle && initialQty > 0,
+          removeQty: autoSelectSingle ? initialQty : 0,
+          manuallyEdited: false,
+          checkbox,
+          qtyInput: orderQtyInput,
+          rowEl,
+        };
+        syncOrderRowDom(row);
+
+        checkbox.addEventListener("change", () => {
+          dirty = true;
+          showFeedback("");
+          if (!checkbox.checked) {
+            row.selected = false;
+            row.removeQty = 0;
+            row.manuallyEdited = true;
+            syncOrderRowDom(row);
+            refreshSummary();
+            return;
+          }
+          const writeOffQty = getValidWriteOffQty();
+          const already = selectedOrderQtyExcluding(row);
+          const available = normalizeQty(writeOffQty - already);
+          const next = clampOrderQty(Math.min(row.item.orderQuantity, available));
+          if (next <= 0) {
+            row.selected = false;
+            row.removeQty = 0;
+            syncOrderRowDom(row);
+            showFeedback(
+              `По товару уже распределено всё списываемое количество (${fmtQty(writeOffQty)}). Сначала снимите галочку или уменьшите «К удалению» в другом заказе.`,
+              true,
+            );
+            refreshSummary();
+            return;
+          }
+          row.selected = true;
+          row.removeQty = next;
+          row.manuallyEdited = false;
+          syncOrderRowDom(row);
+          refreshSummary();
+        });
+
+        const applyOrderQtyInput = (commit) => {
+          dirty = true;
+          showFeedback("");
+          const parsed = parseNumericInput(orderQtyInput.value);
+          if (!Number.isFinite(parsed) || parsed <= 0) {
+            row.selected = false;
+            row.removeQty = 0;
+            row.manuallyEdited = true;
+            row.checkbox.checked = false;
+            row.rowEl.classList.remove("is-selected");
+            if (commit) orderQtyInput.value = "0";
+            refreshSummary();
+            return;
+          }
+          const writeOffQty = getValidWriteOffQty();
+          const already = selectedOrderQtyExcluding(row);
+          const available = Math.max(0, normalizeQty(writeOffQty - already));
+          const maxForRow = clampOrderQty(Math.min(row.item.orderQuantity, available));
+          let value = product.integerOnly ? Math.round(parsed) : normalizeQty(parsed);
+          if (value > maxForRow) {
+            value = maxForRow;
+            if (maxForRow <= 0) {
+              row.selected = false;
+              row.removeQty = 0;
+              row.manuallyEdited = true;
+              syncOrderRowDom(row);
+              showFeedback(`По товару уже распределено всё списываемое количество (${fmtQty(writeOffQty)}).`, true);
+              refreshSummary();
+              return;
+            }
+            showFeedback(`Нельзя указать к удалению из заказа больше ${fmtQty(maxForRow)}.`, true);
+          }
+          row.removeQty = value;
+          row.selected = value > 0;
+          row.manuallyEdited = true;
+          row.checkbox.checked = row.selected;
+          row.rowEl.classList.toggle("is-selected", row.selected);
+          if (commit || parsed > maxForRow) orderQtyInput.value = String(value);
+          refreshSummary();
+        };
+
+        orderQtyInput.addEventListener("input", () => applyOrderQtyInput(false));
+        orderQtyInput.addEventListener("change", () => applyOrderQtyInput(true));
+
+        rowEl.append(checkLabel, qtyWrap);
+        ordersList.append(rowEl);
+        orderRows.push(row);
+      }
+
+      ordersUncheckedHint = el(
+        "p",
+        "Галочки сняты — товар спишется только со склада, заказы не изменятся.",
+        "product-writeoff-orders-unchecked",
+      );
+      ordersCard.append(ordersHead, ordersHint, ordersList, ordersUncheckedHint);
+    } else if (!ordersCheckSupported) {
+      ordersUnsupportedNote = el(
+        "p",
+        "Проверка наличия товара в активных заказах станет доступна после обновления расширения 1С.",
+        "product-card-muted product-writeoff-orders-unsupported",
+      );
+    }
+
     // Actions footer (Cancel left, Primary right — matches receipt/split/edit)
     const actions = el("div", undefined, "product-card-edit-actions");
     const cancelBtn = btn("Отмена", onCancel, "product-card-action");
@@ -258,8 +503,18 @@ export function renderProductWriteOffView({
       afterMetric.classList.toggle("is-over", over);
       qtyMetric.classList.toggle("is-over", over);
       takeAllBtn.hidden = free <= 0;
+      syncOrdersToWriteOffQty();
+      const selectedOrdersCount = orderRows.filter((row) => row.selected && row.removeQty > 0).length;
       if (!submitting) {
-        submitBtn.textContent = validQty > 0 ? `Списать ${fmtQty(validQty)}` : "Списать товар";
+        if (validQty <= 0) {
+          submitBtn.textContent = "Списать товар";
+        } else if (selectedOrdersCount === 1) {
+          submitBtn.textContent = `Списать ${fmtQty(validQty)} и убрать из заказа`;
+        } else if (selectedOrdersCount > 1) {
+          submitBtn.textContent = `Списать ${fmtQty(validQty)} и убрать из ${selectedOrdersCount} заказов`;
+        } else {
+          submitBtn.textContent = `Списать ${fmtQty(validQty)}`;
+        }
         submitBtn.disabled = free <= 0;
       }
     };
@@ -287,10 +542,27 @@ export function renderProductWriteOffView({
         return showFeedback("Для причины «Возврат» выберите поставщика.", true);
       }
 
+      const orderRemovals = [];
+      let totalOrderRemoval = 0;
+      for (const row of orderRows) {
+        if (!row.selected || row.removeQty <= 0) continue;
+        if (product.integerOnly && !Number.isInteger(row.removeQty)) {
+          return showFeedback("Для этого товара количество к удалению из заказа должно быть целым.", true);
+        }
+        if (row.removeQty > row.item.orderQuantity) {
+          return showFeedback(`В заказе ${row.item.orderLabel} доступно только ${fmtQty(row.item.orderQuantity)}.`, true);
+        }
+        totalOrderRemoval = normalizeQty(totalOrderRemoval + row.removeQty);
+        orderRemovals.push({ orderId: row.item.orderId, quantity: row.removeQty });
+      }
+      if (totalOrderRemoval > normalizeQty(quantity)) {
+        return showFeedback("Количество к удалению из заказов превышает количество списания.", true);
+      }
+
       submitting = true;
       submitBtn.disabled = true;
       cancelBtn.disabled = true;
-      submitBtn.textContent = "Проводим списание…";
+      submitBtn.textContent = orderRemovals.length > 0 ? "Списываем и обновляем заказы…" : "Проводим списание…";
       showFeedback("");
 
       try {
@@ -305,6 +577,7 @@ export function renderProductWriteOffView({
             reasonId: selectedReason.id,
             supplierId: selectedReason.requiresSupplier ? supplierSelect.value : null,
             comment: commentInput.value.trim(),
+            ...(orderRemovals.length > 0 ? { orderRemovals } : {}),
           }),
           signal: combinedSignal(),
         });
@@ -327,7 +600,10 @@ export function renderProductWriteOffView({
     });
 
     refreshSummary();
-    form.append(summaryBar, feedback, stockCard, detailsCard, actions);
+    form.append(summaryBar, feedback, stockCard, detailsCard);
+    if (ordersCard) form.append(ordersCard);
+    else if (ordersUnsupportedNote) form.append(ordersUnsupportedNote);
+    form.append(actions);
     body.replaceChildren(form);
   };
 

@@ -12,7 +12,7 @@ import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules
 import { renderProductSplitView } from "./product-split-ui.js?v=split-5";
 import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
 import { renderProductReceiptView } from "./product-receipt-ui.js?v=receipt-1";
-import { renderProductWriteOffView } from "./product-writeoff-ui.js";
+import { renderProductWriteOffView } from "./product-writeoff-ui.js?v=writeoff-orders-1";
 import { renderProductServiceExpenseView } from "./product-service-expense-ui.js";
 import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
@@ -27,6 +27,12 @@ const compactBrandKey = (value) => String(value ?? "")
   .toUpperCase()
   .replace(/Ё/g, "Е")
   .replace(/[^0-9A-ZА-Я]/g, "");
+
+const hasNomenclatureAccess = () => {
+  const auth = window.aggregatorAuthState;
+  if (!auth?.enabled || !auth.user) return true;
+  return auth.user.isAdmin === true || (Array.isArray(auth.user.permissions) && auth.user.permissions.includes("nomenclature"));
+};
 
 function formatNameWithBrand(rawName, nextBrand, previousBrand = "", maxLength = 100) {
   const brand = String(nextBrand ?? "").trim();
@@ -1274,7 +1280,17 @@ function createView() {
         page.cardData = card;
         page.needsRenderAfterMutation = true;
         const docPart = result.documentNumber ? ` №${result.documentNumber}` : "";
-        page.pendingNotice = `Списано ${quantity.format(result.quantity)} ${card.unit || "шт."} (${result.reasonName || "списание"}, документ${docPart}).`;
+        const updatedOrders = Array.isArray(result.updatedOrders) ? result.updatedOrders : [];
+        const orderErrors = Array.isArray(result.orderErrors) ? result.orderErrors : [];
+        const ordersPart = updatedOrders.length === 1
+          ? ` Убрано из заказа: ${updatedOrders[0].orderLabel}.`
+          : updatedOrders.length > 1
+            ? ` Обновлено заказов (${updatedOrders.length}): ${updatedOrders.map((item) => item.orderLabel).join(", ")}.`
+            : "";
+        const errorsPart = orderErrors.length > 0
+          ? ` Ошибки обновления заказов: ${orderErrors.join("; ")}.`
+          : "";
+        page.pendingNotice = `Списано ${quantity.format(result.quantity)} ${card.unit || "шт."} (${result.reasonName || "списание"}, документ${docPart}).${ordersPart}${errorsPart}`;
         document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
           detail: { productId, stock: result.stock, unit: card.unit || "" },
         }));
@@ -1437,7 +1453,7 @@ function createView() {
   }
 
   function buildReplacementsSection(page, card, productId, renderProduct, onUpdated) {
-    const editable = page.url.startsWith("/api/nomenclature/") && card.canEditReplacements === true;
+    const editable = hasNomenclatureAccess() && card.canEditReplacements === true;
     let rows = [...card.replacements];
     let confirmingId = null;
     let busy = false;
@@ -1872,11 +1888,14 @@ function createView() {
     page.cardData = card;
     const productUrl = new URL(page.url, location.origin);
     const productId = decodeURIComponent(productUrl.pathname.split("/").at(-1) ?? "");
-    page.canEdit = page.url.startsWith("/api/nomenclature/") && card.canEditProduct === true;
+    const canUseNomenclatureActions = hasNomenclatureAccess();
+    page.canEdit = canUseNomenclatureActions && card.canEditProduct === true;
     page.canReceipt = page.canEdit;
     page.canWriteOff = page.canEdit;
     page.canServiceExpense = page.canEdit;
-    page.canAddToOrder = page.url.startsWith("/api/nomenclature/") && Boolean(productId);
+    page.canAddToOrder = canUseNomenclatureActions
+      && (card.canEditProduct === true || page.url.startsWith("/api/nomenclature/"))
+      && Boolean(productId);
     page.canSplit = page.canEdit && card.canEditReplacements === true;
     page.canMerge = page.canSplit;
     const authState = window.aggregatorAuthState;
@@ -2147,7 +2166,7 @@ function createView() {
       ["Тип кузова", (row) => row.body], ["Код кузова", (row) => row.bodyCode], ["Литраж двигателя", (row) => row.engine],
       ["Код двигателя", (row) => row.engineCode], ["Уточнение", (row) => row.note],
     ], card.applicability)));
-    const canManageReplacements = page.url.startsWith("/api/nomenclature/") && card.canEditReplacements === true;
+    const canManageReplacements = canUseNomenclatureActions && card.canEditReplacements === true;
     if (canManageReplacements || card.replacements.length) {
       main.append(buildReplacementsSection(page, card, productId, renderProduct, (updated) => {
         if (typeof updated.stock === "number" && updated.stockDetails) {
