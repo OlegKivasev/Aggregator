@@ -6,7 +6,7 @@ import { createNomenclatureBrandsDialog } from "./nomenclature-brands-dialog.js?
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
-import { openProductCard } from "./product-card.js?v=writeoff-orders-1";
+import { openProductCard } from "./product-card.js?v=dw-2";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=dw-1";
 import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-5";
 

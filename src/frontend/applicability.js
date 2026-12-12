@@ -11,7 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=supplier-expo
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-4";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-1";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-2";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");

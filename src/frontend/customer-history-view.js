@@ -1,4 +1,4 @@
-import { catalogueUrl, productCardButton } from "./product-card.js?v=writeoff-orders-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { productRowActions } from "./product-row-actions.js";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });

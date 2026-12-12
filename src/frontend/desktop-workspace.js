@@ -1,25 +1,25 @@
-import { getDockedCards } from "./nomenclature-card-dock.js?v=dw-1";
+import {
+  activateDesktopProductCard,
+  closeDesktopProductCard,
+  exitDesktopProductCardHost,
+  getDesktopProductCards,
+  suspendActiveDesktopProductCard,
+} from "./product-card.js?v=dw-2";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
 const RAIL_STORAGE_KEY = "autoservice.desktopRailMode";
-const STATE_STORAGE_PREFIX = "autoservice.dw.state.v1";
+const STATE_STORAGE_PREFIX = "autoservice.dw.state.v2";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const ICONS = {
-  grid: [
-    "M3.5 3.5h5v5h-5z",
-    "M11.5 3.5h5v5h-5z",
-    "M3.5 11.5h5v5h-5z",
-    "M11.5 11.5h5v5h-5z",
-  ],
   home: [
     "M3.2 9.4 10 3.6l6.8 5.8",
     "M5 8.5V16.5h10V8.5",
     "M8.4 16.5v-4.2h3.2v4.2",
   ],
-  markup: [
+  sourcing: [
     "M9.2 15.2a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z",
     "m13.8 13.8 3.2 3.2",
     "M7.4 9.2h3.6M9.2 7.4v3.6",
@@ -29,10 +29,12 @@ const ICONS = {
     "M3.2 10.6h13.6a1.2 1.2 0 0 1 1.2 1.2v3a.8.8 0 0 1-.8.8h-1.4v1.1h-2.1v-1.1H6.3v1.1H4.2v-1.1H2.8a.8.8 0 0 1-.8-.8v-3a1.2 1.2 0 0 1 1.2-1.2Z",
     "M5.7 13.1h.6M13.7 13.1h.6",
   ],
-  nomenclature: [
-    "M3.5 6.4 10 3.2l6.5 3.2v7.2L10 16.8l-6.5-3.2V6.4Z",
-    "M3.5 6.4 10 9.6l6.5-3.2",
-    "M10 9.6v7.2",
+  sales: [
+    "M3.2 7.2h13.6v9.3H3.2z",
+    "M2.6 4.6h14.8v2.6H2.6z",
+    "M10 4.6v11.9",
+    "M10 4.6c-.4-1.4-2.4-2.1-3.1-1.1-.7 1 .8 1.9 3.1 1.1Z",
+    "M10 4.6c.4-1.4 2.4-2.1 3.1-1.1.7 1-.8 1.9-3.1 1.1Z",
   ],
   purchasing: [
     "M3 5.5h9.5v8H3z",
@@ -40,12 +42,13 @@ const ICONS = {
     "M6 15.2a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z",
     "M15 15.2a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z",
   ],
-  sales: [
-    "M3.2 7.2h13.6v9.3H3.2z",
-    "M2.6 4.6h14.8v2.6H2.6z",
-    "M10 4.6v11.9",
-    "M10 4.6c-.4-1.4-2.4-2.1-3.1-1.1-.7 1 .8 1.9 3.1 1.1Z",
-    "M10 4.6c.4-1.4 2.4-2.1 3.1-1.1.7 1-.8 1.9-3.1 1.1Z",
+  warehouse: [
+    "M3.5 6.4 10 3.2l6.5 3.2v7.2L10 16.8l-6.5-3.2V6.4Z",
+    "M3.5 6.4 10 9.6l6.5-3.2",
+    "M10 9.6v7.2",
+  ],
+  works: [
+    "M12.8 4.4a3.4 3.4 0 0 0-4.4 4.4l-4.6 4.6a1.4 1.4 0 0 0 2 2l4.6-4.6a3.4 3.4 0 0 0 4.4-4.4l-1.9 1.9-2-2 1.9-1.9Z",
   ],
   customers: [
     "M7.6 9.6a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8Z",
@@ -58,9 +61,6 @@ const ICONS = {
     "M5.5 13.5v-3.5",
     "M10 13.5V5.5",
     "M14.5 13.5v-5.5",
-  ],
-  repairs: [
-    "M12.8 4.4a3.4 3.4 0 0 0-4.4 4.4l-4.6 4.6a1.4 1.4 0 0 0 2 2l4.6-4.6a3.4 3.4 0 0 0 4.4-4.4l-1.9 1.9-2-2 1.9-1.9Z",
   ],
   oil: [
     "M10 3.2S5.4 8.6 5.4 12a4.6 4.6 0 0 0 9.2 0c0-3.4-4.6-8.8-4.6-8.8Z",
@@ -85,10 +85,20 @@ const ICONS = {
     "M12 3.4v3.2h3.2",
     "M7.5 10h5M7.5 13h3.6",
   ],
-  plus: [
-    "M10 4.2v11.6",
-    "M4.2 10h11.6",
+  card: [
+    "M3.8 4.6h12.4v10.8H3.8z",
+    "M6.8 8h6.4M6.8 11.4h4.2",
   ],
+  tag: [
+    "M3.5 9.8V4.2h5.6l7.2 7.2-5.6 5.6-7.2-7.2Z",
+    "M6.8 7.5a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z",
+  ],
+  upload: [
+    "M10 13.5V4.5",
+    "m6.5 8 3.5-3.5L13.5 8",
+    "M4 15.5h12",
+  ],
+  plus: ["M10 4.2v11.6", "M4.2 10h11.6"],
   star: [
     "m10 3.1 2.1 4.3 4.7.7-3.4 3.3.8 4.7L10 13.9l-4.2 2.2.8-4.7-3.4-3.3 4.7-.7L10 3.1Z",
   ],
@@ -105,14 +115,11 @@ const ICONS = {
   collapse: ["M12.2 5.2 7.4 10l4.8 4.8", "M15.5 5.2 10.7 10l4.8 4.8"],
   expand: ["M7.8 5.2 12.6 10l-4.8 4.8", "M4.5 5.2 9.3 10l-4.8 4.8"],
   close: ["M6 6l8 8", "M14 6l-8 8"],
-  card: [
-    "M4 4.5h12v11H4z",
-    "M7 8h6M7 11.2h4",
-  ],
+  chevron: ["M8 5.5 12.5 10 8 14.5"],
   workspace: [
     "M3.2 4.2h13.6v11.6H3.2z",
     "M7.4 4.2v11.6",
-    "M7.4 7.6h9.4",
+    "M3.2 9.8h4.2",
   ],
 };
 
@@ -142,109 +149,36 @@ function el(tag, className, text) {
 }
 
 const FUNCTION_META = {
-  markup: {
-    key: "markup",
-    title: "Проценка",
-    shortTitle: "Проценка",
-    tabButtonId: "markup-function-tab",
-    sectionId: "markup-function",
-    icon: "markup",
-    group: "sourcing",
-  },
-  applicability: {
-    key: "applicability",
-    title: "Применимость",
-    shortTitle: "Применимость",
-    tabButtonId: "applicability-function-tab",
-    sectionId: "applicability-function",
-    icon: "applicability",
-    group: "sourcing",
-  },
-  nomenclature: {
-    key: "nomenclature",
-    title: "Номенклатура",
-    shortTitle: "Номенклатура",
-    tabButtonId: "nomenclature-function-tab",
-    sectionId: "nomenclature-function",
-    icon: "nomenclature",
-    group: "warehouse",
-  },
-  purchasing: {
-    key: "purchasing",
-    title: "Закупки",
-    shortTitle: "Закупки",
-    tabButtonId: "purchasing-function-tab",
-    sectionId: "purchasing-function",
-    icon: "purchasing",
-    group: "warehouse",
-  },
-  repairs: {
-    key: "repairs",
-    title: "Заказ-наряды",
-    shortTitle: "Заказ-наряды",
-    tabButtonId: "repairs-function-tab",
-    sectionId: "repairs-function",
-    icon: "repairs",
-    group: "service",
-  },
-  customers: {
-    key: "customers",
-    title: "Покупатели",
-    shortTitle: "Покупатели",
-    tabButtonId: "customers-function-tab",
-    sectionId: "customers-function",
-    icon: "customers",
-    group: "service",
-  },
-  sales: {
-    key: "sales",
-    title: "Продажи",
-    shortTitle: "Продажи",
-    tabButtonId: "sales-function-tab",
-    sectionId: "sales-function",
-    icon: "sales",
-    group: "service",
-  },
-  personnel: {
-    key: "personnel",
-    title: "Персонал",
-    shortTitle: "Персонал",
-    tabButtonId: "personnel-function-tab",
-    sectionId: "personnel-function",
-    icon: "personnel",
-    group: "management",
-  },
+  markup: { key: "markup", title: "Проценка", tabButtonId: "markup-function-tab", sectionId: "markup-function", icon: "sourcing" },
+  applicability: { key: "applicability", title: "Применимость", tabButtonId: "applicability-function-tab", sectionId: "applicability-function", icon: "applicability" },
+  nomenclature: { key: "nomenclature", title: "Номенклатура", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "warehouse" },
+  purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
+  repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
+  customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
+  sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
+  personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
 
-const LAUNCHER_GROUPS = [
-  { id: "sourcing", title: "Подбор и заказы" },
-  { id: "warehouse", title: "Склад и номенклатура" },
-  { id: "service", title: "Сервис и продажи" },
-  { id: "management", title: "Управление" },
-];
-
-const FORM_CATALOG = [
-  {
+// All launchable forms & actions in the aggregator
+const FORM_ITEMS = {
+  "fn:markup": {
     id: "fn:markup",
-    group: "sourcing",
     functionKey: "markup",
     title: "Проценка",
     description: "Поиск запчастей и аналогов у поставщиков",
-    icon: "markup",
+    icon: "sourcing",
     keywords: "проценка поиск поставщики цены аналоги артикул",
   },
-  {
+  "fn:applicability": {
     id: "fn:applicability",
-    group: "sourcing",
     functionKey: "applicability",
     title: "Применимость",
     description: "Подбор автомобилей по OEM-артикулам",
     icon: "applicability",
     keywords: "применимость oem авто модели каталог",
   },
-  {
+  "act:cart": {
     id: "act:cart",
-    group: "sourcing",
     functionKey: "markup",
     title: "Корзина поставщиков",
     description: "Оформление заказов у поставщиков",
@@ -255,39 +189,32 @@ const FORM_CATALOG = [
       const btn = document.getElementById("cart-toggle");
       return Boolean(btn && !btn.hidden);
     },
-    run: () => {
-      document.getElementById("cart-toggle")?.click();
-    },
+    run: () => document.getElementById("cart-toggle")?.click(),
   },
-  {
+  "act:history": {
     id: "act:history",
-    group: "sourcing",
     functionKey: "markup",
     title: "История заказов",
-    description: "Ранее оформленные заказы поставщикам",
+    description: "Ранее оформленные заказы на сайтах поставщиков",
     icon: "history",
     keywords: "история заказов отмены сверка поставщики",
     isAction: true,
-    run: () => {
-      document.getElementById("history-toggle")?.click();
-    },
+    run: () => document.getElementById("history-toggle")?.click(),
   },
-  {
+  "fn:nomenclature": {
     id: "fn:nomenclature",
-    group: "warehouse",
     functionKey: "nomenclature",
     title: "Номенклатура",
     description: "Справочник товаров, остатки и цены 1С",
-    icon: "nomenclature",
+    icon: "warehouse",
     keywords: "номенклатура склад товары остатки цены каталог",
     subMode: () => {
       const btn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode="text"]');
       if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
     },
   },
-  {
+  "fn:nomenclature:oil": {
     id: "fn:nomenclature:oil",
-    group: "warehouse",
     functionKey: "nomenclature",
     title: "Подбор масла по допускам",
     description: "SAE, API, ACEA, ILSAC, JASO и OEM-допуски",
@@ -299,9 +226,8 @@ const FORM_CATALOG = [
       window.setTimeout(() => document.getElementById("nomenclature-stock-query")?.focus(), 40);
     },
   },
-  {
+  "fn:nomenclature:oem": {
     id: "fn:nomenclature:oem",
-    group: "warehouse",
     functionKey: "nomenclature",
     title: "Поиск по OEM-артикулу",
     description: "Найти товары склада по оригинальному номеру",
@@ -313,44 +239,66 @@ const FORM_CATALOG = [
       window.setTimeout(() => document.getElementById("nomenclature-stock-query")?.focus(), 40);
     },
   },
-  {
-    id: "fn:purchasing",
-    group: "warehouse",
-    functionKey: "purchasing",
-    title: "Заказы поставщикам",
-    description: "Документы заказов поставщикам из 1С",
-    icon: "purchasing",
-    keywords: "закупки заказы поставщикам 1с поступления",
-  },
-  {
+  "act:create-product": {
     id: "act:create-product",
-    group: "warehouse",
     functionKey: "nomenclature",
     title: "Создать товар",
     description: "Новая карточка номенклатуры в 1С",
     icon: "plus",
     keywords: "создать товар новая номенклатура карточка",
     isAction: true,
-    run: () => {
-      document.getElementById("nomenclature-create-open")?.click();
-    },
+    run: () => document.getElementById("nomenclature-create-open")?.click(),
   },
-  {
+  "act:oil-import": {
+    id: "act:oil-import",
+    functionKey: "nomenclature",
+    title: "Импорт допусков масла",
+    description: "Пакетное заполнение допусков по артикулам",
+    icon: "upload",
+    keywords: "импорт допусков масло пакетно",
+    isAction: true,
+    isAvailable: () => {
+      const btn = document.getElementById("nomenclature-oil-import-open");
+      return Boolean(btn && !btn.hidden);
+    },
+    run: () => document.getElementById("nomenclature-oil-import-open")?.click(),
+  },
+  "act:brands": {
+    id: "act:brands",
+    functionKey: "nomenclature",
+    title: "Бренды",
+    description: "Справочник производителей номенклатуры",
+    icon: "tag",
+    keywords: "бренды производители справочник",
+    isAction: true,
+    isAvailable: () => {
+      const btn = document.getElementById("nomenclature-brands-open");
+      return Boolean(btn && !btn.hidden);
+    },
+    run: () => document.getElementById("nomenclature-brands-open")?.click(),
+  },
+  "fn:purchasing": {
+    id: "fn:purchasing",
+    functionKey: "purchasing",
+    title: "Заказы поставщикам",
+    description: "Документы заказов поставщикам из 1С",
+    icon: "purchasing",
+    keywords: "закупки заказы поставщикам 1с поступления",
+  },
+  "fn:repairs": {
     id: "fn:repairs",
-    group: "service",
     functionKey: "repairs",
     title: "Заказ-наряды",
     description: "Активные заказ-наряды автосервиса",
-    icon: "repairs",
+    icon: "works",
     keywords: "заказ наряды ремонт сервис автомобили боксы",
     subMode: () => {
       const btn = document.querySelector('#repairs-mode-switch [data-repairs-mode="active"]');
       if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
     },
   },
-  {
+  "fn:repairs:orders": {
     id: "fn:repairs:orders",
-    group: "service",
     functionKey: "repairs",
     title: "Заказы покупателя",
     description: "Незавершённые заказы покупателей из 1С",
@@ -361,9 +309,8 @@ const FORM_CATALOG = [
       if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
     },
   },
-  {
+  "fn:repairs:archive": {
     id: "fn:repairs:archive",
-    group: "service",
     functionKey: "repairs",
     title: "Архив заказов",
     description: "Завершённые заказ-наряды и заказы покупателей",
@@ -374,36 +321,32 @@ const FORM_CATALOG = [
       if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
     },
   },
-  {
+  "fn:customers": {
     id: "fn:customers",
-    group: "service",
     functionKey: "customers",
     title: "Покупатели",
     description: "Контрагенты, договоры, история товаров и работ",
     icon: "customers",
     keywords: "покупатели клиенты контрагенты договоры история",
   },
-  {
+  "fn:sales": {
     id: "fn:sales",
-    group: "service",
     functionKey: "sales",
     title: "Подарочные сертификаты",
     description: "Выпуск, пополнение и печать сертификатов",
     icon: "sales",
     keywords: "продажи подарочные сертификаты печать",
   },
-  {
+  "fn:personnel": {
     id: "fn:personnel",
-    group: "management",
     functionKey: "personnel",
     title: "Валовая прибыль",
     description: "Показатели и отчёты по сотрудникам",
     icon: "personnel",
     keywords: "персонал валовая прибыль отчёты сотрудники",
   },
-  {
+  "act:settings": {
     id: "act:settings",
-    group: "management",
     functionKey: null,
     adminOnly: true,
     title: "Настройки агрегатора",
@@ -411,9 +354,102 @@ const FORM_CATALOG = [
     icon: "settings",
     keywords: "настройки поставщики пользователи оформление 1с",
     isAction: true,
-    run: () => {
-      document.getElementById("settings-toggle")?.click();
-    },
+    run: () => document.getElementById("settings-toggle")?.click(),
+  },
+};
+
+// 1C-style Unified Static Sections (top zone of left sidebar).
+// Clicking a section opens THAT section's grouped menu panel right beside the sidebar.
+const UNIFIED_SECTIONS = [
+  {
+    id: "sourcing",
+    title: "Подбор",
+    icon: "sourcing",
+    columns: [
+      {
+        title: "Подбор запчастей",
+        items: ["fn:markup", "fn:applicability"],
+      },
+      {
+        title: "Заказы у поставщиков",
+        items: ["act:cart", "act:history"],
+      },
+    ],
+  },
+  {
+    id: "sales",
+    title: "Продажи",
+    icon: "sales",
+    columns: [
+      {
+        title: "Продажи",
+        items: ["fn:customers", "fn:repairs:orders", "fn:sales"],
+      },
+      {
+        title: "Товары и услуги",
+        items: ["fn:nomenclature", "fn:nomenclature:oil"],
+      },
+    ],
+  },
+  {
+    id: "purchasing",
+    title: "Закупки",
+    icon: "purchasing",
+    columns: [
+      {
+        title: "Закупки",
+        items: ["fn:purchasing", "act:cart", "act:history"],
+      },
+      {
+        title: "Товары и услуги",
+        items: ["fn:nomenclature", "act:create-product"],
+      },
+    ],
+  },
+  {
+    id: "warehouse",
+    title: "Склад",
+    icon: "warehouse",
+    columns: [
+      {
+        title: "Номенклатура",
+        items: ["fn:nomenclature", "act:create-product", "act:brands"],
+      },
+      {
+        title: "Подбор и сервис",
+        items: ["fn:nomenclature:oil", "fn:nomenclature:oem", "act:oil-import"],
+      },
+    ],
+  },
+  {
+    id: "works",
+    title: "Работы",
+    icon: "works",
+    columns: [
+      {
+        title: "Автосервис",
+        items: ["fn:repairs", "fn:repairs:orders", "fn:repairs:archive"],
+      },
+      {
+        title: "Клиенты",
+        items: ["fn:customers"],
+      },
+    ],
+  },
+  {
+    id: "personnel",
+    title: "Персонал",
+    icon: "personnel",
+    columns: [
+      {
+        title: "Аналитика",
+        items: ["fn:personnel"],
+      },
+      {
+        title: "Администрирование",
+        items: ["act:settings"],
+      },
+    ],
   },
 ];
 
@@ -423,7 +459,7 @@ function readBooleanPreference(key, fallback) {
     if (raw === "1") return true;
     if (raw === "0") return false;
   } catch {
-    // Ignore storage access restrictions.
+    // Ignore storage access errors.
   }
   return fallback;
 }
@@ -432,7 +468,7 @@ function writePreference(key, value) {
   try {
     window.localStorage.setItem(key, value);
   } catch {
-    // Ignore storage access restrictions.
+    // Ignore storage access errors.
   }
 }
 
@@ -450,8 +486,8 @@ function loadUserWorkspaceState() {
     if (!parsed || typeof parsed !== "object") return null;
     return {
       openFunctions: Array.isArray(parsed.openFunctions) ? parsed.openFunctions.filter((k) => typeof k === "string" && FUNCTION_META[k]) : [],
-      favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter((id) => typeof id === "string") : [],
-      recent: Array.isArray(parsed.recent) ? parsed.recent.filter((id) => typeof id === "string") : [],
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
+      recent: Array.isArray(parsed.recent) ? parsed.recent.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
     };
   } catch {
     return null;
@@ -475,11 +511,11 @@ function isFunctionAllowed(functionKey) {
   const meta = FUNCTION_META[functionKey];
   if (!meta) return false;
   const tabBtn = document.getElementById(meta.tabButtonId);
-  if (!tabBtn) return false;
-  return !tabBtn.hidden;
+  return Boolean(tabBtn && !tabBtn.hidden);
 }
 
-function isCatalogItemAllowed(item) {
+function isFormItemAllowed(item) {
+  if (!item) return false;
   if (item.adminOnly) {
     const settingsBtn = document.getElementById("settings-toggle");
     if (!settingsBtn || settingsBtn.hidden) return false;
@@ -487,6 +523,21 @@ function isCatalogItemAllowed(item) {
   if (item.functionKey && !isFunctionAllowed(item.functionKey)) return false;
   if (typeof item.isAvailable === "function" && !item.isAvailable()) return false;
   return true;
+}
+
+function getAllowedSections() {
+  const result = [];
+  for (const section of UNIFIED_SECTIONS) {
+    const columns = [];
+    for (const col of section.columns) {
+      const items = col.items.map((id) => FORM_ITEMS[id]).filter(isFormItemAllowed);
+      if (items.length) columns.push({ title: col.title, items });
+    }
+    if (columns.length) {
+      result.push({ ...section, columns });
+    }
+  }
+  return result;
 }
 
 function truncateLabel(text, maxLen = 28) {
@@ -511,90 +562,67 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   const mql = window.matchMedia(DESKTOP_MEDIA);
   let userEnabled = readBooleanPreference(MODE_STORAGE_KEY, true);
-  let railExpanded = readBooleanPreference(RAIL_STORAGE_KEY, false);
+  // Default expanded (212px) like 1C so both static sections and vertical open tabs are immediately legible
+  let railCollapsed = readBooleanPreference(RAIL_STORAGE_KEY, false);
   let activeMode = false;
 
-  // Workspace tab state
+  // Workspace open-tabs & view state
   let openFunctions = [];
-  let activeView = "function"; // "function" | "home"
+  let activeView = "function"; // "function" | "home" | "card"
   let activeFunctionKey = getCurrentFunction?.() || "markup";
+  let lastFunctionKey = activeFunctionKey;
+  let activeCardKey = null;
+  let productCards = [];
   const scrollByFunction = new Map();
   let favorites = new Set();
   let recentIds = [];
-  let dockedCards = [];
+  let openFlyoutSectionId = null;
 
-  // Back / forward navigation history (like 1C's <- -> buttons)
+  // Navigation history (<- ->)
   let navHistory = [];
   let navIndex = -1;
   let navigatingHistory = false;
 
-  // Dynamic context subtitles per function (e.g., Repairs mode, Customer name, Oil search)
+  // Dynamic context subtitles
   const dynamicContext = {
     repairs: { title: null, tag: null },
     nomenclature: { title: null, tag: null },
     customers: { title: null, tag: null },
   };
 
-  // Drag-and-drop state
   let draggingFnKey = null;
 
-  // Enhance existing .function-tabs buttons in-place so all existing IDs & textContent stay intact
-  const railButtons = new Map();
-  for (const meta of Object.values(FUNCTION_META)) {
-    const btn = document.getElementById(meta.tabButtonId);
-    if (!btn) continue;
-    const originalText = btn.textContent.trim();
-    btn.dataset.dwFunction = meta.key;
-    btn.dataset.dwTooltip = originalText;
-    btn.setAttribute("title", originalText);
-    const labelSpan = el("span", "dw-rail-label", originalText);
-    const icon = createIcon(meta.icon, "dw-rail-icon");
-    const openDot = el("span", "dw-rail-open-dot");
-    openDot.setAttribute("aria-hidden", "true");
-    btn.replaceChildren(icon, labelSpan, openDot);
-    railButtons.set(meta.key, btn);
-  }
+  // --- Build Desktop Shell DOM (strictly hidden unless html.desktop-workspace) ---
 
-  // Inject rail header ("Все функции") & rail footer ("Избранное" + collapse/expand toggle)
-  const allFunctionsBtn = el("button", "dw-rail-utility dw-rail-all-btn");
-  allFunctionsBtn.type = "button";
-  allFunctionsBtn.id = "dw-all-functions-btn";
-  allFunctionsBtn.dataset.dwTooltip = "Все функции (Alt+M)";
-  allFunctionsBtn.title = "Все разделы и формы (Alt+M)";
-  allFunctionsBtn.setAttribute("aria-haspopup", "dialog");
-  allFunctionsBtn.setAttribute("aria-expanded", "false");
-  allFunctionsBtn.append(createIcon("grid", "dw-rail-icon"), el("span", "dw-rail-label", "Все функции"));
-  functionTabs.prepend(allFunctionsBtn);
+  // 1. Topbar controls injected into #auth-toolbar (history arrows, active title, Ctrl+K, mode toggle)
+  const topNavGroup = el("div", "dw-topbar-nav");
+  const backBtn = el("button", "dw-topbar-icon-btn");
+  backBtn.type = "button";
+  backBtn.id = "dw-nav-back";
+  backBtn.title = "Назад (Alt+←)";
+  backBtn.setAttribute("aria-label", "Предыдущая вкладка");
+  backBtn.disabled = true;
+  backBtn.append(createIcon("back"));
 
-  const railFooter = el("div", "dw-rail-footer");
-  const favoritesRailBtn = el("button", "dw-rail-utility");
-  favoritesRailBtn.type = "button";
-  favoritesRailBtn.id = "dw-favorites-btn";
-  favoritesRailBtn.dataset.dwTooltip = "Избранное";
-  favoritesRailBtn.title = "Избранные формы";
-  favoritesRailBtn.setAttribute("aria-haspopup", "menu");
-  favoritesRailBtn.setAttribute("aria-expanded", "false");
-  favoritesRailBtn.append(createIcon("star", "dw-rail-icon"), el("span", "dw-rail-label", "Избранное"));
+  const forwardBtn = el("button", "dw-topbar-icon-btn");
+  forwardBtn.type = "button";
+  forwardBtn.id = "dw-nav-forward";
+  forwardBtn.title = "Вперёд (Alt+→)";
+  forwardBtn.setAttribute("aria-label", "Следующая вкладка");
+  forwardBtn.disabled = true;
+  forwardBtn.append(createIcon("forward"));
 
-  const railToggleBtn = el("button", "dw-rail-utility dw-rail-toggle");
-  railToggleBtn.type = "button";
-  railToggleBtn.id = "dw-rail-toggle";
-  railToggleBtn.dataset.dwTooltip = "Развернуть меню";
-  railToggleBtn.title = "Развернуть боковую панель";
-  const railToggleIconHost = el("span", "dw-rail-icon-host");
-  const railToggleLabel = el("span", "dw-rail-label", "Свернуть");
-  railToggleBtn.append(railToggleIconHost, railToggleLabel);
-  railFooter.append(favoritesRailBtn, railToggleBtn);
-  functionTabs.append(railFooter);
+  const activeTitleEl = el("span", "dw-topbar-title", "Проценка");
+  activeTitleEl.id = "dw-active-title";
+  topNavGroup.append(backBtn, forwardBtn, activeTitleEl);
 
-  // Inject topbar Command Palette trigger & Test Mode toggle inside #auth-toolbar
   const commandTrigger = el("button", "dw-topbar-search");
   commandTrigger.type = "button";
   commandTrigger.id = "dw-command-trigger";
   commandTrigger.setAttribute("aria-label", "Быстрый переход к форме (Ctrl+K)");
   commandTrigger.append(
     createIcon("search", "dw-topbar-search__icon"),
-    el("span", "dw-topbar-search__text", "Перейти к форме или разделу…"),
+    el("span", "dw-topbar-search__text", "Поиск формы…"),
     el("kbd", "dw-kbd", "Ctrl+K"),
   );
 
@@ -606,6 +634,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     el("span", "dw-mode-toggle__label", "Обычный вид"),
   );
 
+  const brandEl = authToolbar.querySelector(".app-topbar__brand");
+  if (brandEl?.nextSibling) {
+    authToolbar.insertBefore(topNavGroup, brandEl.nextSibling);
+  } else {
+    authToolbar.prepend(topNavGroup);
+  }
   const userBadgeEl = document.getElementById("auth-user-badge");
   if (userBadgeEl) {
     authToolbar.insertBefore(commandTrigger, userBadgeEl);
@@ -614,120 +648,120 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     authToolbar.append(commandTrigger, modeToggleBtn);
   }
 
-  // Create Open Forms Tab Strip (#dw-tabbar) and place it inside a desktop workspace wrapper around .function-content
-  const workspaceMain = el("div", "dw-workspace-main");
-  const tabbar = el("div", "dw-tabbar");
-  tabbar.id = "dw-tabbar";
-  tabbar.setAttribute("aria-label", "Панель открытых форм");
+  // 2. Two-Zone 1C-Style Left Sidebar (#dw-sidebar)
+  //    Top zone: Unified Static Sections (#dw-sections-nav)
+  //    Bottom zone: Open Tabs (#dw-open-panel) — Начальная страница + all opened forms & product cards
+  const sidebar = el("aside", "dw-sidebar");
+  sidebar.id = "dw-sidebar";
+  sidebar.setAttribute("aria-label", "Навигация и открытые формы");
 
-  const navHistoryGroup = el("div", "dw-tabbar__history");
-  const backBtn = el("button", "dw-tabbar__nav-btn");
-  backBtn.type = "button";
-  backBtn.id = "dw-nav-back";
-  backBtn.title = "Назад (Alt+←)";
-  backBtn.setAttribute("aria-label", "Предыдущая форма");
-  backBtn.disabled = true;
-  backBtn.append(createIcon("back", "dw-tabbar__nav-icon"));
+  const sectionsNav = el("nav", "dw-sections-nav");
+  sectionsNav.id = "dw-sections-nav";
+  sectionsNav.setAttribute("aria-label", "Разделы");
 
-  const forwardBtn = el("button", "dw-tabbar__nav-btn");
-  forwardBtn.type = "button";
-  forwardBtn.id = "dw-nav-forward";
-  forwardBtn.title = "Вперёд (Alt+→)";
-  forwardBtn.setAttribute("aria-label", "Следующая форма");
-  forwardBtn.disabled = true;
-  forwardBtn.append(createIcon("forward", "dw-tabbar__nav-icon"));
+  const openPanel = el("section", "dw-open-panel");
+  openPanel.id = "dw-open-panel";
+  openPanel.setAttribute("aria-label", "Открытые вкладки");
 
-  const homeTabBtn = el("button", "dw-tabbar__home-btn");
-  homeTabBtn.type = "button";
-  homeTabBtn.id = "dw-home-tab";
-  homeTabBtn.title = "Начальная страница";
-  homeTabBtn.setAttribute("aria-label", "Начальная страница");
-  homeTabBtn.append(createIcon("home", "dw-tabbar__home-icon"));
+  const homeBtn = el("button", "dw-open-item dw-open-item--home");
+  homeBtn.type = "button";
+  homeBtn.id = "dw-home-tab";
+  homeBtn.title = "Начальная страница";
+  homeBtn.append(
+    createIcon("home", "dw-open-item__icon"),
+    el("span", "dw-open-item__title", "Начальная страница"),
+  );
 
-  navHistoryGroup.append(backBtn, forwardBtn, homeTabBtn);
+  const openTabsList = el("div", "dw-open-list");
+  openTabsList.id = "dw-open-tabs-list";
+  openTabsList.setAttribute("role", "tablist");
+  openTabsList.setAttribute("aria-orientation", "vertical");
+  openTabsList.setAttribute("aria-label", "Открытые вкладки");
 
-  const tabsViewport = el("div", "dw-tabbar__viewport");
-  const tabsList = el("div", "dw-tabbar__list");
-  tabsList.id = "dw-tabs-list";
-  tabsList.setAttribute("role", "tablist");
-  tabsList.setAttribute("aria-label", "Открытые формы");
-  tabsViewport.append(tabsList);
+  openPanel.append(homeBtn, openTabsList);
 
-  const newTabBtn = el("button", "dw-tabbar__add-btn");
-  newTabBtn.type = "button";
-  newTabBtn.id = "dw-new-tab-btn";
-  newTabBtn.title = "Открыть форму (Все функции)";
-  newTabBtn.setAttribute("aria-label", "Открыть форму");
-  newTabBtn.append(createIcon("plus", "dw-tabbar__add-icon"));
+  const sidebarFooter = el("div", "dw-sidebar-footer");
+  const favoritesBtn = el("button", "dw-sidebar-footer__btn");
+  favoritesBtn.type = "button";
+  favoritesBtn.id = "dw-favorites-btn";
+  favoritesBtn.title = "Избранные формы";
+  favoritesBtn.setAttribute("aria-haspopup", "menu");
+  favoritesBtn.setAttribute("aria-expanded", "false");
+  favoritesBtn.append(createIcon("star", "dw-sidebar-footer__icon"), el("span", "dw-sidebar-footer__label", "Избранное"));
 
-  tabbar.append(navHistoryGroup, tabsViewport, newTabBtn);
+  const railToggleBtn = el("button", "dw-sidebar-footer__btn dw-sidebar-footer__toggle");
+  railToggleBtn.type = "button";
+  railToggleBtn.id = "dw-rail-toggle";
+  const railToggleIconHost = el("span", "dw-sidebar-footer__icon");
+  const railToggleLabel = el("span", "dw-sidebar-footer__label", "Свернуть");
+  railToggleBtn.append(railToggleIconHost, railToggleLabel);
 
-  // Move .function-content inside .dw-workspace-main without detaching its children
-  functionLayout.insertBefore(workspaceMain, functionContent);
-  workspaceMain.append(tabbar, functionContent);
+  sidebarFooter.append(favoritesBtn, railToggleBtn);
+  sidebar.append(sectionsNav, openPanel, sidebarFooter);
 
-  // Home View ("Начальная страница") inside .function-content
+  functionLayout.insertBefore(sidebar, functionContent);
+
+  // 3. Home View & Product Card Workspace Host inside .function-content
   const homeView = el("section", "dw-home-view");
   homeView.id = "dw-home-view";
   homeView.hidden = true;
   homeView.setAttribute("aria-label", "Начальная страница");
-  functionContent.prepend(homeView);
 
-  // 1C-style Functions Flyout ("Все разделы и формы")
+  const productCardHost = el("div", "dw-product-card-host");
+  productCardHost.id = "dw-product-card-host";
+  productCardHost.hidden = true;
+
+  functionContent.prepend(homeView, productCardHost);
+
+  // 4. Section Flyout Panel (1C-style — opens for the clicked static section: Продажи / Закупки / Склад / Работы / Подбор / Персонал)
   const flyoutBackdrop = el("div", "dw-flyout-backdrop");
   flyoutBackdrop.id = "dw-flyout-backdrop";
   flyoutBackdrop.hidden = true;
 
-  const flyout = el("aside", "dw-functions-flyout");
-  flyout.id = "dw-functions-flyout";
+  const flyout = el("aside", "dw-section-flyout");
+  flyout.id = "dw-section-flyout";
   flyout.hidden = true;
   flyout.setAttribute("role", "dialog");
-  flyout.setAttribute("aria-label", "Все разделы и формы");
+  flyout.setAttribute("aria-label", "Функции раздела");
 
   const flyoutHead = el("div", "dw-flyout__header");
-  const flyoutTitleWrap = el("div", "dw-flyout__title-wrap");
-  flyoutTitleWrap.append(
-    el("h2", "dw-flyout__title", "Разделы и формы"),
-    el("span", "dw-flyout__hint", "Каждая форма открывается отдельной вкладкой"),
-  );
-  const flyoutSearchWrap = el("label", "dw-flyout__search");
-  flyoutSearchWrap.append(createIcon("search", "dw-flyout__search-icon"));
-  const flyoutSearchInput = el("input", "dw-flyout__search-input");
-  flyoutSearchInput.id = "dw-flyout-search";
-  flyoutSearchInput.type = "search";
-  flyoutSearchInput.placeholder = "Фильтр по названию…";
-  flyoutSearchInput.autocomplete = "off";
-  flyoutSearchWrap.append(flyoutSearchInput);
-
+  const flyoutTitle = el("h2", "dw-flyout__title");
+  flyoutTitle.id = "dw-flyout-title";
   const flyoutCloseBtn = el("button", "dw-icon-btn dw-flyout__close");
   flyoutCloseBtn.type = "button";
-  flyoutCloseBtn.setAttribute("aria-label", "Закрыть меню разделов");
+  flyoutCloseBtn.setAttribute("aria-label", "Закрыть меню раздела");
   flyoutCloseBtn.append(createIcon("close"));
-  flyoutHead.append(flyoutTitleWrap, flyoutSearchWrap, flyoutCloseBtn);
+  flyoutHead.append(flyoutTitle, flyoutCloseBtn);
 
-  const flyoutFavoritesHost = el("div", "dw-flyout__favorites");
-  flyoutFavoritesHost.hidden = true;
+  const flyoutBody = el("div", "dw-flyout__grid");
+  flyoutBody.id = "dw-flyout-grid";
 
-  const flyoutGrid = el("div", "dw-flyout__grid");
-  flyoutGrid.id = "dw-flyout-grid";
+  flyout.append(flyoutHead, flyoutBody);
 
-  flyout.append(flyoutHead, flyoutFavoritesHost, flyoutGrid);
-
-  // Favorites quick popover
+  // 5. Favorites Quick Popover
   const favoritesPopover = el("div", "dw-favorites-popover");
   favoritesPopover.id = "dw-favorites-popover";
   favoritesPopover.hidden = true;
   favoritesPopover.setAttribute("role", "menu");
   favoritesPopover.setAttribute("aria-label", "Избранные формы");
 
-  // Tab right-click context menu
+  // 6. Right-click Context Menu for Open Tabs
   const contextMenu = el("div", "dw-context-menu");
   contextMenu.id = "dw-tab-context-menu";
   contextMenu.hidden = true;
   contextMenu.setAttribute("role", "menu");
-  let contextMenuTargetKey = null;
+  let contextTarget = null; // { kind: "function" | "card", key }
 
-  // Command Palette (Ctrl+K)
+  // 6b. Hover-Stack Group Popover (shows list first, then opened child documents/cards/tabs)
+  const groupPopover = el("div", "dw-group-popover");
+  groupPopover.id = "dw-tab-group-popover";
+  groupPopover.hidden = true;
+  groupPopover.setAttribute("role", "menu");
+  groupPopover.setAttribute("aria-label", "Открытые окна раздела");
+  let hoveredGroupKey = null;
+  let groupHideTimer = null;
+
+  // 7. Command Palette (Ctrl+K)
   const paletteBackdrop = el("div", "dw-palette-backdrop");
   paletteBackdrop.id = "dw-command-palette";
   paletteBackdrop.hidden = true;
@@ -741,7 +775,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   const paletteInput = el("input", "dw-palette__input");
   paletteInput.id = "dw-palette-input";
   paletteInput.type = "search";
-  paletteInput.placeholder = "Открыть форму, раздел или свёрнутую карточку…";
+  paletteInput.placeholder = "Найти форму, раздел или открытую карточку…";
   paletteInput.autocomplete = "off";
   paletteInputWrap.append(paletteInput, el("kbd", "dw-kbd", "Esc"));
 
@@ -752,17 +786,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   paletteCard.append(paletteInputWrap, paletteList);
   paletteBackdrop.append(paletteCard);
 
-  document.body.append(flyoutBackdrop, flyout, favoritesPopover, contextMenu, paletteBackdrop);
+  document.body.append(flyoutBackdrop, flyout, favoritesPopover, contextMenu, groupPopover, paletteBackdrop);
 
   // --- Helpers ---
 
   function syncRailToggleVisual() {
-    html.dataset.dwRail = railExpanded ? "expanded" : "collapsed";
-    railToggleIconHost.replaceChildren(createIcon(railExpanded ? "collapse" : "expand", "dw-rail-icon"));
-    railToggleLabel.textContent = railExpanded ? "Свернуть" : "Развернуть";
-    railToggleBtn.dataset.dwTooltip = railExpanded ? "Свернуть меню" : "Развернуть меню";
-    railToggleBtn.title = railExpanded ? "Свернуть боковую панель" : "Развернуть боковую панель";
-    railToggleBtn.setAttribute("aria-expanded", String(railExpanded));
+    html.dataset.dwRail = railCollapsed ? "collapsed" : "expanded";
+    railToggleIconHost.replaceChildren(createIcon(railCollapsed ? "expand" : "collapse"));
+    railToggleLabel.textContent = railCollapsed ? "Развернуть" : "Свернуть";
+    railToggleBtn.title = railCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
+    railToggleBtn.setAttribute("aria-expanded", String(!railCollapsed));
   }
 
   function syncModeToggleVisual() {
@@ -787,22 +820,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     });
   }
 
-  function pushNavHistory(entry) {
-    if (navigatingHistory) return;
-    const current = navHistory[navIndex];
-    if (current && current.view === entry.view && current.key === entry.key) return;
-    navHistory = navHistory.slice(0, navIndex + 1);
-    navHistory.push(entry);
-    if (navHistory.length > 40) {
-      navHistory = navHistory.slice(navHistory.length - 40);
-    }
-    navIndex = navHistory.length - 1;
-    updateHistoryButtons();
-  }
-
   function updateHistoryButtons() {
     backBtn.disabled = navIndex <= 0;
     forwardBtn.disabled = navIndex < 0 || navIndex >= navHistory.length - 1;
+  }
+
+  function pushNavHistory(entry) {
+    if (navigatingHistory) return;
+    const cur = navHistory[navIndex];
+    if (cur && cur.view === entry.view && cur.key === entry.key) return;
+    navHistory = navHistory.slice(0, navIndex + 1);
+    navHistory.push(entry);
+    if (navHistory.length > 40) navHistory = navHistory.slice(navHistory.length - 40);
+    navIndex = navHistory.length - 1;
+    updateHistoryButtons();
   }
 
   function recordRecent(catalogId) {
@@ -819,9 +850,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function restoreScrollFor(key) {
     if (!activeMode) return;
     const saved = scrollByFunction.get(key) ?? 0;
-    requestAnimationFrame(() => {
-      window.scrollTo({ top: saved, behavior: "instant" });
-    });
+    requestAnimationFrame(() => window.scrollTo({ top: saved, behavior: "instant" }));
   }
 
   function getTabDisplay(functionKey) {
@@ -835,152 +864,447 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     };
   }
 
-  function syncRailOpenIndicators() {
-    const openSet = new Set(openFunctions);
-    for (const [key, btn] of railButtons) {
-      btn.dataset.dwOpen = String(openSet.has(key));
-      if (activeMode && activeView === "home") {
-        btn.classList.remove("active");
-        btn.setAttribute("aria-selected", "false");
-      } else if (activeMode && activeView === "function") {
-        const isAct = key === activeFunctionKey;
-        btn.classList.toggle("active", isAct);
-        btn.setAttribute("aria-selected", String(isAct));
-      }
+  function syncTopbarTitle() {
+    if (activeView === "home") {
+      activeTitleEl.textContent = "Начальная страница";
+      activeTitleEl.title = "Начальная страница";
+      return;
     }
+    if (activeView === "card" && activeCardKey) {
+      const card = productCards.find((c) => c.key === activeCardKey);
+      const label = card ? `${card.title} (Номенклатура)` : "Карточка номенклатуры";
+      activeTitleEl.textContent = label;
+      activeTitleEl.title = label;
+      return;
+    }
+    const display = getTabDisplay(activeFunctionKey);
+    const full = display.tag ? `${display.title} · ${display.tag}` : display.title;
+    activeTitleEl.textContent = full;
+    activeTitleEl.title = full;
   }
 
-  function renderTabs() {
-    homeTabBtn.classList.toggle("is-active", activeView === "home");
-    homeTabBtn.setAttribute("aria-pressed", String(activeView === "home"));
-
-    const fragment = document.createDocumentFragment();
-
-    for (const key of openFunctions) {
-      if (!isFunctionAllowed(key)) continue;
-      const isAct = activeView === "function" && activeFunctionKey === key;
-      const display = getTabDisplay(key);
-
-      const tab = el("div", `dw-tab${isAct ? " is-active" : ""}`);
-      tab.dataset.dwTabKey = key;
-      tab.dataset.dwTabKind = "function";
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-selected", String(isAct));
-      tab.draggable = true;
-
-      const mainBtn = el("button", "dw-tab__main");
-      mainBtn.type = "button";
-      mainBtn.title = display.tag ? `${display.title} — ${display.tag}` : display.title;
-      mainBtn.append(
-        createIcon(display.icon, "dw-tab__icon"),
-        el("span", "dw-tab__title", display.title),
-      );
-      if (display.tag) {
-        mainBtn.append(el("span", "dw-tab__tag", display.tag));
-      }
-
-      const closeBtn = el("button", "dw-tab__close");
-      closeBtn.type = "button";
-      closeBtn.setAttribute("aria-label", `Закрыть вкладку «${display.title}»`);
-      closeBtn.title = "Закрыть вкладку (СКМ)";
-      closeBtn.append(createIcon("close", "dw-tab__close-icon"));
-
-      tab.append(mainBtn, closeBtn);
-      fragment.append(tab);
-    }
-
-    // Mirror docked product cards as live sub-form tabs right in the Open Forms bar!
-    if (dockedCards.length) {
-      const divider = el("span", "dw-tabbar__sep");
-      divider.setAttribute("aria-hidden", "true");
-      fragment.append(divider);
-
-      for (const card of dockedCards) {
-        const tab = el("div", `dw-tab dw-tab--card${card.hasDraft ? " has-draft" : ""}`);
-        tab.dataset.dwCardKey = card.key;
-        tab.dataset.dwTabKind = "card";
-        tab.setAttribute("role", "tab");
-        tab.setAttribute("aria-selected", "false");
-
-        const mainBtn = el("button", "dw-tab__main");
-        mainBtn.type = "button";
-        const fullTitle = card.subtitle ? `${card.title} (${card.subtitle})` : card.title;
-        mainBtn.title = `Открыть свёрнутую карточку: ${fullTitle}`;
-        mainBtn.append(createIcon("card", "dw-tab__icon"));
-        if (card.hasDraft) {
-          const dot = el("span", "dw-tab__draft-dot");
-          dot.title = "Есть несохранённый черновик";
-          mainBtn.append(dot);
-        }
-        mainBtn.append(el("span", "dw-tab__title", truncateLabel(card.title, 24)));
-        if (card.badge?.text) {
-          mainBtn.append(el("span", `dw-tab__tag dw-tab__tag--${card.badge.tone || "neutral"}`, card.badge.text));
-        }
-
-        const closeBtn = el("button", "dw-tab__close");
-        closeBtn.type = "button";
-        closeBtn.setAttribute("aria-label", `Закрыть карточку «${card.title}»`);
-        closeBtn.title = "Закрыть карточку";
-        closeBtn.append(createIcon("close", "dw-tab__close-icon"));
-
-        tab.append(mainBtn, closeBtn);
-        fragment.append(tab);
-      }
-    }
-
-    tabsList.replaceChildren(fragment);
-    syncRailOpenIndicators();
-
-    // Scroll active tab into view smoothly
-    const activeTabEl = tabsList.querySelector(".dw-tab.is-active");
-    if (activeTabEl && typeof activeTabEl.scrollIntoView === "function") {
-      activeTabEl.scrollIntoView({ inline: "nearest", block: "nearest" });
-    }
-  }
-
-  function showHomeView({ pushHistory = true } = {}) {
-    if (!activeMode) return;
-    saveCurrentScroll();
-    activeView = "home";
+  function hideAllFunctionSections() {
     for (const meta of Object.values(FUNCTION_META)) {
       const section = document.getElementById(meta.sectionId);
       if (section) section.hidden = true;
     }
+  }
+
+  // --- Render Top Zone: Unified 1C Static Sections ---
+
+  function renderStaticSections() {
+    const allowed = getAllowedSections();
+    const isSingle = functionLayout.classList.contains("function-layout--single");
+    sidebar.hidden = isSingle && productCards.length === 0;
+
+    const fragment = document.createDocumentFragment();
+    for (const sec of allowed) {
+      const isFlyoutOpen = openFlyoutSectionId === sec.id && !flyout.hidden;
+      const btn = el("button", `dw-section-btn${isFlyoutOpen ? " is-open" : ""}`);
+      btn.type = "button";
+      btn.dataset.dwSectionId = sec.id;
+      btn.dataset.dwTooltip = sec.title;
+      btn.title = sec.title;
+      btn.setAttribute("aria-haspopup", "dialog");
+      btn.setAttribute("aria-expanded", String(isFlyoutOpen));
+      btn.append(
+        createIcon(sec.icon, "dw-section-btn__icon"),
+        el("span", "dw-section-btn__label", sec.title),
+        createIcon("chevron", "dw-section-btn__chevron"),
+      );
+      fragment.append(btn);
+    }
+    sectionsNav.replaceChildren(fragment);
+  }
+
+  // --- Build Grouped Children for Each Open Tab (list first, then opened docs/cards/subtabs) ---
+
+  function getGroupItemsForFunction(functionKey) {
+    const display = getTabDisplay(functionKey);
+    const items = [];
+
+    if (functionKey === "nomenclature") {
+      items.push({
+        kind: "list",
+        title: "Номенклатура (список)",
+        subtitle: display.tag || "Справочник товаров и остатки",
+        icon: "warehouse",
+        isActive: activeView === "function" && activeFunctionKey === "nomenclature",
+        onSelect: () => focusFunctionTab("nomenclature"),
+      });
+      for (const card of productCards) {
+        items.push({
+          kind: "card",
+          cardKey: card.key,
+          title: card.title,
+          subtitle: card.badge?.text || card.subtitle || "Карточка номенклатуры",
+          icon: "card",
+          hasDraft: card.hasDraft,
+          isActive: activeView === "card" && activeCardKey === card.key,
+          onSelect: () => focusCardTab(card.key),
+          onClose: () => closeCardTab(card.key),
+        });
+      }
+      return items;
+    }
+
+    if (functionKey === "customers") {
+      const detailView = document.getElementById("customers-detail-view");
+      const historyView = document.getElementById("customers-history-view");
+      const customerTag = dynamicContext.customers.tag;
+      if (detailView && !detailView.hidden && customerTag) {
+        items.push({
+          kind: "list",
+          title: "Список покупателей",
+          subtitle: "Все контрагенты",
+          icon: "customers",
+          isActive: false,
+          onSelect: () => {
+            focusFunctionTab("customers");
+            document.getElementById("customers-back-btn")?.click();
+          },
+        });
+        items.push({
+          kind: "sub",
+          title: customerTag,
+          subtitle: (historyView && !historyView.hidden) ? "Товары и работы" : "Карточка покупателя",
+          icon: "document",
+          isActive: activeView === "function" && activeFunctionKey === "customers",
+          onSelect: () => focusFunctionTab("customers"),
+        });
+      }
+      return items;
+    }
+
+    if (functionKey === "repairs") {
+      const modeButtons = [...document.querySelectorAll("#repairs-mode-switch [data-repairs-mode]")].filter((b) => !b.hidden);
+      if (modeButtons.length > 1) {
+        const iconByMode = { active: "works", orders: "document", archive: "archive" };
+        for (const btn of modeButtons) {
+          const mode = btn.dataset.repairsMode;
+          const isCurrentMode = btn.getAttribute("aria-pressed") === "true";
+          items.push({
+            kind: "sub",
+            title: btn.textContent.trim(),
+            subtitle: mode === "archive" ? "Завершённые документы" : mode === "orders" ? "Незавершённые заказы" : "Активные заказ-наряды",
+            icon: iconByMode[mode] || "works",
+            isActive: activeView === "function" && activeFunctionKey === "repairs" && isCurrentMode,
+            onSelect: () => {
+              focusFunctionTab("repairs");
+              if (btn.getAttribute("aria-pressed") !== "true") btn.click();
+            },
+          });
+        }
+      }
+      return items;
+    }
+
+    if (functionKey === "markup") {
+      const searchTabs = [...document.querySelectorAll("#search-tabs-list [role='tab']")];
+      if (searchTabs.length > 1) {
+        for (const tabBtn of searchTabs) {
+          const titleNode = tabBtn.querySelector(".search-tab__title, .search-tab__label") || tabBtn;
+          const label = titleNode.textContent.replace(/×/g, "").trim() || "Поиск";
+          const isCurrent = tabBtn.getAttribute("aria-selected") === "true" || tabBtn.classList.contains("active");
+          items.push({
+            kind: "sub",
+            title: label,
+            subtitle: "Вкладка проценки",
+            icon: "sourcing",
+            isActive: activeView === "function" && activeFunctionKey === "markup" && isCurrent,
+            onSelect: () => {
+              focusFunctionTab("markup");
+              tabBtn.click();
+            },
+          });
+        }
+      }
+      return items;
+    }
+
+    if (functionKey === "applicability") {
+      const appTabs = [...document.querySelectorAll("#applicability-tabs-list [role='tab']")];
+      if (appTabs.length > 1) {
+        for (const tabBtn of appTabs) {
+          const label = tabBtn.textContent.replace(/×/g, "").trim() || "Подбор";
+          const isCurrent = tabBtn.getAttribute("aria-selected") === "true" || tabBtn.classList.contains("active");
+          items.push({
+            kind: "sub",
+            title: label,
+            subtitle: "Вкладка применимости",
+            icon: "applicability",
+            isActive: activeView === "function" && activeFunctionKey === "applicability" && isCurrent,
+            onSelect: () => {
+              focusFunctionTab("applicability");
+              tabBtn.click();
+            },
+          });
+        }
+      }
+      return items;
+    }
+
+    return items;
+  }
+
+  function hideGroupPopover() {
+    if (groupHideTimer !== null) {
+      window.clearTimeout(groupHideTimer);
+      groupHideTimer = null;
+    }
+    hoveredGroupKey = null;
+    groupPopover.hidden = true;
+  }
+
+  function scheduleHideGroupPopover() {
+    if (groupHideTimer !== null) window.clearTimeout(groupHideTimer);
+    groupHideTimer = window.setTimeout(() => {
+      groupHideTimer = null;
+      hoveredGroupKey = null;
+      groupPopover.hidden = true;
+    }, 150);
+  }
+
+  function showGroupPopover(functionKey, anchorRow) {
+    if (!activeMode || !flyout.hidden || !contextMenu.hidden) return;
+    const groupItems = getGroupItemsForFunction(functionKey);
+    if (groupItems.length <= 1) {
+      hideGroupPopover();
+      return;
+    }
+    if (groupHideTimer !== null) {
+      window.clearTimeout(groupHideTimer);
+      groupHideTimer = null;
+    }
+    hoveredGroupKey = functionKey;
+
+    const meta = FUNCTION_META[functionKey];
+    const header = el("div", "dw-group-popover__head");
+    header.append(
+      el("span", "dw-group-popover__title", meta?.title || functionKey),
+      el("span", "dw-group-popover__count", String(groupItems.length)),
+    );
+
+    const list = el("div", "dw-group-popover__list");
+    for (const item of groupItems) {
+      const row = el("div", `dw-group-popover__row${item.isActive ? " is-active" : ""}${item.hasDraft ? " has-draft" : ""}`);
+      const btn = el("button", "dw-group-popover__item");
+      btn.type = "button";
+      btn.append(createIcon(item.icon, "dw-group-popover__icon"));
+      const copy = el("span", "dw-group-popover__copy");
+      copy.append(
+        el("span", "dw-group-popover__item-title", item.title),
+        el("span", "dw-group-popover__item-sub", item.subtitle),
+      );
+      btn.append(copy);
+      btn.addEventListener("click", () => {
+        hideGroupPopover();
+        item.onSelect();
+      });
+      row.append(btn);
+
+      if (typeof item.onClose === "function") {
+        const closeBtn = el("button", "dw-group-popover__close");
+        closeBtn.type = "button";
+        closeBtn.setAttribute("aria-label", `Закрыть «${item.title}»`);
+        closeBtn.title = "Закрыть";
+        closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+        closeBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          item.onClose();
+          const updated = getGroupItemsForFunction(functionKey);
+          if (updated.length <= 1) hideGroupPopover();
+          else showGroupPopover(functionKey, anchorRow);
+        });
+        row.append(closeBtn);
+      }
+
+      list.append(row);
+    }
+
+    groupPopover.replaceChildren(header, list);
+    groupPopover.hidden = false;
+
+    const anchorRect = anchorRow.getBoundingClientRect();
+    const sidebarRect = sidebar.getBoundingClientRect();
+    const popRect = groupPopover.getBoundingClientRect();
+    const left = sidebarRect.right + 4;
+    const maxTop = window.innerHeight - popRect.height - 10;
+    const top = Math.max(parseFloat(getComputedStyle(sidebar).top) || 40, Math.min(anchorRect.top - 4, maxTop));
+    groupPopover.style.left = `${left}px`;
+    groupPopover.style.top = `${top}px`;
+  }
+
+  // --- Render Bottom Zone: Grouped Open Tabs ("Открытые вкладки" below static sections) ---
+
+  function renderOpenTabs() {
+    homeBtn.classList.toggle("is-active", activeView === "home");
+    homeBtn.setAttribute("aria-pressed", String(activeView === "home"));
+
+    const fragment = document.createDocumentFragment();
+    const renderedKeys = [...openFunctions];
+    // If product cards are open even before nomenclature list was explicitly added, group them under nomenclature!
+    if (productCards.length && !renderedKeys.includes("nomenclature") && isFunctionAllowed("nomenclature")) {
+      renderedKeys.push("nomenclature");
+    }
+
+    for (const key of renderedKeys) {
+      if (!isFunctionAllowed(key)) continue;
+      const isNomGroup = key === "nomenclature";
+      const isAct = (activeView === "function" && activeFunctionKey === key)
+        || (isNomGroup && activeView === "card" && Boolean(activeCardKey));
+      const display = getTabDisplay(key);
+      const groupItems = getGroupItemsForFunction(key);
+      const groupCount = groupItems.length > 1 ? groupItems.length : 0;
+
+      // Active subtitle: if viewing a product card inside Номенклатура, show that card's title right on the grouped row!
+      let subtitleText = display.tag || "";
+      let hasDraft = false;
+      if (isNomGroup && productCards.length) {
+        hasDraft = productCards.some((c) => c.hasDraft);
+        const activeCard = activeView === "card"
+          ? productCards.find((c) => c.key === activeCardKey)
+          : productCards[productCards.length - 1];
+        if (activeView === "card" && activeCard) {
+          subtitleText = activeCard.title;
+        } else if (!subtitleText && productCards.length === 1) {
+          subtitleText = `Открыт товар: ${truncateLabel(productCards[0].title, 22)}`;
+        } else if (!subtitleText && productCards.length > 1) {
+          subtitleText = `Открыто товаров: ${productCards.length}`;
+        }
+      }
+
+      const row = el("div", `dw-open-tab${isAct ? " is-active" : ""}${hasDraft ? " has-draft" : ""}`);
+      row.dataset.dwTabKind = "function";
+      row.dataset.dwTabKey = key;
+      if (groupCount > 1) row.dataset.dwGroupCount = String(groupCount);
+      row.setAttribute("role", "tab");
+      row.setAttribute("aria-selected", String(isAct));
+      row.draggable = true;
+
+      const mainBtn = el("button", "dw-open-tab__main");
+      mainBtn.type = "button";
+      mainBtn.title = subtitleText ? `${display.title} — ${subtitleText}` : display.title;
+      mainBtn.dataset.dwTooltip = mainBtn.title;
+      mainBtn.append(createIcon(display.icon, "dw-open-tab__icon"));
+
+      const textCol = el("span", "dw-open-tab__text");
+      const titleLine = el("span", "dw-open-tab__title-line");
+      titleLine.append(el("span", "dw-open-tab__title", display.title));
+      if (groupCount > 1) {
+        titleLine.append(el("span", "dw-open-tab__count", String(groupCount)));
+      }
+      textCol.append(titleLine);
+      if (subtitleText) {
+        textCol.append(el("span", `dw-open-tab__sub${hasDraft ? " is-draft" : ""}`, subtitleText));
+      }
+      mainBtn.append(textCol);
+
+      const closeBtn = el("button", "dw-open-tab__close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", `Закрыть «${display.title}»`);
+      closeBtn.title = "Закрыть вкладку (СКМ)";
+      closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+
+      row.append(mainBtn, closeBtn);
+      fragment.append(row);
+    }
+
+    // Fallback: if user does NOT have nomenclature permission (e.g. mechanic opening a card from a work order), show open cards directly
+    if (productCards.length && !isFunctionAllowed("nomenclature")) {
+      for (const card of productCards) {
+        const isAct = activeView === "card" && activeCardKey === card.key;
+        const row = el("div", `dw-open-tab dw-open-tab--card${isAct ? " is-active" : ""}${card.hasDraft ? " has-draft" : ""}`);
+        row.dataset.dwTabKind = "card";
+        row.dataset.dwCardKey = card.key;
+        row.setAttribute("role", "tab");
+        row.setAttribute("aria-selected", String(isAct));
+
+        const mainBtn = el("button", "dw-open-tab__main");
+        mainBtn.type = "button";
+        mainBtn.title = `${card.title} (Номенклатура)`;
+        mainBtn.append(createIcon("card", "dw-open-tab__icon"));
+        const textCol = el("span", "dw-open-tab__text");
+        textCol.append(
+          el("span", "dw-open-tab__title", card.title),
+          el("span", "dw-open-tab__sub", card.subtitle || "Номенклатура"),
+        );
+        mainBtn.append(textCol);
+
+        const closeBtn = el("button", "dw-open-tab__close");
+        closeBtn.type = "button";
+        closeBtn.setAttribute("aria-label", `Закрыть «${card.title}»`);
+        closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+        row.append(mainBtn, closeBtn);
+        fragment.append(row);
+      }
+    }
+
+    openTabsList.replaceChildren(fragment);
+    syncTopbarTitle();
+  }
+
+  // --- View Switching ---
+
+  function showHomeView({ pushHistory = true } = {}) {
+    if (!activeMode) return;
+    const wasCard = activeView === "card";
+    if (!wasCard) saveCurrentScroll();
+
+    activeView = "home";
+    activeCardKey = null;
+    if (wasCard) suspendActiveDesktopProductCard();
+    productCardHost.hidden = true;
+    hideAllFunctionSections();
     homeView.hidden = false;
     renderHomeView();
     if (pushHistory) pushNavHistory({ view: "home", key: "home" });
-    renderTabs();
+    renderOpenTabs();
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null } = {}) {
     if (!FUNCTION_META[functionKey] || !isFunctionAllowed(functionKey)) return;
-    saveCurrentScroll();
+    const wasCard = activeView === "card";
+    if (!wasCard) saveCurrentScroll();
+
     homeView.hidden = true;
+    productCardHost.hidden = true;
     activeView = "function";
+    activeCardKey = null;
+    if (wasCard) suspendActiveDesktopProductCard();
     activeFunctionKey = functionKey;
+    lastFunctionKey = functionKey;
 
     if (!openFunctions.includes(functionKey)) {
       openFunctions.push(functionKey);
     }
 
     activateFunction(functionKey);
-    if (typeof subMode === "function") {
-      subMode();
-    }
-    if (catalogId) {
-      recordRecent(catalogId);
-    } else {
-      recordRecent(`fn:${functionKey}`);
-    }
+    if (typeof subMode === "function") subMode();
+    recordRecent(catalogId || `fn:${functionKey}`);
     if (pushHistory) pushNavHistory({ view: "function", key: functionKey });
     persistState();
-    renderTabs();
+    renderOpenTabs();
     restoreScrollFor(functionKey);
   }
 
-  function openCatalogItem(item) {
-    if (!item || !isCatalogItemAllowed(item)) return;
+  function focusCardTab(cardKey, { pushHistory = true } = {}) {
+    if (!activeMode || !cardKey) return;
+    hideGroupPopover();
+    if (activeView === "function") saveCurrentScroll();
+    homeView.hidden = true;
+    hideAllFunctionSections();
+    productCardHost.hidden = false;
+    activeView = "card";
+    activeCardKey = cardKey;
+    activateDesktopProductCard(cardKey);
+    if (pushHistory) pushNavHistory({ view: "card", key: cardKey });
+    renderOpenTabs();
+  }
+
+  function openFormItem(item) {
+    if (!item || !isFormItemAllowed(item)) return;
     closeFlyout();
     closeFavoritesPopover();
     closePalette();
@@ -1000,54 +1324,65 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function closeFunctionTab(functionKey) {
+    hideGroupPopover();
+    if (functionKey === "nomenclature" && productCards.length) {
+      for (const card of [...productCards]) {
+        closeDesktopProductCard(card.key);
+      }
+    }
     const idx = openFunctions.indexOf(functionKey);
-    if (idx < 0) return;
-    openFunctions.splice(idx, 1);
+    if (idx >= 0) openFunctions.splice(idx, 1);
     scrollByFunction.delete(functionKey);
     persistState();
 
-    if (activeView === "function" && activeFunctionKey === functionKey) {
+    if ((activeView === "function" && activeFunctionKey === functionKey) || (functionKey === "nomenclature" && activeView === "card")) {
       const nextKey = openFunctions[idx] || openFunctions[idx - 1] || null;
-      if (nextKey) {
-        focusFunctionTab(nextKey);
+      if (nextKey) focusFunctionTab(nextKey);
+      else showHomeView();
+    } else {
+      renderOpenTabs();
+    }
+  }
+
+  function closeCardTab(cardKey) {
+    const wasActive = activeView === "card" && activeCardKey === cardKey;
+    closeDesktopProductCard(cardKey);
+    if (wasActive) {
+      const remainingCard = productCards.find((c) => c.key !== cardKey);
+      if (lastFunctionKey && openFunctions.includes(lastFunctionKey)) {
+        focusFunctionTab(lastFunctionKey);
+      } else if (openFunctions.length) {
+        focusFunctionTab(openFunctions[openFunctions.length - 1]);
+      } else if (remainingCard) {
+        focusCardTab(remainingCard.key);
       } else {
         showHomeView();
       }
-    } else {
-      renderTabs();
     }
   }
 
-  function closeOtherTabs(keepKey) {
-    openFunctions = openFunctions.filter((k) => k === keepKey);
+  function closeOtherTabs(target) {
+    const keepFn = target.kind === "function" ? target.key : null;
+    const keepCard = target.kind === "card" ? target.key : null;
+    openFunctions = keepFn ? openFunctions.filter((k) => k === keepFn) : [];
     for (const key of [...scrollByFunction.keys()]) {
-      if (key !== keepKey) scrollByFunction.delete(key);
+      if (key !== keepFn) scrollByFunction.delete(key);
+    }
+    for (const card of [...productCards]) {
+      if (card.key !== keepCard) closeDesktopProductCard(card.key);
     }
     persistState();
-    if (keepKey && openFunctions.includes(keepKey)) {
-      focusFunctionTab(keepKey);
-    } else {
-      showHomeView();
-    }
-  }
-
-  function closeTabsToRight(anchorKey) {
-    const idx = openFunctions.indexOf(anchorKey);
-    if (idx < 0) return;
-    const removed = openFunctions.slice(idx + 1);
-    openFunctions = openFunctions.slice(0, idx + 1);
-    for (const key of removed) scrollByFunction.delete(key);
-    persistState();
-    if (activeView === "function" && removed.includes(activeFunctionKey)) {
-      focusFunctionTab(anchorKey);
-    } else {
-      renderTabs();
-    }
+    if (keepFn) focusFunctionTab(keepFn);
+    else if (keepCard) focusCardTab(keepCard);
+    else showHomeView();
   }
 
   function closeAllTabs() {
     openFunctions = [];
     scrollByFunction.clear();
+    for (const card of [...productCards]) {
+      closeDesktopProductCard(card.key);
+    }
     persistState();
     showHomeView();
   }
@@ -1061,7 +1396,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     try {
       if (entry.view === "home") {
         showHomeView({ pushHistory: false });
-      } else if (entry.key && isFunctionAllowed(entry.key)) {
+      } else if (entry.view === "card" && productCards.some((c) => c.key === entry.key)) {
+        focusCardTab(entry.key, { pushHistory: false });
+      } else if (entry.view === "function" && entry.key && isFunctionAllowed(entry.key)) {
         focusFunctionTab(entry.key, { pushHistory: false });
       }
     } finally {
@@ -1074,71 +1411,32 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (favorites.has(catalogId)) favorites.delete(catalogId);
     else favorites.add(catalogId);
     persistState();
-    if (!flyout.hidden) renderFlyout(flyoutSearchInput.value);
+    if (!flyout.hidden && openFlyoutSectionId) renderSectionFlyout(openFlyoutSectionId);
     if (!homeView.hidden) renderHomeView();
     if (!favoritesPopover.hidden) renderFavoritesPopover();
   }
 
-  // --- Render Functions Flyout (1C-style multi-column section menu) ---
+  // --- Render 1C-Style Per-Section Flyout Menu ---
 
-  function renderFlyout(query = "") {
-    const q = query.trim().toLowerCase();
-    const allowedItems = FORM_CATALOG.filter(isCatalogItemAllowed);
-    const openSet = new Set(openFunctions);
-
-    // Favorites strip inside flyout
-    const favItems = allowedItems.filter((item) => favorites.has(item.id));
-    if (favItems.length && !q) {
-      flyoutFavoritesHost.hidden = false;
-      const head = el("div", "dw-flyout__fav-label");
-      head.append(createIcon("star", "dw-flyout__fav-star"), el("span", "", "Избранное"));
-      const chips = el("div", "dw-flyout__fav-chips");
-      for (const item of favItems) {
-        const chip = el("button", "dw-flyout__fav-chip");
-        chip.type = "button";
-        chip.dataset.dwCatalogId = item.id;
-        chip.append(createIcon(item.icon, "dw-flyout__item-icon"), el("span", "", item.title));
-        chips.append(chip);
-      }
-      flyoutFavoritesHost.replaceChildren(head, chips);
-    } else {
-      flyoutFavoritesHost.hidden = true;
-      flyoutFavoritesHost.replaceChildren();
+  function renderSectionFlyout(sectionId) {
+    const sec = getAllowedSections().find((s) => s.id === sectionId);
+    if (!sec) {
+      closeFlyout();
+      return;
     }
-
+    flyoutTitle.textContent = sec.title;
+    const openSet = new Set(openFunctions);
     const fragment = document.createDocumentFragment();
-    let totalShown = 0;
 
-    for (const group of LAUNCHER_GROUPS) {
-      const items = allowedItems.filter((item) => {
-        if (item.group !== group.id) return false;
-        if (!q) return true;
-        return `${item.title} ${item.description} ${item.keywords}`.toLowerCase().includes(q);
-      });
-      if (!items.length) continue;
-      totalShown += items.length;
-
-      const col = el("section", "dw-flyout__col");
-      col.append(el("h3", "dw-flyout__col-title", group.title));
+    for (const col of sec.columns) {
+      const colEl = el("section", "dw-flyout__col");
+      colEl.append(el("h3", "dw-flyout__col-title", col.title));
       const list = el("ul", "dw-flyout__list");
 
-      for (const item of items) {
+      for (const item of col.items) {
         const li = el("li", "dw-flyout__li");
         const isFav = favorites.has(item.id);
         const isOpen = !item.isAction && item.id === `fn:${item.functionKey}` && openSet.has(item.functionKey);
-
-        const rowBtn = el("button", "dw-flyout__item");
-        rowBtn.type = "button";
-        rowBtn.dataset.dwCatalogId = item.id;
-        const textWrap = el("span", "dw-flyout__item-text");
-        textWrap.append(
-          el("span", "dw-flyout__item-title", item.title),
-          el("span", "dw-flyout__item-desc", item.description),
-        );
-        rowBtn.append(createIcon(item.icon, "dw-flyout__item-icon"), textWrap);
-        if (isOpen) {
-          rowBtn.append(el("span", "dw-flyout__open-badge", "Открыто"));
-        }
 
         const starBtn = el("button", `dw-flyout__star${isFav ? " is-starred" : ""}`);
         starBtn.type = "button";
@@ -1148,51 +1446,60 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         starBtn.setAttribute("aria-label", starBtn.title);
         starBtn.append(createIcon("star", "dw-flyout__star-icon"));
 
-        li.append(rowBtn, starBtn);
+        const btn = el("button", "dw-flyout__item");
+        btn.type = "button";
+        btn.dataset.dwCatalogId = item.id;
+        const copy = el("span", "dw-flyout__item-text");
+        copy.append(
+          el("span", "dw-flyout__item-title", item.title),
+          el("span", "dw-flyout__item-desc", item.description),
+        );
+        btn.append(copy);
+        if (isOpen) btn.append(el("span", "dw-flyout__open-badge", "Открыто"));
+
+        li.append(btn, starBtn);
         list.append(li);
       }
 
-      col.append(list);
-      fragment.append(col);
+      colEl.append(list);
+      fragment.append(colEl);
     }
 
-    if (!totalShown) {
-      const empty = el("p", "dw-flyout__empty", `По запросу «${query.trim()}» ничего не найдено.`);
-      fragment.append(empty);
-    }
-
-    flyoutGrid.replaceChildren(fragment);
+    flyoutBody.replaceChildren(fragment);
   }
 
-  function openFlyout() {
+  function openSectionFlyout(sectionId) {
     if (!activeMode) return;
+    if (!flyout.hidden && openFlyoutSectionId === sectionId) {
+      closeFlyout();
+      return;
+    }
+    hideGroupPopover();
     closeFavoritesPopover();
     closeContextMenu();
     closePalette();
-    flyoutSearchInput.value = "";
-    renderFlyout("");
+    openFlyoutSectionId = sectionId;
+    renderSectionFlyout(sectionId);
     flyoutBackdrop.hidden = false;
     flyout.hidden = false;
-    allFunctionsBtn.setAttribute("aria-expanded", "true");
-    allFunctionsBtn.classList.add("is-open");
-    requestAnimationFrame(() => flyoutSearchInput.focus());
+    renderStaticSections();
   }
 
   function closeFlyout() {
     if (flyout.hidden) return;
     flyout.hidden = true;
     flyoutBackdrop.hidden = true;
-    allFunctionsBtn.setAttribute("aria-expanded", "false");
-    allFunctionsBtn.classList.remove("is-open");
+    openFlyoutSectionId = null;
+    renderStaticSections();
   }
 
   // --- Favorites Popover ---
 
   function renderFavoritesPopover() {
-    const allowedItems = FORM_CATALOG.filter((item) => favorites.has(item.id) && isCatalogItemAllowed(item));
+    const allowedItems = Object.values(FORM_ITEMS).filter((item) => favorites.has(item.id) && isFormItemAllowed(item));
     const head = el("div", "dw-favorites-popover__head", "Избранные формы");
     if (!allowedItems.length) {
-      const empty = el("p", "dw-favorites-popover__empty", "Нажмите ★ рядом с любой формой в меню «Все функции», чтобы закрепить её здесь.");
+      const empty = el("p", "dw-favorites-popover__empty", "Нажмите ★ рядом с любой формой в меню раздела, чтобы закрепить её здесь.");
       favoritesPopover.replaceChildren(head, empty);
       return;
     }
@@ -1201,7 +1508,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const btn = el("button", "dw-favorites-popover__item");
       btn.type = "button";
       btn.dataset.dwCatalogId = item.id;
-      btn.append(createIcon(item.icon, "dw-flyout__item-icon"), el("span", "", item.title));
+      btn.append(createIcon(item.icon, "dw-favorites-popover__icon"), el("span", "", item.title));
       list.append(btn);
     }
     favoritesPopover.replaceChildren(head, list);
@@ -1216,19 +1523,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     closeContextMenu();
     renderFavoritesPopover();
     favoritesPopover.hidden = false;
-    favoritesRailBtn.setAttribute("aria-expanded", "true");
+    favoritesBtn.setAttribute("aria-expanded", "true");
   }
 
   function closeFavoritesPopover() {
     if (favoritesPopover.hidden) return;
     favoritesPopover.hidden = true;
-    favoritesRailBtn.setAttribute("aria-expanded", "false");
+    favoritesBtn.setAttribute("aria-expanded", "false");
   }
 
   // --- Home View ("Начальная страница") ---
 
   function renderHomeView() {
-    const allowedItems = FORM_CATALOG.filter(isCatalogItemAllowed);
+    const allowedSections = getAllowedSections();
+    const allowedItems = Object.values(FORM_ITEMS).filter(isFormItemAllowed);
     const openSet = new Set(openFunctions);
     const userFio = window.aggregatorAuthState?.user?.fio || "";
 
@@ -1237,103 +1545,94 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     headText.append(
       el("h1", "dw-home__title", "Начальная страница"),
       el("p", "dw-home__subtitle", userFio
-        ? `${userFio} — выбирайте нужные разделы, они откроются отдельными вкладками сверху`
-        : "Выбирайте нужные разделы — каждый откроется отдельной вкладкой в рабочей области"),
+        ? `${userFio} — выберите раздел слева или откройте нужную форму ниже`
+        : "Выберите раздел слева — каждая форма и карточка номенклатуры открывается отдельной вкладкой"),
     );
     const quickBtn = el("button", "dw-home__quick-btn");
     quickBtn.type = "button";
-    quickBtn.append(
-      createIcon("search", "dw-home__quick-icon"),
-      el("span", "", "Быстрый переход"),
-      el("kbd", "dw-kbd", "Ctrl+K"),
-    );
+    quickBtn.append(createIcon("search", "dw-home__quick-icon"), el("span", "", "Быстрый поиск"), el("kbd", "dw-kbd", "Ctrl+K"));
     quickBtn.addEventListener("click", () => openPalette());
     header.append(headText, quickBtn);
 
-    const sections = [header];
+    const blocks = [header];
 
-    // Favorites section on Home
     const favItems = allowedItems.filter((item) => favorites.has(item.id));
     if (favItems.length) {
-      const favBlock = el("section", "dw-home__strip");
-      favBlock.append(el("h2", "dw-home__strip-title", "Избранное"));
-      const favGrid = el("div", "dw-home__chips");
+      const strip = el("section", "dw-home__strip");
+      strip.append(el("h2", "dw-home__strip-title", "Избранное"));
+      const chips = el("div", "dw-home__chips");
       for (const item of favItems) {
-        const btn = el("button", "dw-home__chip");
-        btn.type = "button";
-        btn.dataset.dwCatalogId = item.id;
-        btn.append(createIcon(item.icon, "dw-home__chip-icon"), el("span", "", item.title));
-        favGrid.append(btn);
+        const chip = el("button", "dw-home__chip");
+        chip.type = "button";
+        chip.dataset.dwCatalogId = item.id;
+        chip.append(createIcon(item.icon, "dw-home__chip-icon"), el("span", "", item.title));
+        chips.append(chip);
       }
-      favBlock.append(favGrid);
-      sections.push(favBlock);
+      strip.append(chips);
+      blocks.push(strip);
     }
 
-    // Recent forms
-    const recentItems = recentIds
-      .map((id) => allowedItems.find((item) => item.id === id))
-      .filter(Boolean)
-      .slice(0, 6);
+    const recentItems = recentIds.map((id) => FORM_ITEMS[id]).filter(isFormItemAllowed).slice(0, 6);
     if (recentItems.length) {
-      const recBlock = el("section", "dw-home__strip");
-      recBlock.append(el("h2", "dw-home__strip-title", "Недавние формы"));
-      const recGrid = el("div", "dw-home__chips");
+      const strip = el("section", "dw-home__strip");
+      strip.append(el("h2", "dw-home__strip-title", "Недавние формы"));
+      const chips = el("div", "dw-home__chips");
       for (const item of recentItems) {
-        const btn = el("button", "dw-home__chip dw-home__chip--subtle");
-        btn.type = "button";
-        btn.dataset.dwCatalogId = item.id;
-        btn.append(createIcon(item.icon, "dw-home__chip-icon"), el("span", "", item.title));
-        recGrid.append(btn);
+        const chip = el("button", "dw-home__chip dw-home__chip--subtle");
+        chip.type = "button";
+        chip.dataset.dwCatalogId = item.id;
+        chip.append(createIcon(item.icon, "dw-home__chip-icon"), el("span", "", item.title));
+        chips.append(chip);
       }
-      recBlock.append(recGrid);
-      sections.push(recBlock);
+      strip.append(chips);
+      blocks.push(strip);
     }
 
-    // Main multi-column directory (1C-inspired clarity, modern typography)
-    const dirGrid = el("div", "dw-home__directory");
-    for (const group of LAUNCHER_GROUPS) {
-      const items = allowedItems.filter((item) => item.group === group.id);
-      if (!items.length) continue;
+    const grid = el("div", "dw-home__directory");
+    for (const sec of allowedSections) {
       const col = el("section", "dw-home__col");
-      col.append(el("h2", "dw-home__col-title", group.title));
+      const titleRow = el("h2", "dw-home__col-title");
+      titleRow.append(createIcon(sec.icon, "dw-home__col-icon"), el("span", "", sec.title));
+      col.append(titleRow);
+
       const list = el("ul", "dw-home__list");
-      for (const item of items) {
-        const li = el("li", "dw-home__li");
-        const isFav = favorites.has(item.id);
-        const isOpen = !item.isAction && item.id === `fn:${item.functionKey}` && openSet.has(item.functionKey);
+      const seenIds = new Set();
+      for (const group of sec.columns) {
+        for (const item of group.items) {
+          if (seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          const li = el("li", "dw-home__li");
+          const isFav = favorites.has(item.id);
+          const isOpen = !item.isAction && item.id === `fn:${item.functionKey}` && openSet.has(item.functionKey);
 
-        const btn = el("button", "dw-home__item");
-        btn.type = "button";
-        btn.dataset.dwCatalogId = item.id;
-        const copy = el("span", "dw-home__item-copy");
-        copy.append(
-          el("span", "dw-home__item-title", item.title),
-          el("span", "dw-home__item-desc", item.description),
-        );
-        btn.append(createIcon(item.icon, "dw-home__item-icon"), copy);
-        if (isOpen) btn.append(el("span", "dw-flyout__open-badge", "Открыто"));
+          const starBtn = el("button", `dw-flyout__star${isFav ? " is-starred" : ""}`);
+          starBtn.type = "button";
+          starBtn.dataset.dwStarId = item.id;
+          starBtn.setAttribute("aria-pressed", String(isFav));
+          starBtn.title = isFav ? "Убрать из избранного" : "Добавить в избранное";
+          starBtn.setAttribute("aria-label", starBtn.title);
+          starBtn.append(createIcon("star", "dw-flyout__star-icon"));
 
-        const starBtn = el("button", `dw-flyout__star${isFav ? " is-starred" : ""}`);
-        starBtn.type = "button";
-        starBtn.dataset.dwStarId = item.id;
-        starBtn.setAttribute("aria-pressed", String(isFav));
-        starBtn.title = isFav ? "Убрать из избранного" : "Добавить в избранное";
-        starBtn.setAttribute("aria-label", starBtn.title);
-        starBtn.append(createIcon("star", "dw-flyout__star-icon"));
+          const btn = el("button", "dw-home__item");
+          btn.type = "button";
+          btn.dataset.dwCatalogId = item.id;
+          const copy = el("span", "dw-home__item-copy");
+          copy.append(el("span", "dw-home__item-title", item.title));
+          btn.append(copy);
+          if (isOpen) btn.append(el("span", "dw-flyout__open-badge", "Открыто"));
 
-        li.append(btn, starBtn);
-        list.append(li);
+          li.append(starBtn, btn);
+          list.append(li);
+        }
       }
       col.append(list);
-      dirGrid.append(col);
+      grid.append(col);
     }
-    sections.push(dirGrid);
+    blocks.push(grid);
 
-    // Compact shortcuts footer
     const shortcuts = el("footer", "dw-home__shortcuts");
     for (const [keycap, desc] of [
-      ["Ctrl+K", "быстрый переход"],
-      ["Alt+M", "все функции"],
+      ["Ctrl+K", "поиск формы"],
       ["Alt+← / →", "назад и вперёд"],
       ["Alt+W", "закрыть вкладку"],
       ["СКМ", "закрыть вкладку"],
@@ -1342,9 +1641,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       pair.append(el("kbd", "dw-kbd", keycap), el("span", "", desc));
       shortcuts.append(pair);
     }
-    sections.push(shortcuts);
+    blocks.push(shortcuts);
 
-    homeView.replaceChildren(...sections);
+    homeView.replaceChildren(...blocks);
   }
 
   // --- Command Palette (Ctrl+K) ---
@@ -1356,14 +1655,25 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const q = query.trim().toLowerCase();
     const items = [];
 
-    // 1. Currently open form tabs
+    for (const card of productCards) {
+      const text = `${card.title} ${card.subtitle || ""} карточка номенклатура`.toLowerCase();
+      if (q && !text.includes(q)) continue;
+      items.push({
+        id: `card:${card.key}`,
+        title: card.title,
+        subtitle: card.subtitle ? `Карточка номенклатуры · ${card.subtitle}` : "Открытая карточка номенклатуры",
+        icon: "card",
+        badge: card.hasDraft ? "Черновик" : "Карточка",
+        run: () => focusCardTab(card.key),
+      });
+    }
+
     for (const key of openFunctions) {
       if (!isFunctionAllowed(key)) continue;
       const display = getTabDisplay(key);
       const text = `${display.title} ${display.tag || ""} открыто`.toLowerCase();
       if (q && !text.includes(q)) continue;
       items.push({
-        kind: "open-tab",
         id: `open:${key}`,
         title: display.title,
         subtitle: display.tag ? `Открытая вкладка · ${display.tag}` : "Открытая вкладка",
@@ -1373,38 +1683,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       });
     }
 
-    // 2. Docked product cards
-    for (const card of dockedCards) {
-      const text = `${card.title} ${card.subtitle || ""} карточка товар`.toLowerCase();
-      if (q && !text.includes(q)) continue;
-      items.push({
-        kind: "card",
-        id: `card:${card.key}`,
-        title: card.title,
-        subtitle: card.subtitle ? `Свёрнутая карточка · ${card.subtitle}` : "Свёрнутая карточка товара",
-        icon: "card",
-        badge: card.hasDraft ? "Черновик" : "Карточка",
-        run: () => card.onRestore?.(),
-      });
-    }
-
-    // 3. Catalog forms (skip base functions already listed as open when query is empty)
     const openSet = new Set(openFunctions);
-    for (const entry of FORM_CATALOG) {
-      if (!isCatalogItemAllowed(entry)) continue;
-      if (!q && !entry.isAction && entry.id === `fn:${entry.functionKey}` && openSet.has(entry.functionKey)) {
-        continue;
-      }
+    for (const entry of Object.values(FORM_ITEMS)) {
+      if (!isFormItemAllowed(entry)) continue;
+      if (!q && !entry.isAction && entry.id === `fn:${entry.functionKey}` && openSet.has(entry.functionKey)) continue;
       const haystack = `${entry.title} ${entry.description} ${entry.keywords}`.toLowerCase();
       if (q && !haystack.includes(q)) continue;
       items.push({
-        kind: "catalog",
         id: entry.id,
         title: entry.title,
         subtitle: entry.description,
         icon: entry.icon,
         badge: favorites.has(entry.id) ? "★" : null,
-        run: () => openCatalogItem(entry),
+        run: () => openFormItem(entry),
       });
     }
 
@@ -1433,9 +1724,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         el("span", "dw-palette__subtitle", item.subtitle),
       );
       btn.append(createIcon(item.icon, "dw-palette__icon"), copy);
-      if (item.badge) {
-        btn.append(el("span", "dw-palette__badge", item.badge));
-      }
+      if (item.badge) btn.append(el("span", "dw-palette__badge", item.badge));
       fragment.append(btn);
     });
     paletteList.replaceChildren(fragment);
@@ -1458,24 +1747,22 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     paletteBackdrop.hidden = true;
   }
 
-  // --- Tab Right-Click Context Menu ---
+  // --- Right-click Context Menu for Open Tabs ---
 
-  function openContextMenu(functionKey, clientX, clientY) {
-    contextMenuTargetKey = functionKey;
-    const catalogId = `fn:${functionKey}`;
-    const isFav = favorites.has(catalogId);
-    const idx = openFunctions.indexOf(functionKey);
-    const hasOthers = openFunctions.length > 1;
-    const hasRight = idx >= 0 && idx < openFunctions.length - 1;
-
-    const actions = [
-      { id: "fav", label: isFav ? "Убрать из избранного" : "Добавить в избранное", disabled: false },
-      { id: "sep" },
+  function openContextMenu(target, clientX, clientY) {
+    contextTarget = target;
+    const totalCount = openFunctions.length + productCards.length;
+    const actions = [];
+    if (target.kind === "function") {
+      const favId = `fn:${target.key}`;
+      actions.push({ id: "fav", label: favorites.has(favId) ? "Убрать из избранного" : "Добавить в избранное", disabled: false });
+      actions.push({ id: "sep" });
+    }
+    actions.push(
       { id: "close", label: "Закрыть вкладку", disabled: false },
-      { id: "close-others", label: "Закрыть другие", disabled: !hasOthers },
-      { id: "close-right", label: "Закрыть справа", disabled: !hasRight },
-      { id: "close-all", label: "Закрыть все", disabled: !openFunctions.length },
-    ];
+      { id: "close-others", label: "Закрыть другие", disabled: totalCount <= 1 },
+      { id: "close-all", label: "Закрыть все", disabled: totalCount === 0 },
+    );
 
     const fragment = document.createDocumentFragment();
     for (const act of actions) {
@@ -1492,7 +1779,6 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     contextMenu.replaceChildren(fragment);
     contextMenu.hidden = false;
-
     const rect = contextMenu.getBoundingClientRect();
     const x = Math.min(clientX, window.innerWidth - rect.width - 8);
     const y = Math.min(clientY, window.innerHeight - rect.height - 8);
@@ -1503,94 +1789,117 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function closeContextMenu() {
     if (contextMenu.hidden) return;
     contextMenu.hidden = true;
-    contextMenuTargetKey = null;
+    contextTarget = null;
   }
 
-  // --- Dynamic Context Observers (0 network cost, lightweight DOM reads) ---
+  // --- Dynamic Context Observers ---
 
   function syncRepairsContext() {
     const activeBtn = document.querySelector('#repairs-mode-switch [data-repairs-mode][aria-pressed="true"]');
     const mode = activeBtn?.dataset.repairsMode || "active";
-    if (mode === "orders") {
-      dynamicContext.repairs = { title: "Заказы покупателя", tag: null };
-    } else if (mode === "archive") {
-      dynamicContext.repairs = { title: "Архив заказов", tag: null };
-    } else {
-      dynamicContext.repairs = { title: "Заказ-наряды", tag: null };
-    }
-    if (activeMode) renderTabs();
+    if (mode === "orders") dynamicContext.repairs = { title: "Заказы покупателя", tag: null };
+    else if (mode === "archive") dynamicContext.repairs = { title: "Архив заказов", tag: null };
+    else dynamicContext.repairs = { title: "Заказ-наряды", tag: null };
+    if (activeMode) renderOpenTabs();
   }
 
   function syncNomenclatureContext() {
     const activeBtn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode][aria-pressed="true"]');
     const mode = activeBtn?.dataset.nomenclatureMode || "text";
-    if (mode === "oil") {
-      dynamicContext.nomenclature = { title: "Номенклатура", tag: "Масло" };
-    } else if (mode === "oem") {
-      dynamicContext.nomenclature = { title: "Номенклатура", tag: "OEM" };
-    } else {
-      dynamicContext.nomenclature = { title: "Номенклатура", tag: null };
-    }
-    if (activeMode) renderTabs();
+    if (mode === "oil") dynamicContext.nomenclature = { title: "Номенклатура", tag: "Подбор масла" };
+    else if (mode === "oem") dynamicContext.nomenclature = { title: "Номенклатура", tag: "Поиск по OEM" };
+    else dynamicContext.nomenclature = { title: "Номенклатура", tag: null };
+    if (activeMode) renderOpenTabs();
   }
 
   function syncCustomersContext() {
     const detailView = document.getElementById("customers-detail-view");
     const heroName = document.querySelector("#customers-card-hero .customer-card-hero__name, #customers-card-hero h2, #customers-card-hero h3");
     if (detailView && !detailView.hidden && heroName?.textContent?.trim()) {
-      dynamicContext.customers = {
-        title: "Покупатели",
-        tag: truncateLabel(heroName.textContent.trim(), 18),
-      };
+      dynamicContext.customers = { title: "Покупатели", tag: truncateLabel(heroName.textContent.trim(), 22) };
     } else {
       dynamicContext.customers = { title: "Покупатели", tag: null };
     }
-    if (activeMode) renderTabs();
+    if (activeMode) renderOpenTabs();
   }
 
   const repairsSwitch = document.getElementById("repairs-mode-switch");
   if (repairsSwitch) {
-    new MutationObserver(syncRepairsContext).observe(repairsSwitch, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["aria-pressed"],
-    });
+    new MutationObserver(syncRepairsContext).observe(repairsSwitch, { subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
   }
-
   const nomenclatureSearchMenu = document.getElementById("nomenclature-search-menu");
   if (nomenclatureSearchMenu) {
-    new MutationObserver(syncNomenclatureContext).observe(nomenclatureSearchMenu, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["aria-pressed"],
-    });
+    new MutationObserver(syncNomenclatureContext).observe(nomenclatureSearchMenu, { subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
   }
-
   const customersDetail = document.getElementById("customers-detail-view");
   const customersHero = document.getElementById("customers-card-hero");
   if (customersDetail && customersHero) {
-    const customerObserver = new MutationObserver(syncCustomersContext);
-    customerObserver.observe(customersDetail, { attributes: true, attributeFilter: ["hidden"] });
-    customerObserver.observe(customersHero, { childList: true, subtree: true });
+    const obs = new MutationObserver(syncCustomersContext);
+    obs.observe(customersDetail, { attributes: true, attributeFilter: ["hidden"] });
+    obs.observe(customersHero, { childList: true, subtree: true });
   }
 
-  // --- Event Wiring ---
+  // --- Sync with Product Card Tab Lifecycle ---
 
-  allFunctionsBtn.addEventListener("click", () => {
-    if (flyout.hidden) openFlyout();
-    else closeFlyout();
+  const handleProductCardChange = (event) => {
+    const snap = event?.detail || getDesktopProductCards();
+    productCards = Array.isArray(snap.cards) ? snap.cards : [];
+    const nextActiveCard = snap.activeKey || null;
+
+    if (!activeMode) return;
+
+    if (nextActiveCard) {
+      hideGroupPopover();
+      if (activeView === "function") saveCurrentScroll();
+      activeView = "card";
+      activeCardKey = nextActiveCard;
+      homeView.hidden = true;
+      hideAllFunctionSections();
+      productCardHost.hidden = false;
+      pushNavHistory({ view: "card", key: nextActiveCard });
+    } else if (activeView === "card") {
+      // Active product card was closed or minimized -> return cleanly to previous open form tab
+      activeCardKey = null;
+      productCardHost.hidden = true;
+      if (lastFunctionKey && openFunctions.includes(lastFunctionKey) && isFunctionAllowed(lastFunctionKey)) {
+        activeView = "function";
+        activeFunctionKey = lastFunctionKey;
+        activateFunction(lastFunctionKey);
+        restoreScrollFor(lastFunctionKey);
+      } else if (openFunctions.length) {
+        focusFunctionTab(openFunctions[openFunctions.length - 1], { pushHistory: false });
+      } else {
+        showHomeView({ pushHistory: false });
+      }
+    }
+
+    renderStaticSections();
+    renderOpenTabs();
+  };
+
+  document.addEventListener("aggregator-product-card-change", handleProductCardChange);
+
+  // --- Event Listeners ---
+
+  sectionsNav.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-dw-section-id]");
+    if (!btn) return;
+    openSectionFlyout(btn.dataset.dwSectionId);
   });
 
-  newTabBtn.addEventListener("click", () => openFlyout());
   flyoutCloseBtn.addEventListener("click", () => closeFlyout());
   flyoutBackdrop.addEventListener("click", () => closeFlyout());
-  flyoutSearchInput.addEventListener("input", () => renderFlyout(flyoutSearchInput.value));
 
-  favoritesRailBtn.addEventListener("click", () => toggleFavoritesPopover());
+  homeBtn.addEventListener("click", () => {
+    closeFlyout();
+    showHomeView();
+  });
+
+  favoritesBtn.addEventListener("click", () => toggleFavoritesPopover());
 
   railToggleBtn.addEventListener("click", () => {
-    railExpanded = !railExpanded;
-    writePreference(RAIL_STORAGE_KEY, railExpanded ? "1" : "0");
+    railCollapsed = !railCollapsed;
+    writePreference(RAIL_STORAGE_KEY, railCollapsed ? "1" : "0");
     syncRailToggleVisual();
   });
 
@@ -1603,119 +1912,134 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   commandTrigger.addEventListener("click", () => openPalette());
   backBtn.addEventListener("click", () => navigateHistory(-1));
   forwardBtn.addEventListener("click", () => navigateHistory(1));
-  homeTabBtn.addEventListener("click", () => {
-    if (activeView === "home" && openFunctions.length) {
-      focusFunctionTab(activeFunctionKey && openFunctions.includes(activeFunctionKey) ? activeFunctionKey : openFunctions[0]);
-    } else {
-      showHomeView();
-    }
-  });
 
-  // Delegated clicks inside Open Forms Tab Strip
-  tabsList.addEventListener("click", (event) => {
-    const closeBtn = event.target.closest(".dw-tab__close");
-    const tabEl = event.target.closest(".dw-tab");
-    if (!tabEl) return;
+  // Clicks inside vertical Open Tabs panel
+  openTabsList.addEventListener("click", (event) => {
+    const closeBtn = event.target.closest(".dw-open-tab__close");
+    const row = event.target.closest(".dw-open-tab");
+    if (!row) return;
+    closeFlyout();
+    hideGroupPopover();
 
-    if (tabEl.dataset.dwTabKind === "card") {
-      const cardKey = tabEl.dataset.dwCardKey;
-      const card = dockedCards.find((item) => item.key === cardKey);
-      if (!card) return;
-      if (closeBtn) {
-        card.close?.();
-      } else {
-        card.onRestore?.(tabEl);
-      }
+    if (row.dataset.dwTabKind === "card") {
+      const cardKey = row.dataset.dwCardKey;
+      if (!cardKey) return;
+      if (closeBtn) closeCardTab(cardKey);
+      else focusCardTab(cardKey);
       return;
     }
 
-    const fnKey = tabEl.dataset.dwTabKey;
+    const fnKey = row.dataset.dwTabKey;
     if (!fnKey) return;
-    if (closeBtn) {
-      closeFunctionTab(fnKey);
-    } else {
-      focusFunctionTab(fnKey);
+    if (closeBtn) closeFunctionTab(fnKey);
+    else focusFunctionTab(fnKey);
+  });
+
+  // Hover on grouped Open Tab -> show hover-stack popover (list first, then opened docs/cards!)
+  openTabsList.addEventListener("pointerover", (event) => {
+    const row = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!row?.dataset.dwTabKey) return;
+    if (hoveredGroupKey === row.dataset.dwTabKey && !groupPopover.hidden) {
+      if (groupHideTimer !== null) { window.clearTimeout(groupHideTimer); groupHideTimer = null; }
+      return;
+    }
+    showGroupPopover(row.dataset.dwTabKey, row);
+  });
+
+  openTabsList.addEventListener("pointerleave", () => {
+    if (!groupPopover.hidden) scheduleHideGroupPopover();
+  });
+
+  groupPopover.addEventListener("pointerenter", () => {
+    if (groupHideTimer !== null) {
+      window.clearTimeout(groupHideTimer);
+      groupHideTimer = null;
     }
   });
 
-  // Middle-click to close tab
-  tabsList.addEventListener("auxclick", (event) => {
+  groupPopover.addEventListener("pointerleave", () => {
+    scheduleHideGroupPopover();
+  });
+
+  // Keep search/applicability tab count synced on grouped open tabs
+  const searchTabsListEl = document.getElementById("search-tabs-list");
+  if (searchTabsListEl) {
+    new MutationObserver(() => { if (activeMode) renderOpenTabs(); }).observe(searchTabsListEl, { childList: true });
+  }
+  const appTabsListEl = document.getElementById("applicability-tabs-list");
+  if (appTabsListEl) {
+    new MutationObserver(() => { if (activeMode) renderOpenTabs(); }).observe(appTabsListEl, { childList: true });
+  }
+
+  // Middle-click closes open tab
+  openTabsList.addEventListener("auxclick", (event) => {
     if (event.button !== 1) return;
-    const tabEl = event.target.closest(".dw-tab");
-    if (!tabEl) return;
+    const row = event.target.closest(".dw-open-tab");
+    if (!row) return;
     event.preventDefault();
-    if (tabEl.dataset.dwTabKind === "card") {
-      const card = dockedCards.find((item) => item.key === tabEl.dataset.dwCardKey);
-      card?.close?.();
-    } else if (tabEl.dataset.dwTabKey) {
-      closeFunctionTab(tabEl.dataset.dwTabKey);
+    if (row.dataset.dwTabKind === "card" && row.dataset.dwCardKey) closeCardTab(row.dataset.dwCardKey);
+    else if (row.dataset.dwTabKey) closeFunctionTab(row.dataset.dwTabKey);
+  });
+
+  // Right-click context menu on open tabs
+  openTabsList.addEventListener("contextmenu", (event) => {
+    const row = event.target.closest(".dw-open-tab");
+    if (!row) return;
+    event.preventDefault();
+    if (row.dataset.dwTabKind === "card" && row.dataset.dwCardKey) {
+      openContextMenu({ kind: "card", key: row.dataset.dwCardKey }, event.clientX, event.clientY);
+    } else if (row.dataset.dwTabKey) {
+      openContextMenu({ kind: "function", key: row.dataset.dwTabKey }, event.clientX, event.clientY);
     }
   });
 
-  // Right-click context menu on tabs
-  tabsList.addEventListener("contextmenu", (event) => {
-    const tabEl = event.target.closest(".dw-tab[data-dw-tab-kind='function']");
-    if (!tabEl?.dataset.dwTabKey) return;
-    event.preventDefault();
-    openContextMenu(tabEl.dataset.dwTabKey, event.clientX, event.clientY);
-  });
-
-  // Mouse wheel horizontal scroll on tab strip
-  tabsViewport.addEventListener("wheel", (event) => {
-    if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && tabsViewport.scrollWidth > tabsViewport.clientWidth) {
-      event.preventDefault();
-      tabsViewport.scrollLeft += event.deltaY;
-    }
-  }, { passive: false });
-
-  // Drag-and-drop tab reordering
-  tabsList.addEventListener("dragstart", (event) => {
-    const tabEl = event.target.closest(".dw-tab[data-dw-tab-kind='function']");
-    if (!tabEl?.dataset.dwTabKey) return;
-    draggingFnKey = tabEl.dataset.dwTabKey;
-    tabEl.classList.add("is-dragging");
+  // Vertical drag-and-drop reorder for function tabs
+  openTabsList.addEventListener("dragstart", (event) => {
+    const row = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!row?.dataset.dwTabKey) return;
+    draggingFnKey = row.dataset.dwTabKey;
+    row.classList.add("is-dragging");
     event.dataTransfer?.setData("text/plain", draggingFnKey);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
   });
 
-  tabsList.addEventListener("dragover", (event) => {
+  openTabsList.addEventListener("dragover", (event) => {
     if (!draggingFnKey) return;
-    const targetTab = event.target.closest(".dw-tab[data-dw-tab-kind='function']");
-    if (!targetTab || targetTab.dataset.dwTabKey === draggingFnKey) return;
+    const targetRow = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!targetRow || targetRow.dataset.dwTabKey === draggingFnKey) return;
     event.preventDefault();
-    for (const node of tabsList.querySelectorAll(".dw-tab.is-drop-before, .dw-tab.is-drop-after")) {
+    for (const node of openTabsList.querySelectorAll(".dw-open-tab.is-drop-before, .dw-open-tab.is-drop-after")) {
       node.classList.remove("is-drop-before", "is-drop-after");
     }
-    const rect = targetTab.getBoundingClientRect();
-    const before = event.clientX < rect.left + rect.width / 2;
-    targetTab.classList.add(before ? "is-drop-before" : "is-drop-after");
+    const rect = targetRow.getBoundingClientRect();
+    const before = event.clientY < rect.top + rect.height / 2;
+    targetRow.classList.add(before ? "is-drop-before" : "is-drop-after");
   });
 
-  tabsList.addEventListener("drop", (event) => {
+  openTabsList.addEventListener("drop", (event) => {
     if (!draggingFnKey) return;
-    const targetTab = event.target.closest(".dw-tab[data-dw-tab-kind='function']");
-    if (!targetTab || targetTab.dataset.dwTabKey === draggingFnKey) return;
+    const targetRow = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    if (!targetRow || targetRow.dataset.dwTabKey === draggingFnKey) return;
     event.preventDefault();
     const fromIdx = openFunctions.indexOf(draggingFnKey);
-    const toIdx = openFunctions.indexOf(targetTab.dataset.dwTabKey);
-    if (fromIdx < 0 || toIdx < 0) return;
-    const rect = targetTab.getBoundingClientRect();
-    const before = event.clientX < rect.left + rect.width / 2;
+    if (fromIdx < 0) return;
+    const rect = targetRow.getBoundingClientRect();
+    const before = event.clientY < rect.top + rect.height / 2;
     const [moved] = openFunctions.splice(fromIdx, 1);
-    const insertAt = openFunctions.indexOf(targetTab.dataset.dwTabKey) + (before ? 0 : 1);
+    const insertAt = openFunctions.indexOf(targetRow.dataset.dwTabKey) + (before ? 0 : 1);
     openFunctions.splice(insertAt, 0, moved);
     persistState();
-    renderTabs();
+    renderOpenTabs();
   });
 
-  tabsList.addEventListener("dragend", () => {
+  openTabsList.addEventListener("dragend", () => {
     draggingFnKey = null;
-    for (const node of tabsList.querySelectorAll(".dw-tab.is-dragging, .dw-tab.is-drop-before, .dw-tab.is-drop-after")) {
+    for (const node of openTabsList.querySelectorAll(".dw-open-tab.is-dragging, .dw-open-tab.is-drop-before, .dw-open-tab.is-drop-after")) {
       node.classList.remove("is-dragging", "is-drop-before", "is-drop-after");
     }
   });
 
-  // Delegated clicks inside Flyout, Home View, and Favorites Popover
+  // Delegated clicks inside Section Flyout, Home View, and Favorites Popover
   const handleCatalogClick = (event) => {
     const starBtn = event.target.closest("[data-dw-star-id]");
     if (starBtn) {
@@ -1725,29 +2049,28 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
     const itemBtn = event.target.closest("[data-dw-catalog-id]");
     if (itemBtn) {
-      const found = FORM_CATALOG.find((item) => item.id === itemBtn.dataset.dwCatalogId);
-      if (found) openCatalogItem(found);
+      const found = FORM_ITEMS[itemBtn.dataset.dwCatalogId];
+      if (found) openFormItem(found);
     }
   };
   flyout.addEventListener("click", handleCatalogClick);
   homeView.addEventListener("click", handleCatalogClick);
   favoritesPopover.addEventListener("click", handleCatalogClick);
 
-  // Context menu actions
   contextMenu.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-dw-context-action]");
-    if (!btn || btn.disabled || !contextMenuTargetKey) return;
-    const key = contextMenuTargetKey;
+    if (!btn || btn.disabled || !contextTarget) return;
+    const target = contextTarget;
     const action = btn.dataset.dwContextAction;
     closeContextMenu();
-    if (action === "fav") toggleFavorite(`fn:${key}`);
-    else if (action === "close") closeFunctionTab(key);
-    else if (action === "close-others") closeOtherTabs(key);
-    else if (action === "close-right") closeTabsToRight(key);
+    if (action === "fav" && target.kind === "function") toggleFavorite(`fn:${target.key}`);
+    else if (action === "close") {
+      if (target.kind === "card") closeCardTab(target.key);
+      else closeFunctionTab(target.key);
+    } else if (action === "close-others") closeOtherTabs(target);
     else if (action === "close-all") closeAllTabs();
   });
 
-  // Command palette events
   paletteBackdrop.addEventListener("click", (event) => {
     if (event.target === paletteBackdrop) closePalette();
   });
@@ -1783,35 +2106,29 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   paletteList.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-dw-palette-index]");
     if (!btn) return;
-    const idx = Number(btn.dataset.dwPaletteIndex);
-    const chosen = paletteItems[idx];
+    const chosen = paletteItems[Number(btn.dataset.dwPaletteIndex)];
     if (chosen) {
       closePalette();
       chosen.run();
     }
   });
 
-  // Close popovers on outside click
   document.addEventListener("pointerdown", (event) => {
-    if (!contextMenu.hidden && !contextMenu.contains(event.target)) {
-      closeContextMenu();
-    }
-    if (!favoritesPopover.hidden && !favoritesPopover.contains(event.target) && !favoritesRailBtn.contains(event.target)) {
+    if (!contextMenu.hidden && !contextMenu.contains(event.target)) closeContextMenu();
+    if (!favoritesPopover.hidden && !favoritesPopover.contains(event.target) && !favoritesBtn.contains(event.target)) {
       closeFavoritesPopover();
     }
   });
 
-  // Global keyboard shortcuts (active only in Desktop Workspace Mode)
   document.addEventListener("keydown", (event) => {
     if (!activeMode) return;
-    // Don't hijack shortcuts when a native modal <dialog> or auth screen is open
     const authScreen = document.getElementById("auth-screen");
     if (authScreen && !authScreen.hidden) return;
+    const hasModal = Boolean(document.querySelector("dialog[open]:not(.product-card--workspace-tab)"));
 
     const keyLower = event.key.toLowerCase();
-    // Ctrl+K / Cmd+K — Quick Switcher
     if ((event.ctrlKey || event.metaKey) && !event.altKey && (keyLower === "k" || event.code === "KeyK")) {
-      if (document.querySelector("dialog[open]")) return;
+      if (hasModal) return;
       event.preventDefault();
       if (paletteBackdrop.hidden) openPalette();
       else closePalette();
@@ -1821,31 +2138,25 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (event.key === "Escape") {
       if (!paletteBackdrop.hidden) { event.preventDefault(); closePalette(); return; }
       if (!flyout.hidden) { event.preventDefault(); closeFlyout(); return; }
+      if (!groupPopover.hidden) { event.preventDefault(); hideGroupPopover(); return; }
       if (!favoritesPopover.hidden) { event.preventDefault(); closeFavoritesPopover(); return; }
       if (!contextMenu.hidden) { event.preventDefault(); closeContextMenu(); return; }
       return;
     }
 
-    if (document.querySelector("dialog[open]")) return;
+    if (hasModal) return;
 
-    // Alt+M — Toggle All Functions flyout
-    if (event.altKey && !event.ctrlKey && !event.metaKey && (keyLower === "m" || event.code === "KeyM")) {
-      event.preventDefault();
-      if (flyout.hidden) openFlyout();
-      else closeFlyout();
-      return;
-    }
-
-    // Alt+W — Close active tab
     if (event.altKey && !event.ctrlKey && !event.metaKey && (keyLower === "w" || event.code === "KeyW")) {
-      if (activeView === "function" && activeFunctionKey) {
+      if (activeView === "card" && activeCardKey) {
+        event.preventDefault();
+        closeCardTab(activeCardKey);
+      } else if (activeView === "function" && activeFunctionKey) {
         event.preventDefault();
         closeFunctionTab(activeFunctionKey);
       }
       return;
     }
 
-    // Alt+ArrowLeft / Alt+ArrowRight — Back / Forward
     if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === "ArrowLeft") {
       event.preventDefault();
       navigateHistory(-1);
@@ -1855,25 +2166,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
   });
 
-  // Docked product cards synchronization
-  const syncDockedCards = () => {
-    dockedCards = getDockedCards();
-    if (activeMode) renderTabs();
-  };
-  document.addEventListener("aggregator-dock-change", syncDockedCards);
-
-  // Auth ready: load user-scoped open tabs & favorites, prune unauthorized entries
+  // Auth ready: hydrate user-scoped tabs & favorites
   const hydrateUserState = () => {
     const saved = loadUserWorkspaceState();
     const allowedKeys = Object.keys(FUNCTION_META).filter(isFunctionAllowed);
-    favorites = new Set((saved?.favorites ?? []).filter((id) => {
-      const item = FORM_CATALOG.find((entry) => entry.id === id);
-      return item && isCatalogItemAllowed(item);
-    }));
-    recentIds = (saved?.recent ?? []).filter((id) => {
-      const item = FORM_CATALOG.find((entry) => entry.id === id);
-      return item && isCatalogItemAllowed(item);
-    });
+    favorites = new Set((saved?.favorites ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id])));
+    recentIds = (saved?.recent ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id]));
 
     const currentFn = getCurrentFunction?.();
     const restoredOpen = (saved?.openFunctions ?? []).filter((k) => allowedKeys.includes(k));
@@ -1886,19 +2184,21 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     openFunctions = restoredOpen;
     if (currentFn && allowedKeys.includes(currentFn)) {
       activeFunctionKey = currentFn;
+      lastFunctionKey = currentFn;
     } else if (openFunctions.length) {
       activeFunctionKey = openFunctions[0];
+      lastFunctionKey = activeFunctionKey;
     }
 
-    // Reset navigation history for new user
     navHistory = activeFunctionKey ? [{ view: "function", key: activeFunctionKey }] : [];
     navIndex = navHistory.length - 1;
     updateHistoryButtons();
     syncRepairsContext();
     syncNomenclatureContext();
     syncCustomersContext();
-    syncDockedCards();
-    renderTabs();
+    productCards = getDesktopProductCards().cards;
+    renderStaticSections();
+    renderOpenTabs();
     if (!homeView.hidden) renderHomeView();
   };
 
@@ -1917,34 +2217,33 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         if (cur && isFunctionAllowed(cur)) {
           openFunctions = [cur];
           activeFunctionKey = cur;
+          lastFunctionKey = cur;
         }
       }
-      renderTabs();
+      renderStaticSections();
+      renderOpenTabs();
     } else {
       closeFlyout();
+      hideGroupPopover();
       closeFavoritesPopover();
       closeContextMenu();
       closePalette();
-      if (!homeView.hidden) {
+      exitDesktopProductCardHost();
+      productCardHost.hidden = true;
+      if (activeView !== "function") {
         homeView.hidden = true;
         activeView = "function";
-        const fallback = (activeFunctionKey && isFunctionAllowed(activeFunctionKey))
-          ? activeFunctionKey
+        activeCardKey = null;
+        const fallback = (lastFunctionKey && isFunctionAllowed(lastFunctionKey))
+          ? lastFunctionKey
           : Object.keys(FUNCTION_META).find(isFunctionAllowed);
         if (fallback) activateFunction(fallback);
-      }
-      // Restore normal active button highlight in classic layout
-      for (const [key, btn] of railButtons) {
-        const isAct = key === (getCurrentFunction?.() || activeFunctionKey);
-        btn.classList.toggle("active", isAct);
-        btn.setAttribute("aria-selected", String(isAct));
       }
     }
   }
 
   mql.addEventListener("change", syncEnabledState);
 
-  // Initial hydrate & activation
   hydrateUserState();
   syncEnabledState();
 
@@ -1952,16 +2251,23 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     isActive: () => activeMode,
     onFunctionActivated(name) {
       if (!FUNCTION_META[name]) return;
+      if (activeMode && activeView === "card") {
+        suspendActiveDesktopProductCard();
+      }
       activeFunctionKey = name;
+      lastFunctionKey = name;
       activeView = "function";
+      activeCardKey = null;
       homeView.hidden = true;
+      productCardHost.hidden = true;
       if (!openFunctions.includes(name) && isFunctionAllowed(name)) {
         openFunctions.push(name);
       }
       if (activeMode) {
         pushNavHistory({ view: "function", key: name });
         persistState();
-        renderTabs();
+        renderStaticSections();
+        renderOpenTabs();
         restoreScrollFor(name);
       }
     },

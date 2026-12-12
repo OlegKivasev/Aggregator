@@ -1,4 +1,4 @@
-import { closeProductCardIfIdle, openProductCard } from "./product-card.js?v=writeoff-orders-1";
+import { closeProductCardIfIdle, openProductCard } from "./product-card.js?v=dw-2";
 
 const POLL_DELAYS_MS = [150, 250, 400, 650];
 

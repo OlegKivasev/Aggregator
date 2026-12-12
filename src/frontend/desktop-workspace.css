@@ -1,48 +1,42 @@
 /* ==========================================================================
-   Desktop PC Workspace Mode (Test) — 1C-inspired Multi-Tab Shell
+   Desktop PC Workspace Mode (Test) — 1C-inspired Unified Sections + Vertical Open Tabs
    Strictly scoped to desktop PCs: >= 1201px, hover: hover, pointer: fine.
-   Phones and tablets remain 100% unaffected.
+   Uses the aggregator's own light palette (and harmonizes cleanly with New Year theme).
    ========================================================================== */
 
 :root {
-  --dw-topbar-h: 34px;
-  --dw-tabbar-h: 32px;
-  --dw-rail-w: 54px;
-  --dw-frame-bg: #161c24;
-  --dw-frame-elevated: #202834;
-  --dw-frame-hover: #273140;
-  --dw-frame-border: #2a3442;
-  --dw-frame-ink: #e8eef5;
-  --dw-frame-muted: #93a3b8;
-  --dw-chrome-bg: #e9eef4;
-  --dw-chrome-hover: #dde5ee;
-  --dw-surface: #ffffff;
-  --dw-canvas: #f3f6fa;
-  --dw-border: #d5dee8;
-  --dw-ink: #17202a;
-  --dw-muted: #5a6878;
-  --dw-accent: #ff4b13;
-  --dw-accent-dark: #dc3b08;
+  --dw-topbar-h: 38px;
+  --dw-rail-w: 212px;
+  --dw-garland-offset: 0px;
+  --dw-border: var(--line, #dfe6ee);
+  --dw-border-strong: #cfd9e4;
+  --dw-sections-bg: #f7f9fb;
+  --dw-open-bg: #edf1f6;
+  --dw-hover-bg: #eef3f8;
+  --dw-accent-tint: #fff3ed;
   --dw-star: #d97706;
 }
 
-/* Transparent wrapper in classic / mobile / tablet modes so grid layout never shifts */
-.dw-workspace-main {
-  display: contents;
+html[data-theme="new-year"] {
+  --dw-border: #d0dfec;
+  --dw-border-strong: #bfd3e4;
+  --dw-sections-bg: #f2f7fb;
+  --dw-open-bg: #e7f0f7;
+  --dw-hover-bg: var(--ny-tint, #e6f4ef);
+  --dw-accent-tint: var(--ny-tint, #e6f4ef);
 }
 
-/* Hide all desktop-workspace chrome when mode is off OR on phones/tablets */
-html:not(.desktop-workspace) .dw-rail-utility,
-html:not(.desktop-workspace) .dw-rail-footer,
-html:not(.desktop-workspace) .dw-rail-icon,
-html:not(.desktop-workspace) .dw-rail-open-dot,
-html:not(.desktop-workspace) .dw-tabbar,
-html:not(.desktop-workspace) .dw-home-view,
+/* Hide all desktop-workspace-only elements when mode is off OR on phones/tablets */
+html:not(.desktop-workspace) .dw-sidebar,
+html:not(.desktop-workspace) .dw-topbar-nav,
 html:not(.desktop-workspace) .dw-topbar-search,
-html:not(.desktop-workspace) .dw-functions-flyout,
+html:not(.desktop-workspace) .dw-home-view,
+html:not(.desktop-workspace) .dw-product-card-host,
+html:not(.desktop-workspace) .dw-section-flyout,
 html:not(.desktop-workspace) .dw-flyout-backdrop,
 html:not(.desktop-workspace) .dw-favorites-popover,
 html:not(.desktop-workspace) .dw-context-menu,
+html:not(.desktop-workspace) .dw-group-popover,
 html:not(.desktop-workspace) .dw-palette-backdrop {
   display: none !important;
 }
@@ -51,24 +45,23 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   display: none;
 }
 
-/* Show mode switcher on desktop PCs even in classic view so users can toggle test mode */
 @media (min-width: 1201px) and (hover: hover) and (pointer: fine) {
+  /* Mode switcher pill — visible on desktop PCs in both modes */
   .dw-mode-toggle {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
+    height: 28px;
     padding: 0 10px;
-    border: 1px solid #d5dde6;
+    border: 1px solid var(--dw-border-strong);
     border-radius: 7px;
-    color: #354454;
-    background: #f8fafc;
+    color: var(--ink);
+    background: var(--surface);
     font-size: 12px;
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
   }
 
   .dw-mode-toggle[hidden] {
@@ -79,34 +72,47 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     width: 14px;
     height: 14px;
     flex: 0 0 14px;
+    color: var(--muted);
   }
 
   .dw-mode-toggle:hover,
   .dw-mode-toggle:focus-visible {
-    border-color: var(--dw-accent);
-    color: var(--dw-accent-dark);
-    background: #fff4ef;
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
     outline: 0;
   }
 
+  .dw-mode-toggle:hover .dw-mode-toggle__icon {
+    color: var(--accent);
+  }
+
   /* ------------------------------------------------------------------------
-     Active Desktop Workspace Shell (Fixed Chrome + Native Window Scroll)
+     Active Desktop Workspace Shell (Light, Theme-Harmonized, Native Window Scroll)
      ------------------------------------------------------------------------ */
-  html.desktop-workspace {
-    --dw-garland-offset: 0px;
+  html.desktop-workspace[data-dw-rail="collapsed"] {
+    --dw-rail-w: 56px;
   }
 
   html.desktop-workspace[data-theme="new-year"][data-ny-garland="on"] {
-    --dw-garland-offset: 48px;
+    --dw-garland-offset: 46px;
   }
 
-  html.desktop-workspace[data-dw-rail="expanded"] {
-    --dw-rail-w: 196px;
+  /* Seamless winter-sky strip behind the hanging New Year garland (no white gap!) */
+  html.desktop-workspace[data-theme="new-year"][data-ny-garland="on"] body::before {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: var(--dw-garland-offset);
+    z-index: 44;
+    background: linear-gradient(180deg, #d3e5f6 0%, #e7f0f8 100%);
+    pointer-events: none;
+    content: "";
   }
 
   html.desktop-workspace body {
     margin: 0;
-    background: var(--dw-canvas);
   }
 
   html.desktop-workspace .page {
@@ -117,26 +123,37 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     padding: 0 !important;
   }
 
-  /* --- 1. Ultra-slim Fixed Global Top Chrome Bar (34px) --- */
+  /* Hide classic flat .function-tabs in desktop mode (replaced by unified #dw-sidebar) */
+  html.desktop-workspace .function-tabs {
+    display: none !important;
+  }
+
+  /* --- 1. Single Ultra-Slim Light Top Bar (38px — NO second horizontal tab bar!) --- */
   html.desktop-workspace .auth-toolbar {
     position: fixed;
     top: var(--dw-garland-offset);
     right: 0;
     left: 0;
+    z-index: 45;
     display: flex;
     align-items: center;
     gap: 8px;
     min-height: var(--dw-topbar-h);
     height: var(--dw-topbar-h);
     margin: 0 !important;
-    padding: 0 10px 0 12px;
+    padding: 0 12px;
     border: 0;
-    border-bottom: 1px solid var(--dw-frame-border);
+    border-bottom: 1px solid var(--dw-border);
     border-radius: 0;
-    background: var(--dw-frame-bg);
-    color: var(--dw-frame-ink);
-    box-shadow: none;
-    z-index: 45;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(17, 24, 34, 0.03);
+  }
+
+  html.desktop-workspace[data-theme="new-year"] .auth-toolbar {
+    background: rgba(255, 255, 255, 0.94);
+    border-bottom-color: #c8daea;
+    backdrop-filter: blur(8px);
   }
 
   html.desktop-workspace .auth-toolbar[hidden] {
@@ -145,52 +162,104 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
 
   html.desktop-workspace .app-topbar__brand {
     gap: 8px;
-    margin-right: 12px;
+    margin-right: 4px;
+    padding-right: 12px;
+    border-right: 1px solid var(--dw-border);
   }
 
   html.desktop-workspace .app-topbar__mark {
-    width: 22px;
-    height: 22px;
-    flex: 0 0 22px;
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
     border-radius: 6px;
   }
 
   html.desktop-workspace .app-topbar__mark svg:not(.ny-logo-decor) {
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
   }
 
   html.desktop-workspace .app-topbar__name {
-    color: #f4f7fb;
-    font-size: 13px;
+    color: var(--ink);
+    font-size: 13.5px;
     font-weight: 800;
     letter-spacing: -0.015em;
+  }
+
+  /* Back / Forward history + Active Form Title (like 1C top strip) */
+  html.desktop-workspace .dw-topbar-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    margin-right: auto;
+  }
+
+  html.desktop-workspace .dw-topbar-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    flex: 0 0 26px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-topbar-icon-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  html.desktop-workspace .dw-topbar-icon-btn:hover:not(:disabled),
+  html.desktop-workspace .dw-topbar-icon-btn:focus-visible:not(:disabled) {
+    border-color: var(--dw-border);
+    color: var(--ink);
+    background: var(--dw-hover-bg);
+    outline: 0;
+  }
+
+  html.desktop-workspace .dw-topbar-icon-btn:disabled {
+    opacity: 0.34;
+    cursor: default;
+  }
+
+  html.desktop-workspace .dw-topbar-title {
+    margin-left: 4px;
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 800;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   html.desktop-workspace .dw-topbar-search {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    flex: 0 1 340px;
-    min-width: 190px;
-    height: 24px;
-    margin-right: auto;
+    gap: 7px;
+    flex: 0 1 230px;
+    min-width: 165px;
+    height: 26px;
     padding: 0 7px 0 9px;
-    border: 1px solid var(--dw-frame-border);
-    border-radius: 6px;
-    color: var(--dw-frame-muted);
-    background: var(--dw-frame-elevated);
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 7px;
+    color: var(--muted);
+    background: var(--dw-sections-bg);
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
   }
 
   html.desktop-workspace .dw-topbar-search:hover,
   html.desktop-workspace .dw-topbar-search:focus-visible {
-    border-color: #46576c;
-    color: #f4f7fb;
-    background: var(--dw-frame-hover);
+    border-color: var(--accent);
+    color: var(--ink);
+    background: var(--surface);
     outline: 0;
   }
 
@@ -198,7 +267,6 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     width: 13px;
     height: 13px;
     flex: 0 0 13px;
-    opacity: 0.85;
   }
 
   html.desktop-workspace .dw-topbar-search__text {
@@ -214,10 +282,10 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     align-items: center;
     justify-content: center;
     padding: 1px 5px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    border: 1px solid var(--dw-border-strong);
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.06);
-    color: #b7c4d4;
+    background: var(--surface);
+    color: var(--muted);
     font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 10.5px;
     font-weight: 500;
@@ -226,552 +294,493 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   }
 
   html.desktop-workspace .dw-mode-toggle {
-    height: 24px;
+    height: 26px;
     padding: 0 9px;
-    border-color: var(--dw-frame-border);
-    border-radius: 6px;
-    color: #c8d3e0;
-    background: var(--dw-frame-elevated);
     font-size: 11.5px;
   }
 
-  html.desktop-workspace .dw-mode-toggle:hover,
-  html.desktop-workspace .dw-mode-toggle:focus-visible {
-    border-color: #4f6178;
-    color: #ffffff;
-    background: var(--dw-frame-hover);
-  }
-
   html.desktop-workspace .auth-toolbar__user {
-    max-width: 220px;
-    padding: 0 6px;
-    color: #d6e0ec;
+    max-width: 200px;
+    padding: 0 4px;
+    color: var(--muted);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
   }
 
   html.desktop-workspace .auth-toolbar > .settings-button {
-    flex: 0 0 26px;
-    width: 26px;
-    min-width: 26px;
-    height: 24px;
-    border-color: var(--dw-frame-border);
-    border-radius: 6px;
-    color: #c8d3e0;
-    background: var(--dw-frame-elevated);
+    flex: 0 0 28px;
+    width: 28px;
+    min-width: 28px;
+    height: 26px;
+    border-radius: 7px;
   }
 
   html.desktop-workspace .auth-toolbar > .settings-button svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  html.desktop-workspace .auth-toolbar > .settings-button:hover,
-  html.desktop-workspace .auth-toolbar > .settings-button:focus-visible {
-    border-color: #54667d;
-    color: #ffffff;
-    background: var(--dw-frame-hover);
+    width: 15px;
+    height: 15px;
   }
 
   html.desktop-workspace .auth-toolbar__logout {
-    min-height: 24px;
-    height: 24px;
-    padding: 0 9px;
-    border-color: var(--dw-frame-border);
-    border-radius: 6px;
-    color: #d6e0ec;
-    background: transparent;
+    min-height: 26px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
     font-size: 12px;
-    font-weight: 600;
   }
 
-  html.desktop-workspace .auth-toolbar__logout:hover,
-  html.desktop-workspace .auth-toolbar__logout:focus-visible {
-    border-color: #54667d;
-    color: #ffffff;
-    background: var(--dw-frame-hover);
-  }
-
-  /* --- 2. Main Desktop Shell Layout (Fixed Rail + Native Scroll Canvas) --- */
+  /* --- 2. Layout Shell --- */
   html.desktop-workspace .function-layout {
     display: block;
     min-height: 100dvh;
   }
 
-  /* --- 3. Fixed Left Section Rail (upgraded .function-tabs) --- */
-  html.desktop-workspace .function-tabs {
+  /* --- 3. Two-Zone 1C-Style Light Left Sidebar (#dw-sidebar) --- */
+  html.desktop-workspace .dw-sidebar {
     position: fixed;
     top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
     bottom: 0;
     left: 0;
+    z-index: 40;
     width: var(--dw-rail-w);
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 6px 6px 8px;
-    border: 0 !important;
-    border-right: 1px solid var(--dw-frame-border) !important;
-    border-radius: 0 !important;
-    background: var(--dw-frame-bg) !important;
-    box-shadow: none !important;
+    border-right: 1px solid var(--dw-border);
+    background: var(--dw-open-bg);
     overflow: visible;
-    z-index: 40;
   }
 
-  html.desktop-workspace .function-tabs[hidden],
-  html.desktop-workspace .function-tabs .function-tab[hidden] {
+  html.desktop-workspace .dw-sidebar[hidden] {
     display: none !important;
   }
 
-  html.desktop-workspace .function-tabs .function-tab,
-  html.desktop-workspace .dw-rail-utility {
+  /* Top Zone: Static Unified Sections (Продажи / Закупки / Склад / Работы / Подбор / Персонал) */
+  html.desktop-workspace .dw-sections-nav {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 6px;
+    border-bottom: 1px solid var(--dw-border);
+    background: var(--dw-sections-bg);
+  }
+
+  html.desktop-workspace .dw-section-btn {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     width: 100%;
-    min-width: 0;
-    min-height: 36px;
-    height: 36px;
-    padding: 0 11px;
+    height: 33px;
+    padding: 0 9px;
     border: 0;
     border-radius: 7px;
-    color: var(--dw-frame-muted);
+    color: var(--ink);
     background: transparent;
     text-align: left;
-    font-size: 12.5px;
-    font-weight: 600;
-    line-height: 1.2;
+    font-size: 13px;
+    font-weight: 700;
     cursor: pointer;
   }
 
-  html.desktop-workspace[data-dw-rail="collapsed"] .function-tabs .function-tab,
-  html.desktop-workspace[data-dw-rail="collapsed"] .dw-rail-utility {
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-section-btn {
     justify-content: center;
     padding: 0;
   }
 
-  html.desktop-workspace .dw-rail-all-btn {
-    margin-bottom: 4px;
-    color: #d8e2ee;
-    background: var(--dw-frame-elevated);
+  html.desktop-workspace .dw-section-btn__icon {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    color: var(--muted);
   }
 
-  html.desktop-workspace .dw-rail-all-btn.is-open {
-    color: #ffffff;
-    background: var(--dw-accent);
-  }
-
-  html.desktop-workspace .dw-rail-icon,
-  html.desktop-workspace .dw-rail-icon-host {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    flex: 0 0 18px;
-  }
-
-  html.desktop-workspace .dw-rail-label {
+  html.desktop-workspace .dw-section-btn__label {
+    flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  html.desktop-workspace[data-dw-rail="collapsed"] .dw-rail-label {
+  html.desktop-workspace .dw-section-btn__chevron {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 13px;
+    color: #93a2b4;
+    opacity: 0.7;
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-section-btn__label,
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-section-btn__chevron {
     display: none;
   }
 
-  html.desktop-workspace .function-tabs .function-tab::after {
-    top: 7px;
-    bottom: 7px;
-    left: 0;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: transparent;
-  }
-
-  html.desktop-workspace .function-tabs .function-tab:hover,
-  html.desktop-workspace .function-tabs .function-tab:focus-visible,
-  html.desktop-workspace .dw-rail-utility:hover,
-  html.desktop-workspace .dw-rail-utility:focus-visible {
-    color: #ffffff;
-    background: var(--dw-frame-hover);
+  html.desktop-workspace .dw-section-btn:hover,
+  html.desktop-workspace .dw-section-btn:focus-visible {
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
     outline: 0;
   }
 
-  html.desktop-workspace .function-tabs .function-tab.active {
-    color: #ffffff;
-    background: rgba(255, 75, 19, 0.16);
+  html.desktop-workspace .dw-section-btn:hover .dw-section-btn__icon,
+  html.desktop-workspace .dw-section-btn.is-open .dw-section-btn__icon {
+    color: var(--accent);
+  }
+
+  html.desktop-workspace .dw-section-btn.is-open {
+    color: var(--accent-dark);
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--dw-border), 0 1px 2px rgba(17, 24, 34, 0.04);
+  }
+
+  /* Bottom Zone: Vertical Grouped Open Tabs ("Открытые вкладки" below static sections) */
+  html.desktop-workspace .dw-open-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 6px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--dw-open-bg);
+  }
+
+  html.desktop-workspace .dw-open-item--home {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 31px;
+    margin-bottom: 4px;
+    padding: 5px 9px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--muted);
+    background: transparent;
+    text-align: left;
+    font-size: 12.5px;
     font-weight: 700;
+    cursor: pointer;
+    flex: 0 0 auto;
   }
 
-  html.desktop-workspace .function-tabs .function-tab.active .dw-rail-icon {
-    color: #ff6e40;
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-item--home {
+    justify-content: center;
+    padding: 5px 0;
   }
 
-  html.desktop-workspace .function-tabs .function-tab.active::after {
-    background: var(--dw-accent);
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-item--home .dw-open-item__title {
+    display: none;
   }
 
-  /* Subtle dot showing which sections currently have an open form tab */
-  html.desktop-workspace .dw-rail-open-dot {
+  html.desktop-workspace .dw-open-item__icon {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 15px;
+  }
+
+  html.desktop-workspace .dw-open-item--home:hover,
+  html.desktop-workspace .dw-open-item--home:focus-visible {
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.65);
+    outline: 0;
+  }
+
+  html.desktop-workspace .dw-open-item--home.is-active {
+    color: var(--accent-dark);
+    border-color: var(--dw-border);
+    background: var(--surface);
+  }
+
+  html.desktop-workspace .dw-open-item--home.is-active .dw-open-item__icon {
+    color: var(--accent);
+  }
+
+  html.desktop-workspace .dw-open-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  html.desktop-workspace .dw-open-tab {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 34px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: #364556;
+    background: rgba(255, 255, 255, 0.45);
+  }
+
+  html.desktop-workspace .dw-open-tab:hover:not(.is-active) {
+    color: var(--ink);
+    border-color: rgba(207, 217, 228, 0.8);
+    background: rgba(255, 255, 255, 0.82);
+  }
+
+  html.desktop-workspace .dw-open-tab.is-active {
+    border-color: var(--dw-border);
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: 0 1px 3px rgba(17, 24, 34, 0.05);
+  }
+
+  html.desktop-workspace .dw-open-tab.is-active::before {
     position: absolute;
-    top: 6px;
+    top: 5px;
+    bottom: 5px;
+    left: 0;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
+    content: "";
+  }
+
+  html.desktop-workspace .dw-open-tab.is-dragging {
+    opacity: 0.45;
+  }
+
+  html.desktop-workspace .dw-open-tab.is-drop-before::after,
+  html.desktop-workspace .dw-open-tab.is-drop-after::after {
+    position: absolute;
     right: 6px;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #60a5fa;
-    opacity: 0;
+    left: 6px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+    content: "";
     pointer-events: none;
   }
 
-  html.desktop-workspace .function-tab[data-dw-open="true"]:not(.active) .dw-rail-open-dot {
-    opacity: 0.9;
+  html.desktop-workspace .dw-open-tab.is-drop-before::after { top: -2px; }
+  html.desktop-workspace .dw-open-tab.is-drop-after::after { bottom: -2px; }
+
+  html.desktop-workspace .dw-open-tab__main {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 4px 6px 9px;
+    border: 0;
+    color: inherit;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
   }
 
-  html.desktop-workspace[data-dw-rail="expanded"] .dw-rail-open-dot {
-    position: static;
-    margin-left: auto;
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-tab__main {
+    justify-content: center;
+    padding: 7px 0;
   }
 
-  /* Crisp floating tooltip when left rail is collapsed */
-  html.desktop-workspace[data-dw-rail="collapsed"] .function-tabs :is(.function-tab, .dw-rail-utility)[data-dw-tooltip]:hover::before,
-  html.desktop-workspace[data-dw-rail="collapsed"] .function-tabs :is(.function-tab, .dw-rail-utility)[data-dw-tooltip]:focus-visible::before {
+  html.desktop-workspace .dw-open-tab__icon {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 15px;
+    margin-top: 1px;
+    color: var(--muted);
+  }
+
+  html.desktop-workspace .dw-open-tab.is-active .dw-open-tab__icon {
+    color: var(--accent);
+  }
+
+  html.desktop-workspace .dw-open-tab__text {
+    display: grid;
+    gap: 1px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-tab__text,
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-tab__close {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-open-tab__title-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  html.desktop-workspace .dw-open-tab__title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .dw-open-tab.is-active .dw-open-tab__title {
+    font-weight: 800;
+  }
+
+  html.desktop-workspace .dw-open-tab__count {
+    flex: 0 0 auto;
+    min-width: 17px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: #dce5ef;
+    color: #2f4256;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 16px;
+    text-align: center;
+  }
+
+  html.desktop-workspace .dw-open-tab.is-active .dw-open-tab__count {
+    background: var(--dw-accent-tint);
+    color: var(--accent-dark);
+  }
+
+  html.desktop-workspace .dw-open-tab__sub {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .dw-open-tab__sub.is-draft {
+    color: #b45309;
+  }
+
+  html.desktop-workspace .dw-open-tab__close {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin-right: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    color: var(--muted);
+    background: transparent;
+    opacity: 0;
+    cursor: pointer;
+    flex: 0 0 20px;
+  }
+
+  html.desktop-workspace .dw-open-tab:hover .dw-open-tab__close,
+  html.desktop-workspace .dw-open-tab.is-active .dw-open-tab__close,
+  html.desktop-workspace .dw-open-tab__close:focus-visible {
+    opacity: 1;
+  }
+
+  html.desktop-workspace .dw-open-tab__close:hover,
+  html.desktop-workspace .dw-open-tab__close:focus-visible {
+    color: #b42318;
+    background: rgba(180, 35, 24, 0.1);
+    outline: 0;
+  }
+
+  html.desktop-workspace .dw-open-tab__close-icon {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* Sidebar Footer (Favorites + Collapse) */
+  html.desktop-workspace .dw-sidebar-footer {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    border-top: 1px solid var(--dw-border);
+    background: var(--dw-sections-bg);
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-sidebar-footer {
+    flex-direction: column;
+  }
+
+  html.desktop-workspace .dw-sidebar-footer__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--muted);
+    background: transparent;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-sidebar-footer__btn {
+    width: 100%;
+    padding: 0;
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-sidebar-footer__label {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-sidebar-footer__icon {
+    display: inline-flex;
+    width: 15px;
+    height: 15px;
+    flex: 0 0 15px;
+  }
+
+  html.desktop-workspace .dw-sidebar-footer__btn:hover,
+  html.desktop-workspace .dw-sidebar-footer__btn:focus-visible {
+    border-color: var(--dw-border);
+    color: var(--ink);
+    background: var(--surface);
+    outline: 0;
+  }
+
+  /* Collapsed Rail Tooltips */
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-section-btn[data-dw-tooltip]:hover::before {
     position: absolute;
     top: 50%;
     left: calc(100% + 10px);
     z-index: 80;
     transform: translateY(-50%);
     padding: 5px 9px;
-    border: 1px solid #323f50;
+    border: 1px solid var(--dw-border-strong);
     border-radius: 6px;
-    color: #f4f7fb;
-    background: #1b232e;
-    box-shadow: 0 8px 22px rgba(9, 14, 22, 0.28);
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
     white-space: nowrap;
     pointer-events: none;
     content: attr(data-dw-tooltip);
   }
 
-  html.desktop-workspace .dw-rail-footer {
-    margin-top: auto;
-    padding-top: 6px;
-    border-top: 1px solid var(--dw-frame-border);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  /* --- 4. Workspace Main Column: Fixed Open Forms Tab Bar + Native Scroll Canvas --- */
-  html.desktop-workspace .dw-workspace-main {
-    display: block;
+  /* --- 4. Workspace Content Canvas (Starts right below 38px Topbar!) --- */
+  html.desktop-workspace .function-content {
     margin-left: var(--dw-rail-w);
     min-width: 0;
+    min-height: 100dvh;
+    padding: calc(var(--dw-topbar-h) + var(--dw-garland-offset) + 8px) 14px 18px;
   }
 
-  html.desktop-workspace .function-layout--single .dw-workspace-main {
+  html.desktop-workspace .function-layout--single .function-content {
     margin-left: 0;
   }
 
-  /* --- 5. Fixed Open Forms Tab Strip ("Панель открытых") --- */
-  html.desktop-workspace .dw-tabbar {
-    position: fixed;
-    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
-    right: 0;
-    left: var(--dw-rail-w);
-    z-index: 35;
-    display: flex;
-    align-items: stretch;
-    gap: 4px;
-    height: var(--dw-tabbar-h);
-    min-width: 0;
-    padding: 3px 8px 0 6px;
-    border-bottom: 1px solid var(--dw-border);
-    background: var(--dw-chrome-bg);
-    user-select: none;
+  html.desktop-workspace:has(.dw-sidebar:not([hidden])) .function-layout--single .function-content {
+    margin-left: var(--dw-rail-w);
   }
 
-  html.desktop-workspace .function-layout--single .dw-tabbar {
-    left: 0;
-  }
-
-  html.desktop-workspace .dw-tabbar__history {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 0 4px 3px 0;
-    margin-right: 2px;
-    border-right: 1px solid var(--dw-border);
-    flex: 0 0 auto;
-  }
-
-  html.desktop-workspace .dw-tabbar__nav-btn,
-  html.desktop-workspace .dw-tabbar__home-btn,
-  html.desktop-workspace .dw-tabbar__add-btn {
-    display: inline-grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    color: #465668;
-    background: transparent;
-    cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
-  }
-
-  html.desktop-workspace .dw-tabbar__nav-btn svg,
-  html.desktop-workspace .dw-tabbar__home-btn svg,
-  html.desktop-workspace .dw-tabbar__add-btn svg {
-    width: 15px;
-    height: 15px;
-  }
-
-  html.desktop-workspace .dw-tabbar__nav-btn:hover:not(:disabled),
-  html.desktop-workspace .dw-tabbar__home-btn:hover,
-  html.desktop-workspace .dw-tabbar__add-btn:hover {
-    color: var(--dw-ink);
-    background: var(--dw-chrome-hover);
-  }
-
-  html.desktop-workspace .dw-tabbar__nav-btn:disabled {
-    opacity: 0.34;
-    cursor: default;
-  }
-
-  html.desktop-workspace .dw-tabbar__home-btn.is-active {
-    color: var(--dw-accent);
-    border-color: var(--dw-border);
-    background: var(--dw-surface);
-  }
-
-  html.desktop-workspace .dw-tabbar__viewport {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-  }
-
-  html.desktop-workspace .dw-tabbar__viewport::-webkit-scrollbar {
-    display: none;
-  }
-
-  html.desktop-workspace .dw-tabbar__list {
-    display: inline-flex;
-    align-items: flex-end;
-    gap: 3px;
-    height: 100%;
-    min-width: 100%;
-  }
-
-  html.desktop-workspace .dw-tab {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    height: 28px;
-    max-width: 270px;
-    flex: 0 0 auto;
-    border: 1px solid transparent;
-    border-bottom: 0;
-    border-radius: 6px 6px 0 0;
-    color: var(--dw-muted);
-    background: transparent;
-  }
-
-  html.desktop-workspace .dw-tab:hover:not(.is-active) {
-    color: var(--dw-ink);
-    background: rgba(255, 255, 255, 0.58);
-  }
-
-  html.desktop-workspace .dw-tab.is-active {
-    z-index: 2;
-    height: 29px;
-    margin-bottom: -1px;
-    border-color: var(--dw-border);
-    color: var(--dw-ink);
-    background: var(--dw-canvas);
-  }
-
-  html.desktop-workspace .dw-tab.is-active::before {
-    position: absolute;
-    top: -1px;
-    right: -1px;
-    left: -1px;
-    height: 2px;
-    border-radius: 7px 7px 0 0;
-    background: var(--dw-accent);
-    content: "";
-  }
-
-  html.desktop-workspace .dw-tab.is-dragging {
-    opacity: 0.45;
-  }
-
-  html.desktop-workspace .dw-tab.is-drop-before::after,
-  html.desktop-workspace .dw-tab.is-drop-after::after {
-    position: absolute;
-    top: 4px;
-    bottom: 4px;
-    width: 2px;
-    border-radius: 2px;
-    background: var(--dw-accent);
-    content: "";
-    pointer-events: none;
-  }
-
-  html.desktop-workspace .dw-tab.is-drop-before::after {
-    left: -2px;
-  }
-
-  html.desktop-workspace .dw-tab.is-drop-after::after {
-    right: -2px;
-  }
-
-  html.desktop-workspace .dw-tab__main {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 100%;
-    padding: 0 4px 0 10px;
-    border: 0;
-    color: inherit;
-    background: transparent;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  html.desktop-workspace .dw-tab.is-active .dw-tab__main {
-    font-weight: 700;
-  }
-
-  html.desktop-workspace .dw-tab__icon {
-    width: 14px;
-    height: 14px;
-    flex: 0 0 14px;
-    opacity: 0.78;
-  }
-
-  html.desktop-workspace .dw-tab.is-active .dw-tab__icon {
-    color: var(--dw-accent);
-    opacity: 1;
-  }
-
-  html.desktop-workspace .dw-tab__title {
-    flex: 0 0 auto;
-    max-width: 165px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  html.desktop-workspace .dw-tab__tag {
-    flex: 0 1 auto;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: #e1e9f2;
-    color: #3a4c60;
-    font-size: 10.5px;
-    font-weight: 700;
-    line-height: 1.3;
-    max-width: 104px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  html.desktop-workspace .dw-tab__tag--warn,
-  html.desktop-workspace .dw-tab__tag--draft {
-    background: #fef3c7;
-    color: #92400e;
-  }
-
-  html.desktop-workspace .dw-tab--card {
-    border-color: #d6dfe9;
-    background: #f4f7fb;
-  }
-
-  html.desktop-workspace .dw-tab--card:hover {
-    border-color: #bcc8d6;
-    background: #ffffff;
-  }
-
-  html.desktop-workspace .dw-tab__draft-dot {
-    width: 6px;
-    height: 6px;
-    flex: 0 0 6px;
-    border-radius: 50%;
-    background: #d97706;
-  }
-
-  html.desktop-workspace .dw-tabbar__sep {
-    width: 1px;
-    height: 18px;
-    align-self: center;
-    margin: 0 3px;
-    background: #c7d2df;
-    flex: 0 0 1px;
-  }
-
-  html.desktop-workspace .dw-tab__close {
-    display: inline-grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    margin: 0 4px 0 1px;
-    padding: 0;
-    border: 0;
-    border-radius: 5px;
-    color: var(--dw-muted);
-    background: transparent;
-    opacity: 0.45;
-    cursor: pointer;
-    flex: 0 0 20px;
-    transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
-  }
-
-  html.desktop-workspace .dw-tab:hover .dw-tab__close,
-  html.desktop-workspace .dw-tab.is-active .dw-tab__close,
-  html.desktop-workspace .dw-tab__close:focus-visible {
-    opacity: 1;
-  }
-
-  html.desktop-workspace .dw-tab__close:hover,
-  html.desktop-workspace .dw-tab__close:focus-visible {
-    color: #b42318;
-    background: rgba(180, 35, 24, 0.1);
-    outline: 0;
-  }
-
-  html.desktop-workspace .dw-tab__close-icon {
-    width: 12px;
-    height: 12px;
-  }
-
-  html.desktop-workspace .dw-tabbar__add-btn {
-    align-self: center;
-    margin-bottom: 3px;
-    flex: 0 0 26px;
-  }
-
-  /* --- 6. Workspace Canvas & High-Density Content Refinements --- */
-  html.desktop-workspace .function-content {
-    grid-column: auto;
-    min-width: 0;
-    min-height: 100dvh;
-    padding: calc(var(--dw-topbar-h) + var(--dw-tabbar-h) + var(--dw-garland-offset) + 8px) 14px 16px;
-    background: var(--dw-canvas);
-  }
-
-  /* Tighter inner chrome inside every section so tables get maximum vertical & horizontal room */
+  /* Compact inner section density */
   html.desktop-workspace #markup-function .search-tabs,
   html.desktop-workspace #applicability-function .applicability-tabs {
     margin-bottom: 8px !important;
@@ -805,6 +814,13 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     padding: 12px 16px;
   }
 
+  html.desktop-workspace #customers-function,
+  html.desktop-workspace #purchasing-function,
+  html.desktop-workspace #sales-function,
+  html.desktop-workspace #personnel-function {
+    padding: 12px 16px;
+  }
+
   html.desktop-workspace #nomenclature-function h2,
   html.desktop-workspace #purchasing-function h2,
   html.desktop-workspace #customers-function h2,
@@ -815,167 +831,287 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     margin-bottom: 0;
   }
 
-  html.desktop-workspace #customers-function,
-  html.desktop-workspace #purchasing-function,
-  html.desktop-workspace #sales-function,
-  html.desktop-workspace #personnel-function {
-    padding: 12px 16px;
-  }
-
-  html.desktop-workspace #repairs-function .results-panel__header {
-    padding: 10px 14px;
-  }
-
+  html.desktop-workspace #repairs-function .results-panel__header,
   html.desktop-workspace #markup-function .results-panel__header {
     padding: 10px 14px;
   }
 
-  /* --- 7. Home View ("Начальная страница") --- */
-  html.desktop-workspace .dw-home-view {
-    max-width: 1360px;
-    margin: 0 auto;
-    padding: 18px 22px 20px;
-    border: 1px solid var(--dw-border);
-    border-radius: 10px;
-    background: var(--dw-surface);
-  }
-
-  html.desktop-workspace .dw-home-view[hidden] {
+  /* --- 5. Full-Workspace Product Card Tab (Non-Modal inside #dw-product-card-host) --- */
+  html.desktop-workspace .dw-product-card-host[hidden] {
     display: none;
   }
 
-  html.desktop-workspace .dw-home__header {
+  html.desktop-workspace .dw-product-card-host {
+    min-width: 0;
+  }
+
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab[open] {
+    position: static;
+    display: block;
+    width: 100%;
+    max-width: none;
+    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset) - 26px);
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--dw-border);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: 0 1px 3px rgba(17, 24, 34, 0.04);
+    overflow: visible;
+  }
+
+  html.desktop-workspace dialog.product-card.product-card--workspace-tab .product-card-header {
+    position: sticky;
+    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
+    z-index: 12;
+    border-radius: 10px 10px 0 0;
+    background: var(--surface);
+  }
+
+  /* --- 6. Grouped Hover-Stack Popover (list first, then opened products/docs!) --- */
+  html.desktop-workspace .dw-group-popover {
+    position: fixed;
+    z-index: 85;
+    width: 320px;
+    max-height: min(68vh, 460px);
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+    overflow: hidden;
+  }
+
+  html.desktop-workspace .dw-group-popover[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-group-popover__head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding-bottom: 14px;
-    margin-bottom: 16px;
-    border-bottom: 1px solid #e6ecf2;
-  }
-
-  html.desktop-workspace .dw-home__title {
-    margin: 0;
-    color: var(--dw-ink);
-    font-size: 20px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-  }
-
-  html.desktop-workspace .dw-home__subtitle {
-    margin: 3px 0 0;
-    color: var(--dw-muted);
-    font-size: 13px;
-  }
-
-  html.desktop-workspace .dw-home__quick-btn {
-    display: inline-flex;
-    align-items: center;
     gap: 8px;
-    height: 34px;
-    padding: 0 12px;
-    border: 1px solid var(--dw-border);
-    border-radius: 8px;
-    color: var(--dw-ink);
-    background: #f8fafc;
-    font-size: 12.5px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: border-color 0.14s ease, background-color 0.14s ease;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--dw-border);
+    background: var(--dw-sections-bg);
   }
 
-  html.desktop-workspace .dw-home__quick-btn:hover,
-  html.desktop-workspace .dw-home__quick-btn:focus-visible {
-    border-color: var(--dw-accent);
-    background: #fff5f0;
-    outline: 0;
-  }
-
-  html.desktop-workspace .dw-home__quick-btn .dw-kbd,
-  html.desktop-workspace .dw-home__shortcuts .dw-kbd,
-  html.desktop-workspace .dw-palette .dw-kbd {
-    border-color: #d2dce7;
-    background: #eef3f8;
-    color: #465668;
-  }
-
-  html.desktop-workspace .dw-home__quick-icon {
-    width: 14px;
-    height: 14px;
-    color: var(--dw-muted);
-  }
-
-  html.desktop-workspace .dw-home__strip {
-    margin-bottom: 16px;
-  }
-
-  html.desktop-workspace .dw-home__strip-title {
-    margin: 0 0 8px;
-    color: var(--dw-muted);
+  html.desktop-workspace .dw-group-popover__title {
+    color: var(--ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 800;
   }
 
-  html.desktop-workspace .dw-home__chips {
+  html.desktop-workspace .dw-group-popover__count {
+    padding: 1px 6px;
+    border-radius: 9px;
+    background: var(--dw-accent-tint);
+    color: var(--accent-dark);
+    font-size: 11px;
+    font-weight: 800;
+  }
+
+  html.desktop-workspace .dw-group-popover__list {
+    overflow-y: auto;
+    padding: 5px;
+    display: grid;
+    gap: 2px;
+  }
+
+  html.desktop-workspace .dw-group-popover__row {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+    align-items: center;
+    gap: 2px;
+    border-radius: 7px;
   }
 
-  html.desktop-workspace .dw-home__chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    height: 32px;
-    padding: 0 11px;
-    border: 1px solid #d5dfe9;
-    border-radius: 7px;
-    color: var(--dw-ink);
-    background: #ffffff;
+  html.desktop-workspace .dw-group-popover__row:hover {
+    background: var(--dw-hover-bg);
+  }
+
+  html.desktop-workspace .dw-group-popover__row.is-active {
+    background: var(--dw-accent-tint);
+  }
+
+  html.desktop-workspace .dw-group-popover__item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 7px 8px;
+    border: 0;
+    color: var(--ink);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-group-popover__icon {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 15px;
+    margin-top: 2px;
+    color: var(--muted);
+  }
+
+  html.desktop-workspace .dw-group-popover__row.is-active .dw-group-popover__icon {
+    color: var(--accent);
+  }
+
+  html.desktop-workspace .dw-group-popover__copy {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  html.desktop-workspace .dw-group-popover__item-title {
     font-size: 12.5px;
     font-weight: 700;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .dw-group-popover__row.is-active .dw-group-popover__item-title {
+    color: var(--accent-dark);
+  }
+
+  html.desktop-workspace .dw-group-popover__item-sub {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .dw-group-popover__row.has-draft .dw-group-popover__item-sub {
+    color: #b45309;
+    font-weight: 700;
+  }
+
+  html.desktop-workspace .dw-group-popover__close {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    margin-right: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    color: var(--muted);
+    background: transparent;
     cursor: pointer;
-    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    flex: 0 0 22px;
   }
 
-  html.desktop-workspace .dw-home__chip--subtle {
-    background: #f7f9fc;
-    font-weight: 600;
+  html.desktop-workspace .dw-group-popover__close:hover {
+    color: #b42318;
+    background: rgba(180, 35, 24, 0.1);
   }
 
-  html.desktop-workspace .dw-home__chip:hover,
-  html.desktop-workspace .dw-home__chip:focus-visible {
-    border-color: var(--dw-accent);
-    color: var(--dw-accent-dark);
-    background: #fff5f0;
+  /* --- 7. Per-Section 1C-Style Flyout Menu (opens for clicked section: Продажи / Закупки / Склад...) --- */
+  html.desktop-workspace .dw-flyout-backdrop {
+    position: fixed;
+    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
+    right: 0;
+    bottom: 0;
+    left: var(--dw-rail-w);
+    z-index: 65;
+    background: rgba(15, 23, 42, 0.16);
+  }
+
+  html.desktop-workspace .dw-flyout-backdrop[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-section-flyout {
+    position: fixed;
+    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
+    bottom: 0;
+    left: var(--dw-rail-w);
+    z-index: 70;
+    width: min(640px, calc(100vw - var(--dw-rail-w) - 24px));
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--dw-border);
+    background: var(--surface);
+    box-shadow: 12px 0 32px rgba(15, 23, 42, 0.1);
+  }
+
+  html.desktop-workspace .dw-section-flyout[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-flyout__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--dw-border);
+    background: var(--dw-sections-bg);
+  }
+
+  html.desktop-workspace .dw-flyout__title {
+    margin: 0;
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 800;
+  }
+
+  html.desktop-workspace .dw-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--dw-border);
+    border-radius: 7px;
+    color: var(--muted);
+    background: var(--surface);
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-icon-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  html.desktop-workspace .dw-icon-btn:hover,
+  html.desktop-workspace .dw-icon-btn:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
     outline: 0;
   }
 
-  html.desktop-workspace .dw-home__chip-icon {
-    width: 14px;
-    height: 14px;
-    color: var(--dw-accent);
-  }
-
-  html.desktop-workspace .dw-home__directory {
+  html.desktop-workspace .dw-flyout__grid {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 18px 20px;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(255px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
     gap: 20px 24px;
-    align-items: start;
+    align-content: start;
   }
 
-  html.desktop-workspace .dw-home__col-title,
   html.desktop-workspace .dw-flyout__col-title {
     margin: 0 0 8px;
     padding-bottom: 6px;
-    border-bottom: 1px solid #e4ebf2;
-    color: var(--dw-ink);
+    border-bottom: 1px solid var(--dw-border);
+    color: var(--accent-dark);
     font-size: 13px;
     font-weight: 800;
   }
 
-  html.desktop-workspace .dw-home__list,
-  html.desktop-workspace .dw-flyout__list {
+  html.desktop-workspace .dw-flyout__list,
+  html.desktop-workspace .dw-home__list {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -983,82 +1119,65 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     gap: 2px;
   }
 
-  html.desktop-workspace .dw-home__li,
-  html.desktop-workspace .dw-flyout__li {
+  html.desktop-workspace .dw-flyout__li,
+  html.desktop-workspace .dw-home__li {
     display: flex;
     align-items: center;
     gap: 2px;
   }
 
-  html.desktop-workspace .dw-home__item,
-  html.desktop-workspace .dw-flyout__item {
+  html.desktop-workspace .dw-flyout__item,
+  html.desktop-workspace .dw-home__item {
     display: flex;
-    align-items: flex-start;
-    gap: 9px;
+    align-items: center;
+    gap: 8px;
     flex: 1 1 auto;
     min-width: 0;
-    padding: 7px 8px;
+    padding: 6px 8px;
     border: 0;
     border-radius: 7px;
-    color: var(--dw-ink);
+    color: var(--ink);
     background: transparent;
     text-align: left;
     cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease;
   }
 
-  html.desktop-workspace .dw-home__item:hover,
-  html.desktop-workspace .dw-home__item:focus-visible,
   html.desktop-workspace .dw-flyout__item:hover,
-  html.desktop-workspace .dw-flyout__item:focus-visible {
-    background: #fff4ef;
-    color: var(--dw-accent-dark);
+  html.desktop-workspace .dw-flyout__item:focus-visible,
+  html.desktop-workspace .dw-home__item:hover,
+  html.desktop-workspace .dw-home__item:focus-visible {
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
     outline: 0;
   }
 
-  html.desktop-workspace .dw-home__item-icon,
-  html.desktop-workspace .dw-flyout__item-icon {
-    width: 16px;
-    height: 16px;
-    flex: 0 0 16px;
-    margin-top: 2px;
-    color: #54667a;
-  }
-
-  html.desktop-workspace .dw-home__item:hover .dw-home__item-icon,
-  html.desktop-workspace .dw-flyout__item:hover .dw-flyout__item-icon {
-    color: var(--dw-accent);
-  }
-
-  html.desktop-workspace .dw-home__item-copy,
-  html.desktop-workspace .dw-flyout__item-text {
+  html.desktop-workspace .dw-flyout__item-text,
+  html.desktop-workspace .dw-home__item-copy {
     display: grid;
     gap: 1px;
     min-width: 0;
     flex: 1 1 auto;
   }
 
-  html.desktop-workspace .dw-home__item-title,
-  html.desktop-workspace .dw-flyout__item-title {
+  html.desktop-workspace .dw-flyout__item-title,
+  html.desktop-workspace .dw-home__item-title {
     font-size: 13px;
     font-weight: 700;
     line-height: 1.3;
   }
 
-  html.desktop-workspace .dw-home__item-desc,
   html.desktop-workspace .dw-flyout__item-desc {
-    color: var(--dw-muted);
+    color: var(--muted);
     font-size: 11.5px;
-    line-height: 1.35;
+    line-height: 1.3;
   }
 
   html.desktop-workspace .dw-flyout__open-badge {
-    align-self: center;
     flex: 0 0 auto;
     padding: 1px 6px;
     border-radius: 4px;
-    background: #edf3f9;
-    color: #3a526c;
+    background: var(--dw-open-bg);
+    color: var(--muted);
     font-size: 10.5px;
     font-weight: 700;
   }
@@ -1066,9 +1185,9 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   html.desktop-workspace .dw-flyout__star {
     display: inline-grid;
     place-items: center;
-    width: 26px;
-    height: 26px;
-    flex: 0 0 26px;
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
     padding: 0;
     border: 0;
     border-radius: 6px;
@@ -1076,11 +1195,10 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     background: transparent;
     opacity: 0;
     cursor: pointer;
-    transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
   }
 
-  html.desktop-workspace .dw-home__li:hover .dw-flyout__star,
   html.desktop-workspace .dw-flyout__li:hover .dw-flyout__star,
+  html.desktop-workspace .dw-home__li:hover .dw-flyout__star,
   html.desktop-workspace .dw-flyout__star:focus-visible,
   html.desktop-workspace .dw-flyout__star.is-starred {
     opacity: 1;
@@ -1100,8 +1218,146 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   }
 
   html.desktop-workspace .dw-flyout__star-icon {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* --- 8. Home View ("Начальная страница") --- */
+  html.desktop-workspace .dw-home-view {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 18px 22px 20px;
+    border: 1px solid var(--dw-border);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+
+  html.desktop-workspace .dw-home-view[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-home__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 14px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--dw-border);
+  }
+
+  html.desktop-workspace .dw-home__title {
+    margin: 0;
+    color: var(--ink);
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+
+  html.desktop-workspace .dw-home__subtitle {
+    margin: 3px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  html.desktop-workspace .dw-home__quick-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 8px;
+    color: var(--ink);
+    background: var(--dw-sections-bg);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-home__quick-btn:hover {
+    border-color: var(--accent);
+    background: var(--dw-accent-tint);
+  }
+
+  html.desktop-workspace .dw-home__quick-icon {
     width: 14px;
     height: 14px;
+    color: var(--muted);
+  }
+
+  html.desktop-workspace .dw-home__strip {
+    margin-bottom: 16px;
+  }
+
+  html.desktop-workspace .dw-home__strip-title {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  html.desktop-workspace .dw-home__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  html.desktop-workspace .dw-home__chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 31px;
+    padding: 0 11px;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 7px;
+    color: var(--ink);
+    background: var(--surface);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-home__chip--subtle {
+    background: var(--dw-sections-bg);
+    font-weight: 600;
+  }
+
+  html.desktop-workspace .dw-home__chip:hover {
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
+  }
+
+  html.desktop-workspace .dw-home__chip-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--accent);
+  }
+
+  html.desktop-workspace .dw-home__directory {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px 24px;
+    align-items: start;
+  }
+
+  html.desktop-workspace .dw-home__col-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--dw-border);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 800;
+  }
+
+  html.desktop-workspace .dw-home__col-icon {
+    width: 15px;
+    height: 15px;
+    color: var(--accent);
   }
 
   html.desktop-workspace .dw-home__shortcuts {
@@ -1111,8 +1367,8 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     gap: 14px 20px;
     margin-top: 20px;
     padding-top: 12px;
-    border-top: 1px solid #e6ecf2;
-    color: var(--dw-muted);
+    border-top: 1px solid var(--dw-border);
+    color: var(--muted);
     font-size: 12px;
   }
 
@@ -1122,226 +1378,34 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     gap: 6px;
   }
 
-  /* --- 8. 1C-Style Functions Flyout Panel ("Разделы и формы") --- */
-  html.desktop-workspace .dw-flyout-backdrop {
-    position: fixed;
-    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
-    right: 0;
-    bottom: 0;
-    left: var(--dw-rail-w);
-    z-index: 65;
-    background: rgba(15, 23, 42, 0.22);
-  }
-
-  html.desktop-workspace .dw-flyout-backdrop[hidden] {
-    display: none;
-  }
-
-  html.desktop-workspace .dw-functions-flyout {
-    position: fixed;
-    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
-    bottom: 0;
-    left: var(--dw-rail-w);
-    z-index: 70;
-    width: min(1020px, calc(100vw - var(--dw-rail-w) - 24px));
-    display: flex;
-    flex-direction: column;
-    border-right: 1px solid var(--dw-border);
-    background: var(--dw-surface);
-    box-shadow: 12px 0 36px rgba(15, 23, 42, 0.14);
-  }
-
-  html.desktop-workspace .dw-functions-flyout[hidden] {
-    display: none;
-  }
-
-  html.desktop-workspace .dw-flyout__header {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 14px 18px;
-    border-bottom: 1px solid #e6ecf2;
-    background: #fafcfe;
-  }
-
-  html.desktop-workspace .dw-flyout__title-wrap {
-    margin-right: auto;
-  }
-
-  html.desktop-workspace .dw-flyout__title {
-    margin: 0;
-    color: var(--dw-ink);
-    font-size: 16px;
-    font-weight: 800;
-    line-height: 1.2;
-  }
-
-  html.desktop-workspace .dw-flyout__hint {
-    display: block;
-    margin-top: 2px;
-    color: var(--dw-muted);
-    font-size: 12px;
-  }
-
-  html.desktop-workspace .dw-flyout__search {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    width: 240px;
-  }
-
-  html.desktop-workspace .dw-flyout__search-icon {
-    position: absolute;
-    left: 9px;
-    width: 14px;
-    height: 14px;
-    color: var(--dw-muted);
-    pointer-events: none;
-  }
-
-  html.desktop-workspace .dw-flyout__search-input {
-    width: 100%;
-    height: 32px;
-    padding: 0 10px 0 30px;
-    border: 1px solid #cfd9e4;
-    border-radius: 7px;
-    color: var(--dw-ink);
-    background: #ffffff;
-    font-size: 12.5px;
-  }
-
-  html.desktop-workspace .dw-flyout__search-input:focus {
-    border-color: var(--dw-accent);
-    outline: 2px solid rgba(255, 75, 19, 0.14);
-  }
-
-  html.desktop-workspace .dw-icon-btn {
-    display: inline-grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    border: 1px solid var(--dw-border);
-    border-radius: 7px;
-    color: var(--dw-muted);
-    background: #ffffff;
-    cursor: pointer;
-  }
-
-  html.desktop-workspace .dw-icon-btn svg {
-    width: 15px;
-    height: 15px;
-  }
-
-  html.desktop-workspace .dw-icon-btn:hover,
-  html.desktop-workspace .dw-icon-btn:focus-visible {
-    border-color: var(--dw-accent);
-    color: var(--dw-accent-dark);
-    background: #fff4ef;
-    outline: 0;
-  }
-
-  html.desktop-workspace .dw-flyout__favorites {
-    padding: 10px 18px;
-    border-bottom: 1px solid #e6ecf2;
-    background: #fffdf8;
-  }
-
-  html.desktop-workspace .dw-flyout__favorites[hidden] {
-    display: none;
-  }
-
-  html.desktop-workspace .dw-flyout__fav-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    margin-bottom: 7px;
-    color: #92400e;
-    font-size: 11.5px;
-    font-weight: 800;
-  }
-
-  html.desktop-workspace .dw-flyout__fav-star {
-    width: 13px;
-    height: 13px;
-    fill: var(--dw-star);
-    color: var(--dw-star);
-  }
-
-  html.desktop-workspace .dw-flyout__fav-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  html.desktop-workspace .dw-flyout__fav-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid #ebd7ac;
-    border-radius: 6px;
-    color: var(--dw-ink);
-    background: #ffffff;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-
-  html.desktop-workspace .dw-flyout__fav-chip:hover {
-    border-color: var(--dw-accent);
-    color: var(--dw-accent-dark);
-    background: #fff4ef;
-  }
-
-  html.desktop-workspace .dw-flyout__grid {
-    flex: 1 1 auto;
-    overflow-y: auto;
-    padding: 16px 18px 20px;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
-    gap: 18px 20px;
-    align-content: start;
-  }
-
-  html.desktop-workspace .dw-flyout__empty {
-    grid-column: 1 / -1;
-    margin: 18px 0;
-    color: var(--dw-muted);
-    font-size: 13px;
-  }
-
-  /* --- 9. Favorites Quick Popover --- */
+  /* --- 9. Favorites Popover, Tab Context Menu & Command Palette --- */
   html.desktop-workspace .dw-favorites-popover {
     position: fixed;
     left: calc(var(--dw-rail-w) + 8px);
-    bottom: 48px;
+    bottom: 44px;
     z-index: 80;
     width: 260px;
     padding: 8px;
-    border: 1px solid var(--dw-border);
+    border: 1px solid var(--dw-border-strong);
     border-radius: 10px;
-    background: var(--dw-surface);
-    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+    background: var(--surface);
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
   }
 
-  html.desktop-workspace .dw-favorites-popover[hidden] {
-    display: none;
-  }
+  html.desktop-workspace .dw-favorites-popover[hidden] { display: none; }
 
   html.desktop-workspace .dw-favorites-popover__head {
     padding: 4px 8px 7px;
-    border-bottom: 1px solid #e6ecf2;
+    border-bottom: 1px solid var(--dw-border);
     margin-bottom: 6px;
-    color: var(--dw-ink);
+    color: var(--ink);
     font-size: 12.5px;
     font-weight: 800;
   }
 
   html.desktop-workspace .dw-favorites-popover__empty {
     margin: 4px 8px 6px;
-    color: var(--dw-muted);
+    color: var(--muted);
     font-size: 12px;
     line-height: 1.45;
   }
@@ -1359,7 +1423,7 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     padding: 7px 8px;
     border: 0;
     border-radius: 6px;
-    color: var(--dw-ink);
+    color: var(--ink);
     background: transparent;
     font-size: 12.5px;
     font-weight: 600;
@@ -1367,34 +1431,37 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     cursor: pointer;
   }
 
-  html.desktop-workspace .dw-favorites-popover__item:hover {
-    color: var(--dw-accent-dark);
-    background: #fff4ef;
+  html.desktop-workspace .dw-favorites-popover__icon {
+    width: 15px;
+    height: 15px;
+    color: var(--muted);
   }
 
-  /* --- 10. Tab Right-Click Context Menu --- */
+  html.desktop-workspace .dw-favorites-popover__item:hover {
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
+  }
+
   html.desktop-workspace .dw-context-menu {
     position: fixed;
     z-index: 95;
-    min-width: 190px;
+    min-width: 185px;
     padding: 5px;
-    border: 1px solid var(--dw-border);
+    border: 1px solid var(--dw-border-strong);
     border-radius: 9px;
-    background: var(--dw-surface);
-    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+    background: var(--surface);
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
     display: grid;
     gap: 1px;
   }
 
-  html.desktop-workspace .dw-context-menu[hidden] {
-    display: none;
-  }
+  html.desktop-workspace .dw-context-menu[hidden] { display: none; }
 
   html.desktop-workspace .dw-context-menu__item {
     padding: 7px 10px;
     border: 0;
     border-radius: 6px;
-    color: var(--dw-ink);
+    color: var(--ink);
     background: transparent;
     font-size: 12.5px;
     font-weight: 600;
@@ -1403,8 +1470,8 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   }
 
   html.desktop-workspace .dw-context-menu__item:hover:not(:disabled) {
-    color: var(--dw-accent-dark);
-    background: #fff4ef;
+    color: var(--accent-dark);
+    background: var(--dw-accent-tint);
   }
 
   html.desktop-workspace .dw-context-menu__item:disabled {
@@ -1415,10 +1482,9 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   html.desktop-workspace .dw-context-menu__sep {
     height: 1px;
     margin: 4px 6px;
-    background: #e6ecf2;
+    background: var(--dw-border);
   }
 
-  /* --- 11. Command Palette (Ctrl+K) --- */
   html.desktop-workspace .dw-palette-backdrop {
     position: fixed;
     inset: 0;
@@ -1426,22 +1492,20 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     display: grid;
     place-items: start center;
     padding-top: min(14vh, 110px);
-    background: rgba(15, 23, 42, 0.36);
+    background: rgba(15, 23, 42, 0.32);
   }
 
-  html.desktop-workspace .dw-palette-backdrop[hidden] {
-    display: none;
-  }
+  html.desktop-workspace .dw-palette-backdrop[hidden] { display: none; }
 
   html.desktop-workspace .dw-palette {
     width: min(560px, calc(100vw - 32px));
     max-height: min(68vh, 520px);
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--dw-border);
+    border: 1px solid var(--dw-border-strong);
     border-radius: 12px;
-    background: var(--dw-surface);
-    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
+    background: var(--surface);
+    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
     overflow: hidden;
   }
 
@@ -1450,13 +1514,13 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     align-items: center;
     gap: 10px;
     padding: 12px 14px;
-    border-bottom: 1px solid #e6ecf2;
+    border-bottom: 1px solid var(--dw-border);
   }
 
   html.desktop-workspace .dw-palette__search-icon {
     width: 16px;
     height: 16px;
-    color: var(--dw-muted);
+    color: var(--muted);
     flex: 0 0 16px;
   }
 
@@ -1464,7 +1528,7 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     flex: 1 1 auto;
     min-width: 0;
     border: 0;
-    color: var(--dw-ink);
+    color: var(--ink);
     background: transparent;
     font-size: 14px;
     font-weight: 600;
@@ -1486,7 +1550,7 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     padding: 8px 10px;
     border: 0;
     border-radius: 7px;
-    color: var(--dw-ink);
+    color: var(--ink);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -1494,19 +1558,19 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
 
   html.desktop-workspace .dw-palette__item.is-selected,
   html.desktop-workspace .dw-palette__item:hover {
-    background: #fff4ef;
-    color: var(--dw-accent-dark);
+    background: var(--dw-accent-tint);
+    color: var(--accent-dark);
   }
 
   html.desktop-workspace .dw-palette__icon {
     width: 16px;
     height: 16px;
     flex: 0 0 16px;
-    color: #54667a;
+    color: var(--muted);
   }
 
   html.desktop-workspace .dw-palette__item.is-selected .dw-palette__icon {
-    color: var(--dw-accent);
+    color: var(--accent);
   }
 
   html.desktop-workspace .dw-palette__copy {
@@ -1523,7 +1587,7 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
   }
 
   html.desktop-workspace .dw-palette__subtitle {
-    color: var(--dw-muted);
+    color: var(--muted);
     font-size: 11.5px;
     line-height: 1.3;
     overflow: hidden;
@@ -1535,42 +1599,16 @@ html:not(.desktop-workspace) .dw-palette-backdrop {
     flex: 0 0 auto;
     padding: 2px 6px;
     border-radius: 4px;
-    background: #edf3f9;
-    color: #3a526c;
+    background: var(--dw-open-bg);
+    color: var(--muted);
     font-size: 11px;
     font-weight: 700;
   }
 
   html.desktop-workspace .dw-palette__empty {
     margin: 16px 10px;
-    color: var(--dw-muted);
+    color: var(--muted);
     font-size: 13px;
     text-align: center;
-  }
-
-  /* Respect New Year theme gracefully if enabled */
-  html.desktop-workspace[data-theme="new-year"] .auth-toolbar {
-    background: #132234 !important;
-    border-bottom-color: #243952 !important;
-  }
-
-  html.desktop-workspace[data-theme="new-year"] .function-tabs {
-    background: #132234 !important;
-    border-right-color: #243952 !important;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dw-mode-toggle,
-  .dw-topbar-search,
-  .dw-rail-utility,
-  .dw-tab,
-  .dw-tab__close,
-  .dw-home__quick-btn,
-  .dw-home__chip,
-  .dw-home__item,
-  .dw-flyout__item,
-  .dw-flyout__star {
-    transition: none !important;
   }
 }
