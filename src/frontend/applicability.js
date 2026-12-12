@@ -11,6 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=supplier-expo
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-4";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -224,12 +225,17 @@ const createTab = (data = {}) => {
 
 const getActiveTab = () => tabs.find((tab) => tab.id === activeTabId);
 
+let currentFunctionName = "markup";
+let desktopWorkspace = null;
+
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
   const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", sales: "sales", customers: "customers", personnel: "personnel" };
   if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
     name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
   }
+  if (!name) return;
+  currentFunctionName = name;
   const isApplicability = name === "applicability";
   if (!isApplicability) oemSidebar?.hide();
   for (const [key, section, button] of [
@@ -259,6 +265,7 @@ const setActiveFunction = (name) => {
   personnelUi.setActive(name);
   salesUi.setActive(name);
   customersUi?.setActive(name === "customers");
+  desktopWorkspace?.onFunctionActivated(name);
 };
 
 const setFeedback = (message, tone = "error") => {
@@ -2120,5 +2127,10 @@ try {
 } catch {
   // The selected function is a convenience preference.
 }
+
+desktopWorkspace = bootstrapDesktopWorkspace({
+  activateFunction: (name) => setActiveFunction(name),
+  getCurrentFunction: () => currentFunctionName,
+});
 
 repairsUi.start();

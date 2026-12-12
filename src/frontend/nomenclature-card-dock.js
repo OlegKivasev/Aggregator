@@ -9,12 +9,28 @@ function el(tag, text, className) {
   return node;
 }
 
+function notifyDockChange() {
+  document.dispatchEvent(new CustomEvent("aggregator-dock-change"));
+}
+
+function closeDockedCard(key) {
+  const target = entries.get(key);
+  if (!target) return;
+  entries.delete(key);
+  renderDock();
+  target.onClose?.();
+}
+
 function renderDock() {
   const host = document.getElementById("nomenclature-card-dock");
-  if (!host) return;
+  if (!host) {
+    notifyDockChange();
+    return;
+  }
   if (!entries.size) {
     host.hidden = true;
     host.replaceChildren();
+    notifyDockChange();
     return;
   }
   host.hidden = false;
@@ -67,11 +83,7 @@ function renderDock() {
     closeBtn.setAttribute("aria-label", `Закрыть «${item.title}»`);
     closeBtn.title = "Закрыть карточку";
     closeBtn.addEventListener("click", () => {
-      const target = entries.get(item.key);
-      if (!target) return;
-      entries.delete(item.key);
-      renderDock();
-      target.onClose?.();
+      closeDockedCard(item.key);
     });
 
     chip.append(openBtn, closeBtn);
@@ -79,6 +91,7 @@ function renderDock() {
   }
 
   host.replaceChildren(header, list);
+  notifyDockChange();
 }
 
 export function upsertDockedCard(entry) {
@@ -119,4 +132,16 @@ export function clearAllDockedCards() {
 
 export function hasDockedCard(key) {
   return entries.has(key);
+}
+
+export function getDockedCards() {
+  return [...entries.values()].map((item) => ({
+    key: item.key,
+    title: item.title,
+    subtitle: item.subtitle,
+    badge: item.badge,
+    hasDraft: Boolean(item.hasDraft),
+    onRestore: item.onRestore,
+    close: () => closeDockedCard(item.key),
+  }));
 }

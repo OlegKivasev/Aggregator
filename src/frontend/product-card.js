@@ -17,7 +17,7 @@ import { renderProductServiceExpenseView } from "./product-service-expense-ui.js
 import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
-import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=split-5";
+import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 
 let cachedCategories = null;
