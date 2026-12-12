@@ -37,10 +37,11 @@ export function createPricingStockLookup(onMatches, onUnavailable) {
       }
       const { available } = await response.json();
       if (request !== controller) return;
-      for (const { article, brand, kind } of available) {
+      for (const { article, brand, kind, quantity } of available) {
         const key = pricingStockKey(article, brand);
         if (checked.get(key) !== null || (kind !== "original" && kind !== "replacement" && kind !== "oem")) continue;
-        checked.set(key, kind);
+        const normalizedQuantity = typeof quantity === "number" && Number.isFinite(quantity) && quantity > 0 ? quantity : null;
+        checked.set(key, { kind, quantity: normalizedQuantity });
         hasMatches = true;
       }
     } catch {
@@ -77,7 +78,10 @@ export function createPricingStockLookup(onMatches, onUnavailable) {
       schedule();
     },
     get(offer) {
-      return checked.get(offerKeys.get(offer));
+      return checked.get(offerKeys.get(offer))?.kind ?? null;
+    },
+    getQuantity(offer) {
+      return checked.get(offerKeys.get(offer))?.quantity ?? null;
     },
     reset() {
       if (timer !== null) clearTimeout(timer);

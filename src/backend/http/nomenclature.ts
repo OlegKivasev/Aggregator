@@ -132,7 +132,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           }
         }
         response.setHeader("Server-Timing", `pricing-stock;dur=${(performance.now() - started).toFixed(1)}`);
-        serveJson(response, 200, { available: page.pricingStock?.map(({ index, kind }) => ({ ...items[index], kind })) ?? [] });
+        serveJson(response, 200, { available: page.pricingStock?.map(({ index, kind, quantity }) => ({ ...items[index], kind, ...(quantity !== undefined ? { quantity } : {}) })) ?? [] });
       } finally { response.removeListener("close", abort); }
       return true;
     }

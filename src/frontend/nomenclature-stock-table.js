@@ -1,7 +1,7 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
-import { getCartQuantityForNomenclature } from "./cart-ui.js";
-import { stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { getCartQuantityForNomenclature } from "./cart-ui.js?v=history-search-1";
+import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
 
@@ -194,9 +194,11 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     const badge = row.querySelector(".nomenclature-cart-badge");
     if (!badge || !product) return;
     const qty = getCartQuantityForNomenclature(product.article, product.name);
-    badge.hidden = qty <= 0;
-    badge.textContent = qty > 0 ? `В корзине: ${numberFormat.format(qty)} шт.` : "";
-    badge.title = qty > 0 ? `В корзине агрегатора: ${numberFormat.format(qty)} шт.` : "";
+    const inCart = qty > 0;
+    row.classList.toggle("is-in-cart", inCart);
+    badge.hidden = !inCart;
+    badge.textContent = inCart ? `В корзине: ${numberFormat.format(qty)} шт.` : "";
+    badge.title = inCart ? `Товар добавлен в корзину: ${numberFormat.format(qty)} шт.` : "";
   };
   document.addEventListener("aggregator-cart-changed", () => {
     for (const elements of rendered.values()) {
@@ -263,6 +265,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           const quantityCell = document.createElement("td");
           quantityCell.className = "nomenclature-stock-split nomenclature-stock-split-values";
           quantityCell.append(stockQuantity(product, product.quantity, incomingPopover));
+          applyStockIndication(quantityCell, product, product.quantity, { allowZeroFallback: false });
           row.append(quantityCell);
           const incoming = document.createElement("td");
           incoming.className = "nomenclature-incoming nomenclature-incoming-values";
@@ -334,6 +337,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       rebuildOffsets(); render(true);
     },
     getSelectedProducts,
+    getProductById(id) { return productsById.get(id) ?? null; },
     setSelectionMode(enabled) {
       selectionMode = Boolean(enabled);
       rows.closest("table")?.classList.toggle("is-select-mode", selectionMode);

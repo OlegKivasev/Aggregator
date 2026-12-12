@@ -19,6 +19,7 @@ import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
+import { getCartQuantityForNomenclature } from "./cart-ui.js?v=history-search-1";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -257,6 +258,8 @@ function createView() {
   const heading = element("h2");
   heading.id = "product-card-title";
   const headerControls = element("div", undefined, "product-card-header-controls");
+  const cartStatusBadge = element("span", "", "product-card-cart-badge");
+  cartStatusBadge.hidden = true;
   const headerUtility = element("div", undefined, "product-card-header-utility");
   headerUtility.hidden = true;
   const minimizeButton = element("button", undefined, "product-card-action product-card-minimize-trigger");
@@ -267,7 +270,7 @@ function createView() {
   minimizeButton.addEventListener("click", () => minimizeCurrent());
   const close = button("Закрыть", () => dialog.close(), "product-card-action product-card-close-trigger");
   close.autofocus = true;
-  headerControls.append(headerUtility, minimizeButton, close);
+  headerControls.append(cartStatusBadge, headerUtility, minimizeButton, close);
   header.append(heading, headerControls);
   const content = element("div", undefined, "product-card-content");
   dialog.append(header, content);
@@ -387,7 +390,20 @@ function createView() {
     }
     return null;
   };
+  const syncCartBadge = (page) => {
+    const article = page?.cardData?.article || page?.initialArticle || "";
+    const name = page?.cardData?.name || page?.title || "";
+    const qty = article ? getCartQuantityForNomenclature(article, name) : 0;
+    const inCart = qty > 0;
+    cartStatusBadge.hidden = !inCart;
+    cartStatusBadge.textContent = inCart ? `В корзине: ${quantity.format(qty)} шт.` : "";
+    cartStatusBadge.title = inCart ? `Товар добавлен в корзину: ${quantity.format(qty)} шт.` : "";
+  };
+  document.addEventListener("aggregator-cart-changed", () => {
+    if (current) syncCartBadge(current);
+  });
   const syncHeaderUtility = (page) => {
+    syncCartBadge(page);
     const show = Boolean(page && page.activeView === "main" && page.headerUtilityNodes?.length);
     headerUtility.hidden = !show;
     if (show) headerUtility.replaceChildren(...page.headerUtilityNodes);
@@ -2511,6 +2527,7 @@ function createView() {
       current = {
         url,
         title: product.name || "Карточка товара",
+        initialArticle: product.article || "",
         related,
         controller: new AbortController(),
         activeView: "main",

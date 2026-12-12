@@ -253,8 +253,8 @@ test("employee opens a single fresh repair order and its allowed supplier orders
       const firstRow = goodsTable.locator("tbody tr").nth(0);
       const emptyOptionals = goodsTable.locator("tbody tr").nth(1);
       const labels = (row) => row.locator(".repair-order-cell-label:visible").allTextContents();
-      assert.deepEqual(await labels(firstRow), ["Артикул", "Остаток", "Цена", "Кол-во", "К поступлению", "Возврат, дн.", "Скидка", "Сумма"]);
-      assert.deepEqual(await labels(emptyOptionals), ["Остаток", "Цена", "Кол-во", "Сумма"]);
+      assert.deepEqual(await labels(firstRow), ["Артикул", "Кол-во", "Цена", "Остаток", "К поступлению", "Возврат, дн.", "Скидка", "Сумма"]);
+      assert.deepEqual(await labels(emptyOptionals), ["Кол-во", "Цена", "Остаток", "Сумма"]);
       assert.equal(await goodsTable.locator("[data-incoming-side]:visible").count(), 3);
       assert.equal(await firstRow.locator(".stock-split-original").innerText(), "О 5");
       assert.equal(await stockButton.innerText(), "З 15");

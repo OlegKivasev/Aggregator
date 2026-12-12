@@ -1481,7 +1481,11 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .nomenclature-stock .nomenclature-loading { min-height: 76px; padding: 12px; }
 .nomenclature-stock .nomenclature-loading strong { color: #000; }
 .nomenclature-stock tr[data-product-id] { cursor: pointer; }
-.nomenclature-stock tr[aria-selected='true'] { background: #fff0e8; }
+.nomenclature-stock tbody tr[data-product-id]:hover > td { background: #eaf2fb; }
+.nomenclature-stock tbody tr[data-product-id][aria-selected='true'] > td { background: #ffe6d6; }
+.nomenclature-stock tbody tr[data-product-id][aria-selected='true'] > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.nomenclature-stock tbody tr[data-product-id][aria-selected='true']:hover > td { background: #ffdec9; }
+.nomenclature-stock tbody td.has-stock-indication { background-color: var(--stock-indication-bg) !important; color: #111827; }
 .nomenclature-stock tr[data-product-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nomenclature-stock table.is-select-mode tbody tr[data-product-id] td:first-child {
   position: relative;
@@ -5413,33 +5417,207 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 
 .cart-in-cart-badge,
-.nomenclature-cart-badge {
-  display: block;
+.nomenclature-cart-badge,
+.product-card-cart-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   width: fit-content;
   margin-top: 3px;
-  padding: 1px 6px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.25;
   color: var(--accent-dark);
-  background: #fff4ef;
-  border: 1px solid rgba(255, 75, 19, 0.25);
+  background: #fff2eb;
+  border: 1px solid rgba(255, 75, 19, 0.35);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nomenclature-cart-badge::before,
+.product-card-cart-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
+
+.product-card-cart-badge {
+  margin-top: 0;
+  font-size: 12px;
+  padding: 3px 10px;
 }
 
 .cart-in-cart-badge {
+  display: block;
   margin-left: auto;
 }
 
 .cart-in-cart-badge[hidden],
-.nomenclature-cart-badge[hidden] {
+.nomenclature-cart-badge[hidden],
+.product-card-cart-badge[hidden] {
   display: none;
 }
 
 .nomenclature-add-order-dialog {
   width: min(560px, calc(100vw - 24px));
   max-width: 100%;
+}
+
+.nomenclature-quick-edit-dialog {
+  box-sizing: border-box;
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 18px 50px rgba(23, 43, 77, 0.24);
+  overflow: auto;
+}
+.nomenclature-quick-edit-dialog::backdrop {
+  background: rgba(23, 32, 42, 0.42);
+}
+.nomenclature-quick-edit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #f5f8fb;
+}
+.nomenclature-quick-edit-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nomenclature-quick-edit-heading h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.nomenclature-quick-edit-kbd {
+  padding: 2px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+}
+.nomenclature-quick-edit-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #526174;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.nomenclature-quick-edit-close:hover {
+  background: #e2e8f0;
+  color: var(--ink);
+}
+.nomenclature-quick-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+.nomenclature-quick-edit-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.nomenclature-quick-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.nomenclature-quick-edit-field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+.nomenclature-quick-edit-field input,
+.nomenclature-quick-edit-field select {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+}
+.nomenclature-quick-edit-field input:focus,
+.nomenclature-quick-edit-field select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+.nomenclature-quick-edit-brand-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nomenclature-quick-edit-brand-row input {
+  flex: 1 1 auto;
+}
+.nomenclature-quick-edit-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+.nomenclature-quick-edit-hint:empty {
+  display: none;
+}
+.nomenclature-quick-edit-brand-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.nomenclature-quick-edit-brand-list:empty {
+  display: none;
+}
+.nomenclature-quick-edit-status {
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569;
+}
+.nomenclature-quick-edit-status:empty {
+  display: none;
+}
+.nomenclature-quick-edit-status[data-tone="error"] {
+  color: #b42318;
+  font-weight: 600;
+}
+.nomenclature-quick-edit-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: #f8fafc;
+}
+@media (max-width: 560px) {
+  .nomenclature-quick-edit-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .nomenclature-add-order-dialog .btn-primary {

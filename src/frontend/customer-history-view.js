@@ -315,6 +315,22 @@ export function createCustomerHistoryPanel(container, {
     const goodsSum = terms.length ? sumTotals(filteredGoods) : data.goodsTotalSum;
     const worksSum = terms.length ? sumTotals(filteredWorks) : data.worksTotalSum;
 
+    const showGoodsTab = data.goodsTotalCount > 0;
+    const showWorksTab = data.worksTotalCount > 0;
+    goodsTab.hidden = !showGoodsTab;
+    worksTab.hidden = !showWorksTab;
+    tabsWrap.hidden = !showGoodsTab && !showWorksTab;
+    if (!showGoodsTab && showWorksTab && state.activeTab === "goods") {
+      state.activeTab = "works";
+      render();
+      return;
+    }
+    if (!showWorksTab && showGoodsTab && state.activeTab === "works") {
+      state.activeTab = "goods";
+      render();
+      return;
+    }
+
     updateTabButton(goodsTab, "Товары", goodsCount, goodsSum, isGoods);
     updateTabButton(worksTab, "Работы", worksCount, worksSum, !isGoods);
 

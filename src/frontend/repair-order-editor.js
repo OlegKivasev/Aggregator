@@ -432,6 +432,15 @@ export function createOrderEditorController({
     return false;
   };
 
+  const hasGoodsDiscount = () => {
+    if (stagedNewRows.some((row) => matchPanel(row, "goods") && (row.discountPercent > 0 || row.discountAmount > 0))) return true;
+    for (const upd of stagedCommittedUpdates.values()) {
+      if (matchPanel(upd, "goods") && (upd.discountPercent > 0 || upd.discountAmount > 0)) return true;
+    }
+    if (isAdmin && editingCommittedKey?.startsWith("goods:")) return true;
+    return false;
+  };
+
   const clearFeedback = () => {
     saveError = "";
     saveSuccess = "";
@@ -1485,6 +1494,8 @@ export function createOrderEditorController({
         if (isMechanic && !row.productId && row.name.trim().length >= 2) {
           tr.classList.add("is-missing");
         }
+      } else if (row.scannedBadge) {
+        tr.classList.add("is-approving", "is-scanned");
       } else if (isAdmin && row.productId) {
         tr.classList.add("is-approving");
       } else if (isMechanic) {
@@ -1525,19 +1536,17 @@ export function createOrderEditorController({
             const box = el("div", undefined, "order-inline-row__info");
             const titleLine = el("div", undefined, "order-draft-row__title-line");
             titleLine.append(el("span", row.name, "order-draft-row__name"));
-            if (isAdmin) {
+            if (isAdmin && !row.scannedBadge) {
               titleLine.append(el(
                 "span",
-                row.scannedBadge
-                  ? "Сканер · к проведению"
-                  : row.pastedBadge
-                    ? "Вставлено · к проведению"
-                    : "К проведению",
+                row.pastedBadge
+                  ? "Вставлено · к проведению"
+                  : "К проведению",
                 "order-draft-badge order-draft-badge--approve",
               ));
-            } else if (!row.existsInBase) {
+            } else if (!isAdmin && !row.existsInBase) {
               titleLine.append(el("span", "Нет в базе 1С · не сохранён", "order-draft-badge order-draft-badge--missing"));
-            } else {
+            } else if (!isAdmin) {
               titleLine.append(el("span", "Новый черновик", "order-draft-badge order-draft-badge--pending"));
             }
             if (row.priceFromSupplierOrder) {
@@ -1567,7 +1576,9 @@ export function createOrderEditorController({
           tr.append(buildCell(col, index, (!hideArticles && row.article) ? row.article : missingDash, { hideEmptyOnMobile: true }));
         } else if (col.key === "stock") {
           const stockText = typeof row.stock === "number" ? numberFmt.format(row.stock) : missingDash;
-          tr.append(buildCell(col, index, stockText, { hideEmptyOnMobile: true }));
+          const stockCell = buildCell(col, index, stockText, { hideEmptyOnMobile: true });
+          col.decorateCell?.(stockCell, row);
+          tr.append(stockCell);
         } else if (col.key === "performer") {
           const perfContent = canEdit && performers.length > 0
             ? buildPerformerCombobox(row.performerId, (val) => {
@@ -2997,6 +3008,12 @@ export function createOrderEditorController({
     const existingNew = stagedNewRows.find((r) => !r.editingSearch && r.productId === item.id && matchPanel(r, targetPanel));
     if (existingNew) {
       existingNew.quantity = Math.round((existingNew.quantity + 1) * 1000) / 1000;
+      existingNew.scannedBadge = true;
+      const existingIdx = stagedNewRows.indexOf(existingNew);
+      if (existingIdx > 0) {
+        stagedNewRows.splice(existingIdx, 1);
+        stagedNewRows.unshift(existingNew);
+      }
       if (existingNew.discountPercent > 0 && existingNew.discountMode !== "amount") {
         existingNew.discountAmount = Math.round(existingNew.price * existingNew.quantity * existingNew.discountPercent) / 100;
       }
@@ -3273,6 +3290,9 @@ export function createOrderEditorController({
     const tr = el("tr", undefined, "order-committed-row");
     tr.setAttribute("role", "row");
     tr.dataset.committedRowKey = key;
+    if (row.productId) tr.dataset.orderProductId = row.productId;
+    if (row.name) tr.dataset.orderProductName = row.name;
+    if (row.article) tr.dataset.orderProductArticle = row.article;
     if (row.returnDays != null && row.returnDays <= 5) tr.classList.add("repair-order-return-urgent");
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
     if (isDeleting) tr.classList.add("is-removing");
@@ -3663,6 +3683,7 @@ export function createOrderEditorController({
       } else {
         const cell = buildCell(col, index, renderDefaultCellValue(col, row) || missingDash);
         if (col.showOnMobile && !col.showOnMobile(row)) cell.classList.add("repair-order-desktop-only");
+        col.decorateCell?.(cell, row);
         tr.append(cell);
       }
     }
@@ -3979,6 +4000,17 @@ export function createOrderEditorController({
     container.append(row);
   };
 
+  const exitRowEdit = () => {
+    if (!editingCommittedKey) return false;
+    const key = editingCommittedKey;
+    cleanupRowSearch(`committed-edit-${key}`);
+    cleanupRowUi(`committed-edit-${key}`);
+    pruneUnchangedCommittedPatch(key);
+    editingCommittedKey = null;
+    notify();
+    return true;
+  };
+
   const destroy = () => {
     controller.abort();
     cleanupAllRowSearches();
@@ -3994,6 +4026,7 @@ export function createOrderEditorController({
     headerChanged() { clearFeedback(); notifySaveBar(); },
     tabDraftCounts,
     hasEditableRows,
+    hasGoodsDiscount,
     addNewRow,
     getClipboardInfo,
     startPaste,
@@ -4011,6 +4044,7 @@ export function createOrderEditorController({
     buildDraftsBulkBar,
     buildInlineTableRows,
     renderSaveBar,
+    exitRowEdit,
     destroy,
   };
 }

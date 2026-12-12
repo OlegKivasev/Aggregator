@@ -158,13 +158,20 @@ function el(tag, className, text) {
 const FUNCTION_META = {
   markup: { key: "markup", title: "Проценка", tabButtonId: "markup-function-tab", sectionId: "markup-function", icon: "sourcing" },
   applicability: { key: "applicability", title: "Применимость", tabButtonId: "applicability-function-tab", sectionId: "applicability-function", icon: "applicability" },
-  nomenclature: { key: "nomenclature", title: "Номенклатура", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "warehouse" },
+  nomenclature: { key: "nomenclature", baseKey: "nomenclature", nomenclatureMode: "text", title: "Номенклатура", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "warehouse" },
+  "nomenclature:oem": { key: "nomenclature:oem", baseKey: "nomenclature", nomenclatureMode: "oem", title: "Поиск по OEM-артикулу", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "search" },
+  "nomenclature:oil": { key: "nomenclature:oil", baseKey: "nomenclature", nomenclatureMode: "oil", title: "Подбор масла по допускам", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "oil" },
   purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
   sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
   personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
+
+const baseFunctionKey = (key) => FUNCTION_META[key]?.baseKey || key;
+const nomenclatureTabKeyForMode = (mode) => (
+  mode === "oem" ? "nomenclature:oem" : mode === "oil" ? "nomenclature:oil" : "nomenclature"
+);
 
 // All launchable forms & actions in the aggregator
 const FORM_ITEMS = {
@@ -212,37 +219,29 @@ const FORM_ITEMS = {
     id: "fn:nomenclature",
     functionKey: "nomenclature",
     title: "Номенклатура",
-    description: "Справочник товаров, остатки и цены 1С",
+    description: "Обычный поиск, справочник товаров, остатки и цены 1С",
     icon: "warehouse",
-    keywords: "номенклатура склад товары остатки цены каталог",
-    subMode: () => {
-      const btn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode="text"]');
-      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
-    },
+    keywords: "номенклатура склад товары остатки цены каталог обычный поиск",
   },
   "fn:nomenclature:oil": {
     id: "fn:nomenclature:oil",
-    functionKey: "nomenclature",
+    functionKey: "nomenclature:oil",
     title: "Подбор масла по допускам",
     description: "SAE, API, ACEA, ILSAC, JASO и OEM-допуски",
     icon: "oil",
     keywords: "масло допуски sae api acea ilsac jaso 5w30 5w40",
     subMode: () => {
-      const btn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode="oil"]');
-      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
       window.setTimeout(() => document.getElementById("nomenclature-stock-query")?.focus(), 40);
     },
   },
   "fn:nomenclature:oem": {
     id: "fn:nomenclature:oem",
-    functionKey: "nomenclature",
+    functionKey: "nomenclature:oem",
     title: "Поиск по OEM-артикулу",
     description: "Найти товары склада по оригинальному номеру",
     icon: "search",
     keywords: "oem оем артикул номенклатура поиск оригинал",
     subMode: () => {
-      const btn = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode="oem"]');
-      if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
       window.setTimeout(() => document.getElementById("nomenclature-stock-query")?.focus(), 40);
     },
   },
@@ -801,7 +800,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   const paletteInput = el("input", "dw-palette__input");
   paletteInput.id = "dw-palette-input";
   paletteInput.type = "search";
-  paletteInput.placeholder = "Найти форму, раздел или открытую карточку…";
+  paletteInput.placeholder = "Ответственный, контрагент, З-Н, заказ, покупатель или форма…";
   paletteInput.autocomplete = "off";
   paletteInputWrap.append(paletteInput, el("kbd", "dw-kbd", "Esc"));
 
@@ -1026,7 +1025,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       for (const pane of [secondaryPane, primaryPane]) {
         if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
           if (!openFunctions.includes(pane.key)) openFunctions.push(pane.key);
-          activateFunction(pane.key);
+          activateFunction(baseFunctionKey(pane.key));
+          syncNomenclatureModeForTab(pane.key);
         } else if (pane.kind === "card") {
           activateDesktopProductCard(pane.key);
         } else if (pane.kind === "order") {
@@ -1550,6 +1550,37 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
+  let internalActivatingKey = null;
+  let syncingNomenclatureMode = false;
+
+  function syncNomenclatureModeForTab(functionKey) {
+    const mode = FUNCTION_META[functionKey]?.nomenclatureMode;
+    if (!mode) return;
+    const btn = document.querySelector(`#nomenclature-search-menu [data-nomenclature-mode="${mode}"]`);
+    if (btn && btn.getAttribute("aria-pressed") !== "true") {
+      syncingNomenclatureMode = true;
+      try {
+        btn.click();
+      } finally {
+        syncingNomenclatureMode = false;
+      }
+    }
+  }
+
+  const nomSearchMenu = document.getElementById("nomenclature-search-menu");
+  nomSearchMenu?.addEventListener("click", (event) => {
+    if (!activeMode || syncingNomenclatureMode) return;
+    const modeBtn = event.target.closest("[data-nomenclature-mode]");
+    const mode = modeBtn?.dataset?.nomenclatureMode;
+    if (!mode) return;
+    const targetKey = nomenclatureTabKeyForMode(mode);
+    if (activeView === "function" && activeFunctionKey === targetKey) return;
+    // Open / switch to the dedicated tab for this search mode
+    window.setTimeout(() => {
+      if (activeMode) focusFunctionTab(targetKey);
+    }, 0);
+  });
+
   function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null } = {}) {
     if (!FUNCTION_META[functionKey] || !isFunctionAllowed(functionKey)) return;
     if (splitState && !splitSyncing) {
@@ -1559,6 +1590,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         splitState = null;
         clearSplitPaneAttributes();
       } else {
+        syncNomenclatureModeForTab(functionKey);
         if (typeof subMode === "function") subMode();
         syncSplitDom();
         return;
@@ -1583,7 +1615,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       openFunctions.push(functionKey);
     }
 
-    activateFunction(functionKey);
+    internalActivatingKey = functionKey;
+    try {
+      activateFunction(baseFunctionKey(functionKey));
+    } finally {
+      internalActivatingKey = null;
+    }
+    syncNomenclatureModeForTab(functionKey);
     if (typeof subMode === "function") subMode();
     recordRecent(catalogId || `fn:${functionKey}`);
     if (pushHistory) pushNavHistory({ view: "function", key: functionKey });
@@ -2042,16 +2080,303 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   let paletteItems = [];
   let paletteSelectedIndex = 0;
+  let paletteWorkOrders = [];
+  let paletteCustomerOrders = [];
+  let paletteOrdersFetchedAt = 0;
+  let paletteOrdersLoading = false;
+  let paletteOrdersAbort = null;
+  let paletteCustomers = [];
+  let paletteCustomersQuery = "";
+  let paletteCustomersLoading = false;
+  let paletteCustomersTimer = null;
+  let paletteCustomersAbort = null;
+
+  const paletteMoneyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
+  const normalizePaletteSearch = (value) => String(value ?? "").normalize("NFC").toLocaleLowerCase("ru-RU").replace(/\s+/g, " ").trim();
+  const paletteTokens = (query) => normalizePaletteSearch(query).split(" ").filter(Boolean);
+  const matchesAllTokens = (haystack, tokens) => {
+    if (!tokens.length) return true;
+    const norm = normalizePaletteSearch(haystack);
+    return tokens.every((t) => norm.includes(t));
+  };
+
+  function syncPaletteOrdersFromBridge() {
+    const snap = window.__aggregatorRepairsBridge?.getSnapshot?.();
+    if (!snap) return;
+    if (Array.isArray(snap.workOrders) && snap.workOrders.length) paletteWorkOrders = snap.workOrders;
+    if (Array.isArray(snap.customerOrders) && snap.customerOrders.length) paletteCustomerOrders = snap.customerOrders;
+  }
+
+  async function ensurePaletteOrdersLoaded() {
+    if (!isFunctionAllowed("repairs")) return;
+    syncPaletteOrdersFromBridge();
+    const fresh = (Date.now() - paletteOrdersFetchedAt) < 60_000;
+    const needWork = paletteWorkOrders.length === 0 || !fresh;
+    const needOrders = paletteCustomerOrders.length === 0 || !fresh;
+    if (!needWork && !needOrders) return;
+    if (paletteOrdersLoading) return;
+
+    paletteOrdersAbort?.abort();
+    const abort = new AbortController();
+    paletteOrdersAbort = abort;
+    paletteOrdersLoading = true;
+    renderPalette();
+
+    const tasks = [];
+    if (needWork) {
+      tasks.push(
+        fetch("/api/repairs", { cache: "no-store", signal: abort.signal })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((payload) => {
+            if (abort.signal.aborted) return;
+            const list = Array.isArray(payload?.repairs) ? payload.repairs : Array.isArray(payload?.cards) ? payload.cards : null;
+            if (list) paletteWorkOrders = list;
+          })
+          .catch(() => {}),
+      );
+    }
+    if (needOrders) {
+      tasks.push(
+        fetch("/api/repairs/open-orders?limit=200", { cache: "no-store", signal: abort.signal })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((payload) => {
+            if (abort.signal.aborted) return;
+            const list = Array.isArray(payload?.items) ? payload.items : Array.isArray(payload?.orders) ? payload.orders : null;
+            if (list) paletteCustomerOrders = list;
+          })
+          .catch(() => {}),
+      );
+    }
+    try {
+      await Promise.all(tasks);
+      if (!abort.signal.aborted) paletteOrdersFetchedAt = Date.now();
+    } finally {
+      if (paletteOrdersAbort === abort) {
+        paletteOrdersAbort = null;
+        paletteOrdersLoading = false;
+        if (!paletteBackdrop.hidden) renderPalette();
+      }
+    }
+  }
+
+  function schedulePaletteCustomerSearch(rawQuery) {
+    window.clearTimeout(paletteCustomersTimer);
+    paletteCustomersTimer = null;
+    const trimmed = rawQuery.trim();
+    if (!isFunctionAllowed("customers") || trimmed.length < 2) {
+      paletteCustomersAbort?.abort();
+      paletteCustomersAbort = null;
+      paletteCustomersLoading = false;
+      paletteCustomers = [];
+      paletteCustomersQuery = "";
+      return;
+    }
+    if (trimmed === paletteCustomersQuery && !paletteCustomersLoading) return;
+    paletteCustomersTimer = window.setTimeout(async () => {
+      paletteCustomersTimer = null;
+      paletteCustomersAbort?.abort();
+      const abort = new AbortController();
+      paletteCustomersAbort = abort;
+      paletteCustomersLoading = true;
+      paletteCustomersQuery = trimmed;
+      if (!paletteBackdrop.hidden) renderPalette();
+      try {
+        const params = new URLSearchParams({ q: trimmed, limit: "10" });
+        const res = await fetch(`/api/customers?${params.toString()}`, { cache: "no-store", signal: abort.signal });
+        if (!res.ok || abort.signal.aborted) return;
+        const payload = await res.json().catch(() => null);
+        if (abort.signal.aborted) return;
+        paletteCustomers = Array.isArray(payload?.items) ? payload.items : [];
+      } catch {
+        if (!abort.signal.aborted) paletteCustomers = [];
+      } finally {
+        if (paletteCustomersAbort === abort) {
+          paletteCustomersAbort = null;
+          paletteCustomersLoading = false;
+          if (!paletteBackdrop.hidden) renderPalette();
+        }
+      }
+    }, 180);
+  }
+
+  function openWorkOrderFromPalette(card) {
+    if (!card?.documentId) return;
+    const bridge = window.__aggregatorRepairsBridge;
+    if (bridge?.openWorkOrder) {
+      bridge.openWorkOrder(card);
+    } else {
+      focusFunctionTab("repairs");
+    }
+  }
+
+  function openCustomerOrderFromPalette(item) {
+    if (!item?.documentId) return;
+    const bridge = window.__aggregatorRepairsBridge;
+    if (bridge?.openCustomerOrder) {
+      bridge.openCustomerOrder(item);
+    } else {
+      focusFunctionTab("repairs");
+    }
+  }
+
+  function openCustomerFromPalette(customer) {
+    if (!customer?.id) return;
+    focusFunctionTab("customers");
+    window.__aggregatorCustomersBridge?.openCustomer?.(customer.id, customer.name || "");
+  }
 
   function buildPaletteItems(query) {
-    const q = query.trim().toLowerCase();
+    const q = normalizePaletteSearch(query);
+    const tokens = paletteTokens(query);
     const items = [];
+    const seenWorkIds = new Set();
+    const seenOrderIds = new Set();
+
+    if (q) {
+      syncPaletteOrdersFromBridge();
+
+      // 1. Search by Ответственный -> show their work orders (З-Н) and customer orders (З-П)
+      if (isFunctionAllowed("repairs")) {
+        const respMatches = [];
+        for (const card of paletteWorkOrders) {
+          if (!card?.responsibleFio) continue;
+          if (matchesAllTokens(card.responsibleFio, tokens)) {
+            seenWorkIds.add(card.documentId);
+            const clientLabel = card.counterpartyName || card.vehicleName || "Без контрагента";
+            const meta = [
+              card.responsibleFio,
+              card.status,
+              typeof card.total === "number" ? `${paletteMoneyFmt.format(card.total)} ₽` : "",
+            ].filter(Boolean).join(" · ");
+            respMatches.push({
+              id: `resp-wo:${card.documentId}`,
+              group: "По ответственному",
+              title: `З-Н ${card.number} — ${clientLabel}`,
+              subtitle: meta,
+              icon: "works",
+              badge: "Заказ-наряд",
+              run: () => openWorkOrderFromPalette(card),
+            });
+          }
+        }
+        for (const ord of paletteCustomerOrders) {
+          if (!ord?.responsibleFio) continue;
+          if (matchesAllTokens(ord.responsibleFio, tokens)) {
+            seenOrderIds.add(ord.documentId);
+            const clientLabel = ord.customerName || "Без контрагента";
+            const meta = [
+              ord.responsibleFio,
+              ord.status,
+              typeof ord.total === "number" ? `${paletteMoneyFmt.format(ord.total)} ₽` : "",
+            ].filter(Boolean).join(" · ");
+            respMatches.push({
+              id: `resp-co:${ord.documentId}`,
+              group: "По ответственному",
+              title: `З-П ${ord.number} — ${clientLabel}`,
+              subtitle: meta,
+              icon: "document",
+              badge: "Заказ покупателя",
+              run: () => openCustomerOrderFromPalette(ord),
+            });
+          }
+        }
+        items.push(...respMatches.slice(0, 14));
+
+        // 2. Search by Наименование контрагента / авто / номер -> Заказ-наряды (З-Н)
+        const woMatches = [];
+        for (const card of paletteWorkOrders) {
+          if (!card?.documentId || seenWorkIds.has(card.documentId)) continue;
+          const haystack = [
+            card.counterpartyName,
+            card.vehicleName,
+            card.number,
+            card.responsibleFio,
+            card.contactName,
+            card.contactPhone,
+          ].filter(Boolean).join(" ");
+          if (!matchesAllTokens(haystack, tokens)) continue;
+          const clientLabel = card.counterpartyName
+            ? (card.vehicleName ? `${card.counterpartyName} · ${card.vehicleName}` : card.counterpartyName)
+            : (card.vehicleName || "Без контрагента");
+          const meta = [
+            card.status,
+            card.responsibleFio ? `Отв.: ${card.responsibleFio}` : "",
+            typeof card.total === "number" ? `${paletteMoneyFmt.format(card.total)} ₽` : "",
+          ].filter(Boolean).join(" · ");
+          woMatches.push({
+            id: `wo:${card.documentId}`,
+            group: "Заказ-наряды",
+            title: `З-Н ${card.number} — ${clientLabel}`,
+            subtitle: meta || "Заказ-наряд",
+            icon: "works",
+            badge: "Заказ-наряд",
+            run: () => openWorkOrderFromPalette(card),
+          });
+          if (woMatches.length >= 10) break;
+        }
+        items.push(...woMatches);
+
+        // 3. Search by Наименование контрагента / договор / номер -> Заказы покупателя (З-П)
+        const coMatches = [];
+        for (const ord of paletteCustomerOrders) {
+          if (!ord?.documentId || seenOrderIds.has(ord.documentId)) continue;
+          const haystack = [
+            ord.customerName,
+            ord.contractName,
+            ord.number,
+            ord.responsibleFio,
+            ord.contactName,
+            ord.contactPhone,
+          ].filter(Boolean).join(" ");
+          if (!matchesAllTokens(haystack, tokens)) continue;
+          const clientLabel = ord.customerName || "Без контрагента";
+          const meta = [
+            ord.contractName,
+            ord.status,
+            ord.responsibleFio ? `Отв.: ${ord.responsibleFio}` : "",
+            typeof ord.total === "number" ? `${paletteMoneyFmt.format(ord.total)} ₽` : "",
+          ].filter(Boolean).join(" · ");
+          coMatches.push({
+            id: `co:${ord.documentId}`,
+            group: "Заказы покупателя",
+            title: `З-П ${ord.number} — ${clientLabel}`,
+            subtitle: meta || "Заказ покупателя",
+            icon: "document",
+            badge: "Заказ покупателя",
+            run: () => openCustomerOrderFromPalette(ord),
+          });
+          if (coMatches.length >= 10) break;
+        }
+        items.push(...coMatches);
+      }
+
+      // 4. Search Покупатели (обычный покупатель / контрагент)
+      if (isFunctionAllowed("customers") && paletteCustomers.length) {
+        for (const customer of paletteCustomers.slice(0, 10)) {
+          const meta = [
+            customer.clientType === "legal" ? "Юр. лицо" : customer.clientType === "individual" ? "Физ. лицо" : "",
+            customer.phone,
+            customer.inn ? `ИНН ${customer.inn}` : "",
+          ].filter(Boolean).join(" · ");
+          items.push({
+            id: `customer:${customer.id}`,
+            group: "Покупатели",
+            title: customer.name,
+            subtitle: meta || "Карточка покупателя",
+            icon: "customers",
+            badge: "Покупатель",
+            run: () => openCustomerFromPalette(customer),
+          });
+        }
+      }
+    }
 
     for (const ord of repairOrders) {
       const text = `${ord.fullTitle} ${ord.subtitle || ""} ${ord.number || ""} заказ наряд покупателя`.toLowerCase();
-      if (q && !text.includes(q)) continue;
+      if (q && !matchesAllTokens(text, tokens)) continue;
       items.push({
         id: `order:${ord.key}`,
+        group: "Открытые вкладки",
         title: ord.fullTitle,
         subtitle: ord.subtitle ? `Открытый документ · ${ord.subtitle}` : "Открытый заказ-наряд",
         icon: "document",
@@ -2062,9 +2387,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     for (const card of productCards) {
       const text = `${card.title} ${card.subtitle || ""} карточка номенклатура`.toLowerCase();
-      if (q && !text.includes(q)) continue;
+      if (q && !matchesAllTokens(text, tokens)) continue;
       items.push({
         id: `card:${card.key}`,
+        group: "Открытые вкладки",
         title: card.title,
         subtitle: card.subtitle ? `Карточка номенклатуры · ${card.subtitle}` : "Открытая карточка номенклатуры",
         icon: "card",
@@ -2077,9 +2403,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (!isFunctionAllowed(key)) continue;
       const display = getTabDisplay(key);
       const text = `${display.title} ${display.tag || ""} открыто`.toLowerCase();
-      if (q && !text.includes(q)) continue;
+      if (q && !matchesAllTokens(text, tokens)) continue;
       items.push({
         id: `open:${key}`,
+        group: "Открытые вкладки",
         title: display.title,
         subtitle: display.tag ? `Открытая вкладка · ${display.tag}` : "Открытая вкладка",
         icon: display.icon,
@@ -2093,9 +2420,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (!isFormItemAllowed(entry)) continue;
       if (!q && !entry.isAction && entry.id === `fn:${entry.functionKey}` && openSet.has(entry.functionKey)) continue;
       const haystack = `${entry.title} ${entry.description} ${entry.keywords}`.toLowerCase();
-      if (q && !haystack.includes(q)) continue;
+      if (q && !matchesAllTokens(haystack, tokens)) continue;
       items.push({
         id: entry.id,
+        group: "Формы и разделы",
         title: entry.title,
         subtitle: entry.description,
         icon: entry.icon,
@@ -2112,12 +2440,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (paletteSelectedIndex >= paletteItems.length) paletteSelectedIndex = 0;
 
     if (!paletteItems.length) {
-      paletteList.replaceChildren(el("p", "dw-palette__empty", "Ничего не найдено"));
+      const loadingMsg = (paletteOrdersLoading || paletteCustomersLoading)
+        ? "Ищем заказы и покупателей…"
+        : "Ничего не найдено";
+      paletteList.replaceChildren(el("p", "dw-palette__empty", loadingMsg));
       return;
     }
 
     const fragment = document.createDocumentFragment();
+    let lastGroup = null;
     paletteItems.forEach((item, index) => {
+      if (item.group && item.group !== lastGroup) {
+        lastGroup = item.group;
+        fragment.append(el("div", "dw-palette__group", item.group));
+      }
       const btn = el("button", `dw-palette__item${index === paletteSelectedIndex ? " is-selected" : ""}`);
       btn.type = "button";
       btn.dataset.dwPaletteIndex = String(index);
@@ -2132,7 +2468,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (item.badge) btn.append(el("span", "dw-palette__badge", item.badge));
       fragment.append(btn);
     });
+    if (paletteInput.value.trim().length >= 2 && (paletteOrdersLoading || paletteCustomersLoading)) {
+      fragment.append(el("p", "dw-palette__status", "Загрузка заказов и покупателей…"));
+    }
     paletteList.replaceChildren(fragment);
+    paletteList.querySelector(".dw-palette__item.is-selected")?.scrollIntoView({ block: "nearest" });
   }
 
   function openPalette() {
@@ -2142,14 +2482,22 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     closeContextMenu();
     paletteInput.value = "";
     paletteSelectedIndex = 0;
+    paletteCustomers = [];
+    paletteCustomersQuery = "";
     renderPalette();
     paletteBackdrop.hidden = false;
+    void ensurePaletteOrdersLoaded();
     requestAnimationFrame(() => paletteInput.focus());
   }
 
   function closePalette() {
     if (paletteBackdrop.hidden) return;
     paletteBackdrop.hidden = true;
+    window.clearTimeout(paletteCustomersTimer);
+    paletteCustomersTimer = null;
+    paletteCustomersAbort?.abort();
+    paletteCustomersAbort = null;
+    paletteCustomersLoading = false;
   }
 
   // --- Right-click Context Menu for Open Tabs ---
@@ -2623,6 +2971,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   });
   paletteInput.addEventListener("input", () => {
     paletteSelectedIndex = 0;
+    schedulePaletteCustomerSearch(paletteInput.value);
     renderPalette();
   });
   paletteInput.addEventListener("keydown", (event) => {
@@ -2793,7 +3142,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         const fallback = (lastFunctionKey && isFunctionAllowed(lastFunctionKey))
           ? lastFunctionKey
           : Object.keys(FUNCTION_META).find(isFunctionAllowed);
-        if (fallback) activateFunction(fallback);
+        if (fallback) activateFunction(baseFunctionKey(fallback));
       }
     }
   }
@@ -2807,9 +3156,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     isActive: () => activeMode,
     onFunctionActivated(name) {
       if (!FUNCTION_META[name] || splitSyncing) return;
+      let effectiveName = name;
+      if (internalActivatingKey && baseFunctionKey(internalActivatingKey) === name) {
+        effectiveName = internalActivatingKey;
+      } else if (name === "nomenclature") {
+        const pressed = document.querySelector('#nomenclature-search-menu [data-nomenclature-mode][aria-pressed="true"]');
+        if (pressed?.dataset?.nomenclatureMode) {
+          effectiveName = nomenclatureTabKeyForMode(pressed.dataset.nomenclatureMode);
+        }
+      }
       if (splitState) {
-        const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === name)
-          || (splitState.secondary.kind === "function" && splitState.secondary.key === name);
+        const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === effectiveName)
+          || (splitState.secondary.kind === "function" && splitState.secondary.key === effectiveName);
         if (inSplit) {
           syncSplitDom();
           return;
@@ -2823,23 +3181,23 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (activeMode && activeView === "order") {
         suspendActiveDesktopRepairOrder();
       }
-      activeFunctionKey = name;
-      lastFunctionKey = name;
+      activeFunctionKey = effectiveName;
+      lastFunctionKey = effectiveName;
       activeView = "function";
       activeCardKey = null;
       activeOrderKey = null;
       homeView.hidden = true;
       productCardHost.hidden = true;
       orderHost.hidden = true;
-      if (!openFunctions.includes(name) && isFunctionAllowed(name)) {
-        openFunctions.push(name);
+      if (!openFunctions.includes(effectiveName) && isFunctionAllowed(effectiveName)) {
+        openFunctions.push(effectiveName);
       }
       if (activeMode) {
-        pushNavHistory({ view: "function", key: name });
+        pushNavHistory({ view: "function", key: effectiveName });
         persistState();
         renderStaticSections();
         renderOpenTabs();
-        restoreScrollFor(name);
+        restoreScrollFor(effectiveName);
       }
     },
   };

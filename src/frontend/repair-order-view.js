@@ -1,12 +1,14 @@
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=1";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
-import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton } from "./product-card.js?v=dw-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
 import { createOrderEditorController, resetPerformersCache } from "./repair-order-editor.js?v=dw-7";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
+import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -152,9 +154,11 @@ function lines(columns, rows, title, prependFragment = null, renderRow = null) {
         if (row.awaitingDelivery === true) cell.title = "Ожидает поставки по заказ-наряду";
       }
       cell.append(col.value(row) || missing);
+      col.decorateCell?.(cell, row);
       tr.append(cell);
     }
   }
+  attachRepairOrderColumnResizers(table, columns);
   return table;
 }
 
@@ -777,8 +781,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const buildPanelToolbar = ({
-    panelKey, searchPlaceholder, addLabel, queryValue, canEdit, canScan, pasteInfo,
-    onSearchInput, onAddClick, onPasteClick, onScanClick,
+    panelKey, searchPlaceholder, addLabel, secondaryAddLabel, queryValue, canEdit, canScan, pasteInfo,
+    onSearchInput, onAddClick, onSecondaryAddClick, onPasteClick, onScanClick,
   }) => {
     const toolbar = element("div", undefined, "order-panel-toolbar");
     const searchLabel = element("label", undefined, "order-table-search");
@@ -830,6 +834,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       addBtn.dataset.orderAddRow = panelKey;
       addBtn.addEventListener("click", onAddClick);
       actionsWrap.append(addBtn);
+      if (secondaryAddLabel && typeof onSecondaryAddClick === "function") {
+        const secBtn = element("button", secondaryAddLabel, "order-edit-btn order-edit-btn--secondary order-panel-toolbar__secondary-add");
+        secBtn.type = "button";
+        secBtn.addEventListener("click", onSecondaryAddClick);
+        actionsWrap.append(secBtn);
+      }
       toolbar.append(actionsWrap);
     }
     return { toolbar, searchInput };
@@ -858,7 +868,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     return box;
   };
 
-  const renderGoodsPanel = (view, panel, data, goodsTotal, useTabs, isOrder, supplySource, cardUrl) => {
+  const renderGoodsPanel = (view, panel, data, goodsTotal, useTabs, isOrder, supplySource, cardUrl, showAddWorkButton = false) => {
     const { editor } = view;
     const hasAddedAt = data.goods.some((row) => Boolean(row.addedAt));
     const panelKey = isOrder ? "order" : "goods";
@@ -889,13 +899,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-article",
         showOnMobile: (row) => Boolean(row.article),
       }]),
-      ...(!isOrder ? [{
-        key: "stock",
-        label: "Остаток",
-        value: (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
-        className: "repair-order-numeric repair-order-stock",
-        headerContent: stockColumnHeader("Остаток"),
-      }] : []),
+      {
+        key: "quantity",
+        label: "Кол-во",
+        value: (row) => number.format(row.quantity),
+        className: "repair-order-numeric repair-order-quantity",
+      },
       {
         key: "price",
         label: "Цена",
@@ -910,12 +919,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         },
         className: "repair-order-numeric repair-order-price",
       },
-      {
-        key: "quantity",
-        label: "Кол-во",
-        value: (row) => number.format(row.quantity),
-        className: "repair-order-numeric repair-order-quantity",
-      },
+      ...(!isOrder ? [{
+        key: "stock",
+        label: "Остаток",
+        value: (row) => stockQuantity(row, row.stock, popover, cardUrl, { mobileTags: true }),
+        decorateCell: (cell, row) => applyStockIndication(cell, row, row.stock, { allowZeroFallback: true }),
+        className: "repair-order-numeric repair-order-stock",
+        headerContent: stockColumnHeader("Остаток"),
+      }] : []),
       ...(dialog.classList.contains("repair-order--workspace-tab") || (!isOrder && supplySource && data.goods.some(hasIncoming)) ? [{
         key: "incoming",
         label: "К поступлению",
@@ -935,7 +946,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-numeric repair-order-extra",
         showOnMobile: (row) => row.returnDays !== null,
       }] : []),
-      ...(data.goods.some(hasDiscount) || editor?.isAdmin ? [{
+      ...(data.goods.some(hasDiscount) || editor?.hasGoodsDiscount?.() ? [{
         key: "discount",
         label: "Скидка",
         value: (row) => discount(row, tableMoney),
@@ -1019,6 +1030,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       panelKey,
       searchPlaceholder: isOrder ? "Поиск по товарам и услугам в заказе…" : "Поиск по товарам в заказ-наряде…",
       addLabel: isOrder ? "+ Добавить строку" : "+ Добавить товар",
+      secondaryAddLabel: !isOrder && showAddWorkButton ? "+ Добавить работу" : "",
       queryValue: view.searchQuery.goods,
       canEdit: Boolean(editor?.canEdit),
       canScan: Boolean(editor?.isAdmin),
@@ -1029,6 +1041,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       },
       onAddClick() {
         editor?.addNewRow("goods");
+      },
+      onSecondaryAddClick() {
+        view.activeTab = 1;
+        editor?.addNewRow("work");
       },
       onPasteClick() {
         editor?.startPaste("goods");
@@ -1057,7 +1073,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     );
   };
 
-  const renderWorkPanel = (view, panel, workRows, workTotal, useTabs, editor) => {
+  const renderWorkPanel = (view, panel, workRows, workTotal, useTabs, editor, showAddGoodsButton = false) => {
     const hasAddedAt = workRows.some((row) => Boolean(row.addedAt));
     const hasHours = workRows.some((row) => row.hours !== 1);
     const hasMultiplier = workRows.some((row) => row.multiplier !== 1);
@@ -1210,8 +1226,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       panelKey: "work",
       searchPlaceholder: "Поиск по работам в заказ-наряде…",
       addLabel: "+ Добавить работу",
+      secondaryAddLabel: showAddGoodsButton ? "+ Добавить товар" : "",
       queryValue: view.searchQuery.work,
       canEdit: Boolean(editor?.canEdit),
+      canScan: Boolean(showAddGoodsButton && editor?.isAdmin),
       pasteInfo: editor?.getClipboardInfo("work"),
       onSearchInput(val) {
         view.searchQuery.work = val;
@@ -1219,6 +1237,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       },
       onAddClick() {
         editor?.addNewRow("work");
+      },
+      onSecondaryAddClick() {
+        view.activeTab = 0;
+        editor?.addNewRow("goods");
+      },
+      onScanClick() {
+        view.activeTab = 0;
+        editor?.toggleManualScan();
       },
       onPasteClick() {
         editor?.startPaste("work");
@@ -1323,10 +1349,53 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     renderTabContent(tabs[0], isOrder ? "Товары и услуги" : "Товары", goods, goodsTotal, goodsDrafts);
     renderTabContent(tabs[1], "Работы", work, workTotal, workDrafts);
 
-    const useTabs = !isOrder && (isDesktopRepair() || hasEditor || (goods > 0 && work > 0) || goodsDrafts.total > 0 || workDrafts.total > 0);
+    const hasGoods = goods > 0 || goodsDrafts.total > 0 || Boolean(editor?.hasEditableRows("goods"));
+    const hasWork = work > 0 || workDrafts.total > 0 || Boolean(editor?.hasEditableRows("work"));
+    const useTabs = !isOrder && hasGoods && hasWork;
+    tabs[0].hidden = !useTabs;
+    tabs[1].hidden = !useTabs;
     tabList.hidden = !useTabs;
-    empty.hidden = useTabs || hasEditor || goods > 0 || work > 0 || goodsDrafts.total > 0 || workDrafts.total > 0;
-    empty.textContent = isOrder ? "В заказе покупателя пока нет товаров и услуг." : "В заказ-наряде нет товаров и работ.";
+
+    const completelyEmpty = isOrder ? !hasGoods : (!hasGoods && !hasWork);
+    empty.hidden = !completelyEmpty;
+    if (completelyEmpty) {
+      empty.replaceChildren(
+        element("span", isOrder ? "В заказе покупателя пока нет товаров и услуг." : "В заказ-наряде нет товаров и работ."),
+      );
+      if (hasEditor) {
+        const emptyActions = element("div", undefined, "repair-order-empty__actions");
+        if (editor?.isAdmin) {
+          const scanBtn = element("button", undefined, "order-edit-btn order-edit-btn--secondary");
+          scanBtn.type = "button";
+          scanBtn.append(barcodeIconSvg(), element("span", "Сканер"));
+          scanBtn.addEventListener("click", () => {
+            view.activeTab = 0;
+            editor?.addNewRow("goods");
+            editor?.toggleManualScan();
+          });
+          emptyActions.append(scanBtn);
+        }
+        const addGoodsBtn = element("button", isOrder ? "+ Добавить строку" : "+ Добавить товар", "order-edit-btn order-edit-btn--primary");
+        addGoodsBtn.type = "button";
+        addGoodsBtn.dataset.orderAddRow = isOrder ? "order" : "goods";
+        addGoodsBtn.addEventListener("click", () => {
+          view.activeTab = 0;
+          editor?.addNewRow("goods");
+        });
+        emptyActions.append(addGoodsBtn);
+        if (!isOrder) {
+          const addWorkBtn = element("button", "+ Добавить работу", "order-edit-btn order-edit-btn--secondary");
+          addWorkBtn.type = "button";
+          addWorkBtn.dataset.orderAddRow = "work";
+          addWorkBtn.addEventListener("click", () => {
+            view.activeTab = 1;
+            editor?.addNewRow("work");
+          });
+          emptyActions.append(addWorkBtn);
+        }
+        empty.append(emptyActions);
+      }
+    }
 
     for (const [index, panel] of panels.entries()) {
       panel.setAttribute("role", useTabs ? "tabpanel" : "region");
@@ -1339,24 +1408,24 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
     }
 
-    const showGoodsPanel = isOrder || useTabs || goods > 0 || goodsDrafts.total > 0;
+    const showGoodsPanel = hasGoods;
     if (showGoodsPanel) {
-      renderGoodsPanel(view, panels[0], data, goodsTotal, useTabs, isOrder, supplySource, cardUrl);
+      renderGoodsPanel(view, panels[0], data, goodsTotal, useTabs, isOrder, supplySource, cardUrl, !isOrder && !hasWork && hasEditor);
     } else {
       panels[0].replaceChildren();
     }
 
-    if (!isOrder && (useTabs || work > 0 || workDrafts.total > 0)) {
-      renderWorkPanel(view, panels[1], data.work, workTotal, useTabs, editor);
+    if (!isOrder && hasWork) {
+      renderWorkPanel(view, panels[1], data.work, workTotal, useTabs, editor, !hasGoods && hasEditor);
     } else {
       panels[1].replaceChildren();
     }
 
     const desiredTab = isOrder
-      ? 0
-      : typeof view.activeTab === "number" && (useTabs || view.activeTab === (goods ? 0 : work ? 1 : -1))
-        ? view.activeTab
-        : (goods || goodsDrafts.total || hasEditor ? 0 : work || workDrafts.total ? 1 : useTabs ? 0 : -1);
+      ? (hasGoods ? 0 : -1)
+      : useTabs
+        ? (typeof view.activeTab === "number" && (view.activeTab === 0 || view.activeTab === 1) ? view.activeTab : 0)
+        : (hasGoods ? 0 : hasWork ? 1 : -1);
     showTab(desiredTab);
     renderPayment(view, fin);
     if (editor) {
@@ -1767,7 +1836,51 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (current.documentType === "order") void loadCustomerOrder(current);
     else void load(current);
   });
-  dialog.addEventListener("cancel", (event) => { event.preventDefault(); requestClose(); });
+  document.addEventListener("keydown", (event) => {
+    if (!dialog.open || !current?.editor?.canEdit) return;
+    if (dialog.closest("[hidden]")) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (event.key === "Escape") {
+      if (current.editor.exitRowEdit()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+
+    if (event.key === "F2" && canQuickEditNomenclature()) {
+      const hoveredRow = dialog.querySelector(".repair-order-table tbody tr.order-committed-row:hover");
+      const productId = hoveredRow?.dataset?.orderProductId;
+      if (productId) {
+        event.preventDefault();
+        event.stopPropagation();
+        openQuickEditProductDialog({
+          id: productId,
+          name: hoveredRow.dataset.orderProductName || "",
+          article: hoveredRow.dataset.orderProductArticle || "",
+        });
+      }
+      return;
+    }
+
+    if (event.code === "KeyT" || event.code === "KeyE") {
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.matches('input, textarea, select, [contenteditable="true"]')) return;
+      const hoveredRow = dialog.querySelector(".repair-order-table tbody tr.order-committed-row:hover");
+      const editBtn = hoveredRow?.querySelector("[data-order-committed-edit]");
+      if (editBtn) {
+        event.preventDefault();
+        editBtn.click();
+      }
+    }
+  }, true);
+
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (current?.editor?.exitRowEdit?.()) return;
+    requestClose();
+  });
   const onBackdrop = (event) => {
     if (dialog.classList.contains("repair-order--workspace-tab")) return false;
     if (event.target !== dialog) return false;

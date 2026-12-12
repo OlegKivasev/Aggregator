@@ -72,8 +72,11 @@ export const formatCartLatestDeliveryDate = (items) => {
   return formatDeliveryDate(latest, approximate);
 };
 
-const cartQuantities = new Map();
-const cartNomenclatureItems = new Map();
+const sharedCartState = globalThis.__aggregatorCartState ??= {
+  cartQuantities: new Map(),
+  cartNomenclatureItems: new Map(),
+};
+const { cartQuantities, cartNomenclatureItems } = sharedCartState;
 
 const compactKey = (value) => [...String(value ?? "").normalize("NFC").toLocaleLowerCase("ru-RU")]
   .filter((character) => /[\p{L}\p{N}]/u.test(character))
