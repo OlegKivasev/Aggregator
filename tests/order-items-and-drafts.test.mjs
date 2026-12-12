@@ -800,5 +800,21 @@ test("Документы версии 38: права, выбор состоян�
     for (const key of ["operation","documentId","version","post"]) delete document[key];
     const result = await exchange(save, { document, documentId, version: "v2" }, "purchasing");
     assert.equal(result.document.rows[0].total, 144);
+    // batchAction requires worker v39 (rejected immediately with 503 on v38)
+    const batchBody = { operation: "batchAction", command: "unpost", documentIds: [documentId] };
+    assert.equal((await send(batchBody, "purchasing")).status, 503);
+    await claim(39);
+    const batchResPromise = send(batchBody, "purchasing");
+    const batchJob = await claim(39, 2);
+    assert.equal(batchJob.options.orderEdit.operation, "batchAction");
+    assert.equal(batchJob.options.orderEdit.command, "unpost");
+    const batchAck = await request("/api/integration/1c/nomenclature/stock-results?nextStock=39", { method: "POST",
+      ...json({ requestId: batchJob.id, leaseId: batchJob.leaseId, status: "completed", products: [], hasMore: false,
+        orderEdit: { view: "documents", operation: "batchAction", updated: [{ id: documentId, posted: false, deletionMark: false }], errors: [] } }, headers) });
+    assert.equal(batchAck.status, 200, await batchAck.text());
+    const batchRes = await batchResPromise;
+    assert.equal(batchRes.status, 200);
+    const batchPayload = await batchRes.json();
+    assert.equal(batchPayload.updated[0].posted, false);
   });
 });

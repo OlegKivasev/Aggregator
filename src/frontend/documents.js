@@ -1,4 +1,5 @@
 const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const localDate = () => {
   const now = new Date();
   return new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
@@ -32,7 +33,7 @@ function svgIcon(paths, className = "dg-icon", viewBox = "0 0 16 16") {
   svg.setAttribute("class", className);
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.6");
+  svg.setAttribute("stroke-width", "1.5");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   for (const d of paths) {
@@ -42,21 +43,43 @@ function svgIcon(paths, className = "dg-icon", viewBox = "0 0 16 16") {
   }
   return svg;
 }
-function postedStatusIcon(posted) {
-  const wrap = node("span", undefined, posted ? "dg-status-icon is-posted" : "dg-status-icon is-draft");
-  wrap.title = posted ? "Документ проведён" : "Документ не проведён";
-  wrap.setAttribute("aria-label", wrap.title);
-  if (posted) {
+const BOX_ICON_PATHS = [
+  "M8 1.8 13.6 4.8v6.4L8 14.2 2.4 11.2V4.8L8 1.8Z",
+  "M8 14.2V7.8",
+  "M13.6 4.8 8 7.8 2.4 4.8",
+  "M5.2 3.3 10.8 6.3",
+];
+const DOC_ICON_PATHS = [
+  "M3.5 2h6.5l3 3v9a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
+  "M9.5 2v3.5H13",
+];
+const WRENCH_ICON_PATHS = [
+  "M13.8 4.2a3.8 3.8 0 0 1-4.8 4.8l-4.6 4.6a1.3 1.3 0 0 1-1.9-1.9l4.6-4.6a3.8 3.8 0 0 1 4.8-4.8L9.6 4.5l1.9 1.9 2.3-2.2Z",
+];
+
+function postedStatusIcon(posted, deletionMark = false) {
+  const cls = deletionMark
+    ? "dg-status-icon is-deleted"
+    : posted ? "dg-status-icon is-posted" : "dg-status-icon is-draft";
+  const title = deletionMark
+    ? "Помечен на удаление"
+    : posted ? "Документ проведён" : "Документ не проведён";
+  const wrap = node("span", undefined, cls);
+  wrap.title = title;
+  wrap.setAttribute("aria-label", title);
+  if (deletionMark) {
     wrap.append(svgIcon([
-      "M3.5 2h6.5l3 3v9a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
-      "M9.5 2v3.5H13",
+      ...DOC_ICON_PATHS,
+      "M5.8 8.2l4.4 4.4",
+      "M10.2 8.2l-4.4 4.4",
+    ], "dg-status-svg"));
+  } else if (posted) {
+    wrap.append(svgIcon([
+      ...DOC_ICON_PATHS,
       "M5.5 9.6l1.7 1.7 3.6-3.8",
     ], "dg-status-svg"));
   } else {
-    wrap.append(svgIcon([
-      "M3.5 2h6.5l3 3v9a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
-      "M9.5 2v3.5H13",
-    ], "dg-status-svg"));
+    wrap.append(svgIcon(DOC_ICON_PATHS, "dg-status-svg"));
   }
   return wrap;
 }
@@ -78,6 +101,25 @@ function input(type, value, onInput, required = false) {
   el.required = required;
   el.oninput = () => onInput(el.value);
   return el;
+}
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.append(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      return true;
+    } catch { return false; }
+  }
 }
 async function api(purchasing, body, signal) {
   const signals = [AbortSignal.timeout(65000)];
@@ -217,7 +259,6 @@ function headerFields(purchasing, model) {
     grid.append(field(label, control));
   };
   if (purchasing) {
-    // 1C Приходная накладная 2-column paired order
     add("partyId", "Поставщик");
     grid.append(field("Дата", date));
     add("contractId", "Договор");
@@ -303,8 +344,8 @@ function saveDgWidths(tableId, map) {
   } catch { /* ignore */ }
 }
 
-function createDataGridTable(tableId, columns) {
-  const tableEl = node("table", undefined, "dg-table");
+function createDataGridTable(tableId, columns, extraClass = "") {
+  const tableEl = node("table", undefined, extraClass ? `dg-table ${extraClass}` : "dg-table");
   const saved = loadDgWidths(tableId);
   const colgroup = document.createElement("colgroup");
   const colMap = new Map();
@@ -350,13 +391,14 @@ function createDataGridTable(tableId, columns) {
     if (col.align === "right") th.classList.add("dg-align-right");
     else if (col.align === "center") th.classList.add("dg-align-center");
 
-    if (col.iconHeader) {
+    if (col.iconHeader === "box") {
       th.title = col.label;
       th.setAttribute("aria-label", col.label);
-      th.append(svgIcon([
-        "M3.5 2h6.5l3 3v9a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
-        "M9.5 2v3.5H13",
-      ], "dg-head-icon"));
+      th.append(svgIcon(BOX_ICON_PATHS, "dg-head-icon"));
+    } else if (col.iconHeader) {
+      th.title = col.label;
+      th.setAttribute("aria-label", col.label);
+      th.append(svgIcon(DOC_ICON_PATHS, "dg-head-icon"));
     } else {
       th.append(node("span", col.label, "dg-th-label"));
     }
@@ -422,23 +464,22 @@ function createDataGridTable(tableId, columns) {
   return { tableEl, tbody, syncOptionalCols };
 }
 
-function table(columns) {
-  const el = node("table", undefined, "dg-table dg-table--editor");
-  const head = el.createTHead().insertRow();
-  for (const col of columns) {
-    const spec = typeof col === "string" ? { label: col } : col;
-    const th = node("th", spec.label, spec.className || "");
-    if (spec.align === "right") th.classList.add("dg-align-right");
-    else if (spec.align === "center") th.classList.add("dg-align-center");
-    head.append(th);
-  }
-  return el;
-}
-
 const amount = value => Math.round(value * 100) / 100;
 
 export function bootstrapReceipts(section) {
   const journal = node("div", undefined, "dg-shell dg-receipts");
+
+  // Default period = last 7 days so history doesn't load everything at once
+  const defaultPeriod = () => [localDay(-6), localDay(0)];
+  const [initFrom, initTo] = defaultPeriod();
+  const query = { query: "", warehouse: "", organization: "", from: initFrom, to: initTo, posted: "" };
+  let loaded = false, pending, timer, offset = 0, dirty = false, stale = false;
+  let hasMore = false, loadingMore = false;
+  let loadedItems = [];
+  let activePreviewId = "";
+  const selectedIds = new Set();
+  let lastSelectedId = "";
+  const goodsCache = new Map();
 
   // --- 1. Top Command Bar (1C Precision Toolbar) ---
   const toolbar = node("header", undefined, "dg-toolbar");
@@ -449,13 +490,13 @@ export function bootstrapReceipts(section) {
   const createBtn = node("button", undefined, "dg-btn dg-btn--primary");
   createBtn.type = "button";
   createBtn.append(svgIcon(["M8 3.2v9.6", "M3.2 8h9.6"], "dg-btn__icon"), node("span", "Создать"));
-  createBtn.onclick = () => edit();
+  createBtn.onclick = () => { closeContextMenu(); closeGoodsPopover(); edit(); };
 
   const refreshBtn = node("button", undefined, "dg-btn dg-btn--ghost");
   refreshBtn.type = "button";
   refreshBtn.title = "Обновить список из 1С";
   refreshBtn.append(svgIcon(["M13.5 8a5.5 5.5 0 1 1-1.35-3.6", "M13.5 2.5v2.8h-2.8"], "dg-btn__icon"), node("span", "Обновить"));
-  refreshBtn.onclick = () => load();
+  refreshBtn.onclick = () => { goodsCache.clear(); load(); };
 
   let showExtraCols = false;
   try { showExtraCols = localStorage.getItem("autoservice.receipts.extraCols.v1") === "1"; } catch { /* ignore */ }
@@ -505,12 +546,13 @@ export function bootstrapReceipts(section) {
   toolRight.append(searchWrap);
   toolbar.append(toolLeft, toolRight);
 
-  // --- 2. Main Ledger Table ---
+  // --- 2. Main Ledger Table (Warehouse Box + Status + 1C Columns) ---
   const columns = [
-    { key: "status", label: "Проведение", width: 38, align: "center", iconHeader: true, resizable: false, className: "dg-col-status" },
-    { key: "date", label: "Дата", width: 102, className: "dg-col-date" },
-    { key: "incomingNumber", label: "№ вх. документа", width: 164, className: "dg-col-incoming" },
-    { key: "number", label: "Номер", width: 132, className: "dg-col-number" },
+    { key: "items", label: "Быстрый просмотр товаров", width: 34, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
+    { key: "status", label: "Проведение", width: 34, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status" },
+    { key: "date", label: "Дата", width: 104, className: "dg-col-date" },
+    { key: "incomingNumber", label: "№ вх. документа", width: 168, className: "dg-col-incoming" },
+    { key: "number", label: "Номер", width: 134, className: "dg-col-number" },
     { key: "party", label: "Поставщик / Покупатель", className: "dg-col-party" },
     { key: "warehouse", label: "Склад", width: 185, optional: true, className: "dg-col-warehouse" },
     { key: "organization", label: "Организация", width: 140, optional: true, className: "dg-col-org" },
@@ -529,20 +571,29 @@ export function bootstrapReceipts(section) {
   colsToggleBtn.classList.toggle("is-active", showExtraCols);
 
   const scroll = node("div", undefined, "dg-scroll");
-  scroll.append(list);
+  const scrollLoader = node("div", "Загрузка следующих накладных…", "dg-scroll-loader");
+  scrollLoader.hidden = true;
+  const scrollSentinel = node("div", undefined, "dg-scroll-sentinel");
+  scrollSentinel.setAttribute("aria-hidden", "true");
+  scroll.append(list, scrollLoader, scrollSentinel);
 
   const status = node("div", "", "dg-banner");
   status.setAttribute("role", "status");
 
-  // --- 3. Pinned Bottom Totals & Pagination Footer ---
+  // --- 3. Pinned Bottom Totals & Selection Bar (NO "Показать ещё" button) ---
   const listFooter = node("footer", undefined, "dg-footer");
   const footerLeft = node("div", undefined, "dg-footer__left");
   const countLabel = node("span", "Документов: 0", "dg-footer__count");
-  const more = node("button", "Показать ещё", "dg-btn dg-btn--subtle dg-footer__more");
-  more.type = "button";
-  more.hidden = true;
-  more.onclick = () => load(true);
-  footerLeft.append(countLabel, more);
+  const selChip = node("span", undefined, "dg-footer__sel");
+  selChip.hidden = true;
+  const selCountText = node("span");
+  const selClearBtn = node("button", "Снять", "dg-footer__sel-clear");
+  selClearBtn.type = "button";
+  selClearBtn.onclick = () => clearSelection();
+  selChip.append(selCountText, selClearBtn);
+  const moreHint = node("span", "Листайте вниз для автоподгрузки", "dg-footer__hint");
+  moreHint.hidden = true;
+  footerLeft.append(countLabel, selChip, moreHint);
 
   const footerRight = node("div", undefined, "dg-footer__right");
   const sumLabel = node("span", "Итого по списку:", "dg-footer__sum-label");
@@ -565,18 +616,13 @@ export function bootstrapReceipts(section) {
     try { localStorage.setItem("autoservice.receipts.railCollapsed.v1", railCollapsed ? "1" : "0"); } catch { /* ignore */ }
   };
 
-  const query = { query: "", warehouse: "", organization: "", from: "", to: "", posted: "" };
-  let loaded = false, pending, timer, offset = 0, dirty = false, stale = false;
-  let loadedItems = [];
-  let activePreviewId = "";
-
   const schedule = () => { clearTimeout(timer); pending?.abort(); timer = setTimeout(load, 320); };
 
-  // Period section with quick presets
+  // Period section with quick presets (default: 7 days)
   const periodGroup = node("section", undefined, "dg-rail-section");
   const periodHead = node("div", undefined, "dg-rail-section__head");
   const periodTitle = node("span", "Период", "dg-rail-section__title");
-  const periodText = node("span", "За всё время", "dg-rail-section__meta");
+  const periodText = node("span", "", "dg-rail-section__meta");
   periodHead.append(periodTitle, periodText);
 
   const presetsRow = node("div", undefined, "dg-presets");
@@ -587,14 +633,15 @@ export function bootstrapReceipts(section) {
     { id: "month", label: "Месяц", apply: () => [monthStartDay(), localDay(0)] },
   ];
   const presetButtons = new Map();
-  const fromInput = input("date", "", value => { query.from = value; syncFilterState(); schedule(); });
-  const toInput = input("date", "", value => { query.to = value; syncFilterState(); schedule(); });
+  const fromInput = input("date", initFrom, value => { query.from = value; syncFilterState(); schedule(); });
+  const toInput = input("date", initTo, value => { query.to = value; syncFilterState(); schedule(); });
   fromInput.setAttribute("aria-label", "Период с");
   toInput.setAttribute("aria-label", "Период по");
 
   for (const preset of presetDefs) {
     const btn = node("button", preset.label, "dg-preset");
     btn.type = "button";
+    btn.dataset.dgPreset = preset.id;
     btn.onclick = () => {
       const [f, t] = preset.apply();
       query.from = fromInput.value = f;
@@ -616,7 +663,6 @@ export function bootstrapReceipts(section) {
   const orgInput = input("search", "", value => { query.organization = value; syncFilterState(); schedule(); });
   orgInput.placeholder = "Все организации";
 
-  // Segmented posted filter (faster than dropdown!)
   const postedWrap = node("div", undefined, "dg-field-block");
   postedWrap.append(node("span", "Проведение", "dg-field-block__label"));
   const postedSeg = node("div", undefined, "dg-segmented");
@@ -643,11 +689,17 @@ export function bootstrapReceipts(section) {
   resetFiltersBtn.type = "button";
   resetFiltersBtn.disabled = true;
   resetFiltersBtn.onclick = () => {
-    for (const key in query) query[key] = "";
+    const [defF, defT] = defaultPeriod();
+    query.query = "";
+    query.warehouse = "";
+    query.organization = "";
+    query.posted = "";
+    query.from = defF;
+    query.to = defT;
     search.value = "";
     searchClear.hidden = true;
-    fromInput.value = "";
-    toInput.value = "";
+    fromInput.value = defF;
+    toInput.value = defT;
     warehouseInput.value = "";
     orgInput.value = "";
     syncFilterState();
@@ -669,9 +721,11 @@ export function bootstrapReceipts(section) {
     }
     const frag = document.createDocumentFragment();
     const head = node("div", undefined, "dg-inspector__party-row");
+    const statusText = item.deletionMark ? "На удаление" : item.posted ? "Проведена" : "Не проведена";
+    const statusCls = item.deletionMark ? "dg-pill dg-pill--deleted" : item.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft";
     head.append(
       node("strong", item.party || "Без контрагента", "dg-inspector__party"),
-      node("span", item.posted ? "Проведена" : "Не проведена", item.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft"),
+      node("span", statusText, statusCls),
     );
     const dl = node("dl", undefined, "dg-inspector__dl");
     const addFact = (dt, dd, cls = "") => {
@@ -680,7 +734,7 @@ export function bootstrapReceipts(section) {
       dl.append(row);
     };
     addFact("Номер", `${item.number || "—"} от ${formatShortDate(item.date)}`);
-    if (item.incomingNumber) addFact("Вх. документ", item.incomingNumber, "dg-mono");
+    if (item.incomingNumber) addFact("Вх. документ", item.incomingNumber);
     addFact("Склад", item.warehouse);
     addFact("Организация", item.organization);
     addFact("Сумма", `${money.format(item.total)} ₽`, "dg-inspector__sum");
@@ -699,11 +753,410 @@ export function bootstrapReceipts(section) {
   const grid = node("div", undefined, "dg-workspace");
   grid.append(tablePane, rail);
 
-  journal.append(toolbar, grid);
+  // --- 5. Quick Goods Preview Popover (Warehouse Box Hover / Click) ---
+  const goodsPopover = node("div", undefined, "dg-goods-popover");
+  goodsPopover.setAttribute("role", "region");
+  goodsPopover.setAttribute("aria-label", "Товары в накладной");
+  goodsPopover.hidden = true;
+  const popHead = node("div", undefined, "dg-goods-popover__head");
+  const popTitle = node("span", "", "dg-goods-popover__title");
+  const popHeadActions = node("div", undefined, "dg-goods-popover__head-actions");
+  const popCount = node("span", "", "dg-goods-popover__count");
+  const popOpenBtn = node("button", "Открыть", "dg-goods-popover__open");
+  popOpenBtn.type = "button";
+  const popCloseBtn = node("button", "×", "dg-goods-popover__close");
+  popCloseBtn.type = "button";
+  popCloseBtn.setAttribute("aria-label", "Закрыть просмотр товаров");
+  popHeadActions.append(popCount, popOpenBtn, popCloseBtn);
+  popHead.append(popTitle, popHeadActions);
+  const popBody = node("div", undefined, "dg-goods-popover__body");
+  goodsPopover.append(popHead, popBody);
+
+  // --- 6. 1C Right-Click Context Menu for Selected Rows ---
+  const ctxMenu = node("div", undefined, "dg-ctx-menu");
+  ctxMenu.setAttribute("role", "menu");
+  ctxMenu.hidden = true;
+
+  journal.append(toolbar, grid, goodsPopover, ctxMenu);
   section.append(journal);
 
+  // --- Goods Popover Controller (delegated, 0 per-row listeners, cached) ---
+  let popAbort = null;
+  let popHoverOpenTimer = null;
+  let popHoverCloseTimer = null;
+  let popActiveId = "";
+  let popPinnedId = "";
+  let popAnchorRow = null;
+
+  function positionGoodsPopover(rowEl) {
+    if (!rowEl || !rowEl.isConnected) return;
+    const rect = rowEl.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left + 8, window.innerWidth - 360));
+    const maxW = Math.min(720, window.innerWidth - left - 16);
+    goodsPopover.style.left = `${left}px`;
+    goodsPopover.style.maxWidth = `${Math.max(320, maxW)}px`;
+    goodsPopover.style.top = `${Math.min(rect.bottom + 2, window.innerHeight - 60)}px`;
+    requestAnimationFrame(() => {
+      if (goodsPopover.hidden || !rowEl.isConnected) return;
+      const pr = goodsPopover.getBoundingClientRect();
+      if (pr.bottom > window.innerHeight - 10) {
+        const above = rect.top - pr.height - 2;
+        if (above >= 8) goodsPopover.style.top = `${above}px`;
+        else goodsPopover.style.top = `${Math.max(8, window.innerHeight - pr.height - 10)}px`;
+      }
+    });
+  }
+
+  function clearPopAnchorState() {
+    if (popAnchorRow) {
+      popAnchorRow.classList.remove("is-preview-open");
+      const btn = popAnchorRow.querySelector(".dg-box-btn");
+      if (btn) {
+        btn.classList.remove("is-open");
+        btn.setAttribute("aria-expanded", "false");
+      }
+      popAnchorRow = null;
+    }
+  }
+
+  function closeGoodsPopover() {
+    clearTimeout(popHoverOpenTimer);
+    clearTimeout(popHoverCloseTimer);
+    popAbort?.abort();
+    popAbort = null;
+    popActiveId = "";
+    popPinnedId = "";
+    goodsPopover.hidden = true;
+    clearPopAnchorState();
+  }
+
+  popCloseBtn.onclick = () => closeGoodsPopover();
+  popOpenBtn.onclick = () => {
+    const id = popActiveId;
+    closeGoodsPopover();
+    if (id) load(false, id);
+  };
+  goodsPopover.addEventListener("mouseenter", () => { clearTimeout(popHoverCloseTimer); });
+  goodsPopover.addEventListener("mouseleave", () => {
+    if (popPinnedId) return;
+    clearTimeout(popHoverCloseTimer);
+    popHoverCloseTimer = setTimeout(() => closeGoodsPopover(), 180);
+  });
+
+  function renderPopoverRows(rows) {
+    if (!rows.length) {
+      popCount.textContent = "0 поз.";
+      popBody.replaceChildren(node("div", "В накладной нет товаров и услуг.", "dg-goods-popover__state"));
+      return;
+    }
+    popCount.textContent = `Позиций: ${rows.length}`;
+    const ul = node("ul", undefined, "dg-goods-popover__list");
+    const frag = document.createDocumentFragment();
+    for (const r of rows) {
+      const li = node("li", undefined, "dg-goods-popover__item");
+      const art = node("span", r.article || "—", "dg-goods-popover__art");
+      const nameSpan = node("span", undefined, "dg-goods-popover__name");
+      if (r.service) nameSpan.append(node("span", "Услуга", "dg-goods-popover__tag"));
+      nameSpan.append(document.createTextNode(r.name || "Без наименования"));
+      const qty = node("span", `${qtyFmt.format(Number(r.quantity) || 0)} шт.`, "dg-goods-popover__qty");
+      li.append(art, nameSpan, qty);
+      frag.append(li);
+    }
+    ul.append(frag);
+    popBody.replaceChildren(ul);
+  }
+
+  async function showGoodsPopover(rowEl, item, pin = false) {
+    clearTimeout(popHoverOpenTimer);
+    clearTimeout(popHoverCloseTimer);
+    closeContextMenu();
+    if (pin && popPinnedId === item.id && !goodsPopover.hidden) {
+      closeGoodsPopover();
+      return;
+    }
+    clearPopAnchorState();
+    popAnchorRow = rowEl;
+    popAnchorRow.classList.add("is-preview-open");
+    const boxBtn = rowEl.querySelector(".dg-box-btn");
+    if (boxBtn) {
+      boxBtn.classList.add("is-open");
+      boxBtn.setAttribute("aria-expanded", "true");
+    }
+    popActiveId = item.id;
+    if (pin) popPinnedId = item.id;
+    popCloseBtn.hidden = !pin;
+    popTitle.textContent = [item.number || "Накладная", item.party].filter(Boolean).join(" · ");
+    goodsPopover.hidden = false;
+    positionGoodsPopover(rowEl);
+
+    const cached = goodsCache.get(item.id);
+    if (cached) {
+      renderPopoverRows(cached);
+      positionGoodsPopover(rowEl);
+      return;
+    }
+
+    popAbort?.abort();
+    const controller = popAbort = new AbortController();
+    popCount.textContent = "";
+    popBody.replaceChildren(node("div", "Загрузка состава товаров из 1С…", "dg-goods-popover__state"));
+    try {
+      const res = await api(true, { operation: "get", documentId: item.id }, controller.signal);
+      if (controller.signal.aborted) return;
+      const rows = Array.isArray(res?.document?.rows) ? res.document.rows : [];
+      goodsCache.set(item.id, rows);
+      if (popActiveId === item.id && !goodsPopover.hidden) {
+        renderPopoverRows(rows);
+        positionGoodsPopover(rowEl);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && popActiveId === item.id) {
+        popBody.replaceChildren(node("div", error.message || "Не удалось загрузить состав.", "dg-goods-popover__state is-error"));
+      }
+    }
+  }
+
+  // --- Selection & Right-Click Context Menu ---
+  const rowById = new Map();
+  const itemByRow = new WeakMap();
+
+  function syncSelectionUI() {
+    for (const [id, tr] of rowById) {
+      tr.classList.toggle("is-selected", selectedIds.has(id));
+      tr.setAttribute("aria-selected", String(selectedIds.has(id)));
+    }
+    if (selectedIds.size > 0) {
+      selChip.hidden = false;
+      selCountText.textContent = `Выделено: ${selectedIds.size}`;
+    } else {
+      selChip.hidden = true;
+    }
+  }
+
+  function clearSelection() {
+    selectedIds.clear();
+    lastSelectedId = "";
+    syncSelectionUI();
+  }
+
+  function closeContextMenu() {
+    ctxMenu.hidden = true;
+    ctxMenu.replaceChildren();
+  }
+
+  async function runBatchAction(action, ids) {
+    closeContextMenu();
+    closeGoodsPopover();
+    if (!ids.length) return;
+    const actionLabels = {
+      post: "Проведение накладных в 1С…",
+      unpost: "Отмена проведения в 1С…",
+      toggleDeletionMark: "Изменение пометки удаления в 1С…",
+    };
+    status.textContent = actionLabels[action] || "Выполнение операции в 1С…";
+    status.dataset.tone = "loading";
+    try {
+      const res = await api(true, { operation: "batchAction", command: action, documentIds: ids });
+      const updatedList = Array.isArray(res.updated) ? res.updated : [];
+      const errList = Array.isArray(res.errors) ? res.errors : [];
+      for (const u of updatedList) {
+        goodsCache.delete(u.id);
+        const item = loadedItems.find(x => x.id === u.id);
+        if (item) {
+          item.posted = Boolean(u.posted);
+          item.deletionMark = Boolean(u.deletionMark);
+        }
+        const tr = rowById.get(u.id);
+        if (tr && item) updateReceiptRowVisuals(tr, item);
+        if (activePreviewId === u.id && item) renderInspector(item);
+      }
+      if (errList.length) {
+        const firstErr = errList[0];
+        const prefix = updatedList.length ? `Выполнено: ${updatedList.length}. ` : "";
+        status.textContent = `${prefix}Ошибка (${firstErr.number || "документ"}): ${firstErr.message}`;
+        status.dataset.tone = "error";
+      } else {
+        const okLabels = {
+          post: updatedList.length === 1 ? "Накладная проведена." : `Проведено накладных: ${updatedList.length}.`,
+          unpost: updatedList.length === 1 ? "Проведение отменено." : `Отменено проведение: ${updatedList.length}.`,
+          toggleDeletionMark: updatedList.length === 1
+            ? (updatedList[0].deletionMark ? "Накладная помечена на удаление." : "Пометка удаления снята.")
+            : `Обновлено накладных: ${updatedList.length}.`,
+        };
+        status.textContent = okLabels[action] || "Готово.";
+        status.dataset.tone = "success";
+      }
+    } catch (error) {
+      status.textContent = error.message || "Не удалось выполнить операцию в 1С.";
+      status.dataset.tone = "error";
+    }
+  }
+
+  function openContextMenu(event, rowEl, item, clickedCell) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeGoodsPopover();
+
+    if (!selectedIds.has(item.id)) {
+      selectedIds.clear();
+      selectedIds.add(item.id);
+      lastSelectedId = item.id;
+      syncSelectionUI();
+    }
+    const ids = [...selectedIds];
+    const items = ids.map(id => loadedItems.find(x => x.id === id)).filter(Boolean);
+    const countSuffix = items.length > 1 ? ` (${items.length})` : "";
+
+    ctxMenu.replaceChildren();
+    if (items.length > 1) {
+      ctxMenu.append(node("div", `Выбрано накладных: ${items.length}`, "dg-ctx-menu__head"));
+    }
+
+    const addItem = ({ label, kbd, icon, cls = "", disabled = false, onClick }) => {
+      const btn = node("button", undefined, cls ? `dg-ctx-menu__item ${cls}` : "dg-ctx-menu__item");
+      btn.type = "button";
+      btn.setAttribute("role", "menuitem");
+      btn.disabled = disabled;
+      if (icon) btn.append(svgIcon(icon, "dg-ctx-menu__icon"));
+      btn.append(node("span", label, "dg-ctx-menu__label"));
+      if (kbd) btn.append(node("span", kbd, "dg-ctx-menu__kbd"));
+      btn.onclick = () => {
+        closeContextMenu();
+        onClick();
+      };
+      ctxMenu.append(btn);
+    };
+    const addSep = () => ctxMenu.append(node("div", undefined, "dg-ctx-menu__sep"));
+
+    addItem({
+      label: "Создать",
+      kbd: "Ins",
+      icon: ["M8 3.2v9.6", "M3.2 8h9.6"],
+      onClick: () => edit(),
+    });
+    addItem({
+      label: "Изменить",
+      kbd: "F2",
+      icon: ["M11.6 2.4l2 2-7.8 7.8-2.6.6.6-2.6 7.8-7.8Z"],
+      disabled: items.length !== 1,
+      onClick: () => load(false, item.id),
+    });
+
+    const allDeleted = items.every(x => x.deletionMark);
+    const delLabel = items.length === 1
+      ? (item.deletionMark ? "Снять пометку удаления" : "Пометить на удаление")
+      : (allDeleted ? `Снять пометку удаления${countSuffix}` : `Пометить на удаление / Снять пометку${countSuffix}`);
+    addItem({
+      label: delLabel,
+      kbd: "Del",
+      cls: "is-danger",
+      icon: [...DOC_ICON_PATHS, "M5.8 8.2l4.4 4.4", "M10.2 8.2l-4.4 4.4"],
+      onClick: () => runBatchAction("toggleDeletionMark", ids),
+    });
+
+    addSep();
+
+    const canPost = items.some(x => !x.posted && !x.deletionMark);
+    const canUnpost = items.some(x => x.posted);
+    addItem({
+      label: `Провести${countSuffix}`,
+      cls: "is-post",
+      icon: [...DOC_ICON_PATHS, "M5.5 9.6l1.7 1.7 3.6-3.8"],
+      disabled: !canPost,
+      onClick: () => runBatchAction("post", ids),
+    });
+    addItem({
+      label: `Отменить проведение${countSuffix}`,
+      cls: "is-unpost",
+      icon: [...DOC_ICON_PATHS, "M10.4 9.5H6.2l1.8-1.8", "M6.2 9.5l1.8 1.8"],
+      disabled: !canUnpost,
+      onClick: () => runBatchAction("unpost", ids),
+    });
+
+    // Quick find & copy from clicked cell
+    const colKey = clickedCell?.dataset?.dgCell || "";
+    const cellValue = (colKey === "incomingNumber" ? item.incomingNumber
+      : colKey === "number" ? item.number
+        : colKey === "party" ? item.party
+          : colKey === "warehouse" ? item.warehouse
+            : colKey === "organization" ? item.organization : "").trim();
+    const copyValue = (clickedCell?.textContent || "").trim();
+
+    if (cellValue || (copyValue && copyValue !== "—")) {
+      addSep();
+      if (cellValue && ["incomingNumber", "number", "party"].includes(colKey)) {
+        const colName = colKey === "incomingNumber" ? "№ вх. документа" : colKey === "number" ? "Номер" : "Поставщик";
+        const shortVal = cellValue.length > 22 ? `${cellValue.slice(0, 22)}…` : cellValue;
+        addItem({
+          label: `Найти: ${colName} — ${shortVal}`,
+          icon: ["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"],
+          onClick: () => {
+            search.value = cellValue;
+            query.query = cellValue;
+            searchClear.hidden = false;
+            syncFilterState();
+            load();
+          },
+        });
+      }
+      if (copyValue && copyValue !== "—") {
+        addItem({
+          label: "Копировать",
+          kbd: "Ctrl+C",
+          icon: ["M5.5 5.5h7.5v8.5h-7.5Z", "M3 10.5V3h7.5"],
+          onClick: () => { void copyText(copyValue); },
+        });
+      }
+    }
+
+    ctxMenu.hidden = false;
+    ctxMenu.style.left = `${event.clientX}px`;
+    ctxMenu.style.top = `${event.clientY}px`;
+    const rect = ctxMenu.getBoundingClientRect();
+    const clampedX = Math.max(8, Math.min(event.clientX, window.innerWidth - rect.width - 8));
+    const clampedY = Math.max(8, Math.min(event.clientY, window.innerHeight - rect.height - 8));
+    ctxMenu.style.left = `${clampedX}px`;
+    ctxMenu.style.top = `${clampedY}px`;
+  }
+
+  // Global dismissal for popover & context menu
+  document.addEventListener("pointerdown", (event) => {
+    if (!ctxMenu.hidden && !ctxMenu.contains(event.target)) closeContextMenu();
+    if (!goodsPopover.hidden && !goodsPopover.contains(event.target) && !event.target.closest?.(".dg-box-btn")) {
+      closeGoodsPopover();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!journal.isConnected) return;
+    if (event.key === "Escape") {
+      if (!ctxMenu.hidden) { event.preventDefault(); closeContextMenu(); return; }
+      if (!goodsPopover.hidden) { event.preventDefault(); closeGoodsPopover(); return; }
+      if (selectedIds.size > 0) { clearSelection(); return; }
+    }
+    const targetTag = event.target?.tagName;
+    if (targetTag === "INPUT" || targetTag === "TEXTAREA" || targetTag === "SELECT") return;
+    if (event.key === "Delete" && selectedIds.size > 0) {
+      event.preventDefault();
+      void runBatchAction("toggleDeletionMark", [...selectedIds]);
+    } else if (event.key === "Insert") {
+      event.preventDefault();
+      closeContextMenu();
+      closeGoodsPopover();
+      edit();
+    }
+  });
+  scroll.addEventListener("scroll", () => {
+    if (!ctxMenu.hidden) closeContextMenu();
+    if (!goodsPopover.hidden && !popPinnedId) closeGoodsPopover();
+    maybeLoadMore();
+  }, { passive: true });
+  window.addEventListener("blur", () => closeContextMenu());
+
+  // --- Filter & Footer Helpers ---
   function syncFilterState() {
-    const activeCount = [query.from || query.to, query.warehouse, query.organization, query.posted].filter(Boolean).length;
+    const [defFrom, defTo] = defaultPeriod();
+    const isCustomPeriod = query.from !== defFrom || query.to !== defTo;
+    const activeCount = [isCustomPeriod, query.warehouse, query.organization, query.posted].filter(Boolean).length;
     railBadge.textContent = String(activeCount);
     railBadge.hidden = activeCount === 0;
     resetFiltersBtn.disabled = activeCount === 0 && !query.query;
@@ -739,53 +1192,133 @@ export function bootstrapReceipts(section) {
     let minor = 0;
     for (const item of loadedItems) minor += Math.round((Number(item.total) || 0) * 100);
     sumValue.textContent = `${money.format(minor / 100)} ₽`;
+    moreHint.hidden = !hasMore;
   }
 
-  // Single delegated hover/focus listener for instant 0-cost inspector updates
-  const itemByRow = new WeakMap();
-  const handleRowPreview = (event) => {
+  function updateReceiptRowVisuals(row, item) {
+    row.className = "dg-row"
+      + (item.deletionMark ? " is-deleted" : item.posted ? " is-posted" : " is-draft")
+      + (selectedIds.has(item.id) ? " is-selected" : "");
+    row.title = item.deletionMark
+      ? "Помечена на удаление — ПКМ для снятия пометки"
+      : item.posted ? "Проведена — нажмите, чтобы открыть" : "Не проведена — нажмите, чтобы открыть";
+    const statusCell = row.cells[1];
+    if (statusCell) statusCell.replaceChildren(postedStatusIcon(item.posted, item.deletionMark));
+  }
+
+  // --- Delegated Row Hover, Focus, Click, Box-Hover & Context Menu ---
+  const handleRowInspect = (event) => {
     const tr = event.target.closest("tr[data-receipt-id]");
     if (!tr) return;
     const item = itemByRow.get(tr);
     if (item && item.id !== activePreviewId) renderInspector(item);
   };
-  tbody.addEventListener("mouseover", handleRowPreview);
-  tbody.addEventListener("focusin", handleRowPreview);
+  tbody.addEventListener("mouseover", (event) => {
+    handleRowInspect(event);
+    const boxBtn = event.target.closest(".dg-box-btn");
+    if (boxBtn) {
+      clearTimeout(popHoverCloseTimer);
+      const tr = boxBtn.closest("tr[data-receipt-id]");
+      const item = tr && itemByRow.get(tr);
+      if (item && (!popPinnedId || popPinnedId === item.id)) {
+        if (popActiveId === item.id && !goodsPopover.hidden) return;
+        clearTimeout(popHoverOpenTimer);
+        const delay = goodsCache.has(item.id) ? 70 : 160;
+        popHoverOpenTimer = setTimeout(() => { void showGoodsPopover(tr, item, false); }, delay);
+      }
+    }
+  });
+  tbody.addEventListener("mouseout", (event) => {
+    const boxBtn = event.target.closest(".dg-box-btn");
+    if (!boxBtn) return;
+    if (boxBtn.contains(event.relatedTarget)) return;
+    clearTimeout(popHoverOpenTimer);
+    if (popPinnedId) return;
+    clearTimeout(popHoverCloseTimer);
+    popHoverCloseTimer = setTimeout(() => closeGoodsPopover(), 210);
+  });
+  tbody.addEventListener("focusin", handleRowInspect);
+  tbody.addEventListener("contextmenu", (event) => {
+    const tr = event.target.closest("tr[data-receipt-id]");
+    if (!tr) return;
+    const item = itemByRow.get(tr);
+    if (!item) return;
+    const td = event.target.closest("td");
+    openContextMenu(event, tr, item, td);
+  });
   tbody.addEventListener("keydown", (event) => {
     const tr = event.target.closest("tr[data-receipt-id]");
     if (!tr) return;
+    const item = itemByRow.get(tr);
     if (event.key === "ArrowDown") {
       event.preventDefault();
       tr.nextElementSibling?.focus();
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       tr.previousElementSibling?.focus();
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" || event.key === "F2") {
       event.preventDefault();
-      tr.click();
+      if (item) load(false, item.id);
+    } else if (event.key === "Delete" && item) {
+      event.preventDefault();
+      const ids = selectedIds.has(item.id) ? [...selectedIds] : [item.id];
+      void runBatchAction("toggleDeletionMark", ids);
     }
   });
 
+  // --- Infinite Scroll (Auto-load next page like Nomenclature) ---
+  function maybeLoadMore() {
+    if (!hasMore || loadingMore || pending || !loaded || offset === 0 || !journal.isConnected) return;
+    const sRect = scrollSentinel.getBoundingClientRect();
+    const rRect = scroll.getBoundingClientRect();
+    if (rRect.height > 0 && sRect.top <= rRect.bottom + 240) {
+      void load(true);
+    }
+  }
+  if (typeof IntersectionObserver === "function") {
+    new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) maybeLoadMore();
+    }, { root: scroll, rootMargin: "240px 0px" }).observe(scrollSentinel);
+  }
+
   async function load(append = false, documentId = "") {
+    if (append && (loadingMore || !hasMore || pending)) return;
     clearTimeout(timer);
-    pending?.abort();
+    if (!append) {
+      pending?.abort();
+      closeContextMenu();
+      closeGoodsPopover();
+    }
     const controller = pending = new AbortController();
-    status.textContent = documentId ? "Открываем накладную из 1С…" : "Загрузка из 1С…";
-    status.dataset.tone = "loading";
-    more.disabled = true;
+    if (append) {
+      loadingMore = true;
+      scrollLoader.hidden = false;
+    } else {
+      status.textContent = documentId ? "Открываем накладную из 1С…" : "Загрузка из 1С…";
+      status.dataset.tone = "loading";
+    }
     refreshBtn.disabled = true;
     try {
       const result = await api(true, documentId ? { operation: "get", documentId } :
         { operation: "list", ...query, offset: append ? offset : 0 }, controller.signal);
       if (controller.signal.aborted) return;
-      status.textContent = "";
-      delete status.dataset.tone;
-      if (documentId) { edit(result); return; }
+      if (!append) {
+        status.textContent = "";
+        delete status.dataset.tone;
+      }
+      if (documentId) {
+        if (Array.isArray(result?.document?.rows)) goodsCache.set(documentId, result.document.rows);
+        edit(result);
+        return;
+      }
       loaded = true;
       stale = false;
       if (!append) {
         tbody.replaceChildren();
+        rowById.clear();
         loadedItems = [];
+        selectedIds.clear();
+        lastSelectedId = "";
         offset = 0;
         scroll.scrollTop = 0;
       }
@@ -795,20 +1328,38 @@ export function bootstrapReceipts(section) {
         const row = document.createElement("tr");
         row.tabIndex = 0;
         row.dataset.receiptId = item.id;
-        row.className = item.posted ? "dg-row is-posted" : "dg-row is-draft";
-        row.title = item.posted ? "Проведена — нажмите, чтобы открыть" : "Не проведена — нажмите, чтобы открыть";
+        rowById.set(item.id, row);
         itemByRow.set(row, item);
 
+        // Col 0: Warehouse box icon (quick goods preview on hover or click)
+        const cBox = row.insertCell();
+        cBox.className = "dg-col-box dg-align-center";
+        const boxBtn = node("button", undefined, "dg-box-btn");
+        boxBtn.type = "button";
+        boxBtn.setAttribute("aria-label", `Товары накладной ${item.number || ""}`.trim());
+        boxBtn.setAttribute("aria-expanded", "false");
+        boxBtn.title = "Наведите или нажмите, чтобы посмотреть товары";
+        boxBtn.append(svgIcon(BOX_ICON_PATHS, "dg-box-svg"));
+        boxBtn.onclick = (event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          void showGoodsPopover(row, item, true);
+        };
+        cBox.append(boxBtn);
+
+        // Col 1: Posted / Unposted / Deleted status icon
         const cStatus = row.insertCell();
         cStatus.className = "dg-col-status dg-align-center";
-        cStatus.append(postedStatusIcon(item.posted));
+        cStatus.append(postedStatusIcon(item.posted, item.deletionMark));
 
         const cDate = row.insertCell();
         cDate.className = "dg-col-date";
+        cDate.dataset.dgCell = "date";
         cDate.textContent = formatShortDate(item.date);
 
         const cIncoming = row.insertCell();
         cIncoming.className = "dg-col-incoming";
+        cIncoming.dataset.dgCell = "incomingNumber";
         if (item.incomingNumber) {
           cIncoming.textContent = item.incomingNumber;
           cIncoming.title = item.incomingNumber;
@@ -818,34 +1369,66 @@ export function bootstrapReceipts(section) {
 
         const cNum = row.insertCell();
         cNum.className = "dg-col-number";
+        cNum.dataset.dgCell = "number";
         cNum.textContent = item.number || "—";
 
         const cParty = row.insertCell();
         cParty.className = "dg-col-party";
+        cParty.dataset.dgCell = "party";
         cParty.textContent = item.party || "—";
         cParty.title = item.party || "";
 
         const cWh = row.insertCell();
         cWh.className = "dg-col-warehouse";
+        cWh.dataset.dgCell = "warehouse";
         cWh.dataset.dgOptional = "1";
         cWh.textContent = item.warehouse || "—";
         cWh.title = item.warehouse || "";
 
         const cOrg = row.insertCell();
         cOrg.className = "dg-col-org";
+        cOrg.dataset.dgCell = "organization";
         cOrg.dataset.dgOptional = "1";
         cOrg.textContent = item.organization || "—";
         cOrg.title = item.organization || "";
 
         const cSum = row.insertCell();
         cSum.className = "dg-col-total dg-align-right";
+        cSum.dataset.dgCell = "total";
         cSum.textContent = money.format(item.total);
 
-        row.onclick = () => load(false, item.id);
+        updateReceiptRowVisuals(row, item);
+
+        row.onclick = (event) => {
+          if (event.target.closest(".dg-box-btn")) return;
+          if (event.ctrlKey || event.metaKey) {
+            event.preventDefault();
+            if (selectedIds.has(item.id)) selectedIds.delete(item.id);
+            else selectedIds.add(item.id);
+            lastSelectedId = item.id;
+            syncSelectionUI();
+            return;
+          }
+          if (event.shiftKey && lastSelectedId) {
+            event.preventDefault();
+            const a = loadedItems.findIndex(x => x.id === lastSelectedId);
+            const b = loadedItems.findIndex(x => x.id === item.id);
+            if (a >= 0 && b >= 0) {
+              const [lo, hi] = a <= b ? [a, b] : [b, a];
+              selectedIds.clear();
+              for (let i = lo; i <= hi; i += 1) selectedIds.add(loadedItems[i].id);
+              syncSelectionUI();
+              return;
+            }
+          }
+          load(false, item.id);
+        };
         frag.append(row);
       }
       tbody.append(frag);
       offset += result.items.length;
+      hasMore = result.hasMore === true && result.items.length > 0;
+      syncSelectionUI();
       updateFooterStats();
       if (loadedItems.length > 0 && (!activePreviewId || !append)) {
         renderInspector(loadedItems[0]);
@@ -856,24 +1439,30 @@ export function bootstrapReceipts(section) {
         status.textContent = "Накладные по выбранным фильтрам не найдены.";
         status.dataset.tone = "empty";
       }
-      more.hidden = !result.hasMore;
+      if (hasMore) requestAnimationFrame(() => maybeLoadMore());
     } catch (error) {
       if (!controller.signal.aborted) {
         status.textContent = error.message;
         status.dataset.tone = "error";
-        more.hidden = true;
+        hasMore = false;
       }
     } finally {
       if (pending === controller) {
-        more.disabled = false;
+        pending = null;
+        loadingMore = false;
+        scrollLoader.hidden = true;
         refreshBtn.disabled = false;
       }
     }
   }
 
+  // --- 7. Receipt Document Editor (1C Header + Work-Order-Style Goods Table) ---
   function edit(saved = {}, success = "") {
     pending?.abort();
+    pending = null;
     clearTimeout(timer);
+    closeContextMenu();
+    closeGoodsPopover();
     dirty = false;
     const model = saved.document ?? { date: localDate(), supplierOrderId: "", incomingNumber: "", incomingDate: "", upd: false,
       comment: "", rows: [], editable: true, operationName: "Поступление от поставщика" };
@@ -922,12 +1511,31 @@ export function bootstrapReceipts(section) {
     const headerWrap = node("div", undefined, "dg-doc-header");
     headerWrap.append(headerFields(true, model));
 
-    const tabStrip = node("div", undefined, "dg-doc-tabs-bar");
+    // Work-Order-style padded document section: Folder Tabs + Attached Panel Toolbar + Bordered Table
+    const docSection = node("div", undefined, "dg-doc-section");
     const tabs = node("nav", undefined, "dg-tabs");
+    const panelToolbar = node("div", undefined, "dg-panel-toolbar");
+
+    const filterWrap = node("div", undefined, "dg-panel-toolbar__filter");
+    let rowFilterQuery = "";
+    const rowFilterInput = input("search", "", value => {
+      rowFilterQuery = value;
+      paintEditorTable();
+    });
+    rowFilterInput.placeholder = "Поиск по товарам в накладной…";
+    rowFilterInput.setAttribute("aria-label", "Поиск по строкам накладной");
+    filterWrap.append(rowFilterInput);
+
+    const toolbarActions = node("div", undefined, "dg-panel-toolbar__actions");
     const controls = node("div", undefined, "dg-doc-addbar");
-    tabStrip.append(tabs, controls);
+    const secondaryTabBtn = node("button", "+ Добавить услугу", "dg-btn dg-btn--outline");
+    secondaryTabBtn.type = "button";
+    secondaryTabBtn.hidden = true;
+    toolbarActions.append(controls, secondaryTabBtn);
+    panelToolbar.append(filterWrap, toolbarActions);
 
     const viewport = node("div", undefined, "dg-scroll dg-doc-scroll");
+    docSection.append(tabs, panelToolbar, viewport);
 
     const footer = node("footer", undefined, "dg-footer dg-doc-footer");
     const commentInput = input("text", model.comment, value => model.comment = value);
@@ -950,53 +1558,76 @@ export function bootstrapReceipts(section) {
       const vat = amount(base * rate / ((model.vatIncluded ? rate : 0) + 100));
       return [amount(base + (model.vatIncluded ? 0 : vat)), vat];
     };
+    const sumOfType = (isSvc) => model.rows
+      .filter(r => r.service === isSvc)
+      .reduce((acc, row) => acc + (Number.isFinite(tax(row)[0]) ? tax(row)[0] : 0), 0);
+
     const totals = () => {
       const sum = model.rows.reduce(([s, v], row) => { const [t, n] = tax(row); return [s + t, v + n]; }, [0, 0]);
       total.textContent = (dirty || !saved.documentId ? "Предварительно · " : "") +
         (model.vat ? "НДС " + money.format(sum[1]) + " ₽   ·   " : "") + "Всего " + money.format(sum[0]) + " ₽";
+      updateTabSums();
     };
 
-    let service = false;
-    function renderRows() {
-      tabs.replaceChildren();
-      for (const type of [false, true]) {
-        const count = model.rows.filter(row => row.service === type).length;
-        const tab = node("button", (type ? "Услуги" : "Товары") + " (" + count + ")", "dg-tab");
-        tab.type = "button";
-        tab.setAttribute("aria-pressed", String(service === type));
-        tab.onclick = () => { service = type; renderRows(); };
-        tabs.append(tab);
-      }
-      const tools = picker({ purchasing: true, model, key: service ? "serviceId" : "productId",
-        placeholder: service ? "Добавить услугу" : "Добавить товар по названию, артикулу или штрихкоду ↵", barcode: !service,
-        onSelect(item) {
-          if (model.rows.length >= 1000) { message.textContent = "Достигнут предел в 1000 строк."; message.dataset.tone = "error"; return; }
-          model.rows.push({ service, line: 0, productId: item.id, name: item.name, article: item.article,
-            quantity: 1, price: 0, discount: 0 });
-          dirty = true;
-          renderRows();
-          viewport.scrollTop = viewport.scrollHeight;
-          viewport.querySelector("tr:last-child input[data-key=price]")?.select();
-        } });
-      controls.replaceChildren(tools);
-      controls.hidden = !model.editable;
+    let service = model.rows.length > 0 && model.rows.every(r => r.service === true);
+    let showServicesTab = model.rows.some(r => r.service === true);
+    let showGoodsTab = !service || model.rows.some(r => !r.service);
 
-      const t = table([
-        { label: "Номенклатура" },
-        { label: "Артикул", className: "dg-ed-article" },
-        { label: "Кол-во", align: "right", className: "dg-ed-num" },
-        { label: "Цена", align: "right", className: "dg-ed-num" },
-        { label: "Скидка, %", align: "right", className: "dg-ed-num" },
-        ...(model.vat ? [{ label: "НДС", align: "right", className: "dg-ed-sum" }] : []),
-        { label: "Сумма", align: "right", className: "dg-ed-sum" },
-        { label: "Покупатель", className: "dg-ed-buyer" },
-        { label: "", align: "center", className: "dg-ed-act" },
-      ]);
-      const body = t.createTBody();
-      const visibleRows = model.rows.filter(line => line.service === service);
+    const tabSumEls = new Map();
+    function updateTabSums() {
+      for (const [isSvc, el] of tabSumEls) {
+        const s = sumOfType(isSvc);
+        el.textContent = `${money.format(s)} ₽`;
+      }
+    }
+
+    secondaryTabBtn.onclick = () => {
+      if (service) {
+        showGoodsTab = true;
+        service = false;
+      } else {
+        showServicesTab = true;
+        service = true;
+      }
+      renderRows();
+      controls.querySelector("input")?.focus();
+    };
+
+    function paintEditorTable() {
+      const typeRows = model.rows.filter(line => line.service === service);
+      const needle = rowFilterQuery.trim().toLocaleLowerCase("ru-RU");
+      const visibleRows = needle
+        ? typeRows.filter(r =>
+          (r.name && r.name.toLocaleLowerCase("ru-RU").includes(needle))
+          || (r.article && r.article.toLocaleLowerCase("ru-RU").includes(needle))
+          || (r.buyer && r.buyer.toLocaleLowerCase("ru-RU").includes(needle)))
+        : typeRows;
+
+      const showDiscount = model.editable || typeRows.some(r => Number(r.discount) !== 0);
+      const showBuyer = typeRows.some(r => Boolean(r.buyer && String(r.buyer).trim()));
+
+      const editorCols = [
+        { key: "idx", label: "№", width: 42, align: "center", resizable: false, className: "dg-ed-index" },
+        { key: "name", label: "Наименование", className: "dg-ed-name" },
+        { key: "article", label: "Артикул", width: 172, className: "dg-ed-article" },
+        { key: "quantity", label: "Кол-во", width: 92, align: "right", className: "dg-ed-num" },
+        { key: "price", label: "Цена", width: 112, align: "right", className: "dg-ed-num" },
+        ...(showDiscount ? [{ key: "discount", label: "Скидка, %", width: 92, align: "right", className: "dg-ed-num" }] : []),
+        ...(model.vat ? [{ key: "tax", label: "НДС", width: 104, align: "right", className: "dg-ed-sum" }] : []),
+        { key: "total", label: "Сумма", width: 122, align: "right", className: "dg-ed-sum" },
+        ...(showBuyer ? [{ key: "buyer", label: "Покупатель", width: 200, className: "dg-ed-buyer" }] : []),
+        ...(model.editable ? [{ key: "act", label: "", width: 38, align: "center", resizable: false, className: "dg-ed-act" }] : []),
+      ];
+
+      const { tableEl: t, tbody: body } = createDataGridTable("receipt-editor", editorCols, "dg-table--editor");
       const frag = document.createDocumentFragment();
-      for (const row of visibleRows) {
+      visibleRows.forEach((row, index) => {
         const tr = document.createElement("tr");
+
+        const cIdx = tr.insertCell();
+        cIdx.className = "dg-ed-index dg-align-center";
+        cIdx.textContent = String(index + 1);
+
         const cName = tr.insertCell();
         cName.className = "dg-ed-name";
         cName.textContent = row.name;
@@ -1004,9 +1635,23 @@ export function bootstrapReceipts(section) {
 
         const cArt = tr.insertCell();
         cArt.className = "dg-ed-article";
-        cArt.textContent = row.article || "—";
+        if (row.article) {
+          const copyBtn = node("button", row.article, "dg-copy-article");
+          copyBtn.type = "button";
+          copyBtn.title = "Нажмите, чтобы скопировать артикул";
+          copyBtn.onclick = async () => {
+            if (await copyText(row.article)) {
+              copyBtn.classList.add("is-copied");
+              setTimeout(() => copyBtn.classList.remove("is-copied"), 900);
+            }
+          };
+          cArt.append(copyBtn);
+        } else {
+          cArt.append(node("span", "—", "dg-empty-cell"));
+        }
 
-        for (const key of ["quantity", "price", "discount"]) {
+        const numKeys = showDiscount ? ["quantity", "price", "discount"] : ["quantity", "price"];
+        for (const key of numKeys) {
           const el = input("number", row[key], v => {
             row[key] = v === "" ? NaN : Number(v);
             delete row.total;
@@ -1022,6 +1667,7 @@ export function bootstrapReceipts(section) {
           cell.className = "dg-ed-num dg-cell-has-input";
           cell.append(el);
         }
+
         const taxCell = model.vat ? tr.insertCell() : null;
         if (taxCell) taxCell.className = "dg-ed-sum dg-align-right";
         const sumCell = tr.insertCell();
@@ -1030,37 +1676,103 @@ export function bootstrapReceipts(section) {
           const [sum, vat] = tax(row);
           sumCell.textContent = Number.isFinite(sum) ? money.format(sum) : "—";
           if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(vat);
+          totals();
         };
-        update();
+        const [initSum, initVat] = tax(row);
+        sumCell.textContent = Number.isFinite(initSum) ? money.format(initSum) : "—";
+        if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(initVat);
 
-        const cBuyer = tr.insertCell();
-        cBuyer.className = "dg-ed-buyer";
-        cBuyer.textContent = row.buyer || "";
+        if (showBuyer) {
+          const cBuyer = tr.insertCell();
+          cBuyer.className = "dg-ed-buyer";
+          cBuyer.textContent = row.buyer || "—";
+          cBuyer.title = row.buyer || "";
+        }
 
-        const remove = node("button", "×", "dg-row-remove");
-        remove.type = "button";
-        remove.title = "Удалить строку";
-        remove.setAttribute("aria-label", "Удалить " + row.name);
-        remove.onclick = () => { model.rows.splice(model.rows.indexOf(row), 1); dirty = true; renderRows(); };
-        const cAct = tr.insertCell();
-        cAct.className = "dg-ed-act dg-align-center";
-        cAct.append(remove);
+        if (model.editable) {
+          const remove = node("button", "×", "dg-row-remove");
+          remove.type = "button";
+          remove.title = "Удалить строку";
+          remove.setAttribute("aria-label", "Удалить " + row.name);
+          remove.onclick = () => { model.rows.splice(model.rows.indexOf(row), 1); dirty = true; renderRows(); };
+          const cAct = tr.insertCell();
+          cAct.className = "dg-ed-act dg-align-center";
+          cAct.append(remove);
+        }
         frag.append(tr);
-      }
+      });
       body.append(frag);
       if (!visibleRows.length) {
-        const empty = node("div", service ? "В накладной пока нет услуг." : "В накладной пока нет товаров — найдите позицию в строке выше или отсканируйте штрихкод.", "dg-empty-table");
-        viewport.replaceChildren(t, empty);
+        const emptyText = needle
+          ? `По запросу «${rowFilterQuery.trim()}» строки не найдены.`
+          : (service ? "В накладной пока нет услуг — выберите услугу в строке выше." : "В накладной пока нет товаров — найдите позицию в строке выше или отсканируйте штрихкод.");
+        viewport.replaceChildren(t, node("div", emptyText, "dg-empty-table"));
       } else {
         viewport.replaceChildren(t);
       }
+    }
+
+    function renderRows() {
+      const goodsCount = model.rows.filter(r => !r.service).length;
+      const servicesCount = model.rows.filter(r => r.service).length;
+      if (goodsCount > 0) showGoodsTab = true;
+      if (servicesCount > 0) showServicesTab = true;
+
+      tabs.replaceChildren();
+      tabSumEls.clear();
+      const visibleTypes = [];
+      if (showGoodsTab || !showServicesTab) visibleTypes.push(false);
+      if (showServicesTab) visibleTypes.push(true);
+
+      for (const type of visibleTypes) {
+        const count = type ? servicesCount : goodsCount;
+        const tab = node("button", undefined, "dg-tab");
+        tab.type = "button";
+        tab.setAttribute("aria-pressed", String(service === type));
+        const sumSpan = node("span", `${money.format(sumOfType(type))} ₽`, "dg-tab__sum");
+        tabSumEls.set(type, sumSpan);
+        tab.append(
+          svgIcon(type ? WRENCH_ICON_PATHS : BOX_ICON_PATHS, "dg-tab__icon"),
+          node("span", `${type ? "Услуги" : "Товары"} (${count})`),
+          sumSpan,
+        );
+        tab.onclick = () => { service = type; renderRows(); };
+        tabs.append(tab);
+      }
+
+      rowFilterInput.placeholder = service ? "Поиск по услугам в накладной…" : "Поиск по товарам в накладной…";
+      if (model.editable && !service && !showServicesTab) {
+        secondaryTabBtn.textContent = "+ Добавить услугу";
+        secondaryTabBtn.hidden = false;
+      } else if (model.editable && service && !showGoodsTab) {
+        secondaryTabBtn.textContent = "+ Добавить товар";
+        secondaryTabBtn.hidden = false;
+      } else {
+        secondaryTabBtn.hidden = true;
+      }
+
+      const tools = picker({ purchasing: true, model, key: service ? "serviceId" : "productId",
+        placeholder: service ? "Добавить услугу…" : "Добавить товар по названию, артикулу или штрихкоду ↵", barcode: !service,
+        onSelect(item) {
+          if (model.rows.length >= 1000) { message.textContent = "Достигнут предел в 1000 строк."; message.dataset.tone = "error"; return; }
+          model.rows.push({ service, line: 0, productId: item.id, name: item.name, article: item.article,
+            quantity: 1, price: 0, discount: 0 });
+          dirty = true;
+          renderRows();
+          viewport.scrollTop = viewport.scrollHeight;
+          viewport.querySelector("tr:last-child input[data-key=price]")?.select();
+        } });
+      controls.replaceChildren(tools);
+      controls.hidden = !model.editable;
+
+      paintEditorTable();
       totals();
     }
 
-    fields.append(headerWrap, tabStrip, viewport, footer);
+    fields.append(headerWrap, docSection, footer);
     form.append(commands, message, fields);
     form.oninput = form.onchange = event => {
-      if (controls.contains(event.target)) return;
+      if (controls.contains(event.target) || filterWrap.contains(event.target)) return;
       dirty = true;
       message.textContent = "";
       delete message.dataset.tone;
@@ -1095,6 +1807,7 @@ export function bootstrapReceipts(section) {
           rows, post: action !== "Записать" });
         stale = true;
         dirty = false;
+        if (result.documentId) goodsCache.set(result.documentId, result.document.rows || []);
         if (action === "Провести и закрыть") back();
         else edit(result, result.document.posted ? "Проведено в 1С" : "Записано в 1С");
       } catch (error) {

@@ -54,6 +54,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const headerEdit = options?.orderEdit?.action === "headerOptions"
     || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
   const edit = options?.orderEdit;
+  if (edit?.action === "documents" && edit.operation === "batchAction") return 39;
   if (edit?.action === "documents" || edit?.action === "applyAdminChanges" &&
     [...(edit.addItems ?? []), ...(edit.updateItems ?? [])].some(row => "temporaryName" in row || "noWriteOff" in row || "noAccounting" in row)) return 38;
   return headerEdit ? 37 : writeOffWithOrders ? 36

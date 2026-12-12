@@ -67,6 +67,15 @@ export function documentInput(body: unknown, purchasing: boolean) {
       offset: num(d.offset, 0, 1000000), warehouse: str(d.warehouse), organization: str(d.organization), posted: str(d.posted) };
   }
   if (purchasing && operation === "get") return { operation, documentId: parseUuid(fields("documentId").documentId) };
+  if (purchasing && operation === "batchAction") {
+    const d = fields("command", "documentIds");
+    const command = str(d.command, 30, true);
+    if (command !== "post" && command !== "unpost" && command !== "toggleDeletionMark") fail();
+    const rawIds = entries(d.documentIds, 50);
+    if (!rawIds.length) fail("Выберите хотя бы одну накладную.");
+    const documentIds = [...new Set(rawIds.map((entry) => parseUuid(entry)))];
+    return { operation, command: command as "post" | "unpost" | "toggleDeletionMark", documentIds };
+  }
   if (purchasing && operation === "save" || !purchasing && operation === "create") {
     const d = purchasing ? fields(...receiptFields, "documentId", "version", "post")
       : fields(...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone");
@@ -85,10 +94,21 @@ export function documentInput(body: unknown, purchasing: boolean) {
 export type DocumentJob = { action: "documents"; actionId: string; userId: string; userName: string } & ReturnType<typeof documentInput>;
 
 export function documentResult(value: unknown) {
-  const data = objectFields(value, ["view", "operation", "documentId", "error", "items", "hasMore", "version", "document", "state", "completed"]);
+  const data = objectFields(value, ["view", "operation", "documentId", "error", "items", "hasMore", "version", "document", "state", "completed", "updated", "errors"]);
   const operation = str(data.operation, 20, true);
   const base = { view: "documents" as const, operation };
   if (data.error) return { ...base, error: str(data.error, 1500, true) };
+  if (operation === "batchAction") {
+    const updated = entries(data.updated ?? [], 50).map((entry) => {
+      const x = objectFields(entry, ["id", "posted", "deletionMark"]);
+      return { id: parseUuid(x.id), posted: flag(x.posted), deletionMark: flag(x.deletionMark) };
+    });
+    const errors = entries(data.errors ?? [], 50).map((entry) => {
+      const x = objectFields(entry, ["id", "number", "message"]);
+      return { id: parseUuid(x.id), number: str(x.number, 60), message: str(x.message, 600, true) };
+    });
+    return { ...base, updated, errors };
+  }
   if (operation === "lookup" || operation === "states") {
     const items = entries(data.items, 200).map(entry => {
       const x = objectFields(entry, ["id", "name", "vat", "current", "article"]);
@@ -98,9 +118,10 @@ export function documentResult(value: unknown) {
     return { ...base, items, ...(operation === "states" ? { documentId: parseUuid(data.documentId), version: str(data.version, 100, true) } : {}) };
   }
   if (operation === "list") return { ...base, hasMore: flag(data.hasMore), items: entries(data.items, 50).map(entry => {
-    const x = objectFields(entry, ["id","date","number","incomingNumber","party","warehouse","organization","total","posted"]);
+    const x = objectFields(entry, ["id","date","number","incomingNumber","party","warehouse","organization","total","posted","deletionMark"]);
     return { id: parseUuid(x.id), date: date(x.date, true), number: str(x.number), incomingNumber: str(x.incomingNumber),
-      party: str(x.party, 500), warehouse: str(x.warehouse), organization: str(x.organization), total: num(x.total,-1e12), posted: flag(x.posted) };
+      party: str(x.party, 500), warehouse: str(x.warehouse), organization: str(x.organization), total: num(x.total,-1e12),
+      posted: flag(x.posted), deletionMark: x.deletionMark === undefined ? false : flag(x.deletionMark) };
   }) };
   const documentId = parseUuid(data.documentId);
   if (operation === "create") return { ...base, documentId };
