@@ -172,6 +172,8 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
 
     browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // This suite exercises the classic dialog. The workspace select is covered in desktop-workspace.
+    await context.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     const page = await context.newPage();
     const errors = [];
     const repairListGets = [];
@@ -304,7 +306,7 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
 
     // Clicking a status button asks for confirmation and does NOT send a request until confirmed.
     await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').click();
-    const confirmBox = orderDialog.locator(".repair-order-status-confirm");
+    const confirmBox = orderDialog.locator(".repair-order-status-confirm:not(.repair-order-dirty-confirm)");
     await confirmBox.waitFor({ state: "visible" });
     assert.match(await confirmBox.textContent(), /Изменить статус заказа № ЗН-102 на «Готов к проверке»\?/);
     assert.equal(statusRequestsReceived.length, 0);

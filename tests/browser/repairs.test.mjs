@@ -27,6 +27,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     const origin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId: "America/Los_Angeles" });
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     const errors = [];
     const repairRequests = [];
     const manualRefreshRequests = [];
@@ -131,7 +132,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     const updated = { ...card, vehicleName: "Тестовый контрагент с длинным наименованием для проверки переноса в списке заказ-нарядов", status: "В работе" };
     await send(updated);
     await page.reload();
-    await page.getByText(updated.vehicleName, { exact: true }).waitFor();
+    await page.locator("#repairs-rows").getByText(updated.vehicleName, { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-rows tr").count(), 1);
     assert.equal(await page.locator("#repairs-function-tab").getAttribute("aria-selected"), "true");
     for (const request of repairRequests) assert.equal((await request.allHeaders()).authorization, undefined);
@@ -146,7 +147,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     ]) {
       await send({ ...updated, goodsReadiness });
       await page.locator("#repairs-refresh").click();
-      await page.getByText(label, { exact: true }).waitFor();
+      await page.locator("#repairs-rows").getByText(label, { exact: true }).waitFor();
       assert.equal(await page.locator("#repairs-function .repairs-readiness").getAttribute("data-tone"), tone);
       assert.equal(await page.locator("#repairs-rows td").count(), 4);
       assert.equal(await page.locator("#repairs-active-table-wrap thead th").count(), 4);
@@ -299,7 +300,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     assert.equal(await page.locator("#repairs-rows .repairs-contact-phone").textContent(), unsafeCounterparty);
     await send({ ...legal, vehicleName: "" });
     await page.locator("#repairs-refresh").click();
-    await page.getByText("Договор не указан", { exact: true }).waitFor();
+    await page.locator("#repairs-rows").getByText("Договор не указан", { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-function .repairs-counterparty").textContent(), legal.counterpartyName);
     await send(updated);
     await page.locator("#repairs-refresh").click();
@@ -313,7 +314,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     assert.equal(await page.locator("#repairs-refresh").isEnabled(), true);
     failList = false;
     await page.locator("#repairs-refresh").click();
-    await page.getByText(updated.vehicleName, { exact: true }).waitFor();
+    await page.locator("#repairs-rows").getByText(updated.vehicleName, { exact: true }).waitFor();
     await page.locator("#applicability-function-tab").click();
     assert.equal(await page.locator("#repairs-function").isVisible(), false);
     assert.equal(await page.locator("#applicability-function").isVisible(), true);
@@ -325,7 +326,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     assert.equal(await page.locator("#repairs-rows").getByText(updated.vehicleName, { exact: true }).count(), 1);
     await send({ ...updated, status: "Завершен" });
     await page.locator("#repairs-refresh").click();
-    await page.getByText("Заказ-нарядов в работе нет.", { exact: true }).waitFor();
+    await page.locator("#repairs-rows").getByText("Заказ-нарядов в работе нет.", { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-function-tab").isVisible(), true);
     await send(updated);
     await pollRepairs();
@@ -373,7 +374,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     await removed.arrayBuffer();
     assert.equal(await page.locator("#repairs-rows .repairs-readiness").count(), 1);
     await pollRepairs();
-    await page.getByText("Заказ-нарядов в работе нет.", { exact: true }).waitFor();
+    await page.locator("#repairs-rows").getByText("Заказ-нарядов в работе нет.", { exact: true }).waitFor();
     assert.equal(await page.locator("#repairs-function-tab").isVisible(), true);
     assert.equal(manualRefreshRequests.length, beforeClose);
     await send({ ...updated, goodsReadiness: { totalPositions: 4, availablePositions: 4 } });
@@ -387,7 +388,7 @@ test("repairs browser list loads real API data, renders safely, refreshes, resto
     assert.equal(repairRequests.length, beforeInactive + 3);
     await send({ ...updated, goodsReadiness: { totalPositions: 0, availablePositions: 0 } });
     await page.locator("#repairs-function-tab").click();
-    await page.getByText("Не найдено товаров", { exact: true }).waitFor();
+    await page.locator("#repairs-rows").getByText("Не найдено товаров", { exact: true }).waitFor();
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));

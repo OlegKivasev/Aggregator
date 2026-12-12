@@ -99,8 +99,25 @@ function optionalUuid(value: unknown): string | undefined {
   return text;
 }
 
+function parseRepairHeader(value: unknown) {
+  const header = object(value, ["organization", "kind", "contractName", "startedAt", "finishedAt", "paidAt", "certificateCount", "certificateAmount"]);
+  const certificateCount = numeric(header.certificateCount);
+  const certificateAmount = numeric(header.certificateAmount);
+  if (!Number.isSafeInteger(certificateCount) || certificateCount < 0 || certificateAmount < 0
+    || (certificateCount === 0) !== (certificateAmount === 0)) invalid();
+  return {
+    organization: label(header.organization),
+    kind: label(header.kind),
+    ...(header.contractName === undefined ? {} : { contractName: label(header.contractName) }),
+    startedAt: optionalIsoDateTime(header.startedAt),
+    finishedAt: optionalIsoDateTime(header.finishedAt),
+    paidAt: optionalIsoDateTime(header.paidAt),
+    certificateCount, certificateAmount,
+  };
+}
+
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
+  const data = object(value, ["header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
@@ -112,6 +129,7 @@ export function parseRepairDetails(value: unknown) {
     try { drafts = data.drafts.map(parseOrderDraft); } catch { invalid(); }
   }
   return {
+    ...(data.header === undefined ? {} : { header: parseRepairHeader(data.header) }),
     customer: label(data.customer),
     ...(customerId !== undefined ? { customerId } : {}),
     contract: label(data.contract),

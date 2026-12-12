@@ -31,6 +31,7 @@ test("the all-open repair list has independent columns and status highlights, an
     const origin = `http://127.0.0.1:${server.address().port}`;
     browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     await page.route("**/*", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -60,7 +61,7 @@ test("the all-open repair list has independent columns and status highlights, an
     await page.goto(origin);
     await page.waitForLoadState("networkidle");
     const section = page.locator("#repairs-function");
-    const rows = section.locator("tbody tr");
+    const rows = section.locator("#repairs-rows tr");
     await section.getByRole("columnheader", { name: "Исполнитель заказа" }).waitFor();
     await section.getByRole("columnheader", { name: "Статус заказа" }).waitFor();
     assert.equal(await rows.count(), 201);
@@ -110,7 +111,7 @@ test("the all-open repair list has independent columns and status highlights, an
       await rows.first().locator(".repairs-vehicle-name").waitFor();
       assert.equal(await section.getByRole("columnheader", { name: "Статус заказа" }).count(), Number(showStatus));
       assert.equal(await section.getByRole("columnheader", { name: "Исполнитель заказа" }).count(), Number(showAssignee));
-      assert.equal(await rows.first().locator("td").count(), 3 + Number(showStatus) + Number(showAssignee));
+      assert.equal(await rows.first().locator("td").count(), 4 + Number(showStatus) + Number(showAssignee));
       assert.equal(await rows.first().getAttribute("data-repair-signal"), "review");
     }
   } finally {

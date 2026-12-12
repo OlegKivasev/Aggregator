@@ -158,6 +158,8 @@ export function createOrderEditorController({
   onSwitchTab,
   onStateChanged,
   onSaveBarChanged,
+  getHeaderChanges = () => null,
+  onResetHeader,
   onSaved,
 }) {
   const isAdmin = canEditPermanent === true;
@@ -301,7 +303,7 @@ export function createOrderEditorController({
     return count;
   };
 
-  const isDirty = () => {
+  const hasItemChanges = () => {
     if (!canEdit) return false;
     if (getValidNewRows().length > 0) return true;
     if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
@@ -316,9 +318,12 @@ export function createOrderEditorController({
     return false;
   };
 
+  const isDirty = () => (isAdmin && Boolean(getHeaderChanges())) || hasItemChanges();
+
   const pendingSummary = () => {
     if (!isDirty()) return "";
     const parts = [];
+    if (getHeaderChanges()) parts.push("реквизиты заказа");
     const validNew = getValidNewRows();
     const updatedCount = activeCommittedUpdateCount();
     const deletedCount = stagedCommittedDeletions.size;
@@ -351,7 +356,7 @@ export function createOrderEditorController({
 
   const willPostToOneC = () => {
     if (!isAdmin) return false;
-    if (getValidNewRows().length > 0) return true;
+    if (getHeaderChanges() || getValidNewRows().length > 0) return true;
     if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
     for (const draft of serverDrafts) {
       if (adminDraftDecisions.get(draft.id)?.mode === "approve") return true;
@@ -443,6 +448,7 @@ export function createOrderEditorController({
   };
 
   const resetChanges = () => {
+    onResetHeader?.();
     cleanupAllRowSearches();
     stagedNewRows = [];
     stagedDraftUpdates.clear();
@@ -2812,6 +2818,7 @@ export function createOrderEditorController({
     return {
       goodsTotal: goodsSummary.goodsNetTotal,
       workTotal: workNetTotal,
+      discountSummary: goodsSummary,
       discountAmount: goodsSummary.totalDiscountAmount,
       discountPercent: goodsSummary.totalDiscountPercent,
       grandTotal: Math.round((goodsSummary.goodsNetTotal + workNetTotal) * 100) / 100,
@@ -2909,9 +2916,9 @@ export function createOrderEditorController({
     notify();
   };
 
-  const buildDiscountBar = (panelItemType) => {
+  const buildDiscountBar = (panelItemType, liveSummary) => {
     if (!isAdmin || panelItemType !== "goods") return null;
-    const summary = computeGoodsDiscountSummary();
+    const summary = liveSummary ?? computeGoodsDiscountSummary();
     if (summary.discountableCount === 0) return null;
 
     const bar = el("div", undefined, "order-discount-bar");
@@ -2937,8 +2944,8 @@ export function createOrderEditorController({
     pctInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        const val = pctInput.value.trim() === "" ? 0 : parseNonNegativeMoney(pctInput.value, 0);
-        applyTotalDiscountPercent(val);
+        // Blur commits the native change once, before the editor replaces the controls.
+        pctInput.blur();
       }
     });
     pctWrap.append(pctInput, el("span", "%", "order-discount-inputs__unit"));
@@ -2959,8 +2966,8 @@ export function createOrderEditorController({
     amtInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        const val = amtInput.value.trim() === "" ? 0 : parseNonNegativeMoney(amtInput.value, 0);
-        applyTotalDiscountAmount(val);
+        // Blur commits the native change once, before the editor replaces the controls.
+        amtInput.blur();
       }
     });
     amtWrap.append(amtInput, el("span", "₽", "order-discount-inputs__unit"));
@@ -3869,6 +3876,7 @@ export function createOrderEditorController({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            ...(getHeaderChanges() ? { header: getHeaderChanges() } : {}),
             addItems,
             ...(updateItems.length ? { updateItems } : {}),
             ...(deleteItems.length ? { deleteItems } : {}),
@@ -3942,7 +3950,11 @@ export function createOrderEditorController({
     const info = el("div", undefined, "order-save-bar__info");
     info.append(el("strong", pendingSummary(), "order-save-bar__summary"));
     if (willPost) {
-      info.append(el("span", "Документ будет проведён в 1С", "order-save-bar__note"));
+      const header = getHeaderChanges();
+      const note = header?.certificates || header?.cashPayment !== undefined
+        ? "Итог с учётом сертификатов и способа оплаты рассчитает 1С при проведении"
+        : "Документ будет проведён в 1С";
+      info.append(el("span", note, "order-save-bar__note"));
     } else if (isMechanic) {
       info.append(el("span", "Изменения сохранятся как черновики на проверку администратору", "order-save-bar__note"));
     }
@@ -3977,6 +3989,9 @@ export function createOrderEditorController({
     isAdmin,
     isMechanic,
     isDirty,
+    hasItemChanges,
+    isSaving: () => saving,
+    headerChanged() { clearFeedback(); notifySaveBar(); },
     tabDraftCounts,
     hasEditableRows,
     addNewRow,

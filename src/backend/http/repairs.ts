@@ -7,6 +7,7 @@ import {
   catalogItemForUser,
   orderDraftForUser,
   parseAdminApplyBody,
+  parseHeaderLookup,
   parseCatalogSearchQuery,
   parseCreateWorkBody,
   parseOpenOrdersQuery,
@@ -83,6 +84,7 @@ export async function serveRepairs(
   const catalogSearchRoute = url.pathname === "/api/repairs/catalog-search";
   const createWorkRoute = url.pathname === "/api/repairs/works";
   const draftsRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/drafts$/i.exec(url.pathname);
+  const headerOptionsRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/header-options$/i.exec(url.pathname);
   const applyAdminRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/apply$/i.exec(url.pathname);
   const resolvePricesRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/resolve-prices$/i.exec(url.pathname);
   const scanBarcodeRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/scan-barcode$/i.exec(url.pathname);
@@ -91,7 +93,7 @@ export async function serveRepairs(
     && !refreshHistoryRoute && !refreshHistoryDocRoute
     && !archiveListRoute && !archiveDocRoute && !archiveHistoryRoute && !archiveHistoryDocRoute
     && !statusRoute && !openOrdersListRoute && !openOrderDocRoute && !performersRoute
-    && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !applyAdminRoute && !resolvePricesRoute && !scanBarcodeRoute
+    && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !headerOptionsRoute && !applyAdminRoute && !resolvePricesRoute && !scanBarcodeRoute
     && url.pathname !== "/api/repairs") return false;
   response.setHeader("Cache-Control", "no-store");
   let resultWaitSeconds = 0;
@@ -101,7 +103,7 @@ export async function serveRepairs(
   }
   const hasOwnQueryValidation = archiveListRoute || Boolean(refreshHistoryRoute) || Boolean(refreshHistoryDocRoute)
     || Boolean(archiveHistoryRoute) || Boolean(archiveHistoryDocRoute)
-    || openOrdersListRoute || catalogSearchRoute;
+    || openOrdersListRoute || catalogSearchRoute || headerOptionsRoute;
   if (!integration && !hasOwnQueryValidation) {
     const searchKeys = [...url.searchParams.keys()];
     const supportsWait = Boolean(refreshRoute?.[1]) && request.method === "GET";
@@ -197,7 +199,19 @@ export async function serveRepairs(
     return current;
   };
   try {
-    if (openOrdersListRoute) {
+    if (headerOptionsRoute) {
+      if (!currentRepairsPermissionUser()?.isAdmin) throw new RepairRefreshError(403, "Реквизиты доступны только администратору.");
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      response.once("close", stop);
+      try {
+        const result = await nomenclature.loadOrderEdit(parseHeaderLookup(headerOptionsRoute[1], url.searchParams), abort.signal);
+        if (response.destroyed) return true;
+        if (!currentRepairsPermissionUser()?.isAdmin) throw new RepairRefreshError(403, "Недостаточно прав.");
+        if (result.view !== "headerOptions") throw new RepairRefreshError(503, "Не удалось получить справочник 1С.");
+        serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", stop); }
+    } else if (openOrdersListRoute) {
       currentRepairsPermissionUser();
       const job = parseOpenOrdersQuery(url.searchParams);
       const started = performance.now();
@@ -389,6 +403,7 @@ export async function serveRepairs(
         throw new RepairRefreshError(409, "Для администратора укажите пользователя 1С в настройках.");
       }
       const body = parseAdminApplyBody(await readJsonBody(request, 128 * 1024));
+      if (body.header && !currentRepairsPermissionUser()?.isAdmin) throw new RepairRefreshError(403, "Изменять реквизиты может только администратор.");
       if (response.destroyed) return true;
       const started = performance.now();
       const abort = new AbortController();
@@ -401,6 +416,7 @@ export async function serveRepairs(
           documentId,
           userId: current?.oneCUser?.id ?? "00000000-0000-0000-0000-000000000001",
           userName: current?.oneCUser?.name ?? current?.fio ?? "Администратор",
+          ...(body.header ? { header: body.header } : {}),
           addItems: body.addItems,
           updateItems: body.updateItems,
           deleteItems: body.deleteItems,
@@ -893,6 +909,7 @@ export async function serveRepairs(
             serveJson(response, 200, { refresh: refresh.details
               ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
+                ...(current?.isAdmin ? { canEditHeader: true } : {}),
                 canEditPermanent: canEditPermanentOrders(current),
                 canEditDrafts: canEditOrderDrafts(current),
                 hasOneCUser: !current || Boolean(current.oneCUser),
