@@ -366,7 +366,7 @@ function headerFields(purchasing, model) {
       },
       key: "supplierOrderId",
       required: false,
-      placeholder: "Номер машины, З-Н или заказ поставщику",
+      placeholder: "Номер машины, незавершённый З-Н или З-П",
       onPicked(item) {
         if (!item) {
           model.supplierOrderId = model.supplierOrder = "";
