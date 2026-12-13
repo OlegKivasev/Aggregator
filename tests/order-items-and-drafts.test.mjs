@@ -798,8 +798,10 @@ test("Документы версии 38: права, выбор состоян�
       contract: "Основной", organization: "ИП", vat: false, vatIncluded: false, total: 144, operationName: "Поступление от поставщика",
       editable: true, rows: [{ ...save.rows[0], article: "316", name: "Эксцентрик", rate: 0, tax: 0, total: 144, buyer: "" }] };
     for (const key of ["operation","documentId","version","post"]) delete document[key];
-    const result = await exchange(save, { document, documentId, version: "v2" }, "purchasing");
+    const result = await exchange(save, { document, documentId, version: "v2", customerOrderUpdated: true, customerOrderAddedCount: 3 }, "purchasing");
     assert.equal(result.document.rows[0].total, 144);
+    assert.equal(result.customerOrderUpdated, true);
+    assert.equal(result.customerOrderAddedCount, 3);
     // batchAction requires worker v39 (rejected immediately with 503 on v38)
     const batchBody = { operation: "batchAction", command: "unpost", documentIds: [documentId] };
     assert.equal((await send(batchBody, "purchasing")).status, 503);

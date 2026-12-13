@@ -95,7 +95,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
 export type DocumentJob = { action: "documents"; actionId: string; userId: string; userName: string } & ReturnType<typeof documentInput>;
 
 export function documentResult(value: unknown) {
-  const data = objectFields(value, ["view", "operation", "documentId", "error", "items", "hasMore", "version", "document", "state", "completed", "updated", "errors", "defaults"]);
+  const data = objectFields(value, ["view", "operation", "documentId", "error", "items", "hasMore", "version", "document", "state", "completed", "updated", "errors", "defaults", "customerOrderUpdated", "customerOrderAddedCount"]);
   const operation = str(data.operation, 20, true);
   const base = { view: "documents" as const, operation };
   if (data.error) return { ...base, error: str(data.error, 1500, true) };
@@ -149,5 +149,12 @@ export function documentResult(value: unknown) {
   for (const key of ["posted","upd","vat","vatIncluded","editable"]) flag(doc[key]);
   for (const key of ["number","incomingNumber","incomingDate","comment","operationName","party","contract","organization","warehouse","supplierOrder"]) str(doc[key],5000);
   if (doc.customerOrder !== undefined) str(doc.customerOrder, 500);
-  return { ...base, documentId, version: str(data.version,100,true), document: { ...doc, date: date(doc.date,true), total: num(doc.total,-1e12), rows } };
+  return {
+    ...base,
+    documentId,
+    version: str(data.version, 100, true),
+    document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), rows },
+    ...(data.customerOrderUpdated === undefined ? {} : { customerOrderUpdated: flag(data.customerOrderUpdated) }),
+    ...(data.customerOrderAddedCount === undefined ? {} : { customerOrderAddedCount: num(data.customerOrderAddedCount, 0, 10000) }),
+  };
 }
