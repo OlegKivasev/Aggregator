@@ -79,7 +79,12 @@ test("Приходные накладные, создание заказов и 
               ? [{ id, name: "«Автоконтракты» ООО", contractId: id, contract: "Основной договор" }]
               : job.field === "supplierOrderId"
                 ? [{ id: znId, name: "Заказ-наряд 00НФ-000064 · С412МО797 · Клиент", orderKind: "customerOrder" }]
-                : [{ id, name: "Фильтр", article: "W712" }],
+                : job.field === "productId" && !job.barcode
+                  ? [
+                    { id: id2, name: "Фильтр пустой", article: "ZERO-1", stock: 0 },
+                    { id, name: "Фильтр", article: "W712", stock: 4 },
+                  ]
+                  : [{ id, name: "Фильтр", article: "W712", stock: 4 }],
           },
           save: {
             document: { ...doc, ...job, number: "235", posted: Boolean(job.post) },
@@ -167,9 +172,12 @@ test("Приходные накладные, создание заказов и 
     await editCell(firstRow, "quantity", "5");
     await editCell(firstRow, "sum", "500");
     assert.equal((await firstRow.locator('td[data-dg-edit-cell="price"]').textContent()).replace(/\s/g, " "), "100,00");
-    // Clicking Наименование opens inline product picker to replace product; Escape restores cleanly
+    // Clicking Наименование opens inline product picker showing stock badges & in-stock items FIRST; Escape restores cleanly
     await firstRow.locator('td[data-dg-edit-cell="name"]').click();
     await firstRow.locator('td[data-dg-edit-cell="name"] input').waitFor();
+    await firstRow.locator(".dg-picker-option").first().waitFor();
+    assert.match(await firstRow.locator(".dg-picker-option").first().textContent(), /Фильтр.*W712.*Ост\.: 4/);
+    assert.match(await firstRow.locator(".dg-picker-option").nth(1).textContent(), /Фильтр пустой.*Нет/);
     await page.keyboard.press("Escape");
     assert.equal(await firstRow.locator('td[data-dg-edit-cell="name"] input').count(), 0);
     // Clicking open-card icon opens Product Card as a workspace tab; closing it and returning to receipt tab works cleanly

@@ -282,7 +282,31 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
         query: model[key] ? "" : el.value.trim(), date: model.date || localDate(), barcode: scan }, controller.signal);
       if (controller.signal.aborted || !wrap.isConnected) return;
       if (scan && items.length === 1) { choose(items[0]); return; }
-      list.replaceChildren(...items.map(item => button([item.name, item.article].filter(Boolean).join(" · "), () => choose(item))));
+      const ordered = key === "productId"
+        ? [...items].sort((a, b) => {
+          const aIn = typeof a?.stock === "number" && a.stock > 0 ? 0 : 1;
+          const bIn = typeof b?.stock === "number" && b.stock > 0 ? 0 : 1;
+          return aIn - bIn;
+        })
+        : items;
+      list.replaceChildren(...ordered.map(item => {
+        if (key === "productId" && typeof item.stock === "number") {
+          const btn = node("button", undefined, "btn dg-picker-option");
+          btn.type = "button";
+          const main = node("span", undefined, "dg-picker-option__main");
+          main.append(node("span", item.name, "dg-picker-option__name"));
+          if (item.article) main.append(node("span", `Арт. ${item.article}`, "dg-picker-option__meta"));
+          const stockBadge = node(
+            "span",
+            item.stock > 0 ? `Ост.: ${qtyFmt.format(item.stock)}` : "Нет",
+            item.stock > 0 ? "dg-picker-option__stock is-in" : "dg-picker-option__stock is-out",
+          );
+          btn.append(main, stockBadge);
+          btn.onclick = () => choose(item);
+          return btn;
+        }
+        return button([item.name, item.article].filter(Boolean).join(" · "), () => choose(item));
+      }));
       if (!items.length) list.textContent = "Ничего не найдено";
     } catch (error) { if (!controller.signal.aborted) list.textContent = error.message; }
   };
