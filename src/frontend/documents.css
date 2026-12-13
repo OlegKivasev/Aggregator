@@ -1915,11 +1915,11 @@ html.desktop-workspace .dg-shell {
   padding-inline: 6px !important;
 }
 .dg-price-pct.is-up {
-  color: #b45309;
+  color: #15803d;
   font-weight: 600;
 }
 .dg-price-pct.is-down {
-  color: #15803d;
+  color: #dc2626;
   font-weight: 600;
 }
 .dg-price-pct.is-new {
