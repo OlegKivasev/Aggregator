@@ -2005,6 +2005,13 @@ export function bootstrapReceipts(section) {
     let lastScannedRowRef = null;
     let lastScannedTimer = null;
     let editorRowMap = new Map();
+    let activeCellEditor = null;
+    const closeActiveCellEditor = (commit = true) => {
+      if (!activeCellEditor) return;
+      const ed = activeCellEditor;
+      activeCellEditor = null;
+      ed.finish(commit);
+    };
 
     const syncEditorRowSelection = () => {
       for (const [tr, rowObj] of editorRowMap) {
@@ -2198,7 +2205,7 @@ export function bootstrapReceipts(section) {
           label: "Карточка товара",
           icon: BOX_ICON_PATHS,
           run: () => {
-            const linkBtn = tr?.querySelector?.(".dg-product-link");
+            const linkBtn = tr?.querySelector?.(".dg-ed-open-card, .dg-product-link");
             linkBtn?.click();
           },
         });
@@ -2261,6 +2268,12 @@ export function bootstrapReceipts(section) {
         if (!rowCtxMenu.hidden) {
           event.preventDefault();
           closeRowCtxMenu();
+          return;
+        }
+        if (activeCellEditor) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeActiveCellEditor(false);
           return;
         }
         if (addingInlineRow) {
@@ -2364,11 +2377,16 @@ export function bootstrapReceipts(section) {
       targetTr?.scrollIntoView({ block: "nearest" });
       if (fromScan) {
         // Keep focus OUT of numeric price/qty inputs so consecutive scans never type digits into Цена!
+        closeActiveCellEditor(true);
         if (document.activeElement instanceof HTMLElement && form.contains(document.activeElement)) {
           document.activeElement.blur();
         }
       } else if (!existing) {
-        targetTr?.querySelector("input[data-key=price]")?.select();
+        selectedRows.clear();
+        selectedRows.add(targetRow);
+        selectedRowRef = targetRow;
+        syncEditorRowSelection();
+        targetTr?.querySelector('td[data-dg-edit-cell="price"]')?.click();
       }
     }
 
@@ -2544,6 +2562,7 @@ export function bootstrapReceipts(section) {
         ...(model.editable ? [{ key: "act", label: "", width: 38, align: "center", resizable: false, className: "dg-ed-act" }] : []),
       ];
 
+      closeActiveCellEditor(true);
       const { tableEl: t, tbody: body } = createDataGridTable("receipt-editor", editorCols, "dg-table--editor");
       editorRowMap = new Map();
       const frag = document.createDocumentFragment();
@@ -2655,16 +2674,103 @@ export function bootstrapReceipts(section) {
 
         const cName = tr.insertCell();
         cName.className = "dg-ed-name";
+        cName.dataset.dgEditCell = "name";
         cName.title = row.name;
-        if (row.productId && !row.service) {
-          const cardBtn = productCardButton(
-            { id: row.productId, name: row.name, article: row.article || "" },
-            catalogueUrl({ id: row.productId }),
-          );
-          cardBtn.classList.add("dg-product-link");
-          cName.append(cardBtn);
-        } else {
-          cName.textContent = row.name;
+        let openCardBtn = null;
+
+        const paintNameDisplay = () => {
+          cName.classList.remove("dg-cell-editing", "dg-inline-add-cell");
+          cName.title = row.name;
+          cName.replaceChildren();
+          const wrap = node("div", undefined, "dg-ed-name-wrap");
+          if (row.productId && !row.service) {
+            const cardBtn = productCardButton(
+              { id: row.productId, name: row.name, article: row.article || "" },
+              catalogueUrl({ id: row.productId }),
+            );
+            openCardBtn = cardBtn;
+            if (model.editable) {
+              cardBtn.className = "dg-ed-open-card";
+              cardBtn.textContent = "";
+              cardBtn.title = "Открыть карточку товара";
+              cardBtn.setAttribute("aria-label", `Открыть карточку: ${row.name}`);
+              cardBtn.append(svgIcon(["M6 3.5h6.5V10", "M12.5 3.5 5 11", "M11 12.5H3.5V5"], "dg-icon"));
+              cardBtn.addEventListener("click", (e) => e.stopPropagation());
+              wrap.append(node("span", row.name, "dg-ed-name-text"), cardBtn);
+            } else {
+              cardBtn.classList.add("dg-product-link");
+              wrap.append(cardBtn);
+            }
+          } else {
+            openCardBtn = null;
+            wrap.append(node("span", row.name, "dg-ed-name-text"));
+          }
+          cName.append(wrap);
+        };
+        paintNameDisplay();
+
+        const startNameEdit = () => {
+          if (!model.editable) return;
+          if (activeCellEditor?.td === cName) return;
+          closeActiveCellEditor(true);
+          cName.classList.add("dg-cell-editing", "dg-inline-add-cell");
+          let finished = false;
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            if (activeCellEditor?.td === cName) activeCellEditor = null;
+            paintNameDisplay();
+          };
+          const replacePicker = picker({
+            purchasing: true,
+            model,
+            key: row.service ? "serviceId" : "productId",
+            placeholder: row.service ? "Выберите услугу…" : "Введите название, артикул или штрихкод…",
+            barcode: !row.service,
+            onSelect(item) {
+              if (!item) return;
+              finished = true;
+              if (activeCellEditor?.td === cName) activeCellEditor = null;
+              if (item.id !== row.productId) {
+                row.line = 0;
+                row.productId = item.id;
+                row.name = item.name;
+                row.article = item.article || "";
+                delete row.total;
+                markDirty();
+              }
+              renderRows();
+            },
+          });
+          const pickInput = replacePicker.querySelector("input");
+          pickInput.value = row.name || "";
+          pickInput.setAttribute("aria-label", "Наименование");
+          pickInput.classList.add("dg-cell-input", "dg-cell-input--name");
+          pickInput.addEventListener("keydown", (e) => {
+            if (e.key === "Tab") {
+              e.preventDefault();
+              finish();
+              stepCellEditor(tr, "name", e.shiftKey ? -1 : 1);
+            }
+          });
+          replacePicker.addEventListener("focusout", () => {
+            setTimeout(() => {
+              if (!finished && !replacePicker.contains(document.activeElement)) finish();
+            }, 140);
+          });
+          activeCellEditor = { row, key: "name", td: cName, finish };
+          cName.replaceChildren(replacePicker);
+          pickInput.focus();
+          pickInput.select();
+        };
+
+        if (model.editable) {
+          cName.classList.add("dg-cell-editable");
+          cName.addEventListener("click", (event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (event.target.closest(".dg-ed-open-card") || event.target.closest(".doc-picker")) return;
+            startNameEdit();
+          });
         }
 
         const cArt = tr.insertCell();
@@ -2684,24 +2790,125 @@ export function bootstrapReceipts(section) {
           cArt.append(node("span", "—", "dg-empty-cell"));
         }
 
-        const inputRefs = {};
+        const cellDisplays = {};
         const numKeys = showDiscount ? ["quantity", "price", "discount"] : ["quantity", "price"];
-        for (const key of numKeys) {
-          const el = input("number", row[key], v => {
-            row[key] = v === "" ? NaN : Number(v);
-            delete row.total;
-            update("field");
-          }, true);
+        const formatCellVal = (key) => {
+          if (key === "quantity") return Number.isFinite(Number(row.quantity)) ? qtyFmt.format(Number(row.quantity)) : "—";
+          if (key === "price") return Number.isFinite(Number(row.price)) ? money.format(Number(row.price)) : "—";
+          if (key === "discount") return Number.isFinite(Number(row.discount)) ? qtyFmt.format(Number(row.discount)) : "0";
+          const [s] = tax(row);
+          return Number.isFinite(s) ? money.format(s) : "—";
+        };
+        const editableOrder = ["name", ...numKeys, "sum"];
+        const stepCellEditor = (curTr, curKey, dir) => {
+          const pos = editableOrder.indexOf(curKey);
+          if (pos < 0) return;
+          const nextPos = pos + dir;
+          if (nextPos >= 0 && nextPos < editableOrder.length) {
+            curTr.querySelector(`td[data-dg-edit-cell="${editableOrder[nextPos]}"]`)?.click();
+            return;
+          }
+          const siblingTr = dir > 0 ? curTr.nextElementSibling : curTr.previousElementSibling;
+          if (siblingTr?.dataset?.dgRow === "1") {
+            const targetKey = dir > 0 ? editableOrder[1] : editableOrder[editableOrder.length - 1];
+            siblingTr.querySelector(`td[data-dg-edit-cell="${targetKey}"]`)?.click();
+          }
+        };
+
+        const openNumericEditor = (cell, key) => {
+          if (!model.editable) return;
+          if (activeCellEditor?.td === cell) return;
+          closeActiveCellEditor(true);
+          cell.classList.add("dg-cell-editing");
+
+          const snapshot = {
+            quantity: row.quantity,
+            price: row.price,
+            discount: row.discount,
+            total: row.total,
+          };
+          const initialRaw = key === "sum"
+            ? (() => { const [s] = tax(row); return Number.isFinite(s) ? String(s) : ""; })()
+            : (Number.isFinite(Number(row[key])) ? String(row[key]) : "");
+
+          let finished = false;
+          const el = input("number", initialRaw, v => {
+            if (key === "sum") {
+              const entered = v === "" ? NaN : Number(v);
+              const qty = Number(row.quantity);
+              const factor = 1 - (Number(row.discount) || 0) / 100;
+              if (Number.isFinite(entered) && entered >= 0 && qty > 0 && factor > 0) {
+                const rate = row.rate || 0;
+                const base = (model.vat && !model.vatIncluded && rate > 0) ? (entered / (1 + rate / 100)) : entered;
+                row.price = amount(base / (qty * factor));
+                delete row.total;
+                update("sum");
+              }
+            } else {
+              row[key] = v === "" ? NaN : Number(v);
+              delete row.total;
+              update("field");
+            }
+          }, key !== "sum");
+
           el.dataset.key = key;
-          el.className = "dg-cell-input";
-          el.setAttribute("aria-label", ({ quantity: "Количество", price: "Цена", discount: "Скидка" })[key]);
+          el.className = `dg-cell-input dg-cell-input--inline${key === "sum" ? " dg-cell-input--sum" : ""}`;
+          el.setAttribute("aria-label", ({ quantity: "Количество", price: "Цена", discount: "Скидка", sum: "Сумма" })[key]);
           el.step = key === "quantity" ? "0.001" : "0.01";
-          el.min = key === "quantity" ? "0.001" : key === "price" ? "0" : "-1000";
+          el.min = key === "quantity" ? "0.001" : (key === "price" || key === "sum") ? "0" : "-1000";
           if (key === "discount") el.max = "100";
-          inputRefs[key] = el;
+
+          const finish = (commit = true) => {
+            if (finished) return;
+            finished = true;
+            if (activeCellEditor?.td === cell) activeCellEditor = null;
+            if (!commit) {
+              row.quantity = snapshot.quantity;
+              row.price = snapshot.price;
+              row.discount = snapshot.discount;
+              if (snapshot.total !== undefined) row.total = snapshot.total;
+              else delete row.total;
+            }
+            cell.classList.remove("dg-cell-editing");
+            update("commit");
+          };
+
+          el.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              finish(true);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              finish(false);
+            } else if (e.key === "Tab") {
+              e.preventDefault();
+              finish(true);
+              stepCellEditor(tr, key, e.shiftKey ? -1 : 1);
+            }
+          });
+          el.addEventListener("blur", () => finish(true));
+
+          activeCellEditor = { row, key, td: cell, finish };
+          cell.replaceChildren(el);
+          el.focus();
+          el.select();
+        };
+
+        for (const key of numKeys) {
           const cell = tr.insertCell();
-          cell.className = "dg-ed-num dg-cell-has-input";
-          cell.append(el);
+          cell.className = `dg-ed-num dg-align-right${model.editable ? " dg-cell-editable" : ""}`;
+          cell.dataset.dgEditCell = key;
+          cell.setAttribute("aria-label", ({ quantity: "Количество", price: "Цена", discount: "Скидка" })[key]);
+          cell.textContent = formatCellVal(key);
+          cellDisplays[key] = cell;
+          if (model.editable) {
+            cell.addEventListener("click", (event) => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+              if (event.target.closest("input")) return;
+              openNumericEditor(cell, key);
+            });
+          }
         }
 
         const taxCell = model.vat ? tr.insertCell() : null;
@@ -2710,38 +2917,28 @@ export function bootstrapReceipts(section) {
         const [initSum, initVat] = tax(row);
         if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(initVat);
 
-        let sumInput = null;
+        sumCell.className = `dg-ed-sum dg-align-right dg-ed-sum-val${model.editable ? " dg-cell-editable" : ""}`;
+        sumCell.dataset.dgEditCell = "sum";
+        sumCell.setAttribute("aria-label", "Сумма");
+        sumCell.textContent = Number.isFinite(initSum) ? money.format(initSum) : "—";
+        cellDisplays.sum = sumCell;
         if (model.editable) {
-          sumCell.className = "dg-ed-sum dg-cell-has-input";
-          sumInput = input("number", Number.isFinite(initSum) ? String(initSum) : "", v => {
-            const entered = v === "" ? NaN : Number(v);
-            const qty = Number(row.quantity);
-            const factor = 1 - (Number(row.discount) || 0) / 100;
-            if (Number.isFinite(entered) && entered >= 0 && qty > 0 && factor > 0) {
-              const rate = row.rate || 0;
-              const base = (model.vat && !model.vatIncluded && rate > 0) ? (entered / (1 + rate / 100)) : entered;
-              row.price = amount(base / (qty * factor));
-              delete row.total;
-              if (inputRefs.price) inputRefs.price.value = String(row.price);
-              update("sum");
-            }
-          }, false);
-          sumInput.dataset.key = "sum";
-          sumInput.className = "dg-cell-input dg-cell-input--sum";
-          sumInput.setAttribute("aria-label", "Сумма");
-          sumInput.step = "0.01";
-          sumInput.min = "0";
-          sumCell.append(sumInput);
-        } else {
-          sumCell.className = "dg-ed-sum dg-align-right dg-ed-sum-val";
-          sumCell.textContent = Number.isFinite(initSum) ? money.format(initSum) : "—";
+          sumCell.addEventListener("click", (event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (event.target.closest("input")) return;
+            openNumericEditor(sumCell, "sum");
+          });
         }
 
         const update = (source = "field") => {
           const [sum, vat] = tax(row);
-          if (sumInput) {
-            if (source !== "sum") sumInput.value = Number.isFinite(sum) ? String(sum) : "";
-          } else {
+          for (const k of numKeys) {
+            const c = cellDisplays[k];
+            if (c && activeCellEditor?.td !== c) {
+              c.textContent = formatCellVal(k);
+            }
+          }
+          if (activeCellEditor?.td !== sumCell || source === "commit") {
             sumCell.textContent = Number.isFinite(sum) ? money.format(sum) : "—";
           }
           if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(vat);
@@ -2841,6 +3038,7 @@ export function bootstrapReceipts(section) {
     form.onsubmit = async event => {
       event.preventDefault();
       if (form.inert || !model.editable || !event.submitter) return;
+      closeActiveCellEditor(true);
       const action = event.submitter.textContent;
       const { date, partyId, contractId, organizationId, warehouseId, supplierOrderId, customerOrderId = "", incomingNumber, incomingDate, comment, upd } = model;
       if (!warehouseId || !organizationId) {

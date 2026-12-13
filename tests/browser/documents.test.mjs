@@ -147,25 +147,42 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await form.locator(".dg-doc-form").count(), 0);
     assert.equal(await form.locator("tbody tr.is-selected").count(), 1);
     await firstCell.dblclick();
-    await form.getByLabel("Количество").waitFor();
+    await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().waitFor();
+    // 1C spreadsheet style: resting rows have ZERO visible <input> boxes inside the table!
+    assert.equal(await form.locator(".dg-table--editor tbody input").count(), 0);
     // Separate tab created under Приходные накладные [2], no "Сканер готов" pill, mobile camera scan hidden on desktop
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__count').textContent(), "2");
     assert.equal(await form.locator(".dg-scanner-pill").count(), 0);
     assert.equal(await form.locator(".dg-mobile-scan-btn").isHidden(), true);
-    // Скидка, % column is hidden when no row has a discount; Сумма is editable and recalculates Цена
+    // Скидка, % column is hidden when no row has a discount; click-to-edit Кол-во and Сумма recalculates Цена
     assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "Скидка" }).count(), 0);
-    await form.getByLabel("Количество").fill("5");
-    await form.getByLabel("Сумма").fill("500");
-    assert.equal(await form.getByLabel("Цена").inputValue(), "100");
-    // Clicking product name opens Product Card as a workspace tab; closing it and returning to receipt tab works cleanly
-    await form.locator(".dg-product-link").first().click();
+    const editCell = async (rowLoc, key, value) => {
+      await rowLoc.locator(`td[data-dg-edit-cell="${key}"]`).click();
+      const inp = rowLoc.locator(`td[data-dg-edit-cell="${key}"] input`);
+      await inp.waitFor();
+      await inp.fill(value);
+      await inp.press("Enter");
+    };
+    const firstRow = form.locator(".dg-table--editor tbody tr[data-dg-row]").first();
+    await editCell(firstRow, "quantity", "5");
+    await editCell(firstRow, "sum", "500");
+    assert.equal((await firstRow.locator('td[data-dg-edit-cell="price"]').textContent()).replace(/\s/g, " "), "100,00");
+    // Clicking Наименование opens inline product picker to replace product; Escape restores cleanly
+    await firstRow.locator('td[data-dg-edit-cell="name"]').click();
+    await firstRow.locator('td[data-dg-edit-cell="name"] input').waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await firstRow.locator('td[data-dg-edit-cell="name"] input').count(), 0);
+    // Clicking open-card icon opens Product Card as a workspace tab; closing it and returning to receipt tab works cleanly
+    await firstRow.locator(".dg-ed-open-card").click();
     await page.locator("dialog.product-card[open]").waitFor();
     await page.keyboard.press("Alt+w");
     await page.locator("dialog.product-card[open]").waitFor({ state: "detached" });
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__main').click();
+    await page.mouse.move(700, 10);
+    await page.locator("#dw-tab-group-popover").waitFor({ state: "hidden" }).catch(() => {});
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().waitFor();
     // Right-click menu on goods row: Скопировать, Переместить вверх/вниз, Переименовать (F2), Удалить + Click/Ctrl+Click selection with amber highlight
-    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click();
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().locator("td").first().click();
     await page.mouse.move(0, 0);
     const selBg = await form.locator(".dg-table--editor tbody tr[data-dg-row].is-selected td").first().evaluate(el => getComputedStyle(el).backgroundColor);
     assert.equal(selBg, "rgb(253, 230, 138)");
@@ -175,24 +192,24 @@ test("Приходные накладные, создание заказов и 
     // Ctrl+Click selects both rows
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().locator("td").first().click({ modifiers: ["Control"] });
     assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row].is-selected").count(), 2);
-    // Change second row price to 200 and move it up -> first row should now have price 200
-    await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).getByLabel("Цена").fill("200");
+    // Change second row price to 200 and move it up -> first row should now have price 200,00
+    await editCell(form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1), "price", "200");
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).locator("td").first().click();
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).click({ button: "right" });
     await form.locator(".dg-ctx-menu").getByText("Переместить вверх", { exact: true }).click();
-    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().getByLabel("Цена").inputValue(), "200");
+    assert.equal((await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().locator('td[data-dg-edit-cell="price"]').textContent()).replace(/\s/g, " "), "200,00");
     // Delete the moved duplicate row via context menu
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click({ button: "right" });
     await form.locator(".dg-ctx-menu").getByText("Удалить", { exact: true }).click();
     assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 1);
     // F2 quick rename dialog on selected goods row updates name/article in-place
-    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click();
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().locator("td").first().click();
     await page.keyboard.press("F2");
     await page.locator("#nomenclature-quick-edit-dialog[open]").waitFor();
     await page.locator("#nqe-name").fill("Фильтр масляный");
     await page.locator("#nqe-submit").click();
     await page.locator("#nomenclature-quick-edit-dialog[open]").waitFor({ state: "detached" });
-    assert.equal(await form.locator(".dg-product-link").first().textContent(), "Фильтр масляный");
+    assert.equal(await form.locator(".dg-ed-name-text").first().textContent(), "Фильтр масляный");
     await page.locator(".cart-toast:not([hidden]) .cart-toast__close").click().catch(() => {});
     // Unsaved changes close button (×) shows styled in-app dialog (NOT native browser confirm)
     await form.locator(".dg-doc-close-btn").click();
@@ -210,7 +227,7 @@ test("Приходные накладные, создание заказов и 
     await form.getByRole("button", { name: "+ Добавить услугу" }).click();
     await form.locator(".dg-tab", { hasText: "Услуги (0)" }).waitFor();
     await form.locator(".dg-tab", { hasText: "Товары (1)" }).click();
-    assert.equal(await form.getByLabel("Количество").inputValue(), "5");
+    assert.equal((await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="quantity"]').textContent()).trim(), "5");
     await form.getByText("Записать", { exact: true }).click();
     await form.getByText("Записано в 1С").waitFor();
     assert.equal(calls.at(-1).version, "first");
@@ -233,16 +250,16 @@ test("Приходные накладные, создание заказов и 
     await page.keyboard.press("F7");
     for (const ch of "1234567890123") await page.keyboard.press(ch);
     await page.keyboard.press("Enter");
-    await form.getByLabel("Цена").waitFor();
-    assert.equal(await form.getByLabel("Количество").inputValue(), "1");
-    // User enters Цена = 56 and LEAVES cursor inside Цена, then scans barcode #2 -> Цена MUST stay 56 and qty MUST become 2!
-    await form.getByLabel("Цена").fill("56");
-    await form.getByLabel("Цена").focus();
+    await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().waitFor();
+    assert.equal((await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="quantity"]').textContent()).trim(), "1");
+    // User clicks Цена, types 56, and LEAVES cursor inside active Цена input, then scans barcode #2 -> Цена MUST stay 56 and qty MUST become 2!
+    await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"]').click();
+    await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"] input').fill("56");
     await page.keyboard.press("F7");
     for (const ch of "1234567890123") await page.keyboard.press(ch);
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelector('#receipts-function [aria-label="Количество"]')?.value === "2");
-    assert.equal(await form.getByLabel("Цена").inputValue(), "56");
+    await page.waitForFunction(() => document.querySelector('#receipts-function td[data-dg-edit-cell="quantity"]')?.textContent?.trim() === "2");
+    assert.equal((await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"]').textContent()).replace(/\s/g, " "), "56,00");
     await form.getByText("Провести", { exact: true }).click();
     await form.getByText(/Проведено в 1С · В заказ-наряд добавлено поз\.: 1/).waitFor();
     assert.equal(calls.at(-1).post, true);
