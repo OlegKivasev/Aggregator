@@ -5,6 +5,27 @@ import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomencla
 
 const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const pctFmt = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
+const SHARED_CLIPBOARD_KEY = "aggregator_order_clipboard_v1";
+function readSharedClipboard() {
+  try {
+    const raw = window.localStorage?.getItem(SHARED_CLIPBOARD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
+    if (parsed.itemType !== "goods" && parsed.itemType !== "work") return null;
+    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function writeSharedClipboard(payload) {
+  try {
+    window.localStorage?.setItem(SHARED_CLIPBOARD_KEY, JSON.stringify(payload));
+    window.dispatchEvent(new CustomEvent("aggregator-clipboard-changed"));
+  } catch { /* ignore */ }
+}
 const localDate = () => {
   const now = new Date();
   return new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
@@ -1125,12 +1146,21 @@ export function bootstrapReceipts(section) {
     addFact("Склад", item.warehouse);
     addFact("Организация", item.organization);
     addFact("Сумма", `${money.format(item.total)} ₽`, "dg-inspector__sum");
+    if (item.posted && !item.deletionMark) {
+      addFact("Цены", item.pricesSet === false ? "Не установлены" : "Установлены", item.pricesSet === false ? "dg-inspector__price-warn" : "dg-inspector__price-ok");
+    }
 
     const openBtn = node("button", "Открыть накладную", "dg-btn dg-btn--outline dg-inspector__open");
     openBtn.type = "button";
     openBtn.onclick = () => load(false, item.id);
 
     frag.append(head, dl, openBtn);
+    if (item.posted && !item.deletionMark && item.pricesSet === false) {
+      const setPricesBtn = node("button", "Установить цены", "dg-btn dg-btn--warn dg-inspector__open");
+      setPricesBtn.type = "button";
+      setPricesBtn.onclick = () => { void startPriceSettingFromReceipt(item.id); };
+      frag.append(setPricesBtn);
+    }
     inspectorBody.replaceChildren(frag);
   }
   renderInspector(null);
@@ -1469,6 +1499,20 @@ export function bootstrapReceipts(section) {
       disabled: !canUnpost,
       onClick: () => runBatchAction("unpost", ids),
     });
+
+    if (items.length === 1 && !item.deletionMark) {
+      addSep();
+      addItem({
+        label: "Создать на основании → Установка цен",
+        icon: ["M2.5 8.5 8.5 2.5h5v5l-6 6Z", "M10.5 5.5h.01"],
+        onClick: () => { void startPriceSettingFromReceipt(item.id); },
+      });
+      addItem({
+        label: "Связанные документы",
+        icon: ["M3 3h4v3H3Z", "M9 6.5h4v3H9Z", "M9 11h4v3H9Z", "M5 6v6.5h4", "M5 8h4"],
+        onClick: () => { void openRelatedDocsDialog(item.id, `Приходная накладная № ${item.number || ""}`); },
+      });
+    }
 
     // Quick find & copy from clicked cell
     const colKey = clickedCell?.dataset?.dgCell || "";
@@ -1856,8 +1900,16 @@ export function bootstrapReceipts(section) {
         const cParty = row.insertCell();
         cParty.className = "dg-col-party";
         cParty.dataset.dgCell = "party";
-        cParty.textContent = item.party || "—";
         cParty.title = item.party || "";
+        if (item.posted && !item.deletionMark && item.pricesSet === false) {
+          const wrap = node("span", undefined, "dg-party-cell-wrap");
+          const badge = node("span", "Нет цен", "dg-price-warn-badge");
+          badge.title = "Цены по этой приходной ещё не установлены — откройте накладную или нажмите ПКМ → Установка цен";
+          wrap.append(node("span", item.party || "—", "dg-party-cell-text"), badge);
+          cParty.append(wrap);
+        } else {
+          cParty.textContent = item.party || "—";
+        }
 
         const cWh = row.insertCell();
         cWh.className = "dg-col-warehouse";
@@ -1991,6 +2043,52 @@ export function bootstrapReceipts(section) {
       cmdLeft.append(node("span", "Только просмотр", "dg-pill dg-pill--readonly"));
     }
 
+    // "Создать на основании ▾" dropdown + "Связанные документы" tree button (matching 1C toolbar)
+    let baseMenuEl = null;
+    const closeBaseMenu = () => { if (baseMenuEl) baseMenuEl.hidden = true; };
+    const priceStatusChip = node("button", "", "dg-price-status-chip");
+    priceStatusChip.type = "button";
+    priceStatusChip.hidden = true;
+
+    if (saved.documentId) {
+      const baseWrap = node("div", undefined, "dg-dropdown");
+      const baseBtn = node("button", undefined, "dg-btn dg-btn--outline dg-base-btn");
+      baseBtn.type = "button";
+      baseBtn.append(node("span", "Создать на основании"), svgIcon(["M4.5 6.5 8 10l3.5-3.5"], "dg-btn__icon"));
+      baseMenuEl = node("div", undefined, "dg-dropdown__menu");
+      baseMenuEl.setAttribute("role", "menu");
+      baseMenuEl.hidden = true;
+      const setPricesMenuItem = node("button", undefined, "dg-ctx-menu__item");
+      setPricesMenuItem.type = "button";
+      setPricesMenuItem.setAttribute("role", "menuitem");
+      setPricesMenuItem.append(
+        svgIcon(["M2.5 8.5 8.5 2.5h5v5l-6 6Z", "M10.5 5.5h.01"], "dg-ctx-menu__icon"),
+        node("span", "Установка цен", "dg-ctx-menu__label"),
+      );
+      setPricesMenuItem.onclick = () => {
+        closeBaseMenu();
+        void startPriceSettingFromReceipt(saved.documentId);
+      };
+      baseMenuEl.append(setPricesMenuItem);
+      baseBtn.onclick = (e) => {
+        e.stopPropagation();
+        baseMenuEl.hidden = !baseMenuEl.hidden;
+      };
+      baseWrap.append(baseBtn, baseMenuEl);
+
+      const relatedBtn = node("button", undefined, "dg-btn dg-btn--outline dg-related-btn");
+      relatedBtn.type = "button";
+      relatedBtn.title = "Связанные документы";
+      relatedBtn.setAttribute("aria-label", "Связанные документы");
+      relatedBtn.append(svgIcon(["M3 3h4v3H3Z", "M9 6.5h4v3H9Z", "M9 11h4v3H9Z", "M5 6v6.5h4", "M5 8h4"], "dg-btn__icon"));
+      relatedBtn.onclick = () => {
+        closeBaseMenu();
+        void openRelatedDocsDialog(saved.documentId, `Приходная накладная № ${model.number}`);
+      };
+
+      cmdLeft.append(baseWrap, relatedBtn, priceStatusChip);
+    }
+
     if (model.editable) {
       for (const action of ["Провести и закрыть", "Записать", "Провести"]) {
         if (model.posted && action === "Записать") continue;
@@ -2006,6 +2104,38 @@ export function bootstrapReceipts(section) {
     closeDocBtn.onclick = () => { void closeTab(targetKey, false); };
     cmdRight.append(closeDocBtn);
     commands.append(cmdLeft, cmdRight);
+
+    // Prominent "Цены не установлены" alert bar inside posted receipt without posted Установка цен
+    const priceAlertBar = node("div", undefined, "dg-price-alert");
+    priceAlertBar.hidden = true;
+    const priceAlertText = node("span", "Цены по этой приходной накладной ещё не установлены", "dg-price-alert__text");
+    const priceAlertBtn = node("button", "Установить цены", "dg-btn dg-btn--warn dg-price-alert__btn");
+    priceAlertBtn.type = "button";
+    priceAlertBtn.onclick = () => { if (saved.documentId) void startPriceSettingFromReceipt(saved.documentId); };
+    priceAlertBar.append(
+      svgIcon(["M8 2.5 14 13H2L8 2.5Z", "M8 6.5v3", "M8 11.2h.01"], "dg-price-alert__icon"),
+      priceAlertText,
+      priceAlertBtn,
+    );
+
+    const syncReceiptPriceBanner = () => {
+      const showWarn = Boolean(saved.documentId && model.posted && model.editable && model.pricesSet === false);
+      priceAlertBar.hidden = !showWarn;
+      if (saved.documentId && model.priceDocId) {
+        priceStatusChip.hidden = false;
+        priceStatusChip.className = model.priceDocPosted
+          ? "dg-price-status-chip is-posted"
+          : "dg-price-status-chip is-draft";
+        priceStatusChip.textContent = model.priceDocPosted
+          ? `Цены установлены · № ${model.priceDocNumber || "—"}`
+          : `Черновик цен · № ${model.priceDocNumber || "—"}`;
+        priceStatusChip.title = "Открыть документ «Установка цен»";
+        priceStatusChip.onclick = () => { void openPriceSetting({ priceDocId: model.priceDocId }); };
+      } else {
+        priceStatusChip.hidden = true;
+      }
+    };
+    syncReceiptPriceBanner();
 
     const markDirty = () => {
       if (!tabDirty) {
@@ -2083,7 +2213,123 @@ export function bootstrapReceipts(section) {
     const secondaryTabBtn = node("button", "+ Добавить услугу", "dg-btn dg-btn--outline");
     secondaryTabBtn.type = "button";
     secondaryTabBtn.hidden = true;
-    toolbarActions.append(mobileScanBtn, primaryAddBtn, secondaryTabBtn);
+
+    // 1C-style Copy & Paste toolbar buttons sharing clipboard with Work Orders & Customer Orders
+    const copyRowsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-clip-btn");
+    copyRowsBtn.type = "button";
+    copyRowsBtn.title = "Копировать выделенные строки (в буфер обмена для приходных и заказов)";
+    copyRowsBtn.setAttribute("aria-label", "Копировать строки");
+    copyRowsBtn.append(svgIcon(["M5.5 5.5h7v8h-7Z", "M3.5 10.5v-7h7"], "dg-btn__icon"));
+
+    const pasteRowsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-clip-btn");
+    pasteRowsBtn.type = "button";
+    pasteRowsBtn.title = "Вставить строки из буфера обмена";
+    pasteRowsBtn.setAttribute("aria-label", "Вставить строки");
+    const pasteCountBadge = node("span", "", "dg-clip-badge");
+    pasteCountBadge.hidden = true;
+    pasteRowsBtn.append(svgIcon(["M5 3.5h6v2H5Z", "M4 4.5H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"], "dg-btn__icon"), pasteCountBadge);
+
+    const syncClipboardButtons = () => {
+      const targetType = service ? "work" : "goods";
+      const clip = readSharedClipboard();
+      const compat = clip && clip.itemType === targetType ? clip : null;
+      pasteRowsBtn.disabled = !model.editable || !compat;
+      pasteCountBadge.hidden = !compat;
+      if (compat) {
+        pasteCountBadge.textContent = String(compat.items.length);
+        pasteRowsBtn.title = `Вставить из буфера (${compat.items.length} поз.${compat.sourceNumber ? ` из № ${compat.sourceNumber}` : ""})`;
+      } else {
+        pasteRowsBtn.title = "Вставить строки из буфера обмена (буфер пуст)";
+      }
+      const selCount = model.rows.filter(r => r.service === service && selectedRows.has(r)).length;
+      copyRowsBtn.classList.toggle("is-active", selCount > 0);
+      copyRowsBtn.title = selCount > 0
+        ? `Копировать выделенные строки (${selCount}) в буфер обмена`
+        : "Копировать выделенные строки в буфер обмена (выделите строки кликом)";
+    };
+    copyRowsBtn.onclick = () => {
+      const picked = model.rows.filter(r => r.service === service && selectedRows.has(r) && r.productId);
+      const source = picked.length ? picked : model.rows.filter(r => r.service === service && r.productId);
+      if (!source.length) {
+        message.textContent = "Нет строк для копирования.";
+        message.dataset.tone = "error";
+        return;
+      }
+      const targetType = service ? "work" : "goods";
+      const copied = source.map(r => (service ? {
+        itemType: "work",
+        productId: r.productId,
+        name: r.name,
+        quantity: Number(r.quantity) || 1,
+        price: Number(r.price) || 0,
+        performerId: "",
+        performerName: "",
+      } : {
+        itemType: "goods",
+        productId: r.productId,
+        name: r.name,
+        article: r.article || "",
+        stock: null,
+        quantity: Number(r.quantity) || 1,
+        price: Number(r.price) || 0,
+        discountPercent: Number(r.discount) || 0,
+        discountAmount: 0,
+        priceFromSupplierOrder: false,
+      }));
+      writeSharedClipboard({
+        version: 1,
+        itemType: targetType,
+        copiedAt: new Date().toISOString(),
+        sourceDocumentId: saved.documentId || "",
+        sourceNumber: model.number || "",
+        items: copied,
+      });
+      syncClipboardButtons();
+      message.textContent = `Скопировано строк: ${copied.length} (можно вставить в другую приходную или заказ).`;
+      message.dataset.tone = "success";
+    };
+    pasteRowsBtn.onclick = () => {
+      if (!model.editable) return;
+      const clip = readSharedClipboard();
+      const targetType = service ? "work" : "goods";
+      if (!clip || clip.itemType !== targetType || !clip.items.length) return;
+      if (model.rows.length + clip.items.length > 1000) {
+        message.textContent = "Достигнут предел в 1000 строк.";
+        message.dataset.tone = "error";
+        return;
+      }
+      const inserted = [];
+      for (const it of clip.items) {
+        if (!it.productId) continue;
+        const rowObj = {
+          service,
+          line: 0,
+          productId: it.productId,
+          name: it.name || "Без наименования",
+          article: it.article || "",
+          quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+          price: Number(it.price) >= 0 ? Number(it.price) : 0,
+          discount: 0,
+        };
+        model.rows.push(rowObj);
+        inserted.push(rowObj);
+      }
+      if (!inserted.length) {
+        message.textContent = "В буфере нет позиций с номенклатурой 1С.";
+        message.dataset.tone = "error";
+        return;
+      }
+      selectedRows.clear();
+      for (const r of inserted) selectedRows.add(r);
+      selectedRowRef = inserted[inserted.length - 1];
+      markDirty();
+      renderRows();
+      message.textContent = `Вставлено строк из буфера: ${inserted.length}.`;
+      message.dataset.tone = "success";
+    };
+    const onClipboardChanged = () => syncClipboardButtons();
+
+    toolbarActions.append(copyRowsBtn, pasteRowsBtn, mobileScanBtn, primaryAddBtn, secondaryTabBtn);
     panelToolbar.append(filterWrap, toolbarActions);
 
     const scanMatchesBar = node("div", undefined, "dg-scan-matches");
@@ -2107,6 +2353,7 @@ export function bootstrapReceipts(section) {
       for (const [tr, rowObj] of editorRowMap) {
         tr.classList.toggle("is-selected", selectedRows.has(rowObj));
       }
+      syncClipboardButtons();
     };
 
     const getOrderedSelectedRows = (fallbackRow = null) => {
@@ -2349,6 +2596,9 @@ export function bootstrapReceipts(section) {
       if (!rowCtxMenu.hidden && !rowCtxMenu.contains(event.target)) {
         closeRowCtxMenu();
       }
+      if (baseMenuEl && !baseMenuEl.hidden && !baseMenuEl.parentElement.contains(event.target)) {
+        closeBaseMenu();
+      }
     };
     const onEditorDocKeyDown = (event) => {
       if (activeTabKey !== targetKey || !form.isConnected || form.inert) return;
@@ -2358,6 +2608,11 @@ export function bootstrapReceipts(section) {
         if (!rowCtxMenu.hidden) {
           event.preventDefault();
           closeRowCtxMenu();
+          return;
+        }
+        if (baseMenuEl && !baseMenuEl.hidden) {
+          event.preventDefault();
+          closeBaseMenu();
           return;
         }
         if (activeCellEditor) {
@@ -2419,11 +2674,17 @@ export function bootstrapReceipts(section) {
     const attachEditorShortcuts = () => {
       document.addEventListener("pointerdown", onEditorDocPointerDown, true);
       document.addEventListener("keydown", onEditorDocKeyDown, true);
+      window.addEventListener("storage", onClipboardChanged);
+      window.addEventListener("aggregator-clipboard-changed", onClipboardChanged);
+      syncClipboardButtons();
     };
     const detachEditorShortcuts = () => {
       closeRowCtxMenu();
+      closeBaseMenu();
       document.removeEventListener("pointerdown", onEditorDocPointerDown, true);
       document.removeEventListener("keydown", onEditorDocKeyDown, true);
+      window.removeEventListener("storage", onClipboardChanged);
+      window.removeEventListener("aggregator-clipboard-changed", onClipboardChanged);
     };
     function addOrIncrementProduct(item, fromScan = false) {
       if (model.rows.length >= 1000) {
@@ -3125,11 +3386,12 @@ export function bootstrapReceipts(section) {
       }
 
       paintEditorTable();
+      syncClipboardButtons();
       totals();
     }
 
     fields.append(headerWrap, docSection, footer);
-    form.append(commands, message, fields, rowCtxMenu);
+    form.append(commands, priceAlertBar, message, fields, rowCtxMenu);
     viewport.addEventListener("scroll", closeRowCtxMenu, { passive: true });
     form.oninput = form.onchange = event => {
       if (filterWrap.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
@@ -3215,6 +3477,14 @@ export function bootstrapReceipts(section) {
       },
       activate: () => { armScanner(); attachEditorShortcuts(); },
       deactivate: () => { disarmScanner(); detachEditorShortcuts(); },
+      onPriceDocSaved: (pDoc) => {
+        if (!pDoc) return;
+        model.priceDocId = pDoc.priceDocId || model.priceDocId;
+        model.priceDocNumber = pDoc.number || model.priceDocNumber;
+        model.priceDocPosted = Boolean(pDoc.posted);
+        if (pDoc.posted) model.pricesSet = true;
+        syncReceiptPriceBanner();
+      },
       destroy: () => {
         disarmScanner();
         detachEditorShortcuts();
@@ -3223,6 +3493,706 @@ export function bootstrapReceipts(section) {
     };
     openTabs.set(targetKey, tabEntry);
     renderRows();
+    activateTab(targetKey);
+  }
+
+  // --- 8. Related Documents Tree Modal ("Связанные документы" like 1C) ---
+  async function openRelatedDocsDialog(receiptId, receiptTitle) {
+    const dialog = node("dialog", undefined, "dg-confirm-dialog dg-related-dialog");
+    const head = node("header", undefined, "dg-confirm-dialog__head");
+    const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    head.append(node("h3", `Связанные документы · ${receiptTitle || ""}`.trim(), "dg-confirm-dialog__title"), closeBtn);
+
+    const body = node("div", undefined, "dg-related-body");
+    body.append(node("div", "Загрузка связанных документов из 1С…", "dg-related-state"));
+    const actions = node("footer", undefined, "dg-confirm-dialog__actions");
+    const okBtn = node("button", "Закрыть", "dg-btn dg-btn--outline");
+    okBtn.type = "button";
+    actions.append(okBtn);
+
+    const finish = () => {
+      if (dialog.open) dialog.close();
+      dialog.remove();
+    };
+    closeBtn.onclick = finish;
+    okBtn.onclick = finish;
+    dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
+
+    dialog.append(head, body, actions);
+    document.body.append(dialog);
+    dialog.showModal();
+
+    try {
+      const { items } = await api(true, { operation: "relatedDocs", documentId: receiptId });
+      if (!dialog.isConnected) return;
+      if (!items?.length) {
+        body.replaceChildren(node("div", "Связанные документы не найдены.", "dg-related-state"));
+        return;
+      }
+      const table = node("table", undefined, "dg-related-table");
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      for (const h of ["Документ", "Сумма", "Контрагент", "Организация", "Комментарий"]) {
+        const th = node("th", h);
+        if (h === "Сумма") th.className = "dg-align-right";
+        htr.append(th);
+      }
+      thead.append(htr);
+      const tb = document.createElement("tbody");
+      for (const it of items) {
+        const tr = document.createElement("tr");
+        if (it.current) tr.classList.add("is-current");
+        if (it.openable) tr.classList.add("is-openable");
+        const cDoc = tr.insertCell();
+        cDoc.className = "dg-related-doc-cell";
+        cDoc.style.paddingLeft = `${10 + (it.level || 0) * 20}px`;
+        cDoc.append(
+          postedStatusIcon(it.posted, it.deletionMark),
+          it.openable
+            ? (() => {
+              const link = node("button", it.title, "dg-related-link");
+              link.type = "button";
+              link.onclick = () => {
+                finish();
+                if (it.kind === "priceSetting") {
+                  void openPriceSetting({ priceDocId: it.id });
+                } else if (it.kind === "workOrder") {
+                  window.__aggregatorRepairsBridge?.openWorkOrder({ documentId: it.id, number: "", date: it.date, vehicleName: it.party });
+                } else if (it.kind === "customerOrder") {
+                  window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
+                }
+              };
+              return link;
+            })()
+            : node("span", it.title, it.current ? "dg-related-current-label" : ""),
+        );
+        const cSum = tr.insertCell();
+        cSum.className = "dg-align-right";
+        cSum.textContent = it.sum ? `${money.format(it.sum)} ₽` : "";
+        tr.insertCell().textContent = it.party || "";
+        tr.insertCell().textContent = it.organization || "";
+        const cCom = tr.insertCell();
+        cCom.className = "dg-related-comment";
+        cCom.textContent = it.comment || "";
+        tb.append(tr);
+      }
+      table.append(thead, tb);
+      body.replaceChildren(table);
+    } catch (error) {
+      if (dialog.isConnected) {
+        body.replaceChildren(node("div", error.message || "Не удалось загрузить связанные документы.", "dg-related-state is-error"));
+      }
+    }
+  }
+
+  // --- 9. Price Setting ("Установка цен" on basis of Приходная накладная) ---
+  function choosePriceModeDialog({ shopCount, orderCount, totalCount }) {
+    return new Promise((resolve) => {
+      const dialog = node("dialog", undefined, "dg-confirm-dialog dg-price-mode-dialog");
+      const head = node("header", undefined, "dg-confirm-dialog__head");
+      const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", "Закрыть");
+      head.append(node("h3", "Установка цен", "dg-confirm-dialog__title"), closeBtn);
+
+      const body = node(
+        "div",
+        `В приходной накладной есть товары для заказов покупателей (${orderCount}) и товары для магазина (${shopCount}). На какие товары установить цены?`,
+        "dg-confirm-dialog__body",
+      );
+      const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-price-mode-actions");
+
+      let settled = false;
+      const finish = (choice) => {
+        if (settled) return;
+        settled = true;
+        if (dialog.open) dialog.close();
+        dialog.remove();
+        resolve(choice);
+      };
+
+      const shopBtn = node("button", `Только товары в магазине (${shopCount})`, "dg-btn dg-btn--outline");
+      shopBtn.type = "button";
+      shopBtn.onclick = () => finish("shop");
+
+      const allBtn = node("button", `Все товары (${totalCount})`, "dg-btn dg-btn--primary");
+      allBtn.type = "button";
+      allBtn.onclick = () => finish("all");
+
+      const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--ghost");
+      cancelBtn.type = "button";
+      cancelBtn.onclick = () => finish(null);
+
+      closeBtn.onclick = () => finish(null);
+      dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+      dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(null); });
+
+      actions.append(cancelBtn, shopBtn, allBtn);
+      dialog.append(head, body, actions);
+      document.body.append(dialog);
+      dialog.showModal();
+      allBtn.focus();
+    });
+  }
+
+  async function startPriceSettingFromReceipt(receiptId) {
+    if (!receiptId) return;
+    try {
+      const check = await api(true, { operation: "pricePrepare", receiptId, mode: "check" });
+      if (check.needsModeChoice) {
+        const chosen = await choosePriceModeDialog(check);
+        if (!chosen) return;
+        const prepared = await api(true, { operation: "pricePrepare", receiptId, mode: chosen });
+        openPriceSettingTab(prepared);
+        return;
+      }
+      openPriceSettingTab(check);
+    } catch (error) {
+      await dgConfirmDialog({
+        title: "Установка цен",
+        text: error.message || "Не удалось подготовить установку цен.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+    }
+  }
+
+  async function openPriceSetting({ priceDocId }) {
+    if (!priceDocId) return;
+    const existingKey = `price:${priceDocId}`;
+    if (openTabs.has(existingKey)) {
+      activateTab(existingKey);
+      return;
+    }
+    try {
+      const prepared = await api(true, { operation: "pricePrepare", priceDocId, mode: "all" });
+      openPriceSettingTab(prepared);
+    } catch (error) {
+      await dgConfirmDialog({
+        title: "Установка цен",
+        text: error.message || "Не удалось открыть установку цен.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+    }
+  }
+
+  function openPriceSettingTab(prepared, success = "", replaceTabKey = null) {
+    const pd = prepared.priceDoc;
+    if (!pd) return;
+    const targetKey = prepared.priceDocId ? `price:${prepared.priceDocId}` : (replaceTabKey || `price-new:${++newTabSeq}`);
+    if (replaceTabKey && openTabs.has(replaceTabKey)) {
+      openTabs.get(replaceTabKey).destroy();
+      openTabs.delete(replaceTabKey);
+    } else if (!replaceTabKey && prepared.priceDocId && openTabs.has(targetKey)) {
+      activateTab(targetKey);
+      return;
+    }
+
+    let tabDirty = !prepared.priceDocId;
+    const model = {
+      priceDocId: prepared.priceDocId || "",
+      version: prepared.version || "",
+      number: pd.number || "",
+      date: pd.date || localDate(),
+      posted: Boolean(pd.posted),
+      editable: pd.editable !== false,
+      comment: pd.comment || "",
+      baseReceiptId: pd.baseReceiptId || "",
+      baseReceiptTitle: pd.baseReceiptTitle || "",
+      purchasePriceTypeId: pd.purchasePriceTypeId,
+      priceTypes: pd.priceTypes || [],
+      rows: (pd.rows || []).map(r => ({
+        ...r,
+        cells: (r.cells || []).map(c => ({ ...c })),
+      })),
+    };
+
+    const form = node("form", undefined, "dg-shell dg-doc-form doc-form dg-price-doc");
+    const commands = node("header", undefined, "dg-toolbar dg-doc-toolbar");
+    const cmdLeft = node("div", undefined, "dg-toolbar__left");
+    const cmdRight = node("div", undefined, "dg-toolbar__right");
+
+    const backBtn = node("button", "← К списку", "dg-btn dg-btn--ghost");
+    backBtn.type = "button";
+    backBtn.onclick = () => {
+      if (isDesktopWorkspace()) showList();
+      else void closeTab(targetKey, false);
+    };
+
+    const docHeading = node("h3", model.priceDocId ? `Установка цен № ${model.number}` : "Установка цен (создание)", "dg-doc-title");
+    const statusPill = node(
+      "span",
+      model.priceDocId ? (model.posted ? "Проведена" : "Не проведена") : "Новый документ",
+      model.priceDocId ? (model.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft") : "dg-pill dg-pill--new",
+    );
+    cmdLeft.append(backBtn, docHeading, statusPill);
+
+    if (model.editable) {
+      for (const action of ["Провести и закрыть", "Записать", "Провести"]) {
+        if (model.posted && action === "Записать") continue;
+        const submit = node("button", action, action === "Провести и закрыть" ? "dg-btn dg-btn--primary" : "dg-btn dg-btn--outline");
+        submit.type = "submit";
+        cmdRight.append(submit);
+      }
+    }
+    const closeDocBtn = node("button", "×", "dg-btn dg-btn--ghost dg-doc-close-btn");
+    closeDocBtn.type = "button";
+    closeDocBtn.title = "Закрыть установку цен (Alt+W)";
+    closeDocBtn.setAttribute("aria-label", "Закрыть установку цен");
+    closeDocBtn.onclick = () => { void closeTab(targetKey, false); };
+    cmdRight.append(closeDocBtn);
+    commands.append(cmdLeft, cmdRight);
+
+    const markDirty = () => {
+      if (!tabDirty) {
+        tabDirty = true;
+        notifyTabsChanged();
+      }
+    };
+
+    const message = node("div", success, "dg-banner");
+    message.setAttribute("role", "status");
+    if (success) message.dataset.tone = "success";
+
+    const fields = node("fieldset", undefined, "dg-doc-body");
+    fields.disabled = !model.editable;
+
+    // Compact 1C header: Дата + Основание (clickable back to receipt)
+    const headerWrap = node("div", undefined, "dg-doc-header dg-price-header");
+    const headerGrid = node("div", undefined, "doc-grid dg-doc-header-grid");
+    const dateInput = input("datetime-local", model.date, v => {
+      model.date = v.length === 16 ? v + ":00" : v;
+      markDirty();
+    }, true);
+    dateInput.step = 1;
+    headerGrid.append(field("Дата", dateInput));
+
+    if (model.baseReceiptTitle) {
+      const baseWrap = node("div", undefined, "dg-price-base-field");
+      if (model.baseReceiptId) {
+        const baseLink = node("button", model.baseReceiptTitle, "dg-related-link");
+        baseLink.type = "button";
+        baseLink.onclick = () => { void load(false, model.baseReceiptId); };
+        baseWrap.append(baseLink);
+      } else {
+        baseWrap.textContent = model.baseReceiptTitle;
+      }
+      headerGrid.append(field("Основание", baseWrap));
+    }
+    headerWrap.append(headerGrid);
+
+    const docSection = node("div", undefined, "dg-doc-section");
+    const tabs = node("nav", undefined, "dg-tabs");
+    const tabBtn = node("button", undefined, "dg-tab");
+    tabBtn.type = "button";
+    tabBtn.setAttribute("aria-pressed", "true");
+    const tabCountSpan = node("span", `Товары (${model.rows.length})`);
+    tabBtn.append(svgIcon(BOX_ICON_PATHS, "dg-tab__icon"), tabCountSpan);
+    tabs.append(tabBtn);
+
+    const panelToolbar = node("div", undefined, "dg-panel-toolbar");
+    const filterWrap = node("div", undefined, "dg-panel-toolbar__filter");
+    let rowFilterQuery = "";
+    const rowFilterInput = input("search", "", value => {
+      rowFilterQuery = value;
+      paintPriceTable();
+    });
+    rowFilterInput.placeholder = "Поиск по товарам в установке цен…";
+    filterWrap.append(rowFilterInput);
+    panelToolbar.append(filterWrap);
+
+    const viewport = node("div", undefined, "dg-scroll dg-doc-scroll");
+    docSection.append(tabs, panelToolbar, viewport);
+
+    const footer = node("footer", undefined, "dg-footer dg-doc-footer");
+    const commentInput = input("text", model.comment, value => { model.comment = value; markDirty(); });
+    commentInput.placeholder = "Комментарий к установке цен…";
+    const commentWrap = node("label", undefined, "dg-doc-comment");
+    commentWrap.append(node("span", "Комментарий"), commentInput);
+    const summaryTotal = node("strong", `Позиций: ${model.rows.length}`, "dg-doc-total");
+    footer.append(commentWrap, summaryTotal);
+
+    const selectedPriceRows = new Set();
+    let priceRowMap = new Map();
+    let selectedPriceRowRef = null;
+    let activePriceCell = null;
+    const closeActivePriceCell = (commit = true) => {
+      if (!activePriceCell) return;
+      const ed = activePriceCell;
+      activePriceCell = null;
+      ed.finish(commit);
+    };
+    const syncPriceRowSelection = () => {
+      for (const [elTr, rowObj] of priceRowMap) {
+        elTr.classList.toggle("is-selected", selectedPriceRows.has(rowObj));
+      }
+    };
+    const onPriceDocKeyDown = (event) => {
+      if (activeTabKey !== targetKey || !form.isConnected || form.inert) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (event.key === "F2" && !event.ctrlKey && !event.metaKey && !event.altKey && canQuickEditNomenclature()) {
+        const hovered = viewport.querySelector("tbody tr[data-dg-row]:hover");
+        const row = (hovered && priceRowMap.get(hovered)) || selectedPriceRowRef;
+        if (!row?.productId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeActivePriceCell(true);
+        openQuickEditProductDialog(
+          { id: row.productId, name: row.name || "", article: row.article || "" },
+          {
+            onUpdated(updated) {
+              if (!updated) return;
+              for (const r of model.rows) {
+                if (r.productId === updated.id) {
+                  if (typeof updated.name === "string" && updated.name) r.name = updated.name;
+                  if (typeof updated.article === "string") r.article = updated.article;
+                }
+              }
+              paintPriceTable();
+            },
+          },
+        );
+      }
+    };
+
+    const formatPctChange = (oldPrice, newPrice) => {
+      if (!(newPrice > 0)) return { text: "", cls: "" };
+      if (!(oldPrice > 0)) return { text: "новая", cls: "is-new" };
+      const diff = ((newPrice - oldPrice) / oldPrice) * 100;
+      if (Math.abs(diff) < 0.05) return { text: "", cls: "" };
+      return { text: `${pctFmt.format(diff)}%`, cls: diff > 0 ? "is-up" : "is-down" };
+    };
+
+    const recalcTimers = new WeakMap();
+    const triggerRowRecalc = (row, rowCellsMap) => {
+      clearTimeout(recalcTimers.get(row));
+      if (!(row.purchasePrice > 0)) return;
+      const t = setTimeout(async () => {
+        try {
+          const { cells } = await api(true, {
+            operation: "priceRecalc",
+            productId: row.productId,
+            purchasePrice: row.purchasePrice,
+          });
+          if (!form.isConnected) return;
+          for (const updatedCell of cells || []) {
+            const target = row.cells.find(c => c.typeId === updatedCell.typeId);
+            if (target) target.price = updatedCell.price;
+            const domRefs = rowCellsMap.get(updatedCell.typeId);
+            if (domRefs) {
+              const oldP = target?.oldPrice ?? 0;
+              const pct = formatPctChange(oldP, updatedCell.price);
+              domRefs.pctTd.textContent = pct.text;
+              domRefs.pctTd.className = `dg-price-pct dg-align-right${pct.cls ? ` ${pct.cls}` : ""}`;
+              if (activePriceCell?.td !== domRefs.valTd) {
+                domRefs.valTd.textContent = updatedCell.price > 0 ? money.format(updatedCell.price) : "";
+              }
+            }
+          }
+        } catch { /* keep previous values on transient error */ }
+      }, 220);
+      recalcTimers.set(row, t);
+    };
+
+    function paintPriceTable() {
+      closeActivePriceCell(true);
+      tabCountSpan.textContent = `Товары (${model.rows.length})`;
+      summaryTotal.textContent = `Позиций: ${model.rows.length}`;
+      const needle = rowFilterQuery.trim().toLocaleLowerCase("ru-RU");
+      const visible = needle
+        ? model.rows.filter(r =>
+          (r.name && r.name.toLocaleLowerCase("ru-RU").includes(needle))
+          || (r.article && r.article.toLocaleLowerCase("ru-RU").includes(needle)))
+        : model.rows;
+
+      const table = node("table", undefined, "dg-table dg-table--editor dg-price-table");
+      const thead = document.createElement("thead");
+      const r1 = document.createElement("tr");
+      const r2 = document.createElement("tr");
+
+      const addFixedTh = (label, cls, w) => {
+        const th = node("th", label, cls);
+        th.rowSpan = 2;
+        if (w) th.style.width = `${w}px`;
+        r1.append(th);
+      };
+      addFixedTh("№", "dg-ed-index dg-align-center", 40);
+      addFixedTh("Номенклатура", "dg-ed-name dg-price-col-name");
+      addFixedTh("Артикул", "dg-ed-article", 140);
+
+      for (const pt of model.priceTypes) {
+        const thGroup = node("th", pt.name, `dg-price-th-group${pt.isPurchase ? " is-purchase" : ""}`);
+        thGroup.colSpan = 2;
+        r1.append(thGroup);
+        const thPct = node("th", "% изм.", `dg-price-th-sub dg-align-right${pt.isPurchase ? " is-purchase" : ""}`);
+        thPct.style.width = "64px";
+        const thNew = node("th", "Цена новая", `dg-price-th-sub dg-align-right${pt.isPurchase ? " is-purchase" : ""}`);
+        thNew.style.width = "96px";
+        r2.append(thPct, thNew);
+      }
+      if (model.editable) addFixedTh("", "dg-ed-act", 36);
+      thead.append(r1, r2);
+
+      const body = document.createElement("tbody");
+      priceRowMap = new Map();
+      const frag = document.createDocumentFragment();
+
+      visible.forEach((row, index) => {
+        const tr = document.createElement("tr");
+        tr.dataset.dgRow = "1";
+        if (selectedPriceRows.has(row)) tr.classList.add("is-selected");
+        priceRowMap.set(tr, row);
+        tr.addEventListener("click", (e) => {
+          if (e.target.closest(".dg-row-remove") || e.target.closest(".dg-ed-open-card")) return;
+          if (e.ctrlKey || e.metaKey) {
+            if (selectedPriceRows.has(row)) selectedPriceRows.delete(row);
+            else selectedPriceRows.add(row);
+            selectedPriceRowRef = row;
+          } else {
+            selectedPriceRows.clear();
+            selectedPriceRows.add(row);
+            selectedPriceRowRef = row;
+          }
+          syncPriceRowSelection();
+        });
+
+        const cIdx = tr.insertCell();
+        cIdx.className = "dg-ed-index dg-align-center";
+        cIdx.textContent = String(index + 1);
+
+        const cName = tr.insertCell();
+        cName.className = "dg-ed-name";
+        cName.title = row.name;
+        const nameWrap = node("div", undefined, "dg-ed-name-wrap");
+        const nameText = node("span", row.name, "dg-ed-name-text");
+        if (row.isOrderItem) {
+          nameText.append(node("span", "Под заказ", "dg-price-order-tag"));
+        }
+        const cardBtn = productCardButton(
+          { id: row.productId, name: row.name, article: row.article || "" },
+          catalogueUrl({ id: row.productId }),
+        );
+        cardBtn.className = "dg-ed-open-card";
+        cardBtn.textContent = "";
+        cardBtn.title = "Открыть карточку товара";
+        cardBtn.setAttribute("aria-label", `Открыть карточку: ${row.name}`);
+        cardBtn.append(svgIcon(["M6 3.5h6.5V10", "M12.5 3.5 5 11", "M11 12.5H3.5V5"], "dg-icon"));
+        cardBtn.addEventListener("click", (e) => e.stopPropagation());
+        nameWrap.append(nameText, cardBtn);
+        cName.append(nameWrap);
+
+        const cArt = tr.insertCell();
+        cArt.className = "dg-ed-article";
+        if (row.article) {
+          const copyBtn = node("button", row.article, "dg-copy-article");
+          copyBtn.type = "button";
+          copyBtn.onclick = async () => {
+            if (await copyText(row.article)) {
+              copyBtn.classList.add("is-copied");
+              setTimeout(() => copyBtn.classList.remove("is-copied"), 900);
+            }
+          };
+          cArt.append(copyBtn);
+        } else {
+          cArt.append(node("span", "—", "dg-empty-cell"));
+        }
+
+        const rowCellsMap = new Map();
+        for (const pt of model.priceTypes) {
+          const cellData = row.cells.find(c => c.typeId === pt.id) || { typeId: pt.id, oldPrice: 0, price: pt.isPurchase ? row.purchasePrice : 0 };
+          const pct = formatPctChange(cellData.oldPrice, cellData.price);
+
+          const cPct = tr.insertCell();
+          cPct.className = `dg-price-pct dg-align-right${pct.cls ? ` ${pct.cls}` : ""}${pt.isPurchase ? " is-purchase" : ""}`;
+          cPct.textContent = pct.text;
+          if (cellData.oldPrice > 0) cPct.title = `Старая цена: ${money.format(cellData.oldPrice)} ₽`;
+
+          const cVal = tr.insertCell();
+          cVal.className = `dg-ed-num dg-align-right dg-price-val${pt.isPurchase ? " is-purchase" : ""}${model.editable && pt.isPurchase ? " dg-cell-editable" : ""}`;
+          if (pt.isPurchase) cVal.dataset.dgPriceInput = "purchase";
+          const syncPurchaseDisplay = () => {
+            const p = Number(row.purchasePrice);
+            cVal.classList.toggle("dg-cell-required", model.editable && !(p > 0) && activePriceCell?.td !== cVal);
+            cVal.textContent = p > 0 ? money.format(p) : "";
+            const np = formatPctChange(cellData.oldPrice, p);
+            cPct.textContent = np.text;
+            cPct.className = `dg-price-pct dg-align-right${np.cls ? ` ${np.cls}` : ""} is-purchase`;
+          };
+          if (pt.isPurchase) {
+            syncPurchaseDisplay();
+          } else {
+            cVal.textContent = cellData.price > 0 ? money.format(cellData.price) : "";
+          }
+          if (cellData.oldPrice > 0) cVal.title = `Старая цена: ${money.format(cellData.oldPrice)} ₽`;
+          rowCellsMap.set(pt.id, { pctTd: cPct, valTd: cVal });
+
+          if (model.editable && pt.isPurchase) {
+            cVal.addEventListener("click", (e) => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest("input")) return;
+              if (activePriceCell?.td === cVal) return;
+              closeActivePriceCell(true);
+              cVal.classList.remove("dg-cell-required");
+              cVal.classList.add("dg-cell-editing");
+              const prevPrice = row.purchasePrice;
+              let done = false;
+              const el = input("number", prevPrice > 0 ? String(prevPrice) : "", v => {
+                const parsed = v === "" ? 0 : Number(v);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                  row.purchasePrice = amount(parsed);
+                  cellData.price = row.purchasePrice;
+                  markDirty();
+                  const np = formatPctChange(cellData.oldPrice, row.purchasePrice);
+                  cPct.textContent = np.text;
+                  cPct.className = `dg-price-pct dg-align-right${np.cls ? ` ${np.cls}` : ""} is-purchase`;
+                  triggerRowRecalc(row, rowCellsMap);
+                }
+              }, true);
+              el.className = "dg-cell-input dg-cell-input--inline";
+              el.setAttribute("aria-label", "Закупочная цена");
+              el.step = "0.01";
+              el.min = "0.01";
+              const finish = (commit = true) => {
+                if (done) return;
+                done = true;
+                if (activePriceCell?.td === cVal) activePriceCell = null;
+                if (!commit) {
+                  row.purchasePrice = prevPrice;
+                  cellData.price = prevPrice;
+                  triggerRowRecalc(row, rowCellsMap);
+                }
+                cVal.classList.remove("dg-cell-editing");
+                syncPurchaseDisplay();
+              };
+              el.addEventListener("keydown", (ke) => {
+                if (ke.key === "Enter") { ke.preventDefault(); finish(true); }
+                else if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(false); }
+              });
+              el.addEventListener("blur", () => finish(true));
+              activePriceCell = { td: cVal, finish };
+              cVal.replaceChildren(el);
+              el.focus();
+              el.select();
+            });
+          }
+        }
+
+        if (model.editable) {
+          const remove = node("button", "×", "dg-row-remove");
+          remove.type = "button";
+          remove.title = "Удалить товар из установки цен";
+          remove.setAttribute("aria-label", "Удалить " + row.name);
+          remove.onclick = () => {
+            model.rows.splice(model.rows.indexOf(row), 1);
+            markDirty();
+            paintPriceTable();
+          };
+          const cAct = tr.insertCell();
+          cAct.className = "dg-ed-act dg-align-center";
+          cAct.append(remove);
+        }
+
+        frag.append(tr);
+      });
+      body.append(frag);
+      table.append(thead, body);
+      if (!visible.length) {
+        viewport.replaceChildren(table, node("div", "Нет товаров для установки цен.", "dg-empty-table"));
+      } else {
+        viewport.replaceChildren(table);
+      }
+    }
+
+    fields.append(headerWrap, docSection, footer);
+    form.append(commands, message, fields);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (form.inert || !model.editable || !event.submitter) return;
+      closeActivePriceCell(true);
+      const action = event.submitter.textContent;
+      if (!model.rows.length) {
+        message.textContent = "Нет товаров для установки цен.";
+        message.dataset.tone = "error";
+        return;
+      }
+      if (model.rows.some(r => !(Number(r.purchasePrice) > 0))) {
+        message.textContent = "Укажите закупочную цену больше нуля для всех товаров.";
+        message.dataset.tone = "error";
+        return;
+      }
+      form.inert = true;
+      message.textContent = "Сохранение установки цен в 1С…";
+      message.dataset.tone = "loading";
+      try {
+        const result = await api(true, {
+          operation: "priceSave",
+          priceDocId: model.priceDocId || "",
+          version: model.version || "",
+          baseReceiptId: model.baseReceiptId || "",
+          date: model.date || localDate(),
+          comment: model.comment || "",
+          post: action !== "Записать",
+          rows: model.rows.map(r => ({ productId: r.productId, purchasePrice: Number(r.purchasePrice) })),
+        });
+        stale = true;
+        tabDirty = false;
+        // Notify open parent receipt tab & loaded list row immediately so "Нет цен" disappears!
+        if (model.baseReceiptId) {
+          if (openTabs.has(model.baseReceiptId)) {
+            openTabs.get(model.baseReceiptId).onPriceDocSaved?.({
+              priceDocId: result.priceDocId,
+              number: result.priceDoc?.number,
+              posted: result.priceDoc?.posted,
+            });
+          }
+          if (result.priceDoc?.posted) {
+            const listItem = loadedItems.find(x => x.id === model.baseReceiptId);
+            if (listItem) {
+              listItem.pricesSet = true;
+              const listRow = rowById.get(model.baseReceiptId);
+              listRow?.querySelector(".dg-price-warn-badge")?.remove();
+              if (activePreviewId === model.baseReceiptId) renderInspector(listItem);
+            }
+          }
+        }
+        if (action === "Провести и закрыть") {
+          await closeTab(targetKey, true);
+          status.textContent = `Установка цен № ${result.priceDoc?.number || ""} проведена в 1С.`.trim();
+          status.dataset.tone = "success";
+        } else {
+          openPriceSettingTab(result, result.priceDoc?.posted ? "Установка цен проведена в 1С" : "Установка цен записана в 1С", targetKey);
+        }
+      } catch (error) {
+        form.inert = false;
+        message.textContent = error.message;
+        message.dataset.tone = "error";
+      }
+    };
+
+    const tabEntry = {
+      key: targetKey,
+      form,
+      isDirty: () => tabDirty,
+      getMeta() {
+        const shortNum = model.number ? `Установка цен № ${model.number}` : "Установка цен (новая)";
+        const fullTitle = model.priceDocId ? `Установка цен № ${model.number}` : "Установка цен (создание)";
+        return {
+          key: targetKey,
+          title: shortNum,
+          fullTitle,
+          subtitle: model.baseReceiptTitle || formatShortDate(model.date),
+          isDirty: tabDirty,
+        };
+      },
+      activate: () => { document.addEventListener("keydown", onPriceDocKeyDown, true); },
+      deactivate: () => { document.removeEventListener("keydown", onPriceDocKeyDown, true); closeActivePriceCell(true); },
+      destroy: () => { document.removeEventListener("keydown", onPriceDocKeyDown, true); closeActivePriceCell(true); },
+    };
+    openTabs.set(targetKey, tabEntry);
+    paintPriceTable();
     activateTab(targetKey);
   }
 

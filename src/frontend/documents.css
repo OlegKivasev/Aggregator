@@ -1303,6 +1303,388 @@ html.desktop-workspace .dg-shell {
   background: #991b1b;
   border-color: #991b1b;
 }
+.dg-btn--warn {
+  background: #d97706;
+  border-color: #b45309;
+  color: #ffffff;
+}
+.dg-btn--warn:hover:not(:disabled) {
+  background: #b45309;
+  border-color: #92400e;
+}
+
+/* --- Price-Not-Set Indicators (List Badge, Inspector, Receipt Alert Banner & Chip) --- */
+.dg-party-cell-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dg-party-cell-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-price-warn-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid #f59e0b;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+.dg-inspector__price-warn {
+  color: #b45309 !important;
+  font-weight: 700 !important;
+}
+.dg-inspector__price-ok {
+  color: var(--dg-posted) !important;
+  font-weight: 700 !important;
+}
+
+.dg-dropdown {
+  position: relative;
+  display: inline-flex;
+}
+.dg-base-btn {
+  gap: 5px;
+}
+.dg-dropdown__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 95;
+  min-width: 210px;
+  padding: 5px;
+  border: 1px solid #b8c6d8;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dg-dropdown__menu[hidden] {
+  display: none;
+}
+.dg-related-btn {
+  width: 30px;
+  padding: 0;
+}
+.dg-price-status-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.dg-price-status-chip.is-posted {
+  background: var(--dg-posted-bg);
+  border-color: #a7f3d0;
+  color: var(--dg-posted);
+}
+.dg-price-status-chip.is-posted:hover {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+}
+.dg-price-status-chip.is-draft {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+.dg-price-status-chip.is-draft:hover {
+  background: #fde68a;
+  border-color: #f59e0b;
+}
+
+.dg-price-alert {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  background: #fffbeb;
+  border-bottom: 1px solid #f59e0b;
+  color: #78350f;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dg-price-alert[hidden] {
+  display: none;
+}
+.dg-price-alert__icon {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  color: #d97706;
+}
+.dg-price-alert__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dg-price-alert__btn {
+  height: 26px;
+  padding: 0 12px;
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+
+/* --- 1C-Style Copy & Paste Toolbar Buttons --- */
+.dg-clip-btn {
+  position: relative;
+  width: 30px;
+  padding: 0;
+}
+.dg-clip-btn.is-active {
+  border-color: var(--dg-primary-border);
+  background: var(--dg-primary-tint);
+  color: var(--dg-primary-hover);
+}
+.dg-clip-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--dg-primary);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.dg-clip-badge[hidden] {
+  display: none;
+}
+
+/* --- Related Documents Tree Modal ("Связанные документы") --- */
+.dg-related-dialog {
+  width: min(1020px, calc(100vw - 24px));
+}
+.dg-related-body {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  background: #ffffff;
+}
+.dg-related-state {
+  padding: 28px 18px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--dg-ink-muted);
+}
+.dg-related-state.is-error {
+  color: #b91c1c;
+}
+.dg-related-table {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dg-related-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 10px;
+  background: #e6ecf3;
+  border-bottom: 1px solid #bdcbd9;
+  border-right: 1px solid #d5dfe9;
+  color: #30455f;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+.dg-related-table th:last-child,
+.dg-related-table td:last-child {
+  border-right: 0;
+}
+.dg-related-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid #edf2f7;
+  color: var(--dg-ink);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.dg-related-table tbody tr:hover > td {
+  background: var(--dg-active-row);
+}
+.dg-related-table tbody tr.is-current > td {
+  background: #fef9c3;
+  font-weight: 700;
+}
+.dg-related-doc-cell {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  min-width: 340px;
+}
+.dg-related-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #155da2;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(21, 93, 162, 0.38);
+  text-underline-offset: 2px;
+}
+.dg-related-link:hover,
+.dg-related-link:focus-visible {
+  color: #0d4479;
+  text-decoration-color: #0d4479;
+  outline: none;
+}
+.dg-related-current-label {
+  font-weight: 700;
+  color: var(--dg-ink);
+}
+.dg-related-comment {
+  color: var(--dg-ink-muted);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Price Mode Choice Dialog --- */
+.dg-price-mode-dialog {
+  width: min(520px, calc(100vw - 24px));
+}
+.dg-price-mode-actions {
+  flex-wrap: wrap;
+}
+
+/* --- Price Setting Document ("Установка цен") --- */
+.dg-price-base-field {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 2px 2px;
+  font-size: 13px;
+}
+.dg-price-table {
+  width: 100%;
+  min-width: 820px;
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.dg-price-col-name {
+  min-width: 260px;
+}
+.dg-price-table thead tr:first-child th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 28px;
+  padding: 3px 8px;
+  border-bottom: 1px solid #bdcbd9;
+  border-right: 1px solid #bdcbd9;
+}
+.dg-price-table thead tr:nth-child(2) th {
+  position: sticky;
+  top: 28px;
+  z-index: 3;
+  height: 26px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  background: #edf2f7;
+  border-bottom: 1px solid #bdcbd9;
+  border-right: 1px solid #cbd5e1;
+}
+.dg-price-th-group {
+  text-align: center !important;
+  font-weight: 700 !important;
+  background: #e6ecf3 !important;
+}
+.dg-price-th-group.is-purchase {
+  background: #dce9f7 !important;
+  color: #164878 !important;
+}
+.dg-price-th-sub.is-purchase {
+  background: #e8f1fb !important;
+  color: #1e4b75 !important;
+}
+.dg-price-pct {
+  font-size: 12px !important;
+  color: var(--dg-ink-muted);
+  white-space: nowrap;
+  padding-inline: 6px !important;
+}
+.dg-price-pct.is-up {
+  color: #b45309;
+  font-weight: 600;
+}
+.dg-price-pct.is-down {
+  color: #15803d;
+  font-weight: 600;
+}
+.dg-price-pct.is-new {
+  color: #155da2;
+  font-size: 11px !important;
+  font-weight: 600;
+}
+.dg-price-val {
+  font-weight: 600;
+  white-space: nowrap;
+  padding-inline: 8px !important;
+}
+.dg-price-val.is-purchase,
+.dg-price-pct.is-purchase {
+  background: #f5f9fe;
+}
+.dg-price-table tbody tr:hover > td.is-purchase {
+  background: #e9f2fc;
+}
+.dg-price-table tbody tr.is-selected > td.is-purchase {
+  background: #fde68a;
+}
+.dg-price-val.is-purchase {
+  font-weight: 700;
+  color: var(--dg-ink);
+}
+.dg-price-order-tag {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: 1px;
+}
 .dg-doc-close-btn {
   width: 30px;
   padding: 0;

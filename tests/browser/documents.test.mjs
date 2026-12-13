@@ -25,6 +25,11 @@ test("Приходные накладные, создание заказов и 
     const id = "11111111-1111-4111-8111-111111111111";
     const id2 = "22222222-2222-4222-8222-222222222222";
     const znId = "33333333-3333-4333-8333-333333333333";
+    const priceDocId = "44444444-4444-4444-8444-444444444444";
+    const ptPurchase = "55555555-5555-4555-8555-555555555555";
+    const ptRetail = "66666666-6666-4666-8666-666666666666";
+    const ptRetail15 = "77777777-7777-4777-8777-777777777777";
+    let priceDocSaved = false;
     const todayLocal = (() => {
       const d = new Date();
       return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -32,7 +37,37 @@ test("Приходные накладные, создание заказов и 
     const doc = { editable: true, posted: true, incomingNumber: "Н-101", number: "235", date: "2026-12-11T15:40:00",
       party: "Поставщик", partyId: id, organizationId: id, warehouseId: id, contractId: id, organization: "ИП КИВАСЁВ",
       warehouse: "Основной склад (ИП КИВАСЁВ)", contract: "Основной договор", rows: [{ line: 1, name: "Фильтр", article: "W712", productId: id, price: 36, quantity: 4, service: false, discount: 0 }] };
-    const doc2 = { ...doc, id: id2, number: "236", date: `${todayLocal}T15:30:00`, incomingNumber: "Н-102", posted: false, deletionMark: false, total: 200 };
+    const doc2 = { ...doc, id: id2, number: "236", date: `${todayLocal}T15:30:00`, incomingNumber: "Н-102", posted: true, pricesSet: false, deletionMark: false, total: 200 };
+    const samplePriceTypes = [
+      { id: ptPurchase, name: "Закупочная цена", isPurchase: true, editable: true },
+      { id: ptRetail, name: "Розничная цена", isPurchase: false, editable: false },
+      { id: ptRetail15, name: "Розничная 15%", isPurchase: false, editable: false },
+    ];
+    const makePriceDoc = (posted, purchasePrice = 36) => ({
+      number: "502",
+      date: `${todayLocal}T16:00:00`,
+      posted,
+      editable: true,
+      comment: "",
+      baseReceiptId: id,
+      baseReceiptTitle: "Приходная накладная 235 от 11.12.2026",
+      purchasePriceTypeId: ptPurchase,
+      priceTypes: samplePriceTypes,
+      rows: [
+        {
+          productId: id,
+          name: "Фильтр масляный",
+          article: "W712",
+          purchasePrice,
+          isOrderItem: false,
+          cells: [
+            { typeId: ptPurchase, oldPrice: 36, price: purchasePrice },
+            { typeId: ptRetail, oldPrice: 80, price: Math.round(purchasePrice * 2.2) },
+            { typeId: ptRetail15, oldPrice: 40, price: Math.round(purchasePrice * 1.15) },
+          ],
+        },
+      ],
+    });
     const nativeDialogs = [];
     page.on("dialog", d => { nativeDialogs.push(d.message()); d.dismiss(); });
     const responses = {
@@ -87,11 +122,32 @@ test("Приходные накладные, создание заказов и 
                   : [{ id, name: "Фильтр", article: "W712", stock: 4 }],
           },
           save: {
-            document: { ...doc, ...job, number: "235", posted: Boolean(job.post) },
+            document: { ...doc, ...job, number: "235", posted: Boolean(job.post), pricesSet: priceDocSaved },
             documentId: id,
             version: "second",
             ...(job.customerOrderId ? { customerOrderUpdated: true, customerOrderAddedCount: (job.rows || []).length } : {}),
           },
+          relatedDocs: {
+            items: [
+              { id: znId, kind: "workOrder", title: "Заказ-наряд 2401 от 10.12.2026", date: "2026-12-10T10:00:00", sum: 144, party: "Клиент", organization: "ИП КИВАСЁВ", comment: "", posted: true, deletionMark: false, level: 0, current: false, openable: true },
+              { id, kind: "receipt", title: "Приходная накладная 235 (вх. Н-101) от 11.12.2026", date: doc.date, sum: 144, party: "Поставщик", organization: "ИП КИВАСЁВ", comment: "", posted: true, deletionMark: false, level: 1, current: true, openable: false },
+              ...(priceDocSaved ? [{ id: priceDocId, kind: "priceSetting", title: "Установка цен 502 от 13.12.2026", date: `${todayLocal}T16:00:00`, sum: 0, party: "", organization: "", comment: "", posted: true, deletionMark: false, level: 2, current: false, openable: true }] : []),
+            ],
+          },
+          pricePrepare: job.mode === "check"
+            ? { needsModeChoice: true, shopCount: 1, orderCount: 1, totalCount: 2 }
+            : { needsModeChoice: false, shopCount: 1, orderCount: 1, totalCount: 2, priceDocId: job.priceDocId || "", version: job.priceDocId ? "pv1" : "", priceDoc: makePriceDoc(Boolean(job.priceDocId), 36) },
+          priceRecalc: {
+            cells: [
+              { typeId: ptPurchase, price: Number(job.purchasePrice) || 0 },
+              { typeId: ptRetail, price: Math.round((Number(job.purchasePrice) || 0) * 2.2) },
+              { typeId: ptRetail15, price: Math.round((Number(job.purchasePrice) || 0) * 1.15) },
+            ],
+          },
+          priceSave: (() => {
+            if (job.operation === "priceSave") priceDocSaved = Boolean(job.post);
+            return { priceDocId, version: "pv2", priceDoc: makePriceDoc(Boolean(job.post), job.rows?.[0]?.purchasePrice || 50) };
+          })(),
         };
         return route.fulfill({ json: data[job.operation] });
       }
@@ -121,9 +177,10 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await form.getByRole("button", { name: "Показать ещё" }).count(), 0);
     await form.locator("tbody tr").nth(1).waitFor();
     assert.equal(calls.filter(x => x.operation === "list").length, 2);
-    // Past day shows DD.MM.YYYY, today shows HH:MM like in 1C
+    // Past day shows DD.MM.YYYY, today shows HH:MM like in 1C; posted receipt without prices shows amber "Нет цен" badge
     assert.equal(await form.locator("tbody tr").nth(0).locator('[data-dg-cell="date"]').textContent(), "11.12.2026");
     assert.equal(await form.locator("tbody tr").nth(1).locator('[data-dg-cell="date"]').textContent(), "15:30");
+    assert.equal(await form.locator("tbody tr").nth(1).locator(".dg-price-warn-badge").textContent(), "Нет цен");
     // Warehouse box icon quick goods preview (cached on repeat click, does not open editor)
     await form.locator("tbody tr").first().locator(".dg-box-btn").click();
     await form.locator(".dg-goods-popover__item").first().waitFor();
@@ -236,10 +293,57 @@ test("Приходные накладные, создание заказов и 
     await form.locator(".dg-tab", { hasText: "Услуги (0)" }).waitFor();
     await form.locator(".dg-tab", { hasText: "Товары (1)" }).click();
     assert.equal((await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="quantity"]').textContent()).trim(), "5");
+    // 1C Copy & Paste toolbar buttons share clipboard (aggregator_order_clipboard_v1) across receipts & orders
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().locator("td").first().click();
+    await form.getByRole("button", { name: "Копировать строки" }).click();
+    assert.equal(await form.locator(".dg-clip-badge").textContent(), "1");
+    await form.getByRole("button", { name: "Вставить строки" }).click();
+    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 2);
+    // Remove pasted row so count is back to 1 before saving
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).locator(".dg-row-remove").click();
+    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 1);
     await form.getByText("Записать", { exact: true }).click();
     await form.getByText("Записано в 1С").waitFor();
     assert.equal(calls.at(-1).version, "first");
     assert.equal(calls.at(-1).rows[0].quantity, 5);
+    // Post receipt -> amber "Цены по этой приходной накладной ещё не установлены" alert appears + Related Docs modal works + Create on Basis -> Установка цен
+    await form.getByText("Провести", { exact: true }).click();
+    await form.locator(".dg-price-alert").waitFor({ state: "visible" });
+    assert.match(await form.locator(".dg-price-alert").textContent(), /Цены по этой приходной накладной ещё не установлены/);
+    // Related documents tree dialog
+    await form.getByRole("button", { name: "Связанные документы" }).click();
+    await page.locator(".dg-related-dialog[open] .dg-related-table tbody tr").first().waitFor();
+    assert.equal(await page.locator(".dg-related-dialog .dg-related-table tbody tr").count(), 2);
+    await page.locator(".dg-related-dialog footer").getByRole("button", { name: "Закрыть", exact: true }).click();
+    await page.locator(".dg-related-dialog[open]").waitFor({ state: "detached" });
+    // Создать на основании ▾ -> Установка цен -> asks mode choice (Только товары в магазине vs Все товары) -> opens Установка цен tab
+    await form.getByText("Создать на основании", { exact: true }).click();
+    await form.locator(".dg-dropdown__menu").getByText("Установка цен", { exact: true }).click();
+    await page.locator(".dg-price-mode-dialog[open]").waitFor();
+    await page.locator(".dg-price-mode-dialog").getByRole("button", { name: /Только товары в магазине/ }).click();
+    await form.locator(".dg-price-table tbody tr").first().waitFor();
+    assert.equal(await form.locator(".dg-price-th-group").count(), 3);
+    // Click-to-edit Закупочная цена triggers priceRecalc and updates dependent Розничная цена & % изм.
+    await form.locator('.dg-price-table td[data-dg-price-input="purchase"]').first().click();
+    const pInp = form.locator('.dg-price-table td[data-dg-price-input="purchase"] input').first();
+    await pInp.waitFor();
+    await pInp.fill("50");
+    await pInp.press("Enter");
+    await page.waitForFunction(() => {
+      const cells = [...document.querySelectorAll("#receipts-function .dg-price-table tbody tr td.dg-price-val")];
+      return cells.some(td => td.textContent.replace(/\s/g, " ").trim() === "110,00");
+    });
+    assert.equal(calls.some(c => c.operation === "priceRecalc" && c.purchasePrice === 50), true);
+    // Провести и закрыть posts Установка цен and clears amber alert on the parent receipt tab!
+    await form.locator(".dg-price-doc").getByText("Провести и закрыть", { exact: true }).click();
+    await form.locator(".dg-price-doc").waitFor({ state: "detached" });
+    assert.equal(calls.some(c => c.operation === "priceSave" && c.post === true && c.rows[0].purchasePrice === 50), true);
+    // Switch back to receipt tab #235 and verify amber alert is gone & green status chip is visible
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"]').hover();
+    await page.locator('#dw-tab-group-popover').getByText(/Приходная № 235/).click();
+    await form.locator(".dg-price-status-chip.is-posted").waitFor({ state: "visible" });
+    assert.equal(await form.locator(".dg-price-alert").isHidden(), true);
+    assert.match(await form.locator(".dg-price-status-chip").textContent(), /Цены установлены · № 502/);
     // ← К списку keeps receipt tab open in desktop workspace; × closes it
     await form.getByText("← К списку").click();
     await form.locator("tbody tr").first().waitFor();

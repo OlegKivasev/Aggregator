@@ -818,5 +818,74 @@ test("Документы версии 38: права, выбор состоян�
     assert.equal(batchRes.status, 200);
     const batchPayload = await batchRes.json();
     assert.equal(batchPayload.updated[0].posted, false);
+
+    // Related docs + Price Setting operations (relatedDocs, pricePrepare, priceRecalc, priceSave)
+    const priceDocId = randomUUID();
+    const purchaseTypeId = randomUUID();
+    const retailTypeId = randomUUID();
+    const prodId = save.rows[0].productId;
+    const relRes = await exchange(
+      { operation: "relatedDocs", documentId },
+      {
+        documentId,
+        items: [
+          { id: documentId, kind: "receipt", title: "Приходная накладная 001 от 13.12.2026", date: "2026-12-13T12:00:00", sum: 144, party: "ООО", organization: "ИП", comment: "", posted: true, deletionMark: false, level: 0, current: true, openable: false },
+          { id: priceDocId, kind: "priceSetting", title: "Установка цен 502 от 13.12.2026", date: "2026-12-13T12:05:00", sum: 0, party: "", organization: "", comment: "", posted: true, deletionMark: false, level: 1, current: false, openable: true },
+        ],
+      },
+      "purchasing",
+    );
+    assert.equal(relRes.items.length, 2);
+    assert.equal(relRes.items[1].kind, "priceSetting");
+
+    const prepRes = await exchange(
+      { operation: "pricePrepare", receiptId: documentId, mode: "check" },
+      { needsModeChoice: true, shopCount: 1, orderCount: 1, totalCount: 2 },
+      "purchasing",
+    );
+    assert.equal(prepRes.needsModeChoice, true);
+    assert.equal(prepRes.shopCount, 1);
+
+    const recalcRes = await exchange(
+      { operation: "priceRecalc", productId: prodId, purchasePrice: 50 },
+      { cells: [{ typeId: purchaseTypeId, price: 50 }, { typeId: retailTypeId, price: 100 }] },
+      "purchasing",
+    );
+    assert.equal(recalcRes.cells[1].price, 100);
+
+    const priceDoc = {
+      number: "502",
+      date: "2026-12-13T12:05:00",
+      posted: true,
+      editable: true,
+      comment: "",
+      baseReceiptId: documentId,
+      baseReceiptTitle: "Приходная накладная 001",
+      purchasePriceTypeId: purchaseTypeId,
+      priceTypes: [
+        { id: purchaseTypeId, name: "Закупочная цена", isPurchase: true, editable: true },
+        { id: retailTypeId, name: "Розничная цена", isPurchase: false, editable: false },
+      ],
+      rows: [
+        {
+          productId: prodId,
+          name: "Эксцентрик",
+          article: "316",
+          purchasePrice: 50,
+          isOrderItem: false,
+          cells: [
+            { typeId: purchaseTypeId, oldPrice: 36, price: 50 },
+            { typeId: retailTypeId, oldPrice: 80, price: 100 },
+          ],
+        },
+      ],
+    };
+    const priceSaveRes = await exchange(
+      { operation: "priceSave", priceDocId: "", version: "", baseReceiptId: documentId, date: "2026-12-13T12:05:00", comment: "", post: true, rows: [{ productId: prodId, purchasePrice: 50 }] },
+      { priceDocId, version: "pv1", priceDoc },
+      "purchasing",
+    );
+    assert.equal(priceSaveRes.priceDocId, priceDocId);
+    assert.equal(priceSaveRes.priceDoc.posted, true);
   });
 });

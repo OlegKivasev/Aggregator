@@ -29,6 +29,7 @@ function readOrderClipboard() {
 function writeOrderClipboard(payload) {
   try {
     window.localStorage?.setItem(CLIPBOARD_STORAGE_KEY, JSON.stringify(payload));
+    window.dispatchEvent(new CustomEvent("aggregator-clipboard-changed"));
   } catch {
     // Ignore storage quota or private mode errors.
   }
@@ -236,6 +237,9 @@ export function createOrderEditorController({
       if (event.key === CLIPBOARD_STORAGE_KEY && !controller.signal.aborted) {
         onStateChanged?.();
       }
+    }, { signal: controller.signal });
+    window.addEventListener("aggregator-clipboard-changed", () => {
+      if (!controller.signal.aborted) onStateChanged?.();
     }, { signal: controller.signal });
   }
 
