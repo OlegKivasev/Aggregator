@@ -419,8 +419,8 @@ export function activateDesktopReceipt(key) {
 export function closeDesktopReceipt(key) {
   return desktopReceiptsBridge ? desktopReceiptsBridge.close(key) : Promise.resolve(true);
 }
-export function openRelatedDocsForDocument(documentId, title) {
-  return desktopReceiptsBridge?.openRelatedDocs?.(documentId, title);
+export function openRelatedDocsForDocument(documentId, title, options = {}) {
+  return desktopReceiptsBridge?.openRelatedDocs?.(documentId, title, options);
 }
 export function openNewReceiptFromDraft(receiptDraft) {
   return desktopReceiptsBridge?.openReceiptFromDraft?.(receiptDraft);
@@ -523,8 +523,8 @@ export function bootstrapReceipts(section) {
     close(key) {
       return closeTab(key, false);
     },
-    openRelatedDocs(docId, docTitle) {
-      return openRelatedDocsDialog(docId, docTitle);
+    openRelatedDocs(docId, docTitle, options = {}) {
+      return openRelatedDocsDialog(docId, docTitle, options);
     },
     openReceiptFromDraft(draft) {
       document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
@@ -3431,7 +3431,7 @@ export function bootstrapReceipts(section) {
   }
 
   // --- 8. Related Documents Tree Modal ("Связанные документы" with full 1C selection & ПКМ actions) ---
-  async function openRelatedDocsDialog(receiptId, receiptTitle) {
+  async function openRelatedDocsDialog(receiptId, receiptTitle, { purchasing = true } = {}) {
     const dialog = node("dialog", undefined, "dg-confirm-dialog dg-related-dialog");
     const head = node("header", undefined, "dg-confirm-dialog__head");
     const closeBtn = node("button", "×", "dg-confirm-dialog__close");
@@ -3513,7 +3513,7 @@ export function bootstrapReceipts(section) {
       relBanner.textContent = `${label} (${targets.length})…`;
       relBanner.dataset.tone = "loading";
       try {
-        const res = await api(true, {
+        const res = await api(purchasing, {
           operation: "relatedAction",
           command,
           targets: targets.map(t => ({ id: t.id, kind: t.kind })),
@@ -3687,7 +3687,7 @@ export function bootstrapReceipts(section) {
       closeRelCtx();
       body.replaceChildren(node("div", "Загрузка связанных документов из 1С…", "dg-related-state"));
       try {
-        const { items } = await api(true, { operation: "relatedDocs", documentId: receiptId });
+        const { items } = await api(purchasing, { operation: "relatedDocs", documentId: receiptId });
         if (!dialog.isConnected) return;
         relItems = items || [];
         relRowById.clear();

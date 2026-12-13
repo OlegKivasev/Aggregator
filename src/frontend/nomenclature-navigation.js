@@ -20,16 +20,25 @@ export function createNomenclatureNavigation(changed) {
   const resize = document.querySelector("#nomenclature-navigation-resize");
   const close = document.querySelector("#nomenclature-navigation-close");
   const widthKey = "autoservice-aggregator.nomenclature-navigation-width.v1";
+  const collapsedKey = "autoservice-aggregator.nomenclature-navigation-collapsed.v1";
   const collator = new Intl.Collator("ru", { sensitivity: "base" });
   let width = 280;
   let drag;
   let frame;
   let pendingWidth;
-  const setOpen = (open) => {
+  const syncToggleBadge = () => {
+    const active = Boolean(selected[mode]);
+    toggle.classList.toggle("has-active-filters", active);
+  };
+  const setOpen = (open, persist = true) => {
     shell.hidden = !open;
+    workspace.dataset.navOpen = open ? "true" : "false";
     toggle.setAttribute("aria-expanded", String(open));
     toggle.setAttribute("aria-label", open ? "Скрыть категории и группы" : "Открыть категории и группы");
-    toggle.title = open ? "Скрыть категории и группы" : "Открыть категории и группы";
+    toggle.title = open ? "Скрыть категории и группы" : "Открыть категории и группы (ПКМ или клик)";
+    if (persist) {
+      try { localStorage.setItem(collapsedKey, open ? "0" : "1"); } catch { /* ignore */ }
+    }
     if (!open && shell.contains(document.activeElement)) toggle.focus();
   };
   const setWidth = (value) => {
@@ -40,6 +49,48 @@ export function createNomenclatureNavigation(changed) {
   };
   const saveWidth = () => { try { localStorage.setItem(widthKey, String(width)); } catch { /* Resizing still works for this session. */ } };
   try { setWidth(Number(localStorage.getItem(widthKey) ?? 280)); } catch { setWidth(280); }
+  const applyInitialOpen = () => {
+    let savedCollapsed = null;
+    try { savedCollapsed = localStorage.getItem(collapsedKey); } catch { /* ignore */ }
+    if (savedCollapsed === "1") setOpen(false, false);
+    else if (document.documentElement.classList.contains("desktop-workspace")) setOpen(true, false);
+    else workspace.dataset.navOpen = shell.hidden ? "false" : "true";
+  };
+  applyInitialOpen();
+  new MutationObserver(() => {
+    let savedCollapsed = null;
+    try { savedCollapsed = localStorage.getItem(collapsedKey); } catch { /* ignore */ }
+    if (document.documentElement.classList.contains("desktop-workspace") && savedCollapsed !== "1" && shell.hidden) {
+      setOpen(true, false);
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  // Open on right-click (ПКМ) AND drag-left matching UI Kit createCollapsibleFilterRail
+  toggle.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    setOpen(true);
+  });
+  let dragOpenStart = null;
+  let suppressToggleClick = false;
+  toggle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !shell.hidden) return;
+    dragOpenStart = { pointerId: event.pointerId, startX: event.clientX };
+    try { toggle.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+  });
+  toggle.addEventListener("pointermove", (event) => {
+    if (!dragOpenStart || event.pointerId !== dragOpenStart.pointerId) return;
+    if (dragOpenStart.startX - event.clientX >= 14) {
+      dragOpenStart = null;
+      suppressToggleClick = true;
+      try { toggle.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
+      setOpen(true);
+    }
+  });
+  const endDragOpen = (event) => {
+    if (dragOpenStart && event.pointerId === dragOpenStart.pointerId) dragOpenStart = null;
+  };
+  toggle.addEventListener("pointerup", endDragOpen);
+  toggle.addEventListener("pointercancel", endDragOpen);
+  toggle.addEventListener("lostpointercapture", () => { dragOpenStart = null; });
   const finishResize = () => {
     if (frame !== undefined) { cancelAnimationFrame(frame); frame = undefined; }
     if (pendingWidth !== undefined) { setWidth(pendingWidth); pendingWidth = undefined; }
@@ -94,7 +145,7 @@ export function createNomenclatureNavigation(changed) {
     const all = document.createElement("button"); all.type = "button"; all.className = "garage-vehicles__button nomenclature-tree-all";
     all.textContent = tree.kind === "category" ? "Все категории" : "Все группы";
     all.setAttribute("aria-pressed", String(!selected[tree.kind]));
-    all.addEventListener("click", () => { if (!selected[tree.kind]) return; selected[tree.kind] = null; paint(tree); changed(); });
+    all.addEventListener("click", () => { if (!selected[tree.kind]) return; selected[tree.kind] = null; syncToggleBadge(); paint(tree); changed(); });
     const allRow = document.createElement("li"); allRow.append(all); fragment.append(allRow);
     const pending = [...(children.get(null) ?? [])].reverse().map((item) => ({ item, depth: 0 }));
     while (pending.length) {
@@ -119,6 +170,7 @@ export function createNomenclatureNavigation(changed) {
         button.addEventListener("click", () => {
           if (selected[tree.kind] === item.id) return;
           selected[tree.kind] = item.id;
+          syncToggleBadge();
           for (let parent = ids.get(item.parentId); parent; parent = ids.get(parent.parentId)) tree.expanded.add(parent.id);
           paint(tree); changed();
         });
@@ -131,10 +183,15 @@ export function createNomenclatureNavigation(changed) {
   for (const tree of trees) tree.input.addEventListener("input", () => paint(tree));
   for (const radio of document.querySelectorAll('[name="nomenclature-navigation-mode"]')) radio.addEventListener("change", () => {
     const previous = mode; mode = radio.value;
+    syncToggleBadge();
     for (const tree of trees) document.querySelector(`#nomenclature-${tree.kind}-panel`).hidden = tree.kind !== mode;
     if (selected[previous] || selected[mode]) changed();
   });
-  toggle.addEventListener("click", () => setOpen(shell.hidden));
+  toggle.addEventListener("click", () => {
+    if (suppressToggleClick) { suppressToggleClick = false; return; }
+    setOpen(shell.hidden);
+  });
+  syncToggleBadge();
   return {
     get selected() { return { category: mode === "category" ? selected.category : null, group: mode === "group" ? selected.group : null }; },
     update(value) {

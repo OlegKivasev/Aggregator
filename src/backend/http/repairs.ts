@@ -420,6 +420,7 @@ export async function serveRepairs(
           userId: current?.oneCUser?.id ?? "00000000-0000-0000-0000-000000000001",
           userName: current?.oneCUser?.name ?? current?.fio ?? "Администратор",
           ...(body.header ? { header: body.header } : {}),
+          ...(body.post === undefined ? {} : { post: body.post }),
           addItems: body.addItems,
           updateItems: body.updateItems,
           deleteItems: body.deleteItems,

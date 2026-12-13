@@ -1,0 +1,521 @@
+// ============================================================================
+// Inline 1C UI Kit Header for Open Work Order / Customer Order Document
+// Uses unified .dg-doc-header, .dg-doc-extra, and createVatModeDropdown.
+// ============================================================================
+
+import {
+  money,
+  node,
+  svgIcon,
+  ICONS,
+  copyText,
+  createVatModeDropdown,
+} from "./onec-ui-kit.js?v=dg-kit-10";
+
+const STATUS_TARGETS = ["В работе", "Готов к проверке", "Готов к отправке"];
+
+function formatDateTimeInput(iso) {
+  if (!iso || typeof iso !== "string") return "";
+  return iso.slice(0, 19);
+}
+
+function normalizeDateTimeOut(val) {
+  if (!val) return "";
+  return val.length === 16 ? `${val}:00` : val.slice(0, 19);
+}
+
+export function buildPcOrderHeader({
+  view,
+  card,
+  data,
+  editable,
+  isWorkOrder,
+  onPatch,
+  onOpenHistory,
+  onOpenCertificates,
+  onVatChange,
+}) {
+  const wrap = node("div", undefined, "dg-doc-header dg-ro-header");
+  const header = data.header || {};
+  const canEdit = Boolean(editable && isWorkOrder);
+  const controller = new AbortController();
+  let destroyed = false;
+
+  const patchField = (key, value, extra = {}) => {
+    if (!canEdit || destroyed) return;
+    const draft = structuredClone(view.headerDraft ?? { patch: {}, names: {} });
+    const orig = getOriginalValue(view, key);
+    if (value === orig) {
+      delete draft.patch[key];
+      delete draft.names[key];
+    } else {
+      draft.patch[key] = value;
+      if (extra.displayName !== undefined) draft.names[key] = extra.displayName;
+    }
+    if (key === "customerId") {
+      delete draft.patch.phone;
+      delete draft.patch.previousPhone;
+      delete draft.patch.vin;
+      delete draft.patch.previousVin;
+      if (extra.autoContractId) {
+        draft.patch.contractId = extra.autoContractId;
+        draft.names.contractId = extra.autoContractName || "";
+      } else {
+        delete draft.patch.contractId;
+        delete draft.names.contractId;
+      }
+    }
+    if (key === "contractId") {
+      delete draft.patch.vin;
+      delete draft.patch.previousVin;
+    }
+    if (key === "phone") {
+      if (value === (view.card.contactPhone || "")) {
+        delete draft.patch.phone;
+        delete draft.patch.previousPhone;
+        if (!("vin" in draft.patch)) delete draft.patch.expectedCustomerId;
+      } else {
+        draft.patch.phone = value;
+        draft.patch.previousPhone = view.card.contactPhone || "";
+        draft.patch.expectedCustomerId = view.data.customerId || "";
+      }
+    }
+    if (key === "vin") {
+      const upper = String(value || "").toUpperCase();
+      if (upper === (view.data.vin || "").toUpperCase()) {
+        delete draft.patch.vin;
+        delete draft.patch.previousVin;
+        delete draft.patch.expectedContractId;
+        if (!("phone" in draft.patch)) delete draft.patch.expectedCustomerId;
+      } else {
+        draft.patch.vin = upper;
+        draft.patch.previousVin = view.data.vin || "";
+        draft.patch.expectedCustomerId = view.data.customerId || "";
+        if (view.data.contractId) draft.patch.expectedContractId = view.data.contractId;
+      }
+    }
+    // Clean up empty metadata-only patches
+    const meaningfulKeys = Object.keys(draft.patch).filter(
+      (k) => !["expectedCustomerId", "expectedContractId", "previousPhone", "previousVin"].includes(k),
+    );
+    onPatch(meaningfulKeys.length ? draft : { patch: {}, names: {} });
+  };
+
+  function getOriginalValue(v, key) {
+    const h = v.data?.header || {};
+    switch (key) {
+      case "number": return v.card.number || "";
+      case "date": return v.card.date || "";
+      case "status": return v.card.status || "";
+      case "customerId": return v.data.customerId || "";
+      case "contractId": return v.data.contractId || "";
+      case "organizationId": return "";
+      case "warehouseId": return h.warehouseId || "";
+      case "responsibleId": return "";
+      case "kindId": return "";
+      case "mileage": return v.data.mileage ?? 0;
+      case "keySlot": return v.data.keySlot ?? 0;
+      case "cashPayment": return Boolean(v.data.cashPayment);
+      case "startedAt": return h.startedAt || "";
+      case "finishedAt": return h.finishedAt || "";
+      case "paidAt": return h.paidAt || "";
+      case "comment": return h.comment || "";
+      case "mechanic": return h.mechanic || "";
+      case "mechanicPhone": return h.mechanicPhone || "";
+      case "vat": return Boolean(v.data.vat);
+      case "vatIncluded": return Boolean(v.data.vatIncluded);
+      default: return "";
+    }
+  }
+
+  let activeListCloser = null;
+  const fetchOptions = async (fieldKey, query, signal) => {
+    const params = new URLSearchParams({ field: fieldKey, query });
+    if (fieldKey === "contractId") {
+      params.set("customerId", view.headerDraft?.patch?.customerId || data.customerId || "");
+    }
+    const res = await fetch(`/api/repairs/${encodeURIComponent(card.documentId)}/header-options?${params}`, {
+      signal: AbortSignal.any([controller.signal, signal, AbortSignal.timeout(30_000)]),
+      cache: "no-store",
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(body?.message || "Не удалось получить справочник 1С.");
+    return body.items || [];
+  };
+
+  const makeField = (labelText, control, extraClass = "") => {
+    const f = node("div", undefined, `dg-field${extraClass ? ` ${extraClass}` : ""}`);
+    const lbl = node("label", labelText, "dg-field__label");
+    if (control.id) lbl.htmlFor = control.id;
+    f.append(lbl, control);
+    return f;
+  };
+
+  const makePicker = (fieldKey, initialText, { placeholder = "Выбрать из 1С…", historyScope = "", canHistory = false } = {}) => {
+    const box = node("div", undefined, "dg-ro-picker");
+    const inputRow = node("div", undefined, "dg-ro-picker__row");
+    const input = node("input", undefined, "dg-input dg-ro-picker__input");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.value = initialText || "";
+    input.placeholder = canEdit ? placeholder : "—";
+    input.readOnly = !canEdit;
+    input.dataset.roField = fieldKey;
+    inputRow.append(input);
+
+    if (canHistory && historyScope) {
+      const linkBtn = node("button", undefined, "dg-ro-inline-btn");
+      linkBtn.type = "button";
+      linkBtn.title = historyScope === "contract" ? "Открыть историю по договору" : "Открыть историю покупателя";
+      linkBtn.setAttribute("aria-label", linkBtn.title);
+      linkBtn.append(svgIcon(ICONS.externalLink, "dg-icon dg-icon--xs"));
+      linkBtn.onclick = () => onOpenHistory?.(historyScope, linkBtn);
+      inputRow.append(linkBtn);
+    }
+
+    const list = node("div", undefined, "dg-ro-picker__list");
+    list.hidden = true;
+    box.append(inputRow, list);
+
+    if (canEdit) {
+      const openSearch = (query, delay = 0) => {
+        activeListCloser?.();
+        const req = new AbortController();
+        list.hidden = false;
+        list.textContent = "Поиск…";
+        const timer = setTimeout(async () => {
+          try {
+            const items = await fetchOptions(fieldKey, query, req.signal);
+            if (req.signal.aborted) return;
+            list.replaceChildren();
+            if (!items.length) {
+              list.textContent = "Ничего не найдено";
+              return;
+            }
+            for (const item of items) {
+              const opt = node("button", item.name, "dg-ro-picker__opt");
+              opt.type = "button";
+              opt.addEventListener("pointerdown", (ev) => ev.preventDefault());
+              opt.onclick = () => {
+                activeListCloser?.();
+                input.value = item.name;
+                patchField(fieldKey, item.id, { displayName: item.name });
+              };
+              list.append(opt);
+            }
+          } catch (e) {
+            if (!req.signal.aborted) list.textContent = e?.message || "Ошибка поиска";
+          }
+        }, delay);
+        activeListCloser = () => {
+          clearTimeout(timer);
+          req.abort();
+          list.hidden = true;
+          activeListCloser = null;
+        };
+      };
+
+      input.addEventListener("click", () => {
+        input.select();
+        openSearch("", 0);
+      });
+      input.addEventListener("input", () => openSearch(input.value.trim(), 240));
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !list.hidden) {
+          e.preventDefault();
+          activeListCloser?.();
+        } else if (e.key === "ArrowDown" && !list.hidden) {
+          e.preventDefault();
+          list.querySelector("button")?.focus();
+        }
+      });
+      box.addEventListener("focusout", (e) => {
+        if (!box.contains(e.relatedTarget) && !list.hidden) activeListCloser?.();
+      });
+    }
+    return box;
+  };
+
+  const makeCopyableInput = (value, { type = "text", maxLength = 50, placeholder = "", onCommit, copyLabel = "" }) => {
+    const row = node("div", undefined, "dg-ro-picker__row");
+    const inp = node("input", undefined, "dg-input");
+    inp.type = type;
+    inp.value = value ?? "";
+    inp.maxLength = maxLength;
+    inp.placeholder = canEdit ? placeholder : "—";
+    inp.readOnly = !canEdit;
+    inp.autocomplete = "off";
+    if (canEdit && typeof onCommit === "function") {
+      inp.addEventListener("change", () => onCommit(inp.value.trim()));
+    }
+    row.append(inp);
+    if (value) {
+      const cp = node("button", undefined, "dg-ro-inline-btn");
+      cp.type = "button";
+      cp.title = `Скопировать ${copyLabel}`;
+      cp.setAttribute("aria-label", cp.title);
+      cp.append(svgIcon(ICONS.copy, "dg-icon dg-icon--xs"));
+      cp.onclick = async () => {
+        if (await copyText(inp.value.trim())) {
+          cp.classList.add("is-copied");
+          setTimeout(() => cp.classList.remove("is-copied"), 1100);
+        }
+      };
+      row.append(cp);
+    }
+    return { row, input: inp };
+  };
+
+  // --- Main Grid (Always visible fields) ---
+  const mainGrid = node("div", undefined, "dg-doc-header__grid dg-ro-header__grid");
+
+  const customerId = data.customerId || card.counterpartyId || "";
+  const contractId = data.contractId || (data.contract ? card.contractId || "" : "");
+  const customerLabel = data.customer || card.counterpartyName || card.vehicleName || "";
+  const contractLabel = data.contract || header.contractName || "";
+
+  const buyerChanged = Boolean(view.headerDraft?.patch?.customerId);
+  const contractChanged = Boolean(view.headerDraft?.patch?.contractId);
+
+  const buyerPicker = makePicker("customerId", customerLabel, {
+    historyScope: "customer",
+    canHistory: Boolean(customerId && !buyerChanged),
+  });
+  const contractPicker = makePicker("contractId", contractLabel, {
+    historyScope: "contract",
+    canHistory: Boolean(contractId && data.contract && !contractChanged),
+  });
+  const respPicker = makePicker("responsibleId", card.responsibleFio || "");
+
+  const phoneCtrl = makeCopyableInput(card.contactPhone || "", {
+    type: "tel",
+    maxLength: 50,
+    placeholder: "+7…",
+    copyLabel: "телефон",
+    onCommit: (v) => patchField("phone", v),
+  });
+  if (buyerChanged) phoneCtrl.input.disabled = true;
+
+  const vinCtrl = makeCopyableInput(data.vin || "", {
+    type: "text",
+    maxLength: 17,
+    placeholder: "17 символов",
+    copyLabel: "VIN",
+    onCommit: (v) => patchField("vin", v.toUpperCase()),
+  });
+  if (buyerChanged || contractChanged) vinCtrl.input.disabled = true;
+
+  const mileageInp = node("input", undefined, "dg-input dg-num-input");
+  mileageInp.type = "number";
+  mileageInp.min = "0";
+  mileageInp.max = "9999999999";
+  mileageInp.value = data.mileage != null ? String(data.mileage) : "";
+  mileageInp.readOnly = !canEdit;
+  mileageInp.dataset.roField = "mileage";
+  if (canEdit) {
+    mileageInp.addEventListener("change", () => {
+      const n = Math.max(0, Math.round(Number(mileageInp.value) || 0));
+      mileageInp.value = String(n);
+      patchField("mileage", n);
+    });
+  }
+
+  const keySlotInp = node("input", undefined, "dg-input dg-num-input");
+  keySlotInp.type = "number";
+  keySlotInp.min = "0";
+  keySlotInp.max = "999999";
+  keySlotInp.value = data.keySlot != null ? String(data.keySlot) : "";
+  keySlotInp.readOnly = !canEdit;
+  if (canEdit) {
+    keySlotInp.addEventListener("change", () => {
+      const n = Math.max(0, Math.round(Number(keySlotInp.value) || 0));
+      keySlotInp.value = String(n);
+      patchField("keySlot", n);
+    });
+  }
+
+  const numInp = node("input", undefined, "dg-input dg-num-input");
+  numInp.type = "text";
+  numInp.maxLength = 11;
+  numInp.value = card.number || "";
+  numInp.readOnly = !canEdit;
+  if (canEdit) {
+    numInp.addEventListener("change", () => {
+      const v = numInp.value.trim();
+      if (v) patchField("number", v);
+    });
+  }
+
+  const dateInp = node("input", undefined, "dg-input dg-num-input");
+  dateInp.type = "datetime-local";
+  dateInp.step = "1";
+  dateInp.value = formatDateTimeInput(card.date);
+  dateInp.readOnly = !canEdit;
+  if (canEdit) {
+    dateInp.addEventListener("change", () => {
+      const v = normalizeDateTimeOut(dateInp.value);
+      if (v) patchField("date", v);
+    });
+  }
+
+  const statusSel = node("select", undefined, "dg-select");
+  statusSel.setAttribute("aria-label", "Статус заказ-наряда");
+  statusSel.dataset.roField = "status";
+  const curStatus = card.status || "";
+  const allStatuses = STATUS_TARGETS.includes(curStatus) ? STATUS_TARGETS : (curStatus ? [curStatus, ...STATUS_TARGETS] : STATUS_TARGETS);
+  for (const s of allStatuses) statusSel.append(new Option(s, s));
+  statusSel.value = curStatus;
+  statusSel.disabled = !canEdit;
+  if (canEdit) {
+    statusSel.addEventListener("change", () => patchField("status", statusSel.value));
+  }
+
+  const isLegal = Boolean(card.counterpartyName || data.isLegalEntity);
+  const cashLabel = node("label", undefined, "dg-checkbox-field");
+  const cashChk = document.createElement("input");
+  cashChk.type = "checkbox";
+  cashChk.checked = Boolean(data.cashPayment);
+  cashChk.disabled = !canEdit || isLegal;
+  if (canEdit && !isLegal) {
+    cashChk.addEventListener("change", () => patchField("cashPayment", cashChk.checked));
+  }
+  cashLabel.append(cashChk, node("span", "Оплата наличными"));
+
+  mainGrid.append(
+    makeField("Покупатель", buyerPicker, "dg-ro-field--wide"),
+    makeField("Договор", contractPicker, "dg-ro-field--wide"),
+    makeField("Телефон", phoneCtrl.row),
+    makeField("VIN", vinCtrl.row),
+    makeField("Пробег, км", mileageInp, "dg-ro-field--sm"),
+    makeField("Ячейка ключей", keySlotInp, "dg-ro-field--sm"),
+    makeField("Ответственный", respPicker),
+    makeField("Состояние", statusSel),
+    makeField("Номер", numInp, "dg-ro-field--sm"),
+    makeField("Дата", dateInp),
+    makeField("", cashLabel, "dg-ro-field--check"),
+  );
+
+  // --- Extra bar: Collapsible "Доп. реквизиты" + VAT Mode Dropdown ---
+  const extraBar = node("div", undefined, "dg-doc-extra-bar");
+  const extraDetails = node("details", undefined, "dg-doc-extra");
+  extraDetails.open = Boolean(view.pcExtraOpen);
+  extraDetails.addEventListener("toggle", () => {
+    view.pcExtraOpen = extraDetails.open;
+  });
+  const summaryParts = [
+    header.organization || "",
+    header.warehouse || "",
+    header.kind || "",
+    header.certificateCount ? `Серт.: ${header.certificateCount}` : "",
+    header.comment ? `«${header.comment.slice(0, 36)}${header.comment.length > 36 ? "…" : ""}»` : "",
+  ].filter(Boolean);
+  const summaryEl = node("summary", undefined, "dg-doc-extra__summary");
+  summaryEl.append(
+    node("span", "Доп. реквизиты", "dg-doc-extra__title"),
+    ...(summaryParts.length ? [node("span", summaryParts.join(" · "), "dg-doc-extra__meta")] : []),
+  );
+
+  const extraGrid = node("div", undefined, "dg-doc-header__grid dg-ro-extra-grid");
+  const orgPicker = makePicker("organizationId", header.organization || "");
+  const whPicker = makePicker("warehouseId", header.warehouse || "");
+  const kindPicker = makePicker("kindId", header.kind || "");
+
+  const makeDt = (key, val) => {
+    const i = node("input", undefined, "dg-input dg-num-input");
+    i.type = "datetime-local";
+    i.step = "1";
+    i.value = formatDateTimeInput(val);
+    i.readOnly = !canEdit;
+    if (canEdit) i.addEventListener("change", () => patchField(key, normalizeDateTimeOut(i.value)));
+    return i;
+  };
+
+  const mechInp = node("input", undefined, "dg-input");
+  mechInp.type = "text";
+  mechInp.maxLength = 150;
+  mechInp.value = header.mechanic || "";
+  mechInp.placeholder = canEdit ? "ФИО механика" : "—";
+  mechInp.readOnly = !canEdit;
+  if (canEdit) mechInp.addEventListener("change", () => patchField("mechanic", mechInp.value.trim()));
+
+  const mechPhoneInp = node("input", undefined, "dg-input");
+  mechPhoneInp.type = "tel";
+  mechPhoneInp.maxLength = 100;
+  mechPhoneInp.value = header.mechanicPhone || "";
+  mechPhoneInp.placeholder = canEdit ? "Телефон механика" : "—";
+  mechPhoneInp.readOnly = !canEdit;
+  if (canEdit) mechPhoneInp.addEventListener("change", () => patchField("mechanicPhone", mechPhoneInp.value.trim()));
+
+  const certWrap = node("div", undefined, "dg-ro-picker__row");
+  const certText = header.certificateCount
+    ? `${header.certificateCount} шт. (−${money.format(header.certificateAmount || 0)} ₽)`
+    : "Нет";
+  const certBadge = node("span", certText, "dg-ro-cert-text");
+  certWrap.append(certBadge);
+  if (canEdit && typeof onOpenCertificates === "function") {
+    const certBtn = node("button", "Настроить…", "dg-btn dg-btn--outline dg-btn--xs");
+    certBtn.type = "button";
+    certBtn.onclick = () => onOpenCertificates();
+    certWrap.append(certBtn);
+  }
+
+  const commentInp = node("input", undefined, "dg-input");
+  commentInp.type = "text";
+  commentInp.maxLength = 2000;
+  commentInp.value = header.comment || "";
+  commentInp.placeholder = canEdit ? "Комментарий к заказ-наряду…" : "—";
+  commentInp.readOnly = !canEdit;
+  if (canEdit) commentInp.addEventListener("change", () => patchField("comment", commentInp.value.trim()));
+
+  extraGrid.append(
+    makeField("Организация", orgPicker),
+    makeField("Склад", whPicker),
+    makeField("Вид заказа", kindPicker),
+    makeField("Старт", makeDt("startedAt", header.startedAt)),
+    makeField("Финиш", makeDt("finishedAt", header.finishedAt)),
+    makeField("Оплата (дата)", makeDt("paidAt", header.paidAt)),
+    makeField("ФИО механика", mechInp),
+    makeField("Телефон механика", mechPhoneInp),
+    makeField("Сертификаты", certWrap),
+    makeField("Комментарий", commentInp, "dg-ro-field--full"),
+  );
+  extraDetails.append(summaryEl, extraGrid);
+
+  // Unified VAT Mode Dropdown (default: без НДС)
+  const vatCtrl = createVatModeDropdown({
+    getState: () => ({
+      vat: Boolean(data.vat),
+      vatIncluded: Boolean(data.vatIncluded),
+      editable: canEdit,
+    }),
+    onChange: (vat, vatIncluded) => {
+      if (!canEdit) return;
+      const draft = structuredClone(view.headerDraft ?? { patch: {}, names: {} });
+      if (vat === Boolean(view.data.vat) && vatIncluded === Boolean(view.data.vatIncluded)) {
+        delete draft.patch.vat;
+        delete draft.patch.vatIncluded;
+      } else {
+        draft.patch.vat = vat;
+        draft.patch.vatIncluded = vatIncluded;
+      }
+      const meaningful = Object.keys(draft.patch).filter(
+        (k) => !["expectedCustomerId", "expectedContractId", "previousPhone", "previousVin"].includes(k),
+      );
+      onPatch(meaningful.length ? draft : { patch: {}, names: {} });
+      onVatChange?.(vat, vatIncluded);
+    },
+  });
+
+  extraBar.append(extraDetails, vatCtrl.el);
+  wrap.append(mainGrid, extraBar);
+
+  return {
+    el: wrap,
+    destroy() {
+      destroyed = true;
+      activeListCloser?.();
+      vatCtrl.close();
+      controller.abort();
+    },
+  };
+}

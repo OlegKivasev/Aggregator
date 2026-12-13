@@ -86,7 +86,7 @@ export class SqliteRepairRepository {
         if (!columns.some((column) => column.name === "amount_due_minor")) {
           this.database.exec(`ALTER TABLE ${table} ADD COLUMN amount_due_minor INTEGER CHECK (amount_due_minor >= 0)`);
         }
-        for (const name of ["card_amount_due_minor", "cash_amount_due_minor", "cash_discount_hundredths"]) {
+        for (const name of ["card_amount_due_minor", "cash_amount_due_minor", "cash_discount_hundredths", "total_minor", "paid_amount_minor", "discount_hundredths"]) {
           if (!columns.some((column) => column.name === name)) {
             this.database.exec(`ALTER TABLE ${table} ADD COLUMN ${name} INTEGER CHECK (${name} >= 0)`);
           }
@@ -126,13 +126,14 @@ export class SqliteRepairRepository {
         throw error;
       }
       this.saveStatement = this.database.prepare(`
-        INSERT INTO repair_cards (document_id, number, date, vehicle_name, status, responsible_fio, counterparty_id, counterparty_name, contract_id, contact_name, contact_phone, goods_total_positions, goods_available_positions, payment_status, amount_due_minor, card_amount_due_minor, cash_amount_due_minor, cash_discount_hundredths, urgent_return_days, unposted, drafts_count, missing_drafts_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO repair_cards (document_id, number, date, vehicle_name, status, responsible_fio, counterparty_id, counterparty_name, contract_id, contact_name, contact_phone, goods_total_positions, goods_available_positions, payment_status, amount_due_minor, total_minor, paid_amount_minor, discount_hundredths, card_amount_due_minor, cash_amount_due_minor, cash_discount_hundredths, urgent_return_days, unposted, drafts_count, missing_drafts_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(document_id) DO UPDATE SET
           number = excluded.number, date = excluded.date,
           vehicle_name = excluded.vehicle_name, status = excluded.status, responsible_fio = excluded.responsible_fio,
           counterparty_id = excluded.counterparty_id, counterparty_name = excluded.counterparty_name, contract_id = excluded.contract_id,
           contact_name = excluded.contact_name, contact_phone = excluded.contact_phone,
           goods_total_positions = excluded.goods_total_positions, goods_available_positions = excluded.goods_available_positions, payment_status = excluded.payment_status, amount_due_minor = excluded.amount_due_minor,
+          total_minor = excluded.total_minor, paid_amount_minor = excluded.paid_amount_minor, discount_hundredths = excluded.discount_hundredths,
           card_amount_due_minor = excluded.card_amount_due_minor, cash_amount_due_minor = excluded.cash_amount_due_minor, cash_discount_hundredths = excluded.cash_discount_hundredths,
           urgent_return_days = excluded.urgent_return_days, unposted = excluded.unposted,
           drafts_count = excluded.drafts_count, missing_drafts_count = excluded.missing_drafts_count
@@ -146,7 +147,7 @@ export class SqliteRepairRepository {
         for (const id of result.removedDocumentIds) this.remove(id);
       }, Date.now, (ids, access, allowInactive) => this.readableIds(ids, access, allowInactive));
       const prepareList = (whereClause: string) => this.database.prepare(`
-        SELECT document_id AS documentId, number, date, vehicle_name AS vehicleName, status, responsible_fio AS responsibleFio, counterparty_id AS counterpartyId, counterparty_name AS counterpartyName, contract_id AS contractId, contact_name AS contactName, contact_phone AS contactPhone, goods_total_positions AS goodsTotalPositions, goods_available_positions AS goodsAvailablePositions, payment_status AS paymentStatus, amount_due_minor AS amountDueMinor, card_amount_due_minor AS cardAmountDueMinor, cash_amount_due_minor AS cashAmountDueMinor, cash_discount_hundredths AS cashDiscountHundredths, urgent_return_days AS urgentReturnDays, unposted, drafts_count AS draftsCount, missing_drafts_count AS missingDraftsCount
+        SELECT document_id AS documentId, number, date, vehicle_name AS vehicleName, status, responsible_fio AS responsibleFio, counterparty_id AS counterpartyId, counterparty_name AS counterpartyName, contract_id AS contractId, contact_name AS contactName, contact_phone AS contactPhone, goods_total_positions AS goodsTotalPositions, goods_available_positions AS goodsAvailablePositions, payment_status AS paymentStatus, amount_due_minor AS amountDueMinor, total_minor AS totalMinor, paid_amount_minor AS paidAmountMinor, discount_hundredths AS discountHundredths, card_amount_due_minor AS cardAmountDueMinor, cash_amount_due_minor AS cashAmountDueMinor, cash_discount_hundredths AS cashDiscountHundredths, urgent_return_days AS urgentReturnDays, unposted, drafts_count AS draftsCount, missing_drafts_count AS missingDraftsCount
         FROM repair_cards ${whereClause}
         ORDER BY date DESC, documentId ASC
       `);
@@ -162,6 +163,9 @@ export class SqliteRepairRepository {
   save(card: RepairCard): void {
     this.saveStatement.run(card.documentId, card.number, card.date, card.vehicleName, card.status, card.responsibleFio ?? null, card.counterpartyId ?? null, card.counterpartyName ?? null, card.contractId ?? null, card.contactName ?? null, card.contactPhone ?? null, card.goodsReadiness?.totalPositions ?? null, card.goodsReadiness?.availablePositions ?? null, card.paymentStatus ?? null,
       card.amountDue !== undefined ? Math.round(card.amountDue * 100) : null,
+      card.total !== undefined ? Math.round(card.total * 100) : null,
+      card.paidAmount !== undefined ? Math.round(card.paidAmount * 100) : null,
+      card.discountPercent !== undefined ? Math.round(card.discountPercent * 100) : null,
       card.paymentOptions !== undefined ? Math.round(card.paymentOptions.cardAmountDue * 100) : null,
       card.paymentOptions?.cashAmountDue != null ? Math.round(card.paymentOptions.cashAmountDue * 100) : null,
       card.paymentOptions?.cashDiscountPercent != null ? Math.round(card.paymentOptions.cashDiscountPercent * 100) : null,
@@ -245,6 +249,9 @@ export class SqliteRepairRepository {
         ...(urgent !== null ? { urgentReturnDays: urgent } : {}),
         ...(paymentStatus !== null ? { paymentStatus } : {}),
         ...(typeof due === "number" ? { amountDue: due / 100 } : {}),
+        ...(typeof row.totalMinor === "number" ? { total: row.totalMinor / 100 } : {}),
+        ...(typeof row.paidAmountMinor === "number" ? { paidAmount: row.paidAmountMinor / 100 } : {}),
+        ...(typeof row.discountHundredths === "number" ? { discountPercent: row.discountHundredths / 100 } : {}),
         ...(paymentOptions !== undefined ? { paymentOptions } : {}),
         ...(draftsCount > 0 ? { draftsCount } : {}),
         ...(missingDraftsCount > 0 ? { missingDraftsCount } : {}),

@@ -43,6 +43,13 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
     if (response.destroyed) return;
     check();
     if (result.view !== "documents") throw new RequestBodyError(503, "Получен другой документ.");
+    if (!purchasing && result.operation === "relatedAction" && !("error" in result) && "updated" in result && Array.isArray(result.updated)) {
+      for (const item of result.updated) {
+        if (item.kind === "workOrder" && item.deletionMark) {
+          repository.remove(item.id);
+        }
+      }
+    }
     if ("error" in result && result.error) serveJson(response, 409, { message: result.error });
     else serveJson(response, 200, result);
   } catch (error) {

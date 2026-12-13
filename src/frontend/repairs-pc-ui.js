@@ -1,0 +1,1493 @@
+// ============================================================================
+// Desktop PC 1C UI Kit Journal for "Заказ-наряды" (merged Work Orders +
+// Customer Orders) and "Архив".
+// Built strictly on unified onec-ui-kit.js + documents.css (.dg-*).
+// Mobile & tablet keep the compact layout in repairs-ui.js untouched.
+// ============================================================================
+
+import {
+  money,
+  qtyFmt,
+  formatLedgerDate,
+  formatShortDate,
+  localDay,
+  monthStartDay,
+  node,
+  svgIcon,
+  BOX_ICON_PATHS,
+  ICONS,
+  postedStatusIcon,
+  paymentStatusIcon,
+  receiptStatusIcon,
+  copyText,
+  dgConfirmDialog,
+  createContextMenu,
+  createListNavCluster,
+  createDataGridTable,
+  openColumnOrderDialog,
+  compareGridValues,
+  createRefreshIconButton,
+  createToolbarSearch,
+  createCollapsibleFilterRail,
+  createTableActionButton,
+} from "./onec-ui-kit.js?v=dg-kit-10";
+import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
+
+const ACTIVE_COL_PREFS_PREFIX = "autoservice.repairsActiveCols.v1";
+const ARCHIVE_COL_PREFS_PREFIX = "autoservice.repairsArchiveCols.v1";
+
+const ORDER_SIGNALS = new Map([
+  ["готов к проверке", "review"],
+  ["готов к отправке", "send"],
+  ["обратить внимание", "attention"],
+]);
+
+const ACTIVE_DEFAULT_COLS = [
+  { key: "preview", label: "Состав заказа", iconHeader: "box", width: 32, align: "center", resizable: false, locked: true },
+  { key: "posted", label: "Проведение", iconHeader: "doc", width: 30, align: "center", resizable: false, sortable: true, locked: true },
+  { key: "payment", label: "Оплата", iconHeader: "money", width: 34, align: "center", resizable: false, sortable: true, locked: true },
+  { key: "readiness", label: "Готовность товаров", iconHeader: "receipt", width: 34, align: "center", resizable: false, sortable: true, locked: true },
+  { key: "date", label: "Дата", width: 84, sortable: true, defaultSortDir: "desc", locked: true },
+  { key: "number", label: "Номер", width: 100, sortable: true, locked: true },
+  { key: "status", label: "Состояние", width: 136, sortable: true },
+  { key: "buyer", label: "Покупатель", minWidth: 210, sortable: true, locked: true },
+  { key: "contract", label: "Договор", width: 175, sortable: true },
+  { key: "total", label: "Сумма", width: 98, align: "right", sortable: true },
+  { key: "paid", label: "Долг / Оплата", width: 102, align: "right", sortable: true },
+  { key: "discount", label: "Скидка, %", width: 78, align: "right", sortable: true },
+  { key: "responsible", label: "Ответственный", width: 155, sortable: true },
+];
+
+const ARCHIVE_DEFAULT_COLS = [
+  { key: "posted", label: "Статус", iconHeader: "doc", width: 30, align: "center", resizable: false, locked: true },
+  { key: "date", label: "Дата", width: 88, sortable: true, defaultSortDir: "desc", locked: true },
+  { key: "number", label: "Номер", width: 104, sortable: true, locked: true },
+  { key: "docType", label: "Вид", width: 74, sortable: true },
+  { key: "status", label: "Состояние", width: 110, sortable: true },
+  { key: "buyer", label: "Покупатель / Автомобиль", minWidth: 240, sortable: true, locked: true },
+  { key: "contract", label: "Договор", width: 185, sortable: true },
+  { key: "total", label: "Сумма", width: 108, align: "right", sortable: true },
+];
+
+function userStorageSuffix() {
+  return window.aggregatorAuthState?.user?.id || "default";
+}
+
+function loadColPrefs(prefix, defaultCols) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`${prefix}.${userStorageSuffix()}`) || "null");
+    if (raw && Array.isArray(raw.order)) {
+      const valid = new Set(defaultCols.map((c) => c.key));
+      const order = raw.order.filter((k) => valid.has(k));
+      for (const c of defaultCols) {
+        if (!order.includes(c.key)) order.push(c.key);
+      }
+      const hidden = Array.isArray(raw.hidden)
+        ? raw.hidden.filter((k) => valid.has(k) && !defaultCols.find((c) => c.key === k)?.locked)
+        : [];
+      return { order, hidden };
+    }
+  } catch { /* ignore */ }
+  return { order: defaultCols.map((c) => c.key), hidden: [] };
+}
+
+function saveColPrefs(prefix, prefs) {
+  try {
+    localStorage.setItem(`${prefix}.${userStorageSuffix()}`, JSON.stringify(prefs));
+  } catch { /* ignore */ }
+}
+
+function formatShortNumber(fullNumber) {
+  const s = String(fullNumber || "").trim();
+  const match = s.match(/[\d\s]+$/);
+  if (!match) return s;
+  return match[0].replace(/\s/g, "").replace(/^0+(?=\d)/, "") || s;
+}
+
+function formatDiscountPct(val) {
+  if (typeof val !== "number" || !Number.isFinite(val) || val <= 0) return "";
+  const rounded = Math.round(val * 100) / 100;
+  if (rounded === Math.round(rounded)) return `${Math.round(rounded)}%`;
+  if (Math.round(rounded * 10) / 10 === rounded) return `${rounded.toFixed(1).replace(".", ",")}%`;
+  return `${rounded.toFixed(2).replace(".", ",")}%`;
+}
+
+function readinessToneOf(readiness) {
+  if (!readiness) return "unknown";
+  if (readiness.totalPositions === 0) return "empty";
+  return readiness.availablePositions === readiness.totalPositions ? "ready" : "waiting";
+}
+
+function readinessToReceiptIcon(item) {
+  if (item._docKind === "customerOrder") {
+    const icon = receiptStatusIcon("empty");
+    icon.title = "Заказ покупателя";
+    icon.setAttribute("aria-label", "Заказ покупателя");
+    return icon;
+  }
+  const r = item.goodsReadiness;
+  const tone = readinessToneOf(r);
+  const status = tone === "ready" ? "full" : tone === "waiting" ? "partial" : "empty";
+  const icon = receiptStatusIcon(status);
+  let tip = "Наличие не проверено";
+  if (r) {
+    tip = r.totalPositions === 0
+      ? "Нет товаров в заказе"
+      : r.availablePositions === r.totalPositions
+        ? `Все товары в наличии (${r.availablePositions} из ${r.totalPositions})`
+        : `Есть товары к получению (в наличии ${r.availablePositions} из ${r.totalPositions})`;
+  }
+  if (item.urgentReturnDays !== undefined) {
+    icon.classList.add("has-urgent-return");
+    tip += ` · Срочный возврат: ${item.urgentReturnDays} дн.`;
+  }
+  icon.title = tip;
+  icon.setAttribute("aria-label", tip);
+  return icon;
+}
+
+function paymentTooltipOf(item) {
+  const s = item.paymentStatus || "unknown";
+  const base = s === "paid"
+    ? "Оплачен"
+    : s === "partially_paid"
+      ? "Частично оплачен"
+      : s === "payment_required"
+        ? "Не оплачен"
+        : "Оплата не проверена";
+  if (s === "paid") return base;
+  if (item.paymentOptions) {
+    let tip = `${base} · Картой: ${money.format(item.paymentOptions.cardAmountDue)}`;
+    if (item.paymentOptions.cashAmountDue != null) {
+      tip += ` · Наличка: ${money.format(item.paymentOptions.cashAmountDue)}`;
+      if (item.paymentOptions.cashDiscountPercent != null) {
+        tip += ` (скидка ${Math.round(item.paymentOptions.cashDiscountPercent)}%)`;
+      }
+    }
+    return tip;
+  }
+  if (typeof item.amountDue === "number" && item.amountDue > 0) {
+    return `${base} · Осталось: ${money.format(item.amountDue)}`;
+  }
+  return base;
+}
+
+/** Normalize work order (RepairCard) & open customer order into unified row model. */
+function normalizeActiveItem(raw, docKind) {
+  if (docKind === "customerOrder") {
+    const isLegal = Boolean(raw.isLegalEntity);
+    return {
+      _docKind: "customerOrder",
+      _raw: raw,
+      documentId: raw.documentId,
+      number: raw.number || "",
+      date: raw.date || "",
+      status: raw.status || "",
+      unposted: raw.unposted === true,
+      isLegal,
+      buyer: raw.customerName || "—",
+      contract: raw.contractName || "Основной договор",
+      responsibleFio: raw.responsibleFio || "",
+      contactName: raw.contactName || "",
+      contactPhone: raw.contactPhone || "",
+      paymentStatus: raw.paymentStatus || "unknown",
+      amountDue: typeof raw.amountDue === "number" ? raw.amountDue : null,
+      total: typeof raw.total === "number" ? raw.total : null,
+      paidAmount: typeof raw.paidAmount === "number" ? raw.paidAmount : null,
+      discountPercent: typeof raw.discountPercent === "number" ? raw.discountPercent : null,
+      paymentOptions: null,
+      goodsReadiness: null,
+      urgentReturnDays: undefined,
+      draftsCount: raw.draftsCount || 0,
+      missingDraftsCount: raw.missingDraftsCount || 0,
+    };
+  }
+  const isLegal = Boolean(raw.counterpartyName);
+  const buyer = isLegal ? raw.counterpartyName : (raw.vehicleName || "—");
+  const contract = isLegal ? (raw.vehicleName || "Основной договор") : "Основной договор";
+  const totalFromOpts = typeof raw.total === "number"
+    ? raw.total
+    : (raw.paymentOptions && raw.paymentStatus === "payment_required" ? raw.paymentOptions.cardAmountDue : null);
+  return {
+    _docKind: "workOrder",
+    _raw: raw,
+    documentId: raw.documentId,
+    number: raw.number || "",
+    date: raw.date || "",
+    status: raw.status || "",
+    unposted: raw.unposted === true,
+    isLegal,
+    buyer,
+    contract,
+    responsibleFio: raw.responsibleFio || "",
+    contactName: raw.contactName || "",
+    contactPhone: raw.contactPhone || "",
+    paymentStatus: raw.paymentStatus || "unknown",
+    amountDue: typeof raw.amountDue === "number" ? raw.amountDue : null,
+    total: totalFromOpts,
+    paidAmount: typeof raw.paidAmount === "number" ? raw.paidAmount : null,
+    discountPercent: typeof raw.discountPercent === "number" ? raw.discountPercent : null,
+    paymentOptions: raw.paymentOptions || null,
+    goodsReadiness: raw.goodsReadiness || null,
+    urgentReturnDays: raw.urgentReturnDays,
+    draftsCount: raw.draftsCount || 0,
+    missingDraftsCount: raw.missingDraftsCount || 0,
+  };
+}
+
+export function createRepairsPcJournal({
+  mountEl,
+  getMode,
+  setMode,
+  getClientFilter,
+  setClientFilter,
+  getSearchValue,
+  setSearchValue,
+  getAuthUser,
+  getArchiveFilters,
+  onArchiveFiltersChange,
+  onCreateWorkOrder,
+  onRefresh,
+  onOpenWorkOrder,
+  onOpenCustomerOrder,
+  onOpenArchiveOrder,
+  onLoadMoreArchive,
+  onAfterBatchAction,
+}) {
+  if (!mountEl) return null;
+
+  const shell = node("div", undefined, "dg-shell dg-repairs-journal");
+
+  // --- 1. Top Command Toolbar (.dg-toolbar) ---
+  const toolbar = node("header", undefined, "dg-toolbar");
+  const tbLeft = node("div", undefined, "dg-toolbar__left");
+  const tbRight = node("div", undefined, "dg-toolbar__right");
+
+  const modeGroup = node("div", undefined, "dg-btn-group dg-repairs-mode-group");
+  modeGroup.setAttribute("role", "group");
+  modeGroup.setAttribute("aria-label", "Раздел заказ-нарядов");
+  const modeActiveBtn = node("button", "Заказ-наряды", "dg-btn dg-btn--outline dg-repairs-mode-btn");
+  modeActiveBtn.type = "button";
+  modeActiveBtn.dataset.pcMode = "active";
+  modeActiveBtn.setAttribute("aria-pressed", "true");
+  const modeArchiveBtn = node("button", "Архив", "dg-btn dg-btn--outline dg-repairs-mode-btn");
+  modeArchiveBtn.type = "button";
+  modeArchiveBtn.dataset.pcMode = "archive";
+  modeArchiveBtn.setAttribute("aria-pressed", "false");
+  modeGroup.append(modeActiveBtn, modeArchiveBtn);
+
+  const createBtn = createTableActionButton({
+    label: "Создать",
+    icon: ICONS.plus,
+    variant: "primary",
+    title: "Создать новый заказ-наряд",
+    className: "dg-repairs-create-btn",
+    onClick: () => onCreateWorkOrder?.(),
+  });
+
+  const colsBtn = createTableActionButton({
+    icon: ICONS.columns,
+    variant: "outline",
+    iconOnly: true,
+    title: "Порядок и видимость колонок",
+    ariaLabel: "Порядок колонок",
+    onClick: () => openColumnsSettings(),
+  });
+
+  tbLeft.append(modeGroup, createBtn, colsBtn);
+
+  const searchCtrl = createToolbarSearch({
+    id: "dg-repairs-search",
+    placeholder: "Покупатель, авто, номер, телефон…",
+    ariaLabel: "Поиск по заказ-нарядам",
+    onInput: (val) => setSearchValue?.(val),
+    onClear: () => setSearchValue?.(""),
+  });
+
+  const refreshBtn = createRefreshIconButton({
+    id: "dg-repairs-refresh",
+    title: "Обновить список из 1С",
+    ariaLabel: "Обновить список заказ-нарядов",
+    onClick: () => onRefresh?.(),
+  });
+
+  tbRight.append(searchCtrl.el, refreshBtn);
+  toolbar.append(tbLeft, tbRight);
+
+  // --- 2. Feedback / Status Banner ---
+  const banner = node("div", "", "dg-banner");
+  banner.setAttribute("role", "status");
+  banner.setAttribute("aria-live", "polite");
+
+  // --- 3. Workspace (.dg-workspace = .dg-table-pane + right collapsible filter rail) ---
+  const body = node("div", undefined, "dg-workspace");
+  const main = node("div", undefined, "dg-table-pane");
+  const scrollWrap = node("div", undefined, "dg-table-wrap dg-repairs-scroll");
+  const tableHost = node("div", undefined, "dg-repairs-table-host");
+  const archiveSentinel = node("div", undefined, "dg-sentinel");
+  archiveSentinel.hidden = true;
+  scrollWrap.append(tableHost, archiveSentinel);
+
+  // --- 4. Footer (.dg-footer) ---
+  const footer = node("footer", undefined, "dg-footer");
+  const footerLeft = node("div", undefined, "dg-footer__left");
+  const footerRight = node("div", undefined, "dg-footer__right");
+  const navCluster = createListNavCluster({
+    onTop: () => moveSelection("top"),
+    onUp: () => moveSelection("up"),
+    onDown: () => moveSelection("down"),
+    onEnd: () => moveSelection("end"),
+  });
+  const countMeta = node("span", "", "dg-footer__meta");
+  const selMeta = node("span", "", "dg-footer__sel");
+  footerLeft.append(navCluster.el, countMeta, selMeta);
+  const sumMeta = node("span", "", "dg-footer__sum");
+  footerRight.append(sumMeta);
+  footer.append(footerLeft, footerRight);
+
+  main.append(scrollWrap, footer);
+
+  // --- 5. Collapsible & Draggable Filter Rail (UI Kit) ---
+  const railCtrl = createCollapsibleFilterRail({
+    storageKey: "autoservice.repairsRail.v1",
+    defaultWidth: 260,
+    minWidth: 200,
+    maxWidth: 380,
+    defaultOpen: true,
+    ariaLabel: "Фильтры заказ-нарядов",
+    toggleTitle: "Открыть панель фильтров (ПКМ или клик)",
+  });
+
+  // Active mode filters inside rail
+  const activeFiltersBox = node("div", undefined, "dg-rail-section");
+  const makeRailField = (labelText, control) => {
+    const f = node("div", undefined, "dg-rail-field");
+    const lbl = node("label", labelText, "dg-rail-label");
+    if (control.id) lbl.htmlFor = control.id;
+    f.append(lbl, control);
+    return f;
+  };
+
+  const selStatus = node("select", undefined, "dg-rail-select");
+  selStatus.id = "dg-rep-filter-status";
+  selStatus.append(new Option("Все состояния", ""));
+
+  const selResponsible = node("select", undefined, "dg-rail-select");
+  selResponsible.id = "dg-rep-filter-resp";
+  selResponsible.append(new Option("Все ответственные", ""));
+
+  const selPayment = node("select", undefined, "dg-rail-select");
+  selPayment.id = "dg-rep-filter-pay";
+  selPayment.append(
+    new Option("Любая оплата", ""),
+    new Option("Не оплачен", "payment_required"),
+    new Option("Частично оплачен", "partially_paid"),
+    new Option("Оплачен", "paid"),
+  );
+
+  const selReadiness = node("select", undefined, "dg-rail-select");
+  selReadiness.id = "dg-rep-filter-ready";
+  selReadiness.append(
+    new Option("Любая готовность", ""),
+    new Option("Все товары в наличии", "ready"),
+    new Option("Есть товары к получению", "waiting"),
+    new Option("Нет товаров", "empty"),
+  );
+
+  const selDocKind = node("select", undefined, "dg-rail-select");
+  selDocKind.id = "dg-rep-filter-kind";
+  selDocKind.append(
+    new Option("Все (ЗН + Заказы)", ""),
+    new Option("Только заказ-наряды", "workOrder"),
+    new Option("Только заказы покупателя", "customerOrder"),
+  );
+
+  const clientChipsWrap = node("div", undefined, "dg-rail-chips");
+  clientChipsWrap.setAttribute("role", "group");
+  clientChipsWrap.setAttribute("aria-label", "Вид контрагента");
+  const clientChipBtns = [
+    ["all", "Все"],
+    ["legal", "Юр."],
+    ["individual", "Физ."],
+  ].map(([val, label]) => {
+    const b = node("button", label, "dg-rail-chip");
+    b.type = "button";
+    b.dataset.clientVal = val;
+    b.setAttribute("aria-pressed", String(val === "all"));
+    b.onclick = () => setClientFilter?.(val);
+    clientChipsWrap.append(b);
+    return b;
+  });
+
+  const resetActiveBtn = node("button", "Сбросить фильтры", "dg-btn dg-btn--outline dg-rail-reset");
+  resetActiveBtn.type = "button";
+
+  // Contact inspector card inside rail
+  const contactCard = node("div", undefined, "dg-rail-inspector");
+  contactCard.hidden = true;
+  const contactTitle = node("div", "Контактная информация", "dg-rail-inspector__title");
+  const contactBody = node("div", undefined, "dg-rail-inspector__body");
+  contactCard.append(contactTitle, contactBody);
+
+  activeFiltersBox.append(
+    makeRailField("Состояние", selStatus),
+    makeRailField("Ответственный", selResponsible),
+    makeRailField("Оплата", selPayment),
+    makeRailField("Готовность товаров", selReadiness),
+    makeRailField("Вид документа", selDocKind),
+    makeRailField("Вид контрагента", clientChipsWrap),
+    resetActiveBtn,
+    contactCard,
+  );
+
+  // Archive mode filters inside rail
+  const archiveFiltersBox = node("div", undefined, "dg-rail-section");
+  archiveFiltersBox.hidden = true;
+
+  const archTypeWrap = node("div", undefined, "dg-rail-chips");
+  archTypeWrap.setAttribute("role", "group");
+  archTypeWrap.setAttribute("aria-label", "Вид документа в архиве");
+  const archTypeBtns = [
+    ["all", "Все"],
+    ["workOrder", "ЗН"],
+    ["order", "Заказы"],
+  ].map(([val, label]) => {
+    const b = node("button", label, "dg-rail-chip");
+    b.type = "button";
+    b.dataset.archType = val;
+    b.setAttribute("aria-pressed", String(val === "all"));
+    b.onclick = () => onArchiveFiltersChange?.({ docType: val });
+    archTypeWrap.append(b);
+    return b;
+  });
+
+  const archClientWrap = node("div", undefined, "dg-rail-chips");
+  const archClientBtns = [
+    ["all", "Все"],
+    ["legal", "Юр."],
+    ["individual", "Физ."],
+  ].map(([val, label]) => {
+    const b = node("button", label, "dg-rail-chip");
+    b.type = "button";
+    b.dataset.clientVal = val;
+    b.setAttribute("aria-pressed", String(val === "all"));
+    b.onclick = () => setClientFilter?.(val);
+    archClientWrap.append(b);
+    return b;
+  });
+
+  const archPresets = node("div", undefined, "dg-rail-presets");
+  for (const [label, fn] of [
+    ["7 дн.", () => ({ dateFrom: localDay(-6), dateTo: localDay(0) })],
+    ["30 дн.", () => ({ dateFrom: localDay(-29), dateTo: localDay(0) })],
+    ["Месяц", () => ({ dateFrom: monthStartDay(), dateTo: localDay(0) })],
+    ["Всё", () => ({ dateFrom: "", dateTo: "" })],
+  ]) {
+    const p = node("button", label, "dg-rail-chip");
+    p.type = "button";
+    p.onclick = () => onArchiveFiltersChange?.(fn());
+    archPresets.append(p);
+  }
+  const archFrom = node("input", undefined, "dg-rail-input");
+  archFrom.type = "date";
+  archFrom.id = "dg-rep-arch-from";
+  archFrom.onchange = () => onArchiveFiltersChange?.({ dateFrom: archFrom.value });
+  const archTo = node("input", undefined, "dg-rail-input");
+  archTo.type = "date";
+  archTo.id = "dg-rep-arch-to";
+  archTo.onchange = () => onArchiveFiltersChange?.({ dateTo: archTo.value });
+  const archResetBtn = node("button", "Сбросить фильтры", "dg-btn dg-btn--outline dg-rail-reset");
+  archResetBtn.type = "button";
+  archResetBtn.onclick = () => {
+    onArchiveFiltersChange?.({ docType: "all", dateFrom: "", dateTo: "" });
+    if (getClientFilter?.() !== "all") setClientFilter?.("all");
+  };
+
+  archiveFiltersBox.append(
+    makeRailField("Вид документа", archTypeWrap),
+    makeRailField("Вид контрагента", archClientWrap),
+    makeRailField("Быстрый период", archPresets),
+    makeRailField("Период с", archFrom),
+    makeRailField("Период по", archTo),
+    archResetBtn,
+  );
+
+  railCtrl.rail.append(activeFiltersBox, archiveFiltersBox);
+  body.append(main, railCtrl.el);
+
+  // --- 6. Context Menu (ПКМ) & Quick Preview Popover ---
+  const ctxCtrl = createContextMenu();
+  const previewPop = node("div", undefined, "dg-preview-popover");
+  previewPop.hidden = true;
+  const previewCache = new Map(); // documentId -> { goods, work }
+  let previewTimer = null;
+  let previewDocId = "";
+
+  shell.append(toolbar, banner, body, ctxCtrl.el, previewPop);
+  mountEl.replaceChildren(shell);
+
+  // --- State ---
+  const filters = { status: "", responsible: "", payment: "", readiness: "", docKind: "" };
+  let activeSort = { key: "date", dir: "desc" };
+  let archiveSort = { key: "date", dir: "desc" };
+  let activeColPrefs = loadColPrefs(ACTIVE_COL_PREFS_PREFIX, ACTIVE_DEFAULT_COLS);
+  let archiveColPrefs = loadColPrefs(ARCHIVE_COL_PREFS_PREFIX, ARCHIVE_DEFAULT_COLS);
+
+  let latestWorkOrders = [];
+  let latestCustomerOrders = [];
+  let latestArchiveItems = [];
+  let latestArchiveTotal = null;
+  let latestArchiveHasMore = false;
+  let latestArchiveLoading = false;
+  let latestBusy = false;
+
+  let visibleActiveRows = []; // normalized items in current rendered order
+  let visibleArchiveRows = [];
+  const selectedIds = new Set();
+  let lastSelectedId = "";
+  let rowElById = new Map();
+  let currentGrid = null;
+  let currentGridMode = "";
+  let batchBusy = false;
+
+  // --- Helpers ---
+  const isPcVisible = () => document.documentElement.classList.contains("desktop-workspace");
+
+  const closePreview = () => {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+    previewDocId = "";
+    previewPop.hidden = true;
+    previewPop.replaceChildren();
+  };
+
+  const openPreview = async (item, anchorEl) => {
+    if (!item?.documentId || !anchorEl) return;
+    previewDocId = item.documentId;
+    const rect = anchorEl.getBoundingClientRect();
+    previewPop.hidden = false;
+    previewPop.style.left = `${Math.min(window.innerWidth - 430, Math.max(8, rect.right + 6))}px`;
+    previewPop.style.top = `${Math.min(window.innerHeight - 280, Math.max(8, rect.top - 8))}px`;
+
+    const renderPreviewData = (data) => {
+      const frag = document.createDocumentFragment();
+      const head = node("div", `${item._docKind === "customerOrder" ? "Заказ" : "ЗН"} № ${formatShortNumber(item.number)} · ${item.buyer}`, "dg-preview-popover__head");
+      frag.append(head);
+      const goods = Array.isArray(data?.goods) ? data.goods : [];
+      const work = Array.isArray(data?.work) ? data.work : [];
+      if (!goods.length && !work.length) {
+        frag.append(node("div", "Позиций пока нет.", "dg-preview-popover__empty"));
+      } else {
+        const list = node("div", undefined, "dg-preview-popover__list");
+        const maxRows = 14;
+        const combined = [
+          ...goods.map((g) => ({ name: g.name, qty: qtyFmt.format(g.quantity || 0), sum: money.format(g.total || 0), tag: "" })),
+          ...work.map((w) => ({ name: w.name, qty: qtyFmt.format(w.multiplier || 1), sum: money.format(w.total || 0), tag: "Работа" })),
+        ];
+        for (const r of combined.slice(0, maxRows)) {
+          const line = node("div", undefined, "dg-preview-popover__row");
+          const nm = node("span", r.tag ? `[${r.tag}] ${r.name}` : r.name, "dg-preview-popover__name");
+          const q = node("span", `${r.qty} ×`, "dg-preview-popover__qty");
+          const s = node("span", r.sum, "dg-preview-popover__sum");
+          line.append(nm, q, s);
+          list.append(line);
+        }
+        if (combined.length > maxRows) {
+          list.append(node("div", `… ещё ${combined.length - maxRows} поз.`, "dg-preview-popover__more"));
+        }
+        frag.append(list);
+      }
+      previewPop.replaceChildren(frag);
+    };
+
+    if (previewCache.has(item.documentId)) {
+      renderPreviewData(previewCache.get(item.documentId));
+      return;
+    }
+    previewPop.replaceChildren(node("div", "Загрузка состава…", "dg-preview-popover__empty"));
+    try {
+      const res = await fetch(`/api/repairs/open-orders/${encodeURIComponent(item.documentId)}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      const payload = await res.json().catch(() => null);
+      if (previewDocId !== item.documentId || previewPop.hidden) return;
+      if (!res.ok || !payload?.details) {
+        previewPop.replaceChildren(node("div", payload?.message || "Не удалось загрузить состав.", "dg-preview-popover__empty"));
+        return;
+      }
+      previewCache.set(item.documentId, payload.details);
+      renderPreviewData(payload.details);
+    } catch {
+      if (previewDocId === item.documentId && !previewPop.hidden) {
+        previewPop.replaceChildren(node("div", "Не удалось загрузить состав.", "dg-preview-popover__empty"));
+      }
+    }
+  };
+
+  const getOrderedColumns = (defaultCols, prefs) => {
+    const byKey = new Map(defaultCols.map((c) => [c.key, c]));
+    const hiddenSet = new Set(prefs.hidden || []);
+    return prefs.order
+      .map((k) => byKey.get(k))
+      .filter((c) => c && (c.locked || !hiddenSet.has(c.key)));
+  };
+
+  const syncSelect = (selectEl, values, placeholder, current) => {
+    const unique = [...new Set(values.filter((v) => typeof v === "string" && v.trim()))].sort((a, b) => a.localeCompare(b, "ru-RU"));
+    const frag = document.createDocumentFragment();
+    frag.append(new Option(placeholder, ""));
+    for (const v of unique) frag.append(new Option(v, v));
+    if (current && !unique.includes(current)) frag.append(new Option(current, current));
+    selectEl.replaceChildren(frag);
+    selectEl.value = current;
+  };
+
+  const renderContactCard = (item) => {
+    if (!item || (!item.contactName && !item.contactPhone)) {
+      contactCard.hidden = true;
+      contactBody.replaceChildren();
+      return;
+    }
+    contactCard.hidden = false;
+    const frag = document.createDocumentFragment();
+    if (item.contactName) {
+      frag.append(node("div", item.contactName, "dg-rail-inspector__name"));
+    }
+    if (item.contactPhone) {
+      const phoneBtn = node("button", `Телефон: ${item.contactPhone}`, "dg-rail-inspector__phone");
+      phoneBtn.type = "button";
+      phoneBtn.title = "Нажмите, чтобы скопировать телефон";
+      phoneBtn.onclick = async () => {
+        const ok = await copyText(item.contactPhone);
+        if (ok) {
+          phoneBtn.classList.add("is-copied");
+          setTimeout(() => phoneBtn.classList.remove("is-copied"), 1300);
+        }
+      };
+      frag.append(phoneBtn);
+    }
+    contactBody.replaceChildren(frag);
+  };
+
+  const activeFilterCount = () => {
+    const mode = getMode?.() === "archive" ? "archive" : "active";
+    if (mode === "archive") {
+      const af = getArchiveFilters?.() || {};
+      let n = 0;
+      if (af.docType && af.docType !== "all") n += 1;
+      if (getClientFilter?.() !== "all") n += 1;
+      if (af.dateFrom) n += 1;
+      if (af.dateTo) n += 1;
+      return n;
+    }
+    let n = 0;
+    if (filters.status) n += 1;
+    if (filters.responsible) n += 1;
+    if (filters.payment) n += 1;
+    if (filters.readiness) n += 1;
+    if (filters.docKind) n += 1;
+    if (getClientFilter?.() !== "all") n += 1;
+    return n;
+  };
+
+  const syncRailUi = () => {
+    const mode = getMode?.() === "archive" ? "archive" : "active";
+    const isArch = mode === "archive";
+    activeFiltersBox.hidden = isArch;
+    archiveFiltersBox.hidden = !isArch;
+    const cf = getClientFilter?.() || "all";
+    for (const b of clientChipBtns) b.setAttribute("aria-pressed", String(b.dataset.clientVal === cf));
+    for (const b of archClientBtns) b.setAttribute("aria-pressed", String(b.dataset.clientVal === cf));
+    if (isArch) {
+      const af = getArchiveFilters?.() || {};
+      for (const b of archTypeBtns) b.setAttribute("aria-pressed", String(b.dataset.archType === (af.docType || "all")));
+      if (archFrom.value !== (af.dateFrom || "")) archFrom.value = af.dateFrom || "";
+      if (archTo.value !== (af.dateTo || "")) archTo.value = af.dateTo || "";
+    }
+    const cnt = activeFilterCount();
+    railCtrl.setActiveCount(cnt);
+    resetActiveBtn.disabled = cnt === 0;
+    archResetBtn.disabled = cnt === 0;
+  };
+
+  const syncToolbarUi = () => {
+    const mode = getMode?.() === "archive" ? "archive" : "active";
+    const isArch = mode === "archive";
+    modeActiveBtn.setAttribute("aria-pressed", String(!isArch));
+    modeArchiveBtn.setAttribute("aria-pressed", String(isArch));
+    const user = getAuthUser?.();
+    createBtn.hidden = !user?.isAdmin || isArch;
+    searchCtrl.input.placeholder = isArch
+      ? "Поиск по архиву (авто, клиент, номер)…"
+      : "Покупатель, авто, номер, статус, ответственный…";
+    const currentQ = getSearchValue?.() || "";
+    if (searchCtrl.input.value !== currentQ) searchCtrl.setValue(currentQ);
+  };
+
+  const syncSelectionDom = () => {
+    for (const [id, tr] of rowElById) {
+      const sel = selectedIds.has(id);
+      tr.classList.toggle("is-selected", sel);
+      tr.setAttribute("aria-selected", String(sel));
+    }
+    selMeta.textContent = selectedIds.size > 0 ? `Выделено: ${selectedIds.size}` : "";
+    const mode = getMode?.() === "archive" ? "archive" : "active";
+    if (mode !== "archive") {
+      const primaryId = lastSelectedId && selectedIds.has(lastSelectedId)
+        ? lastSelectedId
+        : [...selectedIds][0];
+      const item = visibleActiveRows.find((r) => r.documentId === primaryId) || null;
+      renderContactCard(item);
+    }
+  };
+
+  const currentRowList = () => (getMode?.() === "archive" ? visibleArchiveRows : visibleActiveRows);
+
+  const selectSingle = (id, scrollIntoView = false) => {
+    selectedIds.clear();
+    if (id) {
+      selectedIds.add(id);
+      lastSelectedId = id;
+    }
+    syncSelectionDom();
+    if (scrollIntoView && id) {
+      rowElById.get(id)?.scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const moveSelection = (dir) => {
+    const rows = currentRowList();
+    if (!rows.length) return;
+    const ids = rows.map((r) => r.documentId);
+    const curIdx = lastSelectedId ? ids.indexOf(lastSelectedId) : -1;
+    let nextIdx = 0;
+    if (dir === "top") nextIdx = 0;
+    else if (dir === "end") nextIdx = ids.length - 1;
+    else if (dir === "up") nextIdx = curIdx > 0 ? curIdx - 1 : 0;
+    else if (dir === "down") nextIdx = curIdx >= 0 ? Math.min(ids.length - 1, curIdx + 1) : 0;
+    selectSingle(ids[nextIdx], true);
+  };
+
+  const openItemById = (id) => {
+    const mode = getMode?.() === "archive" ? "archive" : "active";
+    if (mode === "archive") {
+      const it = visibleArchiveRows.find((r) => r.documentId === id);
+      if (it) onOpenArchiveOrder?.(it.documentId, it, rowElById.get(id));
+      return;
+    }
+    const it = visibleActiveRows.find((r) => r.documentId === id);
+    if (!it) return;
+    if (it._docKind === "customerOrder") onOpenCustomerOrder?.(it._raw, rowElById.get(id));
+    else onOpenWorkOrder?.(it._raw, rowElById.get(id));
+  };
+
+  const runBatchDocAction = async (command, items) => {
+    if (batchBusy || !items.length) return;
+    const label = command === "post"
+      ? "Провести"
+      : command === "unpost"
+        ? "Отменить проведение"
+        : "Пометить на удаление";
+    if (command === "toggleDeletionMark") {
+      const ok = await dgConfirmDialog({
+        title: "Пометка на удаление",
+        text: items.length === 1
+          ? `Изменить пометку на удаление для документа № ${formatShortNumber(items[0].number)}?`
+          : `Изменить пометку на удаление для выбранных документов (${items.length} шт.)?`,
+        confirmLabel: "Подтвердить",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    batchBusy = true;
+    setFeedback(`${label} (${items.length})…`, "loading");
+    try {
+      const res = await fetch("/api/repairs/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "relatedAction",
+          command,
+          targets: items.map((it) => ({
+            id: it.documentId,
+            kind: it._docKind === "customerOrder" ? "customerOrder" : "workOrder",
+          })),
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.message || "Не удалось выполнить действие в 1С.");
+      const okCount = Array.isArray(data?.updated) ? data.updated.length : 0;
+      const errs = Array.isArray(data?.errors) ? data.errors : [];
+      if (errs.length) {
+        const msg = errs.map((e) => `${e.number ? `№ ${e.number}: ` : ""}${e.message}`).join("; ");
+        setFeedback(`Выполнено: ${okCount}. Ошибки: ${msg}`, "error");
+      } else {
+        setFeedback(`${label}: выполнено (${okCount}).`, "success");
+      }
+      onAfterBatchAction?.(data?.updated || [], command);
+    } catch (err) {
+      setFeedback(err?.message || "Не удалось выполнить действие в 1С.", "error");
+    } finally {
+      batchBusy = false;
+    }
+  };
+
+  const openRowContextMenu = (event, item) => {
+    event.preventDefault();
+    closePreview();
+    if (!selectedIds.has(item.documentId)) {
+      selectSingle(item.documentId);
+    }
+    const mode = getMode?.() === "archive" ? "archive" : "active";
+    if (mode === "archive") {
+      ctxCtrl.open(event, [
+        { label: "Открыть", icon: ICONS.openDoc, kbd: "Enter", run: () => openItemById(item.documentId) },
+      ]);
+      return;
+    }
+    const targets = visibleActiveRows.filter((r) => selectedIds.has(r.documentId));
+    const single = targets.length === 1;
+    const isAdmin = Boolean(getAuthUser?.()?.isAdmin);
+    const suffix = targets.length > 1 ? ` (${targets.length})` : "";
+    const items = [
+      { label: "Открыть", icon: ICONS.openDoc, kbd: "Enter", disabled: !single, run: () => openItemById(item.documentId) },
+      { label: "Изменить", icon: ICONS.pencil, kbd: "F2", disabled: !single, run: () => openItemById(item.documentId) },
+    ];
+    if (isAdmin) {
+      items.push(
+        { divider: true },
+        { label: `Провести${suffix}`, icon: ICONS.check, disabled: batchBusy, run: () => void runBatchDocAction("post", targets) },
+        { label: `Отмена проведения${suffix}`, icon: ICONS.close, disabled: batchBusy, run: () => void runBatchDocAction("unpost", targets) },
+        { label: `Пометить на удаление${suffix}`, icon: ICONS.trash, kbd: "Del", danger: true, disabled: batchBusy, run: () => void runBatchDocAction("toggleDeletionMark", targets) },
+      );
+    }
+    ctxCtrl.open(event, items);
+  };
+
+  const activeSortValue = (item, key) => {
+    switch (key) {
+      case "posted": return item.unposted ? 0 : 1;
+      case "payment": {
+        const order = { paid: 3, partially_paid: 2, payment_required: 1, unknown: 0 };
+        return order[item.paymentStatus] ?? 0;
+      }
+      case "readiness": {
+        if (item._docKind === "customerOrder") return -1;
+        const t = readinessToneOf(item.goodsReadiness);
+        return t === "ready" ? 3 : t === "waiting" ? 2 : t === "empty" ? 1 : 0;
+      }
+      case "date": return item.date || "";
+      case "number": return item.number || "";
+      case "status": return item.status || "";
+      case "buyer": return item.buyer || "";
+      case "contract": return item.contract || "";
+      case "total": return item.total ?? -1;
+      case "paid": return item.amountDue ?? item.paidAmount ?? -1;
+      case "discount": return item.discountPercent ?? -1;
+      case "responsible": return item.responsibleFio || "";
+      default: return "";
+    }
+  };
+
+  const archiveSortValue = (item, key) => {
+    switch (key) {
+      case "date": return item.date || "";
+      case "number": return item.number || "";
+      case "docType": return item.documentType === "workOrder" ? "ЗН" : "Заказ";
+      case "status": return item.cancelled ? "Отменён" : "Завершён";
+      case "buyer": return (item.isLegalEntity ? item.customerName : item.customerName || item.vehicleName) || "";
+      case "contract": return item.contractName || "";
+      case "total": return typeof item.total === "number" ? item.total : -1;
+      default: return "";
+    }
+  };
+
+  const ensureGrid = (mode) => {
+    const defaultCols = mode === "archive" ? ARCHIVE_DEFAULT_COLS : ACTIVE_DEFAULT_COLS;
+    const prefs = mode === "archive" ? archiveColPrefs : activeColPrefs;
+    const cols = getOrderedColumns(defaultCols, prefs);
+    const sig = `${mode}:${cols.map((c) => c.key).join(",")}`;
+    if (currentGrid && currentGridMode === sig) return { grid: currentGrid, cols };
+
+    const sortState = mode === "archive" ? archiveSort : activeSort;
+    const grid = createDataGridTable(
+      mode === "archive" ? "repairs-archive-v1" : "repairs-active-v1",
+      cols,
+      "dg-table--grouped dg-repairs-table",
+      {
+        sortKey: sortState.key,
+        sortDirection: sortState.dir,
+        onSort: (key, dir) => {
+          if (mode === "archive") archiveSort = { key, dir };
+          else activeSort = { key, dir };
+          render();
+        },
+      },
+    );
+
+    // Delegated tbody events (0 per-row listeners)
+    grid.tbody.addEventListener("click", (event) => {
+      const previewBtn = event.target.closest("[data-dg-preview-btn]");
+      if (previewBtn) {
+        event.stopPropagation();
+        const tr = previewBtn.closest("tr[data-dg-id]");
+        const it = visibleActiveRows.find((r) => r.documentId === tr?.dataset.dgId);
+        if (it) {
+          if (!previewPop.hidden && previewDocId === it.documentId) closePreview();
+          else void openPreview(it, previewBtn);
+        }
+        return;
+      }
+      const tr = event.target.closest("tr[data-dg-id]");
+      if (!tr) return;
+      const id = tr.dataset.dgId;
+      const rows = currentRowList();
+      const ids = rows.map((r) => r.documentId);
+      if (event.shiftKey && lastSelectedId && ids.includes(lastSelectedId)) {
+        const a = ids.indexOf(lastSelectedId);
+        const b = ids.indexOf(id);
+        if (!event.ctrlKey && !event.metaKey) selectedIds.clear();
+        for (let i = Math.min(a, b); i <= Math.max(a, b); i += 1) selectedIds.add(ids[i]);
+      } else if (event.ctrlKey || event.metaKey) {
+        if (selectedIds.has(id)) selectedIds.delete(id);
+        else selectedIds.add(id);
+        lastSelectedId = id;
+      } else {
+        selectedIds.clear();
+        selectedIds.add(id);
+        lastSelectedId = id;
+      }
+      syncSelectionDom();
+    });
+
+    grid.tbody.addEventListener("dblclick", (event) => {
+      if (event.target.closest("[data-dg-preview-btn]")) return;
+      const tr = event.target.closest("tr[data-dg-id]");
+      if (!tr) return;
+      openItemById(tr.dataset.dgId);
+    });
+
+    grid.tbody.addEventListener("contextmenu", (event) => {
+      const tr = event.target.closest("tr[data-dg-id]");
+      if (!tr) return;
+      const rows = currentRowList();
+      const item = rows.find((r) => r.documentId === tr.dataset.dgId);
+      if (item) openRowContextMenu(event, item);
+    });
+
+    grid.tbody.addEventListener("pointerover", (event) => {
+      const previewBtn = event.target.closest("[data-dg-preview-btn]");
+      if (!previewBtn) return;
+      const tr = previewBtn.closest("tr[data-dg-id]");
+      const it = visibleActiveRows.find((r) => r.documentId === tr?.dataset.dgId);
+      if (!it || previewDocId === it.documentId) return;
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => { void openPreview(it, previewBtn); }, 260);
+    });
+
+    grid.tbody.addEventListener("pointerout", (event) => {
+      const previewBtn = event.target.closest("[data-dg-preview-btn]");
+      if (previewBtn) {
+        clearTimeout(previewTimer);
+        previewTimer = null;
+      }
+    });
+
+    tableHost.replaceChildren(grid.tableEl);
+    currentGrid = grid;
+    currentGridMode = sig;
+    return { grid, cols };
+  };
+
+  const buildGroupRow = (label, count, colSpan, isSplit) => {
+    const tr = node("tr", undefined, isSplit ? "dg-group-row dg-group-row--split" : "dg-group-row");
+    const td = document.createElement("td");
+    td.colSpan = colSpan;
+    const inner = node("div", undefined, "dg-group-row__inner");
+    inner.append(node("span", label, "dg-group-row__title"), node("span", String(count), "dg-group-row__count"));
+    td.append(inner);
+    tr.append(td);
+    return tr;
+  };
+
+  const buildActiveRow = (item, cols, todayIso) => {
+    const tr = node("tr", undefined, "dg-row");
+    tr.dataset.dgId = item.documentId;
+    tr.dataset.repairDocumentId = item.documentId;
+    tr.dataset.docKind = item._docKind;
+    tr.dataset.repairClientType = item.isLegal ? "legal" : "individual";
+    const signal = ORDER_SIGNALS.get((item.status || "").toLocaleLowerCase("ru-RU"));
+    if (signal) tr.dataset.repairSignal = signal;
+    if (selectedIds.has(item.documentId)) {
+      tr.classList.add("is-selected");
+      tr.setAttribute("aria-selected", "true");
+    }
+
+    for (const col of cols) {
+      const td = document.createElement("td");
+      td.dataset.dgCell = col.key;
+      if (col.align === "right") td.classList.add("dg-align-right");
+      else if (col.align === "center") td.classList.add("dg-align-center");
+
+      switch (col.key) {
+        case "preview": {
+          const btn = node("button", undefined, "dg-preview-trigger");
+          btn.type = "button";
+          btn.dataset.dgPreviewBtn = "1";
+          btn.title = "Предпросмотр состава заказа";
+          btn.setAttribute("aria-label", "Предпросмотр состава заказа");
+          btn.append(svgIcon(BOX_ICON_PATHS, "dg-icon"));
+          td.append(btn);
+          break;
+        }
+        case "posted":
+          td.append(postedStatusIcon(!item.unposted, false));
+          break;
+        case "payment":
+          td.append(paymentStatusIcon(item.paymentStatus, paymentTooltipOf(item)));
+          break;
+        case "readiness":
+          td.append(readinessToReceiptIcon(item));
+          break;
+        case "date":
+          td.classList.add("dg-num-cell");
+          td.textContent = formatLedgerDate(item.date, todayIso);
+          td.title = item.date ? `${formatShortDate(item.date)} ${item.date.slice(11, 16)}` : "";
+          break;
+        case "number":
+          td.classList.add("dg-num-cell");
+          td.textContent = formatShortNumber(item.number) || item.number;
+          td.title = item.number;
+          break;
+        case "status": {
+          const wrap = node("div", undefined, "dg-repairs-status-cell");
+          if (item._docKind === "customerOrder") {
+            const tag = node("span", "ЗП", "dg-doc-kind-tag");
+            tag.title = "Заказ покупателя";
+            wrap.append(tag);
+          }
+          const badge = node("span", item.status || "—", signal ? `dg-status-pill is-${signal}` : "dg-status-text");
+          wrap.append(badge);
+          td.append(wrap);
+          break;
+        }
+        case "buyer": {
+          const wrap = node("div", undefined, "dg-repairs-buyer-cell");
+          const text = node("span", item.buyer, "dg-ellipsis");
+          text.title = item.buyer;
+          wrap.append(text);
+          if (item.draftsCount > 0) {
+            const db = node("span", `+${item.draftsCount}`, item.missingDraftsCount > 0 ? "dg-draft-badge is-missing" : "dg-draft-badge");
+            db.title = item.missingDraftsCount > 0
+              ? `Черновики: ${item.draftsCount} (нет в базе: ${item.missingDraftsCount})`
+              : `Черновики: ${item.draftsCount}`;
+            wrap.append(db);
+          }
+          td.append(wrap);
+          break;
+        }
+        case "contract":
+          td.textContent = item.contract;
+          td.title = item.contract;
+          break;
+        case "total":
+          td.classList.add("dg-num-cell");
+          td.textContent = item.total != null ? money.format(item.total) : "—";
+          break;
+        case "paid":
+          td.classList.add("dg-num-cell");
+          if (item.paymentStatus === "paid") {
+            td.textContent = "Оплачен";
+            td.classList.add("dg-text-paid");
+          } else if (item.paymentOptions) {
+            td.textContent = money.format(item.paymentOptions.cardAmountDue);
+            td.title = paymentTooltipOf(item);
+          } else if (item.amountDue != null) {
+            td.textContent = money.format(item.amountDue);
+            td.title = paymentTooltipOf(item);
+          } else {
+            td.textContent = "—";
+          }
+          break;
+        case "discount":
+          td.classList.add("dg-num-cell");
+          td.textContent = formatDiscountPct(item.discountPercent);
+          break;
+        case "responsible":
+          td.textContent = item.responsibleFio || "—";
+          td.title = item.responsibleFio || "";
+          break;
+      }
+      tr.append(td);
+    }
+    rowElById.set(item.documentId, tr);
+    return tr;
+  };
+
+  const buildArchiveRow = (item, cols, todayIso) => {
+    const tr = node("tr", undefined, "dg-row");
+    tr.dataset.dgId = item.documentId;
+    tr.dataset.archiveDocumentId = item.documentId;
+    if (selectedIds.has(item.documentId)) {
+      tr.classList.add("is-selected");
+      tr.setAttribute("aria-selected", "true");
+    }
+    const buyerText = item.isLegalEntity
+      ? (item.customerName || "—")
+      : (item.customerName || item.vehicleName || "—");
+    const contractText = item.isLegalEntity
+      ? (item.contractName || "Основной договор")
+      : (item.contractName || "Основной договор");
+    const { name: vName, plate } = splitRepairVehicleName(buyerText);
+
+    for (const col of cols) {
+      const td = document.createElement("td");
+      td.dataset.dgCell = col.key;
+      if (col.align === "right") td.classList.add("dg-align-right");
+      else if (col.align === "center") td.classList.add("dg-align-center");
+
+      switch (col.key) {
+        case "posted":
+          td.append(postedStatusIcon(!item.cancelled, Boolean(item.cancelled)));
+          break;
+        case "date":
+          td.classList.add("dg-num-cell");
+          td.textContent = formatLedgerDate(item.date, todayIso);
+          td.title = item.date ? `${formatShortDate(item.date)} ${item.date.slice(11, 16)}` : "";
+          break;
+        case "number":
+          td.classList.add("dg-num-cell");
+          td.textContent = formatShortNumber(item.number) || item.number;
+          td.title = item.number;
+          break;
+        case "docType": {
+          const isWo = item.documentType === "workOrder";
+          const tag = node("span", isWo ? "ЗН" : "Заказ", isWo ? "dg-doc-kind-tag is-wo" : "dg-doc-kind-tag");
+          td.append(tag);
+          break;
+        }
+        case "status": {
+          const st = node("span", item.cancelled ? "Отменён" : "Завершён", item.cancelled ? "dg-status-pill is-attention" : "dg-status-text");
+          td.append(st);
+          break;
+        }
+        case "buyer": {
+          const wrap = node("div", undefined, "dg-repairs-buyer-cell");
+          wrap.append(node("span", vName || buyerText, "dg-ellipsis"));
+          if (plate) wrap.append(node("span", plate, "dg-plate-tag"));
+          td.title = buyerText;
+          td.append(wrap);
+          break;
+        }
+        case "contract":
+          td.textContent = contractText;
+          td.title = contractText;
+          break;
+        case "total":
+          td.classList.add("dg-num-cell");
+          td.textContent = typeof item.total === "number" ? money.format(item.total) : "—";
+          break;
+      }
+      tr.append(td);
+    }
+    rowElById.set(item.documentId, tr);
+    return tr;
+  };
+
+  const renderActive = () => {
+    const { grid, cols } = ensureGrid("active");
+    const todayIso = localDay(0);
+    archiveSentinel.hidden = true;
+
+    // Combine work orders + open customer orders (dedup by documentId just in case)
+    const seen = new Set();
+    const combined = [];
+    for (const wo of latestWorkOrders) {
+      if (!wo?.documentId || seen.has(wo.documentId)) continue;
+      seen.add(wo.documentId);
+      combined.push(normalizeActiveItem(wo, "workOrder"));
+    }
+    for (const co of latestCustomerOrders) {
+      if (!co?.documentId || seen.has(co.documentId)) continue;
+      seen.add(co.documentId);
+      combined.push(normalizeActiveItem(co, "customerOrder"));
+    }
+
+    syncSelect(selStatus, combined.map((c) => c.status), "Все состояния", filters.status);
+    syncSelect(selResponsible, combined.map((c) => c.responsibleFio), "Все ответственные", filters.responsible);
+
+    const needle = (getSearchValue?.() || "").trim().toLocaleLowerCase("ru-RU");
+    const cf = getClientFilter?.() || "all";
+    const filtered = combined.filter((item) => {
+      if (cf === "legal" && !item.isLegal) return false;
+      if (cf === "individual" && item.isLegal) return false;
+      if (filters.status && item.status !== filters.status) return false;
+      if (filters.responsible && item.responsibleFio !== filters.responsible) return false;
+      if (filters.payment && item.paymentStatus !== filters.payment) return false;
+      if (filters.docKind && item._docKind !== filters.docKind) return false;
+      if (filters.readiness) {
+        if (item._docKind !== "workOrder") return false;
+        if (readinessToneOf(item.goodsReadiness) !== filters.readiness) return false;
+      }
+      if (needle) {
+        const hay = [
+          item.buyer, item.contract, item.number, item.status, item.responsibleFio, item.contactName, item.contactPhone,
+        ].join(" ").toLocaleLowerCase("ru-RU");
+        for (const token of needle.split(/\s+/).filter(Boolean)) {
+          if (!hay.includes(token)) return false;
+        }
+      }
+      return true;
+    });
+
+    const sortCmp = (a, b) => {
+      const cmp = compareGridValues(activeSortValue(a, activeSort.key), activeSortValue(b, activeSort.key), activeSort.dir);
+      return cmp !== 0 ? cmp : compareGridValues(a.documentId, b.documentId, "asc");
+    };
+
+    const legal = filtered.filter((i) => i.isLegal).sort(sortCmp);
+    const individual = filtered.filter((i) => !i.isLegal).sort(sortCmp);
+    const showGroups = cf === "all" && legal.length > 0 && individual.length > 0;
+    visibleActiveRows = showGroups ? [...legal, ...individual] : [...filtered].sort(sortCmp);
+
+    rowElById = new Map();
+    const frag = document.createDocumentFragment();
+    if (!visibleActiveRows.length) {
+      const tr = node("tr", undefined, "dg-empty-row");
+      const td = document.createElement("td");
+      td.colSpan = cols.length;
+      td.textContent = combined.length
+        ? "По текущим фильтрам заказ-наряды и заказы не найдены."
+        : "Активных заказ-нарядов и заказов покупателя пока нет.";
+      tr.append(td);
+      frag.append(tr);
+    } else if (showGroups) {
+      frag.append(buildGroupRow("Юр. лица", legal.length, cols.length, false));
+      for (const item of legal) frag.append(buildActiveRow(item, cols, todayIso));
+      frag.append(buildGroupRow("Физ. лица", individual.length, cols.length, true));
+      for (const item of individual) frag.append(buildActiveRow(item, cols, todayIso));
+    } else {
+      for (const item of visibleActiveRows) frag.append(buildActiveRow(item, cols, todayIso));
+    }
+    grid.tbody.replaceChildren(frag);
+
+    // Prune stale selection
+    const validIds = new Set(visibleActiveRows.map((r) => r.documentId));
+    for (const id of [...selectedIds]) {
+      if (!validIds.has(id)) selectedIds.delete(id);
+    }
+    if (!selectedIds.size && visibleActiveRows.length) {
+      const firstContact = visibleActiveRows.find((r) => r.contactName || r.contactPhone) || visibleActiveRows[0];
+      selectedIds.add(firstContact.documentId);
+      lastSelectedId = firstContact.documentId;
+    }
+    syncSelectionDom();
+
+    const woCount = visibleActiveRows.filter((r) => r._docKind === "workOrder").length;
+    const coCount = visibleActiveRows.length - woCount;
+    const countLabel = coCount > 0
+      ? `Документов: ${visibleActiveRows.length} (ЗН: ${woCount}, Заказов: ${coCount})`
+      : `Заказ-нарядов: ${visibleActiveRows.length}`;
+    countMeta.textContent = visibleActiveRows.length !== combined.length
+      ? `${countLabel} из ${combined.length}`
+      : countLabel;
+
+    let totalMinor = 0;
+    let hasAnyTotal = false;
+    for (const r of visibleActiveRows) {
+      if (typeof r.total === "number") {
+        totalMinor += Math.round(r.total * 100);
+        hasAnyTotal = true;
+      }
+    }
+    sumMeta.textContent = hasAnyTotal ? `Итого: ${money.format(totalMinor / 100)} ₽` : "";
+    navCluster.setDisabled(!visibleActiveRows.length);
+  };
+
+  const renderArchive = () => {
+    const { grid, cols } = ensureGrid("archive");
+    const todayIso = localDay(0);
+    const sortCmp = (a, b) => compareGridValues(archiveSortValue(a, archiveSort.key), archiveSortValue(b, archiveSort.key), archiveSort.dir);
+    visibleArchiveRows = [...latestArchiveItems].sort(sortCmp);
+
+    rowElById = new Map();
+    const frag = document.createDocumentFragment();
+    if (!visibleArchiveRows.length) {
+      const tr = node("tr", undefined, "dg-empty-row");
+      const td = document.createElement("td");
+      td.colSpan = cols.length;
+      td.textContent = latestArchiveLoading
+        ? "Загрузка архива из 1С…"
+        : "По текущему отбору завершённых заказов не найдено.";
+      tr.append(td);
+      frag.append(tr);
+    } else {
+      for (const item of visibleArchiveRows) frag.append(buildArchiveRow(item, cols, todayIso));
+    }
+    grid.tbody.replaceChildren(frag);
+    archiveSentinel.hidden = !latestArchiveHasMore;
+    archiveSentinel.textContent = latestArchiveLoading && visibleArchiveRows.length > 0 ? "Загружаем ещё…" : "";
+
+    const validIds = new Set(visibleArchiveRows.map((r) => r.documentId));
+    for (const id of [...selectedIds]) {
+      if (!validIds.has(id)) selectedIds.delete(id);
+    }
+    syncSelectionDom();
+
+    countMeta.textContent = typeof latestArchiveTotal === "number"
+      ? `Показано: ${visibleArchiveRows.length} из ${latestArchiveTotal}`
+      : `Документов: ${visibleArchiveRows.length}`;
+    let totalMinor = 0;
+    for (const r of visibleArchiveRows) {
+      if (typeof r.total === "number") totalMinor += Math.round(r.total * 100);
+    }
+    sumMeta.textContent = visibleArchiveRows.length ? `Сумма показанных: ${money.format(totalMinor / 100)} ₽` : "";
+    navCluster.setDisabled(!visibleArchiveRows.length);
+  };
+
+  const render = () => {
+    if (!isPcVisible()) return;
+    syncToolbarUi();
+    syncRailUi();
+    const mode = getMode?.() === "archive" ? "archive" : "active";
+    if (mode === "archive") renderArchive();
+    else renderActive();
+  };
+
+  const setFeedback = (text, tone = "") => {
+    banner.textContent = text || "";
+    if (tone) banner.dataset.tone = tone;
+    else delete banner.dataset.tone;
+  };
+
+  const openColumnsSettings = () => {
+    const isArch = getMode?.() === "archive";
+    const defaultCols = isArch ? ARCHIVE_DEFAULT_COLS : ACTIVE_DEFAULT_COLS;
+    const prefs = isArch ? archiveColPrefs : activeColPrefs;
+    const prefix = isArch ? ARCHIVE_COL_PREFS_PREFIX : ACTIVE_COL_PREFS_PREFIX;
+    const byKey = new Map(defaultCols.map((c) => [c.key, c]));
+    const items = prefs.order
+      .map((k) => byKey.get(k))
+      .filter(Boolean)
+      .map((c) => ({ id: c.key, name: c.label, locked: Boolean(c.locked) }));
+    const defaultItems = defaultCols.map((c) => ({ id: c.key, name: c.label, locked: Boolean(c.locked) }));
+    openColumnOrderDialog({
+      title: isArch ? "Колонки архива" : "Колонки заказ-нарядов",
+      items,
+      defaultItems,
+      hiddenIds: prefs.hidden,
+      onApply: (next) => {
+        if (isArch) archiveColPrefs = next;
+        else activeColPrefs = next;
+        saveColPrefs(prefix, next);
+        currentGridMode = "";
+        render();
+      },
+    });
+  };
+
+  // --- Wire Events ---
+  modeActiveBtn.onclick = () => setMode?.("active");
+  modeArchiveBtn.onclick = () => setMode?.("archive");
+
+  const onActiveFilterChange = () => {
+    filters.status = selStatus.value;
+    filters.responsible = selResponsible.value;
+    filters.payment = selPayment.value;
+    filters.readiness = selReadiness.value;
+    filters.docKind = selDocKind.value;
+    render();
+  };
+  selStatus.onchange = onActiveFilterChange;
+  selResponsible.onchange = onActiveFilterChange;
+  selPayment.onchange = onActiveFilterChange;
+  selReadiness.onchange = onActiveFilterChange;
+  selDocKind.onchange = onActiveFilterChange;
+
+  resetActiveBtn.onclick = () => {
+    filters.status = filters.responsible = filters.payment = filters.readiness = filters.docKind = "";
+    selStatus.value = selResponsible.value = selPayment.value = selReadiness.value = selDocKind.value = "";
+    if (getClientFilter?.() !== "all") setClientFilter?.("all");
+    else render();
+  };
+
+  // Global dismiss for context menu & preview popover
+  document.addEventListener("pointerdown", (e) => {
+    if (ctxCtrl.isOpen() && !ctxCtrl.el.contains(e.target)) ctxCtrl.close();
+    if (!previewPop.hidden && !previewPop.contains(e.target) && !e.target.closest("[data-dg-preview-btn]")) {
+      closePreview();
+    }
+  }, true);
+
+  shell.addEventListener("keydown", (e) => {
+    if (!isPcVisible() || shell.closest("[hidden]")) return;
+    if (e.target.closest("input, select, textarea")) return;
+    if (e.key === "Escape") {
+      if (ctxCtrl.isOpen()) { e.preventDefault(); ctxCtrl.close(); }
+      else if (!previewPop.hidden) { e.preventDefault(); closePreview(); }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      moveSelection("down");
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moveSelection("up");
+    } else if (e.key === "Enter" || e.key === "F2") {
+      const id = lastSelectedId || [...selectedIds][0];
+      if (id) {
+        e.preventDefault();
+        openItemById(id);
+      }
+    } else if (e.key === "Delete" && getMode?.() !== "archive" && getAuthUser?.()?.isAdmin && selectedIds.size > 0) {
+      e.preventDefault();
+      const targets = visibleActiveRows.filter((r) => selectedIds.has(r.documentId));
+      if (targets.length) void runBatchDocAction("toggleDeletionMark", targets);
+    }
+  });
+
+  // Infinite scroll for Archive via IntersectionObserver (no "Показать ещё" button!)
+  if (typeof IntersectionObserver === "function") {
+    new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting) && getMode?.() === "archive" && latestArchiveHasMore && !latestArchiveLoading) {
+        onLoadMoreArchive?.();
+      }
+    }, { root: scrollWrap, rootMargin: "240px 0px" }).observe(archiveSentinel);
+  }
+
+  return {
+    updateActiveData({ workOrders, customerOrders }) {
+      if (Array.isArray(workOrders)) latestWorkOrders = workOrders;
+      if (Array.isArray(customerOrders)) latestCustomerOrders = customerOrders;
+      previewCache.clear();
+      render();
+    },
+    updateArchiveData({ items, totalCount, hasMore, loading }) {
+      if (Array.isArray(items)) latestArchiveItems = items;
+      if (totalCount !== undefined) latestArchiveTotal = totalCount;
+      if (typeof hasMore === "boolean") latestArchiveHasMore = hasMore;
+      if (typeof loading === "boolean") latestArchiveLoading = loading;
+      render();
+    },
+    setBusy(busy) {
+      latestBusy = Boolean(busy);
+      refreshBtn.disabled = latestBusy;
+      refreshBtn.classList.toggle("is-spinning", latestBusy);
+    },
+    setFeedback,
+    sync: render,
+    resetForAuth() {
+      activeColPrefs = loadColPrefs(ACTIVE_COL_PREFS_PREFIX, ACTIVE_DEFAULT_COLS);
+      archiveColPrefs = loadColPrefs(ARCHIVE_COL_PREFS_PREFIX, ARCHIVE_DEFAULT_COLS);
+      currentGridMode = "";
+      selectedIds.clear();
+      lastSelectedId = "";
+      previewCache.clear();
+      latestWorkOrders = [];
+      latestCustomerOrders = [];
+      latestArchiveItems = [];
+      render();
+    },
+  };
+}

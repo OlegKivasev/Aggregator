@@ -1,5 +1,5 @@
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
-import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-8";
+import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-10";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1430,9 +1430,10 @@ export function createOrderEditorController({
 
   // --- Helper to build a table cell with mobile label ---
   const buildCell = (col, index, content, { hideEmptyOnMobile = false } = {}) => {
-    const cell = el(index === 0 ? "th" : "td", undefined, col.className);
-    cell.setAttribute("role", index === 0 ? "rowheader" : "cell");
-    if (index === 0) {
+    const isNameCol = col.key === "name";
+    const cell = el(isNameCol ? "th" : "td", undefined, col.className);
+    cell.setAttribute("role", isNameCol ? "rowheader" : "cell");
+    if (isNameCol) {
       cell.scope = "row";
       cell.classList.add("repair-order-line-name");
     } else {
@@ -1566,7 +1567,9 @@ export function createOrderEditorController({
       };
 
       for (const [index, col] of columnSpecs.entries()) {
-        if (col.key === "name") {
+        if (col.key === "line") {
+          tr.append(buildCell(col, index, "+"));
+        } else if (col.key === "name") {
           let nameContent;
           if (row.editingSearch) {
             nameContent = buildRowCatalogSearch(row, tr);
@@ -1887,7 +1890,9 @@ export function createOrderEditorController({
         ?? (isMechanic && mechPatchInit?.article !== undefined ? mechPatchInit.article : draft.article);
 
       for (const [index, col] of columnSpecs.entries()) {
-        if (col.key === "name") {
+        if (col.key === "line") {
+          tr.append(buildCell(col, index, "+"));
+        } else if (col.key === "name") {
           if (isEditingDraft) {
             const editProxy = {
               localId: `draft-edit-${draft.id}`,
@@ -3781,24 +3786,26 @@ export function createOrderEditorController({
     return tr;
   };
 
-  // --- Atomic Save («Сохранить») ---
-  const save = async () => {
-    if (!canEdit || !isDirty() || saving) return;
+  // --- Atomic Save («Сохранить» / «Записать» / «Провести») ---
+  const save = async ({ post = true, forcePost = false } = {}) => {
+    if (!canEdit || saving) return false;
+    if (!isDirty() && !(isAdmin && forcePost)) return false;
     if (isAdmin && !hasOneCUser) {
       saveError = "Для администратора укажите пользователя 1С в настройках, чтобы сохранять и проводить заказы.";
       notifySaveBar();
-      return;
+      return false;
     }
     const incompleteAdmin = getIncompleteAdminRows();
     if (incompleteAdmin.length > 0) {
       saveError = `Выберите позицию из 1С или создайте её для строки «${incompleteAdmin[0].query.trim()}» (или уберите строку).`;
       notifySaveBar();
-      return;
+      return false;
     }
 
     saving = true;
     clearFeedback();
     notifySaveBar();
+    let ok = false;
 
     try {
       const validNew = getValidNewRows();
@@ -3903,6 +3910,7 @@ export function createOrderEditorController({
         }
         syncFromServer(payload.drafts);
         saveSuccess = "Черновики сохранены.";
+        ok = true;
         onSaved?.({
           kind: "drafts",
           drafts: payload.drafts,
@@ -3992,6 +4000,7 @@ export function createOrderEditorController({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...(getHeaderChanges() ? { header: getHeaderChanges() } : {}),
+            ...(post === false ? { post: false } : forcePost ? { post: true } : {}),
             addItems,
             ...(updateItems.length ? { updateItems } : {}),
             ...(deleteItems.length ? { deleteItems } : {}),
@@ -4002,15 +4011,18 @@ export function createOrderEditorController({
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
         });
         const payload = await res.json().catch(() => null);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
         if (!res.ok) {
-          throw new Error(payload?.message || "Не удалось сохранить и провести заказ в 1С.");
+          throw new Error(payload?.message || "Не удалось сохранить заказ в 1С.");
         }
         syncFromServer(payload.drafts);
-        saveSuccess = payload.posted
-          ? "Изменения сохранены, заказ проведён в 1С."
-          : "Изменения по черновикам сохранены.";
+        saveSuccess = post === false
+          ? "Документ записан в 1С."
+          : payload.posted
+            ? "Изменения сохранены, заказ проведён в 1С."
+            : "Изменения сохранены.";
         if (payload.details) taxSettings = payload.details;
+        ok = true;
         onSaved?.({
           kind: "apply",
           posted: payload.posted,
@@ -4022,7 +4034,7 @@ export function createOrderEditorController({
         });
       }
     } catch (error) {
-      if (error?.name === "AbortError") return;
+      if (error?.name === "AbortError") return false;
       saveError = error?.name === "TimeoutError"
         ? "1С не ответила вовремя при сохранении."
         : (error instanceof Error ? error.message : "Не удалось сохранить изменения.");
@@ -4032,6 +4044,7 @@ export function createOrderEditorController({
         notifySaveBar();
       }
     }
+    return ok;
   };
 
   // --- Sticky Save Bar (mounted in dialog footer) ---
@@ -4139,6 +4152,36 @@ export function createOrderEditorController({
     buildDraftsBulkBar,
     buildInlineTableRows,
     renderSaveBar,
+    save,
+    resetChanges,
+    getFeedback: () => ({ error: saveError, success: saveSuccess, summary: pendingSummary(), hasOneCUser }),
+    copySelectedCommitted,
+    deleteSelectedCommitted,
+    getSelectedCommittedKeys: (panelItemType) => [...(selectedCommittedKeys[panelItemType] ?? [])],
+    selectCommittedKeys: (panelItemType, keys) => {
+      const set = selectedCommittedKeys[panelItemType];
+      if (!set) return;
+      set.clear();
+      for (const k of keys) set.add(k);
+      notify();
+    },
+    startEditCommittedRow: (panelItemType, row, fullIndex) => {
+      if (!canEdit) return;
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (editingCommittedKey && editingCommittedKey !== key) {
+        cleanupRowSearch(`committed-edit-${editingCommittedKey}`);
+        cleanupRowUi(`committed-edit-${editingCommittedKey}`);
+        pruneUnchangedCommittedPatch(editingCommittedKey);
+      }
+      editingCommittedKey = key;
+      notify();
+    },
+    setTaxSettings: (nextTax) => {
+      if (nextTax && typeof nextTax === "object") {
+        taxSettings = { ...taxSettings, ...nextTax };
+        notify();
+      }
+    },
     exitRowEdit,
     destroy,
   };

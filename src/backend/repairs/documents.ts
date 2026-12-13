@@ -85,7 +85,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
       ...(d.tail === undefined ? {} : { tail: flag(d.tail) }) };
   }
   if (purchasing && operation === "get") return { operation, documentId: parseUuid(fields("documentId").documentId) };
-  if (purchasing && operation === "relatedDocs") return { operation, documentId: parseUuid(fields("documentId").documentId) };
+  if (operation === "relatedDocs") return { operation, documentId: parseUuid(fields("documentId").documentId) };
   if (purchasing && operation === "pricePrepare") {
     const d = objectFields(body, ["operation", "receiptId", "priceDocId", "mode"]);
     const receiptId = d.receiptId ? optId(d.receiptId) : "";
@@ -127,7 +127,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
       rows,
     };
   }
-  if (purchasing && operation === "relatedAction") {
+  if (operation === "relatedAction") {
     const d = fields("command", "targets");
     const command = str(d.command, 30, true);
     if (command !== "post" && command !== "unpost" && command !== "toggleDeletionMark") fail();

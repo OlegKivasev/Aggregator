@@ -2,15 +2,25 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
 import { getCartQuantityForNomenclature } from "./cart-ui.js?v=history-search-1";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
+import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
+import { createContextMenu, ICONS, copyText } from "./onec-ui-kit.js?v=dg-kit-10";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
-export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts) {
+export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
+  const ctxMenu = createContextMenu();
+  document.body.append(ctxMenu.el);
+  document.addEventListener("pointerdown", (e) => {
+    if (ctxMenu.isOpen() && !ctxMenu.el.contains(e.target)) ctxMenu.close();
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && ctxMenu.isOpen()) { e.preventDefault(); ctxMenu.close(); }
+  });
   const selected = new Set();
   const productsById = new Map();
   let rendered = new Map();
@@ -172,6 +182,13 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     if (button) incomingPopover.open(button, productsById.get(row.dataset.productId), event);
     else select(row, event);
   });
+  rows.addEventListener("dblclick", (event) => {
+    if (event.target.closest("button, a, .stock-details-trigger, [data-incoming-side]")) return;
+    const row = event.target.closest("tr[data-product-id]");
+    if (!row) return;
+    const product = productsById.get(row.dataset.productId);
+    if (product) void openProductCard(product, catalogueUrl(product));
+  });
   rows.addEventListener("contextmenu", (event) => {
     const row = event.target.closest("tr[data-product-id]");
     if (!row) return;
@@ -183,12 +200,85 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       selectionAnchor = product.id;
       paintSelection();
     }
-    addOrder.openMenu(product, event, getSelectedProducts());
+    const selProducts = getSelectedProducts();
+    if (document.documentElement.classList.contains("desktop-workspace")) {
+      event.preventDefault();
+      const items = [
+        {
+          label: "Открыть карточку",
+          icon: ICONS.openDoc,
+          kbd: "Enter",
+          run: () => void openProductCard(product, catalogueUrl(product)),
+        },
+        ...(canQuickEditNomenclature() ? [{
+          label: "Быстро изменить",
+          icon: ICONS.pencil,
+          kbd: "F2",
+          run: () => openQuickEditProductDialog(product),
+        }] : []),
+        {
+          label: "Добавить в заказ поставщику",
+          icon: ICONS.plus,
+          run: () => addOrder.openDialog?.(product),
+        },
+        { divider: true },
+        {
+          label: "Скопировать наименование",
+          icon: ICONS.copy,
+          run: () => void copyText(product.name),
+        },
+        ...(product.article ? [{
+          label: "Скопировать артикул",
+          icon: ICONS.copy,
+          run: () => void copyText(product.article),
+        }] : []),
+      ];
+      if (selProducts.length >= 2) {
+        items.push({ divider: true });
+        if (typeof onMakeInterchangeable === "function") {
+          items.push({
+            label: `Сделать взаимозаменяемыми (${selProducts.length})`,
+            icon: ICONS.checkCircle,
+            run: () => onMakeInterchangeable(selProducts),
+          });
+        }
+        if (typeof onMergeProducts === "function") {
+          items.push({
+            label: `Объединить в одну карточку (${selProducts.length})`,
+            icon: ICONS.doc,
+            run: () => onMergeProducts(selProducts),
+          });
+        }
+        if (typeof onBulkEdit === "function") {
+          items.push({
+            label: `Изменить бренд / категорию (${selProducts.length})`,
+            icon: ICONS.pencil,
+            run: () => onBulkEdit(selProducts),
+          });
+        }
+      }
+      ctxMenu.open(event, items);
+      return;
+    }
+    addOrder.openMenu(product, event, selProducts);
   });
   rows.addEventListener("keydown", (event) => {
-    if (![" ", "Enter"].includes(event.key) || event.target.closest("button")) return;
     const row = event.target.closest("tr[data-product-id]");
-    if (row) { event.preventDefault(); select(row, event); }
+    if (!row) return;
+    if (event.key === "F2" && canQuickEditNomenclature()) {
+      event.preventDefault();
+      const product = productsById.get(row.dataset.productId);
+      if (product) openQuickEditProductDialog(product);
+      return;
+    }
+    if (![" ", "Enter"].includes(event.key) || event.target.closest("button")) return;
+    event.preventDefault();
+    if (event.key === "Enter" && document.documentElement.classList.contains("desktop-workspace")) {
+      const product = productsById.get(row.dataset.productId);
+      if (product) void openProductCard(product, catalogueUrl(product));
+      return;
+    }
+    select(row, event);
   });
   const updateRowCartBadge = (row, product) => {
     const badge = row.querySelector(".nomenclature-cart-badge");
@@ -349,5 +439,26 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       paintSelection();
     },
     sync() { render(); },
+    navigate(dir) {
+      const ids = [...productsById.keys()];
+      if (!ids.length) return;
+      const curId = selectionAnchor && productsById.has(selectionAnchor) ? selectionAnchor : ids[0];
+      const curIdx = ids.indexOf(curId);
+      let nextIdx = 0;
+      if (dir === "top") nextIdx = 0;
+      else if (dir === "end") nextIdx = ids.length - 1;
+      else if (dir === "up") nextIdx = Math.max(0, curIdx - 1);
+      else if (dir === "down") nextIdx = Math.min(ids.length - 1, curIdx + 1);
+      const nextId = ids[nextIdx];
+      selected.clear();
+      selected.add(nextId);
+      selectionAnchor = nextId;
+      const chunkIdx = Math.floor(nextIdx / 100);
+      const origin = before.parentElement.getBoundingClientRect().top + window.scrollY;
+      const approxY = origin + (offsets[chunkIdx] || 0) + (nextIdx % 100) * 34;
+      window.scrollTo({ top: Math.max(0, approxY - 140), behavior: "instant" });
+      render(true);
+      paintSelection();
+    },
   };
 }

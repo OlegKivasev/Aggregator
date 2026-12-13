@@ -5,7 +5,7 @@ import { applicabilityFileMaxBytes, decodeApplicabilityFile, parseApplicabilityF
 import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapRepairs } from "./repairs-ui.js?v=dw-7";
+import { bootstrapRepairs } from "./repairs-ui.js?v=dg-rep-1";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=dw-6";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-8";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";

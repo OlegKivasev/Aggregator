@@ -7,8 +7,8 @@ export function projectedHeader(view) {
   const card = { ...view.card };
   const data = { ...view.data, header: { ...view.data.header } };
   for (const key of ["number", "date", "status"]) if (key in patch) card[key] = patch[key];
-  for (const key of ["mileage", "keySlot", "cashPayment", "vin"]) if (key in patch) data[key] = patch[key];
-  for (const key of ["startedAt", "finishedAt", "paidAt"]) if (key in patch) data.header[key] = patch[key];
+  for (const key of ["mileage", "keySlot", "cashPayment", "vin", "vat", "vatIncluded"]) if (key in patch) data[key] = patch[key];
+  for (const key of ["startedAt", "finishedAt", "paidAt", "comment", "mechanic", "mechanicPhone"]) if (key in patch) data.header[key] = patch[key];
   if (names.customerId) {
     data.customer = names.customerId;
     data.customerId = patch.customerId;
@@ -23,6 +23,10 @@ export function projectedHeader(view) {
   if (names.responsibleId) card.responsibleFio = names.responsibleId;
   if (names.kindId) data.header.kind = names.kindId;
   if (names.organizationId) data.header.organization = names.organizationId;
+  if (names.warehouseId) {
+    data.header.warehouse = names.warehouseId;
+    data.header.warehouseId = patch.warehouseId;
+  }
   if (patch.certificates) {
     data.header.certificateCount = patch.certificates.length;
     data.header.certificateAmount = patch.certificates.reduce((sum, item) => sum + item.amount, 0);

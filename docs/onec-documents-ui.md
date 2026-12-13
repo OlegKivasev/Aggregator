@@ -25,7 +25,7 @@
 | Задача | Экспорт из `onec-ui-kit.js` | CSS-классы из `documents.css` |
 |---|---|---|
 | Форматирование чисел, сумм, процентов, дат | `money`, `qtyFmt`, `pctFmt`, `amount`, `localDate`, `localDay`, `monthStartDay`, `formatShortDate`, `formatLedgerDate` | `font-variant-numeric: tabular-nums` |
-| Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)`, `inventoryDeviationIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status`, `.dg-inv-dev-icon` |
+| Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)`, `paymentStatusIcon(status, customTitle)`, `inventoryDeviationIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status`, `.dg-payment-status`, `.dg-inv-dev-icon` |
 | Звуковое оповещение ошибки сканера | `playScanErrorSound()` | — |
 | Блокировка одновременного редактирования документа | `acquireDocumentLock({ documentType, documentId })`, `createDocumentLockBanner({ lockInfo, documentLabel, onRetry })`, `applyDocumentLockState(containerEl, locked)` | `.dg-doc-lock-banner`, `.dg-doc-lock-banner__pill`, `.is-doc-locked` |
 | Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |

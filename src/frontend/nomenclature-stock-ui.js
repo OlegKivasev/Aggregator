@@ -1,5 +1,6 @@
-import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=panel-8";
-import { createStockTable } from "./nomenclature-stock-table.js?v=oil-5";
+import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-1";
+import { createStockTable } from "./nomenclature-stock-table.js?v=dg-nom-1";
+import { createListNavCluster } from "./onec-ui-kit.js?v=dg-kit-10";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
@@ -108,6 +109,7 @@ export function bootstrapNomenclatureStock() {
   };
   let interchangeableDialog;
   let mergeDialog;
+  let bulkEditDialog;
   const renderer = createStockTable(
     document.querySelector("#nomenclature-stock-rows"),
     document.querySelector("#nomenclature-stock-before"),
@@ -115,7 +117,18 @@ export function bootstrapNomenclatureStock() {
     (count) => { selectionCount = count; paintStatistics(); },
     (products) => interchangeableDialog?.open(products),
     (products) => mergeDialog?.open(products),
+    (products) => bulkEditDialog?.open(products),
   );
+  if (stockBar) {
+    const navCluster = createListNavCluster({
+      onTop: () => renderer.navigate("top"),
+      onUp: () => renderer.navigate("up"),
+      onDown: () => renderer.navigate("down"),
+      onEnd: () => renderer.navigate("end"),
+    });
+    navCluster.el.classList.add("dg-nom-nav-cluster");
+    stockBar.querySelector(".nomenclature-stock-bar-meta")?.prepend(navCluster.el);
+  }
   const exitSelectionMode = () => {
     if (!selectionMode) return;
     selectionMode = false;
@@ -142,7 +155,7 @@ export function bootstrapNomenclatureStock() {
       }
     },
   });
-  const bulkEditDialog = createNomenclatureBulkEditDialog({
+  bulkEditDialog = createNomenclatureBulkEditDialog({
     onUpdated() {
       renderer.clearSelection();
       exitSelectionMode();

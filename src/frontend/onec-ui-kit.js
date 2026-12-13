@@ -144,6 +144,7 @@ export const ICONS = {
   uncheckAll: ["M2.5 4.5h5v5h-5Z", "M9.5 5h4", "M9.5 8h4", "M3 12h10.5"],
   columns: ["M2.5 3h11v10h-11Z", "M6.5 3v10", "M10.5 3v10"],
   lock: ["M4.5 7.2V5.4a3.5 3.5 0 0 1 7 0v1.8", "M3.5 7.2h9a1 1 0 0 1 1 1v4.6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8.2a1 1 0 0 1 1-1Z", "M8 10.1v1.4"],
+  money: ["M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z", "M6.3 5h2.2a1.7 1.7 0 0 1 0 3.4H6.3V5Z", "M6.3 8.4v3.1", "M5.3 9.9h3.4"],
 };
 
 /** 1C receipt / shipment completion indicator circle (full green / half-filled / empty red / empty). */
@@ -211,6 +212,25 @@ export function receiptStatusIcon(status) {
     svg.append(ring);
   }
   wrap.append(svg);
+  return wrap;
+}
+
+/** 1C payment status circle indicator (paid / partially_paid / payment_required / unknown). */
+export function paymentStatusIcon(status, customTitle = "") {
+  const s = status || "unknown";
+  const mapped = s === "paid" ? "full" : s === "partially_paid" ? "partial" : s === "payment_required" ? "none" : "empty";
+  const titles = {
+    paid: "Оплачен",
+    partially_paid: "Частично оплачен",
+    payment_required: "Не оплачен",
+    unknown: "Оплата не проверена",
+  };
+  const title = customTitle || titles[s] || titles.unknown;
+  const wrap = receiptStatusIcon(mapped);
+  wrap.classList.add("dg-payment-status");
+  wrap.dataset.paymentStatus = s;
+  wrap.title = title;
+  wrap.setAttribute("aria-label", title);
   return wrap;
 }
 
@@ -413,6 +433,13 @@ export function createContextMenu() {
     el.hidden = true;
     el.replaceChildren();
   };
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !el.hidden) {
+      event.preventDefault();
+      close();
+    }
+  });
 
   const open = (event, items) => {
     const frag = document.createDocumentFragment();
@@ -627,9 +654,13 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
         ? BOX_ICON_PATHS
         : col.iconHeader === "receipt"
           ? ICONS.checkCircle
-          : col.iconHeader === "deviation"
-            ? ["M5 12V4.5M2.6 7 5 4.5 7.4 7", "M11 4v7.5M8.6 9 11 11.5 13.4 9"]
-            : DOC_ICON_PATHS;
+          : col.iconHeader === "money"
+            ? ICONS.money
+            : col.iconHeader === "wrench"
+              ? WRENCH_ICON_PATHS
+              : col.iconHeader === "deviation"
+                ? ["M5 12V4.5M2.6 7 5 4.5 7.4 7", "M11 4v7.5M8.6 9 11 11.5 13.4 9"]
+                : DOC_ICON_PATHS;
       const iconEl = svgIcon(iconPaths, "dg-head-icon");
       th.title = col.label;
       if (colSortKey && typeof options.onSort === "function") {

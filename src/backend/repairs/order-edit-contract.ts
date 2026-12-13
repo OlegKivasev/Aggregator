@@ -48,6 +48,7 @@ export interface OpenCustomerOrderSummary {
   total: number;
   paidAmount: number;
   amountDue: number;
+  discountPercent?: number;
   paymentStatus: "paid" | "payment_required" | "partially_paid";
   draftsCount: number;
   missingDraftsCount: number;
@@ -147,7 +148,7 @@ export interface AdminLinkDraftInput {
   productId: string;
 }
 
-const headerFields = ["customerId", "contractId", "organizationId", "responsibleId", "kindId", "certificates", "applied"] as const;
+const headerFields = ["customerId", "contractId", "organizationId", "warehouseId", "responsibleId", "kindId", "certificates", "applied"] as const;
 type HeaderField = typeof headerFields[number];
 
 export function parseHeaderLookup(documentId: string, params: URLSearchParams) {
@@ -169,8 +170,9 @@ function headerDate(value: unknown, required = false) {
 }
 
 function parseHeaderChanges(input: unknown) {
-  const raw = objectFields(input, ["customerId", "contractId", "organizationId", "responsibleId", "kindId",
+  const raw = objectFields(input, ["customerId", "contractId", "organizationId", "warehouseId", "responsibleId", "kindId",
     "number", "date", "startedAt", "finishedAt", "paidAt", "mileage", "keySlot", "cashPayment", "vin", "phone",
+    "comment", "mechanic", "mechanicPhone", "vat", "vatIncluded",
     "certificates", "status", "expectedCustomerId", "expectedContractId", "previousPhone", "previousVin"]);
   if (!Object.keys(raw).some((key) => !["expectedCustomerId", "expectedContractId", "previousPhone", "previousVin"].includes(key))) invalid();
   if (raw.customerId !== undefined && raw.contractId === undefined) invalid("Выберите договор нового покупателя.");
@@ -180,6 +182,8 @@ function parseHeaderChanges(input: unknown) {
   if (raw.vin !== undefined && (typeof raw.vin !== "string" || typeof raw.previousVin !== "string")) invalid();
   if (raw.phone !== undefined && typeof raw.previousPhone !== "string") invalid();
   if (raw.cashPayment !== undefined && typeof raw.cashPayment !== "boolean") invalid();
+  if (raw.vat !== undefined && typeof raw.vat !== "boolean") invalid();
+  if (raw.vatIncluded !== undefined && typeof raw.vatIncluded !== "boolean") invalid();
   const phone = raw.phone === undefined ? undefined : cleanText(raw.phone, 50, false);
   if (phone && (!/^[+0-9 ()-]+$/.test(phone) || phone.replace(/\D/g, "").length < 5)) invalid("Проверьте телефон.");
   let certificates;
@@ -202,12 +206,18 @@ function parseHeaderChanges(input: unknown) {
     ...(raw.customerId !== undefined ? { customerId: parseUuid(raw.customerId) } : {}),
     ...(raw.contractId !== undefined ? { contractId: parseUuid(raw.contractId) } : {}),
     ...(raw.organizationId !== undefined ? { organizationId: parseUuid(raw.organizationId) } : {}),
+    ...(raw.warehouseId !== undefined ? { warehouseId: parseUuid(raw.warehouseId) } : {}),
     ...(raw.responsibleId !== undefined ? { responsibleId: parseUuid(raw.responsibleId) } : {}),
     ...(raw.kindId !== undefined ? { kindId: parseUuid(raw.kindId) } : {}),
     ...(raw.status !== undefined ? { status: parseRepairStatusTarget({ status: raw.status }) } : {}),
     ...(raw.mileage !== undefined ? { mileage: intCount(raw.mileage, 9_999_999_999) } : {}),
     ...(raw.keySlot !== undefined ? { keySlot: intCount(raw.keySlot, 999_999) } : {}),
     ...(raw.cashPayment !== undefined ? { cashPayment: raw.cashPayment } : {}),
+    ...(raw.comment !== undefined ? { comment: cleanText(raw.comment, 2000, true) } : {}),
+    ...(raw.mechanic !== undefined ? { mechanic: cleanText(raw.mechanic, 150, true) } : {}),
+    ...(raw.mechanicPhone !== undefined ? { mechanicPhone: cleanText(raw.mechanicPhone, 100, true) } : {}),
+    ...(raw.vat !== undefined ? { vat: raw.vat } : {}),
+    ...(raw.vatIncluded !== undefined ? { vatIncluded: raw.vatIncluded } : {}),
     ...(typeof raw.vin === "string" ? {
       vin: cleanText(raw.vin.toUpperCase(), 17), previousVin: cleanText(raw.previousVin, 17),
       ...(raw.expectedContractId !== undefined ? { expectedContractId: parseUuid(raw.expectedContractId) } : {}),
@@ -264,6 +274,7 @@ export type OrderEditRequest =
   | {
     action: "applyAdminChanges";
     header?: ReturnType<typeof parseHeaderChanges>;
+    post?: boolean;
     actionId: string;
     documentId: string;
     userId: string;
@@ -486,7 +497,7 @@ function parseOpenOrderSummary(value: unknown): OpenCustomerOrderSummary {
   const row = objectFields(value, [
     "documentId", "documentType", "number", "date", "status", "unposted", "isLegalEntity",
     "customerId", "customerName", "contractId", "contractName", "responsibleFio",
-    "contactName", "contactPhone", "total", "paidAmount", "amountDue", "paymentStatus",
+    "contactName", "contactPhone", "total", "paidAmount", "amountDue", "discountPercent", "paymentStatus",
     "draftsCount", "missingDraftsCount",
   ]);
   if (row.documentType !== "order" || typeof row.unposted !== "boolean" || typeof row.isLegalEntity !== "boolean") invalid();
@@ -509,6 +520,7 @@ function parseOpenOrderSummary(value: unknown): OpenCustomerOrderSummary {
     total: num(row.total, 0),
     paidAmount: num(row.paidAmount, 0),
     amountDue: num(row.amountDue, 0),
+    ...(row.discountPercent === undefined || row.discountPercent === null ? {} : { discountPercent: num(row.discountPercent, 0, 100) }),
     paymentStatus: row.paymentStatus,
     draftsCount: intCount(row.draftsCount, 10_000),
     missingDraftsCount: intCount(row.missingDraftsCount, 10_000),
@@ -913,6 +925,7 @@ function lineFlags(row: Record<string, unknown>) {
 
 export function parseAdminApplyBody(body: unknown): {
   header?: ReturnType<typeof parseHeaderChanges>;
+  post?: boolean;
   addItems: AdminDirectItemInput[];
   updateItems: AdminUpdateItemInput[];
   deleteItems: AdminDeleteItemInput[];
@@ -920,7 +933,9 @@ export function parseAdminApplyBody(body: unknown): {
   rejectDraftIds: string[];
   linkDrafts: AdminLinkDraftInput[];
 } {
-  const data = objectFields(body, ["header", "addItems", "updateItems", "deleteItems", "approveDrafts", "rejectDraftIds", "linkDrafts"]);
+  const data = objectFields(body, ["header", "post", "addItems", "updateItems", "deleteItems", "approveDrafts", "rejectDraftIds", "linkDrafts"]);
+  if (data.post !== undefined && typeof data.post !== "boolean") invalid();
+  const post = data.post as boolean | undefined;
   const addRaw = data.addItems ?? [];
   const updateRaw = data.updateItems ?? [];
   const deleteRaw = data.deleteItems ?? [];
@@ -930,7 +945,7 @@ export function parseAdminApplyBody(body: unknown): {
   if (!Array.isArray(addRaw) || !Array.isArray(updateRaw) || !Array.isArray(deleteRaw)
     || !Array.isArray(approveRaw) || !Array.isArray(rejectRaw) || !Array.isArray(linkRaw)) invalid();
   const header = data.header === undefined ? undefined : parseHeaderChanges(data.header);
-  if (!header && addRaw.length + updateRaw.length + deleteRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
+  if (post !== true && !header && addRaw.length + updateRaw.length + deleteRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
     invalid("Нет изменений для сохранения.");
   }
   if (addRaw.length > 100 || updateRaw.length > 100 || deleteRaw.length > 100
@@ -1024,7 +1039,7 @@ export function parseAdminApplyBody(body: unknown): {
     const row = objectFields(entry, ["draftId", "productId"]);
     return { draftId: parseUuid(row.draftId), productId: parseUuid(row.productId) };
   });
-  return { ...(header ? { header } : {}), addItems, updateItems, deleteItems, approveDrafts, rejectDraftIds, linkDrafts };
+  return { ...(header ? { header } : {}), ...(post === undefined ? {} : { post }), addItems, updateItems, deleteItems, approveDrafts, rejectDraftIds, linkDrafts };
 }
 
 export function parseResolvePricesBody(body: unknown): { productIds: string[] } {

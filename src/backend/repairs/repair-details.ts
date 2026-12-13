@@ -109,15 +109,27 @@ function optionalUuid(value: unknown): string | undefined {
 }
 
 function parseRepairHeader(value: unknown) {
-  const header = object(value, ["organization", "kind", "contractName", "startedAt", "finishedAt", "paidAt", "certificateCount", "certificateAmount"]);
+  const header = object(value, [
+    "organization", "kind", "contractName", "warehouse", "warehouseId",
+    "comment", "mechanic", "mechanicPhone", "posted",
+    "startedAt", "finishedAt", "paidAt", "certificateCount", "certificateAmount",
+  ]);
   const certificateCount = numeric(header.certificateCount);
   const certificateAmount = numeric(header.certificateAmount);
   if (!Number.isSafeInteger(certificateCount) || certificateCount < 0 || certificateAmount < 0
     || (certificateCount === 0) !== (certificateAmount === 0)) invalid();
+  if (header.posted !== undefined && typeof header.posted !== "boolean") invalid();
+  const warehouseId = optionalUuid(header.warehouseId);
   return {
     organization: label(header.organization),
     kind: label(header.kind),
     ...(header.contractName === undefined ? {} : { contractName: label(header.contractName) }),
+    ...(header.warehouse === undefined ? {} : { warehouse: label(header.warehouse) }),
+    ...(warehouseId === undefined ? {} : { warehouseId }),
+    ...(header.comment === undefined ? {} : { comment: label(header.comment, 2000) }),
+    ...(header.mechanic === undefined ? {} : { mechanic: label(header.mechanic, 150) }),
+    ...(header.mechanicPhone === undefined ? {} : { mechanicPhone: label(header.mechanicPhone, 100) }),
+    ...(header.posted === undefined ? {} : { posted: header.posted }),
     startedAt: optionalIsoDateTime(header.startedAt),
     finishedAt: optionalIsoDateTime(header.finishedAt),
     paidAt: optionalIsoDateTime(header.paidAt),

@@ -1,7 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dw-7";
+import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-1";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-1";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -33,6 +34,7 @@ const readSavedClientFilter = () => {
 export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomerHistory } = {}) {
   const view = {
     section: document.querySelector("#repairs-function"),
+    pcMount: document.querySelector("#repairs-pc-mount"),
     rows: document.querySelector("#repairs-rows"),
     activeTableWrap: document.querySelector("#repairs-active-table-wrap"),
     feedback: document.querySelector("#repairs-feedback"),
@@ -588,6 +590,9 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
             };
           });
           if (view.mode === "orders") renderOpenOrdersRows();
+          else if (isPcDenseMode() && view.mode === "active") {
+            pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
+          }
         }
       } else if (Array.isArray(view.repairs)) {
         view.repairs = view.repairs.map((item) => {
@@ -679,7 +684,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   document.addEventListener("orders-updated", () => {
     if (view.mode === "archive") void loadArchive();
     else if (view.mode === "orders") void loadOpenOrders();
-    else void refresh({ live: true });
+    else {
+      void refresh({ live: true });
+      if (isPcDenseMode()) void loadOpenOrdersMergedPc();
+    }
   });
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
@@ -893,6 +901,9 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       || card.draftsCount !== undefined && (!Number.isSafeInteger(card.draftsCount) || card.draftsCount < 0)
       || card.missingDraftsCount !== undefined && (!Number.isSafeInteger(card.missingDraftsCount) || card.missingDraftsCount < 0)
       || !validPayment(card) || !validPaymentOptions(card.paymentOptions)
+      || card.total !== undefined && (typeof card.total !== "number" || !Number.isFinite(card.total) || card.total < 0)
+      || card.paidAmount !== undefined && (typeof card.paidAmount !== "number" || !Number.isFinite(card.paidAmount) || card.paidAmount < 0)
+      || card.discountPercent !== undefined && (typeof card.discountPercent !== "number" || !Number.isFinite(card.discountPercent) || card.discountPercent < 0 || card.discountPercent > 100)
       || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(card.date))) {
       throw new Error("Invalid repairs response");
     }
@@ -1035,6 +1046,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (!visible.length) showMessage(rows, emptyText);
     renderPcActiveTable(legal, individual, visible, showGroups, emptyText);
     syncPcFilterUi();
+    pcJournal?.updateActiveData({ workOrders: Array.isArray(repairs) ? repairs : [], customerOrders: openOrdersItems });
     count.textContent = search.value.trim() || hasActivePcFilters() ? `${visible.length} из ${repairs.length}` : String(repairs.length);
     count.hidden = false;
   };
@@ -1066,6 +1078,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     view.refreshButton.textContent = busy ? "Обновляем…" : "Обновить";
     view.search.disabled = busy;
     for (const button of view.clientFilterButtons) button.disabled = busy;
+    pcJournal?.setBusy(busy);
   };
   const finishRefresh = () => {
     loading = false;
@@ -1366,6 +1379,12 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (view.archiveMoreLoading) view.archiveMoreLoading.hidden = true;
     if (view.archiveMoreButton) view.archiveMoreButton.hidden = !archiveHasMore;
     if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore;
+    pcJournal?.updateArchiveData({
+      items: archiveItems,
+      totalCount: archiveTotalCount,
+      hasMore: archiveHasMore,
+      loading: archiveLoading,
+    });
     scheduleArchiveAutoLoadCheck();
   };
 
@@ -1375,6 +1394,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     archiveTotalCount = null;
     archiveAutoLoadPaused = false;
     if (view.mode !== "archive") return;
+    pcJournal?.updateArchiveData({ items: [], totalCount: null, hasMore: false, loading: true });
     view.archiveRows.replaceChildren();
     if (view.archiveTableWrap) view.archiveTableWrap.scrollTop = 0;
     view.count.hidden = true;
@@ -1495,6 +1515,12 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         view.archiveMoreButton.textContent = "Показать ещё";
       }
       if (view.archiveMoreWrap) view.archiveMoreWrap.hidden = !archiveHasMore || !archiveItems.length;
+      pcJournal?.updateArchiveData({
+        items: archiveItems,
+        totalCount: archiveTotalCount,
+        hasMore: archiveHasMore,
+        loading: false,
+      });
       if (archiveHasMore && !archiveAutoLoadPaused && archiveItems.length) scheduleArchiveAutoLoadCheck();
     }
   };
@@ -1746,6 +1772,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         view.feedback.textContent = "";
         delete view.feedback.dataset.tone;
         renderOpenOrdersRows();
+      } else if (isPcDenseMode() && view.mode === "active") {
+        pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
       }
     } catch (error) {
       if (error?.name === "AbortError" || controller !== openOrdersController) return;
@@ -1776,7 +1804,118 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     }
   };
 
+  // Silent background loader of open customer orders merged into «Заказ-наряды» on PC
+  let mergedOpenOrdersController = null;
+  let mergedOpenOrdersInFlight = false;
+  const loadOpenOrdersMergedPc = async () => {
+    if (mergedOpenOrdersInFlight) return;
+    mergedOpenOrdersInFlight = true;
+    mergedOpenOrdersController?.abort();
+    const controller = new AbortController();
+    mergedOpenOrdersController = controller;
+    try {
+      const res = await fetch("/api/repairs/open-orders?limit=100", {
+        cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
+      });
+      const payload = await res.json().catch(() => null);
+      if (controller !== mergedOpenOrdersController) return;
+      if (res.ok && Array.isArray(payload?.items)) {
+        openOrdersLoaded = true;
+        openOrdersItems = payload.items;
+        openOrdersHasMore = payload.hasMore === true && payload.items.length > 0;
+        if (typeof payload.totalCount === "number") openOrdersTotalCount = payload.totalCount;
+        pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
+      }
+    } catch {
+      // Non-fatal: work orders remain visible even if 1C open-orders request times out.
+    } finally {
+      if (controller === mergedOpenOrdersController) mergedOpenOrdersInFlight = false;
+    }
+  };
+
+  const pcJournal = createRepairsPcJournal({
+    mountEl: view.pcMount,
+    getMode: () => (view.mode === "archive" ? "archive" : "active"),
+    setMode: (next) => setRepairsMode(next),
+    getClientFilter: () => view.clientFilter,
+    setClientFilter: (val) => {
+      const btn = view.clientFilterButtons.find((b) => b.dataset.clientFilter === val);
+      if (btn) btn.click();
+    },
+    getSearchValue: () => view.search.value,
+    setSearchValue: (val) => {
+      if (view.search.value !== val) {
+        view.search.value = val;
+        view.search.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    },
+    getAuthUser: () => authUser,
+    getArchiveFilters: () => ({
+      docType: archiveDocType,
+      dateFrom: view.archiveDateFrom?.value || "",
+      dateTo: view.archiveDateTo?.value || "",
+    }),
+    onArchiveFiltersChange: (patch) => {
+      if ("docType" in patch && patch.docType && patch.docType !== archiveDocType) {
+        archiveDocType = patch.docType;
+        for (const b of view.archiveDocTypeButtons) b.setAttribute("aria-pressed", String(b.dataset.archiveDoctype === archiveDocType));
+      }
+      if ("dateFrom" in patch && view.archiveDateFrom) view.archiveDateFrom.value = patch.dateFrom || "";
+      if ("dateTo" in patch && view.archiveDateTo) view.archiveDateTo.value = patch.dateTo || "";
+      if (view.mode === "archive") void loadArchive();
+    },
+    onCreateWorkOrder: () => createButton?.click(),
+    onRefresh: () => {
+      if (view.mode === "archive") {
+        void loadArchive();
+      } else {
+        void refresh({ live: true });
+        void loadOpenOrdersMergedPc();
+      }
+    },
+    onOpenWorkOrder: (card, trigger) => orderView.open(card, trigger),
+    onOpenCustomerOrder: (item, trigger) => orderView.openCustomerOrder(item, trigger),
+    onOpenArchiveOrder: (id, item, trigger) => openArchiveOrder(id, item, trigger),
+    onLoadMoreArchive: () => {
+      if (view.mode === "archive" && archiveHasMore && !archiveLoading) {
+        archiveAutoLoadPaused = false;
+        void loadArchive({ append: true });
+      }
+    },
+    onAfterBatchAction: (updated) => {
+      if (Array.isArray(updated) && updated.length) {
+        const map = new Map(updated.map((u) => [u.id, u]));
+        if (Array.isArray(view.repairs)) {
+          view.repairs = view.repairs
+            .filter((c) => !map.get(c.documentId)?.deletionMark)
+            .map((c) => {
+              const u = map.get(c.documentId);
+              if (!u) return c;
+              const next = { ...c };
+              if (u.posted) delete next.unposted;
+              else next.unposted = true;
+              return next;
+            });
+          renderRows();
+        }
+        if (openOrdersItems.length) {
+          openOrdersItems = openOrdersItems
+            .filter((o) => !map.get(o.documentId)?.deletionMark)
+            .map((o) => {
+              const u = map.get(o.documentId);
+              return u ? { ...o, unposted: !u.posted } : o;
+            });
+          pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
+        }
+      }
+      void refresh({ background: true });
+      void loadOpenOrdersMergedPc();
+    },
+  });
+
   const setRepairsMode = (nextMode) => {
+    if (isPcDenseMode() && nextMode === "orders") nextMode = "active";
     if (nextMode !== "active" && nextMode !== "orders" && nextMode !== "archive") return;
     if (view.mode === nextMode) return;
     view.mode = nextMode;
@@ -1836,12 +1975,19 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         if (!view.failed) { view.feedback.textContent = ""; delete view.feedback.dataset.tone; }
       }
       if (active && !document.hidden) void refresh({ background: true });
+      if (isPcDenseMode() && !openOrdersLoaded && !mergedOpenOrdersInFlight) void loadOpenOrdersMergedPc();
     }
+    pcJournal?.sync();
   };
 
   const setActive = (value) => {
     active = value === "repairs";
-    if (active && view.mode === "active" && !document.hidden) void refresh({ background: true });
+    if (active && view.mode === "active" && !document.hidden) {
+      void refresh({ background: true });
+      if (isPcDenseMode() && !openOrdersLoaded && !openOrdersLoading) {
+        void loadOpenOrdersMergedPc();
+      }
+    }
   };
 
   const resume = () => {
@@ -1888,8 +2034,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     authReady = true;
     authUser = event.detail ?? null;
     syncCreate();
+    pcJournal?.resetForAuth();
     if (view.mode !== "active") setRepairsMode("active");
     void refresh();
+    if (isPcDenseMode()) void loadOpenOrdersMergedPc();
   });
   const toggleDateSort = () => {
     view.dateSort = view.dateSort === "desc" ? "asc" : "desc";
@@ -1955,11 +2103,17 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
 
   // React instantly when Desktop PC Workspace mode toggles on/off
   new MutationObserver(() => {
+    if (isPcDenseMode() && view.mode === "orders") setRepairsMode("active");
     syncPcFilterUi();
+    if (isPcDenseMode() && !openOrdersLoaded && !mergedOpenOrdersInFlight && authReady) {
+      void loadOpenOrdersMergedPc();
+    }
     if (view.mode === "active" && view.repairs !== null) renderRows();
     else if (view.mode === "orders" && openOrdersLoaded) renderOpenOrdersRows();
+    else if (view.mode === "archive") pcJournal?.sync();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   syncPcFilterUi();
+  pcJournal?.sync();
 
   for (const button of view.modeButtons) {
     button.addEventListener("click", () => setRepairsMode(button.dataset.repairsMode));

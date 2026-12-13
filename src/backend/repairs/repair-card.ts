@@ -30,6 +30,9 @@ export interface RepairCard {
   urgentReturnDays?: number;
   paymentStatus?: RepairPaymentStatus;
   amountDue?: number;
+  total?: number;
+  paidAmount?: number;
+  discountPercent?: number;
   paymentOptions?: RepairPaymentOptions;
   draftsCount?: number;
   missingDraftsCount?: number;
@@ -37,7 +40,7 @@ export interface RepairCard {
 
 export class RepairValidationError extends Error {}
 
-const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyId", "counterpartyName", "contractId", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "paymentOptions", "draftsCount", "missingDraftsCount"];
+const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyId", "counterpartyName", "contractId", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "total", "paidAmount", "discountPercent", "paymentOptions", "draftsCount", "missingDraftsCount"];
 
 export interface RepairAccess {
   responsibleFio?: string;
@@ -169,6 +172,15 @@ export function parseRepairCard(value: unknown): RepairCard {
   } else if (payload.paymentStatus === "partially_paid") {
     throw new RepairValidationError("amountDue: для частичной оплаты требуется положительный остаток долга.");
   }
+  if (payload.total !== undefined && !validAmount(payload.total)) {
+    throw new RepairValidationError("total: требуется неотрицательная сумма документа с точностью до копеек.");
+  }
+  if (payload.paidAmount !== undefined && !validAmount(payload.paidAmount)) {
+    throw new RepairValidationError("paidAmount: требуется неотрицательная сумма оплаты с точностью до копеек.");
+  }
+  if (payload.discountPercent !== undefined && !validAmount(payload.discountPercent, 100)) {
+    throw new RepairValidationError("discountPercent: требуется процент скидки от 0 до 100.");
+  }
   if (payload.paymentOptions !== undefined && (payload.paymentStatus === undefined || payload.amountDue === undefined)) {
     throw new RepairValidationError("paymentOptions: требуются paymentStatus и amountDue текущего режима оплаты.");
   }
@@ -205,7 +217,10 @@ export function parseRepairCard(value: unknown): RepairCard {
     ...(payload.goodsReadiness !== undefined ? { goodsReadiness: parseGoodsReadiness(payload.goodsReadiness) } : {}),
     ...(urgentReturnDays !== undefined ? { urgentReturnDays } : {}),
     ...(payload.paymentStatus !== undefined ? { paymentStatus: payload.paymentStatus } : {}),
-    ...(payload.amountDue !== undefined ? { amountDue: payload.amountDue as number } : {}),
+    ...(typeof payload.amountDue === "number" ? { amountDue: payload.amountDue } : {}),
+    ...(typeof payload.total === "number" ? { total: payload.total } : {}),
+    ...(typeof payload.paidAmount === "number" ? { paidAmount: payload.paidAmount } : {}),
+    ...(typeof payload.discountPercent === "number" ? { discountPercent: payload.discountPercent } : {}),
     ...(payload.paymentOptions !== undefined ? { paymentOptions: parseRepairPaymentOptions(payload.paymentOptions) } : {}),
     ...(typeof draftsCount === "number" && draftsCount > 0 ? { draftsCount } : {}),
     ...(typeof missingDraftsCount === "number" && missingDraftsCount > 0 ? { missingDraftsCount } : {}),

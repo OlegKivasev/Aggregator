@@ -494,12 +494,8 @@ test("Приходные накладные, создание заказов и 
     await page.waitForSelector("#brands-function");
     assert.equal(await page.locator("dialog[open]").count(), 0);
     await page.evaluate(() => document.querySelector("#repairs-function-tab").click());
-    await page.click("#create-order");
+    await page.locator("#repairs-pc-mount .dg-repairs-create-btn").click();
     await page.getByText("Новый заказ-наряд", { exact: true }).waitFor();
-    await page.locator(".doc-popup").getByText("Закрыть").click();
-    await page.click('[data-repairs-mode="orders"]');
-    await page.click("#create-order");
-    await page.getByText("Новый заказ покупателя", { exact: true }).waitFor();
     const popup = page.locator(".doc-popup");
     for (const input of await popup.locator("input[type=search]").all()) {
       await input.click();
@@ -515,8 +511,8 @@ test("Приходные накладные, создание заказов и 
     await order.locator("[data-order-row-search]").fill("Временный фильтр");
     await order.locator("[data-order-temporary]").click();
     assert.equal(await order.locator('[aria-label="Не списывать"]:disabled:checked').count(), 1);
-    await order.locator("[data-order-save-btn]").click();
-    await order.locator(".order-save-bar__feedback--success").waitFor();
+    await order.locator('[data-order-pc-save="post"]').click();
+    await order.locator('.dg-ro-banner[data-tone="success"]').waitFor();
     const patch = calls.at(-1);
     assert.equal(patch.addItems[0].temporaryName, "Временный фильтр");
     assert.equal(patch.addItems[0].noWriteOff, true);
