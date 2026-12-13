@@ -3036,7 +3036,10 @@ html.desktop-workspace .dg-mobile-scan-btn {
   display: flex;
   flex-direction: column;
   height: 100%;
-  min-height: 540px;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .dg-inventory .dg-list-view,
 .dg-inventory .dg-doc-host,
@@ -3045,6 +3048,9 @@ html.desktop-workspace .dg-mobile-scan-btn {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .dg-inventory .dg-list-view[hidden],
 .dg-inventory .dg-doc-host[hidden],
@@ -3070,6 +3076,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
 }
 .dg-inventory .dg-toolbar__group--right {
   margin-left: auto;
+  flex-wrap: nowrap;
 }
 .dg-inventory .dg-doc-title {
   margin: 0;
@@ -3105,6 +3112,8 @@ html.desktop-workspace .dg-mobile-scan-btn {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 .dg-inventory .dg-list-main {
   display: flex;

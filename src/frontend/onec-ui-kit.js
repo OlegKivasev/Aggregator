@@ -624,7 +624,11 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
     if (col.iconHeader) {
       const iconPaths = col.iconHeader === "box"
         ? BOX_ICON_PATHS
-        : col.iconHeader === "receipt" ? ICONS.checkCircle : DOC_ICON_PATHS;
+        : col.iconHeader === "receipt"
+          ? ICONS.checkCircle
+          : col.iconHeader === "deviation"
+            ? ["M5 12V4.5M2.6 7 5 4.5 7.4 7", "M11 4v7.5M8.6 9 11 11.5 13.4 9"]
+            : DOC_ICON_PATHS;
       const iconEl = svgIcon(iconPaths, "dg-head-icon");
       th.title = col.label;
       if (colSortKey && typeof options.onSort === "function") {

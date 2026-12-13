@@ -21,7 +21,7 @@ import {
   activateDesktopInventory,
   closeDesktopInventory,
   getDesktopInventories,
-} from "./inventory-ui.js?v=inv-1";
+} from "./inventory-ui.js?v=inv-2";
 import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,

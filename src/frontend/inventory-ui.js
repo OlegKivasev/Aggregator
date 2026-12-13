@@ -10,7 +10,7 @@ import {
   copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues,
-} from "./onec-ui-kit.js?v=dg-kit-4";
+} from "./onec-ui-kit.js?v=dg-kit-5";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -494,8 +494,8 @@ export function bootstrapInventory(section) {
   const listTableWrap = node("div", undefined, "dg-table-wrap");
 
   const listColumns = [
-    { key: "deviation", label: "Отклонения", width: 36, align: "center", icon: ICONS.warn, sortKey: "deviation" },
-    { key: "status", label: "Статус", width: 36, align: "center", icon: ICONS.doc, sortKey: "status" },
+    { key: "deviation", label: "Отклонения", width: 40, align: "center", iconHeader: "deviation", sortKey: "deviation", resizable: false },
+    { key: "status", label: "Статус", width: 40, align: "center", iconHeader: "doc", sortKey: "status", resizable: false },
     { key: "date", label: "Дата", width: 110, sortKey: "date" },
     { key: "number", label: "Номер", width: 140, sortKey: "number" },
     { key: "warehouse", label: "Склад", minWidth: 260, sortKey: "warehouse" },

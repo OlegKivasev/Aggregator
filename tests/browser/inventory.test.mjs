@@ -301,6 +301,9 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     const periodButtons = await page.locator(".dg-inv-list .dg-period-btn").allTextContents();
     assert.deepEqual(periodButtons, ["Всё", "Сегодня", "Месяц"]);
     assert.match(await page.locator(".dg-inv-list .dg-filter-rail__heading").textContent(), /за всё время/);
+    if (process.env.INVENTORY_E2E_LIST_SHOT) {
+      await page.screenshot({ path: process.env.INVENTORY_E2E_LIST_SHOT, fullPage: false });
+    }
 
     // 2. Double-click row -> opens inventory document in a new tab
     await page.locator(".dg-inv-list tbody tr[data-doc-id]").first().dblclick();
