@@ -99,8 +99,10 @@ function isEditableElement(element) {
 export function createHidBarcodeScanner({
   isActive,
   searchInput,
+  isScannableInput,
   canScanWhenDialogOpen,
   onCancelSearchInput,
+  onCancelInput,
   onScan,
   now = () => performance.now(),
 }) {
@@ -154,18 +156,27 @@ export function createHidBarcodeScanner({
     if (currentSearch && activeElement === currentSearch) {
       return { allowed: true, inSearch: true, searchEl: currentSearch };
     }
+    if (typeof isScannableInput === "function" && activeElement && isScannableInput(activeElement)) {
+      return { allowed: true, inSearch: true, searchEl: activeElement };
+    }
     if (isEditableElement(activeElement)) {
       return { allowed: false, inSearch: false, searchEl: null };
     }
     return { allowed: true, inSearch: false, searchEl: null };
   };
 
-  const finishScan = (rawCode, wasInSearch, previousSearchValue) => {
+  let burstSearchEl = null;
+
+  const finishScan = (rawCode, wasInSearch, previousSearchValue, targetSearchEl) => {
     const barcode = normalizeScannedBarcode(rawCode);
     reset();
     if (!barcode) return false;
     if (wasInSearch) {
-      onCancelSearchInput?.(previousSearchValue);
+      if (typeof onCancelInput === "function" && targetSearchEl) {
+        onCancelInput(targetSearchEl, previousSearchValue);
+      } else {
+        onCancelSearchInput?.(previousSearchValue);
+      }
     }
     onScan(barcode);
     return true;
@@ -195,6 +206,7 @@ export function createHidBarcodeScanner({
       f7PrefixAt = ts;
       lastKeyAt = ts;
       inSearchInput = ctx.inSearch;
+      burstSearchEl = ctx.searchEl;
       if (ctx.inSearch && ctx.searchEl) searchValueBeforeBurst = ctx.searchEl.value;
       return;
     }
@@ -212,7 +224,7 @@ export function createHidBarcodeScanner({
       if (validBurst && (!ctx.inSearch || f7PrefixAt > 0 || event.key !== "Tab")) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        finishScan(buffer, inSearchInput, searchValueBeforeBurst);
+        finishScan(buffer, inSearchInput, searchValueBeforeBurst, burstSearchEl);
         return;
       }
       reset();
@@ -235,6 +247,7 @@ export function createHidBarcodeScanner({
       clearF7Timer();
       buffer = ch;
       inSearchInput = ctx.inSearch;
+      burstSearchEl = ctx.searchEl;
       searchValueBeforeBurst = ctx.inSearch && ctx.searchEl ? ctx.searchEl.value : "";
       allFast = true;
       firstKeyAt = ts;
@@ -264,10 +277,11 @@ export function createHidBarcodeScanner({
         const snapshotBuffer = buffer;
         const snapshotInSearch = inSearchInput;
         const snapshotSearchPrev = searchValueBeforeBurst;
+        const snapshotSearchEl = burstSearchEl;
         f7FlushTimer = setTimeout(() => {
           f7FlushTimer = null;
           if (buffer === snapshotBuffer && buffer.length >= MIN_BARCODE_LENGTH_GLOBAL) {
-            finishScan(snapshotBuffer, snapshotInSearch, snapshotSearchPrev);
+            finishScan(snapshotBuffer, snapshotInSearch, snapshotSearchPrev, snapshotSearchEl);
           }
         }, F7_IDLE_FLUSH_MS);
       }

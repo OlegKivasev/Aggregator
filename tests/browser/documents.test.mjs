@@ -31,16 +31,24 @@ test("Приходные накладные, создание заказов и 
     const doc2 = { ...doc, id: id2, number: "236", incomingNumber: "Н-102", posted: false, deletionMark: false, total: 200 };
     const nativeDialogs = [];
     page.on("dialog", d => { nativeDialogs.push(d.message()); d.dismiss(); });
+    const responses = {
+      "/api/auth/session": { enabled: false, user: null }, "/api/repairs": { repairs: [] },
+      "/api/suppliers/sessions": { sessions: [] }, "/api/applicability/api-key": { configured: false },
+      "/api/applicability/proxies": { persistent: false, proxies: [], activeRouteId: null, directUsage: {}, usage: {} },
+      "/api/nomenclature/brands": { items: [] },
+      "/api/nomenclature/categories": { items: [{ id: id2, name: "Фильтры" }] },
+    };
     await page.route("**/*", async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
       if (!url.pathname.startsWith("/api/")) return route.continue();
-      const responses = {
-        "/api/auth/session": { enabled: false, user: null }, "/api/repairs": { repairs: [] },
-        "/api/suppliers/sessions": { sessions: [] }, "/api/applicability/api-key": { configured: false },
-        "/api/applicability/proxies": { persistent: false, proxies: [], activeRouteId: null, directUsage: {}, usage: {} },
-        "/api/nomenclature/brands": { items: [] },
-      };
+      if (url.pathname.startsWith("/api/nomenclature/products/")) {
+        if (route.request().method() === "PATCH") {
+          const patch = route.request().postDataJSON();
+          return route.fulfill({ json: { id, name: patch.name, article: patch.article, brand: "", brandId: null, categoryId: patch.categoryId || null } });
+        }
+        return route.fulfill({ json: { id, name: "Фильтр", article: "W712", brand: "MANN", brandId: null, categoryId: id2, category: "Фильтры", stock: 3, price: 36 } });
+      }
       if (url.pathname.endsWith("/documents")) {
         const job = route.request().postDataJSON();
         calls.push(job);
@@ -69,7 +77,12 @@ test("Приходные накладные, создание заказов и 
                 ? [{ id: znId, name: "Заказ-наряд 00НФ-000064 · С412МО797 · Клиент", orderKind: "customerOrder" }]
                 : [{ id, name: "Фильтр", article: "W712" }],
           },
-          save: { document: { ...doc, ...job, number: "235", posted: Boolean(job.post) }, documentId: id, version: "second" },
+          save: {
+            document: { ...doc, ...job, number: "235", posted: Boolean(job.post) },
+            documentId: id,
+            version: "second",
+            ...(job.customerOrderId ? { customerOrderUpdated: true, customerOrderAddedCount: (job.rows || []).length } : {}),
+          },
         };
         return route.fulfill({ json: data[job.operation] });
       }
@@ -127,13 +140,56 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await form.locator(".dg-doc-form").count(), 0);
     assert.equal(await form.locator("tbody tr.is-selected").count(), 1);
     await firstCell.dblclick();
+    await form.getByLabel("Количество").waitFor();
+    // Separate tab created under Приходные накладные [2], no "Сканер готов" pill, mobile camera scan hidden on desktop
+    assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__count').textContent(), "2");
+    assert.equal(await form.locator(".dg-scanner-pill").count(), 0);
+    assert.equal(await form.locator(".dg-mobile-scan-btn").isHidden(), true);
+    // Скидка, % column is hidden when no row has a discount; Сумма is editable and recalculates Цена
+    assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "Скидка" }).count(), 0);
     await form.getByLabel("Количество").fill("5");
-    // Unsaved changes back button shows styled in-app dialog (NOT native browser confirm)
-    await form.getByText("← К списку").click();
+    await form.getByLabel("Сумма").fill("500");
+    assert.equal(await form.getByLabel("Цена").inputValue(), "100");
+    // Clicking product name opens Product Card as a workspace tab; closing it and returning to receipt tab works cleanly
+    await form.locator(".dg-product-link").first().click();
+    await page.locator("dialog.product-card[open]").waitFor();
+    await page.keyboard.press("Alt+w");
+    await page.locator("dialog.product-card[open]").waitFor({ state: "detached" });
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__main').click();
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().waitFor();
+    // Right-click menu on goods row: Скопировать, Переместить вверх/вниз, Переименовать (F2), Удалить
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click({ button: "right" });
+    await form.locator(".dg-ctx-menu").getByText("Скопировать", { exact: true }).click();
+    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 2);
+    // Change second row price to 200 and move it up -> first row should now have price 200
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).getByLabel("Цена").fill("200");
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).click({ button: "right" });
+    await form.locator(".dg-ctx-menu").getByText("Переместить вверх", { exact: true }).click();
+    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().getByLabel("Цена").inputValue(), "200");
+    // Delete the moved duplicate row via context menu
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click({ button: "right" });
+    await form.locator(".dg-ctx-menu").getByText("Удалить", { exact: true }).click();
+    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 1);
+    // F2 quick rename dialog on selected goods row updates name/article in-place
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click();
+    await page.keyboard.press("F2");
+    await page.locator("#nomenclature-quick-edit-dialog[open]").waitFor();
+    await page.locator("#nqe-name").fill("Фильтр масляный");
+    await page.locator("#nqe-submit").click();
+    await page.locator("#nomenclature-quick-edit-dialog[open]").waitFor({ state: "detached" });
+    assert.equal(await form.locator(".dg-product-link").first().textContent(), "Фильтр масляный");
+    await page.locator(".cart-toast:not([hidden]) .cart-toast__close").click().catch(() => {});
+    // Unsaved changes close button (×) shows styled in-app dialog (NOT native browser confirm)
+    await form.locator(".dg-doc-close-btn").click();
     await page.locator(".dg-confirm-dialog[open]").waitFor();
     assert.equal(nativeDialogs.length, 0);
     await page.locator(".dg-confirm-dialog").getByRole("button", { name: "Остаться" }).click();
     await page.locator(".dg-confirm-dialog[open]").waitFor({ state: "detached" });
+    // + Добавить товар inserts inline picker row inside table
+    await form.getByRole("button", { name: "+ Добавить товар" }).click();
+    await form.locator(".dg-inline-add-row input").waitFor();
+    await form.locator(".dg-inline-add-row .dg-row-remove").click();
+    assert.equal(await form.locator(".dg-inline-add-row").count(), 0);
     // Empty "Услуги (0)" tab is hidden until user clicks "+ Добавить услугу"
     assert.equal(await form.locator(".dg-tab", { hasText: "Услуги" }).count(), 0);
     await form.getByRole("button", { name: "+ Добавить услугу" }).click();
@@ -144,9 +200,11 @@ test("Приходные накладные, создание заказов и 
     await form.getByText("Записано в 1С").waitFor();
     assert.equal(calls.at(-1).version, "first");
     assert.equal(calls.at(-1).rows[0].quantity, 5);
+    // ← К списку keeps receipt tab open in desktop workspace; × closes it
     await form.getByText("← К списку").click();
     await form.locator("tbody tr").first().waitFor();
-    // Create new receipt: Склад & Организация auto-filled & hidden; Договор auto-filled on Поставщик pick; Заказ picks З-Н by car plate; HID scanner adds & increments item
+    assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__count').textContent(), "2");
+    // Create new receipt: Склад & Организация auto-filled & hidden; Договор auto-filled on Поставщик pick; Заказ picks З-Н by car plate; HID scanner adds & increments item even when Цена is focused
     await form.getByText("Создать", { exact: true }).click();
     assert.equal(await form.locator(".dg-doc-extra-fields").isHidden(), true);
     await form.getByText("Поставщик", { exact: true }).locator("..").locator("input").click();
@@ -155,27 +213,52 @@ test("Приходные накладные, создание заказов и 
     const orderInput = form.getByPlaceholder(/Номер машины/);
     await orderInput.fill("С412МО");
     await form.locator(".doc-choices:visible button").first().click();
-    // HID scanner burst (F7 + barcode + Enter) inside open receipt
+    // HID scanner burst #1 (F7 + barcode + Enter) inside open receipt
     await form.locator(".dg-doc-title").click();
     await page.keyboard.press("F7");
     for (const ch of "1234567890123") await page.keyboard.press(ch);
     await page.keyboard.press("Enter");
     await form.getByLabel("Цена").waitFor();
     assert.equal(await form.getByLabel("Количество").inputValue(), "1");
-    // Second scan of same barcode increments quantity to 2
-    await form.locator(".dg-doc-title").click();
+    // User enters Цена = 56 and LEAVES cursor inside Цена, then scans barcode #2 -> Цена MUST stay 56 and qty MUST become 2!
+    await form.getByLabel("Цена").fill("56");
+    await form.getByLabel("Цена").focus();
     await page.keyboard.press("F7");
     for (const ch of "1234567890123") await page.keyboard.press(ch);
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector('#receipts-function [aria-label="Количество"]')?.value === "2");
-    await form.getByLabel("Цена").fill("56");
+    assert.equal(await form.getByLabel("Цена").inputValue(), "56");
     await form.getByText("Провести", { exact: true }).click();
-    await form.getByText("Проведено в 1С").waitFor();
+    await form.getByText(/Проведено в 1С · В заказ-наряд добавлено поз\.: 1/).waitFor();
     assert.equal(calls.at(-1).post, true);
     assert.equal(calls.at(-1).documentId, "");
     assert.equal(calls.at(-1).customerOrderId, znId);
     assert.equal(calls.at(-1).rows[0].quantity, 2);
+    assert.equal(calls.at(-1).rows[0].price, 56);
     assert.equal(calls.at(-2).barcode, true);
+    // Verify mobile camera scanner icon is visible on mobile viewport (390x844, touch)
+    const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      const mPage = await mobileCtx.newPage();
+      await mPage.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) return route.abort();
+        if (!url.pathname.startsWith("/api/")) return route.continue();
+        if (url.pathname.endsWith("/documents")) {
+          const job = route.request().postDataJSON();
+          return route.fulfill({ json: job.operation === "list" ? { items: [], hasMore: false, defaults: { warehouseId: id, warehouse: "Склад", organizationId: id, organization: "Орг" } } : {} });
+        }
+        return route.fulfill({ json: responses[url.pathname] ?? { items: [], articles: [], brandCounts: [], hasMore: false } });
+      });
+      await mPage.goto(origin);
+      await mPage.waitForFunction(() => window.aggregatorAuthState?.ready);
+      await mPage.evaluate(() => document.querySelector("#receipts-function-tab")?.click());
+      await mPage.locator("#receipts-function").getByText("Создать", { exact: true }).click();
+      await mPage.locator("#receipts-function .dg-mobile-scan-btn").waitFor({ state: "visible" });
+      assert.equal(await mPage.locator("#receipts-function .dg-mobile-scan-btn").isVisible(), true);
+    } finally {
+      await mobileCtx.close();
+    }
     await page.click("#settings-toggle");
     await page.click("#settings-tab-directories");
     await page.click('[data-directory="brands"]');

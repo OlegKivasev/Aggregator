@@ -257,7 +257,7 @@ function createQuickEditDialog() {
       }
       setBusy(false);
       if (dialog.open) dialog.close();
-      showToast("Номенклатура сохранена", { tone: "success" });
+      showToast("Номенклатура сохранена", false);
       currentOnUpdated?.({
         id: currentProductId,
         name: payload?.name ?? name,

@@ -12,6 +12,11 @@ import {
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
 } from "./repair-order-view.js?v=dw-7";
+import {
+  activateDesktopReceipt,
+  closeDesktopReceipt,
+  getDesktopReceipts,
+} from "./documents.js";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
@@ -545,6 +550,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   let productCards = [];
   let activeOrderKey = null;
   let repairOrders = [];
+  let receiptState = { tabs: [], activeKey: null };
   let returnOrderKeyAfterCard = null;
   const scrollByFunction = new Map();
   let favorites = new Set();
@@ -1123,6 +1129,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       activeTitleEl.title = label;
       return;
     }
+    if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
+      const rec = receiptState.tabs.find((t) => t.key === receiptState.activeKey);
+      if (rec) {
+        const label = rec.subtitle ? `${rec.fullTitle} · ${rec.subtitle}` : rec.fullTitle;
+        activeTitleEl.textContent = label;
+        activeTitleEl.title = label;
+        return;
+      }
+    }
     const display = getTabDisplay(activeFunctionKey);
     const full = display.tag ? `${display.title} · ${display.tag}` : display.title;
     activeTitleEl.textContent = full;
@@ -1217,6 +1232,38 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
             isActive: activeView === "order" && activeOrderKey === ord.key,
             onSelect: () => focusOrderTab(ord.key),
             onClose: () => closeOrderTab(ord.key),
+          });
+        }
+      }
+      return items;
+    }
+
+    if (functionKey === "receipts") {
+      if (receiptState.tabs.length) {
+        items.push({
+          kind: "list",
+          title: "Приходные накладные (список)",
+          subtitle: "Журнал поступлений из 1С",
+          icon: "purchasing",
+          isActive: activeView === "function" && activeFunctionKey === "receipts" && !receiptState.activeKey,
+          onSelect: () => {
+            focusFunctionTab("receipts");
+            activateDesktopReceipt(null);
+          },
+        });
+        for (const tab of receiptState.tabs) {
+          items.push({
+            kind: "sub",
+            title: tab.title,
+            subtitle: tab.isDirty ? `Не сохранено · ${tab.subtitle}` : tab.subtitle,
+            icon: "document",
+            hasDraft: tab.isDirty,
+            isActive: activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey === tab.key,
+            onSelect: () => {
+              focusFunctionTab("receipts");
+              activateDesktopReceipt(tab.key);
+            },
+            onClose: () => { void closeDesktopReceipt(tab.key); },
           });
         }
       }
@@ -1407,6 +1454,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (!isFunctionAllowed(key)) continue;
       const isNomGroup = key === "nomenclature";
       const isRepairsGroup = key === "repairs";
+      const isReceiptsGroup = key === "receipts";
       const isAct = (activeView === "function" && activeFunctionKey === key)
         || (isNomGroup && activeView === "card" && Boolean(activeCardKey))
         || (isRepairsGroup && activeView === "order" && Boolean(activeOrderKey));
@@ -1442,6 +1490,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           subtitleText = `Открыт: ${truncateLabel(repairOrders[0].title, 22)}`;
         } else if (!subtitleText && repairOrders.length > 1) {
           subtitleText = `Открыто документов: ${repairOrders.length}`;
+        }
+      } else if (isReceiptsGroup && receiptState.tabs.length) {
+        hasDraft = receiptState.tabs.some((t) => t.isDirty);
+        const activeRec = receiptState.activeKey
+          ? receiptState.tabs.find((t) => t.key === receiptState.activeKey)
+          : null;
+        if (activeRec) {
+          subtitleText = activeRec.subtitle
+            ? `${activeRec.title} · ${truncateLabel(activeRec.subtitle, 18)}`
+            : activeRec.title;
+        } else if (receiptState.tabs.length === 1) {
+          subtitleText = `Открыта: ${truncateLabel(receiptState.tabs[0].title, 22)}`;
+        } else {
+          subtitleText = `Открыто накладных: ${receiptState.tabs.length}`;
         }
       }
 
@@ -1709,7 +1771,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         const survivor = isPrimary ? splitState.secondary : splitState.primary;
         splitState = null;
         clearSplitPaneAttributes();
-        const idx = openFunctions.indexOf(functionKey);
+        if (functionKey === "receipts" && receiptState.tabs.length) {
+      void (async () => {
+        for (const tab of [...receiptState.tabs]) {
+          const closed = await closeDesktopReceipt(tab.key);
+          if (!closed) return;
+        }
+        receiptState = getDesktopReceipts();
+        if (receiptState.tabs.length === 0) closeFunctionTab("receipts");
+      })();
+      return;
+    }
+    const idx = openFunctions.indexOf(functionKey);
         if (idx >= 0) openFunctions.splice(idx, 1);
         persistState();
         if (survivor.kind === "card") focusCardTab(survivor.key);
@@ -1731,6 +1804,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         // Dirty order prompted user confirmation — keep tab open
         return;
       }
+    }
+    if (functionKey === "receipts" && receiptState.tabs.length) {
+      void (async () => {
+        for (const tab of [...receiptState.tabs]) {
+          const closed = await closeDesktopReceipt(tab.key);
+          if (!closed) return;
+        }
+        receiptState = getDesktopReceipts();
+        if (receiptState.tabs.length === 0) closeFunctionTab("receipts");
+      })();
+      return;
     }
     const idx = openFunctions.indexOf(functionKey);
     if (idx >= 0) openFunctions.splice(idx, 1);
@@ -2750,7 +2834,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
     if (activeView === "card" && activeCardKey) closeCardTab(activeCardKey);
     else if (activeView === "order" && activeOrderKey) closeOrderTab(activeOrderKey);
-    else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
+    else if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
+      void closeDesktopReceipt(receiptState.activeKey);
+    } else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
   });
 
   // Clicks inside vertical Open Tabs panel
@@ -3041,6 +3127,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       } else if (activeView === "order" && activeOrderKey) {
         event.preventDefault();
         closeOrderTab(activeOrderKey);
+      } else if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
+        event.preventDefault();
+        void closeDesktopReceipt(receiptState.activeKey);
       } else if (activeView === "function" && activeFunctionKey) {
         event.preventDefault();
         closeFunctionTab(activeFunctionKey);
@@ -3094,6 +3183,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   };
 
   document.addEventListener("aggregator-auth-ready", hydrateUserState);
+  document.addEventListener("dw-receipts-changed", () => {
+    receiptState = getDesktopReceipts();
+    if (activeMode) {
+      renderOpenTabs();
+      if (!groupPopover.hidden && hoveredGroupKey === "receipts") {
+        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="receipts"]');
+        if (row && receiptState.tabs.length) showGroupPopover("receipts", row);
+        else hideGroupPopover();
+      }
+    }
+  });
 
   function syncEnabledState() {
     const shouldBeActive = mql.matches && userEnabled;

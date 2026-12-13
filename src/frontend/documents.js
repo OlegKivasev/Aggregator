@@ -1,4 +1,7 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
+import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 
 const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -654,6 +657,18 @@ function createDataGridTable(tableId, columns, extraClass = "") {
 
 const amount = value => Math.round(value * 100) / 100;
 
+let desktopReceiptsBridge = null;
+
+export function getDesktopReceipts() {
+  return desktopReceiptsBridge?.getState() ?? { tabs: [], activeKey: null };
+}
+export function activateDesktopReceipt(key) {
+  desktopReceiptsBridge?.activate(key);
+}
+export function closeDesktopReceipt(key) {
+  return desktopReceiptsBridge ? desktopReceiptsBridge.close(key) : Promise.resolve(true);
+}
+
 export function bootstrapReceipts(section) {
   const journal = node("div", undefined, "dg-shell dg-receipts");
 
@@ -661,15 +676,96 @@ export function bootstrapReceipts(section) {
   const defaultPeriod = () => [localDay(-6), localDay(0)];
   const [initFrom, initTo] = defaultPeriod();
   const query = { query: "", warehouse: "", organization: "", from: initFrom, to: initTo, posted: "" };
-  let loaded = false, pending, timer, offset = 0, dirty = false, stale = false;
+  let loaded = false, pending, timer, offset = 0, stale = false;
   let hasMore = false, loadingMore = false;
   let loadedItems = [];
   let activePreviewId = "";
   let receiptDefaults = null;
-  let activeScanner = null;
+  const openTabs = new Map();
+  let activeTabKey = null;
+  let newTabSeq = 0;
   const selectedIds = new Set();
   let lastSelectedId = "";
   const goodsCache = new Map();
+
+  const isDesktopWorkspace = () => document.documentElement.classList.contains("desktop-workspace");
+  const notifyTabsChanged = () => {
+    document.dispatchEvent(new CustomEvent("dw-receipts-changed"));
+  };
+  const hasAnyDirtyTab = () => {
+    for (const tab of openTabs.values()) {
+      if (tab.isDirty()) return true;
+    }
+    return false;
+  };
+  const showList = () => {
+    if (activeTabKey && openTabs.has(activeTabKey)) {
+      openTabs.get(activeTabKey).deactivate();
+    }
+    activeTabKey = null;
+    if (section.firstElementChild !== journal) {
+      section.replaceChildren(journal);
+    }
+    notifyTabsChanged();
+    if (stale || !loaded) load();
+  };
+  const activateTab = (key) => {
+    if (!key) {
+      showList();
+      return;
+    }
+    const tab = openTabs.get(key);
+    if (!tab) return;
+    if (activeTabKey && activeTabKey !== key && openTabs.has(activeTabKey)) {
+      openTabs.get(activeTabKey).deactivate();
+    }
+    closeContextMenu();
+    closeGoodsPopover();
+    activeTabKey = key;
+    section.replaceChildren(tab.form);
+    tab.activate();
+    notifyTabsChanged();
+  };
+  const closeTab = async (key, force = false) => {
+    const tab = openTabs.get(key);
+    if (!tab) return true;
+    if (!force && tab.isDirty()) {
+      if (activeTabKey !== key) activateTab(key);
+      const confirmed = await dgConfirmDialog({
+        title: "Несохранённые изменения",
+        text: "Закрыть приходную накладную без сохранения изменений?",
+        confirmLabel: "Закрыть без сохранения",
+        cancelLabel: "Остаться",
+        danger: true,
+      });
+      if (!confirmed) return false;
+    }
+    tab.destroy();
+    openTabs.delete(key);
+    if (activeTabKey === key) {
+      activeTabKey = null;
+      section.replaceChildren(journal);
+      if (stale || !loaded) load();
+    }
+    notifyTabsChanged();
+    return true;
+  };
+
+  desktopReceiptsBridge = {
+    getState() {
+      const tabs = [];
+      for (const tab of openTabs.values()) {
+        tabs.push(tab.getMeta());
+      }
+      return { tabs, activeKey: activeTabKey };
+    },
+    activate(key) {
+      activateTab(key);
+    },
+    close(key) {
+      return closeTab(key, false);
+    },
+  };
 
   // --- 1. Top Command Bar (1C Precision Toolbar) ---
   const toolbar = node("header", undefined, "dg-toolbar");
@@ -1087,7 +1183,17 @@ export function bootstrapReceipts(section) {
       const art = node("span", r.article || "—", "dg-goods-popover__art");
       const nameSpan = node("span", undefined, "dg-goods-popover__name");
       if (r.service) nameSpan.append(node("span", "Услуга", "dg-goods-popover__tag"));
-      nameSpan.append(document.createTextNode(r.name || "Без наименования"));
+      if (r.productId && !r.service) {
+        const cardBtn = productCardButton(
+          { id: r.productId, name: r.name || "Без наименования", article: r.article || "" },
+          catalogueUrl({ id: r.productId }),
+          () => { closeGoodsPopover(); return null; },
+        );
+        cardBtn.classList.add("dg-product-link");
+        nameSpan.append(cardBtn);
+      } else {
+        nameSpan.append(document.createTextNode(r.name || "Без наименования"));
+      }
       const qty = node("span", `${qtyFmt.format(Number(r.quantity) || 0)} шт.`, "dg-goods-popover__qty");
       li.append(art, nameSpan, qty);
       frag.append(li);
@@ -1517,6 +1623,10 @@ export function bootstrapReceipts(section) {
   }
 
   async function load(append = false, documentId = "") {
+    if (documentId && openTabs.has(documentId)) {
+      activateTab(documentId);
+      return;
+    }
     if (append && (loadingMore || !hasMore || pending)) return;
     clearTimeout(timer);
     if (!append) {
@@ -1705,17 +1815,36 @@ export function bootstrapReceipts(section) {
     }
   }
 
-  // --- 7. Receipt Document Editor (1C Header + Work-Order-Style Goods Table + HID Scanner) ---
-  function edit(saved = {}, success = "") {
+  // --- 7. Receipt Document Editor (1C Header + Work-Order-Style Goods Table + Multi-Tab + HID Scanner) ---
+  function edit(saved = {}, success = "", replaceTabKey = null) {
     pending?.abort();
     pending = null;
     clearTimeout(timer);
     closeContextMenu();
     closeGoodsPopover();
-    activeScanner?.destroy();
-    activeScanner = null;
-    dirty = false;
-    const isNew = !saved.document;
+
+    const targetKey = saved.documentId || replaceTabKey || `new:${++newTabSeq}`;
+    if (replaceTabKey && openTabs.has(replaceTabKey)) {
+      openTabs.get(replaceTabKey).destroy();
+      openTabs.delete(replaceTabKey);
+    } else if (!replaceTabKey && saved.documentId && openTabs.has(saved.documentId)) {
+      activateTab(saved.documentId);
+      return;
+    }
+
+    let tabDirty = false;
+    let tabScanner = null;
+    let selectedRowRef = null;
+    let rowCtxActiveRow = null;
+    const rowCtxMenu = node("div", undefined, "dg-ctx-menu");
+    rowCtxMenu.setAttribute("role", "menu");
+    rowCtxMenu.hidden = true;
+    const closeRowCtxMenu = () => {
+      if (rowCtxMenu.hidden) return;
+      rowCtxMenu.hidden = true;
+      rowCtxActiveRow = null;
+      rowCtxMenu.replaceChildren();
+    };
     const model = saved.document ?? {
       date: localDate(),
       supplierOrderId: "",
@@ -1740,26 +1869,12 @@ export function bootstrapReceipts(section) {
     const cmdLeft = node("div", undefined, "dg-toolbar__left");
     const cmdRight = node("div", undefined, "dg-toolbar__right");
 
-    const back = async (force = false) => {
-      if (!force && dirty) {
-        const confirmed = await dgConfirmDialog({
-          title: "Несохранённые изменения",
-          text: "Закрыть приходную накладную без сохранения изменений?",
-          confirmLabel: "Закрыть без сохранения",
-          cancelLabel: "Остаться",
-          danger: true,
-        });
-        if (!confirmed) return;
-      }
-      activeScanner?.destroy();
-      activeScanner = null;
-      dirty = false;
-      section.replaceChildren(journal);
-      if (stale || !loaded) load();
-    };
     const backBtn = node("button", "← К списку", "dg-btn dg-btn--ghost");
     backBtn.type = "button";
-    backBtn.onclick = () => { void back(false); };
+    backBtn.onclick = () => {
+      if (isDesktopWorkspace()) showList();
+      else void closeTab(targetKey, false);
+    };
 
     const docHeading = node("h3", saved.documentId ? `Приходная накладная № ${model.number}` : "Новая приходная накладная", "dg-doc-title");
     const statusPill = node(
@@ -1768,12 +1883,7 @@ export function bootstrapReceipts(section) {
       saved.documentId ? (model.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft") : "dg-pill dg-pill--new",
     );
     cmdLeft.append(backBtn, docHeading, statusPill);
-    if (model.editable) {
-      const scanReady = node("span", undefined, "dg-scanner-ready");
-      scanReady.title = "USB-сканер штрихкодов активен автоматически — просто отсканируйте товар";
-      scanReady.append(node("span", undefined, "dg-scanner-ready__dot"), node("span", "Сканер готов"));
-      cmdLeft.append(scanReady);
-    } else {
+    if (!model.editable) {
       cmdLeft.append(node("span", "Только просмотр", "dg-pill dg-pill--readonly"));
     }
 
@@ -1785,7 +1895,20 @@ export function bootstrapReceipts(section) {
         cmdRight.append(submit);
       }
     }
+    const closeDocBtn = node("button", "×", "dg-btn dg-btn--ghost dg-doc-close-btn");
+    closeDocBtn.type = "button";
+    closeDocBtn.title = "Закрыть накладную (Alt+W)";
+    closeDocBtn.setAttribute("aria-label", "Закрыть накладную");
+    closeDocBtn.onclick = () => { void closeTab(targetKey, false); };
+    cmdRight.append(closeDocBtn);
     commands.append(cmdLeft, cmdRight);
+
+    const markDirty = () => {
+      if (!tabDirty) {
+        tabDirty = true;
+        notifyTabsChanged();
+      }
+    };
 
     const message = node("div", success, "dg-banner");
     message.setAttribute("role", "status");
@@ -1814,11 +1937,49 @@ export function bootstrapReceipts(section) {
     filterWrap.append(rowFilterInput);
 
     const toolbarActions = node("div", undefined, "dg-panel-toolbar__actions");
-    const controls = node("div", undefined, "dg-doc-addbar");
+    const mobileScanBtn = node("button", undefined, "dg-btn dg-btn--outline dg-mobile-scan-btn");
+    mobileScanBtn.type = "button";
+    mobileScanBtn.title = "Сканировать штрихкод камерой";
+    mobileScanBtn.setAttribute("aria-label", "Сканировать штрихкод камерой");
+    mobileScanBtn.append(svgIcon([
+      "M2 4.5V3h2.5M14 4.5V3h-2.5M2 11.5V13h2.5M14 11.5V13h-2.5",
+      "M4.5 5v6M6.5 5v6M8.5 5v6M11 5v6",
+    ], "dg-btn__icon"));
+    mobileScanBtn.hidden = !model.editable;
+    mobileScanBtn.onclick = () => {
+      if (!model.editable) return;
+      void openBarcodeScanner({
+        trigger: mobileScanBtn,
+        isActive: () => activeTabKey === targetKey && form.isConnected && model.editable,
+        onResult(code) {
+          if (activeTabKey === targetKey && form.isConnected && model.editable) {
+            scanQueue.push(code);
+            void drainScanQueue();
+          }
+        },
+        onFeedback(text, tone) {
+          if (form.isConnected && text) {
+            message.textContent = text;
+            message.dataset.tone = tone === "error" ? "error" : "loading";
+          }
+        },
+      });
+    };
+
+    let addingInlineRow = false;
+    const primaryAddBtn = node("button", "+ Добавить товар", "dg-btn dg-btn--primary dg-doc-add-btn");
+    primaryAddBtn.type = "button";
+    primaryAddBtn.hidden = !model.editable;
+    primaryAddBtn.onclick = () => {
+      addingInlineRow = true;
+      paintEditorTable();
+      viewport.querySelector(".dg-inline-add-row input")?.focus();
+    };
+
     const secondaryTabBtn = node("button", "+ Добавить услугу", "dg-btn dg-btn--outline");
     secondaryTabBtn.type = "button";
     secondaryTabBtn.hidden = true;
-    toolbarActions.append(controls, secondaryTabBtn);
+    toolbarActions.append(mobileScanBtn, primaryAddBtn, secondaryTabBtn);
     panelToolbar.append(filterWrap, toolbarActions);
 
     const scanMatchesBar = node("div", undefined, "dg-scan-matches");
@@ -1829,6 +1990,288 @@ export function bootstrapReceipts(section) {
 
     let lastScannedRowRef = null;
     let lastScannedTimer = null;
+    let editorRowMap = new Map();
+
+    const syncEditorRowSelection = () => {
+      for (const [tr, rowObj] of editorRowMap) {
+        tr.classList.toggle("is-selected", rowObj === selectedRowRef);
+      }
+    };
+
+    const renameRowProduct = (row) => {
+      if (!row?.productId || row.service || !canQuickEditNomenclature()) return;
+      closeRowCtxMenu();
+      openQuickEditProductDialog(
+        { id: row.productId, name: row.name || "", article: row.article || "" },
+        {
+          onUpdated(updated) {
+            if (!updated) return;
+            for (const r of model.rows) {
+              if (!r.service && r.productId === updated.id) {
+                if (typeof updated.name === "string" && updated.name) r.name = updated.name;
+                if (typeof updated.article === "string") r.article = updated.article;
+              }
+            }
+            for (const cachedRows of goodsCache.values()) {
+              for (const cr of cachedRows) {
+                if (!cr.service && cr.productId === updated.id) {
+                  if (typeof updated.name === "string" && updated.name) cr.name = updated.name;
+                  if (typeof updated.article === "string") cr.article = updated.article;
+                }
+              }
+            }
+            paintEditorTable();
+          },
+        },
+      );
+    };
+
+    const duplicateRow = (row) => {
+      if (!model.editable || !row) return;
+      if (model.rows.length >= 1000) {
+        message.textContent = "Достигнут предел в 1000 строк.";
+        message.dataset.tone = "error";
+        return;
+      }
+      const idx = model.rows.indexOf(row);
+      if (idx < 0) return;
+      const copy = {
+        service: row.service,
+        line: 0,
+        productId: row.productId,
+        name: row.name,
+        article: row.article,
+        quantity: row.quantity,
+        price: row.price,
+        discount: row.discount,
+        rate: row.rate,
+        buyer: row.buyer,
+      };
+      model.rows.splice(idx + 1, 0, copy);
+      selectedRowRef = copy;
+      markDirty();
+      renderRows();
+    };
+
+    const deleteRow = (row) => {
+      if (!model.editable || !row) return;
+      const idx = model.rows.indexOf(row);
+      if (idx < 0) return;
+      model.rows.splice(idx, 1);
+      if (selectedRowRef === row) {
+        const sameType = model.rows.filter(r => r.service === service);
+        selectedRowRef = sameType[Math.min(idx, sameType.length - 1)] || null;
+      }
+      markDirty();
+      renderRows();
+    };
+
+    const moveRow = (row, delta) => {
+      if (!model.editable || !row || rowFilterQuery.trim()) return;
+      const sameTypeIndices = [];
+      for (let i = 0; i < model.rows.length; i += 1) {
+        if (model.rows[i].service === row.service) sameTypeIndices.push(i);
+      }
+      const curPos = sameTypeIndices.findIndex(i => model.rows[i] === row);
+      const nextPos = curPos + delta;
+      if (curPos < 0 || nextPos < 0 || nextPos >= sameTypeIndices.length) return;
+      const fromIdx = sameTypeIndices[curPos];
+      const toIdx = sameTypeIndices[nextPos];
+      const tmp = model.rows[fromIdx];
+      model.rows[fromIdx] = model.rows[toIdx];
+      model.rows[toIdx] = tmp;
+      selectedRowRef = row;
+      markDirty();
+      renderRows();
+    };
+
+    const openRowCtxMenu = (event, row, tr) => {
+      event.preventDefault();
+      event.stopPropagation();
+      selectedRowRef = row;
+      rowCtxActiveRow = row;
+      syncEditorRowSelection();
+
+      const sameType = model.rows.filter(r => r.service === row.service);
+      const pos = sameType.indexOf(row);
+      const filtered = Boolean(rowFilterQuery.trim());
+      const canUp = model.editable && !filtered && pos > 0;
+      const canDown = model.editable && !filtered && pos >= 0 && pos < sameType.length - 1;
+      const canRename = !row.service && Boolean(row.productId) && canQuickEditNomenclature();
+      const canOpenCard = !row.service && Boolean(row.productId);
+
+      const items = [
+        {
+          label: "Скопировать",
+          kbd: "F9",
+          icon: ["M5.5 5.5h7v8h-7Z", "M3.5 10.5v-7h7"],
+          disabled: !model.editable,
+          run: () => duplicateRow(row),
+        },
+        {
+          label: "Удалить",
+          kbd: "Del",
+          icon: ["M4 4l8 8", "M12 4l-8 8"],
+          danger: true,
+          disabled: !model.editable,
+          run: () => deleteRow(row),
+        },
+        { divider: true },
+        {
+          label: "Переместить вверх",
+          kbd: "Ctrl+Shift+↑",
+          icon: ["M8 12.5V3.5", "M4.5 7 8 3.5 11.5 7"],
+          disabled: !canUp,
+          run: () => moveRow(row, -1),
+        },
+        {
+          label: "Переместить вниз",
+          kbd: "Ctrl+Shift+↓",
+          icon: ["M8 3.5v9", "M4.5 9 8 12.5 11.5 9"],
+          disabled: !canDown,
+          run: () => moveRow(row, 1),
+        },
+      ];
+      if (canRename || canOpenCard) {
+        items.push({ divider: true });
+      }
+      if (canRename) {
+        items.push({
+          label: "Переименовать",
+          kbd: "F2",
+          icon: ["M11.2 2.8a1.4 1.4 0 0 1 2 2L6 12l-3 .8.8-3Z"],
+          run: () => renameRowProduct(row),
+        });
+      }
+      if (canOpenCard) {
+        items.push({
+          label: "Карточка товара",
+          icon: BOX_ICON_PATHS,
+          run: () => {
+            const linkBtn = tr?.querySelector?.(".dg-product-link");
+            linkBtn?.click();
+          },
+        });
+      }
+
+      const frag = document.createDocumentFragment();
+      for (const entry of items) {
+        if (entry.divider) {
+          frag.append(node("div", undefined, "dg-ctx-menu__divider"));
+          continue;
+        }
+        const btn = node("button", undefined, `dg-ctx-menu__item${entry.danger ? " is-danger" : ""}`);
+        btn.type = "button";
+        btn.setAttribute("role", "menuitem");
+        btn.disabled = Boolean(entry.disabled);
+        btn.append(
+          svgIcon(entry.icon, "dg-ctx-menu__icon"),
+          node("span", entry.label, "dg-ctx-menu__label"),
+          ...(entry.kbd ? [node("span", entry.kbd, "dg-ctx-menu__kbd")] : []),
+        );
+        btn.onclick = () => {
+          closeRowCtxMenu();
+          entry.run();
+        };
+        frag.append(btn);
+      }
+      rowCtxMenu.replaceChildren(frag);
+      rowCtxMenu.hidden = false;
+      rowCtxMenu.style.left = `${event.clientX}px`;
+      rowCtxMenu.style.top = `${event.clientY}px`;
+      requestAnimationFrame(() => {
+        if (rowCtxMenu.hidden) return;
+        const mr = rowCtxMenu.getBoundingClientRect();
+        const x = Math.max(8, Math.min(event.clientX, window.innerWidth - mr.width - 8));
+        const y = Math.max(8, Math.min(event.clientY, window.innerHeight - mr.height - 8));
+        rowCtxMenu.style.left = `${x}px`;
+        rowCtxMenu.style.top = `${y}px`;
+      });
+    };
+
+    const resolveTargetRow = () => {
+      const hovered = viewport.querySelector("tbody tr[data-dg-row]:hover");
+      if (hovered && editorRowMap.has(hovered)) return editorRowMap.get(hovered);
+      const focusedTr = document.activeElement?.closest?.("tr[data-dg-row]");
+      if (focusedTr && editorRowMap.has(focusedTr)) return editorRowMap.get(focusedTr);
+      if (selectedRowRef && model.rows.includes(selectedRowRef) && selectedRowRef.service === service) return selectedRowRef;
+      return null;
+    };
+
+    const onEditorDocPointerDown = (event) => {
+      if (!rowCtxMenu.hidden && !rowCtxMenu.contains(event.target)) {
+        closeRowCtxMenu();
+      }
+    };
+    const onEditorDocKeyDown = (event) => {
+      if (activeTabKey !== targetKey || !form.isConnected || form.inert) return;
+      if (document.querySelector("dialog[open]")) return;
+
+      if (event.key === "Escape") {
+        if (!rowCtxMenu.hidden) {
+          event.preventDefault();
+          closeRowCtxMenu();
+          return;
+        }
+        if (addingInlineRow) {
+          event.preventDefault();
+          addingInlineRow = false;
+          paintEditorTable();
+        }
+        return;
+      }
+
+      if (event.key === "F2" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const row = resolveTargetRow();
+        if (row && !row.service && row.productId && canQuickEditNomenclature()) {
+          event.preventDefault();
+          event.stopPropagation();
+          renameRowProduct(row);
+        }
+        return;
+      }
+
+      if (event.key === "F9" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const row = resolveTargetRow();
+        if (model.editable && row) {
+          event.preventDefault();
+          event.stopPropagation();
+          duplicateRow(row);
+        }
+        return;
+      }
+
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey
+        && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        const row = resolveTargetRow();
+        if (model.editable && row && !rowFilterQuery.trim()) {
+          event.preventDefault();
+          event.stopPropagation();
+          moveRow(row, event.key === "ArrowUp" ? -1 : 1);
+        }
+        return;
+      }
+
+      if (event.key === "Delete" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const active = document.activeElement;
+        if (active && active.matches("input, textarea, select, [contenteditable='true']")) return;
+        const row = resolveTargetRow();
+        if (model.editable && row) {
+          event.preventDefault();
+          event.stopPropagation();
+          deleteRow(row);
+        }
+      }
+    };
+    const attachEditorShortcuts = () => {
+      document.addEventListener("pointerdown", onEditorDocPointerDown, true);
+      document.addEventListener("keydown", onEditorDocKeyDown, true);
+    };
+    const detachEditorShortcuts = () => {
+      closeRowCtxMenu();
+      document.removeEventListener("pointerdown", onEditorDocPointerDown, true);
+      document.removeEventListener("keydown", onEditorDocKeyDown, true);
+    };
     function addOrIncrementProduct(item, fromScan = false) {
       if (model.rows.length >= 1000) {
         message.textContent = "Достигнут предел в 1000 строк.";
@@ -1860,7 +2303,7 @@ export function bootstrapReceipts(section) {
         };
         model.rows.push(targetRow);
       }
-      dirty = true;
+      markDirty();
       lastScannedRowRef = targetRow;
       clearTimeout(lastScannedTimer);
       lastScannedTimer = setTimeout(() => { lastScannedRowRef = null; }, 2200);
@@ -1869,7 +2312,14 @@ export function bootstrapReceipts(section) {
       renderRows();
       const targetTr = viewport.querySelector("tr.is-just-scanned") || viewport.querySelector("tbody tr:last-child");
       targetTr?.scrollIntoView({ block: "nearest" });
-      if (!existing) targetTr?.querySelector("input[data-key=price]")?.select();
+      if (fromScan) {
+        // Keep focus OUT of numeric price/qty inputs so consecutive scans never type digits into Цена!
+        if (document.activeElement instanceof HTMLElement && form.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+      } else if (!existing) {
+        targetTr?.querySelector("input[data-key=price]")?.select();
+      }
     }
 
     // Automatic USB HID barcode scanner (1C F7 prefix + standard rapid HID keyboard wedge)
@@ -1931,22 +2381,35 @@ export function bootstrapReceipts(section) {
         scanBusy = false;
       }
     }
-    if (model.editable) {
-      activeScanner = createHidBarcodeScanner({
-        isActive: () => form.isConnected && !form.inert && model.editable && !document.querySelector("dialog[open]"),
+    const armScanner = () => {
+      if (!model.editable || tabScanner) return;
+      tabScanner = createHidBarcodeScanner({
+        isActive: () => activeTabKey === targetKey && form.isConnected && !form.inert && model.editable && !document.querySelector("dialog[open]"),
         searchInput: () => rowFilterInput,
+        isScannableInput: (el) => form.contains(el) && el.classList?.contains("dg-cell-input"),
         canScanWhenDialogOpen: () => false,
-        onCancelSearchInput: (prevVal) => {
-          rowFilterInput.value = prevVal;
-          rowFilterQuery = prevVal;
-          paintEditorTable();
+        onCancelInput: (el, prevVal) => {
+          if (el === rowFilterInput) {
+            rowFilterInput.value = prevVal;
+            rowFilterQuery = prevVal;
+            paintEditorTable();
+            return;
+          }
+          el.value = prevVal;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.blur();
         },
         onScan: (code) => {
           scanQueue.push(code);
           void drainScanQueue();
         },
       });
-    }
+    };
+    const disarmScanner = () => {
+      tabScanner?.destroy();
+      tabScanner = null;
+      cancelBarcodeScanner();
+    };
 
     const footer = node("footer", undefined, "dg-footer dg-doc-footer");
     const commentInput = input("text", model.comment, value => model.comment = value);
@@ -1975,7 +2438,7 @@ export function bootstrapReceipts(section) {
 
     const totals = () => {
       const sum = model.rows.reduce(([s, v], row) => { const [t, n] = tax(row); return [s + t, v + n]; }, [0, 0]);
-      total.textContent = (dirty || !saved.documentId ? "Предварительно · " : "") +
+      total.textContent = (tabDirty || !saved.documentId ? "Предварительно · " : "") +
         (model.vat ? "НДС " + money.format(sum[1]) + " ₽   ·   " : "") + "Всего " + money.format(sum[0]) + " ₽";
       updateTabSums();
     };
@@ -2000,8 +2463,9 @@ export function bootstrapReceipts(section) {
         showServicesTab = true;
         service = true;
       }
+      addingInlineRow = true;
       renderRows();
-      controls.querySelector("input")?.focus();
+      viewport.querySelector(".dg-inline-add-row input")?.focus();
     };
 
     function paintEditorTable() {
@@ -2014,7 +2478,7 @@ export function bootstrapReceipts(section) {
           || (r.buyer && r.buyer.toLocaleLowerCase("ru-RU").includes(needle)))
         : typeRows;
 
-      const showDiscount = model.editable || typeRows.some(r => Number(r.discount) !== 0);
+      const showDiscount = typeRows.some(r => Number(r.discount) !== 0);
       const showBuyer = typeRows.some(r => Boolean(r.buyer && String(r.buyer).trim()));
 
       const editorCols = [
@@ -2025,16 +2489,91 @@ export function bootstrapReceipts(section) {
         { key: "price", label: "Цена", width: 112, align: "right", className: "dg-ed-num" },
         ...(showDiscount ? [{ key: "discount", label: "Скидка, %", width: 92, align: "right", className: "dg-ed-num" }] : []),
         ...(model.vat ? [{ key: "tax", label: "НДС", width: 104, align: "right", className: "dg-ed-sum" }] : []),
-        { key: "total", label: "Сумма", width: 122, align: "right", className: "dg-ed-sum" },
+        { key: "total", label: "Сумма", width: 126, align: "right", className: "dg-ed-sum" },
         ...(showBuyer ? [{ key: "buyer", label: "Покупатель", width: 200, className: "dg-ed-buyer" }] : []),
         ...(model.editable ? [{ key: "act", label: "", width: 38, align: "center", resizable: false, className: "dg-ed-act" }] : []),
       ];
 
       const { tableEl: t, tbody: body } = createDataGridTable("receipt-editor", editorCols, "dg-table--editor");
+      editorRowMap = new Map();
       const frag = document.createDocumentFragment();
+
+      if (model.editable && addingInlineRow) {
+        const draftTr = document.createElement("tr");
+        draftTr.className = "dg-inline-add-row";
+        const dIdx = draftTr.insertCell();
+        dIdx.className = "dg-ed-index dg-align-center";
+        dIdx.textContent = "+";
+
+        const dName = draftTr.insertCell();
+        dName.className = "dg-ed-name dg-inline-add-cell";
+        const inlinePicker = picker({
+          purchasing: true,
+          model,
+          key: service ? "serviceId" : "productId",
+          placeholder: service ? "Выберите услугу…" : "Введите название, артикул или штрихкод…",
+          barcode: !service,
+          onSelect(item) {
+            addingInlineRow = false;
+            addOrIncrementProduct(item, false);
+          },
+        });
+        dName.append(inlinePicker);
+
+        const dArt = draftTr.insertCell();
+        dArt.className = "dg-ed-article";
+        dArt.append(node("span", "—", "dg-empty-cell"));
+
+        const dQty = draftTr.insertCell();
+        dQty.className = "dg-ed-num dg-align-right";
+        dQty.append(node("span", "1", "dg-empty-cell"));
+
+        const dPrice = draftTr.insertCell();
+        dPrice.className = "dg-ed-num dg-align-right";
+        dPrice.append(node("span", "0,00", "dg-empty-cell"));
+
+        if (showDiscount) {
+          const dDisc = draftTr.insertCell();
+          dDisc.className = "dg-ed-num dg-align-right";
+          dDisc.append(node("span", "0", "dg-empty-cell"));
+        }
+        if (model.vat) {
+          const dVat = draftTr.insertCell();
+          dVat.className = "dg-ed-sum dg-align-right";
+          dVat.append(node("span", "—", "dg-empty-cell"));
+        }
+        const dSum = draftTr.insertCell();
+        dSum.className = "dg-ed-sum dg-align-right";
+        dSum.append(node("span", "0,00", "dg-empty-cell"));
+
+        if (showBuyer) {
+          const dBuyer = draftTr.insertCell();
+          dBuyer.className = "dg-ed-buyer";
+          dBuyer.append(node("span", "—", "dg-empty-cell"));
+        }
+        const dAct = draftTr.insertCell();
+        dAct.className = "dg-ed-act dg-align-center";
+        const cancelAdd = node("button", "×", "dg-row-remove");
+        cancelAdd.type = "button";
+        cancelAdd.title = "Отменить добавление";
+        cancelAdd.setAttribute("aria-label", "Отменить добавление");
+        cancelAdd.onclick = () => { addingInlineRow = false; paintEditorTable(); };
+        dAct.append(cancelAdd);
+        frag.append(draftTr);
+      }
+
       visibleRows.forEach((row, index) => {
         const tr = document.createElement("tr");
+        tr.dataset.dgRow = "1";
+        if (row.productId) tr.dataset.productId = row.productId;
         if (row === lastScannedRowRef) tr.classList.add("is-just-scanned");
+        if (row === selectedRowRef) tr.classList.add("is-selected");
+        editorRowMap.set(tr, row);
+        tr.addEventListener("click", () => {
+          selectedRowRef = row;
+          syncEditorRowSelection();
+        });
+        tr.addEventListener("contextmenu", (event) => openRowCtxMenu(event, row, tr));
 
         const cIdx = tr.insertCell();
         cIdx.className = "dg-ed-index dg-align-center";
@@ -2042,8 +2581,17 @@ export function bootstrapReceipts(section) {
 
         const cName = tr.insertCell();
         cName.className = "dg-ed-name";
-        cName.textContent = row.name;
         cName.title = row.name;
+        if (row.productId && !row.service) {
+          const cardBtn = productCardButton(
+            { id: row.productId, name: row.name, article: row.article || "" },
+            catalogueUrl({ id: row.productId }),
+          );
+          cardBtn.classList.add("dg-product-link");
+          cName.append(cardBtn);
+        } else {
+          cName.textContent = row.name;
+        }
 
         const cArt = tr.insertCell();
         cArt.className = "dg-ed-article";
@@ -2062,12 +2610,13 @@ export function bootstrapReceipts(section) {
           cArt.append(node("span", "—", "dg-empty-cell"));
         }
 
+        const inputRefs = {};
         const numKeys = showDiscount ? ["quantity", "price", "discount"] : ["quantity", "price"];
         for (const key of numKeys) {
           const el = input("number", row[key], v => {
             row[key] = v === "" ? NaN : Number(v);
             delete row.total;
-            update();
+            update("field");
           }, true);
           el.dataset.key = key;
           el.className = "dg-cell-input";
@@ -2075,6 +2624,7 @@ export function bootstrapReceipts(section) {
           el.step = key === "quantity" ? "0.001" : "0.01";
           el.min = key === "quantity" ? "0.001" : key === "price" ? "0" : "-1000";
           if (key === "discount") el.max = "100";
+          inputRefs[key] = el;
           const cell = tr.insertCell();
           cell.className = "dg-ed-num dg-cell-has-input";
           cell.append(el);
@@ -2083,16 +2633,46 @@ export function bootstrapReceipts(section) {
         const taxCell = model.vat ? tr.insertCell() : null;
         if (taxCell) taxCell.className = "dg-ed-sum dg-align-right";
         const sumCell = tr.insertCell();
-        sumCell.className = "dg-ed-sum dg-align-right dg-ed-sum-val";
-        const update = () => {
+        const [initSum, initVat] = tax(row);
+        if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(initVat);
+
+        let sumInput = null;
+        if (model.editable) {
+          sumCell.className = "dg-ed-sum dg-cell-has-input";
+          sumInput = input("number", Number.isFinite(initSum) ? String(initSum) : "", v => {
+            const entered = v === "" ? NaN : Number(v);
+            const qty = Number(row.quantity);
+            const factor = 1 - (Number(row.discount) || 0) / 100;
+            if (Number.isFinite(entered) && entered >= 0 && qty > 0 && factor > 0) {
+              const rate = row.rate || 0;
+              const base = (model.vat && !model.vatIncluded && rate > 0) ? (entered / (1 + rate / 100)) : entered;
+              row.price = amount(base / (qty * factor));
+              delete row.total;
+              if (inputRefs.price) inputRefs.price.value = String(row.price);
+              update("sum");
+            }
+          }, false);
+          sumInput.dataset.key = "sum";
+          sumInput.className = "dg-cell-input dg-cell-input--sum";
+          sumInput.setAttribute("aria-label", "Сумма");
+          sumInput.step = "0.01";
+          sumInput.min = "0";
+          sumCell.append(sumInput);
+        } else {
+          sumCell.className = "dg-ed-sum dg-align-right dg-ed-sum-val";
+          sumCell.textContent = Number.isFinite(initSum) ? money.format(initSum) : "—";
+        }
+
+        const update = (source = "field") => {
           const [sum, vat] = tax(row);
-          sumCell.textContent = Number.isFinite(sum) ? money.format(sum) : "—";
+          if (sumInput) {
+            if (source !== "sum") sumInput.value = Number.isFinite(sum) ? String(sum) : "";
+          } else {
+            sumCell.textContent = Number.isFinite(sum) ? money.format(sum) : "—";
+          }
           if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(vat);
           totals();
         };
-        const [initSum, initVat] = tax(row);
-        sumCell.textContent = Number.isFinite(initSum) ? money.format(initSum) : "—";
-        if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(initVat);
 
         if (showBuyer) {
           const cBuyer = tr.insertCell();
@@ -2106,7 +2686,7 @@ export function bootstrapReceipts(section) {
           remove.type = "button";
           remove.title = "Удалить строку";
           remove.setAttribute("aria-label", "Удалить " + row.name);
-          remove.onclick = () => { model.rows.splice(model.rows.indexOf(row), 1); dirty = true; renderRows(); };
+          remove.onclick = () => { model.rows.splice(model.rows.indexOf(row), 1); markDirty(); renderRows(); };
           const cAct = tr.insertCell();
           cAct.className = "dg-ed-act dg-align-center";
           cAct.append(remove);
@@ -2114,10 +2694,10 @@ export function bootstrapReceipts(section) {
         frag.append(tr);
       });
       body.append(frag);
-      if (!visibleRows.length) {
+      if (!visibleRows.length && !addingInlineRow) {
         const emptyText = needle
           ? `По запросу «${rowFilterQuery.trim()}» строки не найдены.`
-          : (service ? "В накладной пока нет услуг — выберите услугу в строке выше." : "В накладной пока нет товаров — найдите позицию в строке выше или отсканируйте штрихкод.");
+          : (service ? "В накладной пока нет услуг — нажмите «+ Добавить услугу»." : "В накладной пока нет товаров — нажмите «+ Добавить товар» или отсканируйте штрихкод.");
         viewport.replaceChildren(t, node("div", emptyText, "dg-empty-table"));
       } else {
         viewport.replaceChildren(t);
@@ -2148,11 +2728,14 @@ export function bootstrapReceipts(section) {
           node("span", `${type ? "Услуги" : "Товары"} (${count})`),
           sumSpan,
         );
-        tab.onclick = () => { service = type; renderRows(); };
+        tab.onclick = () => { addingInlineRow = false; service = type; renderRows(); };
         tabs.append(tab);
       }
 
       rowFilterInput.placeholder = service ? "Поиск по услугам в накладной…" : "Поиск по товарам в накладной…";
+      primaryAddBtn.textContent = service ? "+ Добавить услугу" : "+ Добавить товар";
+      primaryAddBtn.hidden = !model.editable;
+      mobileScanBtn.hidden = !model.editable || service;
       if (model.editable && !service && !showServicesTab) {
         secondaryTabBtn.textContent = "+ Добавить услугу";
         secondaryTabBtn.hidden = false;
@@ -2163,24 +2746,20 @@ export function bootstrapReceipts(section) {
         secondaryTabBtn.hidden = true;
       }
 
-      const tools = picker({ purchasing: true, model, key: service ? "serviceId" : "productId",
-        placeholder: service ? "Добавить услугу…" : "Добавить товар по названию, артикулу или штрихкоду ↵", barcode: !service,
-        onSelect(item) { addOrIncrementProduct(item, false); } });
-      controls.replaceChildren(tools);
-      controls.hidden = !model.editable;
-
       paintEditorTable();
       totals();
     }
 
     fields.append(headerWrap, docSection, footer);
-    form.append(commands, message, fields);
+    form.append(commands, message, fields, rowCtxMenu);
+    viewport.addEventListener("scroll", closeRowCtxMenu, { passive: true });
     form.oninput = form.onchange = event => {
-      if (controls.contains(event.target) || filterWrap.contains(event.target)) return;
-      dirty = true;
+      if (filterWrap.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
+      markDirty();
       message.textContent = "";
       delete message.dataset.tone;
       if (viewport.contains(event.target)) totals();
+      notifyTabsChanged();
     };
     form.onkeydown = event => {
       if (event.key === "Enter" && event.target.tagName === "INPUT") event.preventDefault();
@@ -2216,20 +2795,58 @@ export function bootstrapReceipts(section) {
           date, partyId, contractId, organizationId, warehouseId, supplierOrderId, customerOrderId, incomingNumber, incomingDate, comment, upd,
           rows, post: action !== "Записать" });
         stale = true;
-        dirty = false;
+        tabDirty = false;
         if (result.documentId) goodsCache.set(result.documentId, result.document.rows || []);
-        if (action === "Провести и закрыть") void back(true);
-        else edit(result, result.document.posted ? "Проведено в 1С" : "Записано в 1С");
+        const orderSyncSuffix = result.customerOrderUpdated
+          ? ` · В заказ-наряд добавлено поз.: ${result.customerOrderAddedCount ?? 0}`
+          : "";
+        if (result.customerOrderUpdated) {
+          document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", { detail: { documentId: customerOrderId } }));
+        }
+        if (action === "Провести и закрыть") {
+          await closeTab(targetKey, true);
+          if (orderSyncSuffix) {
+            status.textContent = `Приходная проведена${orderSyncSuffix}`;
+            status.dataset.tone = "success";
+          }
+        } else {
+          edit(result, (result.document.posted ? "Проведено в 1С" : "Записано в 1С") + orderSyncSuffix, targetKey);
+        }
       } catch (error) {
         form.inert = false;
         message.textContent = error.message;
         message.dataset.tone = "error";
       }
     };
-    section.replaceChildren(form);
+
+    const tabEntry = {
+      key: targetKey,
+      form,
+      isDirty: () => tabDirty,
+      getMeta() {
+        const shortNum = model.number ? `Приходная № ${model.number}` : "Новая приходная";
+        const fullTitle = saved.documentId ? `Приходная накладная № ${model.number}` : "Новая приходная накладная";
+        return {
+          key: targetKey,
+          title: shortNum,
+          fullTitle,
+          subtitle: model.party || (saved.documentId ? formatShortDate(model.date) : "Новый документ"),
+          isDirty: tabDirty,
+        };
+      },
+      activate: () => { armScanner(); attachEditorShortcuts(); },
+      deactivate: () => { disarmScanner(); detachEditorShortcuts(); },
+      destroy: () => {
+        disarmScanner();
+        detachEditorShortcuts();
+        clearTimeout(lastScannedTimer);
+      },
+    };
+    openTabs.set(targetKey, tabEntry);
     renderRows();
+    activateTab(targetKey);
   }
 
-  window.addEventListener("beforeunload", event => { if (dirty) { event.preventDefault(); event.returnValue = ""; } });
+  window.addEventListener("beforeunload", event => { if (hasAnyDirtyTab()) { event.preventDefault(); event.returnValue = ""; } });
   return { setActive(name) { if (name === "receipts" && !loaded && !pending && journal.isConnected) load(); } };
 }

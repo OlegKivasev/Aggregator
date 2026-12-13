@@ -1782,6 +1782,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     current = view;
     mountDialogForCurrentMode();
     hydrateDialogFromView(view);
+    if (view.stale && !view.editor?.hasUnsavedChanges?.()) {
+      view.stale = false;
+      if (view.documentType === "order") void loadCustomerOrder(view);
+      else void load(view);
+    }
     const tabMode = showDialogForCurrentMode();
     if (tabMode) {
       requestAnimationFrame(() => window.scrollTo({ top: view.scrollTop || 0, behavior: "instant" }));
@@ -1865,6 +1870,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!current) return;
     if (current.documentType === "order") void loadCustomerOrder(current);
     else void load(current);
+  });
+  document.addEventListener("aggregator-orders-refresh", (event) => {
+    const docId = event?.detail?.documentId;
+    if (!docId) return;
+    if (current?.card?.documentId === docId) {
+      if (!current.editor?.hasUnsavedChanges?.()) {
+        if (current.documentType === "order") void loadCustomerOrder(current);
+        else void load(current);
+      }
+      return;
+    }
+    const suspended = suspendedOrders.get(docId);
+    if (suspended) suspended.stale = true;
   });
   document.addEventListener("keydown", (event) => {
     if (!dialog.open || !current?.editor?.canEdit) return;
