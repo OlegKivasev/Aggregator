@@ -45,16 +45,21 @@
   display: none !important;
 }
 
-/* Classic (non-desktop-workspace) framing for #receipts-function */
-#receipts-function.business-document {
+/* Classic (non-desktop-workspace) framing for 1C ledger sections */
+#receipts-function.business-document,
+#purchasing-function.business-document,
+.business-document.dg-ledger-section {
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--dg-rule);
   border-radius: 10px;
+  height: clamp(540px, calc(100dvh - 150px), 860px);
+  display: flex;
+  flex-direction: column;
 }
 
 /* Desktop PC Workspace: flush edge-to-edge full-viewport ledger */
-html.desktop-workspace #receipts-function.business-document {
+html.desktop-workspace :is(#receipts-function, #purchasing-function, .dg-ledger-section).business-document {
   height: calc(100dvh - var(--dw-topbar-h, 40px) - var(--dw-garland-offset, 0px));
   min-height: 0 !important;
   max-height: calc(100dvh - var(--dw-topbar-h, 40px) - var(--dw-garland-offset, 0px));
@@ -68,7 +73,7 @@ html.desktop-workspace #receipts-function.business-document {
   flex-direction: column;
   overflow: hidden;
 }
-html.desktop-workspace #receipts-function .dg-toolbar__title {
+html.desktop-workspace :is(#receipts-function, #purchasing-function, .dg-ledger-section) .dg-toolbar__title {
   display: none;
 }
 
@@ -77,7 +82,8 @@ html.desktop-workspace #receipts-function .dg-toolbar__title {
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 540px;
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
   min-width: 0;
   background: var(--dg-canvas);
@@ -376,45 +382,89 @@ html.desktop-workspace .dg-shell {
   background: var(--dg-zebra);
 }
 
-/* Crisp warm 1C hover & keyboard-focus highlight */
-.dg-receipts .dg-table tbody tr.dg-row {
+/* Crisp warm 1C hover & keyboard-focus highlight (shared across all 1C ledger shells) */
+.dg-shell .dg-table tbody tr.dg-row {
   cursor: pointer;
   content-visibility: auto;
   contain-intrinsic-size: auto 32px;
 }
-.dg-receipts .dg-table tbody tr.dg-row:hover,
-.dg-receipts .dg-table tbody tr.dg-row:focus-visible,
-.dg-receipts .dg-table tbody tr.dg-row.is-preview-open,
-.dg-receipts .dg-table tbody tr.dg-row:hover > td,
-.dg-receipts .dg-table tbody tr.dg-row:focus-visible > td,
-.dg-receipts .dg-table tbody tr.dg-row.is-preview-open > td {
+.dg-shell .dg-table tbody tr.dg-row:hover,
+.dg-shell .dg-table tbody tr.dg-row:focus-visible,
+.dg-shell .dg-table tbody tr.dg-row.is-preview-open,
+.dg-shell .dg-table tbody tr.dg-row:hover > td,
+.dg-shell .dg-table tbody tr.dg-row:focus-visible > td,
+.dg-shell .dg-table tbody tr.dg-row.is-preview-open > td {
   background: var(--dg-active-row);
   outline: none;
 }
-.dg-receipts .dg-table tbody tr.dg-row:hover > td:first-child,
-.dg-receipts .dg-table tbody tr.dg-row:focus-visible > td:first-child,
-.dg-receipts .dg-table tbody tr.dg-row.is-preview-open > td:first-child {
+.dg-shell .dg-table tbody tr.dg-row:hover > td:first-child,
+.dg-shell .dg-table tbody tr.dg-row:focus-visible > td:first-child,
+.dg-shell .dg-table tbody tr.dg-row.is-preview-open > td:first-child {
   box-shadow: inset 3px 0 0 var(--dg-active-bar);
 }
 
 /* Unposted / Draft / Deleted / Selected rows visual cues */
-.dg-receipts .dg-table tbody tr.dg-row.is-draft > td {
+.dg-shell .dg-table tbody tr.dg-row.is-draft > td {
   color: #5b6d82;
 }
-.dg-receipts .dg-table tbody tr.dg-row.is-deleted > td {
+.dg-shell .dg-table tbody tr.dg-row.is-deleted > td {
   color: #7c8b9c;
 }
-.dg-receipts .dg-table tbody tr.dg-row.is-deleted > td.dg-col-number,
-.dg-receipts .dg-table tbody tr.dg-row.is-deleted > td.dg-col-party {
+.dg-shell .dg-table tbody tr.dg-row.is-deleted > td.dg-col-number,
+.dg-shell .dg-table tbody tr.dg-row.is-deleted > td.dg-col-party {
   text-decoration: line-through;
   text-decoration-color: rgba(220, 38, 38, 0.55);
 }
-.dg-receipts .dg-table tbody tr.dg-row.is-selected,
-.dg-receipts .dg-table tbody tr.dg-row.is-selected > td {
+.dg-shell .dg-table tbody tr.dg-row.is-selected,
+.dg-shell .dg-table tbody tr.dg-row.is-selected > td {
   background: #fde68a;
 }
-.dg-receipts .dg-table tbody tr.dg-row.is-selected > td:first-child {
+.dg-shell .dg-table tbody tr.dg-row.is-selected > td:first-child {
   box-shadow: inset 3px 0 0 #b45309;
+}
+
+/* Sortable column header button & extra shared ledger columns */
+.dg-th-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.dg-th-sort-btn:hover {
+  color: var(--dg-primary-hover);
+}
+.dg-th-sort-arrow {
+  font-size: 10px;
+  color: var(--dg-primary);
+  flex: 0 0 auto;
+}
+.dg-col-state {
+  color: var(--dg-ink-secondary);
+}
+.dg-col-expected {
+  font-variant-numeric: tabular-nums;
+  color: var(--dg-ink-secondary);
+}
+.dg-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--dg-primary-border);
+  background: var(--dg-primary-tint);
+  color: var(--dg-primary-hover);
+  font-size: 11.5px;
+  font-weight: 700;
+  width: fit-content;
 }
 
 /* Column alignment & disciplined uniform typography */
@@ -2620,5 +2670,16 @@ html.desktop-workspace .dg-mobile-scan-btn {
   }
   .dg-col-resizer {
     display: none;
+  }
+  .dg-supplier-orders .dg-table {
+    min-width: 920px !important;
+  }
+}
+@media (max-width: 600px) {
+  .dg-table thead th {
+    height: 44px;
+  }
+  .dg-th-sort-btn {
+    min-height: 44px;
   }
 }

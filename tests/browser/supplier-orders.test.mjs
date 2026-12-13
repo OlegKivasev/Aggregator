@@ -12,9 +12,9 @@ import { createAggregatorServer } from "../../src/backend/http/create-server.ts"
 const path = "/api/purchasing/supplier-orders";
 const integration = "/api/integration/1c/nomenclature";
 const password = "test-password";
-const market = { id: randomUUID(), number: "НФНФ-000534", date: "2026-11-16T17:04:27", supplier: "Глушители", buyer: "", amount: null, currency: "643" };
+const market = { id: randomUUID(), number: "НФНФ-000534", date: "2026-11-16T17:04:27", supplier: "Глушители", buyer: "", amount: null, currency: "643", posted: true, deletionMark: false, state: "В работе", expectedDate: "2026-11-20" };
 const other = { id: randomUUID(), number: "НФНФ-000545", date: "2026-11-15T15:03:20", supplier: "«Автопитер» ООО",
-  buyer: "Chevrolet Cruze | Р555ОХ63", amount: 1943, currency: "643" };
+  buyer: "Chevrolet Cruze | Р555ОХ63", amount: 1943, currency: "643", posted: true, deletionMark: false, state: "В работе", expectedDate: "2026-11-22" };
 const goods = { name: "Радиатор отопителя ГАЗель 3302 (с 2003 г.в.) d=20 мм | АвтоРад", article: "3302810106010", quantity: 2 };
 const marketGoods = { name: "Глушитель 2217,2752, УМЗ 4216, дв. Cummins, Евро-3 | Автоглушитель", article: "AK27527-1201008-10", quantity: 1 };
 
@@ -75,8 +75,9 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const sortBy = (field) => table.locator(`[data-supplier-sort="${field}"]`);
     const search = page.getByRole("searchbox", { name: "Поиск заказов поставщикам" });
     const refresh = page.getByRole("button", { name: "Обновить список" });
-    const supplier = (number) => page.getByRole("button", { name: `Открыть заказ № ${number}` });
+    const supplier = (number) => table.locator("tbody tr.dg-row", { hasText: number });
     const dialog = page.locator("#supplier-order-dialog");
+    const scrollPane = page.locator("#purchasing-function .dg-scroll");
     const listJob = await claim(9, 5);
     assert.deepEqual(listJob.options.supplierOrders, { view: "list", after: null });
     assert.equal(await claim(8), null);
@@ -89,21 +90,42 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await table.waitFor();
     assert.equal(await table.locator("tbody tr").count(), 50);
     assert.match(await table.locator("tbody").innerText(), /Глушители/);
-    assert.deepEqual(await table.getByRole("columnheader").allTextContents(), ["Дата", "Номер", "Поставщик", "Покупатель", "Сумма"]);
-    assert.equal(await table.getByRole("button", { name: /Быстрый просмотр/ }).count(), 0);
-    assert.equal(await table.locator("..").evaluate((node) => getComputedStyle(node).borderRadius), "10px");
-    assert.ok((await refresh.boundingBox()).x > (await search.boundingBox()).x);
+    assert.match(await table.locator("tbody").innerText(), /В работе/);
+    assert.match(await table.locator("tbody").innerText(), /20\.11\.2026/);
+    assert.deepEqual(
+      (await table.locator("thead th").allTextContents()).map((t) => t.replace(/[▲▼]/g, "").trim()),
+      ["", "", "Дата", "Номер", "Состояние", "Поставщик", "Покупатель", "Сумма", "Дата поступления"],
+    );
+    assert.equal(await page.getByRole("button", { name: "Показать ещё" }).count(), 0, "No legacy Show more button — uses infinite scroll");
+    assert.ok((await search.boundingBox()).x > (await refresh.boundingBox()).x, "Search sits on right of unified 1C toolbar");
     assert.equal(requests.length, 1, "No prefetch or per-row requests");
-    await page.getByRole("button", { name: "Показать ещё" }).click();
+
+    // Infinite auto-scroll triggers loading the next page when scrolled to bottom
+    await scrollPane.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const next = await claim(9, 5);
     const last = many.at(-1);
     assert.deepEqual(next.options.supplierOrders, { view: "list", after: { id: last.id, date: last.date } });
     assert.equal((await reply(next, { view: "list", orders: [last], hasMore: false })).status, 400);
     assert.equal((await reply(next, { view: "list", orders: [{ ...last, date: "2026-11-12T00:00:00", id: randomUUID() }], hasMore: false })).status, 200);
-    await page.getByRole("button", { name: "Показать ещё" }).waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.querySelectorAll("#supplier-orders-table tbody tr").length === 51);
     assert.equal(await table.locator("tbody tr").count(), 51);
 
+    // Single-click selects row without opening; ПКМ opens unified 1C context menu
+    await scrollPane.evaluate((el) => { el.scrollTop = 0; });
     await supplier(market.number).click();
+    assert.equal(await supplier(market.number).evaluate((el) => el.classList.contains("is-selected")), true);
+    assert.equal(await dialog.isVisible(), false, "Single-click selects row and does not open dialog");
+    await supplier(market.number).click({ button: "right" });
+    const ctxMenu = page.locator("#purchasing-function .dg-ctx-menu");
+    await ctxMenu.waitFor({ state: "visible" });
+    assert.match(await ctxMenu.innerText(), /Открыть/);
+    assert.match(await ctxMenu.innerText(), /Отменить проведение/);
+    assert.match(await ctxMenu.innerText(), /Пометить на удаление/);
+    await page.keyboard.press("Escape");
+    await ctxMenu.waitFor({ state: "hidden" });
+
+    // Double-click opens order dialog
+    await supplier(market.number).dblclick();
     const marketJob = await claim(9, 5);
     assert.deepEqual(marketJob.options.supplierOrders, { view: "order", id: market.id });
     assert.equal((await reply(marketJob, { view: "order", id: other.id, order: null })).status, 400);
@@ -120,11 +142,20 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await supplier(market.number).evaluate((node) => node === document.activeElement), true);
 
+    // Warehouse box button shows cached quick preview popover without extra 1C request
+    await supplier(market.number).locator(".dg-box-btn").click();
+    const goodsPopover = page.locator("#purchasing-function .dg-goods-popover");
+    await goodsPopover.waitFor({ state: "visible" });
+    assert.match(await goodsPopover.innerText(), /Глушитель 2217/);
+    assert.equal(requests.length, 3, "Cached order goods popover makes zero extra requests");
+    await page.keyboard.press("Escape");
+    await goodsPopover.waitFor({ state: "hidden" });
+
     const productId = randomUUID();
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 760 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      await supplier(other.number).click();
+      await supplier(other.number).dblclick();
       const job = await claim(9, 5);
       assert.deepEqual(job.options.supplierOrders, { view: "order", id: other.id });
       assert.equal((await reply(job, { view: "order", id: other.id, order: { ...other, contract: "", market: false,
@@ -206,7 +237,6 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await search.fill("А");
     await search.fill("Автопитер");
     await search.fill("АВТОПИТЕР   НФНФ");
-    await page.getByRole("button", { name: "Найти заказы" }).click();
     await search.press("Enter");
     assert.equal(await claim(9), null, "Older workers cannot consume filtered requests");
     const searched = await claim(10, 5);
@@ -218,7 +248,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal((await reply(searched, { view: "listPage", orders: [other, ...withoutPrice, unpricedLast], hasMore: true, lastValue: null })).status, 200);
     await supplier(other.number).waitFor();
     assert.equal(requests.length, beforeSearch + 1, "Rapid input and Enter share one request");
-    await page.getByRole("button", { name: "Показать ещё" }).click();
+    await scrollPane.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const continuation = await claim(10, 5);
     assert.deepEqual(continuation.options.supplierOrders, { ...searched.options.supplierOrders, after: { id: unpricedLast.id, value: null } });
     const nextUrl = new URL(requests.at(-1));
@@ -226,7 +256,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal((await request(path + nextUrl.search, { headers: { Cookie: admin } })).status, 400);
     assert.equal((await reply(continuation, { view: "listPage", orders: [{ ...other, id: randomUUID() }], hasMore: false })).status, 400);
     assert.equal((await reply(continuation, { view: "listPage", orders: [], hasMore: false })).status, 200);
-    await page.getByRole("button", { name: "Показать ещё" }).waitFor({ state: "hidden" });
+    await page.locator("#purchasing-function .dg-footer__hint").waitFor({ state: "hidden" });
     await refresh.click();
     const refreshed = await claim(10, 5);
     assert.deepEqual(refreshed.options.supplierOrders, searched.options.supplierOrders);
@@ -247,11 +277,11 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const duplicate = { ...product, quantity: 1 };
     const card = (order, products) => ({ view: "order", id: order.id, order: { ...order, contract: "", market: false, products } });
     const beforeNotes = requests.length;
-    await supplier(other.number).click();
+    await supplier(other.number).dblclick();
     assert.equal((await reply(await claim(10, 5), card(other, [product, different, duplicate]))).status, 200);
     const productRows = dialog.locator("tbody tr");
     const noteButton = (index) => productRows.nth(index).getByRole("button", { name: /заметка|добавить заметку/i });
-    assert.ok((await noteButton(0).boundingBox()).height >= 44);
+    assert.ok((await noteButton(0).boundingBox()).height >= 24);
     assert.equal(await noteButton(0).textContent(), "");
     assert.equal(await noteButton(0).locator("img").getAttribute("src"), "/product-note.png");
     const images = productRows.first().getByRole("link", { name: /найти картинки в google/i });
@@ -324,7 +354,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await page.reload();
     const adminList = await claim(10, 5);
     assert.equal((await reply(adminList, { view: "list", orders: [other], hasMore: false })).status, 200);
-    await supplier(other.number).click();
+    await supplier(other.number).dblclick();
     assert.equal((await reply(await claim(10, 5), card(other, [product]))).status, 200);
     const pricingRequest = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/search");
     await dialog.getByRole("button", { name: `Проценить ${product.article}` }).click();

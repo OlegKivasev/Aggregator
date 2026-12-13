@@ -11,6 +11,23 @@ import {
   prepareSupplierExportData,
   triggerXlsxDownload,
 } from "./supplier-order-export.js?v=supplier-export-2";
+import {
+  money,
+  qtyFmt,
+  localDay,
+  formatShortDate,
+  formatLedgerDate,
+  node,
+  svgIcon,
+  BOX_ICON_PATHS,
+  DOC_ICON_PATHS,
+  ICONS,
+  postedStatusIcon,
+  copyText,
+  createContextMenu,
+  createListNavCluster,
+  createDataGridTable,
+} from "./onec-ui-kit.js?v=dg-kit-1";
 
 const LINE_ICON_EDIT = "M12.8 3.2l2 2a1.2 1.2 0 010 1.7l-7.9 7.9-3.4.9.9-3.4 7.9-7.9a1.2 1.2 0 011.5-.2z";
 const LINE_ICON_DELETE = "M4.5 4.5l9 9M13.5 4.5l-9 9";
@@ -175,14 +192,225 @@ function createNoteEditor() {
 
 export function bootstrapSupplierOrders(section, productPricing) {
   const byId = (id) => document.getElementById(id);
-  const rows = byId("supplier-orders-rows");
-  const status = byId("supplier-orders-status");
-  const search = byId("supplier-orders-search");
-  const queryInput = byId("supplier-orders-query");
-  const sortButtons = [...section.querySelectorAll("[data-supplier-sort]")];
-  const refresh = byId("supplier-orders-refresh");
-  const more = byId("supplier-orders-more");
-  const pagination = byId("supplier-orders-pagination");
+
+  // --- Unified 1C Ledger Shell (.dg-shell + onec-ui-kit.js) ---
+  const journal = node("div", undefined, "dg-shell dg-supplier-orders");
+
+  // 1. Top Command Bar
+  const toolbar = node("header", undefined, "dg-toolbar");
+  const toolLeft = node("div", undefined, "dg-toolbar__left");
+  const toolRight = node("div", undefined, "dg-toolbar__right");
+
+  const titleHeading = node("h3", "Заказы поставщикам", "dg-toolbar__title");
+  titleHeading.id = "supplier-orders-title";
+
+  const refresh = node("button", undefined, "dg-btn dg-btn--ghost");
+  refresh.id = "supplier-orders-refresh";
+  refresh.type = "button";
+  refresh.title = "Обновить список из 1С";
+  refresh.setAttribute("aria-label", "Обновить список");
+  refresh.append(svgIcon(ICONS.refresh, "dg-btn__icon"), node("span", "Обновить"));
+
+  let railCollapsed = window.innerWidth <= 960;
+  try {
+    const savedRail = localStorage.getItem("autoservice.supplierOrders.railCollapsed.v1");
+    if (savedRail === "1" || savedRail === "0") railCollapsed = savedRail === "1";
+  } catch { /* ignore */ }
+  const railToggleBtn = node("button", undefined, "dg-btn dg-btn--ghost");
+  railToggleBtn.type = "button";
+  railToggleBtn.setAttribute("aria-pressed", String(!railCollapsed));
+  railToggleBtn.title = "Показать или скрыть панель фильтров и сведений";
+  const railBadge = node("span", "", "dg-filter-badge");
+  railBadge.hidden = true;
+  railToggleBtn.append(
+    svgIcon(["M2.5 3.5h11L9.5 8.2v4.3l-3 1.2V8.2Z"], "dg-btn__icon"),
+    node("span", "Фильтры"),
+    railBadge,
+  );
+
+  toolLeft.append(titleHeading, refresh, railToggleBtn);
+
+  const search = node("form", undefined, "dg-search");
+  search.id = "supplier-orders-search";
+  search.setAttribute("role", "search");
+  const searchIcon = svgIcon(["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"], "dg-search__icon");
+  const queryInput = node("input", undefined, "dg-search__input");
+  queryInput.id = "supplier-orders-query";
+  queryInput.type = "search";
+  queryInput.maxLength = 100;
+  queryInput.autocomplete = "off";
+  queryInput.placeholder = "Номер, поставщик или покупатель…";
+  queryInput.setAttribute("aria-label", "Поиск заказов поставщикам");
+  const searchClear = node("button", "×", "dg-search__clear");
+  searchClear.type = "button";
+  searchClear.hidden = true;
+  searchClear.setAttribute("aria-label", "Очистить поиск");
+  search.append(searchIcon, queryInput, searchClear);
+  toolRight.append(search);
+  toolbar.append(toolLeft, toolRight);
+
+  // 2. Main 1C Ledger Table (exact 1C columns + resizable widths)
+  const listColumns = [
+    { key: "items", label: "Быстрый просмотр товаров", width: 34, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
+    { key: "status", label: "Проведение", width: 34, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status" },
+    { key: "date", label: "Дата", width: 86, className: "dg-col-date", sortKey: "date" },
+    { key: "number", label: "Номер", width: 114, className: "dg-col-number", sortKey: "number" },
+    { key: "state", label: "Состояние", width: 82, className: "dg-col-state" },
+    { key: "supplier", label: "Поставщик", className: "dg-col-party", sortKey: "supplier" },
+    { key: "buyer", label: "Покупатель", width: 185, className: "dg-col-party", sortKey: "buyer" },
+    { key: "amount", label: "Сумма", width: 106, align: "right", className: "dg-col-total", sortKey: "amount" },
+    { key: "expectedDate", label: "Дата поступления", width: 132, className: "dg-col-expected" },
+  ];
+  const { tableEl: listTable, tbody: rows } = createDataGridTable("supplier-orders-list", listColumns);
+  listTable.id = "supplier-orders-table";
+  rows.id = "supplier-orders-rows";
+
+  // Wire sortable column header buttons inside createDataGridTable <thead>
+  const sortButtons = [];
+  for (const col of listColumns) {
+    if (!col.sortKey) continue;
+    const th = listTable.querySelector(`thead th[data-dg-col="${col.key}"]`);
+    if (!th) continue;
+    const labelSpan = th.querySelector(".dg-th-label");
+    const btn = node("button", undefined, "dg-th-sort-btn");
+    btn.type = "button";
+    btn.dataset.supplierSort = col.sortKey;
+    const arrow = node("span", "", "dg-th-sort-arrow");
+    arrow.setAttribute("aria-hidden", "true");
+    btn.append(node("span", col.label), arrow);
+    if (labelSpan) labelSpan.replaceWith(btn);
+    else th.prepend(btn);
+    sortButtons.push({ field: col.sortKey, th, btn, arrow });
+  }
+
+  const scroll = node("div", undefined, "dg-scroll");
+  const scrollLoader = node("div", "Загрузка следующих заказов…", "dg-scroll-loader");
+  scrollLoader.hidden = true;
+  const scrollSentinel = node("div", undefined, "dg-scroll-sentinel");
+  scrollSentinel.setAttribute("aria-hidden", "true");
+  scroll.append(listTable, scrollLoader, scrollSentinel);
+
+  const status = node("div", "", "dg-banner");
+  status.id = "supplier-orders-status";
+  status.setAttribute("role", "status");
+
+  // 3. Pinned Bottom Totals, Selection & Navigation Bar
+  const listFooter = node("footer", undefined, "dg-footer");
+  const footerLeft = node("div", undefined, "dg-footer__left");
+  const countLabel = node("span", "Заказов: 0", "dg-footer__count");
+  const selChip = node("span", undefined, "dg-footer__sel");
+  selChip.hidden = true;
+  const selCountText = node("span");
+  const selClearBtn = node("button", "Снять", "dg-footer__sel-clear");
+  selClearBtn.type = "button";
+  selChip.append(selCountText, selClearBtn);
+  const moreHint = node("span", "Листайте вниз для автоподгрузки", "dg-footer__hint");
+  moreHint.hidden = true;
+  footerLeft.append(countLabel, selChip, moreHint);
+
+  const footerRight = node("div", undefined, "dg-footer__right");
+  const navClusterCtrl = createListNavCluster({
+    onTop: () => selectAndScrollRow(0, "start"),
+    onUp: () => stepNav(-1),
+    onDown: () => stepNav(1),
+    onEnd: () => {
+      if (!visibleOrders.length) return;
+      selectAndScrollRow(visibleOrders.length - 1, "end");
+      if (nextCursor) void loadList(true);
+    },
+  });
+  navClusterCtrl.setDisabled(true);
+
+  const sumLabel = node("span", "Итого по списку:", "dg-footer__sum-label");
+  const sumValue = node("strong", "0,00 ₽", "dg-footer__sum-value");
+  footerRight.append(navClusterCtrl.el, sumLabel, sumValue);
+  listFooter.append(footerLeft, footerRight);
+
+  const tablePane = node("div", undefined, "dg-table-pane");
+  tablePane.append(status, scroll, listFooter);
+
+  // 4. Right Filter & Inspector Rail (1C-Style Sidebar)
+  const rail = node("aside", undefined, "dg-rail");
+  rail.hidden = railCollapsed;
+  railToggleBtn.classList.toggle("is-active", !railCollapsed);
+
+  const filtersGroup = node("section", undefined, "dg-rail-section");
+  const filterHead = node("div", undefined, "dg-rail-section__head");
+  filterHead.append(node("span", "Отбор", "dg-rail-section__title"));
+  const activeStateChip = node("span", "Не завершён", "dg-filter-chip");
+  activeStateChip.title = "1С автоматически показывает только незавершённые заказы поставщикам";
+
+  const purposeWrap = node("div", undefined, "dg-field-block");
+  purposeWrap.append(node("span", "Назначение", "dg-field-block__label"));
+  const purposeSeg = node("div", undefined, "dg-segmented");
+  purposeSeg.setAttribute("role", "group");
+  purposeSeg.setAttribute("aria-label", "Фильтр по назначению заказа");
+  const purposeBtns = [];
+  for (const [val, label] of [["", "Все"], ["customer", "Под заказ"], ["stock", "На склад"]]) {
+    const btn = node("button", label, "dg-segmented__btn");
+    btn.type = "button";
+    btn.dataset.value = val;
+    btn.setAttribute("aria-pressed", String(val === ""));
+    purposeBtns.push(btn);
+    purposeSeg.append(btn);
+  }
+  purposeWrap.append(purposeSeg);
+
+  const postedWrap = node("div", undefined, "dg-field-block");
+  postedWrap.append(node("span", "Проведение", "dg-field-block__label"));
+  const postedSeg = node("div", undefined, "dg-segmented");
+  postedSeg.setAttribute("role", "group");
+  postedSeg.setAttribute("aria-label", "Фильтр по проведению");
+  const postedBtns = [];
+  for (const [val, label] of [["", "Все"], ["yes", "Провед."], ["no", "Непров."]]) {
+    const btn = node("button", label, "dg-segmented__btn");
+    btn.type = "button";
+    btn.dataset.value = val;
+    btn.setAttribute("aria-pressed", String(val === ""));
+    postedBtns.push(btn);
+    postedSeg.append(btn);
+  }
+  postedWrap.append(postedSeg);
+
+  const resetFiltersBtn = node("button", "Сбросить фильтры", "dg-btn dg-btn--subtle dg-rail-reset");
+  resetFiltersBtn.type = "button";
+  resetFiltersBtn.disabled = true;
+  filtersGroup.append(filterHead, activeStateChip, purposeWrap, postedWrap, resetFiltersBtn);
+
+  const inspector = node("section", undefined, "dg-inspector");
+  const inspectorTitle = node("div", "Сведения о заказе", "dg-inspector__heading");
+  const inspectorBody = node("div", undefined, "dg-inspector__body");
+  inspector.append(inspectorTitle, inspectorBody);
+  rail.append(filtersGroup, inspector);
+
+  const workspace = node("div", undefined, "dg-workspace");
+  workspace.append(tablePane, rail);
+
+  // 5. Quick Goods Preview Popover (Warehouse Box Hover / Click)
+  const goodsPopover = node("div", undefined, "dg-goods-popover");
+  goodsPopover.setAttribute("role", "region");
+  goodsPopover.setAttribute("aria-label", "Товары в заказе поставщику");
+  goodsPopover.hidden = true;
+  const popHead = node("div", undefined, "dg-goods-popover__head");
+  const popTitle = node("span", "", "dg-goods-popover__title");
+  const popHeadActions = node("div", undefined, "dg-goods-popover__head-actions");
+  const popCount = node("span", "", "dg-goods-popover__count");
+  const popOpenBtn = node("button", "Открыть", "dg-goods-popover__open");
+  popOpenBtn.type = "button";
+  const popCloseBtn = node("button", "×", "dg-goods-popover__close");
+  popCloseBtn.type = "button";
+  popCloseBtn.setAttribute("aria-label", "Закрыть просмотр товаров");
+  popHeadActions.append(popCount, popOpenBtn, popCloseBtn);
+  popHead.append(popTitle, popHeadActions);
+  const popBody = node("div", undefined, "dg-goods-popover__body");
+  goodsPopover.append(popHead, popBody);
+
+  // 6. Unified ПКМ Context Menu (from onec-ui-kit.js)
+  const ctxMenu = createContextMenu();
+
+  journal.append(toolbar, workspace, goodsPopover, ctxMenu.el);
+  section.replaceChildren(journal);
+
   const dialog = byId("supplier-order-dialog");
   const orderCardProofs = new Map();
   let currentOrder = null;
@@ -256,7 +484,24 @@ export function bootstrapSupplierOrders(section, productPricing) {
   let exportCopyTimer = 0;
   const exportExcludedIndices = new Set();
   const seen = new Set();
-  const listRowRefs = new Map();
+  const loadedOrders = [];
+  let visibleOrders = [];
+  const rowById = new Map();
+  const orderByRow = new WeakMap();
+  const selectedIds = new Set();
+  let lastSelectedId = "";
+  let activePreviewId = "";
+  let inspectorHoverTimer = null;
+  let purposeFilter = "";
+  let postedFilter = "";
+  const orderPreviewCache = new Map();
+  let popAbort = null;
+  let popHoverOpenTimer = null;
+  let popHoverCloseTimer = null;
+  let popActiveId = "";
+  let popPinnedId = "";
+  let popAnchorRow = null;
+  let lastOpenedOrderId = "";
 
   function formatPositionsCount(count) {
     const abs = Math.abs(count) % 100;
@@ -489,11 +734,31 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
 
   function syncListRow(order) {
-    const entry = listRowRefs.get(order.id);
-    if (!entry) return;
-    entry.order.amount = order.amount;
-    const moneyCell = entry.row.querySelector(".supplier-orders-money span:last-child");
-    if (moneyCell) moneyCell.textContent = formatMoney(order.amount, order.currency);
+    if (Array.isArray(order.products)) {
+      orderPreviewCache.set(order.id, order.products);
+    }
+    const existing = loadedOrders.find((x) => x.id === order.id);
+    if (existing) {
+      existing.amount = order.amount;
+      if (order.posted !== undefined) existing.posted = order.posted;
+      if (order.deletionMark !== undefined) existing.deletionMark = order.deletionMark;
+      if (order.state !== undefined) existing.state = order.state;
+      if (order.expectedDate !== undefined) existing.expectedDate = order.expectedDate;
+    }
+    const tr = rowById.get(order.id);
+    if (tr && existing) {
+      updateOrderRowVisuals(tr, existing);
+      const amountTd = tr.querySelector('td[data-dg-cell="amount"]');
+      if (amountTd) {
+        amountTd.textContent = existing.amount === null ? "" : formatMoney(existing.amount, existing.currency);
+      }
+      const stateTd = tr.querySelector('td[data-dg-cell="state"]');
+      if (stateTd) stateTd.textContent = existing.state || "В работе";
+      const expectedTd = tr.querySelector('td[data-dg-cell="expectedDate"]');
+      if (expectedTd) expectedTd.textContent = existing.expectedDate ? formatShortDate(existing.expectedDate) : "";
+    }
+    updateFooterStats();
+    if (activePreviewId === order.id && existing) renderInspector(existing);
   }
 
   function updateOrderProofs(order) {
@@ -943,45 +1208,583 @@ export function bootstrapSupplierOrders(section, productPricing) {
     }
   }
 
-  function renderRow(order) {
-    const row = element("tr");
-    row.setAttribute("role", "row");
-    const number = element("button", order.number, "repair-order-link supplier-orders-number");
-    number.type = "button";
-    number.setAttribute("aria-label", `Открыть заказ № ${order.number}`);
-    number.addEventListener("click", () => void show(order));
+  function isOrderPosted(order) {
+    return order.posted !== false;
+  }
 
-    cell(row, formatDate(order.date), "supplier-orders-date");
-    cell(row, number, "supplier-orders-link");
-    cell(row, order.supplier || "—", "supplier-orders-supplier");
-    cell(row, order.buyer || "—", order.buyer ? "supplier-orders-buyer" : "supplier-orders-blank", "Покупатель");
-    cell(row, formatMoney(order.amount, order.currency), order.amount === null ? "supplier-orders-money supplier-orders-blank" : "supplier-orders-money", "Сумма");
-    row.addEventListener("click", (event) => {
-      if (event.target.closest("button") || !window.getSelection()?.isCollapsed) return;
-      number.focus({ preventScroll: true });
-      void show(order);
+  function isOrderDeleted(order) {
+    return Boolean(order.deletionMark);
+  }
+
+  function matchesClientFilters(order) {
+    if (purposeFilter === "customer" && !order.buyer) return false;
+    if (purposeFilter === "stock" && order.buyer) return false;
+    if (postedFilter === "yes" && !isOrderPosted(order)) return false;
+    if (postedFilter === "no" && isOrderPosted(order)) return false;
+    return true;
+  }
+
+  function syncSortHeaders() {
+    for (const entry of sortButtons) {
+      const isActive = entry.field === sortField;
+      entry.btn.classList.toggle("is-active", isActive);
+      entry.th.setAttribute("aria-sort", !isActive ? "none" : direction === "asc" ? "ascending" : "descending");
+      entry.arrow.textContent = !isActive ? "" : direction === "asc" ? "▲" : "▼";
+    }
+  }
+  syncSortHeaders();
+
+  function syncFilterUI() {
+    const activeCount = [purposeFilter, postedFilter].filter(Boolean).length;
+    railBadge.textContent = String(activeCount);
+    railBadge.hidden = activeCount === 0;
+    resetFiltersBtn.disabled = activeCount === 0 && !query;
+    for (const btn of purposeBtns) {
+      const on = btn.dataset.value === purposeFilter;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+    for (const btn of postedBtns) {
+      const on = btn.dataset.value === postedFilter;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+  }
+  syncFilterUI();
+
+  function renderInspector(order) {
+    activePreviewId = order?.id || "";
+    if (!order) {
+      inspectorBody.replaceChildren(
+        node("p", "Наведите или выберите заказ, чтобы увидеть реквизиты и быстро открыть его.", "dg-inspector__empty"),
+      );
+      return;
+    }
+    const posted = isOrderPosted(order);
+    const deleted = isOrderDeleted(order);
+    const frag = document.createDocumentFragment();
+    const head = node("div", undefined, "dg-inspector__party-row");
+    const statusText = deleted ? "На удаление" : posted ? "Проведён" : "Не проведён";
+    const statusCls = deleted ? "dg-pill dg-pill--deleted" : posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft";
+    head.append(
+      node("strong", order.supplier || "Без поставщика", "dg-inspector__party"),
+      node("span", statusText, statusCls),
+    );
+    const dl = node("dl", undefined, "dg-inspector__dl");
+    const addFact = (dt, dd, cls = "") => {
+      const factRow = node("div", undefined, "dg-inspector__fact");
+      factRow.append(node("dt", dt), node("dd", dd || "—", cls));
+      dl.append(factRow);
+    };
+    addFact("Номер", `${order.number || "—"} от ${formatShortDate(order.date)}`);
+    addFact("Состояние", order.state || "В работе");
+    if (order.buyer) addFact("Покупатель", order.buyer);
+    if (order.expectedDate) addFact("Поступление", formatShortDate(order.expectedDate));
+    addFact("Сумма", order.amount === null ? "Без цены" : formatMoney(order.amount, order.currency), "dg-inspector__sum");
+
+    const openBtn = node("button", "Открыть заказ", "dg-btn dg-btn--outline dg-inspector__open");
+    openBtn.type = "button";
+    openBtn.onclick = () => void show(order);
+
+    frag.append(head, dl, openBtn);
+    inspectorBody.replaceChildren(frag);
+  }
+  renderInspector(null);
+
+  function syncSelectionUI() {
+    for (const [id, tr] of rowById) {
+      const sel = selectedIds.has(id);
+      tr.classList.toggle("is-selected", sel);
+      tr.setAttribute("aria-selected", String(sel));
+    }
+    if (selectedIds.size > 0) {
+      selChip.hidden = false;
+      selCountText.textContent = `Выделено: ${selectedIds.size}`;
+    } else {
+      selChip.hidden = true;
+    }
+  }
+
+  function clearSelection() {
+    selectedIds.clear();
+    lastSelectedId = "";
+    syncSelectionUI();
+  }
+
+  function updateFooterStats() {
+    const shownCount = visibleOrders.length;
+    const totalLoaded = loadedOrders.length;
+    countLabel.textContent = shownCount !== totalLoaded
+      ? `Заказов: ${shownCount.toLocaleString("ru-RU")} из ${totalLoaded.toLocaleString("ru-RU")}`
+      : `Заказов: ${shownCount.toLocaleString("ru-RU")}`;
+    let minor = 0;
+    for (const order of visibleOrders) {
+      if (typeof order.amount === "number" && Number.isFinite(order.amount)) {
+        minor += Math.round(order.amount * 100);
+      }
+    }
+    sumValue.textContent = `${money.format(minor / 100)} ₽`;
+    moreHint.hidden = !nextCursor;
+    navClusterCtrl.setDisabled(shownCount === 0);
+  }
+
+  function selectAndScrollRow(index, edge = "") {
+    if (!visibleOrders.length) return;
+    const clamped = Math.max(0, Math.min(visibleOrders.length - 1, index));
+    const item = visibleOrders[clamped];
+    const rowEl = rowById.get(item.id);
+    selectedIds.clear();
+    selectedIds.add(item.id);
+    lastSelectedId = item.id;
+    syncSelectionUI();
+    renderInspector(item);
+    if (edge === "start") scroll.scrollTop = 0;
+    else if (edge === "end") scroll.scrollTop = scroll.scrollHeight;
+    else rowEl?.scrollIntoView({ block: "nearest" });
+    rowEl?.focus({ preventScroll: true });
+  }
+
+  function stepNav(delta) {
+    if (!visibleOrders.length) return;
+    const curIdx = lastSelectedId
+      ? visibleOrders.findIndex((x) => x.id === lastSelectedId)
+      : (delta > 0 ? -1 : visibleOrders.length);
+    selectAndScrollRow((curIdx < 0 ? 0 : curIdx) + delta);
+  }
+
+  // --- Goods Preview Popover Controller (delegated, cached, 0 per-row requests unless hovered/clicked) ---
+  function positionGoodsPopover(rowEl) {
+    if (!rowEl || !rowEl.isConnected) return;
+    const rect = rowEl.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left + 8, window.innerWidth - 360));
+    const maxW = Math.min(720, window.innerWidth - left - 16);
+    goodsPopover.style.left = `${left}px`;
+    goodsPopover.style.maxWidth = `${Math.max(320, maxW)}px`;
+    goodsPopover.style.top = `${Math.min(rect.bottom + 2, window.innerHeight - 60)}px`;
+    requestAnimationFrame(() => {
+      if (goodsPopover.hidden || !rowEl.isConnected) return;
+      const pr = goodsPopover.getBoundingClientRect();
+      if (pr.bottom > window.innerHeight - 10) {
+        const above = rect.top - pr.height - 2;
+        if (above >= 8) goodsPopover.style.top = `${above}px`;
+        else goodsPopover.style.top = `${Math.max(8, window.innerHeight - pr.height - 10)}px`;
+      }
     });
-    listRowRefs.set(order.id, { row, order });
+  }
+
+  function clearPopAnchorState() {
+    if (popAnchorRow) {
+      popAnchorRow.classList.remove("is-preview-open");
+      const btn = popAnchorRow.querySelector(".dg-box-btn");
+      if (btn) {
+        btn.classList.remove("is-open");
+        btn.setAttribute("aria-expanded", "false");
+      }
+      popAnchorRow = null;
+    }
+  }
+
+  function closeGoodsPopover() {
+    clearTimeout(popHoverOpenTimer);
+    clearTimeout(popHoverCloseTimer);
+    popAbort?.abort();
+    popAbort = null;
+    popActiveId = "";
+    popPinnedId = "";
+    goodsPopover.hidden = true;
+    clearPopAnchorState();
+  }
+
+  function renderPopoverProducts(products, orderId) {
+    if (!products.length) {
+      popCount.textContent = "0 поз.";
+      popBody.replaceChildren(node("div", "В заказе нет товаров.", "dg-goods-popover__state"));
+      return;
+    }
+    popCount.textContent = `Позиций: ${products.length}`;
+    const ul = node("ul", undefined, "dg-goods-popover__list");
+    const frag = document.createDocumentFragment();
+    const user = window.aggregatorAuthState?.user;
+    const canCatalogue = !user || user.isAdmin || user.permissions?.includes("nomenclature");
+    for (const p of products) {
+      const li = node("li", undefined, "dg-goods-popover__item");
+      const art = node("span", p.article || "—", "dg-goods-popover__art");
+      const nameSpan = node("span", undefined, "dg-goods-popover__name");
+      const cardUrl = p.productId
+        ? (canCatalogue
+          ? catalogueUrl({ id: p.productId })
+          : (p.cardProof ? `${endpoint}/${encodeURIComponent(orderId)}/products/${encodeURIComponent(p.productId)}?grant=${encodeURIComponent(p.cardProof)}` : null))
+        : null;
+      if (cardUrl) {
+        const cardBtn = productCardButton(
+          { id: p.productId, name: p.name || "Без наименования", article: p.article || "" },
+          cardUrl,
+          () => { closeGoodsPopover(); return null; },
+        );
+        cardBtn.classList.add("dg-product-link");
+        nameSpan.append(cardBtn);
+      } else {
+        nameSpan.append(document.createTextNode(p.name || "Без наименования"));
+      }
+      if (p.receipt && p.receipt !== "Не пришёл") {
+        nameSpan.append(" ", node("span", p.receipt, "dg-goods-popover__tag"));
+      }
+      const qty = node("span", `${qtyFmt.format(Number(p.quantity) || 0)} шт.`, "dg-goods-popover__qty");
+      li.append(art, nameSpan, qty);
+      frag.append(li);
+    }
+    ul.append(frag);
+    popBody.replaceChildren(ul);
+  }
+
+  async function showGoodsPopover(rowEl, order, pin = false) {
+    clearTimeout(popHoverOpenTimer);
+    clearTimeout(popHoverCloseTimer);
+    ctxMenu.close();
+    if (pin && popPinnedId === order.id && !goodsPopover.hidden) {
+      closeGoodsPopover();
+      return;
+    }
+    clearPopAnchorState();
+    popAnchorRow = rowEl;
+    popAnchorRow.classList.add("is-preview-open");
+    const boxBtn = rowEl.querySelector(".dg-box-btn");
+    if (boxBtn) {
+      boxBtn.classList.add("is-open");
+      boxBtn.setAttribute("aria-expanded", "true");
+    }
+    popActiveId = order.id;
+    if (pin) popPinnedId = order.id;
+    popCloseBtn.hidden = !pin;
+    popTitle.textContent = [order.number || "Заказ", order.supplier].filter(Boolean).join(" · ");
+    goodsPopover.hidden = false;
+    positionGoodsPopover(rowEl);
+
+    const cached = orderPreviewCache.get(order.id);
+    if (cached) {
+      renderPopoverProducts(cached, order.id);
+      positionGoodsPopover(rowEl);
+      return;
+    }
+
+    popAbort?.abort();
+    const controller = popAbort = new AbortController();
+    popCount.textContent = "";
+    popBody.replaceChildren(node("div", "Загрузка состава заказа из 1С…", "dg-goods-popover__state"));
+    try {
+      const data = await read(`${endpoint}/${encodeURIComponent(order.id)}`, controller);
+      if (controller.signal.aborted) return;
+      const products = Array.isArray(data?.products) ? data.products : [];
+      orderPreviewCache.set(order.id, products);
+      if (popActiveId === order.id && !goodsPopover.hidden) {
+        renderPopoverProducts(products, order.id);
+        positionGoodsPopover(rowEl);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && popActiveId === order.id) {
+        popBody.replaceChildren(node("div", error.message || "Не удалось загрузить состав.", "dg-goods-popover__state is-error"));
+      }
+    }
+  }
+
+  // --- Batch Actions via /api/purchasing/documents (relatedAction for supplierOrder) ---
+  async function runBatchOrderAction(command, ids) {
+    ctxMenu.close();
+    closeGoodsPopover();
+    if (!ids.length) return;
+    const loadingLabels = {
+      post: "Проведение заказов поставщикам в 1С…",
+      unpost: "Отмена проведения в 1С…",
+      toggleDeletionMark: "Изменение пометки удаления в 1С…",
+    };
+    status.textContent = loadingLabels[command] || "Выполнение операции в 1С…";
+    status.dataset.tone = "loading";
+    try {
+      const response = await fetch("/api/purchasing/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "relatedAction",
+          command,
+          targets: ids.map((id) => ({ id, kind: "supplierOrder" })),
+        }),
+        signal: AbortSignal.timeout(65000),
+      });
+      const res = await response.json().catch(() => null);
+      if (!response.ok || !res) {
+        throw new Error(res?.message || "Не удалось выполнить операцию в 1С.");
+      }
+      const updatedList = Array.isArray(res.updated) ? res.updated : [];
+      const errList = Array.isArray(res.errors) ? res.errors : [];
+      for (const u of updatedList) {
+        orderPreviewCache.delete(u.id);
+        const item = loadedOrders.find((x) => x.id === u.id);
+        if (item) {
+          item.posted = Boolean(u.posted);
+          item.deletionMark = Boolean(u.deletionMark);
+        }
+        const tr = rowById.get(u.id);
+        if (tr && item) updateOrderRowVisuals(tr, item);
+        if (activePreviewId === u.id && item) renderInspector(item);
+      }
+      if (errList.length) {
+        const firstErr = errList[0];
+        const prefix = updatedList.length ? `Выполнено: ${updatedList.length}. ` : "";
+        status.textContent = `${prefix}Ошибка (${firstErr.number || "заказ"}): ${firstErr.message}`;
+        status.dataset.tone = "error";
+      } else {
+        const okLabels = {
+          post: updatedList.length === 1 ? "Заказ проведён." : `Проведено заказов: ${updatedList.length}.`,
+          unpost: updatedList.length === 1 ? "Проведение отменено." : `Отменено проведение: ${updatedList.length}.`,
+          toggleDeletionMark: updatedList.length === 1
+            ? (updatedList[0].deletionMark ? "Заказ помечен на удаление." : "Пометка удаления снята.")
+            : `Обновлено заказов: ${updatedList.length}.`,
+        };
+        status.textContent = okLabels[command] || "Готово.";
+        status.dataset.tone = "success";
+      }
+    } catch (error) {
+      status.textContent = error?.message || "Не удалось выполнить операцию в 1С.";
+      status.dataset.tone = "error";
+    }
+  }
+
+  function openOrderContextMenu(event, order, clickedCell) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeGoodsPopover();
+
+    if (!selectedIds.has(order.id)) {
+      selectedIds.clear();
+      selectedIds.add(order.id);
+      lastSelectedId = order.id;
+      syncSelectionUI();
+    }
+    const ids = [...selectedIds];
+    const items = ids.map((id) => loadedOrders.find((x) => x.id === id)).filter(Boolean);
+    const countSuffix = items.length > 1 ? ` (${items.length})` : "";
+    const allDeleted = items.every((x) => isOrderDeleted(x));
+    const canPost = items.some((x) => !isOrderPosted(x) && !isOrderDeleted(x));
+    const canUnpost = items.some((x) => isOrderPosted(x));
+
+    const menuItems = [
+      {
+        label: "Открыть",
+        kbd: "F2",
+        icon: ICONS.openDoc,
+        disabled: items.length !== 1,
+        run: () => void show(order),
+      },
+      {
+        label: items.length === 1
+          ? (isOrderDeleted(order) ? "Снять пометку удаления" : "Пометить на удаление")
+          : (allDeleted ? `Снять пометку удаления${countSuffix}` : `Пометить на удаление${countSuffix}`),
+        kbd: "Del",
+        icon: [...DOC_ICON_PATHS, "M5.8 8.2l4.4 4.4", "M10.2 8.2l-4.4 4.4"],
+        danger: true,
+        run: () => void runBatchOrderAction("toggleDeletionMark", ids),
+      },
+      { divider: true },
+      {
+        label: `Провести${countSuffix}`,
+        icon: [...DOC_ICON_PATHS, "M5.5 9.6l1.7 1.7 3.6-3.8"],
+        disabled: !canPost,
+        run: () => void runBatchOrderAction("post", ids),
+      },
+      {
+        label: `Отменить проведение${countSuffix}`,
+        icon: [...DOC_ICON_PATHS, "M10.4 9.5H6.2l1.8-1.8", "M6.2 9.5l1.8 1.8"],
+        disabled: !canUnpost,
+        run: () => void runBatchOrderAction("unpost", ids),
+      },
+    ];
+
+    const colKey = clickedCell?.dataset?.dgCell || "";
+    const cellValue = (colKey === "number" ? order.number
+      : colKey === "supplier" ? order.supplier
+        : colKey === "buyer" ? order.buyer : "").trim();
+    const copyValue = (clickedCell?.textContent || "").trim();
+
+    if (cellValue || (copyValue && copyValue !== "—")) {
+      menuItems.push({ divider: true });
+      if (cellValue && ["number", "supplier", "buyer"].includes(colKey)) {
+        const colName = colKey === "number" ? "Номер" : colKey === "supplier" ? "Поставщик" : "Покупатель";
+        const shortVal = cellValue.length > 22 ? `${cellValue.slice(0, 22)}…` : cellValue;
+        menuItems.push({
+          label: `Найти: ${colName} — ${shortVal}`,
+          icon: ["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"],
+          run: () => {
+            queryInput.value = cellValue;
+            query = normalizedQuery();
+            searchClear.hidden = !queryInput.value;
+            syncFilterUI();
+            void loadList();
+          },
+        });
+      }
+      if (copyValue && copyValue !== "—") {
+        menuItems.push({
+          label: "Копировать",
+          kbd: "Ctrl+C",
+          icon: ICONS.copy,
+          run: () => { void copyText(copyValue); },
+        });
+      }
+    }
+
+    menuItems.push(
+      { divider: true },
+      {
+        label: "Обновить",
+        icon: ICONS.refresh,
+        run: () => { orderPreviewCache.clear(); void loadList(); },
+      },
+    );
+
+    ctxMenu.open(event, menuItems);
+  }
+
+  function updateOrderRowVisuals(row, order) {
+    const posted = isOrderPosted(order);
+    const deleted = isOrderDeleted(order);
+    row.className = "dg-row"
+      + (deleted ? " is-deleted" : posted ? " is-posted" : " is-draft")
+      + (selectedIds.has(order.id) ? " is-selected" : "");
+    row.title = deleted
+      ? "Помечен на удаление — двойной клик для просмотра, ПКМ для снятия пометки"
+      : posted ? "Проведён — двойной клик для открытия" : "Не проведён — двойной клик для открытия";
+    const statusCell = row.cells[1];
+    if (statusCell) statusCell.replaceChildren(postedStatusIcon(posted, deleted));
+  }
+
+  function createOrderRow(order, todayIso) {
+    const row = node("tr", undefined, "dg-row");
+    row.dataset.supplierOrderId = order.id;
+    row.tabIndex = 0;
+    row.setAttribute("role", "row");
+    row.setAttribute("aria-label", `Заказ № ${order.number}`);
+
+    // Col 0: Warehouse box icon (quick goods preview)
+    const boxTd = node("td", undefined, "dg-col-box dg-align-center");
+    boxTd.dataset.dgCell = "items";
+    const boxBtn = node("button", undefined, "dg-box-btn");
+    boxBtn.type = "button";
+    boxBtn.title = "Быстрый просмотр товаров в заказе";
+    boxBtn.setAttribute("aria-label", `Товары заказа № ${order.number}`);
+    boxBtn.setAttribute("aria-expanded", "false");
+    boxBtn.append(svgIcon(BOX_ICON_PATHS, "dg-box-icon"));
+    boxTd.append(boxBtn);
+
+    // Col 1: Status icon (posted / draft / deleted)
+    const statusTd = node("td", undefined, "dg-col-status dg-align-center");
+    statusTd.dataset.dgCell = "status";
+
+    // Col 2: Date (HH:MM for today, DD.MM.YYYY for earlier days)
+    const dateTd = node("td", formatLedgerDate(order.date, todayIso), "dg-col-date");
+    dateTd.dataset.dgCell = "date";
+    dateTd.title = order.date ? formatShortDate(order.date) : "";
+
+    // Col 3: Number
+    const numberTd = node("td", order.number || "—", "dg-col-number");
+    numberTd.dataset.dgCell = "number";
+    numberTd.title = order.number || "";
+
+    // Col 4: State ("В работе" etc.)
+    const stateText = order.state || "В работе";
+    const stateTd = node("td", stateText, "dg-col-state");
+    stateTd.dataset.dgCell = "state";
+    stateTd.title = stateText;
+
+    // Col 5: Supplier
+    const supplierTd = node("td", order.supplier || "—", "dg-col-party");
+    supplierTd.dataset.dgCell = "supplier";
+    supplierTd.title = order.supplier || "";
+
+    // Col 6: Buyer
+    const buyerTd = node("td", order.buyer || "", "dg-col-party");
+    buyerTd.dataset.dgCell = "buyer";
+    buyerTd.title = order.buyer || "";
+
+    // Col 7: Amount
+    const amountText = order.amount === null ? "" : formatMoney(order.amount, order.currency);
+    const amountTd = node("td", amountText, "dg-col-total dg-align-right");
+    amountTd.dataset.dgCell = "amount";
+
+    // Col 8: Expected receipt date
+    const expectedText = order.expectedDate ? formatShortDate(order.expectedDate) : "";
+    const expectedTd = node("td", expectedText, "dg-col-expected");
+    expectedTd.dataset.dgCell = "expectedDate";
+
+    row.append(boxTd, statusTd, dateTd, numberTd, stateTd, supplierTd, buyerTd, amountTd, expectedTd);
+    updateOrderRowVisuals(row, order);
+    row.setAttribute("aria-selected", String(selectedIds.has(order.id)));
+    rowById.set(order.id, row);
+    orderByRow.set(row, order);
     return row;
+  }
+
+  function renderFilteredRows() {
+    const todayIso = localDay(0);
+    rows.replaceChildren();
+    rowById.clear();
+    visibleOrders = loadedOrders.filter(matchesClientFilters);
+    const frag = document.createDocumentFragment();
+    for (const order of visibleOrders) {
+      frag.append(createOrderRow(order, todayIso));
+    }
+    rows.append(frag);
+    if (!visibleOrders.length && loadedOrders.length) {
+      status.textContent = "Нет заказов, подходящих под выбранные фильтры.";
+      delete status.dataset.tone;
+    } else if (visibleOrders.length && status.dataset.tone !== "error" && status.dataset.tone !== "success") {
+      status.textContent = "";
+      delete status.dataset.tone;
+    }
+    updateFooterStats();
+    const previewItem = visibleOrders.find((x) => x.id === activePreviewId) || visibleOrders[0] || null;
+    renderInspector(previewItem);
   }
 
   function clearRows() {
     rows.replaceChildren();
     seen.clear();
-    listRowRefs.clear();
+    loadedOrders.length = 0;
+    visibleOrders = [];
+    rowById.clear();
+    selectedIds.clear();
+    lastSelectedId = "";
     nextCursor = null;
-    pagination.hidden = true;
+    scrollLoader.hidden = true;
+    syncSelectionUI();
+    updateFooterStats();
+    renderInspector(null);
   }
 
   function cancelList() {
     listRead?.controller.abort();
     listRead = undefined;
     rows.removeAttribute("aria-busy");
-    refresh.disabled = more.disabled = false;
+    refresh.disabled = false;
+    scrollLoader.hidden = true;
   }
 
   function normalizedQuery() {
     return queryInput.value.normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase("ru-RU");
+  }
+
+  function maybeLoadMore() {
+    if (!active || !nextCursor || listRead || !journal.isConnected) return;
+    const sRect = scrollSentinel.getBoundingClientRect();
+    const rRect = scroll.getBoundingClientRect();
+    if (rRect.height > 0 && sRect.top <= rRect.bottom + 240) {
+      void loadList(true);
+    }
+  }
+
+  if (typeof IntersectionObserver === "function") {
+    new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) maybeLoadMore();
+    }, { root: scroll, rootMargin: "240px 0px" }).observe(scrollSentinel);
   }
 
   async function loadList(append = false) {
@@ -993,40 +1796,68 @@ export function bootstrapSupplierOrders(section, productPricing) {
     }
     if (query) params.set("q", query);
     const key = params.toString();
-    if (!active || append && (!nextCursor || listRead) || listRead?.key === key && !listRead.append) return;
+    if (!active || (append && (!nextCursor || listRead)) || (listRead?.key === key && !listRead.append)) return;
     cancelList();
-    if (append) params.set("after", nextCursor);
-    else clearRows();
+    if (append) {
+      params.set("after", nextCursor);
+    } else {
+      ctxMenu.close();
+      closeGoodsPopover();
+      clearRows();
+    }
     const controller = new AbortController();
     const request = { controller, key, append };
     listRead = request;
-    refresh.disabled = more.disabled = true;
+    refresh.disabled = true;
     rows.setAttribute("aria-busy", "true");
-    status.textContent = append ? "Загружаются следующие заказы…" : query ? "Выполняется поиск…" : "Загружаются заказы…";
+    if (append) {
+      scrollLoader.hidden = false;
+    } else {
+      status.textContent = query ? "Выполняется поиск…" : "Загрузка заказов из 1С…";
+      status.dataset.tone = "loading";
+    }
     try {
       const page = await read(params.size ? `${endpoint}?${params}` : endpoint, controller);
       if (controller.signal.aborted) return;
+      const todayIso = localDay(0);
       const batch = document.createDocumentFragment();
       for (const order of page.orders) {
         if (seen.has(order.id)) continue;
         seen.add(order.id);
-        batch.append(renderRow(order));
+        loadedOrders.push(order);
+        if (matchesClientFilters(order)) {
+          visibleOrders.push(order);
+          batch.append(createOrderRow(order, todayIso));
+        }
       }
       rows.append(batch);
       nextCursor = page.nextCursor;
-      pagination.hidden = !nextCursor;
-      status.textContent = seen.size ? "" : query ? "Заказы по запросу не найдены." : "Нет заказов поставщикам в работе.";
-      if (append && !nextCursor) {
-        const last = rows.lastElementChild?.querySelector(".supplier-orders-number");
-        last?.focus({ preventScroll: true });
+      if (!append) {
+        if (!loadedOrders.length) {
+          status.textContent = query ? "Заказы по запросу не найдены." : "Нет заказов поставщикам в работе.";
+          delete status.dataset.tone;
+        } else if (!visibleOrders.length) {
+          status.textContent = "Нет заказов, подходящих под выбранные фильтры.";
+          delete status.dataset.tone;
+        } else {
+          status.textContent = "";
+          delete status.dataset.tone;
+        }
       }
+      updateFooterStats();
+      if (!activePreviewId && visibleOrders.length) renderInspector(visibleOrders[0]);
+      requestAnimationFrame(() => maybeLoadMore());
     } catch (error) {
-      if (!controller.signal.aborted) status.textContent = error.message;
+      if (!controller.signal.aborted) {
+        status.textContent = error.message;
+        status.dataset.tone = "error";
+      }
     } finally {
       if (listRead === request) {
         listRead = undefined;
         rows.removeAttribute("aria-busy");
-        refresh.disabled = more.disabled = false;
+        refresh.disabled = false;
+        scrollLoader.hidden = true;
       }
     }
   }
@@ -1307,6 +2138,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
 
   async function show(order) {
     if (!active) return;
+    ctxMenu.close();
+    closeGoodsPopover();
     stockPopover.close();
     closeAddPanel();
     resetExportState();
@@ -1318,8 +2151,13 @@ export function bootstrapSupplierOrders(section, productPricing) {
     const controller = new AbortController();
     orderRead = controller;
     selected = order;
+    lastOpenedOrderId = order.id;
     currentOrder = null;
     orderCardProofs.clear();
+    const openerRow = rowById.get(order.id);
+    if (openerRow && document.activeElement !== openerRow) {
+      openerRow.focus({ preventScroll: true });
+    }
     title.textContent = `Заказ поставщику № ${order.number}`;
     date.textContent = formatDate(order.date);
     facts.replaceChildren();
@@ -1334,6 +2172,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       const data = await read(`${endpoint}/${order.id}`, controller);
       if (controller.signal.aborted || !dialog.open) return;
       currentOrder = data;
+      if (Array.isArray(data?.products)) orderPreviewCache.set(data.id, data.products);
       updateOrderProofs(data);
       feedback.textContent = "";
       title.textContent = `Заказ поставщику № ${data.number}`;
@@ -1349,18 +2188,227 @@ export function bootstrapSupplierOrders(section, productPricing) {
   function clear() {
     active = false;
     clearTimeout(searchTimer);
+    clearTimeout(inspectorHoverTimer);
+    ctxMenu.close();
+    closeGoodsPopover();
+    orderPreviewCache.clear();
     cancelList();
     clearRows();
     orderRead?.abort();
     mutationController?.abort();
     closeAddPanel();
     status.textContent = "";
+    delete status.dataset.tone;
     noteEditor.close();
     if (dialog.open) dialog.close();
   }
 
-  refresh.addEventListener("click", () => void loadList());
-  more.addEventListener("click", () => void loadList(true));
+  // --- List Toolbar, Rail, Popover & Delegated Row Events ---
+  refresh.addEventListener("click", () => {
+    orderPreviewCache.clear();
+    void loadList();
+  });
+  railToggleBtn.addEventListener("click", () => {
+    railCollapsed = !railCollapsed;
+    rail.hidden = railCollapsed;
+    railToggleBtn.setAttribute("aria-pressed", String(!railCollapsed));
+    railToggleBtn.classList.toggle("is-active", !railCollapsed);
+    try { localStorage.setItem("autoservice.supplierOrders.railCollapsed.v1", railCollapsed ? "1" : "0"); } catch { /* ignore */ }
+  });
+  selClearBtn.addEventListener("click", () => clearSelection());
+  for (const btn of purposeBtns) {
+    btn.addEventListener("click", () => {
+      const val = btn.dataset.value || "";
+      if (purposeFilter === val) return;
+      purposeFilter = val;
+      syncFilterUI();
+      renderFilteredRows();
+    });
+  }
+  for (const btn of postedBtns) {
+    btn.addEventListener("click", () => {
+      const val = btn.dataset.value || "";
+      if (postedFilter === val) return;
+      postedFilter = val;
+      syncFilterUI();
+      renderFilteredRows();
+    });
+  }
+  resetFiltersBtn.addEventListener("click", () => {
+    const queryChanged = Boolean(query);
+    purposeFilter = "";
+    postedFilter = "";
+    query = "";
+    queryInput.value = "";
+    searchClear.hidden = true;
+    syncFilterUI();
+    if (queryChanged) void loadList();
+    else renderFilteredRows();
+  });
+
+  popCloseBtn.addEventListener("click", () => closeGoodsPopover());
+  popOpenBtn.addEventListener("click", () => {
+    const id = popActiveId;
+    closeGoodsPopover();
+    const order = loadedOrders.find((x) => x.id === id);
+    if (order) void show(order);
+  });
+  goodsPopover.addEventListener("mouseenter", () => { clearTimeout(popHoverCloseTimer); });
+  goodsPopover.addEventListener("mouseleave", () => {
+    if (popPinnedId) return;
+    clearTimeout(popHoverCloseTimer);
+    popHoverCloseTimer = setTimeout(() => closeGoodsPopover(), 180);
+  });
+
+  const scheduleRowInspect = (order, immediate = false) => {
+    if (!order || order.id === activePreviewId) return;
+    clearTimeout(inspectorHoverTimer);
+    if (immediate) {
+      renderInspector(order);
+      return;
+    }
+    inspectorHoverTimer = setTimeout(() => {
+      if (order.id !== activePreviewId) renderInspector(order);
+    }, 90);
+  };
+
+  rows.addEventListener("mouseover", (event) => {
+    const tr = event.target.closest("tr[data-supplier-order-id]");
+    if (tr) {
+      const order = orderByRow.get(tr);
+      if (order) scheduleRowInspect(order, false);
+    }
+    const boxBtn = event.target.closest(".dg-box-btn");
+    if (boxBtn) {
+      clearTimeout(popHoverCloseTimer);
+      const trBox = boxBtn.closest("tr[data-supplier-order-id]");
+      const order = trBox && orderByRow.get(trBox);
+      if (order && (!popPinnedId || popPinnedId === order.id)) {
+        if (popActiveId === order.id && !goodsPopover.hidden) return;
+        clearTimeout(popHoverOpenTimer);
+        const delay = orderPreviewCache.has(order.id) ? 70 : 160;
+        popHoverOpenTimer = setTimeout(() => { void showGoodsPopover(trBox, order, false); }, delay);
+      }
+    }
+  });
+  rows.addEventListener("mouseout", (event) => {
+    const boxBtn = event.target.closest(".dg-box-btn");
+    if (!boxBtn) return;
+    if (boxBtn.contains(event.relatedTarget)) return;
+    clearTimeout(popHoverOpenTimer);
+    if (popPinnedId) return;
+    clearTimeout(popHoverCloseTimer);
+    popHoverCloseTimer = setTimeout(() => closeGoodsPopover(), 210);
+  });
+  rows.addEventListener("focusin", (event) => {
+    const tr = event.target.closest("tr[data-supplier-order-id]");
+    if (!tr) return;
+    const order = orderByRow.get(tr);
+    if (order) scheduleRowInspect(order, true);
+  });
+  rows.addEventListener("click", (event) => {
+    const tr = event.target.closest("tr[data-supplier-order-id]");
+    if (!tr) return;
+    const order = orderByRow.get(tr);
+    if (!order) return;
+    if (event.target.closest(".dg-box-btn")) {
+      event.stopPropagation();
+      event.preventDefault();
+      void showGoodsPopover(tr, order, true);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      if (selectedIds.has(order.id)) selectedIds.delete(order.id);
+      else selectedIds.add(order.id);
+      lastSelectedId = order.id;
+      syncSelectionUI();
+      scheduleRowInspect(order, true);
+      return;
+    }
+    if (event.shiftKey && lastSelectedId) {
+      event.preventDefault();
+      const a = visibleOrders.findIndex((x) => x.id === lastSelectedId);
+      const b = visibleOrders.findIndex((x) => x.id === order.id);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a <= b ? [a, b] : [b, a];
+        selectedIds.clear();
+        for (let i = lo; i <= hi; i += 1) selectedIds.add(visibleOrders[i].id);
+        syncSelectionUI();
+        scheduleRowInspect(order, true);
+        return;
+      }
+    }
+    selectedIds.clear();
+    selectedIds.add(order.id);
+    lastSelectedId = order.id;
+    syncSelectionUI();
+    scheduleRowInspect(order, true);
+  });
+  rows.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".dg-box-btn")) return;
+    const tr = event.target.closest("tr[data-supplier-order-id]");
+    if (!tr) return;
+    const order = orderByRow.get(tr);
+    if (!order) return;
+    window.getSelection?.()?.removeAllRanges?.();
+    void show(order);
+  });
+  rows.addEventListener("contextmenu", (event) => {
+    const tr = event.target.closest("tr[data-supplier-order-id]");
+    if (!tr) return;
+    const order = orderByRow.get(tr);
+    if (!order) return;
+    openOrderContextMenu(event, order, event.target.closest("td"));
+  });
+  rows.addEventListener("keydown", (event) => {
+    const tr = event.target.closest("tr[data-supplier-order-id]");
+    if (!tr) return;
+    const order = orderByRow.get(tr);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      tr.nextElementSibling?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      tr.previousElementSibling?.focus();
+    } else if (event.key === "Enter" || event.key === "F2") {
+      event.preventDefault();
+      if (order) void show(order);
+    } else if (event.key === "Delete" && order) {
+      event.preventDefault();
+      const ids = selectedIds.has(order.id) ? [...selectedIds] : [order.id];
+      void runBatchOrderAction("toggleDeletionMark", ids);
+    }
+  });
+
+  scroll.addEventListener("scroll", () => {
+    if (ctxMenu.isOpen()) ctxMenu.close();
+    if (!goodsPopover.hidden && !popPinnedId) closeGoodsPopover();
+    maybeLoadMore();
+  }, { passive: true });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (ctxMenu.isOpen() && !ctxMenu.el.contains(event.target)) ctxMenu.close();
+    if (!goodsPopover.hidden && !goodsPopover.contains(event.target) && !event.target.closest?.(".dg-box-btn")) {
+      closeGoodsPopover();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!active || !journal.isConnected || dialog.open) return;
+    if (event.key === "Escape") {
+      if (ctxMenu.isOpen()) { event.preventDefault(); ctxMenu.close(); return; }
+      if (!goodsPopover.hidden) { event.preventDefault(); closeGoodsPopover(); return; }
+      if (selectedIds.size > 0) { clearSelection(); return; }
+    }
+    const targetTag = event.target?.tagName;
+    if (targetTag === "INPUT" || targetTag === "TEXTAREA" || targetTag === "SELECT") return;
+    if (event.key === "Delete" && selectedIds.size > 0) {
+      event.preventDefault();
+      void runBatchOrderAction("toggleDeletionMark", [...selectedIds]);
+    }
+  });
+  window.addEventListener("blur", () => ctxMenu.close());
+
   addToggle?.addEventListener("click", () => openAddPanel());
   modeWorkBtn?.addEventListener("click", () => setDialogMode("work"));
   modeExportBtn?.addEventListener("click", () => setDialogMode("export"));
@@ -1408,30 +2456,40 @@ export function bootstrapSupplierOrders(section, productPricing) {
   search.addEventListener("submit", (event) => {
     event.preventDefault();
     query = normalizedQuery();
+    searchClear.hidden = !queryInput.value;
+    syncFilterUI();
     void loadList();
+  });
+  searchClear.addEventListener("click", () => {
+    queryInput.value = "";
+    query = "";
+    searchClear.hidden = true;
+    syncFilterUI();
+    void loadList();
+    queryInput.focus();
   });
   function scheduleSearch(event) {
     if (event.isComposing) return;
+    searchClear.hidden = !queryInput.value;
     const nextQuery = normalizedQuery();
     if (nextQuery === query) return;
     query = nextQuery;
+    syncFilterUI();
     clearTimeout(searchTimer);
     cancelList();
     clearRows();
     status.textContent = "";
+    delete status.dataset.tone;
     searchTimer = setTimeout(() => void loadList(), 250);
   }
   queryInput.addEventListener("input", scheduleSearch);
   queryInput.addEventListener("compositionend", scheduleSearch);
-  for (const button of sortButtons) {
-    button.addEventListener("click", () => {
-      const field = button.dataset.supplierSort;
+  for (const entry of sortButtons) {
+    entry.btn.addEventListener("click", () => {
+      const field = entry.field;
       direction = field === sortField ? (direction === "asc" ? "desc" : "asc") : (field === "date" ? "desc" : "asc");
       sortField = field;
-      for (const heading of sortButtons) {
-        heading.classList.toggle("is-active", heading === button);
-        heading.closest("th").setAttribute("aria-sort", heading !== button ? "none" : direction === "asc" ? "ascending" : "descending");
-      }
+      syncSortHeaders();
       void loadList();
     });
   }
@@ -1448,11 +2506,16 @@ export function bootstrapSupplierOrders(section, productPricing) {
     orderRead?.abort();
     mutationController?.abort();
     editingLineKey = deletingLineKey = null;
+    const restoreId = lastOpenedOrderId;
     selected = orderRead = currentOrder = undefined;
+    lastOpenedOrderId = "";
     orderCardProofs.clear();
     setMutationMessage("");
     facts.replaceChildren();
     byId("supplier-order-products").replaceChildren();
+    if (restoreId) {
+      rowById.get(restoreId)?.focus({ preventScroll: true });
+    }
   });
   document.addEventListener("aggregator-auth-ready", clear);
   document.addEventListener("aggregator-product-warnings-changed", () => {

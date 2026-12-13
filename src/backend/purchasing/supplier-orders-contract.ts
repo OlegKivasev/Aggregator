@@ -31,6 +31,10 @@ interface Summary extends SupplierOrdersCursor {
   amount: number | null;
   currency: string;
   market?: boolean;
+  posted?: boolean;
+  deletionMark?: boolean;
+  state?: string;
+  expectedDate?: string;
 }
 interface Product {
   name: string;
@@ -284,12 +288,32 @@ function number(value: unknown): number {
 }
 const optionalNumber = (value: unknown) => value === null ? null : number(value);
 
-const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency", "market"];
+const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency", "market", "posted", "deletionMark", "state", "expectedDate"];
 function summary(item: Record<string, unknown>): Summary {
   if (item.market !== undefined && typeof item.market !== "boolean") throw invalid();
-  return { id: parseUuid(item.id), number: text(item.number, 32), date: dateTime(item.date),
-    supplier: text(item.supplier, 500), buyer: text(item.buyer, 500), amount: optionalNumber(item.amount),
-    currency: text(item.currency, 3), ...(typeof item.market === "boolean" ? { market: item.market } : {}) };
+  if (item.posted !== undefined && typeof item.posted !== "boolean") throw invalid();
+  if (item.deletionMark !== undefined && typeof item.deletionMark !== "boolean") throw invalid();
+  const state = item.state === undefined ? undefined : text(item.state, 100);
+  const expectedDate = item.expectedDate === undefined || item.expectedDate === ""
+    ? (item.expectedDate === "" ? "" : undefined)
+    : (() => {
+      if (typeof item.expectedDate !== "string" || !validCalendarDate(item.expectedDate)) throw invalid();
+      return item.expectedDate;
+    })();
+  return {
+    id: parseUuid(item.id),
+    number: text(item.number, 32),
+    date: dateTime(item.date),
+    supplier: text(item.supplier, 500),
+    buyer: text(item.buyer, 500),
+    amount: optionalNumber(item.amount),
+    currency: text(item.currency, 3),
+    ...(typeof item.market === "boolean" ? { market: item.market } : {}),
+    ...(typeof item.posted === "boolean" ? { posted: item.posted } : {}),
+    ...(typeof item.deletionMark === "boolean" ? { deletionMark: item.deletionMark } : {}),
+    ...(state === undefined ? {} : { state }),
+    ...(expectedDate === undefined ? {} : { expectedDate }),
+  };
 }
 const productFields = ["name", "article", "quantity"];
 function product(item: Record<string, unknown>): Product {

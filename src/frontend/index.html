@@ -17,9 +17,9 @@
     <link rel="stylesheet" href="/styles.css?v=ui-fixes-20261212d" />
     <link rel="stylesheet" href="/product-card.css?v=writeoff-orders-1" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
-    <link rel="stylesheet" href="/documents.css?v=dg-14" />
+    <link rel="stylesheet" href="/documents.css?v=dg-15" />
     <link rel="stylesheet" href="/repair-order.css?v=ui-fixes-20261213" />
-    <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
+    <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/customers.css?v=order-edit-1" />
@@ -645,32 +645,7 @@
         </div>
         </div>
       </section>
-      <section id="purchasing-function" class="card border-0 shadow-sm" aria-labelledby="supplier-orders-title" hidden>
-        <header class="supplier-orders-toolbar">
-          <h2 id="supplier-orders-title">Заказы поставщикам</h2>
-          <div class="nomenclature-toolbar__actions">
-            <form class="nomenclature-stock-search" id="supplier-orders-search" role="search">
-              <input id="supplier-orders-query" type="search" maxlength="100" placeholder="Номер или контрагент" aria-label="Поиск заказов поставщикам" autocomplete="off" enterkeyhint="search" aria-controls="supplier-orders-rows">
-              <button type="submit" class="supplier-orders-search-submit" aria-label="Найти заказы" title="Найти заказы"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></button>
-            </form>
-            <button type="button" class="nomenclature-tool" id="supplier-orders-refresh" aria-label="Обновить список" title="Обновить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/></svg></button>
-          </div>
-        </header>
-        <div class="supplier-orders-frame supplier-orders-list-frame">
-          <table class="supplier-orders-list" id="supplier-orders-table" role="table" aria-labelledby="supplier-orders-title">
-            <thead role="rowgroup"><tr role="row">
-              <th scope="col" role="columnheader" class="supplier-orders-date" aria-sort="descending"><button type="button" class="table-sort is-active" data-supplier-sort="date"><span>Дата</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" class="supplier-orders-link" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="number"><span>Номер</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="supplier"><span>Поставщик</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="buyer"><span>Покупатель</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" class="supplier-orders-money" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="amount"><span>Сумма</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-            </tr></thead>
-            <tbody role="rowgroup" id="supplier-orders-rows"></tbody>
-          </table>
-        </div>
-        <p class="supplier-orders-feedback" id="supplier-orders-status" role="status" aria-live="polite"></p>
-        <div class="supplier-orders-pagination" id="supplier-orders-pagination" hidden><button type="button" class="btn btn-light" id="supplier-orders-more">Показать ещё</button></div>
-      </section>
+      <section id="purchasing-function" class="business-document dg-ledger-section" aria-labelledby="supplier-orders-title" hidden></section>
       <section id="personnel-function" class="card border-0 shadow-sm" aria-labelledby="personnel-title" hidden>
         <header class="personnel-header">
           <div class="personnel-header__brand">
