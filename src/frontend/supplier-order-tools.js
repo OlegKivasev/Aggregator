@@ -371,7 +371,7 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
     setBanner("Загружаем историю заказов поставщиков из агрегатора…", "loading");
     body.replaceChildren(node("div", "Загрузка истории заказов…", "dg-related-state"));
     try {
-      const cpRes = await fetch("/api/order-history/counterparties", { signal: ctrl.signal });
+      const cpRes = await fetch("/api/purchasing/supplier-orders/counterparties", { signal: ctrl.signal });
       const cpJson = await cpRes.json().catch(() => null);
       if (!cpRes.ok) throw new Error(cpJson?.message || "Не удалось получить привязки контрагентов.");
       const mappings = Array.isArray(cpJson?.counterparties) ? cpJson.counterparties : [];
@@ -386,7 +386,7 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
       const to = histToInput.value;
       const results = await Promise.allSettled(mappings.map(async (m) => {
         const qs = new URLSearchParams();
-        if (m.supplier === "armtek" || m.supplier === "autopiter" || m.supplier === "rossko") {
+        if (m.supplier === "armtek" || m.supplier === "autopiter") {
           if (from) qs.set("from", from);
           if (to) qs.set("to", to);
         }

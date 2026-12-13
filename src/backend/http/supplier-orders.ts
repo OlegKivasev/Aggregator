@@ -37,6 +37,7 @@ const orderBrandsRoute = "/api/purchasing/supplier-orders/brands";
 const orderCategoriesRoute = "/api/purchasing/supplier-orders/categories";
 const orderCategoryRulesRoute = "/api/purchasing/supplier-orders/category-rules";
 const orderNewRoute = "/api/purchasing/supplier-orders/new";
+const orderCounterpartiesRoute = "/api/purchasing/supplier-orders/counterparties";
 const orderSaveRoute = "/api/purchasing/supplier-orders/save";
 const orderReconcileRoute = "/api/purchasing/supplier-orders/reconcile";
 const orderImportPrepareRoute = "/api/purchasing/supplier-orders/import/prepare";
@@ -107,6 +108,18 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
   readActor?: () => SupplierOrdersActor | null,
   extras?: SupplierOrdersExtras): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
+
+  // --- Supplier Counterparty Mappings (for Import from Aggregator) ---
+  if (url.pathname === orderCounterpartiesRoute) {
+    if (request.method !== "GET") {
+      response.setHeader("Allow", "GET");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    if (!recheckAccess()) return;
+    serveJson(response, 200, { counterparties: extras?.supplierCounterparties?.list() ?? [] });
+    return;
+  }
 
   // --- New Supplier Order Template ---
   if (url.pathname === orderNewRoute) {
