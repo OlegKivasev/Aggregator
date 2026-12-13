@@ -62,10 +62,11 @@ export function documentInput(body: unknown, purchasing: boolean) {
       ...(operation === "setState" ? { stateId: parseUuid(d.stateId), version: str(d.version, 100, true) } : {}) };
   }
   if (purchasing && operation === "list") {
-    const d = fields("query", "from", "to", "offset", "warehouse", "organization", "posted");
+    const d = objectFields(body, ["operation", "query", "from", "to", "offset", "warehouse", "organization", "posted", "tail"]);
     if (!Number.isInteger(d.offset) || !["", "yes", "no"].includes(String(d.posted))) fail();
     return { operation, query: str(d.query, 100), from: d.from ? date(d.from) : "", to: d.to ? date(d.to) : "",
-      offset: num(d.offset, 0, 1000000), warehouse: str(d.warehouse), organization: str(d.organization), posted: str(d.posted) };
+      offset: num(d.offset, 0, 1000000), warehouse: str(d.warehouse), organization: str(d.organization), posted: str(d.posted),
+      ...(d.tail === undefined ? {} : { tail: flag(d.tail) }) };
   }
   if (purchasing && operation === "get") return { operation, documentId: parseUuid(fields("documentId").documentId) };
   if (purchasing && operation === "batchAction") {

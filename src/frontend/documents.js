@@ -725,9 +725,10 @@ export function bootstrapReceipts(section) {
   const [initFrom, initTo] = defaultPeriod();
   const query = { query: "", warehouse: "", organization: "", from: initFrom, to: initTo, posted: "" };
   let loaded = false, pending, timer, offset = 0, stale = false;
-  let hasMore = false, loadingMore = false;
+  let hasMore = false, loadingMore = false, inTailMode = false;
   let loadedItems = [];
   let activePreviewId = "";
+  let inspectorHoverTimer = null;
   let receiptDefaults = null;
   const openTabs = new Map();
   let activeTabKey = null;
@@ -964,10 +965,22 @@ export function bootstrapReceipts(section) {
     const curIdx = lastSelectedId ? loadedItems.findIndex(x => x.id === lastSelectedId) : (delta > 0 ? -1 : loadedItems.length);
     selectAndScrollRow((curIdx < 0 ? 0 : curIdx) + delta);
   };
-  const navTopBtn = makeNavBtn("В начало списка", ["M3.5 4h9", "M8 6.5 4.2 11.5h7.6Z"], () => selectAndScrollRow(0, "start"));
+  const navTopBtn = makeNavBtn("В начало списка", ["M3.5 4h9", "M8 6.5 4.2 11.5h7.6Z"], () => {
+    if (inTailMode) {
+      void load(false, "", { selectEdge: "start" });
+      return;
+    }
+    selectAndScrollRow(0, "start");
+  });
   const navUpBtn = makeNavBtn("Строка вверх", ["M8 5 4.2 10.5h7.6Z"], () => stepNav(-1));
   const navDownBtn = makeNavBtn("Строка вниз", ["M8 11 4.2 5.5h7.6Z"], () => stepNav(1));
-  const navEndBtn = makeNavBtn("В конец списка", ["M3.5 12h9", "M8 9.5 4.2 4.5h7.6Z"], () => selectAndScrollRow(loadedItems.length - 1, "end"));
+  const navEndBtn = makeNavBtn("В конец списка", ["M3.5 12h9", "M8 9.5 4.2 4.5h7.6Z"], () => {
+    if (hasMore) {
+      void load(false, "", { tail: true, selectEdge: "end" });
+      return;
+    }
+    selectAndScrollRow(loadedItems.length - 1, "end");
+  });
   navCluster.append(navTopBtn, navUpBtn, navDownBtn, navEndBtn);
 
   const sumLabel = node("span", "Итого по списку:", "dg-footer__sum-label");
@@ -1572,11 +1585,14 @@ export function bootstrapReceipts(section) {
   syncFilterState();
 
   function updateFooterStats() {
-    countLabel.textContent = `Документов: ${loadedItems.length.toLocaleString("ru-RU")}`;
+    countLabel.textContent = inTailMode
+      ? `Конец списка (последние ${loadedItems.length.toLocaleString("ru-RU")})`
+      : `Документов: ${loadedItems.length.toLocaleString("ru-RU")}`;
     let minor = 0;
     for (const item of loadedItems) minor += Math.round((Number(item.total) || 0) * 100);
     sumValue.textContent = `${money.format(minor / 100)} ₽`;
-    moreHint.hidden = !hasMore;
+    moreHint.hidden = !hasMore && !inTailMode;
+    moreHint.textContent = inTailMode ? "Показан конец списка · нажмите ⇤ для возврата в начало" : "Листайте вниз для автоподгрузки";
     const empty = loadedItems.length === 0;
     navTopBtn.disabled = empty;
     navUpBtn.disabled = empty;
@@ -1595,25 +1611,34 @@ export function bootstrapReceipts(section) {
     if (statusCell) statusCell.replaceChildren(postedStatusIcon(item.posted, item.deletionMark));
   }
 
-  // --- Delegated Row Hover, Focus, Click, Box-Hover & Context Menu ---
-  const handleRowInspect = (event) => {
-    const tr = event.target.closest("tr[data-receipt-id]");
-    if (!tr) return;
-    const item = itemByRow.get(tr);
-    if (item && item.id !== activePreviewId) renderInspector(item);
+  // --- Delegated Row Hover, Focus, Click, DblClick, Box-Hover & Context Menu ---
+  const scheduleRowInspect = (item, immediate = false) => {
+    if (!item || item.id === activePreviewId) return;
+    clearTimeout(inspectorHoverTimer);
+    if (immediate) {
+      renderInspector(item);
+      return;
+    }
+    inspectorHoverTimer = setTimeout(() => {
+      if (item.id !== activePreviewId) renderInspector(item);
+    }, 90);
   };
   tbody.addEventListener("mouseover", (event) => {
-    handleRowInspect(event);
+    const tr = event.target.closest("tr[data-receipt-id]");
+    if (tr) {
+      const item = itemByRow.get(tr);
+      if (item) scheduleRowInspect(item, false);
+    }
     const boxBtn = event.target.closest(".dg-box-btn");
     if (boxBtn) {
       clearTimeout(popHoverCloseTimer);
-      const tr = boxBtn.closest("tr[data-receipt-id]");
-      const item = tr && itemByRow.get(tr);
+      const trBox = boxBtn.closest("tr[data-receipt-id]");
+      const item = trBox && itemByRow.get(trBox);
       if (item && (!popPinnedId || popPinnedId === item.id)) {
         if (popActiveId === item.id && !goodsPopover.hidden) return;
         clearTimeout(popHoverOpenTimer);
         const delay = goodsCache.has(item.id) ? 70 : 160;
-        popHoverOpenTimer = setTimeout(() => { void showGoodsPopover(tr, item, false); }, delay);
+        popHoverOpenTimer = setTimeout(() => { void showGoodsPopover(trBox, item, false); }, delay);
       }
     }
   });
@@ -1626,7 +1651,60 @@ export function bootstrapReceipts(section) {
     clearTimeout(popHoverCloseTimer);
     popHoverCloseTimer = setTimeout(() => closeGoodsPopover(), 210);
   });
-  tbody.addEventListener("focusin", handleRowInspect);
+  tbody.addEventListener("focusin", (event) => {
+    const tr = event.target.closest("tr[data-receipt-id]");
+    if (!tr) return;
+    const item = itemByRow.get(tr);
+    if (item) scheduleRowInspect(item, true);
+  });
+  tbody.addEventListener("click", (event) => {
+    const tr = event.target.closest("tr[data-receipt-id]");
+    if (!tr) return;
+    const item = itemByRow.get(tr);
+    if (!item) return;
+    if (event.target.closest(".dg-box-btn")) {
+      event.stopPropagation();
+      event.preventDefault();
+      void showGoodsPopover(tr, item, true);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      if (selectedIds.has(item.id)) selectedIds.delete(item.id);
+      else selectedIds.add(item.id);
+      lastSelectedId = item.id;
+      syncSelectionUI();
+      scheduleRowInspect(item, true);
+      return;
+    }
+    if (event.shiftKey && lastSelectedId) {
+      event.preventDefault();
+      const a = loadedItems.findIndex(x => x.id === lastSelectedId);
+      const b = loadedItems.findIndex(x => x.id === item.id);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a <= b ? [a, b] : [b, a];
+        selectedIds.clear();
+        for (let i = lo; i <= hi; i += 1) selectedIds.add(loadedItems[i].id);
+        syncSelectionUI();
+        scheduleRowInspect(item, true);
+        return;
+      }
+    }
+    selectedIds.clear();
+    selectedIds.add(item.id);
+    lastSelectedId = item.id;
+    syncSelectionUI();
+    scheduleRowInspect(item, true);
+  });
+  tbody.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".dg-box-btn")) return;
+    const tr = event.target.closest("tr[data-receipt-id]");
+    if (!tr) return;
+    const item = itemByRow.get(tr);
+    if (!item) return;
+    window.getSelection?.()?.removeAllRanges?.();
+    void load(false, item.id);
+  });
   tbody.addEventListener("contextmenu", (event) => {
     const tr = event.target.closest("tr[data-receipt-id]");
     if (!tr) return;
@@ -1670,13 +1748,16 @@ export function bootstrapReceipts(section) {
     }, { root: scroll, rootMargin: "240px 0px" }).observe(scrollSentinel);
   }
 
-  async function load(append = false, documentId = "") {
+  async function load(append = false, documentId = "", opts = {}) {
+    const jumpTail = Boolean(opts.tail);
+    const selectEdge = opts.selectEdge || "";
     if (documentId && openTabs.has(documentId)) {
       activateTab(documentId);
       return;
     }
-    if (append && (loadingMore || !hasMore || pending)) return;
+    if (append && (loadingMore || !hasMore || pending || inTailMode)) return;
     clearTimeout(timer);
+    clearTimeout(inspectorHoverTimer);
     if (!append) {
       pending?.abort();
       closeContextMenu();
@@ -1687,13 +1768,15 @@ export function bootstrapReceipts(section) {
       loadingMore = true;
       scrollLoader.hidden = false;
     } else {
-      status.textContent = documentId ? "Открываем накладную из 1С…" : "Загрузка из 1С…";
+      status.textContent = documentId ? "Открываем накладную из 1С…" : (jumpTail ? "Переход в конец списка…" : "Загрузка из 1С…");
       status.dataset.tone = "loading";
     }
     refreshBtn.disabled = true;
     try {
-      const result = await api(true, documentId ? { operation: "get", documentId } :
-        { operation: "list", ...query, offset: append ? offset : 0 }, controller.signal);
+      const payload = documentId
+        ? { operation: "get", documentId }
+        : { operation: "list", ...query, offset: append ? offset : 0, ...(jumpTail ? { tail: true } : {}) };
+      const result = await api(true, payload, controller.signal);
       if (controller.signal.aborted) return;
       if (!append) {
         status.textContent = "";
@@ -1710,6 +1793,7 @@ export function bootstrapReceipts(section) {
         receiptDefaults = result.defaults;
       }
       if (!append) {
+        inTailMode = jumpTail;
         tbody.replaceChildren();
         rowById.clear();
         loadedItems = [];
@@ -1737,11 +1821,6 @@ export function bootstrapReceipts(section) {
         boxBtn.setAttribute("aria-expanded", "false");
         boxBtn.title = "Наведите или нажмите, чтобы посмотреть товары";
         boxBtn.append(svgIcon(BOX_ICON_PATHS, "dg-box-svg"));
-        boxBtn.onclick = (event) => {
-          event.stopPropagation();
-          event.preventDefault();
-          void showGoodsPopover(row, item, true);
-        };
         cBox.append(boxBtn);
 
         // Col 1: Posted / Unposted / Deleted status icon
@@ -1800,59 +1879,29 @@ export function bootstrapReceipts(section) {
         cSum.textContent = money.format(item.total);
 
         updateReceiptRowVisuals(row, item);
-
-        row.onclick = (event) => {
-          if (event.target.closest(".dg-box-btn")) return;
-          if (event.ctrlKey || event.metaKey) {
-            event.preventDefault();
-            if (selectedIds.has(item.id)) selectedIds.delete(item.id);
-            else selectedIds.add(item.id);
-            lastSelectedId = item.id;
-            syncSelectionUI();
-            renderInspector(item);
-            return;
-          }
-          if (event.shiftKey && lastSelectedId) {
-            event.preventDefault();
-            const a = loadedItems.findIndex(x => x.id === lastSelectedId);
-            const b = loadedItems.findIndex(x => x.id === item.id);
-            if (a >= 0 && b >= 0) {
-              const [lo, hi] = a <= b ? [a, b] : [b, a];
-              selectedIds.clear();
-              for (let i = lo; i <= hi; i += 1) selectedIds.add(loadedItems[i].id);
-              syncSelectionUI();
-              renderInspector(item);
-              return;
-            }
-          }
-          selectedIds.clear();
-          selectedIds.add(item.id);
-          lastSelectedId = item.id;
-          syncSelectionUI();
-          renderInspector(item);
-        };
-        row.ondblclick = (event) => {
-          if (event.target.closest(".dg-box-btn")) return;
-          window.getSelection?.()?.removeAllRanges?.();
-          load(false, item.id);
-        };
         frag.append(row);
       }
       tbody.append(frag);
       offset += result.items.length;
-      hasMore = result.hasMore === true && result.items.length > 0;
+      hasMore = !inTailMode && result.hasMore === true && result.items.length > 0;
       syncSelectionUI();
       updateFooterStats();
-      if (loadedItems.length > 0 && (!activePreviewId || !append)) {
-        renderInspector(loadedItems[0]);
-      } else if (!loadedItems.length) {
+      if (loadedItems.length > 0) {
+        if (selectEdge === "end") {
+          selectAndScrollRow(loadedItems.length - 1, "end");
+        } else if (selectEdge === "start") {
+          selectAndScrollRow(0, "start");
+        } else if (!activePreviewId || !append) {
+          renderInspector(loadedItems[0]);
+        }
+      } else {
         renderInspector(null);
       }
       if (!offset) {
         status.textContent = "Накладные по выбранным фильтрам не найдены.";
         status.dataset.tone = "empty";
       }
-      if (hasMore) requestAnimationFrame(() => maybeLoadMore());
+      if (hasMore && !inTailMode) requestAnimationFrame(() => maybeLoadMore());
     } catch (error) {
       if (!controller.signal.aborted) {
         status.textContent = error.message;

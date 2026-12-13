@@ -276,6 +276,7 @@ html.desktop-workspace .dg-shell {
   display: flex;
   flex-direction: column;
   background: var(--dg-canvas);
+  contain: layout style;
 }
 
 /* Status Banner */
@@ -308,6 +309,7 @@ html.desktop-workspace .dg-shell {
   min-height: 0;
   overflow: auto;
   background: var(--dg-canvas);
+  contain: layout style;
 }
 .dg-table {
   width: 100%;
@@ -377,6 +379,8 @@ html.desktop-workspace .dg-shell {
 /* Crisp warm 1C hover & keyboard-focus highlight */
 .dg-receipts .dg-table tbody tr.dg-row {
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
 }
 .dg-receipts .dg-table tbody tr.dg-row:hover,
 .dg-receipts .dg-table tbody tr.dg-row:focus-visible,
@@ -1020,6 +1024,7 @@ html.desktop-workspace .dg-shell {
   border: 1px solid #d5dfe9;
   border-radius: 6px;
   background: #ffffff;
+  contain: layout style paint;
 }
 .dg-inspector__heading {
   font-size: 12px;
