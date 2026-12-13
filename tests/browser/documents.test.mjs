@@ -25,10 +25,14 @@ test("Приходные накладные, создание заказов и 
     const id = "11111111-1111-4111-8111-111111111111";
     const id2 = "22222222-2222-4222-8222-222222222222";
     const znId = "33333333-3333-4333-8333-333333333333";
+    const todayLocal = (() => {
+      const d = new Date();
+      return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    })();
     const doc = { editable: true, posted: true, incomingNumber: "Н-101", number: "235", date: "2026-12-11T15:40:00",
       party: "Поставщик", partyId: id, organizationId: id, warehouseId: id, contractId: id, organization: "ИП КИВАСЁВ",
       warehouse: "Основной склад (ИП КИВАСЁВ)", contract: "Основной договор", rows: [{ line: 1, name: "Фильтр", article: "W712", productId: id, price: 36, quantity: 4, service: false, discount: 0 }] };
-    const doc2 = { ...doc, id: id2, number: "236", incomingNumber: "Н-102", posted: false, deletionMark: false, total: 200 };
+    const doc2 = { ...doc, id: id2, number: "236", date: `${todayLocal}T15:30:00`, incomingNumber: "Н-102", posted: false, deletionMark: false, total: 200 };
     const nativeDialogs = [];
     page.on("dialog", d => { nativeDialogs.push(d.message()); d.dismiss(); });
     const responses = {
@@ -112,6 +116,9 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await form.getByRole("button", { name: "Показать ещё" }).count(), 0);
     await form.locator("tbody tr").nth(1).waitFor();
     assert.equal(calls.filter(x => x.operation === "list").length, 2);
+    // Past day shows DD.MM.YYYY, today shows HH:MM like in 1C
+    assert.equal(await form.locator("tbody tr").nth(0).locator('[data-dg-cell="date"]').textContent(), "11.12.2026");
+    assert.equal(await form.locator("tbody tr").nth(1).locator('[data-dg-cell="date"]').textContent(), "15:30");
     // Warehouse box icon quick goods preview (cached on repeat click, does not open editor)
     await form.locator("tbody tr").first().locator(".dg-box-btn").click();
     await form.locator(".dg-goods-popover__item").first().waitFor();

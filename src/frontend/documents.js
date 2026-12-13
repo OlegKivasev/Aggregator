@@ -24,6 +24,13 @@ const formatShortDate = (iso) => {
   const parts = iso.slice(0, 10).split("-");
   return parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : iso;
 };
+const formatLedgerDate = (iso, todayIso = localDay(0)) => {
+  if (!iso || typeof iso !== "string") return "—";
+  if (iso.slice(0, 10) === todayIso && iso.length >= 16) {
+    return iso.slice(11, 16);
+  }
+  return formatShortDate(iso);
+};
 const node = (tag, text, className) => {
   const result = document.createElement(tag);
   if (text !== undefined) result.textContent = text;
@@ -1671,6 +1678,7 @@ export function bootstrapReceipts(section) {
         scroll.scrollTop = 0;
       }
       const frag = document.createDocumentFragment();
+      const todayIso = localDay(0);
       for (const item of result.items) {
         loadedItems.push(item);
         const row = document.createElement("tr");
@@ -1703,7 +1711,12 @@ export function bootstrapReceipts(section) {
         const cDate = row.insertCell();
         cDate.className = "dg-col-date";
         cDate.dataset.dgCell = "date";
-        cDate.textContent = formatShortDate(item.date);
+        cDate.textContent = formatLedgerDate(item.date, todayIso);
+        if (item.date) {
+          cDate.title = item.date.length >= 16
+            ? `${formatShortDate(item.date)} ${item.date.slice(11, 16)}`
+            : formatShortDate(item.date);
+        }
 
         const cIncoming = row.insertCell();
         cIncoming.className = "dg-col-incoming";
