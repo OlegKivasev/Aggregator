@@ -2,120 +2,15 @@ import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import {
+  money, qtyFmt, pctFmt, amount,
+  readSharedClipboard, writeSharedClipboard,
+  localDate, localDay, monthStartDay, formatShortDate, formatLedgerDate,
+  node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
+  postedStatusIcon, copyText, dgConfirmDialog,
+  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
+} from "./onec-ui-kit.js?v=dg-kit-1";
 
-const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
-const pctFmt = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
-const SHARED_CLIPBOARD_KEY = "aggregator_order_clipboard_v1";
-function readSharedClipboard() {
-  try {
-    const raw = window.localStorage?.getItem(SHARED_CLIPBOARD_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
-    if (parsed.itemType !== "goods" && parsed.itemType !== "work") return null;
-    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-function writeSharedClipboard(payload) {
-  try {
-    window.localStorage?.setItem(SHARED_CLIPBOARD_KEY, JSON.stringify(payload));
-    window.dispatchEvent(new CustomEvent("aggregator-clipboard-changed"));
-  } catch { /* ignore */ }
-}
-const localDate = () => {
-  const now = new Date();
-  return new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
-};
-const localDay = (offsetDays = 0) => {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
-const monthStartDay = () => {
-  const d = new Date();
-  d.setDate(1);
-  return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
-const formatShortDate = (iso) => {
-  if (!iso || typeof iso !== "string") return "—";
-  const parts = iso.slice(0, 10).split("-");
-  return parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : iso;
-};
-const formatLedgerDate = (iso, todayIso = localDay(0)) => {
-  if (!iso || typeof iso !== "string") return "—";
-  if (iso.slice(0, 10) === todayIso && iso.length >= 16) {
-    return iso.slice(11, 16);
-  }
-  return formatShortDate(iso);
-};
-const node = (tag, text, className) => {
-  const result = document.createElement(tag);
-  if (text !== undefined) result.textContent = text;
-  if (className) result.className = className;
-  return result;
-};
-function svgIcon(paths, className = "dg-icon", viewBox = "0 0 16 16") {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", viewBox);
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", className);
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.5");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  for (const d of paths) {
-    const p = document.createElementNS(ns, "path");
-    p.setAttribute("d", d);
-    svg.append(p);
-  }
-  return svg;
-}
-const BOX_ICON_PATHS = [
-  "M8 1.8 13.6 4.8v6.4L8 14.2 2.4 11.2V4.8L8 1.8Z",
-  "M8 14.2V7.8",
-  "M13.6 4.8 8 7.8 2.4 4.8",
-  "M5.2 3.3 10.8 6.3",
-];
-const DOC_ICON_PATHS = [
-  "M3.5 2h6.5l3 3v9a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
-  "M9.5 2v3.5H13",
-];
-const WRENCH_ICON_PATHS = [
-  "M13.8 4.2a3.8 3.8 0 0 1-4.8 4.8l-4.6 4.6a1.3 1.3 0 0 1-1.9-1.9l4.6-4.6a3.8 3.8 0 0 1 4.8-4.8L9.6 4.5l1.9 1.9 2.3-2.2Z",
-];
-
-function postedStatusIcon(posted, deletionMark = false) {
-  const cls = deletionMark
-    ? "dg-status-icon is-deleted"
-    : posted ? "dg-status-icon is-posted" : "dg-status-icon is-draft";
-  const title = deletionMark
-    ? "Помечен на удаление"
-    : posted ? "Документ проведён" : "Документ не проведён";
-  const wrap = node("span", undefined, cls);
-  wrap.title = title;
-  wrap.setAttribute("aria-label", title);
-  if (deletionMark) {
-    wrap.append(svgIcon([
-      ...DOC_ICON_PATHS,
-      "M5.8 8.2l4.4 4.4",
-      "M10.2 8.2l-4.4 4.4",
-    ], "dg-status-svg"));
-  } else if (posted) {
-    wrap.append(svgIcon([
-      ...DOC_ICON_PATHS,
-      "M5.5 9.6l1.7 1.7 3.6-3.8",
-    ], "dg-status-svg"));
-  } else {
-    wrap.append(svgIcon(DOC_ICON_PATHS, "dg-status-svg"));
-  }
-  return wrap;
-}
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
   el.type = "button";
@@ -134,25 +29,6 @@ function input(type, value, onInput, required = false) {
   el.required = required;
   el.oninput = () => onInput(el.value);
   return el;
-}
-async function copyText(text) {
-  if (!text) return false;
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.append(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-      return true;
-    } catch { return false; }
-  }
 }
 async function api(purchasing, body, signal) {
   const signals = [AbortSignal.timeout(65000)];
@@ -177,54 +53,6 @@ function popup(title) {
   body.append(heading, message);
   document.body.append(dialog);
   return { dialog, body, message };
-}
-
-function dgConfirmDialog({ title = "Подтверждение", text, confirmLabel = "Подтвердить", cancelLabel = "Отмена", danger = false, alertOnly = false }) {
-  return new Promise((resolve) => {
-    const dialog = node("dialog", undefined, "dg-confirm-dialog");
-    const head = node("header", undefined, "dg-confirm-dialog__head");
-    const closeBtn = node("button", "×", "dg-confirm-dialog__close");
-    closeBtn.type = "button";
-    closeBtn.setAttribute("aria-label", "Закрыть");
-    head.append(node("h3", title, "dg-confirm-dialog__title"), closeBtn);
-
-    const body = node("div", text, "dg-confirm-dialog__body");
-    const actions = node("footer", undefined, "dg-confirm-dialog__actions");
-
-    let settled = false;
-    const finish = (answer) => {
-      if (settled) return;
-      settled = true;
-      if (dialog.open) dialog.close();
-      dialog.remove();
-      resolve(answer);
-    };
-
-    if (!alertOnly) {
-      const cancelBtn = node("button", cancelLabel, "dg-btn dg-btn--outline");
-      cancelBtn.type = "button";
-      cancelBtn.onclick = () => finish(false);
-      actions.append(cancelBtn);
-    }
-    const okBtn = node("button", confirmLabel, danger ? "dg-btn dg-btn--danger" : "dg-btn dg-btn--primary");
-    okBtn.type = "button";
-    okBtn.onclick = () => finish(true);
-    actions.append(okBtn);
-
-    closeBtn.onclick = () => finish(false);
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      finish(false);
-    });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) finish(false);
-    });
-    dialog.append(head, body, actions);
-    document.body.append(dialog);
-    dialog.showModal();
-    if (!alertOnly) actions.querySelector(".dg-btn--outline")?.focus();
-    else okBtn.focus();
-  });
 }
 
 export function stateButton(documentId, workOrder, archive, onSuccess, isBusy = () => false) {
@@ -576,156 +404,6 @@ export function createOrder(workOrder, onCreated) {
   dialog.showModal();
 }
 
-// --- Per-user column width persistence for Data Grid tables ---
-const DG_WIDTHS_PREFIX = "autoservice.dgWidths.v1";
-const DG_MIN_WIDTH = 44;
-const DG_MAX_WIDTH = 720;
-
-function dgStorageKey(tableId) {
-  const userId = window.aggregatorAuthState?.user?.id || "default";
-  return `${DG_WIDTHS_PREFIX}.${tableId}.${userId}`;
-}
-function loadDgWidths(tableId) {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(dgStorageKey(tableId)) || "null");
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      const n = Math.round(Number(v));
-      if (Number.isFinite(n) && n >= DG_MIN_WIDTH && n <= DG_MAX_WIDTH) out[k] = n;
-    }
-    return out;
-  } catch { return {}; }
-}
-function saveDgWidths(tableId, map) {
-  try {
-    if (!Object.keys(map).length) localStorage.removeItem(dgStorageKey(tableId));
-    else localStorage.setItem(dgStorageKey(tableId), JSON.stringify(map));
-  } catch { /* ignore */ }
-}
-
-function createDataGridTable(tableId, columns, extraClass = "") {
-  const tableEl = node("table", undefined, extraClass ? `dg-table ${extraClass}` : "dg-table");
-  const saved = loadDgWidths(tableId);
-  const colgroup = document.createElement("colgroup");
-  const colMap = new Map();
-  for (const col of columns) {
-    const colEl = document.createElement("col");
-    colEl.dataset.dgCol = col.key;
-    const w = saved[col.key] ?? col.width;
-    if (w) colEl.style.width = `${w}px`;
-    if (col.optional) colEl.dataset.dgOptional = "1";
-    colgroup.append(colEl);
-    colMap.set(col.key, colEl);
-  }
-  tableEl.append(colgroup);
-
-  const syncOptionalCols = (show) => {
-    tableEl.classList.toggle("dg-show-optional", show);
-    const curSaved = loadDgWidths(tableId);
-    for (const col of columns) {
-      if (!col.optional) continue;
-      const colEl = colMap.get(col.key);
-      if (!colEl) continue;
-      if (show) {
-        if (!colEl.isConnected) {
-          const nextSibling = columns.slice(columns.indexOf(col) + 1).map(c => colMap.get(c.key)).find(el => el?.isConnected);
-          if (nextSibling) colgroup.insertBefore(colEl, nextSibling);
-          else colgroup.append(colEl);
-        }
-        const w = curSaved[col.key] ?? col.width;
-        colEl.style.width = w ? `${w}px` : "";
-      } else {
-        colEl.remove();
-      }
-    }
-  };
-
-  const thead = tableEl.createTHead();
-  const hr = thead.insertRow();
-  columns.forEach((col) => {
-    const th = node("th", undefined, col.className || "");
-    th.scope = "col";
-    th.dataset.dgCol = col.key;
-    if (col.optional) th.dataset.dgOptional = "1";
-    if (col.align === "right") th.classList.add("dg-align-right");
-    else if (col.align === "center") th.classList.add("dg-align-center");
-
-    if (col.iconHeader === "box") {
-      th.title = col.label;
-      th.setAttribute("aria-label", col.label);
-      th.append(svgIcon(BOX_ICON_PATHS, "dg-head-icon"));
-    } else if (col.iconHeader) {
-      th.title = col.label;
-      th.setAttribute("aria-label", col.label);
-      th.append(svgIcon(DOC_ICON_PATHS, "dg-head-icon"));
-    } else {
-      th.append(node("span", col.label, "dg-th-label"));
-    }
-
-    if (col.resizable !== false) {
-      th.classList.add("dg-th-resizable");
-      const handle = node("span", undefined, "dg-col-resizer");
-      handle.setAttribute("aria-hidden", "true");
-      handle.title = "Потяните, чтобы изменить ширину. Двойной клик — сбросить.";
-      handle.addEventListener("dblclick", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const cur = loadDgWidths(tableId);
-        delete cur[col.key];
-        saveDgWidths(tableId, cur);
-        const c = colMap.get(col.key);
-        if (c) c.style.width = col.width ? `${col.width}px` : "";
-      });
-      handle.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const startX = e.clientX;
-        const startW = Math.max(DG_MIN_WIDTH, Math.round(th.getBoundingClientRect().width));
-        let curW = startW;
-        handle.classList.add("is-active");
-        tableEl.classList.add("is-resizing");
-        document.body.style.cursor = "col-resize";
-        document.body.style.userSelect = "none";
-        try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-        const onMove = (me) => {
-          curW = Math.min(DG_MAX_WIDTH, Math.max(DG_MIN_WIDTH, Math.round(startW + (me.clientX - startX))));
-          const c = colMap.get(col.key);
-          if (c) c.style.width = `${curW}px`;
-        };
-        const finish = () => {
-          handle.removeEventListener("pointermove", onMove);
-          handle.removeEventListener("pointerup", finish);
-          handle.removeEventListener("pointercancel", finish);
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", finish);
-          handle.classList.remove("is-active");
-          tableEl.classList.remove("is-resizing");
-          document.body.style.cursor = "";
-          document.body.style.userSelect = "";
-          try { handle.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-          const stored = loadDgWidths(tableId);
-          stored[col.key] = curW;
-          saveDgWidths(tableId, stored);
-        };
-        handle.addEventListener("pointermove", onMove);
-        handle.addEventListener("pointerup", finish);
-        handle.addEventListener("pointercancel", finish);
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", finish);
-      });
-      th.append(handle);
-    }
-    hr.append(th);
-  });
-
-  const tbody = tableEl.createTBody();
-  return { tableEl, tbody, syncOptionalCols };
-}
-
-const amount = value => Math.round(value * 100) / 100;
-
 let desktopReceiptsBridge = null;
 
 export function getDesktopReceipts() {
@@ -952,19 +630,6 @@ export function bootstrapReceipts(section) {
   footerLeft.append(countLabel, selChip, moreHint);
 
   const footerRight = node("div", undefined, "dg-footer__right");
-  const navCluster = node("div", undefined, "dg-nav-cluster");
-  navCluster.setAttribute("role", "group");
-  navCluster.setAttribute("aria-label", "Навигация по списку");
-  const makeNavBtn = (title, paths, onClick) => {
-    const b = node("button", undefined, "dg-nav-btn");
-    b.type = "button";
-    b.title = title;
-    b.setAttribute("aria-label", title);
-    b.disabled = true;
-    b.append(svgIcon(paths));
-    b.onclick = onClick;
-    return b;
-  };
   const selectAndScrollRow = (index, edge = "") => {
     if (!loadedItems.length) return;
     const clamped = Math.max(0, Math.min(loadedItems.length - 1, index));
@@ -986,27 +651,23 @@ export function bootstrapReceipts(section) {
     const curIdx = lastSelectedId ? loadedItems.findIndex(x => x.id === lastSelectedId) : (delta > 0 ? -1 : loadedItems.length);
     selectAndScrollRow((curIdx < 0 ? 0 : curIdx) + delta);
   };
-  const navTopBtn = makeNavBtn("В начало списка", ["M3.5 4h9", "M8 6.5 4.2 11.5h7.6Z"], () => {
-    if (inTailMode) {
-      void load(false, "", { selectEdge: "start" });
-      return;
-    }
-    selectAndScrollRow(0, "start");
+  const navClusterCtrl = createListNavCluster({
+    onTop: () => {
+      if (inTailMode) { void load(false, "", { selectEdge: "start" }); return; }
+      selectAndScrollRow(0, "start");
+    },
+    onUp: () => stepNav(-1),
+    onDown: () => stepNav(1),
+    onEnd: () => {
+      if (hasMore) { void load(false, "", { tail: true, selectEdge: "end" }); return; }
+      selectAndScrollRow(loadedItems.length - 1, "end");
+    },
   });
-  const navUpBtn = makeNavBtn("Строка вверх", ["M8 5 4.2 10.5h7.6Z"], () => stepNav(-1));
-  const navDownBtn = makeNavBtn("Строка вниз", ["M8 11 4.2 5.5h7.6Z"], () => stepNav(1));
-  const navEndBtn = makeNavBtn("В конец списка", ["M3.5 12h9", "M8 9.5 4.2 4.5h7.6Z"], () => {
-    if (hasMore) {
-      void load(false, "", { tail: true, selectEdge: "end" });
-      return;
-    }
-    selectAndScrollRow(loadedItems.length - 1, "end");
-  });
-  navCluster.append(navTopBtn, navUpBtn, navDownBtn, navEndBtn);
+  navClusterCtrl.setDisabled(true);
 
   const sumLabel = node("span", "Итого по списку:", "dg-footer__sum-label");
   const sumValue = node("strong", "0,00 ₽", "dg-footer__sum-value");
-  footerRight.append(navCluster, sumLabel, sumValue);
+  footerRight.append(navClusterCtrl.el, sumLabel, sumValue);
   listFooter.append(footerLeft, footerRight);
 
   const tablePane = node("div", undefined, "dg-table-pane");
@@ -1637,11 +1298,7 @@ export function bootstrapReceipts(section) {
     sumValue.textContent = `${money.format(minor / 100)} ₽`;
     moreHint.hidden = !hasMore && !inTailMode;
     moreHint.textContent = inTailMode ? "Показан конец списка · нажмите ⇤ для возврата в начало" : "Листайте вниз для автоподгрузки";
-    const empty = loadedItems.length === 0;
-    navTopBtn.disabled = empty;
-    navUpBtn.disabled = empty;
-    navDownBtn.disabled = empty;
-    navEndBtn.disabled = empty;
+    navClusterCtrl.setDisabled(loadedItems.length === 0);
   }
 
   function updateReceiptRowVisuals(row, item) {
@@ -1992,14 +1649,11 @@ export function bootstrapReceipts(section) {
     const selectedRows = new Set();
     let selectedRowRef = null;
     let rowCtxActiveRow = null;
-    const rowCtxMenu = node("div", undefined, "dg-ctx-menu");
-    rowCtxMenu.setAttribute("role", "menu");
-    rowCtxMenu.hidden = true;
+    const rowCtxCtrl = createContextMenu();
+    const rowCtxMenu = rowCtxCtrl.el;
     const closeRowCtxMenu = () => {
-      if (rowCtxMenu.hidden) return;
-      rowCtxMenu.hidden = true;
+      rowCtxCtrl.close();
       rowCtxActiveRow = null;
-      rowCtxMenu.replaceChildren();
     };
     const model = saved.document ?? {
       date: localDate(),
@@ -2615,39 +2269,7 @@ export function bootstrapReceipts(section) {
         });
       }
 
-      const frag = document.createDocumentFragment();
-      for (const entry of items) {
-        if (entry.divider) {
-          frag.append(node("div", undefined, "dg-ctx-menu__divider"));
-          continue;
-        }
-        const btn = node("button", undefined, `dg-ctx-menu__item${entry.danger ? " is-danger" : ""}`);
-        btn.type = "button";
-        btn.setAttribute("role", "menuitem");
-        btn.disabled = Boolean(entry.disabled);
-        btn.append(
-          svgIcon(entry.icon, "dg-ctx-menu__icon"),
-          node("span", entry.label, "dg-ctx-menu__label"),
-          ...(entry.kbd ? [node("span", entry.kbd, "dg-ctx-menu__kbd")] : []),
-        );
-        btn.onclick = () => {
-          closeRowCtxMenu();
-          entry.run();
-        };
-        frag.append(btn);
-      }
-      rowCtxMenu.replaceChildren(frag);
-      rowCtxMenu.hidden = false;
-      rowCtxMenu.style.left = `${event.clientX}px`;
-      rowCtxMenu.style.top = `${event.clientY}px`;
-      requestAnimationFrame(() => {
-        if (rowCtxMenu.hidden) return;
-        const mr = rowCtxMenu.getBoundingClientRect();
-        const x = Math.max(8, Math.min(event.clientX, window.innerWidth - mr.width - 8));
-        const y = Math.max(8, Math.min(event.clientY, window.innerHeight - mr.height - 8));
-        rowCtxMenu.style.left = `${x}px`;
-        rowCtxMenu.style.top = `${y}px`;
-      });
+      rowCtxCtrl.open(event, items);
     };
 
     const resolveTargetRow = () => {
@@ -3776,14 +3398,9 @@ export function bootstrapReceipts(section) {
     okBtn.type = "button";
     actions.append(selHint, refreshBtn, okBtn);
 
-    const relCtxMenu = node("div", undefined, "dg-ctx-menu");
-    relCtxMenu.setAttribute("role", "menu");
-    relCtxMenu.hidden = true;
-    const closeRelCtx = () => {
-      if (relCtxMenu.hidden) return;
-      relCtxMenu.hidden = true;
-      relCtxMenu.replaceChildren();
-    };
+    const relCtxCtrl = createContextMenu();
+    const relCtxMenu = relCtxCtrl.el;
+    const closeRelCtx = () => relCtxCtrl.close();
 
     let relItems = [];
     const relSelected = new Set();
@@ -3982,33 +3599,7 @@ export function bootstrapReceipts(section) {
           run: () => { void loadRelTree(); },
         },
       ];
-      const frag = document.createDocumentFragment();
-      for (const entry of menuItems) {
-        if (entry.divider) { frag.append(node("div", undefined, "dg-ctx-menu__divider")); continue; }
-        const btn = node("button", undefined, `dg-ctx-menu__item${entry.danger ? " is-danger" : ""}`);
-        btn.type = "button";
-        btn.setAttribute("role", "menuitem");
-        btn.disabled = Boolean(entry.disabled);
-        btn.append(
-          svgIcon(entry.icon, "dg-ctx-menu__icon"),
-          node("span", entry.label, "dg-ctx-menu__label"),
-          ...(entry.kbd ? [node("span", entry.kbd, "dg-ctx-menu__kbd")] : []),
-        );
-        btn.onclick = () => { closeRelCtx(); entry.run(); };
-        frag.append(btn);
-      }
-      relCtxMenu.replaceChildren(frag);
-      relCtxMenu.hidden = false;
-      relCtxMenu.style.left = `${event.clientX}px`;
-      relCtxMenu.style.top = `${event.clientY}px`;
-      requestAnimationFrame(() => {
-        if (relCtxMenu.hidden) return;
-        const mr = relCtxMenu.getBoundingClientRect();
-        const x = Math.max(8, Math.min(event.clientX, window.innerWidth - mr.width - 8));
-        const y = Math.max(8, Math.min(event.clientY, window.innerHeight - mr.height - 8));
-        relCtxMenu.style.left = `${x}px`;
-        relCtxMenu.style.top = `${y}px`;
-      });
+      relCtxCtrl.open(event, menuItems);
     };
 
     const onRelKeyDown = (e) => {
@@ -4418,126 +4009,23 @@ export function bootstrapReceipts(section) {
       return includeHidden ? ordered : ordered.filter(pt => pt.isPurchase || !hiddenSet.has(pt.id));
     };
 
-    const openColumnOrderDialog = () => {
-      const dialog = node("dialog", undefined, "dg-confirm-dialog dg-col-order-dialog");
-      const head = node("header", undefined, "dg-confirm-dialog__head");
-      const closeBtn = node("button", "×", "dg-confirm-dialog__close");
-      closeBtn.type = "button";
-      closeBtn.setAttribute("aria-label", "Закрыть");
-      head.append(node("h3", "Порядок колонок с видами цен", "dg-confirm-dialog__title"), closeBtn);
-
-      let working = getOrderedPriceTypes(true).map(pt => ({ ...pt }));
-      const hiddenSet = new Set(priceColPrefs.hidden);
-      let selectedId = working[0]?.id || "";
-      let searchVal = "";
-
-      const tools = node("div", undefined, "dg-col-order-tools");
-      const upBtn = node("button", "↑", "dg-btn dg-btn--outline dg-col-order-icon");
-      upBtn.type = "button";
-      upBtn.title = "Переместить выше";
-      const downBtn = node("button", "↓", "dg-btn dg-btn--outline dg-col-order-icon");
-      downBtn.type = "button";
-      downBtn.title = "Переместить ниже";
-      const sortAscBtn = node("button", "А→Я", "dg-btn dg-btn--outline dg-col-order-sort");
-      sortAscBtn.type = "button";
-      sortAscBtn.title = "Сортировать по возрастанию";
-      const sortDescBtn = node("button", "Я→А", "dg-btn dg-btn--outline dg-col-order-sort");
-      sortDescBtn.type = "button";
-      sortDescBtn.title = "Сортировать по убыванию";
-      const searchEl = input("search", "", v => { searchVal = v; renderList(); });
-      searchEl.placeholder = "Поиск вида цены…";
-      searchEl.className = "dg-col-order-search";
-      tools.append(upBtn, downBtn, sortAscBtn, sortDescBtn, searchEl);
-
-      const listWrap = node("div", undefined, "dg-col-order-list");
-      const renderList = () => {
-        const q = searchVal.trim().toLocaleLowerCase("ru-RU");
-        const shown = q ? working.filter(pt => pt.name.toLocaleLowerCase("ru-RU").includes(q)) : working;
-        const frag = document.createDocumentFragment();
-        for (const pt of shown) {
-          const item = node("div", undefined, `dg-col-order-item${pt.id === selectedId ? " is-selected" : ""}`);
-          item.onclick = (e) => {
-            if (e.target.tagName === "INPUT") return;
-            selectedId = pt.id;
-            renderList();
-          };
-          const chk = document.createElement("input");
-          chk.type = "checkbox";
-          chk.checked = pt.isPurchase || !hiddenSet.has(pt.id);
-          chk.disabled = Boolean(pt.isPurchase);
-          chk.setAttribute("aria-label", `Показывать колонку ${pt.name}`);
-          chk.onchange = () => {
-            if (pt.isPurchase) return;
-            if (chk.checked) hiddenSet.delete(pt.id);
-            else hiddenSet.add(pt.id);
-          };
-          const lbl = node("span", pt.name, "dg-col-order-item__name");
-          item.append(chk, lbl);
-          if (pt.isPurchase) item.append(node("span", "Базовая", "dg-col-order-item__tag"));
-          frag.append(item);
-        }
-        listWrap.replaceChildren(frag);
-        const idx = working.findIndex(pt => pt.id === selectedId);
-        upBtn.disabled = Boolean(q) || idx <= 0;
-        downBtn.disabled = Boolean(q) || idx < 0 || idx >= working.length - 1;
-      };
-      const moveSelected = (delta) => {
-        const idx = working.findIndex(pt => pt.id === selectedId);
-        const target = idx + delta;
-        if (idx < 0 || target < 0 || target >= working.length) return;
-        const tmp = working[idx];
-        working[idx] = working[target];
-        working[target] = tmp;
-        renderList();
-      };
-      upBtn.onclick = () => moveSelected(-1);
-      downBtn.onclick = () => moveSelected(1);
-      sortAscBtn.onclick = () => {
-        working.sort((a, b) => a.name.localeCompare(b.name, "ru"));
-        renderList();
-      };
-      sortDescBtn.onclick = () => {
-        working.sort((a, b) => b.name.localeCompare(a.name, "ru"));
-        renderList();
-      };
-
-      const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-col-order-footer");
-      const resetBtn = node("button", "По умолчанию", "dg-btn dg-btn--ghost");
-      resetBtn.type = "button";
-      resetBtn.onclick = () => {
-        working = model.priceTypes.map(pt => ({ ...pt }));
-        hiddenSet.clear();
-        selectedId = working[0]?.id || "";
-        renderList();
-      };
-      const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
-      cancelBtn.type = "button";
-      const okBtn = node("button", "ОК", "dg-btn dg-btn--primary");
-      okBtn.type = "button";
-      const finish = () => {
-        if (dialog.open) dialog.close();
-        dialog.remove();
-      };
-      okBtn.onclick = () => {
-        priceColPrefs = { order: working.map(pt => pt.id), hidden: [...hiddenSet] };
+    const openPriceColumnOrder = () => openColumnOrderDialog({
+      title: "Порядок колонок с видами цен",
+      items: getOrderedPriceTypes(true).map(pt => ({ id: pt.id, name: pt.name, locked: pt.isPurchase })),
+      defaultItems: model.priceTypes.map(pt => ({ id: pt.id, name: pt.name, locked: pt.isPurchase })),
+      hiddenIds: priceColPrefs.hidden,
+      searchPlaceholder: "Поиск вида цены…",
+      lockedTag: "Базовая",
+      onApply(next) {
+        priceColPrefs = next;
         savePriceColPrefs(priceColPrefs);
-        finish();
         paintPriceTable();
-      };
-      closeBtn.onclick = finish;
-      cancelBtn.onclick = finish;
-      dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
-      dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
-      actions.append(resetBtn, cancelBtn, okBtn);
-      dialog.append(head, tools, listWrap, actions);
-      document.body.append(dialog);
-      renderList();
-      dialog.showModal();
-    };
+      },
+    });
 
     const colOrderBtn = node("button", "Порядок колонок", "dg-btn dg-btn--outline");
     colOrderBtn.type = "button";
-    colOrderBtn.onclick = openColumnOrderDialog;
+    colOrderBtn.onclick = openPriceColumnOrder;
     const priceToolbarActions = node("div", undefined, "dg-panel-toolbar__actions");
     priceToolbarActions.append(colOrderBtn);
     panelToolbar.append(filterWrap, priceToolbarActions);
