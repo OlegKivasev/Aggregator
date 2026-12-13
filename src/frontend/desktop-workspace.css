@@ -844,6 +844,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   /* Flush full-bleed forms (zero outer border-radius, zero outer floating margin) */
   html.desktop-workspace #nomenclature-function,
   html.desktop-workspace #purchasing-function,
+  html.desktop-workspace #receipts-function,
+  html.desktop-workspace #brands-function,
   html.desktop-workspace #customers-function,
   html.desktop-workspace #repairs-function,
   html.desktop-workspace #sales-function,

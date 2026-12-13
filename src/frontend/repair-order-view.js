@@ -1,3 +1,4 @@
+import { stateButton } from "./documents.js";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=1";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
@@ -634,6 +635,22 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const renderStatusBar = (view, card, canChangeStatus) => {
+    if (view.statusSource === "oneC" && view.canChangeStatus) {
+      statusBar.hidden = false;
+      statusConfirm.hidden = true;
+      statusFeedback.textContent = "";
+      const change = stateButton(card.documentId, view.documentType === "workOrder", false, forceClose,
+        () => view.editor?.isDirty() || view.editor?.isSaving());
+      change.className = "repair-header-edit";
+      statusActions.replaceChildren(change);
+      if (isDesktopRepair() && view.canEditHeader) {
+        const edit = element("button", "Изменить реквизиты", "repair-header-edit");
+        edit.type = "button";
+        edit.onclick = () => openRepairHeader(view, draft => setHeaderDraft(view, draft));
+        statusActions.append(edit);
+      }
+      return;
+    }
     if (isDesktopRepair()) {
       statusActions.replaceChildren();
       statusConfirm.hidden = true;
@@ -877,7 +894,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         key: "name",
         label: "Наименование",
         value: (row) => {
-          const url = cardUrl?.({ id: row.productId });
+          const url = !row.temporary && row.productId && cardUrl?.({ id: row.productId });
           const name = url ? productCardButton(row, url) : row.name;
           if (data.hideArticles || !row.article) return name;
           const actions = productRowActions(row, productPricing?.available() ? (article) => {
@@ -917,6 +934,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           }
           return text;
         },
+        decorateCell: (cell, row) => {
+          if (row.priceFromSupplierOrder === true) {
+            cell.classList.add("order-supplier-price-cell");
+            cell.title = "Цена из заказа поставщика";
+          }
+        },
         className: "repair-order-numeric repair-order-price",
       },
       ...(!isOrder ? [{
@@ -953,6 +976,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: editor?.isAdmin ? "repair-order-numeric repair-order-discount-col" : "repair-order-numeric repair-order-extra",
         showOnMobile: (row) => Boolean(editor?.isAdmin) || hasDiscount(row),
       }] : []),
+      {
+        key: "noWriteOff", label: "Не списывать", className: "doc-flag", value: row => row.noWriteOff || row.temporary ? "✓" : "—",
+      },
+      {
+        key: "noAccounting", label: "Не учитывать", className: "doc-flag", value: row => row.noAccounting ? "✓" : "—",
+      },
+      ...(data.vat ? [{ key: "tax", label: "НДС", className: "repair-order-numeric", value: row => tableMoney.format(row.tax || 0) }] : []),
       {
         key: "total",
         label: "Сумма",
@@ -1094,6 +1124,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         value: (row) => number.format(row.multiplier),
         className: "repair-order-numeric repair-order-quantity",
       }] : []),
+      ...(view.data.vat ? [{ key: "tax", label: "НДС", value: row => tableMoney.format(row.tax || 0), className: "repair-order-numeric" }] : []),
       { key: "total", label: "Сумма", value: (row) => tableMoney.format(row.total), className: "repair-order-line-total" },
       {
         key: "seller",
@@ -1455,6 +1486,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.documentType = documentType;
     view.canOpenProductCards = canOpenProductCards;
     view.canChangeStatus = canChangeStatus;
+    view.statusSource = options.statusSource;
     view.canEditHeader = documentType === "workOrder" && options.canEditHeader === true && canEditPermanent;
     view.headerDraft = null;
     view.canOpenCustomers = canOpenCustomers;
@@ -1465,6 +1497,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       documentId: card.documentId,
       documentNumber: card.number || "",
       documentType,
+      taxSettings: data,
       hideArticles: data.hideArticles === true,
       canEditPermanent,
       canEditDrafts,
@@ -1579,6 +1612,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         documentType: "workOrder",
         canOpenProductCards: refresh.canOpenProductCards === true,
         canChangeStatus: refresh.canChangeStatus === true,
+        statusSource: refresh.statusSource,
         canEditHeader: refresh.canEditHeader === true,
         canOpenCustomers: refresh.canOpenCustomers === true,
         canEditPermanent: refresh.canEditPermanent === true,
@@ -1625,14 +1659,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const orderCard = {
         ...view.card,
         ...payload.card,
-        counterpartyName: payload.card?.isLegalEntity ? payload.card?.customerName : undefined,
-        vehicleName: payload.card?.contractName || payload.card?.customerName || "",
+        counterpartyName: payload.card?.counterpartyName || (payload.card?.isLegalEntity ? payload.card?.customerName : undefined),
+        vehicleName: payload.card?.vehicleName || payload.card?.contractName || payload.card?.customerName || "",
       };
       render(view, orderCard, payload.details, {
         requestId: null,
         documentType: payload.documentType === "workOrder" ? "workOrder" : "order",
         canOpenProductCards: payload.canOpenProductCards === true,
-        canChangeStatus: false,
+        canChangeStatus: payload.canChangeStatus === true,
+        statusSource: payload.statusSource,
+        canEditHeader: payload.canEditHeader === true,
         canOpenCustomers: payload.canOpenCustomers === true,
         canEditPermanent: payload.canEditPermanent === true,
         canEditDrafts: payload.canEditDrafts === true,
@@ -1752,6 +1788,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     current = view;
     mountDialogForCurrentMode();
     hydrateDialogFromView(view);
+    if (view.stale && !view.editor?.hasUnsavedChanges?.()) {
+      view.stale = false;
+      if (view.documentType === "order") void loadCustomerOrder(view);
+      else void load(view);
+    }
     const tabMode = showDialogForCurrentMode();
     if (tabMode) {
       requestAnimationFrame(() => window.scrollTo({ top: view.scrollTop || 0, behavior: "instant" }));
@@ -1835,6 +1876,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!current) return;
     if (current.documentType === "order") void loadCustomerOrder(current);
     else void load(current);
+  });
+  document.addEventListener("aggregator-orders-refresh", (event) => {
+    const docId = event?.detail?.documentId;
+    if (!docId) return;
+    if (current?.card?.documentId === docId) {
+      if (!current.editor?.hasUnsavedChanges?.()) {
+        if (current.documentType === "order") void loadCustomerOrder(current);
+        else void load(current);
+      }
+      return;
+    }
+    const suspended = suspendedOrders.get(docId);
+    if (suspended) suspended.stale = true;
   });
   document.addEventListener("keydown", (event) => {
     if (!dialog.open || !current?.editor?.canEdit) return;

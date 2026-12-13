@@ -3,17 +3,97 @@ import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
 import { parseStockDetails, type StockDetails } from "../nomenclature/stock-details.ts";
 
 export const supplierOrdersPageSize = 50;
-const sortFields = ["date", "number", "supplier", "buyer", "amount"] as const;
+const sortFields = ["receiptStatus", "posted", "date", "number", "state", "supplier", "buyer", "amount", "expectedDate"] as const;
+const completionFilters = ["all", "active", "completed"] as const;
+const receiptStatuses = ["none", "partial", "full", "empty"] as const;
 type SortField = typeof sortFields[number];
 type SortDirection = "asc" | "desc";
 type SortValue = string | number | null;
+export type CompletionFilter = typeof completionFilters[number];
+export type ReceiptStatus = typeof receiptStatuses[number];
+
+export interface SupplierOrderStateOption { id: string; name: string; completed: boolean }
+export interface SupplierOrderVatRate { id: string; name: string; rate: number; calc: boolean; exempt: boolean }
+
+export interface SaveSupplierOrderRowInput {
+  productId: string;
+  quantity: number;
+  price?: number | null;
+  vatRateId?: string;
+  returnDays?: number | null;
+  expectedDate?: string | null;
+  cancelled?: boolean;
+}
+
+export interface SaveSupplierOrderInput {
+  orderId: string;
+  version: string;
+  date: string;
+  stateId: string;
+  partyId: string;
+  contractId: string;
+  customerOrderId: string;
+  organizationId: string;
+  warehouseId: string;
+  incomingNumber: string;
+  incomingDate: string;
+  comment: string;
+  vat: boolean;
+  vatIncluded: boolean;
+  post: boolean;
+  rows: SaveSupplierOrderRowInput[];
+}
+
+export interface SupplierOrderImportPrepareItem {
+  article: string;
+  brand: string;
+  title: string;
+  quantity: number;
+  price: number;
+  deliveryDate: string;
+  returnDays: number;
+}
+export interface SupplierOrderImportPrepareOrder {
+  id: string;
+  number: string;
+  sourceOrderNumber: string;
+  supplier: string;
+  counterpartyId: string;
+  items: SupplierOrderImportPrepareItem[];
+}
+export interface SupplierOrderImportCommitItem extends SupplierOrderImportPrepareItem {
+  productId: string;
+  name: string;
+}
+export interface SupplierOrderImportCommitOrder {
+  id: string;
+  number: string;
+  sourceOrderNumber: string;
+  supplier: string;
+  counterpartyId: string;
+  customerOrderId: string;
+  items: SupplierOrderImportCommitItem[];
+}
 
 interface SupplierOrdersCursor { date: string; id: string }
-interface ListOptions { sort: SortField; direction: SortDirection; query: string }
+interface ListOptions {
+  sort: SortField;
+  direction: SortDirection;
+  query: string;
+  completion?: CompletionFilter;
+  from?: string;
+  to?: string;
+}
 export type SupplierOrdersRequest =
   | { view: "list"; after: SupplierOrdersCursor | null }
   | ({ view: "listPage"; after: { id: string; value: SortValue } | null } & ListOptions)
   | { view: "order"; id: string }
+  | { view: "newOrder" }
+  | ({ view: "saveOrder"; userId: string | null; userName: string; actionId: string } & SaveSupplierOrderInput)
+  | { view: "prepareReceipt"; id: string }
+  | { view: "reconcileData"; from: string; to: string; counterpartyIds: string[] }
+  | { view: "importPrepare"; orders: SupplierOrderImportPrepareOrder[] }
+  | { view: "importCommit"; orders: SupplierOrderImportCommitOrder[]; userId: string | null; userName: string; actionId: string }
   | { view: "counterparties"; query: string; id: string | null }
   | { view: "users" }
   | { view: "addProduct"; orderId: string; productId: string; quantity: number; price?: number | null; returnDays?: number | null; expectedDate?: string | null; returnOrder?: boolean; userId: string | null; userName: string; actionId: string }
@@ -31,6 +111,12 @@ interface Summary extends SupplierOrdersCursor {
   amount: number | null;
   currency: string;
   market?: boolean;
+  posted?: boolean;
+  deletionMark?: boolean;
+  state?: string;
+  expectedDate?: string;
+  completed?: boolean;
+  receiptStatus?: ReceiptStatus;
 }
 interface Product {
   name: string;
@@ -45,10 +131,45 @@ export interface OrderProduct extends Product {
   receipt: string;
   price: number | null;
   amount: number | null;
+  tax?: number;
+  total?: number | null;
+  vatRateId?: string;
+  vatRateName?: string;
+  vatCalc?: boolean;
+  rate?: number;
   returnDays: number;
   expectedDate: string | null;
+  cancelled?: boolean;
 }
-export type SupplierOrderDetails = Summary & { market: boolean; contract: string; products: OrderProduct[] };
+export type SupplierOrderDetails = Summary & {
+  market: boolean;
+  contract: string;
+  contractName?: string;
+  partyId?: string;
+  contractId?: string;
+  stateId?: string;
+  states?: SupplierOrderStateOption[];
+  customerOrderId?: string;
+  customerOrderKind?: string;
+  organizationId?: string;
+  organization?: string;
+  warehouseId?: string;
+  warehouse?: string;
+  incomingNumber?: string;
+  incomingDate?: string;
+  comment?: string;
+  baseDocId?: string;
+  baseDocTitle?: string;
+  baseDocKind?: string;
+  vat?: boolean;
+  vatIncluded?: boolean;
+  vatRates?: SupplierOrderVatRate[];
+  fixedReturnDays?: number;
+  taxTotal?: number;
+  editable?: boolean;
+  version?: string;
+  products: OrderProduct[];
+};
 export interface SupplierOrderSearchProduct {
   id: string;
   name: string;
@@ -59,6 +180,27 @@ export type SupplierOrdersResult =
   | { view: "list"; orders: Summary[]; hasMore: boolean }
   | { view: "listPage"; orders: Summary[]; hasMore: boolean; lastValue?: SortValue }
   | { view: "order"; id: string; order: SupplierOrderDetails | null }
+  | {
+    view: "newOrder";
+    date: string;
+    organizationId: string;
+    organization: string;
+    warehouseId: string;
+    warehouse: string;
+    stateId: string;
+    state: string;
+    states: SupplierOrderStateOption[];
+    vatRates: SupplierOrderVatRate[];
+  }
+  | { view: "saveOrder"; orderId: string; ok: boolean; posted: boolean; warning: string; error: string; order?: SupplierOrderDetails | null }
+  | { view: "prepareReceipt"; receipt: Record<string, unknown> }
+  | {
+    view: "reconcileData";
+    documentCount: number;
+    counterparties: { id: string; name: string; items: { article: string; brand: string; title: string; quantity: number; brandAliases: string }[] }[];
+  }
+  | { view: "importPrepare"; orders: Record<string, unknown>[]; alreadyCreatedIds: string[] }
+  | { view: "importCommit"; created: { id: string; number: string }[]; alreadyExistedCount: number; importedIds: string[] }
   | { view: "counterparties"; counterparties: SupplierCounterparty[] }
   | { view: "users"; users: OneCUser[] }
   | { view: "addProduct"; orderId: string; productId: string; added: boolean; posted: boolean; orderNumber: string; quantity: number; warning: string; error: string; order?: SupplierOrderDetails | null }
@@ -186,15 +328,40 @@ function dateTime(value: unknown): string {
 
 export function parseSupplierOrdersRequest(pathname: string, search: URLSearchParams): Extract<SupplierOrdersRequest, { view: "list" | "listPage" | "order" }> {
   if (pathname === "/api/purchasing/supplier-orders") {
-    if ([...search.keys()].some((key) => !["after", "sort", "direction", "q"].includes(key) || search.getAll(key).length > 1)) throw invalid();
+    if ([...search.keys()].some((key) => !["after", "sort", "direction", "q", "completion", "from", "to"].includes(key) || search.getAll(key).length > 1)) throw invalid();
     const sort = search.get("sort") ?? "date";
     const direction = search.get("direction") ?? (sort === "date" ? "desc" : "asc");
     if (!sortFields.includes(sort as SortField) || direction !== "asc" && direction !== "desc") throw invalid();
     const query = text(search.get("q") ?? "", 100).normalize("NFC").replace(/\s+/g, " ").toLocaleLowerCase("ru-RU");
     if (query.length > 100) throw invalid();
+    const completionRaw = search.get("completion");
+    let completion: CompletionFilter | undefined;
+    if (completionRaw !== null && completionRaw !== "") {
+      if (!completionFilters.includes(completionRaw as CompletionFilter)) throw invalid();
+      completion = completionRaw as CompletionFilter;
+    }
+    const fromRaw = search.get("from");
+    let from: string | undefined;
+    if (fromRaw !== null && fromRaw !== "") {
+      if (!validCalendarDate(fromRaw)) throw invalid();
+      from = fromRaw;
+    }
+    const toRaw = search.get("to");
+    let to: string | undefined;
+    if (toRaw !== null && toRaw !== "") {
+      if (!validCalendarDate(toRaw)) throw invalid();
+      to = toRaw;
+    }
     const cursor = search.get("after");
-    if (query || sort !== "date" || direction !== "desc") {
-      const options: ListOptions = { sort: sort as SortField, direction, query };
+    if (query || sort !== "date" || direction !== "desc" || completion !== undefined || from !== undefined || to !== undefined) {
+      const options: ListOptions = {
+        sort: sort as SortField,
+        direction,
+        query,
+        ...(completion !== undefined ? { completion } : {}),
+        ...(from !== undefined ? { from } : {}),
+        ...(to !== undefined ? { to } : {}),
+      };
       return { view: "listPage", ...options, after: cursor === null ? null : decodeCursor(cursor, options) };
     }
     if (cursor === null) return { view: "list", after: null };
@@ -210,17 +377,30 @@ export function parseSupplierOrdersRequest(pathname: string, search: URLSearchPa
 
 function validateSortValue(value: unknown, field: SortField): SortValue {
   if (field === "date") return dateTime(value);
+  if (field === "expectedDate") {
+    if (value === "") return "";
+    if (typeof value !== "string" || !validCalendarDate(value)) throw invalid();
+    return value;
+  }
+  if (field === "posted" || field === "receiptStatus") {
+    const n = number(value);
+    if (!Number.isSafeInteger(n) || n < 0 || n > 3) throw invalid();
+    return n;
+  }
   if (field === "amount") return optionalNumber(value);
   if (typeof value !== "string" || value.length > (field === "number" ? 32 : 500) || value.includes("\0")) throw invalid();
   // Text keys keep the original database collation and whitespace.
   return value;
 }
 
-function decodeCursor(cursor: string, { sort, direction, query }: ListOptions) {
+function decodeCursor(cursor: string, { sort, direction, query, completion, from, to }: ListOptions) {
   if (!/^[\w-]{1,6200}$/.test(cursor)) throw invalid();
   let values: unknown;
   try { values = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { throw invalid(); }
-  if (!Array.isArray(values) || values.length !== 5 || values[0] !== sort || values[1] !== direction || values[2] !== query) throw invalid();
+  const hasFilters = completion !== undefined || from !== undefined || to !== undefined;
+  const expectedLen = hasFilters ? 8 : 5;
+  if (!Array.isArray(values) || values.length !== expectedLen || values[0] !== sort || values[1] !== direction || values[2] !== query) throw invalid();
+  if (hasFilters && (values[5] !== (completion ?? "") || values[6] !== (from ?? "") || values[7] !== (to ?? ""))) throw invalid();
   return { id: parseUuid(values[3]), value: validateSortValue(values[4], sort) };
 }
 
@@ -229,13 +409,18 @@ export function supplierListCursor(read: Extract<SupplierOrdersRequest, { view: 
   const last = result.orders.at(-1);
   if (!result.hasMore || !last) return null;
   if (read.view === "list" || result.view === "list") return `${last.date}.${last.id}`;
-  return Buffer.from(JSON.stringify([read.sort, read.direction, read.query, last.id, result.lastValue])).toString("base64url");
+  const hasFilters = read.completion !== undefined || read.from !== undefined || read.to !== undefined;
+  const payload = hasFilters
+    ? [read.sort, read.direction, read.query, last.id, result.lastValue, read.completion ?? "", read.from ?? "", read.to ?? ""]
+    : [read.sort, read.direction, read.query, last.id, result.lastValue];
+  return Buffer.from(JSON.stringify(payload)).toString("base64url");
 }
 
 export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, result: SupplierOrdersResult): void {
   if (read.view !== result.view) throw invalid();
-  if (read.view === "users" && result.view === "users") return;
-  if (read.view === "searchProducts" && result.view === "searchProducts") return;
+  if (read.view === "users" || read.view === "searchProducts" || read.view === "newOrder"
+    || read.view === "prepareReceipt" || read.view === "reconcileData"
+    || read.view === "importPrepare" || read.view === "importCommit" || read.view === "saveOrder") return;
   if (read.view === "addProduct" && result.view === "addProduct") {
     if (read.orderId !== result.orderId || read.productId !== result.productId) throw invalid();
     return;
@@ -253,10 +438,8 @@ export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, resu
     if (read.id !== result.id) throw invalid();
     return;
   }
-  if (read.view === "order" || result.view === "order" || read.view === "counterparties" || result.view === "counterparties"
-    || read.view === "users" || result.view === "users" || read.view === "addProduct" || result.view === "addProduct"
-    || read.view === "updateProduct" || result.view === "updateProduct" || read.view === "removeProduct" || result.view === "removeProduct"
-    || read.view === "searchProducts" || result.view === "searchProducts") return;
+  if (read.view !== "list" && read.view !== "listPage") return;
+  if (result.view !== "list" && result.view !== "listPage") return;
   const afterId = read.after?.id;
   if (afterId && result.orders.some((order) => order.id === afterId)) throw invalid();
   const previousDate = read.view === "list" ? read.after?.date : undefined;
@@ -284,12 +467,190 @@ function number(value: unknown): number {
 }
 const optionalNumber = (value: unknown) => value === null ? null : number(value);
 
-const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency", "market"];
+const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency", "market", "posted", "deletionMark", "state", "expectedDate", "completed", "receiptStatus"];
 function summary(item: Record<string, unknown>): Summary {
   if (item.market !== undefined && typeof item.market !== "boolean") throw invalid();
-  return { id: parseUuid(item.id), number: text(item.number, 32), date: dateTime(item.date),
-    supplier: text(item.supplier, 500), buyer: text(item.buyer, 500), amount: optionalNumber(item.amount),
-    currency: text(item.currency, 3), ...(typeof item.market === "boolean" ? { market: item.market } : {}) };
+  if (item.posted !== undefined && typeof item.posted !== "boolean") throw invalid();
+  if (item.deletionMark !== undefined && typeof item.deletionMark !== "boolean") throw invalid();
+  if (item.completed !== undefined && typeof item.completed !== "boolean") throw invalid();
+  let receiptStatus: ReceiptStatus | undefined;
+  if (item.receiptStatus !== undefined) {
+    if (typeof item.receiptStatus !== "string" || !receiptStatuses.includes(item.receiptStatus as ReceiptStatus)) throw invalid();
+    receiptStatus = item.receiptStatus as ReceiptStatus;
+  }
+  const state = item.state === undefined ? undefined : text(item.state, 100);
+  const expectedDate = item.expectedDate === undefined || item.expectedDate === ""
+    ? (item.expectedDate === "" ? "" : undefined)
+    : (() => {
+      if (typeof item.expectedDate !== "string" || !validCalendarDate(item.expectedDate)) throw invalid();
+      return item.expectedDate;
+    })();
+  return {
+    id: parseUuid(item.id),
+    number: text(item.number, 32),
+    date: dateTime(item.date),
+    supplier: text(item.supplier, 500),
+    buyer: text(item.buyer, 500),
+    amount: optionalNumber(item.amount),
+    currency: text(item.currency, 3),
+    ...(typeof item.market === "boolean" ? { market: item.market } : {}),
+    ...(typeof item.posted === "boolean" ? { posted: item.posted } : {}),
+    ...(typeof item.deletionMark === "boolean" ? { deletionMark: item.deletionMark } : {}),
+    ...(typeof item.completed === "boolean" ? { completed: item.completed } : {}),
+    ...(receiptStatus === undefined ? {} : { receiptStatus }),
+    ...(state === undefined ? {} : { state }),
+    ...(expectedDate === undefined ? {} : { expectedDate }),
+  };
+}
+
+function parseStatesList(raw: unknown): SupplierOrderStateOption[] {
+  if (!Array.isArray(raw) || raw.length > 100) throw invalid();
+  return raw.map((entry) => {
+    const x = objectFields(entry, ["id", "name", "completed"]);
+    if (typeof x.completed !== "boolean") throw invalid();
+    return { id: parseUuid(x.id), name: text(x.name, 150), completed: x.completed };
+  });
+}
+
+function parseVatRatesList(raw: unknown): SupplierOrderVatRate[] {
+  if (!Array.isArray(raw) || raw.length > 50) throw invalid();
+  return raw.map((entry) => {
+    const x = objectFields(entry, ["id", "name", "rate", "calc", "exempt"]);
+    if (typeof x.calc !== "boolean" || typeof x.exempt !== "boolean") throw invalid();
+    return { id: parseUuid(x.id), name: text(x.name, 60), rate: number(x.rate), calc: x.calc, exempt: x.exempt };
+  });
+}
+
+const optUuid = (v: unknown) => (v === "" || v === null || v === undefined ? "" : parseUuid(v));
+const freeText = (v: unknown, max: number) => {
+  if (typeof v !== "string" || v.length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v)) throw invalid();
+  return v;
+};
+
+export function parseSaveSupplierOrderInput(value: unknown): SaveSupplierOrderInput {
+  const d = objectFields(value, [
+    "orderId", "version", "date", "stateId", "partyId", "contractId", "customerOrderId",
+    "organizationId", "warehouseId", "incomingNumber", "incomingDate", "comment",
+    "vat", "vatIncluded", "post", "rows",
+  ]);
+  const rowsRaw = d.rows;
+  if (!Array.isArray(rowsRaw) || rowsRaw.length > 1000) throw invalid();
+  const rows: SaveSupplierOrderRowInput[] = rowsRaw.map((entry) => {
+    const r = objectFields(entry, ["productId", "quantity", "price", "vatRateId", "returnDays", "expectedDate", "cancelled"]);
+    const qty = number(r.quantity);
+    if (qty <= 0 || qty > 1_000_000) throw invalid();
+    const price = r.price === undefined || r.price === null ? null : number(r.price);
+    if (price !== null && (price < 0 || price > 1e12)) throw invalid();
+    const returnDays = r.returnDays === undefined || r.returnDays === null ? 14 : number(r.returnDays);
+    if (!Number.isSafeInteger(returnDays) || returnDays < 0 || returnDays > 9999) throw invalid();
+    let expectedDate: string | null = null;
+    if (typeof r.expectedDate === "string" && r.expectedDate.trim()) {
+      if (!validCalendarDate(r.expectedDate.trim())) throw invalid();
+      expectedDate = r.expectedDate.trim();
+    }
+    return {
+      productId: parseUuid(r.productId),
+      quantity: qty,
+      price,
+      vatRateId: optUuid(r.vatRateId),
+      returnDays,
+      expectedDate,
+      cancelled: Boolean(r.cancelled),
+    };
+  });
+  const incomingDate = typeof d.incomingDate === "string" && d.incomingDate.trim() ? d.incomingDate.trim() : "";
+  if (incomingDate && !validCalendarDate(incomingDate)) throw invalid();
+  return {
+    orderId: optUuid(d.orderId),
+    version: d.version === undefined ? "" : text(d.version, 100),
+    date: d.date ? dateTime(d.date) : "",
+    stateId: optUuid(d.stateId),
+    partyId: parseUuid(d.partyId),
+    contractId: optUuid(d.contractId),
+    customerOrderId: optUuid(d.customerOrderId),
+    organizationId: optUuid(d.organizationId),
+    warehouseId: optUuid(d.warehouseId),
+    incomingNumber: d.incomingNumber === undefined ? "" : text(d.incomingNumber, 60),
+    incomingDate,
+    comment: d.comment === undefined ? "" : freeText(d.comment, 2000),
+    vat: Boolean(d.vat),
+    vatIncluded: d.vatIncluded === undefined ? true : Boolean(d.vatIncluded),
+    post: Boolean(d.post),
+    rows,
+  };
+}
+
+export function parseSupplierOrderImportPrepareInput(value: unknown): { orders: SupplierOrderImportPrepareOrder[] } {
+  const d = objectFields(value, ["orders"]);
+  if (!Array.isArray(d.orders) || d.orders.length === 0 || d.orders.length > 100) throw invalid();
+  const orders: SupplierOrderImportPrepareOrder[] = d.orders.map((entry) => {
+    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "items"]);
+    if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > 500) throw invalid();
+    const items: SupplierOrderImportPrepareItem[] = o.items.map((it) => {
+      const x = objectFields(it, ["article", "brand", "title", "quantity", "price", "deliveryDate", "returnDays"]);
+      const qty = number(x.quantity);
+      const price = x.price === null || x.price === undefined ? 0 : number(x.price);
+      const returnDays = x.returnDays === null || x.returnDays === undefined ? 14 : number(x.returnDays);
+      const deliveryDate = typeof x.deliveryDate === "string" && validCalendarDate(x.deliveryDate.slice(0, 10))
+        ? x.deliveryDate.slice(0, 10) : "";
+      return {
+        article: text(x.article, 128),
+        brand: text(x.brand ?? "", 128),
+        title: text(x.title ?? "", 2000),
+        quantity: qty,
+        price: Math.max(0, price),
+        deliveryDate,
+        returnDays: Math.max(0, Math.min(9999, Math.trunc(returnDays))),
+      };
+    });
+    return {
+      id: parseUuid(o.id),
+      number: text(o.number ?? "", 100),
+      sourceOrderNumber: text(o.sourceOrderNumber ?? o.number ?? "", 100),
+      supplier: text(o.supplier ?? "", 60),
+      counterpartyId: parseUuid(o.counterpartyId),
+      items,
+    };
+  });
+  return { orders };
+}
+
+export function parseSupplierOrderImportCommitInput(value: unknown): { orders: SupplierOrderImportCommitOrder[] } {
+  const d = objectFields(value, ["orders"]);
+  if (!Array.isArray(d.orders) || d.orders.length === 0 || d.orders.length > 100) throw invalid();
+  const orders: SupplierOrderImportCommitOrder[] = d.orders.map((entry) => {
+    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "items"]);
+    if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > 500) throw invalid();
+    const items: SupplierOrderImportCommitItem[] = o.items.map((it) => {
+      const x = objectFields(it, ["article", "brand", "title", "name", "productId", "quantity", "price", "deliveryDate", "returnDays"]);
+      const qty = number(x.quantity);
+      const price = x.price === null || x.price === undefined ? 0 : number(x.price);
+      const returnDays = x.returnDays === null || x.returnDays === undefined ? 14 : number(x.returnDays);
+      const deliveryDate = typeof x.deliveryDate === "string" && validCalendarDate(x.deliveryDate.slice(0, 10))
+        ? x.deliveryDate.slice(0, 10) : "";
+      return {
+        article: text(x.article, 128),
+        brand: text(x.brand ?? "", 128),
+        title: text(x.title ?? "", 2000),
+        name: text(x.name ?? x.title ?? "", 500),
+        productId: optUuid(x.productId),
+        quantity: qty,
+        price: Math.max(0, price),
+        deliveryDate,
+        returnDays: Math.max(0, Math.min(9999, Math.trunc(returnDays))),
+      };
+    });
+    return {
+      id: parseUuid(o.id),
+      number: text(o.number ?? "", 100),
+      sourceOrderNumber: text(o.sourceOrderNumber ?? o.number ?? "", 100),
+      supplier: text(o.supplier ?? "", 60),
+      counterpartyId: parseUuid(o.counterpartyId),
+      customerOrderId: optUuid(o.customerOrderId),
+      items,
+    };
+  });
+  return { orders };
 }
 const productFields = ["name", "article", "quantity"];
 function product(item: Record<string, unknown>): Product {
@@ -304,32 +665,162 @@ function products<T>(value: unknown, parse: (item: unknown) => T): T[] {
 
 function parseOrderDetails(rawOrder: unknown, expectedId: string): SupplierOrderDetails | null {
   if (rawOrder === null || rawOrder === undefined) return null;
-  const item = objectFields(rawOrder, [...summaryFields, "market", "contract", "products"]);
+  const item = objectFields(rawOrder, [
+    ...summaryFields, "market", "contract", "contractName", "partyId", "contractId", "stateId", "states",
+    "customerOrderId", "customerOrderKind", "organizationId", "organization", "warehouseId", "warehouse",
+    "incomingNumber", "incomingDate", "comment", "baseDocId", "baseDocTitle", "baseDocKind",
+    "vat", "vatIncluded", "vatRates", "fixedReturnDays", "taxTotal", "editable", "version", "products",
+  ]);
   const header = summary(item);
   if (header.id !== expectedId || typeof item.market !== "boolean") throw invalid();
   const market = item.market;
   const lines = products(item.products, (value): OrderProduct => {
-    const line = objectFields(value, [...productFields, "lineNumber", "productId", "stock", "receipt", "price", "amount", "returnDays", "expectedDate", "stockDetails"]);
+    const line = objectFields(value, [
+      ...productFields, "lineNumber", "productId", "stock", "receipt", "price", "amount",
+      "tax", "total", "vatRateId", "vatRateName", "vatCalc", "rate",
+      "returnDays", "expectedDate", "stockDetails", "cancelled",
+    ]);
     const price = optionalNumber(line.price);
     const amount = optionalNumber(line.amount);
+    const total = line.total === undefined ? undefined : optionalNumber(line.total);
+    const cancelled = line.cancelled === undefined ? undefined : Boolean(line.cancelled);
     if (market && (price !== null || amount !== null) || !Number.isSafeInteger(line.returnDays) || Number(line.returnDays) < 0
       || line.expectedDate !== null && !validCalendarDate(line.expectedDate)) throw invalid();
     if (line.lineNumber !== undefined && (!Number.isSafeInteger(line.lineNumber) || Number(line.lineNumber) < 1)) throw invalid();
     const stock = number(line.stock);
-    return { ...product(line), stock, receipt: text(line.receipt, 100), price, amount,
+    return {
+      ...product(line),
+      stock,
+      receipt: text(line.receipt, 100),
+      price,
+      amount,
+      ...(line.tax === undefined ? {} : { tax: number(line.tax) }),
+      ...(total === undefined ? {} : { total }),
+      ...(line.vatRateId === undefined ? {} : { vatRateId: optUuid(line.vatRateId) }),
+      ...(line.vatRateName === undefined ? {} : { vatRateName: text(line.vatRateName, 60) }),
+      ...(line.vatCalc === undefined ? {} : { vatCalc: Boolean(line.vatCalc) }),
+      ...(line.rate === undefined ? {} : { rate: number(line.rate) }),
       ...(line.lineNumber === undefined ? {} : { lineNumber: Number(line.lineNumber) }),
       ...(line.productId === undefined ? {} : { productId: parseUuid(line.productId) }),
       ...(line.stockDetails === undefined ? {} : { stockDetails: parseStockDetails(line.stockDetails, stock, () => { throw invalid(); }) }),
-      returnDays: Number(line.returnDays), expectedDate: line.expectedDate };
+      returnDays: Number(line.returnDays),
+      expectedDate: line.expectedDate,
+      ...(cancelled === undefined ? {} : { cancelled }),
+    };
   });
   const contract = text(item.contract, 500);
-  if (!market && (contract || (header.amount !== null) !== lines.some((line) => line.price !== null))) throw invalid();
-  return { ...header, market, contract, products: lines };
+  if (!market && (contract || (header.amount !== null) !== lines.some((line) => !line.cancelled && line.price !== null))) throw invalid();
+  return {
+    ...header,
+    market,
+    contract,
+    ...(item.contractName === undefined ? {} : { contractName: text(item.contractName, 500) }),
+    ...(item.partyId === undefined ? {} : { partyId: optUuid(item.partyId) }),
+    ...(item.contractId === undefined ? {} : { contractId: optUuid(item.contractId) }),
+    ...(item.stateId === undefined ? {} : { stateId: optUuid(item.stateId) }),
+    ...(item.states === undefined ? {} : { states: parseStatesList(item.states) }),
+    ...(item.customerOrderId === undefined ? {} : { customerOrderId: optUuid(item.customerOrderId) }),
+    ...(item.customerOrderKind === undefined ? {} : { customerOrderKind: text(item.customerOrderKind, 30) }),
+    ...(item.organizationId === undefined ? {} : { organizationId: optUuid(item.organizationId) }),
+    ...(item.organization === undefined ? {} : { organization: text(item.organization, 300) }),
+    ...(item.warehouseId === undefined ? {} : { warehouseId: optUuid(item.warehouseId) }),
+    ...(item.warehouse === undefined ? {} : { warehouse: text(item.warehouse, 300) }),
+    ...(item.incomingNumber === undefined ? {} : { incomingNumber: text(item.incomingNumber, 60) }),
+    ...(item.incomingDate === undefined ? {} : { incomingDate: text(item.incomingDate, 20) }),
+    ...(item.comment === undefined ? {} : { comment: freeText(item.comment, 2000) }),
+    ...(item.baseDocId === undefined ? {} : { baseDocId: optUuid(item.baseDocId) }),
+    ...(item.baseDocTitle === undefined ? {} : { baseDocTitle: text(item.baseDocTitle, 500) }),
+    ...(item.baseDocKind === undefined ? {} : { baseDocKind: text(item.baseDocKind, 30) }),
+    ...(item.vat === undefined ? {} : { vat: Boolean(item.vat) }),
+    ...(item.vatIncluded === undefined ? {} : { vatIncluded: Boolean(item.vatIncluded) }),
+    ...(item.vatRates === undefined ? {} : { vatRates: parseVatRatesList(item.vatRates) }),
+    ...(item.fixedReturnDays === undefined ? {} : { fixedReturnDays: number(item.fixedReturnDays) }),
+    ...(item.taxTotal === undefined ? {} : { taxTotal: number(item.taxTotal) }),
+    ...(item.editable === undefined ? {} : { editable: Boolean(item.editable) }),
+    ...(item.version === undefined ? {} : { version: text(item.version, 100) }),
+    products: lines,
+  };
 }
 
 export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult {
-  const data = objectFields(value, ["view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
-    "users", "orderId", "productId", "added", "ok", "posted", "orderNumber", "quantity", "warning", "error", "items"]);
+  const data = objectFields(value, [
+    "view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
+    "users", "orderId", "productId", "added", "ok", "posted", "orderNumber", "quantity", "warning", "error", "items",
+    "date", "organizationId", "organization", "warehouseId", "warehouse", "stateId", "state", "states", "vatRates",
+    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds",
+  ]);
+  if (data.view === "newOrder") {
+    return {
+      view: "newOrder",
+      date: dateTime(data.date),
+      organizationId: optUuid(data.organizationId),
+      organization: text(data.organization ?? "", 300),
+      warehouseId: optUuid(data.warehouseId),
+      warehouse: text(data.warehouse ?? "", 300),
+      stateId: optUuid(data.stateId),
+      state: text(data.state ?? "", 150),
+      states: parseStatesList(data.states ?? []),
+      vatRates: parseVatRatesList(data.vatRates ?? []),
+    };
+  }
+  if (data.view === "saveOrder") {
+    if (typeof data.ok !== "boolean" || typeof data.posted !== "boolean") throw invalid();
+    const orderId = optUuid(data.orderId);
+    const parsedOrder = data.order === undefined || data.order === null ? undefined : parseOrderDetails(data.order, orderId);
+    return {
+      view: "saveOrder",
+      orderId,
+      ok: data.ok,
+      posted: data.posted,
+      warning: text(data.warning ?? "", 500),
+      error: text(data.error ?? "", 500),
+      ...(parsedOrder === undefined ? {} : { order: parsedOrder }),
+    };
+  }
+  if (data.view === "prepareReceipt") {
+    if (!data.receipt || typeof data.receipt !== "object" || Array.isArray(data.receipt)) throw invalid();
+    return { view: "prepareReceipt", receipt: data.receipt as Record<string, unknown> };
+  }
+  if (data.view === "reconcileData") {
+    if (!Array.isArray(data.counterparties)) throw invalid();
+    const counterparties = data.counterparties.map((entry) => {
+      const c = objectFields(entry, ["id", "name", "items"]);
+      if (!Array.isArray(c.items)) throw invalid();
+      const items = c.items.map((it) => {
+        const x = objectFields(it, ["article", "brand", "title", "quantity", "brandAliases"]);
+        return {
+          article: text(x.article ?? "", 128),
+          brand: text(x.brand ?? "", 128),
+          title: text(x.title ?? "", 1000),
+          quantity: number(x.quantity),
+          brandAliases: text(x.brandAliases ?? "", 2000),
+        };
+      });
+      return { id: parseUuid(c.id), name: text(c.name ?? "", 500), items };
+    });
+    return { view: "reconcileData", documentCount: number(data.documentCount ?? 0), counterparties };
+  }
+  if (data.view === "importPrepare") {
+    if (!Array.isArray(data.orders) || !Array.isArray(data.alreadyCreatedIds)) throw invalid();
+    return {
+      view: "importPrepare",
+      orders: data.orders as Record<string, unknown>[],
+      alreadyCreatedIds: data.alreadyCreatedIds.map((id) => parseUuid(id)),
+    };
+  }
+  if (data.view === "importCommit") {
+    if (!Array.isArray(data.created) || !Array.isArray(data.importedIds)) throw invalid();
+    const created = data.created.map((entry) => {
+      const c = objectFields(entry, ["id", "number"]);
+      return { id: parseUuid(c.id), number: text(c.number ?? "", 60) };
+    });
+    return {
+      view: "importCommit",
+      created,
+      alreadyExistedCount: number(data.alreadyExistedCount ?? 0),
+      importedIds: data.importedIds.map((id) => parseUuid(id)),
+    };
+  }
   if (data.view === "searchProducts") {
     objectFields(value, ["view", "items"]);
     if (!Array.isArray(data.items) || data.items.length > 50) throw invalid();

@@ -493,13 +493,17 @@ test("E2E verifies product card redesign, unified mini-pricing, write-off/servic
     if (screenshotDir) await page.screenshot({ path: join(screenshotDir, "06-service-expense-redesigned-1440.png") });
     await card.getByRole("button", { name: "Закрыть" }).click();
 
-    // 4. PURCHASING ("Закупки"): icon buttons + delete confirmation + mandatory price (non-Market) vs optional (Market) + create unknown product
+    // 4. PURCHASING ("Закупки"): unified 1C list (single-click select, double-click open) + icon buttons + delete confirmation + mandatory price (non-Market) vs optional (Market) + create unknown product
     await page.locator("#purchasing-function-tab").click();
-    await page.getByRole("button", { name: "Открыть заказ № ЗП-101" }).waitFor({ state: "visible" });
-
-    // 4a. Open regular (non-Market) order ЗП-101
-    await page.getByRole("button", { name: "Открыть заказ № ЗП-101" }).click();
+    const orderRow101 = page.locator("#supplier-orders-table tbody tr.dg-row", { hasText: "ЗП-101" });
+    await orderRow101.waitFor({ state: "visible" });
     const orderDialog = page.locator("#supplier-order-dialog");
+
+    // 4a. Single-click selects row without opening; double-click opens regular (non-Market) order ЗП-101
+    await orderRow101.click();
+    assert.equal(await orderRow101.evaluate((el) => el.classList.contains("is-selected")), true, "Single-click must select row in 1C style");
+    assert.equal(await orderDialog.isVisible(), false, "Single-click must NOT open supplier order dialog");
+    await orderRow101.dblclick();
     await orderDialog.waitFor({ state: "visible" });
     const editIconBtn = orderDialog.locator(".supplier-order-line-icon-btn").first();
     const deleteIconBtn = orderDialog.locator(".supplier-order-line-btn--danger").first();
@@ -548,8 +552,8 @@ test("E2E verifies product card redesign, unified mini-pricing, write-off/servic
     await orderDialog.getByRole("button", { name: "К списку" }).click();
     await orderDialog.waitFor({ state: "hidden" });
 
-    // 4b. Open Market ("Рынок") order ЗП-102 -> price is hidden & NOT mandatory!
-    await page.getByRole("button", { name: "Открыть заказ № ЗП-102" }).click();
+    // 4b. Open Market ("Рынок") order ЗП-102 via double-click -> price is hidden & NOT mandatory!
+    await page.locator("#supplier-orders-table tbody tr.dg-row", { hasText: "ЗП-102" }).dblclick();
     await orderDialog.waitFor({ state: "visible" });
     await orderDialog.locator("#supplier-order-add-toggle").click();
     await orderDialog.locator(".supplier-order-add-form input[type='search']").fill("6PK1200");

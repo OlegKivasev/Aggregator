@@ -6,11 +6,19 @@ import type { NomenclatureService } from "../nomenclature/nomenclature-service.t
 import {
   parseAddProductToSupplierOrderInput,
   parseRemoveSupplierOrderLineInput,
+  parseSaveSupplierOrderInput,
+  parseSupplierOrderImportCommitInput,
+  parseSupplierOrderImportPrepareInput,
   parseSupplierOrdersRequest,
   parseUpdateSupplierOrderLineInput,
   supplierListCursor,
   type SupplierOrderDetails,
 } from "../purchasing/supplier-orders-contract.ts";
+import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
+import type { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
+import type { ImportedSupplierOrders } from "../purchasing/imported-supplier-orders.ts";
+import type { AggregatorApplication } from "./create-server.ts";
+import { getReconciliationCounterpartyIds, runReconciliationForInput } from "./supplier-order-reconciliation.ts";
 import {
   parseBrandSearchRequest,
   parseCreateBrandInput,
@@ -28,6 +36,20 @@ const orderProductCreateRoute = "/api/purchasing/supplier-orders/products/create
 const orderBrandsRoute = "/api/purchasing/supplier-orders/brands";
 const orderCategoriesRoute = "/api/purchasing/supplier-orders/categories";
 const orderCategoryRulesRoute = "/api/purchasing/supplier-orders/category-rules";
+const orderNewRoute = "/api/purchasing/supplier-orders/new";
+const orderCounterpartiesRoute = "/api/purchasing/supplier-orders/counterparties";
+const orderSaveRoute = "/api/purchasing/supplier-orders/save";
+const orderReconcileRoute = "/api/purchasing/supplier-orders/reconcile";
+const orderImportPrepareRoute = "/api/purchasing/supplier-orders/import/prepare";
+const orderImportCommitRoute = "/api/purchasing/supplier-orders/import/commit";
+const orderPrepareReceiptRoute = /^\/api\/purchasing\/supplier-orders\/([^/]+)\/prepare-receipt$/;
+
+export interface SupplierOrdersExtras {
+  application?: AggregatorApplication;
+  supplierCounterparties?: SupplierCounterparties;
+  importedSupplierOrders?: ImportedSupplierOrders;
+  beginForeground?: () => (() => void) | undefined;
+}
 const productGrantKey = randomBytes(32);
 const productGrant = (ownerId: string, orderId: string, productId: string) =>
   createHmac("sha256", productGrantKey).update(JSON.stringify([ownerId, orderId, productId])).digest("base64url");
@@ -83,8 +105,219 @@ function resolveActor(readActor?: () => SupplierOrdersActor | null): { userId: s
 export async function serveSupplierOrders(request: IncomingMessage, response: ServerResponse, url: URL,
   service: NomenclatureService, notes: SupplierOrderNotes, ownerId: string,
   recheckAccess: () => boolean, reportError: () => void,
-  readActor?: () => SupplierOrdersActor | null): Promise<void> {
+  readActor?: () => SupplierOrdersActor | null,
+  extras?: SupplierOrdersExtras): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
+
+  // --- Supplier Counterparty Mappings (for Import from Aggregator) ---
+  if (url.pathname === orderCounterpartiesRoute) {
+    if (request.method !== "GET") {
+      response.setHeader("Allow", "GET");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    if (!recheckAccess()) return;
+    serveJson(response, 200, { counterparties: extras?.supplierCounterparties?.list() ?? [] });
+    return;
+  }
+
+  // --- New Supplier Order Template ---
+  if (url.pathname === orderNewRoute) {
+    if (request.method !== "GET") {
+      response.setHeader("Allow", "GET");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const result = await service.loadSupplierOrders({ view: "newOrder" }, controller.signal);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      if (result.view !== "newOrder") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует шаблону заказа.");
+      serveJson(response, 200, result);
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError) serveJson(response, error.statusCode, { code: error.code, message: error.message });
+      else { reportError(); serveJson(response, 500, { message: "Не удалось подготовить новый заказ поставщику." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  // --- Full Save / Post Supplier Order (including cancelled lines) ---
+  if (url.pathname === orderSaveRoute) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const body = await readJsonBody(request, 512 * 1024);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      const actor = resolveActor(readActor);
+      const input = parseSaveSupplierOrderInput(body);
+      const result = await service.loadSupplierOrders({
+        view: "saveOrder",
+        ...input,
+        userId: actor.userId,
+        userName: actor.userName,
+        actionId: randomUUID(),
+      }, controller.signal);
+      if (response.destroyed) return;
+      if (result.view !== "saveOrder") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует сохранению заказа.");
+      if (!result.ok) {
+        serveJson(response, 400, { code: "supplier_order_save_failed", message: result.error || "Не удалось сохранить заказ поставщику." });
+        return;
+      }
+      serveJson(response, 200, {
+        ok: true,
+        orderId: result.orderId,
+        posted: result.posted,
+        warning: result.warning,
+        ...(result.order ? { order: attachOrderGrantsAndNotes(result.order, notes, ownerId) } : {}),
+      });
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
+        serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
+      } else { reportError(); serveJson(response, 500, { message: "Не удалось сохранить заказ поставщику." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  // --- Prepare Receipt Draft from Supplier Order ("Создать на основании -> Приходная накладная") ---
+  const prepareReceiptMatch = orderPrepareReceiptRoute.exec(url.pathname);
+  if (prepareReceiptMatch) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      const id = parseUuid(prepareReceiptMatch[1]);
+      const result = await service.loadSupplierOrders({ view: "prepareReceipt", id }, controller.signal);
+      if (response.destroyed) return;
+      if (result.view !== "prepareReceipt") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует подготовке приходной.");
+      serveJson(response, 200, result);
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError) serveJson(response, error.statusCode, { code: error.code, message: error.message });
+      else { reportError(); serveJson(response, 500, { message: "Не удалось подготовить приходную накладную." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  // --- Reconcile Active 1C Supplier Orders vs Aggregator Supplier Histories ("Выполнить проверку") ---
+  if (url.pathname === orderReconcileRoute) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const body = await readJsonBody(request, 16 * 1024);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      if (!extras?.application || !extras?.supplierCounterparties) {
+        throw new NomenclatureError(503, "reconcile_unavailable", "Сервис сверки заказов недоступен.");
+      }
+      const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+      const from = typeof raw.from === "string" ? raw.from.trim() : "";
+      const to = typeof raw.to === "string" ? raw.to.trim() : "";
+      if (!validCalendarDate(from) || !validCalendarDate(to) || to < from) {
+        throw new NomenclatureError(400, "invalid_period", "Укажите корректный период сверки.");
+      }
+      const daysDiff = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+      if (daysDiff > 92) {
+        throw new NomenclatureError(400, "invalid_period", "Укажите период сверки от одного до 93 дней.");
+      }
+      const counterpartyIds = getReconciliationCounterpartyIds(extras.application, extras.supplierCounterparties);
+      if (!counterpartyIds.length) {
+        serveJson(response, 200, { documentCount: 0, from, to, sources: [], sourcesRead: 0, warnings: [], rows: [] });
+        return;
+      }
+      const oneCData = await service.loadSupplierOrders({ view: "reconcileData", from, to, counterpartyIds }, controller.signal);
+      if (response.destroyed) return;
+      if (oneCData.view !== "reconcileData") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует данным сверки.");
+      const output = await runReconciliationForInput(
+        { all: true, from, to, scopeIds: counterpartyIds, counterparties: oneCData.counterparties },
+        extras.application,
+        extras.supplierCounterparties,
+        extras.beginForeground ?? (() => undefined),
+        () => reportError(),
+        controller.signal,
+      );
+      if (response.destroyed) return;
+      serveJson(response, 200, { documentCount: oneCData.documentCount, from, to, ...output });
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
+        serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
+      } else { reportError(); serveJson(response, 500, { message: "Не удалось выполнить проверку заказов поставщикам." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  // --- Import Aggregator Orders into 1C ("Добавить из агрегатора") ---
+  if (url.pathname === orderImportPrepareRoute || url.pathname === orderImportCommitRoute) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const body = await readJsonBody(request, 2 * 1024 * 1024);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      if (url.pathname === orderImportPrepareRoute) {
+        const input = parseSupplierOrderImportPrepareInput(body);
+        const result = await service.loadSupplierOrders({ view: "importPrepare", orders: input.orders }, controller.signal);
+        if (response.destroyed) return;
+        if (result.view !== "importPrepare") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует подготовке импорта.");
+        if (result.alreadyCreatedIds.length && extras?.importedSupplierOrders) {
+          extras.importedSupplierOrders.markImported(result.alreadyCreatedIds);
+        }
+        serveJson(response, 200, result);
+      } else {
+        const actor = resolveActor(readActor);
+        const input = parseSupplierOrderImportCommitInput(body);
+        const result = await service.loadSupplierOrders({
+          view: "importCommit",
+          orders: input.orders,
+          userId: actor.userId,
+          userName: actor.userName,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return;
+        if (result.view !== "importCommit") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует импорту заказов.");
+        if (result.importedIds.length && extras?.importedSupplierOrders) {
+          extras.importedSupplierOrders.markImported(result.importedIds);
+        }
+        serveJson(response, 200, result);
+      }
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
+        serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
+      } else { reportError(); serveJson(response, 500, { message: "Не удалось импортировать заказы из агрегатора." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
   const noteRoute = supplierOrderNoteRoute.exec(url.pathname);
   if (noteRoute) {
     if (request.method !== "PUT") {

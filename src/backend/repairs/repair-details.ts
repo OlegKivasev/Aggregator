@@ -45,11 +45,12 @@ function optionalLineNumber(value: unknown): number | undefined {
 
 function parseGoods(value: unknown) {
   const row = object(value, ["rowId", "lineNumber", "name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
-    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "stockDetails", "stockColor"]);
+    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "noWriteOff", "noAccounting", "temporary", "tax", "rate", "stockDetails", "stockColor"]);
   const productId = label(row.productId, 36);
   if (productId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(productId)) invalid();
   if (row.awaitingDelivery !== undefined && typeof row.awaitingDelivery !== "boolean") invalid();
   if (row.priceFromSupplierOrder !== undefined && typeof row.priceFromSupplierOrder !== "boolean") invalid();
+  for (const flag of [row.noWriteOff, row.noAccounting, row.temporary]) if (flag !== undefined && typeof flag !== "boolean") invalid();
   if (row.noDiscount !== undefined && typeof row.noDiscount !== "boolean") invalid();
   const rowId = optionalUuid(row.rowId);
   const lineNumber = optionalLineNumber(row.lineNumber);
@@ -72,18 +73,23 @@ function parseGoods(value: unknown) {
     ...(addedAt === undefined ? {} : { addedAt }),
     ...(row.awaitingDelivery === undefined ? {} : { awaitingDelivery: row.awaitingDelivery }),
     ...(row.priceFromSupplierOrder === true ? { priceFromSupplierOrder: true } : {}),
+    ...(row.noWriteOff === true ? { noWriteOff: true } : {}),
+    ...(row.noAccounting === true ? { noAccounting: true } : {}),
+    ...(row.temporary === true ? { temporary: true } : {}),
+    ...(row.tax === undefined ? {} : { tax: numeric(row.tax), rate: numeric(row.rate) }),
     ...(row.noDiscount === true ? { noDiscount: true } : {}),
   };
 }
 
 function parseWork(value: unknown) {
-  const row = object(value, ["rowId", "lineNumber", "productId", "performerId", "name", "performer", "price", "hours", "multiplier", "total", "seller", "addedAt"]);
+  const row = object(value, ["rowId", "lineNumber", "productId", "performerId", "name", "performer", "price", "hours", "multiplier", "total", "seller", "addedAt", "tax", "rate"]);
   const rowId = optionalUuid(row.rowId);
   const lineNumber = optionalLineNumber(row.lineNumber);
   const productId = optionalUuid(row.productId);
   const performerId = optionalUuid(row.performerId);
   const addedAt = optionalIsoDateTime(row.addedAt);
   return {
+    ...(row.tax === undefined ? {} : { tax: numeric(row.tax), rate: numeric(row.rate) }),
     ...(rowId ? { rowId } : {}),
     ...(lineNumber !== undefined ? { lineNumber } : {}),
     ...(productId ? { productId } : {}),
@@ -120,7 +126,7 @@ function parseRepairHeader(value: unknown) {
 }
 
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
+  const data = object(value, ["vat", "vatIncluded", "vatRate", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
@@ -132,6 +138,8 @@ export function parseRepairDetails(value: unknown) {
     try { drafts = data.drafts.map(parseOrderDraft); } catch { invalid(); }
   }
   return {
+    ...(data.vat === undefined ? {} : { vat: typeof data.vat === "boolean" ? data.vat : invalid(),
+      vatIncluded: typeof data.vatIncluded === "boolean" ? data.vatIncluded : invalid(), vatRate: numeric(data.vatRate) }),
     ...(data.header === undefined ? {} : { header: parseRepairHeader(data.header) }),
     customer: label(data.customer),
     ...(customerId !== undefined ? { customerId } : {}),

@@ -112,7 +112,7 @@ async function computeOrderIdentity(supplier, orderNumber) {
   return promise;
 }
 
-async function orderImportPayload(order, supplier, counterpartyId) {
+export async function orderImportPayload(order, supplier, counterpartyId) {
   const { id, hex } = await computeOrderIdentity(supplier, order.number);
   const date = orderCalendarDay(order.date);
   return {

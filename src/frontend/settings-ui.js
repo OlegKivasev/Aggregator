@@ -1,4 +1,8 @@
 const SECTION_META = {
+  "directories-settings": {
+    title: "Справочники",
+    subtitle: "Выберите справочник, чтобы открыть его в рабочей области",
+  },
   "suppliers-settings": {
     title: "Поставщики",
     subtitle: "Подключения к API поставщиков, параметры заказов и контрагенты 1С",

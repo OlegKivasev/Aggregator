@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
+import { documentResult, type DocumentJob } from "./documents.ts";
 import { parseRepairStatusTarget } from "./repair-status-contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 import { parseRepairDetails, repairDetailsForUser, repairProductForUser, type RepairDetails } from "./repair-details.ts";
@@ -97,7 +98,10 @@ export interface OrderDraftUpdateInput {
 
 export interface AdminDirectItemInput {
   itemType: OrderItemType;
-  productId: string;
+  productId?: string;
+  temporaryName?: string;
+  noWriteOff?: boolean;
+  noAccounting?: boolean;
   quantity: number;
   price?: number;
   performerId?: string;
@@ -108,6 +112,8 @@ export interface AdminDirectItemInput {
 }
 
 export interface AdminUpdateItemInput {
+  noWriteOff?: boolean;
+  noAccounting?: boolean;
   itemType: OrderItemType;
   rowId?: string;
   lineNumber?: number;
@@ -211,6 +217,7 @@ function parseHeaderChanges(input: unknown) {
 }
 
 export type OrderEditRequest =
+  | DocumentJob
   | ReturnType<typeof parseHeaderLookup>
   | {
     action: "openOrders";
@@ -276,6 +283,7 @@ export type OrderEditRequest =
   };
 
 export type OrderEditResult =
+  | ReturnType<typeof documentResult>
   | { view: "headerOptions"; items: { id: string; name: string; amount?: number }[] }
   | {
     view: "openOrders";
@@ -540,6 +548,7 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
   const record = value as Record<string, unknown>;
   const view = record.view;
 
+  if (view === "documents") return documentResult(value);
   if (view === "headerOptions") {
     const data = objectFields(record, ["view", "items"]);
     if (!Array.isArray(data.items) || data.items.length > 100) invalid();
@@ -744,6 +753,10 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
 }
 
 export function validateOrderEditResponse(expected: OrderEditRequest, actual: OrderEditResult): void {
+  if (expected.action === "documents" && actual.view === "documents") {
+    if (expected.operation !== actual.operation || (!("error" in actual) && "documentId" in expected && expected.documentId
+      && (!("documentId" in actual) || actual.documentId !== expected.documentId))) invalid("Ответ относится к другому документу.");
+  }
   if (actual.view !== expected.action) {
     invalid("Ответ 1С не соответствует запросу редактирования заказа.");
   }
@@ -873,6 +886,16 @@ export function parseSaveDraftsBody(body: unknown): {
   return { add, update, remove };
 }
 
+function lineFlags(row: Record<string, unknown>) {
+  const flags: { noWriteOff?: boolean; noAccounting?: boolean } = {};
+  for (const key of ["noWriteOff", "noAccounting"] as const) {
+    if (row[key] === undefined) continue;
+    if (typeof row[key] !== "boolean" || row.itemType !== "goods") invalid();
+    flags[key] = row[key];
+  }
+  return flags;
+}
+
 export function parseAdminApplyBody(body: unknown): {
   header?: ReturnType<typeof parseHeaderChanges>;
   addItems: AdminDirectItemInput[];
@@ -902,17 +925,20 @@ export function parseAdminApplyBody(body: unknown): {
   const addItems: AdminDirectItemInput[] = addRaw.map((entry) => {
     const row = objectFields(entry, [
       "itemType", "productId", "quantity", "price", "performerId",
-      "discountPercent", "discountAmount", "priceFromSupplierOrder", "preserveOriginalPrice",
+      "discountPercent", "discountAmount", "priceFromSupplierOrder", "preserveOriginalPrice", "temporaryName", "noAccounting", "noWriteOff",
     ]);
     const performerId = optionalUuid(row.performerId);
     const price = row.price === undefined || row.price === null ? 0 : num(row.price, 0, 1_000_000_000);
     const discountPercent = row.discountPercent === undefined || row.discountPercent === null ? 0 : num(row.discountPercent, 0, 100);
     const discountAmount = row.discountAmount === undefined || row.discountAmount === null ? 0 : num(row.discountAmount, 0, 1_000_000_000);
     if (row.priceFromSupplierOrder !== undefined && typeof row.priceFromSupplierOrder !== "boolean") invalid();
+    const temporaryName = row.temporaryName === undefined ? "" : cleanText(row.temporaryName, 150, false);
+    if (temporaryName && (row.productId !== undefined || row.itemType !== "goods" || row.noWriteOff === false || row.priceFromSupplierOrder)) invalid();
     if (row.preserveOriginalPrice !== undefined && typeof row.preserveOriginalPrice !== "boolean") invalid();
     return {
       itemType: parseItemType(row.itemType),
-      productId: parseUuid(row.productId),
+      ...lineFlags(row),
+      ...(temporaryName ? { temporaryName, noWriteOff: true } : { productId: parseUuid(row.productId) }),
       quantity: num(row.quantity ?? 1, 0.001, 1_000_000),
       ...(price ? { price } : {}),
       ...(performerId ? { performerId } : {}),
@@ -925,7 +951,7 @@ export function parseAdminApplyBody(body: unknown): {
   const updateItems: AdminUpdateItemInput[] = updateRaw.map((entry) => {
     const row = objectFields(entry, [
       "itemType", "rowId", "lineNumber", "productId", "quantity", "price", "performerId",
-      "discountPercent", "discountAmount", "discountMode",
+      "discountPercent", "discountAmount", "discountMode", "noWriteOff", "noAccounting",
     ]);
     const rowId = optionalUuid(row.rowId);
     const lineNumber = row.lineNumber === undefined || row.lineNumber === null ? undefined : intCount(row.lineNumber, 100_000);
@@ -949,6 +975,7 @@ export function parseAdminApplyBody(body: unknown): {
       ...(performerId !== undefined ? { performerId } : {}),
       ...(row.discountPercent !== undefined ? { discountPercent: num(row.discountPercent, 0, 100) } : {}),
       ...(row.discountAmount !== undefined ? { discountAmount: num(row.discountAmount, 0, 1_000_000_000) } : {}),
+      ...lineFlags(row),
       ...(discountMode ? { discountMode } : {}),
     };
   });

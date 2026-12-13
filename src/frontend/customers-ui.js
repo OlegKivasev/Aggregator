@@ -150,6 +150,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     detailView.hidden = mode === "list";
     cardSection.hidden = mode !== "detail";
     historyView.hidden = mode !== "history";
+    section.querySelector("#customers-main-btn").setAttribute("aria-pressed", String(mode === "detail"));
+    section.querySelector("#customers-open-all-history-btn").setAttribute("aria-pressed", String(mode === "history"));
     backBtn.textContent = mode === "history" ? "← К покупателю" : "← К списку покупателей";
     detailRefreshBtn.setAttribute(
       "aria-label",
@@ -339,13 +341,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
     identity.append(subline);
 
-    const openAllBtn = el("button", "Товары и работы", "customer-card-hero__action");
-    openAllBtn.type = "button";
-    openAllBtn.id = "customers-open-all-history-btn";
-    openAllBtn.dataset.openCustomerHistory = "customer";
-    openAllBtn.addEventListener("click", () => openHistoryView(""));
-
-    head.append(identity, openAllBtn);
+    head.append(identity);
 
     const facts = el("div", undefined, "customer-card-facts");
     const addFact = (label, contentNode) => {
@@ -699,7 +695,12 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }, { rootMargin: "320px 0px" }).observe(moreWrap);
   }
 
-  // Wire up detail & history view events
+  section.querySelector("#customers-main-btn").onclick = () => {
+    if (mode === "history") backBtn.click();
+  };
+  section.querySelector("#customers-open-all-history-btn").onclick = () => {
+    if (mode !== "history" || currentContractId) openHistoryView("");
+  };
   backBtn.addEventListener("click", () => {
     if (mode === "history") {
       historyController?.abort();

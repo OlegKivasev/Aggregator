@@ -1,9 +1,8 @@
 import { createCartToast } from "./cart-toast.js";
 import { createBrandEditorForm } from "./brand-creator.js?v=brand-edit-1";
 
-export function createNomenclatureBrandsDialog({ onBrandRenamed } = {}) {
-  const dialog = document.getElementById("nomenclature-brands-dialog");
-  const closeButton = document.getElementById("nomenclature-brands-close");
+export function createBrandsDirectory({ onBrandRenamed } = {}) {
+  const dialog = document.getElementById("brands-function");
   const listView = document.getElementById("nomenclature-brands-list-view");
   const searchInput = document.getElementById("nomenclature-brands-search");
   const createButton = document.getElementById("nomenclature-brands-create");
@@ -14,17 +13,15 @@ export function createNomenclatureBrandsDialog({ onBrandRenamed } = {}) {
   const editorHost = document.getElementById("nomenclature-brands-editor-host");
   const showToast = createCartToast(document.body);
 
-  if (!dialog || !closeButton || !listView || !searchInput || !createButton || !status || !list || !editorView || !backButton || !editorHost) {
+  if (!dialog || !listView || !searchInput || !createButton || !status || !list || !editorView || !backButton || !editorHost) {
     return { open() {} };
   }
 
-  let opener = null;
   let searchTimer = null;
   let requestController = null;
   let dialogController = null;
   let activeForm = null;
   let currentItems = [];
-  let needsStockRefresh = false;
 
   const setStatus = (message, tone = "notice") => {
     status.textContent = message;
@@ -67,7 +64,7 @@ export function createNomenclatureBrandsDialog({ onBrandRenamed } = {}) {
             .map((item) => (item.id === saved.id ? saved : item))
             .sort((a, b) => a.name.localeCompare(b.name, "ru-RU"));
           if ((previousName && previousName !== saved.name) || updatedProductsCount > 0) {
-            needsStockRefresh = true;
+            onBrandRenamed?.();
           }
           paintList();
           showListView(true);
@@ -217,53 +214,10 @@ export function createNomenclatureBrandsDialog({ onBrandRenamed } = {}) {
     if (!activeForm?.isSaving()) showListView(true);
   });
 
-  closeButton.addEventListener("click", () => {
-    if (!activeForm?.isSaving()) dialog.close();
-  });
-
-  dialog.addEventListener("cancel", (event) => {
-    if (activeForm?.isSaving()) {
-      event.preventDefault();
-      return;
-    }
-    if (!editorView.hidden) {
-      event.preventDefault();
-      showListView(true);
-    }
-  });
-
-  dialog.addEventListener("close", () => {
-    clearTimeout(searchTimer);
-    requestController?.abort();
-    requestController = null;
-    dialogController?.abort();
-    dialogController = null;
-    activeForm = null;
-    currentItems = [];
-    list.replaceChildren();
-    editorHost.replaceChildren();
-    editorView.hidden = true;
-    listView.hidden = false;
-    setStatus("");
-    const refreshNeeded = needsStockRefresh;
-    needsStockRefresh = false;
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
-    opener = null;
-    if (refreshNeeded) onBrandRenamed?.();
-  });
-
   return {
-    open(trigger = null) {
-      if (dialog.open) return;
-      opener = trigger;
-      needsStockRefresh = false;
+    open() {
+      if (dialogController) return;
       dialogController = new AbortController();
-      searchInput.value = "";
-      currentItems = [];
-      list.replaceChildren();
-      showListView(false);
-      dialog.showModal();
-      searchInput.focus();
       void searchBrands();
     },
   };

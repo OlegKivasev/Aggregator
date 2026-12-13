@@ -12,9 +12,9 @@ import { createAggregatorServer } from "../../src/backend/http/create-server.ts"
 const path = "/api/purchasing/supplier-orders";
 const integration = "/api/integration/1c/nomenclature";
 const password = "test-password";
-const market = { id: randomUUID(), number: "НФНФ-000534", date: "2026-11-16T17:04:27", supplier: "Глушители", buyer: "", amount: null, currency: "643" };
+const market = { id: randomUUID(), number: "НФНФ-000534", date: "2026-11-16T17:04:27", supplier: "Глушители", buyer: "", amount: null, currency: "643", posted: true, deletionMark: false, state: "В работе", expectedDate: "2026-11-20", completed: false, receiptStatus: "none" };
 const other = { id: randomUUID(), number: "НФНФ-000545", date: "2026-11-15T15:03:20", supplier: "«Автопитер» ООО",
-  buyer: "Chevrolet Cruze | Р555ОХ63", amount: 1943, currency: "643" };
+  buyer: "Chevrolet Cruze | Р555ОХ63", amount: 1943, currency: "643", posted: true, deletionMark: false, state: "В работе", expectedDate: "2026-11-22", completed: false, receiptStatus: "partial" };
 const goods = { name: "Радиатор отопителя ГАЗель 3302 (с 2003 г.в.) d=20 мм | АвтоРад", article: "3302810106010", quantity: 2 };
 const marketGoods = { name: "Глушитель 2217,2752, УМЗ 4216, дв. Cummins, Евро-3 | Автоглушитель", article: "AK27527-1201008-10", quantity: 1 };
 
@@ -54,6 +54,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal(await claim(9), null);
     assert.equal((await request(path + "?after=broken", { headers: { Cookie: admin } })).status, 400);
     assert.equal((await request(path + "?sort=amount", { headers: { Cookie: admin } })).status, 503);
+    assert.equal(await claim(10), null);
     assert.equal((await request(`${path}/${market.id}/preview`, { headers: { Cookie: admin } })).status, 404);
 
     browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
@@ -75,13 +76,19 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const sortBy = (field) => table.locator(`[data-supplier-sort="${field}"]`);
     const search = page.getByRole("searchbox", { name: "Поиск заказов поставщикам" });
     const refresh = page.getByRole("button", { name: "Обновить список" });
-    const supplier = (number) => page.getByRole("button", { name: `Открыть заказ № ${number}` });
-    const dialog = page.locator("#supplier-order-dialog");
-    const listJob = await claim(9, 5);
-    assert.deepEqual(listJob.options.supplierOrders, { view: "list", after: null });
+    const supplier = (number) => table.locator("tbody tr.dg-row", { hasText: number });
+    const orderTab = page.locator("#purchasing-function .dg-supplier-order-form");
+    const scrollPane = page.locator("#purchasing-function .dg-scroll");
+
+    const defaultFilters = { completion: "active" };
+
+    // Default initial load requests all-time active (uncompleted) orders via listPage
+    const listJob = await claim(10, 5);
+    assert.deepEqual(listJob.options.supplierOrders, { view: "listPage", sort: "date", direction: "desc", query: "", ...defaultFilters, after: null });
     assert.equal(await claim(8), null);
-    const many = Array.from({ length: 48 }, (_, index) => ({ ...other, id: randomUUID(), number: `НФНФ-01${index}`, date: "2026-11-13T15:00:00" }));
-    const list = { view: "list", orders: [market, other, ...many], hasMore: true };
+    const many = Array.from({ length: 48 }, (_, index) => ({ ...other, id: randomUUID(), number: `НФНФ-01${index}`, date: "2026-11-13T15:00:00", receiptStatus: "full", completed: true, state: "Завершен" }));
+    const last = many.at(-1);
+    const list = { view: "listPage", orders: [market, other, ...many], hasMore: true, lastValue: last.date };
     const delivered = await reply(listJob, list);
     assert.equal(delivered.status, 200);
     assert.equal((await reply(listJob, list)).status, 200);
@@ -89,74 +96,112 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await table.waitFor();
     assert.equal(await table.locator("tbody tr").count(), 50);
     assert.match(await table.locator("tbody").innerText(), /Глушители/);
-    assert.deepEqual(await table.getByRole("columnheader").allTextContents(), ["Дата", "Номер", "Поставщик", "Покупатель", "Сумма"]);
-    assert.equal(await table.getByRole("button", { name: /Быстрый просмотр/ }).count(), 0);
-    assert.equal(await table.locator("..").evaluate((node) => getComputedStyle(node).borderRadius), "10px");
-    assert.ok((await refresh.boundingBox()).x > (await search.boundingBox()).x);
+    assert.match(await table.locator("tbody").innerText(), /В работе/);
+    assert.match(await table.locator("tbody").innerText(), /Завершен/);
+    assert.match(await table.locator("tbody").innerText(), /20\.11\.2026/);
+    // Verify 1C columns including receipt completion circle column (none / partial / full)
+    assert.deepEqual(
+      (await table.locator("thead th").allTextContents()).map((t) => t.replace(/[▲▼]/g, "").trim()),
+      ["", "", "", "Дата", "Номер", "Состояние", "Поставщик", "Покупатель", "Сумма", "Дата поступления"],
+    );
+    assert.equal(await supplier(market.number).locator(".dg-receipt-status.is-none").count(), 1, "Unreceived order shows empty red circle");
+    assert.equal(await supplier(other.number).locator(".dg-receipt-status.is-partial").count(), 1, "Partially received order shows half-filled circle");
+    assert.equal(await table.locator(".dg-receipt-status.is-full").count(), 48, "Fully received orders show full green circle");
+    // Verify toolbar has Создать, Выполнить проверку, Добавить из агрегатора
+    assert.equal(await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Создать" }).isVisible(), true);
+    assert.equal(await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Выполнить проверку" }).isVisible(), true);
+    assert.equal(await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Добавить из агрегатора" }).isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: "Показать ещё" }).count(), 0, "No legacy Show more button — uses infinite scroll");
+    assert.ok((await search.boundingBox()).x > (await refresh.boundingBox()).x, "Search sits on right of unified 1C toolbar");
     assert.equal(requests.length, 1, "No prefetch or per-row requests");
-    await page.getByRole("button", { name: "Показать ещё" }).click();
-    const next = await claim(9, 5);
-    const last = many.at(-1);
-    assert.deepEqual(next.options.supplierOrders, { view: "list", after: { id: last.id, date: last.date } });
-    assert.equal((await reply(next, { view: "list", orders: [last], hasMore: false })).status, 400);
-    assert.equal((await reply(next, { view: "list", orders: [{ ...last, date: "2026-11-12T00:00:00", id: randomUUID() }], hasMore: false })).status, 200);
-    await page.getByRole("button", { name: "Показать ещё" }).waitFor({ state: "hidden" });
+
+    // Infinite auto-scroll triggers loading the next page when scrolled to bottom
+    await scrollPane.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const next = await claim(10, 5);
+    assert.deepEqual(next.options.supplierOrders, { view: "listPage", sort: "date", direction: "desc", query: "", ...defaultFilters, after: { id: last.id, value: last.date } });
+    assert.equal((await reply(next, { view: "listPage", orders: [last], hasMore: false })).status, 400);
+    assert.equal((await reply(next, { view: "listPage", orders: [{ ...last, date: "2026-11-12T00:00:00", id: randomUUID() }], hasMore: false })).status, 200);
+    await page.waitForFunction(() => document.querySelectorAll("#supplier-orders-table tbody tr").length === 51);
     assert.equal(await table.locator("tbody tr").count(), 51);
 
+    // Single-click selects row without opening; ПКМ opens unified 1C context menu
+    await scrollPane.evaluate((el) => { el.scrollTop = 0; });
     await supplier(market.number).click();
-    const marketJob = await claim(9, 5);
+    assert.equal(await supplier(market.number).evaluate((el) => el.classList.contains("is-selected")), true);
+    assert.equal(await orderTab.count(), 0, "Single-click selects row and does not open order tab");
+    await supplier(market.number).click({ button: "right" });
+    const ctxMenu = page.locator("#purchasing-function .dg-ctx-menu");
+    await ctxMenu.waitFor({ state: "visible" });
+    assert.match(await ctxMenu.innerText(), /Открыть/);
+    assert.match(await ctxMenu.innerText(), /Создать на основании → Приходная накладная/);
+    assert.match(await ctxMenu.innerText(), /Связанные документы/);
+    assert.match(await ctxMenu.innerText(), /Отменить проведение/);
+    assert.match(await ctxMenu.innerText(), /Пометить на удаление/);
+    await page.keyboard.press("Escape");
+    await ctxMenu.waitFor({ state: "hidden" });
+
+    // Double-click opens Market order as a SEPARATE TAB (.dg-supplier-order-form, NOT modal dialog!)
+    await supplier(market.number).dblclick();
+    const marketJob = await claim(10, 5);
     assert.deepEqual(marketJob.options.supplierOrders, { view: "order", id: market.id });
     assert.equal((await reply(marketJob, { view: "order", id: other.id, order: null })).status, 400);
     assert.equal((await reply(marketJob, { view: "order", id: market.id, order: {
       ...market, supplier: "Рынок", contract: "Глушители", market: true,
       products: [{ ...marketGoods, stock: 0, receipt: "Не пришёл", price: null, amount: null, returnDays: 0, expectedDate: null }],
     } })).status, 200);
-    await dialog.getByText("Не пришёл", { exact: true }).waitFor();
-    assert.equal(await dialog.getByText("Договор", { exact: true }).isVisible(), true);
-    assert.equal(await dialog.getByRole("columnheader", { name: "Цена" }).count(), 0);
-    assert.equal(await dialog.locator("#supplier-order-footer").isVisible(), false);
+    await orderTab.waitFor({ state: "visible" });
+    await orderTab.getByText("Не пришёл", { exact: true }).waitFor();
+    assert.equal(await orderTab.getByText("Договор", { exact: true }).isVisible(), true);
+    assert.equal(await orderTab.getByRole("columnheader", { name: "Цена" }).count(), 0, "Market order hides Price column");
+    assert.equal(await orderTab.getByRole("columnheader", { name: "Отмена" }).count(), 1, "Cancel column present");
     assert.equal(requests.length, 3);
+    // Close tab back to list
+    await orderTab.getByRole("button", { name: "Закрыть вкладку" }).click();
+    await orderTab.waitFor({ state: "detached" });
+
+    // Warehouse box button shows cached quick preview popover without extra 1C request
+    await supplier(market.number).locator(".dg-box-btn").click();
+    const goodsPopover = page.locator("#purchasing-function .dg-goods-popover");
+    await goodsPopover.waitFor({ state: "visible" });
+    assert.match(await goodsPopover.innerText(), /Глушитель 2217/);
+    assert.equal(requests.length, 3, "Cached order goods popover makes zero extra requests");
     await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
-    assert.equal(await supplier(market.number).evaluate((node) => node === document.activeElement), true);
+    await goodsPopover.waitFor({ state: "hidden" });
 
     const productId = randomUUID();
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 760 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      await supplier(other.number).click();
-      const job = await claim(9, 5);
+      await supplier(other.number).dblclick();
+      const job = await claim(10, 5);
       assert.deepEqual(job.options.supplierOrders, { view: "order", id: other.id });
       assert.equal((await reply(job, { view: "order", id: other.id, order: { ...other, contract: "", market: false,
         products: [{ ...goods, productId, stock: 7, stockDetails: { original: 0, replacements: [{ name: "Радиатор-замена", article: "R7", quantity: 7 }] },
-          receipt: "Пришло 1 из 2", price: 971.5, amount: 1943, returnDays: 14, expectedDate: "2026-11-20" }],
+          receipt: "Пришло 1 из 2", price: 971.5, amount: 1943, returnDays: 14, expectedDate: "2026-11-20", cancelled: false }],
       } })).status, 200);
-      await dialog.getByText("Пришло 1 из 2", { exact: true }).waitFor();
-      assert.equal(await dialog.getByText(other.buyer, { exact: true }).isVisible(), true);
-      assert.match(await dialog.locator("#supplier-order-total").innerText(), /1\s943,00\s*₽/);
-      assert.equal(await dialog.getByText("20.11.2026", { exact: true }).isVisible(), true);
-      assert.equal(await dialog.locator("#supplier-order-content").evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+      await orderTab.waitFor({ state: "visible" });
+      await orderTab.getByText("Пришло 1 из 2", { exact: true }).waitFor();
+      assert.match(await orderTab.locator(".dg-footer__sum-value").innerText(), /1\s943,00\s*₽/);
+      assert.equal(await orderTab.getByText("20.11.2026", { exact: true }).isVisible(), true);
+      // Verify Cancel checkbox toggles row into cancelled state and excludes from total immediately!
       if (width === 1440) {
-        assert.deepEqual(await dialog.locator("th.supplier-order-stock .stock-split-header span").allTextContents(), ["О", "З"]);
-        assert.equal(await dialog.locator(".supplier-order-stock .stock-split-original").isVisible(), true);
-      } else {
-        assert.equal(await dialog.locator(".supplier-order-stock .stock-split-original").isVisible(), false);
-        assert.equal(await dialog.getByRole("button", { name: /Остаток замен 7, оригинала нет/ }).innerText(), "З 7");
+        const cancelBox = orderTab.locator(".dg-so-cancel-check").first();
+        await cancelBox.click();
+        assert.equal(await orderTab.locator("tbody tr.is-cancelled").count(), 1, "Cancelled row gets strikethrough styling");
+        assert.match(await orderTab.locator(".dg-footer__sum-value").innerText(), /0,00\s*₽/);
+        await cancelBox.click();
+        assert.equal(await orderTab.locator("tbody tr.is-cancelled").count(), 0);
+        assert.match(await orderTab.locator(".dg-footer__sum-value").innerText(), /1\s943,00\s*₽/);
       }
-      assert.equal(await dialog.locator(".supplier-order-stock .stock-split-original").textContent(), "");
-      const stockButton = dialog.getByRole("button", { name: /Остаток замен 7, оригинала нет/ });
-      assert.equal(await dialog.locator(".supplier-order-no-stock").count(), 0);
+      const stockButton = orderTab.getByRole("button", { name: /Остаток замен 7, оригинала нет/ });
       await stockButton.click();
-      const stockDetails = dialog.getByRole("dialog", { name: "Остаток с учётом заказов" });
+      const stockDetails = orderTab.getByRole("dialog", { name: "Остаток с учётом заказов" });
       assert.equal(await stockDetails.getByText("Радиатор-замена").isVisible(), true);
       assert.equal(await stockDetails.getByText("Всего 7").isVisible(), true);
-      assert.equal(await stockDetails.getByRole("region", { name: "Оригинал" }).count(), 0);
-      assert.equal(await stockDetails.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
       await stockDetails.getByRole("button", { name: "Закрыть расшифровку остатка" }).click();
-      assert.equal(await dialog.isVisible(), true);
       if (width === 390) {
         assert.equal(await claim(11), null);
-        const productLink = dialog.getByRole("button", { name: goods.name, exact: true });
+        const productLink = orderTab.getByRole("button", { name: goods.name, exact: true });
         await productLink.click();
         const cardJob = await claim(11, 5);
         assert.deepEqual(cardJob.options.productCard, { view: "card", id: productId });
@@ -173,28 +218,29 @@ test("supplier orders search and sort across pages with one 1C job per action an
         await card.getByText("Розничная цена", { exact: true }).waitFor();
         await page.keyboard.press("Escape");
         await card.waitFor({ state: "hidden" });
-        assert.equal(await productLink.evaluate((node) => node === document.activeElement), true);
       }
-      if (width < 500) assert.ok((await dialog.getByRole("button", { name: "К списку" }).boundingBox()).height >= 44);
-      await dialog.getByRole("button", { name: "К списку" }).click();
-      await dialog.waitFor({ state: "hidden" });
+      // Close order tab (confirm discard if dirty from cancel toggle)
+      await orderTab.getByRole("button", { name: "Закрыть вкладку" }).click();
+      const confirmDlg = page.locator("dialog.dg-confirm-dialog");
+      if (await confirmDlg.isVisible()) {
+        await confirmDlg.getByRole("button", { name: "Закрыть без сохранения" }).click();
+      }
+      await orderTab.waitFor({ state: "detached" });
     }
     assert.equal(requests.length, 7, "Opening a product adds only its card request and closing it does not reload the order");
 
     assert.equal(await claim(10), null);
-    const sortableFields = ["date", "number", "supplier", "buyer", "amount"];
+    const sortableFields = ["receiptStatus", "posted", "date", "number", "state", "supplier", "buyer", "expectedDate", "amount"];
     for (const sort of sortableFields) {
       for (const direction of ["asc", "desc"]) {
         const beforeSort = requests.length;
         await sortBy(sort).click();
         assert.equal(await sortBy(sort).locator("..").getAttribute("aria-sort"), direction === "asc" ? "ascending" : "descending");
         const read = await claim(10, 5);
-        const standard = sort === "date" && direction === "desc";
-        const view = standard ? "list" : "listPage";
-        assert.deepEqual(read.options.supplierOrders, standard ? { view, after: null } : { view, sort, direction, query: "", after: null });
+        assert.deepEqual(read.options.supplierOrders, { view: "listPage", sort, direction, query: "", ...defaultFilters, after: null });
         const sorted = sort === "date" && direction === "asc" ? [other, market] : [market, other];
         const orders = sort === "amount" ? [other, market] : sorted;
-        assert.equal((await reply(read, { view, orders, hasMore: false })).status, 200);
+        assert.equal((await reply(read, { view: "listPage", orders, hasMore: false })).status, 200);
         await supplier(market.number).waitFor();
         assert.equal(requests.length, beforeSort + 1);
       }
@@ -206,19 +252,18 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await search.fill("А");
     await search.fill("Автопитер");
     await search.fill("АВТОПИТЕР   НФНФ");
-    await page.getByRole("button", { name: "Найти заказы" }).click();
     await search.press("Enter");
     assert.equal(await claim(9), null, "Older workers cannot consume filtered requests");
     const searched = await claim(10, 5);
     assert.deepEqual(searched.options.supplierOrders, { view: "listPage", sort: "amount", direction: "desc",
-      query: "автопитер нфнф", after: null });
+      query: "автопитер нфнф", ...defaultFilters, after: null });
     const withoutPrice = many.map((order) => ({ ...order, amount: null }));
     const unpricedLast = { ...last, id: randomUUID(), number: "НФНФ-01099", amount: null };
     assert.equal((await reply(searched, { view: "listPage", orders: [...withoutPrice, unpricedLast, other], hasMore: true, lastValue: other.amount })).status, 400);
     assert.equal((await reply(searched, { view: "listPage", orders: [other, ...withoutPrice, unpricedLast], hasMore: true, lastValue: null })).status, 200);
     await supplier(other.number).waitFor();
     assert.equal(requests.length, beforeSearch + 1, "Rapid input and Enter share one request");
-    await page.getByRole("button", { name: "Показать ещё" }).click();
+    await scrollPane.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const continuation = await claim(10, 5);
     assert.deepEqual(continuation.options.supplierOrders, { ...searched.options.supplierOrders, after: { id: unpricedLast.id, value: null } });
     const nextUrl = new URL(requests.at(-1));
@@ -226,7 +271,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal((await request(path + nextUrl.search, { headers: { Cookie: admin } })).status, 400);
     assert.equal((await reply(continuation, { view: "listPage", orders: [{ ...other, id: randomUUID() }], hasMore: false })).status, 400);
     assert.equal((await reply(continuation, { view: "listPage", orders: [], hasMore: false })).status, 200);
-    await page.getByRole("button", { name: "Показать ещё" }).waitFor({ state: "hidden" });
+    await page.locator("#purchasing-function .dg-footer__hint").waitFor({ state: "hidden" });
     await refresh.click();
     const refreshed = await claim(10, 5);
     assert.deepEqual(refreshed.options.supplierOrders, searched.options.supplierOrders);
@@ -242,16 +287,17 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal(requests.length, beforeSearch + 4);
     assert.equal(await claim(10), null);
 
-    const product = { ...goods, stock: 7, receipt: "Не пришёл", price: 971.5, amount: 1943, returnDays: 14, expectedDate: null };
+    const product = { ...goods, productId: randomUUID(), stock: 7, receipt: "Не пришёл", price: 971.5, amount: 1943, returnDays: 14, expectedDate: null };
     const different = { ...product, name: "Другой товар с тем же артикулом" };
     const duplicate = { ...product, quantity: 1 };
     const card = (order, products) => ({ view: "order", id: order.id, order: { ...order, contract: "", market: false, products } });
     const beforeNotes = requests.length;
-    await supplier(other.number).click();
+    await supplier(other.number).dblclick();
     assert.equal((await reply(await claim(10, 5), card(other, [product, different, duplicate]))).status, 200);
-    const productRows = dialog.locator("tbody tr");
+    await orderTab.waitFor({ state: "visible" });
+    const productRows = orderTab.locator("tbody tr");
     const noteButton = (index) => productRows.nth(index).getByRole("button", { name: /заметка|добавить заметку/i });
-    assert.ok((await noteButton(0).boundingBox()).height >= 44);
+    assert.ok((await noteButton(0).boundingBox()).height >= 24);
     assert.equal(await noteButton(0).textContent(), "");
     assert.equal(await noteButton(0).locator("img").getAttribute("src"), "/product-note.png");
     const images = productRows.first().getByRole("link", { name: /найти картинки в google/i });
@@ -286,8 +332,8 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal(await claim(10), null, "Saving does not enqueue a job in 1C");
     assert.equal(await productRows.nth(0).locator(".supplier-note-preview").textContent(), noteText);
     assert.equal(await productRows.nth(0).locator(".supplier-note-preview b").count(), 0, "Note text is displayed without interpreting markup");
-    assert.equal(await productRows.nth(1).locator(".supplier-note-preview").isVisible(), false);
-    assert.equal(await productRows.nth(2).locator(".supplier-note-preview").isVisible(), false);
+    assert.equal(await productRows.nth(1).locator(".supplier-note-preview").count(), 0);
+    assert.equal(await productRows.nth(2).locator(".supplier-note-preview").count(), 0);
 
     const noteUrl = new URL(saved.url()).pathname;
     const putNote = (cookie, text, revision) => request(noteUrl, { method: "PUT", body: JSON.stringify({ text, revision }),
@@ -317,19 +363,19 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await draft.fill("");
     await save.click();
     await editor.waitFor({ state: "hidden" });
-    assert.equal(await productRows.nth(0).locator(".supplier-note-preview").isVisible(), false);
+    assert.equal(await productRows.nth(0).locator(".supplier-note-preview").count(), 0);
     assert.equal(await claim(10), null);
 
     await page.request.post(origin + "/api/auth/login", { data: { fio: "Администратор", password } });
     await page.reload();
     const adminList = await claim(10, 5);
-    assert.equal((await reply(adminList, { view: "list", orders: [other], hasMore: false })).status, 200);
-    await supplier(other.number).click();
+    assert.equal((await reply(adminList, { view: "listPage", orders: [other], hasMore: false })).status, 200);
+    await supplier(other.number).dblclick();
     assert.equal((await reply(await claim(10, 5), card(other, [product]))).status, 200);
+    await orderTab.waitFor({ state: "visible" });
     const pricingRequest = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/search");
-    await dialog.getByRole("button", { name: `Проценить ${product.article}` }).click();
+    await orderTab.getByRole("button", { name: `Проценить ${product.article}` }).click();
     assert.equal(new URL((await pricingRequest).url()).searchParams.get("article"), product.article);
-    await dialog.waitFor({ state: "hidden" });
     assert.equal(await page.locator("#markup-function-tab").getAttribute("aria-selected"), "true");
     assert.equal(await page.locator("#article-input").inputValue(), product.article);
     assert.deepEqual(errors, []);

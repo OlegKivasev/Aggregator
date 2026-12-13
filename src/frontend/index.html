@@ -17,8 +17,9 @@
     <link rel="stylesheet" href="/styles.css?v=ui-fixes-20261212d" />
     <link rel="stylesheet" href="/product-card.css?v=writeoff-orders-1" />
     <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
-    <link rel="stylesheet" href="/repair-order.css?v=ui-fixes-20261212c" />
-    <link rel="stylesheet" href="/supplier-orders.css?v=supplier-export-1" />
+    <link rel="stylesheet" href="/documents.css?v=dg-18" />
+    <link rel="stylesheet" href="/repair-order.css?v=ui-fixes-20261213" />
+    <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/customers.css?v=order-edit-1" />
@@ -106,6 +107,8 @@
         <button type="button" class="function-tab" id="applicability-function-tab" aria-controls="applicability-function" aria-selected="false">Применимость</button>
         <button type="button" class="function-tab" id="nomenclature-function-tab" aria-controls="nomenclature-function" aria-selected="false" hidden>Номенклатура</button>
         <button type="button" class="function-tab" id="purchasing-function-tab" aria-controls="purchasing-function" aria-selected="false" hidden>Закупки</button>
+        <button type="button" class="function-tab" id="receipts-function-tab" aria-controls="receipts-function" aria-selected="false" hidden>Приходные накладные</button>
+        <button type="button" class="function-tab" id="brands-function-tab" aria-controls="brands-function" aria-selected="false" hidden>Бренды</button>
         <button type="button" class="function-tab" id="sales-function-tab" aria-controls="sales-function" aria-selected="false" hidden>Продажи</button>
         <button type="button" class="function-tab" id="customers-function-tab" aria-controls="customers-function" aria-selected="false" hidden>Покупатели</button>
         <button type="button" class="function-tab" id="personnel-function-tab" aria-controls="personnel-function" aria-selected="false" hidden>Персонал</button>
@@ -478,7 +481,7 @@
           <div class="nomenclature-header-actions">
             <button type="button" class="btn btn-primary nomenclature-create-button" id="nomenclature-create-open">+ Создать товар</button>
             <button type="button" class="btn btn-light nomenclature-oil-import-button" id="nomenclature-oil-import-open">Импорт допусков</button>
-            <button type="button" class="btn btn-light nomenclature-brands-button" id="nomenclature-brands-open">Бренды</button>
+
           </div>
         </header>
         <div class="nomenclature-workspace">
@@ -642,32 +645,7 @@
         </div>
         </div>
       </section>
-      <section id="purchasing-function" class="card border-0 shadow-sm" aria-labelledby="supplier-orders-title" hidden>
-        <header class="supplier-orders-toolbar">
-          <h2 id="supplier-orders-title">Заказы поставщикам</h2>
-          <div class="nomenclature-toolbar__actions">
-            <form class="nomenclature-stock-search" id="supplier-orders-search" role="search">
-              <input id="supplier-orders-query" type="search" maxlength="100" placeholder="Номер или контрагент" aria-label="Поиск заказов поставщикам" autocomplete="off" enterkeyhint="search" aria-controls="supplier-orders-rows">
-              <button type="submit" class="supplier-orders-search-submit" aria-label="Найти заказы" title="Найти заказы"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></button>
-            </form>
-            <button type="button" class="nomenclature-tool" id="supplier-orders-refresh" aria-label="Обновить список" title="Обновить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/></svg></button>
-          </div>
-        </header>
-        <div class="supplier-orders-frame supplier-orders-list-frame">
-          <table class="supplier-orders-list" id="supplier-orders-table" role="table" aria-labelledby="supplier-orders-title">
-            <thead role="rowgroup"><tr role="row">
-              <th scope="col" role="columnheader" class="supplier-orders-date" aria-sort="descending"><button type="button" class="table-sort is-active" data-supplier-sort="date"><span>Дата</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" class="supplier-orders-link" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="number"><span>Номер</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="supplier"><span>Поставщик</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="buyer"><span>Покупатель</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-              <th scope="col" role="columnheader" class="supplier-orders-money" aria-sort="none"><button type="button" class="table-sort" data-supplier-sort="amount"><span>Сумма</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-            </tr></thead>
-            <tbody role="rowgroup" id="supplier-orders-rows"></tbody>
-          </table>
-        </div>
-        <p class="supplier-orders-feedback" id="supplier-orders-status" role="status" aria-live="polite"></p>
-        <div class="supplier-orders-pagination" id="supplier-orders-pagination" hidden><button type="button" class="btn btn-light" id="supplier-orders-more">Показать ещё</button></div>
-      </section>
+      <section id="purchasing-function" class="business-document dg-ledger-section" aria-labelledby="supplier-orders-title" hidden></section>
       <section id="personnel-function" class="card border-0 shadow-sm" aria-labelledby="personnel-title" hidden>
         <header class="personnel-header">
           <div class="personnel-header__brand">
@@ -1175,6 +1153,10 @@
               </svg>
             </button>
           </div>
+          <nav class="doc-links" aria-label="Разделы карточки покупателя">
+            <button type="button" id="customers-main-btn" aria-pressed="true">Основное</button>
+            <button type="button" id="customers-open-all-history-btn" data-open-customer-history="customer" aria-pressed="false">Товары и работы</button>
+          </nav>
           <div id="customers-card-section">
             <p class="customers-feedback" id="customers-detail-feedback" role="status" aria-live="polite" hidden></p>
             <div class="customer-card-hero" id="customers-card-hero" hidden></div>
@@ -1205,6 +1187,7 @@
               <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="orders" aria-pressed="false">Заказы покупателя</button>
               <button type="button" class="repairs-mode-switch__btn" data-repairs-mode="archive" aria-pressed="false">Архив</button>
             </div>
+            <button type="button" class="btn btn-primary" hidden id="create-order">Создать</button>
             <div class="repairs-client-filter" id="repairs-client-filter" role="group" aria-label="Тип клиентов">
               <button type="button" class="repairs-client-filter__btn" data-client-filter="all" aria-pressed="true">Все<span class="repairs-client-filter__count" data-client-count="all"></span></button>
               <button type="button" class="repairs-client-filter__btn" data-client-filter="legal" aria-pressed="false">Юр. лица<span class="repairs-client-filter__count" data-client-count="legal"></span></button>
@@ -1396,6 +1379,27 @@
         </aside>
         </div>
       </section>
+    <section hidden class="business-document card" id="brands-function" aria-labelledby="nomenclature-brands-title">
+      <div class="nomenclature-brands-dialog__inner">
+        <header class="nomenclature-brands-dialog__header">
+          <h2 id="nomenclature-brands-title">Бренды товаров</h2>
+        </header>
+        <div id="nomenclature-brands-list-view" class="nomenclature-brands-dialog__list-view">
+          <div class="nomenclature-brands-toolbar">
+            <input id="nomenclature-brands-search" type="search" maxlength="100" autocomplete="off" placeholder="Поиск по названию или синониму…" aria-label="Поиск бренда">
+            <button type="button" class="btn btn-primary" id="nomenclature-brands-create">+ Новый бренд</button>
+          </div>
+          <p id="nomenclature-brands-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
+          <div id="nomenclature-brands-list" class="nomenclature-brands-list" role="list" aria-label="Список брендов 1С"></div>
+        </div>
+        <div id="nomenclature-brands-editor-view" class="nomenclature-brands-dialog__editor-view" hidden>
+          <button type="button" class="product-card-action nomenclature-brands-back" id="nomenclature-brands-back">← К списку брендов</button>
+          <div id="nomenclature-brands-editor-host"></div>
+        </div>
+      </div>
+    </section>
+
+      <section hidden id="receipts-function" class="business-document card" aria-label="Приходные накладные"></section>
       </div>
       </div>
     </main>
@@ -1589,27 +1593,6 @@
       </div>
     </dialog>
 
-    <dialog class="supplier-note-dialog nomenclature-brands-dialog" id="nomenclature-brands-dialog" aria-labelledby="nomenclature-brands-title">
-      <div class="nomenclature-brands-dialog__inner">
-        <header class="nomenclature-brands-dialog__header">
-          <h2 id="nomenclature-brands-title">Бренды товаров</h2>
-          <button type="button" class="btn btn-light" id="nomenclature-brands-close">Закрыть</button>
-        </header>
-        <div id="nomenclature-brands-list-view" class="nomenclature-brands-dialog__list-view">
-          <div class="nomenclature-brands-toolbar">
-            <input id="nomenclature-brands-search" type="search" maxlength="100" autocomplete="off" placeholder="Поиск по названию или синониму…" aria-label="Поиск бренда">
-            <button type="button" class="btn btn-primary" id="nomenclature-brands-create">+ Новый бренд</button>
-          </div>
-          <p id="nomenclature-brands-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
-          <div id="nomenclature-brands-list" class="nomenclature-brands-list" role="list" aria-label="Список брендов 1С"></div>
-        </div>
-        <div id="nomenclature-brands-editor-view" class="nomenclature-brands-dialog__editor-view" hidden>
-          <button type="button" class="product-card-action nomenclature-brands-back" id="nomenclature-brands-back">← К списку брендов</button>
-          <div id="nomenclature-brands-editor-host"></div>
-        </div>
-      </div>
-    </dialog>
-
     <dialog class="supplier-note-dialog nomenclature-add-order-dialog" id="nomenclature-add-order-dialog" aria-labelledby="nomenclature-add-order-title" aria-describedby="nomenclature-add-order-product">
       <form id="nomenclature-add-order-form">
         <h2 id="nomenclature-add-order-title">Добавить в заказ поставщику 1С</h2>
@@ -1706,6 +1689,7 @@
               <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M4 5.5h12M4 10h9M4 14.5h6M15.5 8.5v7M13 13l2.5 2.5L18 13" /></svg>
               <span class="settings-nav__label">Приоритет поставщиков</span>
             </button>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-directories" data-settings-tab="directories-settings" aria-controls="directories-settings" aria-selected="false"><span class="settings-nav__label">Справочники</span></button>
             <button type="button" class="settings-nav__item" role="tab" id="settings-tab-product-warnings" data-settings-tab="product-warnings-settings" aria-controls="product-warnings-settings" aria-selected="false">
               <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3.25 17.25 16H2.75L10 3.25ZM10 8v3.75M10 14h.01" /></svg>
               <span class="settings-nav__label">Предупреждения</span>
@@ -2003,6 +1987,14 @@
           <div id="supplier-priorities-host"></div>
         </details>
 
+        <details class="suppliers-panel" id="directories-settings" role="tabpanel" aria-labelledby="settings-tab-directories" data-admin-only>
+          <summary>Справочники</summary>
+          <div class="doc-links">
+            <button type="button" data-directory="brands">Бренды</button>
+            <button type="button" data-directory="nomenclature">Номенклатура</button>
+            <button type="button" data-directory="customers">Покупатели</button>
+          </div>
+        </details>
         <details class="suppliers-panel product-warnings-settings" id="product-warnings-settings" role="tabpanel" aria-labelledby="settings-tab-product-warnings" data-admin-only>
           <summary class="suppliers-panel__summary">Предупреждения по товарам</summary>
           <div id="product-warnings-host"></div>

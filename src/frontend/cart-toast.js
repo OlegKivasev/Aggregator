@@ -50,9 +50,11 @@ export function createCartToast(container) {
       hide();
       return;
     }
-    currentError = Boolean(error);
+    currentError = typeof error === "object" && error !== null
+      ? error.tone === "error" || Boolean(error.error)
+      : Boolean(error);
     textEl.textContent = message;
-    icon.textContent = error ? "!" : "✓";
+    icon.textContent = currentError ? "!" : "✓";
     toast.classList.toggle("is-error", currentError);
     toast.setAttribute("role", currentError ? "alert" : "status");
     toast.setAttribute("aria-live", currentError ? "assertive" : "polite");

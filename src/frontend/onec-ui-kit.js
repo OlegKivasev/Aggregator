@@ -1,0 +1,787 @@
+// ============================================================================
+// Unified 1C UI Kit for Aggregator (Single Source of Truth)
+// Used across all 1C-style document journals, forms, goods/work tables,
+// context menus (ПКМ), status icons, dialogs, and column settings.
+// Visual tokens & styles live in /documents.css (--dg-*, .dg-*).
+// ============================================================================
+
+export const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+export const pctFmt = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
+export const amount = (value) => Math.round(value * 100) / 100;
+
+// --- Shared Cross-Document Clipboard (Receipts <-> Work Orders <-> Customer Orders) ---
+export const SHARED_CLIPBOARD_KEY = "aggregator_order_clipboard_v1";
+
+export function readSharedClipboard() {
+  try {
+    const raw = window.localStorage?.getItem(SHARED_CLIPBOARD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
+    if (parsed.itemType !== "goods" && parsed.itemType !== "work") return null;
+    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSharedClipboard(payload) {
+  try {
+    window.localStorage?.setItem(SHARED_CLIPBOARD_KEY, JSON.stringify(payload));
+    window.dispatchEvent(new CustomEvent("aggregator-clipboard-changed"));
+  } catch { /* ignore */ }
+}
+
+// --- 1C Local Date & Ledger Time Formatters ---
+export const localDate = () => {
+  const now = new Date();
+  return new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+};
+
+export const localDay = (offsetDays = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+
+export const monthStartDay = () => {
+  const d = new Date();
+  d.setDate(1);
+  return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+
+export const formatShortDate = (iso) => {
+  if (!iso || typeof iso !== "string") return "—";
+  const parts = iso.slice(0, 10).split("-");
+  return parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : iso;
+};
+
+/** 1C ledger convention: show HH:MM for today's documents, DD.MM.YYYY for earlier days. */
+export const formatLedgerDate = (iso, todayIso = localDay(0)) => {
+  if (!iso || typeof iso !== "string") return "—";
+  if (iso.slice(0, 10) === todayIso && iso.length >= 16) {
+    return iso.slice(11, 16);
+  }
+  return formatShortDate(iso);
+};
+
+// --- DOM & Unified SVG Icon Library ---
+export const node = (tag, text, className) => {
+  const result = document.createElement(tag);
+  if (text !== undefined) result.textContent = text;
+  if (className) result.className = className;
+  return result;
+};
+
+export function svgIcon(paths, className = "dg-icon", viewBox = "0 0 16 16") {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", viewBox);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", className);
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  for (const d of paths) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+export const BOX_ICON_PATHS = [
+  "M8 1.8 13.6 4.8v6.4L8 14.2 2.4 11.2V4.8L8 1.8Z",
+  "M8 14.2V7.8",
+  "M13.6 4.8 8 7.8 2.4 4.8",
+  "M5.2 3.3 10.8 6.3",
+];
+
+export const DOC_ICON_PATHS = [
+  "M3.5 2h6.5l3 3v9a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z",
+  "M9.5 2v3.5H13",
+];
+
+export const WRENCH_ICON_PATHS = [
+  "M13.8 4.2a3.8 3.8 0 0 1-4.8 4.8l-4.6 4.6a1.3 1.3 0 0 1-1.9-1.9l4.6-4.6a3.8 3.8 0 0 1 4.8-4.8L9.6 4.5l1.9 1.9 2.3-2.2Z",
+];
+
+export const ICONS = {
+  box: BOX_ICON_PATHS,
+  doc: DOC_ICON_PATHS,
+  wrench: WRENCH_ICON_PATHS,
+  openDoc: ["M4 3h8v10H4Z", "M6.5 6.5h3", "M6.5 9h3"],
+  check: ["M3.5 8.5 6.5 11.5 12.5 5"],
+  close: ["M4 4l8 8", "M12 4l-8 8"],
+  trash: ["M3.5 5h9", "M5.5 5V3.5h5V5", "M5 5v7.5h6V5"],
+  copy: ["M5.5 5.5h7v8h-7Z", "M3.5 10.5v-7h7"],
+  paste: ["M5 3.5h6v2H5Z", "M4 4.5H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"],
+  refresh: ["M13 8a5 5 0 1 1-1.4-3.5", "M13 3v2.5h-2.5"],
+  tree: ["M3 3h4v3H3Z", "M9 6.5h4v3H9Z", "M9 11h4v3H9Z", "M5 6v6.5h4", "M5 8h4"],
+  priceTag: ["M2.5 8.5 8.5 2.5h5v5l-6 6Z", "M10.5 5.5h.01"],
+  chevronDown: ["M4.5 6.5 8 10l3.5-3.5"],
+  arrowUp: ["M8 12.5V3.5", "M4.5 7 8 3.5 11.5 7"],
+  arrowDown: ["M8 3.5v9", "M4.5 9 8 12.5 11.5 9"],
+  pencil: ["M11.2 2.8a1.4 1.4 0 0 1 2 2L6 12l-3 .8.8-3Z"],
+  externalLink: ["M6 3.5h6.5V10", "M12.5 3.5 5 11", "M11 12.5H3.5V5"],
+  warn: ["M8 2.5 14 13H2L8 2.5Z", "M8 6.5v3", "M8 11.2h.01"],
+  barcode: ["M2 4.5V3h2.5M14 4.5V3h-2.5M2 11.5V13h2.5M14 11.5V13h-2.5", "M4.5 5v6M6.5 5v6M8.5 5v6M11 5v6"],
+  navTop: ["M3.5 4h9", "M8 6.5 4.2 11.5h7.6Z"],
+  navUp: ["M8 5 4.2 10.5h7.6Z"],
+  navDown: ["M8 11 4.2 5.5h7.6Z"],
+  navEnd: ["M3.5 12h9", "M8 9.5 4.2 4.5h7.6Z"],
+  plus: ["M8 3.2v9.6", "M3.2 8h9.6"],
+  search: ["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"],
+  checkCircle: ["M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6Z", "M5.4 8.2l1.8 1.8 3.4-3.6"],
+  download: ["M8 2.8v7.4", "M5 7.4 8 10.4 11 7.4", "M3 12.6h10"],
+};
+
+/** 1C receipt / shipment completion indicator circle (full green / half-filled / empty red / empty). */
+export function receiptStatusIcon(status) {
+  const s = status || "empty";
+  const titles = {
+    full: "Товар поступил полностью",
+    partial: "Поступила часть товара",
+    none: "Товар не поступил",
+    empty: "Нет активных позиций",
+  };
+  const title = titles[s] || titles.empty;
+  const wrap = node("span", undefined, `dg-receipt-status is-${s}`);
+  wrap.title = title;
+  wrap.setAttribute("aria-label", title);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "dg-receipt-status__svg");
+
+  if (s === "full") {
+    const circle = document.createElementNS(ns, "circle");
+    circle.setAttribute("cx", "8");
+    circle.setAttribute("cy", "8");
+    circle.setAttribute("r", "6");
+    circle.setAttribute("fill", "#15803d");
+    const check = document.createElementNS(ns, "path");
+    check.setAttribute("d", "M5.3 8.1 7.1 9.9 10.8 6.1");
+    check.setAttribute("fill", "none");
+    check.setAttribute("stroke", "#ffffff");
+    check.setAttribute("stroke-width", "1.7");
+    check.setAttribute("stroke-linecap", "round");
+    check.setAttribute("stroke-linejoin", "round");
+    svg.append(circle, check);
+  } else if (s === "partial") {
+    const ring = document.createElementNS(ns, "circle");
+    ring.setAttribute("cx", "8");
+    ring.setAttribute("cy", "8");
+    ring.setAttribute("r", "5.5");
+    ring.setAttribute("fill", "#ffffff");
+    ring.setAttribute("stroke", "#15803d");
+    ring.setAttribute("stroke-width", "1.4");
+    const half = document.createElementNS(ns, "path");
+    half.setAttribute("d", "M8 2.5A5.5 5.5 0 0 0 8 13.5Z");
+    half.setAttribute("fill", "#15803d");
+    svg.append(ring, half);
+  } else if (s === "none") {
+    const ring = document.createElementNS(ns, "circle");
+    ring.setAttribute("cx", "8");
+    ring.setAttribute("cy", "8");
+    ring.setAttribute("r", "5.5");
+    ring.setAttribute("fill", "#ffffff");
+    ring.setAttribute("stroke", "#dc2626");
+    ring.setAttribute("stroke-width", "1.5");
+    svg.append(ring);
+  } else {
+    const ring = document.createElementNS(ns, "circle");
+    ring.setAttribute("cx", "8");
+    ring.setAttribute("cy", "8");
+    ring.setAttribute("r", "4.8");
+    ring.setAttribute("fill", "none");
+    ring.setAttribute("stroke", "#cbd5e1");
+    ring.setAttribute("stroke-width", "1.3");
+    svg.append(ring);
+  }
+  wrap.append(svg);
+  return wrap;
+}
+
+export function postedStatusIcon(posted, deletionMark = false) {
+  const cls = deletionMark
+    ? "dg-status-icon is-deleted"
+    : posted ? "dg-status-icon is-posted" : "dg-status-icon is-draft";
+  const title = deletionMark
+    ? "Помечен на удаление"
+    : posted ? "Документ проведён" : "Документ не проведён";
+  const wrap = node("span", undefined, cls);
+  wrap.title = title;
+  wrap.setAttribute("aria-label", title);
+  if (deletionMark) {
+    wrap.append(svgIcon([
+      ...DOC_ICON_PATHS,
+      "M5.8 8.2l4.4 4.4",
+      "M10.2 8.2l-4.4 4.4",
+    ], "dg-status-svg"));
+  } else if (posted) {
+    wrap.append(svgIcon([
+      ...DOC_ICON_PATHS,
+      "M5.5 9.6l1.7 1.7 3.6-3.8",
+    ], "dg-status-svg"));
+  } else {
+    wrap.append(svgIcon(DOC_ICON_PATHS, "dg-status-svg"));
+  }
+  return wrap;
+}
+
+export async function copyText(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.append(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      return true;
+    } catch { return false; }
+  }
+}
+
+// --- Unified In-App Confirm / Alert Dialog (replaces window.confirm / window.alert) ---
+export function dgConfirmDialog({
+  title = "Подтверждение",
+  text,
+  confirmLabel = "Подтвердить",
+  cancelLabel = "Отмена",
+  danger = false,
+  alertOnly = false,
+}) {
+  return new Promise((resolve) => {
+    const dialog = node("dialog", undefined, "dg-confirm-dialog");
+    const head = node("header", undefined, "dg-confirm-dialog__head");
+    const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    head.append(node("h3", title, "dg-confirm-dialog__title"), closeBtn);
+
+    const body = node("div", text, "dg-confirm-dialog__body");
+    const actions = node("footer", undefined, "dg-confirm-dialog__actions");
+
+    let settled = false;
+    const finish = (answer) => {
+      if (settled) return;
+      settled = true;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      resolve(answer);
+    };
+
+    if (!alertOnly) {
+      const cancelBtn = node("button", cancelLabel, "dg-btn dg-btn--outline");
+      cancelBtn.type = "button";
+      cancelBtn.onclick = () => finish(false);
+      actions.append(cancelBtn);
+    }
+    const okBtn = node("button", confirmLabel, danger ? "dg-btn dg-btn--danger" : "dg-btn dg-btn--primary");
+    okBtn.type = "button";
+    okBtn.onclick = () => finish(true);
+    actions.append(okBtn);
+
+    closeBtn.onclick = () => finish(false);
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finish(false);
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) finish(false);
+    });
+    dialog.append(head, body, actions);
+    document.body.append(dialog);
+    dialog.showModal();
+    if (!alertOnly) actions.querySelector(".dg-btn--outline")?.focus();
+    else okBtn.focus();
+  });
+}
+
+// --- Unified Context Menu Renderer & Positioner (ПКМ-меню) ---
+export function createContextMenu() {
+  const el = node("div", undefined, "dg-ctx-menu");
+  el.setAttribute("role", "menu");
+  el.hidden = true;
+
+  const close = () => {
+    if (el.hidden) return;
+    el.hidden = true;
+    el.replaceChildren();
+  };
+
+  const open = (event, items) => {
+    const frag = document.createDocumentFragment();
+    for (const entry of items) {
+      if (entry.divider) {
+        frag.append(node("div", undefined, "dg-ctx-menu__divider"));
+        continue;
+      }
+      const btn = node("button", undefined, `dg-ctx-menu__item${entry.danger ? " is-danger" : ""}`);
+      btn.type = "button";
+      btn.setAttribute("role", "menuitem");
+      btn.disabled = Boolean(entry.disabled);
+      btn.append(
+        svgIcon(entry.icon, "dg-ctx-menu__icon"),
+        node("span", entry.label, "dg-ctx-menu__label"),
+        ...(entry.kbd ? [node("span", entry.kbd, "dg-ctx-menu__kbd")] : []),
+      );
+      btn.onclick = () => {
+        close();
+        entry.run?.();
+      };
+      frag.append(btn);
+    }
+    el.replaceChildren(frag);
+    el.hidden = false;
+    el.style.left = `${event.clientX}px`;
+    el.style.top = `${event.clientY}px`;
+    requestAnimationFrame(() => {
+      if (el.hidden) return;
+      const mr = el.getBoundingClientRect();
+      const x = Math.max(8, Math.min(event.clientX, window.innerWidth - mr.width - 8));
+      const y = Math.max(8, Math.min(event.clientY, window.innerHeight - mr.height - 8));
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+    });
+  };
+
+  return {
+    el,
+    open,
+    close,
+    isOpen: () => !el.hidden,
+  };
+}
+
+// --- Unified 1C 4-Button List Navigation Cluster (В начало / Вверх / Вниз / В конец) ---
+export function createListNavCluster({ onTop, onUp, onDown, onEnd }) {
+  const el = node("div", undefined, "dg-nav-cluster");
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-label", "Навигация по списку");
+
+  const makeBtn = (label, paths, onClick) => {
+    const btn = node("button", undefined, "dg-nav-btn");
+    btn.type = "button";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.append(svgIcon(paths, "dg-icon"));
+    btn.onclick = onClick;
+    return btn;
+  };
+
+  const buttons = [
+    makeBtn("В начало списка", ICONS.navTop, onTop),
+    makeBtn("Строка вверх", ICONS.navUp, onUp),
+    makeBtn("Строка вниз", ICONS.navDown, onDown),
+    makeBtn("В конец списка", ICONS.navEnd, onEnd),
+  ];
+  el.append(...buttons);
+  return {
+    el,
+    setDisabled(disabled) {
+      for (const b of buttons) b.disabled = Boolean(disabled);
+    },
+  };
+}
+
+// --- Per-User Column Width Persistence & Resizable DataGrid Table ---
+const DG_WIDTHS_PREFIX = "autoservice.dgWidths.v1";
+const DG_MIN_WIDTH = 44;
+const DG_MAX_WIDTH = 720;
+
+function dgStorageKey(tableId) {
+  const userId = window.aggregatorAuthState?.user?.id || "default";
+  return `${DG_WIDTHS_PREFIX}.${tableId}.${userId}`;
+}
+
+export function loadDgWidths(tableId) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(dgStorageKey(tableId)) || "null");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const n = Math.round(Number(v));
+      if (Number.isFinite(n) && n >= DG_MIN_WIDTH && n <= DG_MAX_WIDTH) out[k] = n;
+    }
+    return out;
+  } catch { return {}; }
+}
+
+export function saveDgWidths(tableId, map) {
+  try {
+    if (!Object.keys(map).length) localStorage.removeItem(dgStorageKey(tableId));
+    else localStorage.setItem(dgStorageKey(tableId), JSON.stringify(map));
+  } catch { /* ignore */ }
+}
+
+export function compareGridValues(a, b, direction = "asc") {
+  const mul = direction === "desc" ? -1 : 1;
+  const aEmpty = a === null || a === undefined || a === "";
+  const bEmpty = b === null || b === undefined || b === "";
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+  if (typeof a === "number" && typeof b === "number") {
+    return (a - b) * mul;
+  }
+  const sa = String(a);
+  const sb = String(b);
+  return sa.localeCompare(sb, "ru", { numeric: true, sensitivity: "base" }) * mul;
+}
+
+export function createDataGridTable(tableId, columns, extraClass = "", options = {}) {
+  const tableEl = node("table", undefined, extraClass ? `dg-table ${extraClass}` : "dg-table");
+  const saved = loadDgWidths(tableId);
+  const colgroup = document.createElement("colgroup");
+  const colMap = new Map();
+  let activeSortKey = options.sortKey || "";
+  let activeSortDir = options.sortDirection === "asc" ? "asc" : "desc";
+  const sortControls = new Map();
+  for (const col of columns) {
+    const colEl = document.createElement("col");
+    colEl.dataset.dgCol = col.key;
+    const w = saved[col.key] ?? col.width;
+    if (w) colEl.style.width = `${w}px`;
+    if (col.optional) colEl.dataset.dgOptional = "1";
+    colgroup.append(colEl);
+    colMap.set(col.key, colEl);
+  }
+  tableEl.append(colgroup);
+
+  const syncTableMinWidth = () => {
+    let total = 0;
+    const curSaved = loadDgWidths(tableId);
+    for (const col of columns) {
+      const colEl = colMap.get(col.key);
+      if (!colEl || colEl.parentNode !== colgroup) continue;
+      const w = Number(curSaved[col.key] ?? col.width);
+      total += w > 0 ? w : (Number(col.minWidth) || 220);
+    }
+    if (total > 0) tableEl.style.minWidth = `${total}px`;
+  };
+  syncTableMinWidth();
+
+  const syncOptionalCols = (show) => {
+    tableEl.classList.toggle("dg-show-optional", show);
+    const curSaved = loadDgWidths(tableId);
+    for (const col of columns) {
+      if (!col.optional) continue;
+      const colEl = colMap.get(col.key);
+      if (!colEl) continue;
+      if (show) {
+        if (colEl.parentNode !== colgroup) {
+          const nextSibling = columns.slice(columns.indexOf(col) + 1).map(c => colMap.get(c.key)).find(el => el?.parentNode === colgroup);
+          if (nextSibling) colgroup.insertBefore(colEl, nextSibling);
+          else colgroup.append(colEl);
+        }
+        const w = curSaved[col.key] ?? col.width;
+        colEl.style.width = w ? `${w}px` : "";
+      } else {
+        colEl.remove();
+      }
+    }
+    syncTableMinWidth();
+  };
+
+  const thead = tableEl.createTHead();
+  const hr = thead.insertRow();
+  columns.forEach((col) => {
+    const th = node("th", undefined, col.className || "");
+    th.scope = "col";
+    th.dataset.dgCol = col.key;
+    if (col.optional) th.dataset.dgOptional = "1";
+    if (col.align === "right") th.classList.add("dg-align-right");
+    else if (col.align === "center") th.classList.add("dg-align-center");
+
+    const colSortKey = col.sortKey || (col.sortable ? col.key : "");
+    const makeSortBtn = (contentEl, isIcon = false) => {
+      const sortBtn = node("button", undefined, isIcon ? "dg-th-sort-btn dg-th-sort-btn--icon" : "dg-th-sort-btn");
+      sortBtn.type = "button";
+      sortBtn.dataset.dgSort = colSortKey;
+      if (options.sortDataAttr) sortBtn.setAttribute(options.sortDataAttr, colSortKey);
+      if (isIcon) {
+        sortBtn.title = `${col.label} — сортировать`;
+        sortBtn.setAttribute("aria-label", col.label);
+      }
+      const arrow = node("span", "", "dg-th-sort-arrow");
+      arrow.setAttribute("aria-hidden", "true");
+      sortBtn.append(contentEl, arrow);
+      sortBtn.onclick = () => {
+        const nextDir = activeSortKey === colSortKey
+          ? (activeSortDir === "asc" ? "desc" : "asc")
+          : (col.defaultSortDir || "asc");
+        setSort(colSortKey, nextDir);
+        options.onSort(colSortKey, nextDir);
+      };
+      sortControls.set(colSortKey, { th, btn: sortBtn, arrow });
+      return sortBtn;
+    };
+
+    if (col.iconHeader) {
+      const iconPaths = col.iconHeader === "box"
+        ? BOX_ICON_PATHS
+        : col.iconHeader === "receipt" ? ICONS.checkCircle : DOC_ICON_PATHS;
+      const iconEl = svgIcon(iconPaths, "dg-head-icon");
+      th.title = col.label;
+      if (colSortKey && typeof options.onSort === "function") {
+        th.append(makeSortBtn(iconEl, true));
+      } else {
+        th.setAttribute("aria-label", col.label);
+        th.append(iconEl);
+      }
+    } else if (colSortKey && typeof options.onSort === "function") {
+      th.append(makeSortBtn(node("span", col.label, "dg-th-label"), false));
+    } else {
+      th.append(node("span", col.label, "dg-th-label"));
+    }
+
+    if (col.resizable !== false) {
+      th.classList.add("dg-th-resizable");
+      const handle = node("span", undefined, "dg-col-resizer");
+      handle.setAttribute("aria-hidden", "true");
+      handle.title = "Потяните, чтобы изменить ширину. Двойной клик — сбросить.";
+      handle.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const cur = loadDgWidths(tableId);
+        delete cur[col.key];
+        saveDgWidths(tableId, cur);
+        const c = colMap.get(col.key);
+        if (c) c.style.width = col.width ? `${col.width}px` : "";
+        syncTableMinWidth();
+      });
+      handle.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX;
+        const startW = Math.max(DG_MIN_WIDTH, Math.round(th.getBoundingClientRect().width));
+        let curW = startW;
+        handle.classList.add("is-active");
+        tableEl.classList.add("is-resizing");
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        const onMove = (me) => {
+          curW = Math.min(DG_MAX_WIDTH, Math.max(DG_MIN_WIDTH, Math.round(startW + (me.clientX - startX))));
+          const c = colMap.get(col.key);
+          if (c) c.style.width = `${curW}px`;
+        };
+        const finish = () => {
+          handle.removeEventListener("pointermove", onMove);
+          handle.removeEventListener("pointerup", finish);
+          handle.removeEventListener("pointercancel", finish);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", finish);
+          handle.classList.remove("is-active");
+          tableEl.classList.remove("is-resizing");
+          document.body.style.cursor = "";
+          document.body.style.userSelect = "";
+          try { handle.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+          const stored = loadDgWidths(tableId);
+          stored[col.key] = curW;
+          saveDgWidths(tableId, stored);
+          syncTableMinWidth();
+        };
+        handle.addEventListener("pointermove", onMove);
+        handle.addEventListener("pointerup", finish);
+        handle.addEventListener("pointercancel", finish);
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", finish);
+      });
+      th.append(handle);
+    }
+    hr.append(th);
+  });
+
+  function setSort(sortKey, direction = "desc") {
+    activeSortKey = sortKey || "";
+    activeSortDir = direction === "asc" ? "asc" : "desc";
+    for (const [key, ctrl] of sortControls) {
+      const isActive = key === activeSortKey;
+      ctrl.th.setAttribute("aria-sort", isActive ? (activeSortDir === "asc" ? "ascending" : "descending") : "none");
+      ctrl.arrow.textContent = isActive ? (activeSortDir === "asc" ? "▲" : "▼") : "";
+      ctrl.btn.classList.toggle("is-active", isActive);
+    }
+  }
+  if (sortControls.size) setSort(activeSortKey, activeSortDir);
+
+  const tbody = tableEl.createTBody();
+  return { tableEl, tbody, syncOptionalCols, setSort };
+}
+
+// --- Unified 1C VAT Mode Link Dropdown ("без НДС" / "НДС в сумме" / "НДС сверху") ---
+export function createVatModeDropdown({ getState, onChange }) {
+  const wrap = node("div", undefined, "dg-dropdown dg-vat-dropdown");
+  const linkBtn = node("button", "", "dg-vat-toggle-link");
+  linkBtn.type = "button";
+  const menu = node("div", undefined, "dg-dropdown__menu dg-vat-menu");
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+
+  const close = () => { menu.hidden = true; };
+  const sync = () => {
+    const st = getState();
+    linkBtn.textContent = !st.vat ? "без НДС" : (st.vatIncluded ? "НДС в сумме" : "НДС сверху");
+    linkBtn.disabled = st.editable === false;
+  };
+  for (const opt of [
+    { label: "Без НДС", vat: false, inc: false },
+    { label: "НДС в сумме", vat: true, inc: true },
+    { label: "НДС сверху", vat: true, inc: false },
+  ]) {
+    const item = node("button", opt.label, "dg-ctx-menu__item");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.onclick = () => {
+      close();
+      onChange(opt.vat, opt.inc);
+      sync();
+    };
+    menu.append(item);
+  }
+  linkBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (linkBtn.disabled) return;
+    menu.hidden = !menu.hidden;
+  };
+  wrap.append(linkBtn, menu);
+  sync();
+  return { el: wrap, button: linkBtn, menu, sync, close };
+}
+
+// --- Unified 1C Column Order & Visibility Dialog ("Порядок колонок") ---
+export function openColumnOrderDialog({
+  title = "Порядок колонок",
+  items,
+  defaultItems,
+  hiddenIds = [],
+  searchPlaceholder = "Поиск колонки…",
+  lockedTag = "Базовая",
+  onApply,
+}) {
+  const dialog = node("dialog", undefined, "dg-confirm-dialog dg-col-order-dialog");
+  const head = node("header", undefined, "dg-confirm-dialog__head");
+  const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Закрыть");
+  head.append(node("h3", title, "dg-confirm-dialog__title"), closeBtn);
+
+  let working = items.map(it => ({ ...it }));
+  const hiddenSet = new Set(hiddenIds);
+  let selectedId = working[0]?.id || "";
+  let searchVal = "";
+
+  const tools = node("div", undefined, "dg-col-order-tools");
+  const upBtn = node("button", "↑", "dg-btn dg-btn--outline dg-col-order-icon");
+  upBtn.type = "button";
+  upBtn.title = "Переместить выше";
+  const downBtn = node("button", "↓", "dg-btn dg-btn--outline dg-col-order-icon");
+  downBtn.type = "button";
+  downBtn.title = "Переместить ниже";
+  const sortAscBtn = node("button", "А→Я", "dg-btn dg-btn--outline dg-col-order-sort");
+  sortAscBtn.type = "button";
+  sortAscBtn.title = "Сортировать по возрастанию";
+  const sortDescBtn = node("button", "Я→А", "dg-btn dg-btn--outline dg-col-order-sort");
+  sortDescBtn.type = "button";
+  sortDescBtn.title = "Сортировать по убыванию";
+  const searchEl = document.createElement("input");
+  searchEl.type = "search";
+  searchEl.placeholder = searchPlaceholder;
+  searchEl.className = "dg-col-order-search";
+  searchEl.oninput = () => { searchVal = searchEl.value; renderList(); };
+  tools.append(upBtn, downBtn, sortAscBtn, sortDescBtn, searchEl);
+
+  const listWrap = node("div", undefined, "dg-col-order-list");
+  const renderList = () => {
+    const q = searchVal.trim().toLocaleLowerCase("ru-RU");
+    const shown = q ? working.filter(it => it.name.toLocaleLowerCase("ru-RU").includes(q)) : working;
+    const frag = document.createDocumentFragment();
+    for (const it of shown) {
+      const row = node("div", undefined, `dg-col-order-item${it.id === selectedId ? " is-selected" : ""}`);
+      row.onclick = (e) => {
+        if (e.target.tagName === "INPUT") return;
+        selectedId = it.id;
+        renderList();
+      };
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = Boolean(it.locked) || !hiddenSet.has(it.id);
+      chk.disabled = Boolean(it.locked);
+      chk.setAttribute("aria-label", `Показывать колонку ${it.name}`);
+      chk.onchange = () => {
+        if (it.locked) return;
+        if (chk.checked) hiddenSet.delete(it.id);
+        else hiddenSet.add(it.id);
+      };
+      row.append(chk, node("span", it.name, "dg-col-order-item__name"));
+      if (it.locked && lockedTag) row.append(node("span", lockedTag, "dg-col-order-item__tag"));
+      frag.append(row);
+    }
+    listWrap.replaceChildren(frag);
+    const idx = working.findIndex(it => it.id === selectedId);
+    upBtn.disabled = Boolean(q) || idx <= 0;
+    downBtn.disabled = Boolean(q) || idx < 0 || idx >= working.length - 1;
+  };
+
+  const moveSelected = (delta) => {
+    const idx = working.findIndex(it => it.id === selectedId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= working.length) return;
+    const tmp = working[idx];
+    working[idx] = working[target];
+    working[target] = tmp;
+    renderList();
+  };
+  upBtn.onclick = () => moveSelected(-1);
+  downBtn.onclick = () => moveSelected(1);
+  sortAscBtn.onclick = () => { working.sort((a, b) => a.name.localeCompare(b.name, "ru")); renderList(); };
+  sortDescBtn.onclick = () => { working.sort((a, b) => b.name.localeCompare(a.name, "ru")); renderList(); };
+
+  const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-col-order-footer");
+  const resetBtn = node("button", "По умолчанию", "dg-btn dg-btn--ghost");
+  resetBtn.type = "button";
+  resetBtn.onclick = () => {
+    working = (defaultItems || items).map(it => ({ ...it }));
+    hiddenSet.clear();
+    selectedId = working[0]?.id || "";
+    renderList();
+  };
+  const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
+  cancelBtn.type = "button";
+  const okBtn = node("button", "ОК", "dg-btn dg-btn--primary");
+  okBtn.type = "button";
+
+  const finish = () => {
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  };
+  okBtn.onclick = () => {
+    onApply?.({ order: working.map(it => it.id), hidden: [...hiddenSet] });
+    finish();
+  };
+  closeBtn.onclick = finish;
+  cancelBtn.onclick = finish;
+  dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
+
+  actions.append(resetBtn, cancelBtn, okBtn);
+  dialog.append(head, tools, listWrap, actions);
+  document.body.append(dialog);
+  renderList();
+  dialog.showModal();
+}

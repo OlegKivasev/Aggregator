@@ -29,6 +29,7 @@ function readOrderClipboard() {
 function writeOrderClipboard(payload) {
   try {
     window.localStorage?.setItem(CLIPBOARD_STORAGE_KEY, JSON.stringify(payload));
+    window.dispatchEvent(new CustomEvent("aggregator-clipboard-changed"));
   } catch {
     // Ignore storage quota or private mode errors.
   }
@@ -149,6 +150,7 @@ export function createOrderEditorController({
   documentId,
   documentNumber = "",
   documentType = "workOrder",
+  taxSettings = {},
   hideArticles = false,
   canEditPermanent = false,
   canEditDrafts = false,
@@ -163,6 +165,21 @@ export function createOrderEditorController({
   onSaved,
 }) {
   const isAdmin = canEditPermanent === true;
+  const grossTotal = (net, rate = taxSettings.vatRate) => taxSettings.vat && !taxSettings.vatIncluded
+    ? Math.round((net + Math.round(net * rate) / 100) * 100) / 100 : net;
+  const netPrice = (value, multiplier, rate = taxSettings.vatRate) =>
+    Math.round(value * 100 / multiplier / (taxSettings.vat && !taxSettings.vatIncluded ? 1 + rate / 100 : 1)) / 100;
+  const taxAmount = (total, rate = taxSettings.vatRate || 0) => tableMoneyFmt.format(Math.round(total * rate * 100 / (100 + rate)) / 100);
+  function flagControl(col, row, locked, update) {
+    const input = el("input");
+    input.type = "checkbox";
+    input.setAttribute("aria-label", col.label);
+    input.checked = Boolean(row[col.key]) || (col.key === "noWriteOff" && !!row.temporary);
+    input.disabled = !isAdmin || locked || (col.key === "noWriteOff" && !!row.temporary);
+    input.onclick = event => event.stopPropagation();
+    input.onchange = () => { update(input.checked); notify(); };
+    return input;
+  }
   const isMechanic = !isAdmin && canEditDrafts === true;
   const canEdit = isAdmin || isMechanic;
   const controller = new AbortController();
@@ -220,6 +237,9 @@ export function createOrderEditorController({
       if (event.key === CLIPBOARD_STORAGE_KEY && !controller.signal.aborted) {
         onStateChanged?.();
       }
+    }, { signal: controller.signal });
+    window.addEventListener("aggregator-clipboard-changed", () => {
+      if (!controller.signal.aborted) onStateChanged?.();
     }, { signal: controller.signal });
   }
 
@@ -285,14 +305,14 @@ export function createOrderEditorController({
       return stagedNewRows.filter((row) => Boolean(row.productId) || Boolean(row.name.trim()));
     }
     if (isAdmin) {
-      return stagedNewRows.filter((row) => Boolean(row.productId));
+      return stagedNewRows.filter((row) => Boolean(row.productId || row.temporary));
     }
     return [];
   };
 
   const getIncompleteAdminRows = () => {
     if (!isAdmin) return [];
-    return stagedNewRows.filter((row) => !row.productId && Boolean(row.query.trim()));
+    return stagedNewRows.filter((row) => !row.productId && !row.temporary && Boolean(row.query.trim()));
   };
 
   const activeCommittedUpdateCount = () => {
@@ -541,6 +561,7 @@ export function createOrderEditorController({
     cleanupRowSearch(row.localId);
     cleanupRowUi(row.localId);
     row.productId = item.id;
+    row.temporary = false;
     row.existsInBase = true;
     row.confirmedMissing = false;
     row.editingSearch = false;
@@ -1007,6 +1028,7 @@ export function createOrderEditorController({
           if (row.itemType === val) return;
           cleanupRowSearch(row.localId);
           row.itemType = val;
+          row.temporary = row.noWriteOff = row.noAccounting = false;
           row.productId = null;
           row.existsInBase = false;
           row.confirmedMissing = false;
@@ -1118,6 +1140,18 @@ export function createOrderEditorController({
           const createBtn = el("button", undefined, "order-composer__custom-btn");
           createBtn.type = "button";
           if (row.itemType === "goods") {
+            if (!onPickCatalog && q.length <= 150) {
+              const temporary = el("button", "Создать временный товар «" + q + "»", "order-composer__custom-btn");
+              temporary.type = "button";
+              temporary.dataset.orderTemporary = "true";
+              temporary.onmousedown = event => event.preventDefault();
+              temporary.onclick = () => {
+                row.temporary = true;
+                row.noWriteOff = true;
+                handlePickMissing(q);
+              };
+              footerWrap.append(temporary);
+            }
             createBtn.append(
               el("span", `+ Создать товар «${q}» в 1С`, "order-composer__custom-title"),
               el("span", "Откроет карточку создания номенклатуры и подставит в эту строку", "order-composer__custom-hint"),
@@ -1509,6 +1543,7 @@ export function createOrderEditorController({
       let priceInputRef = null;
       let totalInputRef = null;
       const calcTotal = () => {
+        if (row.noAccounting) return 0;
         const gross = Math.round(row.quantity * row.price * 100) / 100;
         let disc = 0;
         if (row.preserveOriginalPrice && row.discountAmount > 0) {
@@ -1518,11 +1553,13 @@ export function createOrderEditorController({
         } else if (row.discountAmount > 0) {
           disc = Math.min(row.discountAmount, gross);
         }
-        return Math.max(0, Math.round((gross - disc) * 100) / 100);
+        return grossTotal(Math.max(0, Math.round((gross - disc) * 100) / 100));
       };
+      const taxSpan = el("span", taxAmount(calcTotal()));
       const sumSpan = el("span", tableMoneyFmt.format(calcTotal()));
       const syncSumDisplay = () => {
         const total = calcTotal();
+        taxSpan.textContent = taxAmount(total);
         if (totalInputRef) totalInputRef.value = String(total);
         else sumSpan.textContent = tableMoneyFmt.format(total);
       };
@@ -1539,7 +1576,7 @@ export function createOrderEditorController({
             if (isAdmin && !row.scannedBadge) {
               titleLine.append(el(
                 "span",
-                row.pastedBadge
+                row.temporary ? "Временный товар" : row.pastedBadge
                   ? "Вставлено · к проведению"
                   : "К проведению",
                 "order-draft-badge order-draft-badge--approve",
@@ -1615,9 +1652,19 @@ export function createOrderEditorController({
               syncSumDisplay();
               notifySaveBar();
             });
-            tr.append(buildCell(col, index, priceInput));
+            const priceCell = buildCell(col, index, priceInput);
+            if (row.priceFromSupplierOrder) {
+              priceCell.classList.add("order-supplier-price-cell");
+              priceCell.title = "Цена из заказа поставщика";
+            }
+            tr.append(priceCell);
           } else {
-            tr.append(buildCell(col, index, row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash));
+            const priceCell = buildCell(col, index, row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash);
+            if (row.priceFromSupplierOrder) {
+              priceCell.classList.add("order-supplier-price-cell");
+              priceCell.title = "Цена из заказа поставщика";
+            }
+            tr.append(priceCell);
           }
         } else if (col.key === "quantity" || col.key === "multiplier") {
           const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
@@ -1639,8 +1686,13 @@ export function createOrderEditorController({
             notifySaveBar();
           });
           tr.append(buildCell(col, index, qtyInput));
+        } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
+          tr.append(buildCell(col, index, isWorkRow || !isAdmin ? "" :
+            flagControl(col, row, row.editingSearch, value => row[col.key] = value)));
+        } else if (col.key === "tax") {
+          tr.append(buildCell(col, index, taxSpan));
         } else if (col.key === "discount") {
-          if (isAdmin && !isWorkRow && !row.editingSearch) {
+          if (isAdmin && !isWorkRow && !row.editingSearch && !row.noAccounting) {
             const discBox = buildDiscountInputs({
               getGross: () => Math.round(row.quantity * row.price * 100) / 100,
               getPct: () => Number(row.discountPercent) || 0,
@@ -1678,7 +1730,8 @@ export function createOrderEditorController({
               const nextTotal = parseNonNegativeMoney(totalInput.value, calcTotal());
               if (normalize) totalInput.value = String(nextTotal);
               const mult = row.quantity > 0 ? row.quantity : 1;
-              row.price = Math.round((nextTotal / mult) * 100) / 100;
+              row.price = netPrice(nextTotal, mult);
+              taxSpan.textContent = taxAmount(nextTotal);
               if (priceInputRef) priceInputRef.value = String(row.price);
               notifySaveBar();
             };
@@ -2760,6 +2813,7 @@ export function createOrderEditorController({
       const key = committedRowKey("goods", row, fullIndex);
       if (stagedCommittedDeletions.has(key)) continue;
       const patch = stagedCommittedUpdates.get(key);
+      if (patch?.noAccounting ?? row.noAccounting) continue;
       const qty = patch ? patch.quantity : (Number(row.quantity) || 0);
       const price = patch ? patch.price : (Number(row.price) || 0);
       const gross = Math.round(price * qty * 100) / 100;
@@ -2769,7 +2823,7 @@ export function createOrderEditorController({
           : (patch.discountPercent > 0 ? Math.round(gross * patch.discountPercent) / 100 : Math.min(patch.discountAmount || 0, gross)))
         : (Number(row.discountAmount) || 0);
       const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
-      goodsNetTotal = Math.round((goodsNetTotal + net) * 100) / 100;
+      goodsNetTotal = Math.round((goodsNetTotal + (patch ? grossTotal(net, row.rate) : Number(row.total ?? net))) * 100) / 100;
       totalDiscountAmount = Math.round((totalDiscountAmount + discAmt) * 100) / 100;
       if (!row.noDiscount) {
         discountableGross = Math.round((discountableGross + gross) * 100) / 100;
@@ -2779,7 +2833,7 @@ export function createOrderEditorController({
 
     for (const row of stagedNewRows) {
       if (documentType !== "order" && row.itemType !== "goods") continue;
-      if (isAdmin && !row.productId) continue;
+      if (isAdmin && ((!row.productId && !row.temporary) || row.noAccounting)) continue;
       if (isMechanic) continue;
       const gross = Math.round(row.quantity * row.price * 100) / 100;
       let discAmt = 0;
@@ -2791,7 +2845,7 @@ export function createOrderEditorController({
         discAmt = Math.min(row.discountAmount, gross);
       }
       const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
-      goodsNetTotal = Math.round((goodsNetTotal + net) * 100) / 100;
+      goodsNetTotal = Math.round((goodsNetTotal + grossTotal(net)) * 100) / 100;
       totalDiscountAmount = Math.round((totalDiscountAmount + discAmt) * 100) / 100;
       discountableGross = Math.round((discountableGross + gross) * 100) / 100;
       discountableCount += 1;
@@ -2815,7 +2869,7 @@ export function createOrderEditorController({
       const patch = stagedCommittedUpdates.get(key);
       if (patch) {
         const mult = (row.hours > 0 ? row.hours : 1) * (patch.quantity > 0 ? patch.quantity : 1);
-        workNetTotal = Math.round((workNetTotal + Math.round(patch.price * mult * 100) / 100) * 100) / 100;
+        workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(patch.price * mult * 100) / 100, row.rate)) * 100) / 100;
       } else {
         workNetTotal = Math.round((workNetTotal + (Number(row.total) || 0)) * 100) / 100;
       }
@@ -2823,7 +2877,7 @@ export function createOrderEditorController({
     if (isAdmin) {
       for (const row of stagedNewRows) {
         if (documentType === "order" || row.itemType !== "work" || !row.productId) continue;
-        workNetTotal = Math.round((workNetTotal + Math.round(row.quantity * row.price * 100) / 100) * 100) / 100;
+        workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(row.quantity * row.price * 100) / 100)) * 100) / 100;
       }
     }
     return {
@@ -2843,7 +2897,7 @@ export function createOrderEditorController({
     const committedGoods = getCommittedRows().goods || [];
     for (let fullIndex = 0; fullIndex < committedGoods.length; fullIndex += 1) {
       const row = committedGoods[fullIndex];
-      if (row.noDiscount) continue;
+      if (row.noDiscount || (stagedCommittedUpdates.get(committedRowKey("goods", row, fullIndex))?.noAccounting ?? row.noAccounting)) continue;
       const key = committedRowKey("goods", row, fullIndex);
       if (stagedCommittedDeletions.has(key)) continue;
       const p = ensureCommittedPatch("goods", row, fullIndex, key);
@@ -2855,7 +2909,7 @@ export function createOrderEditorController({
     }
     for (const row of stagedNewRows) {
       if (documentType !== "order" && row.itemType !== "goods") continue;
-      if (!row.productId) continue;
+      if ((!row.productId && !row.temporary) || row.noAccounting) continue;
       const gross = Math.round(row.quantity * row.price * 100) / 100;
       row.discountPercent = pct;
       row.discountAmount = Math.round(gross * pct) / 100;
@@ -2873,7 +2927,7 @@ export function createOrderEditorController({
 
     for (let fullIndex = 0; fullIndex < committedGoods.length; fullIndex += 1) {
       const row = committedGoods[fullIndex];
-      if (row.noDiscount) continue;
+      if (row.noDiscount || (stagedCommittedUpdates.get(committedRowKey("goods", row, fullIndex))?.noAccounting ?? row.noAccounting)) continue;
       const key = committedRowKey("goods", row, fullIndex);
       if (stagedCommittedDeletions.has(key)) continue;
       const patch = stagedCommittedUpdates.get(key);
@@ -2886,7 +2940,7 @@ export function createOrderEditorController({
     }
     for (const row of stagedNewRows) {
       if (documentType !== "order" && row.itemType !== "goods") continue;
-      if (!row.productId) continue;
+      if ((!row.productId && !row.temporary) || row.noAccounting) continue;
       const grossMinor = Math.round(row.quantity * row.price * 100);
       if (grossMinor <= 0) continue;
       totalGrossMinor += grossMinor;
@@ -3240,6 +3294,8 @@ export function createOrderEditorController({
         itemType: panelItemType,
         rowId: row.rowId || "",
         lineNumber: row.lineNumber || (fullIndex + 1),
+        origNoWriteOff: !!row.noWriteOff, noWriteOff: !!row.noWriteOff,
+        origNoAccounting: !!row.noAccounting, noAccounting: !!row.noAccounting,
         origProductId: row.productId || "",
         origPrice: Number(row.price) || 0,
         origQuantity: origQty,
@@ -3273,7 +3329,7 @@ export function createOrderEditorController({
     const samePerf = (patch.performerId || "") === (patch.origPerformerId || "");
     const sameDiscPct = Math.abs((patch.discountPercent || 0) - (patch.origDiscountPercent || 0)) < 0.005;
     const sameDiscAmt = Math.abs((patch.discountAmount || 0) - (patch.origDiscountAmount || 0)) < 0.005;
-    if (sameProduct && samePrice && sameQty && samePerf && sameDiscPct && sameDiscAmt) {
+    if (patch.origNoWriteOff === patch.noWriteOff && patch.origNoAccounting === patch.noAccounting && sameProduct && samePrice && sameQty && samePerf && sameDiscPct && sameDiscAmt) {
       stagedCommittedUpdates.delete(key);
     }
   };
@@ -3312,6 +3368,7 @@ export function createOrderEditorController({
     const calcEffTotal = () => {
       const p = stagedCommittedUpdates.get(key);
       if (!p) return Number(row.total) || 0;
+      if (p.noAccounting) return 0;
       const mult = isWorkRow ? ((row.hours > 0 ? row.hours : 1) * p.quantity) : p.quantity;
       const gross = Math.round(p.price * mult * 100) / 100;
       const disc = p.discountMode === "amount"
@@ -3319,14 +3376,16 @@ export function createOrderEditorController({
         : (p.discountPercent > 0
           ? Math.round(gross * p.discountPercent) / 100
           : Math.min(p.discountAmount || 0, gross));
-      return Math.max(0, Math.round((gross - disc) * 100) / 100);
+      return grossTotal(Math.max(0, Math.round((gross - disc) * 100) / 100), row.rate);
     };
 
+    const taxSpan = el("span", patch ? taxAmount(calcEffTotal(), row.rate) : tableMoneyFmt.format(row.tax || 0));
     let priceInputRef = null;
     let totalInputRef = null;
     const sumSpan = el("span", tableMoneyFmt.format(calcEffTotal()));
     const syncSum = () => {
       const t = calcEffTotal();
+      taxSpan.textContent = taxAmount(t, row.rate);
       if (totalInputRef) totalInputRef.value = String(t);
       else sumSpan.textContent = tableMoneyFmt.format(t);
     };
@@ -3446,12 +3505,20 @@ export function createOrderEditorController({
         }
       } else if (col.key === "price") {
         if (isEditing) {
-          const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
+          const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
+          const priceInput = el(
+            "input",
+            undefined,
+            isBlue
+              ? "order-edit-input order-edit-input--price order-edit-input--supplier-price"
+              : "order-edit-input order-edit-input--price",
+          );
           priceInput.type = "number";
           priceInput.min = "0";
           priceInput.step = "0.01";
           priceInput.dataset.orderCommittedPrice = key;
           priceInput.setAttribute("aria-label", "Цена");
+          if (isBlue) priceInput.title = "Цена из заказа поставщика";
           priceInput.value = String(effPrice);
           priceInputRef = priceInput;
           const applyPrice = (normalize) => {
@@ -3468,13 +3535,23 @@ export function createOrderEditorController({
           };
           priceInput.addEventListener("input", () => applyPrice(false));
           priceInput.addEventListener("change", () => applyPrice(true));
-          tr.append(buildCell(col, index, priceInput));
+          const priceCell = buildCell(col, index, priceInput);
+          if (isBlue) {
+            priceCell.classList.add("order-supplier-price-cell");
+            priceCell.title = "Цена из заказа поставщика";
+          }
+          tr.append(priceCell);
         } else {
           const priceText = tableMoneyFmt.format(effPrice);
           const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
           const priceNode = isBlue ? el("span", priceText, "order-supplier-price") : priceText;
           if (isBlue) priceNode.title = "Цена из заказа поставщика";
-          tr.append(buildCell(col, index, priceNode));
+          const priceCell = buildCell(col, index, priceNode);
+          if (isBlue) {
+            priceCell.classList.add("order-supplier-price-cell");
+            priceCell.title = "Цена из заказа поставщика";
+          }
+          tr.append(priceCell);
         }
       } else if (col.key === "quantity" || col.key === "multiplier") {
         if (isEditing) {
@@ -3503,6 +3580,15 @@ export function createOrderEditorController({
         } else {
           tr.append(buildCell(col, index, numberFmt.format(effQty)));
         }
+      } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
+        tr.append(buildCell(col, index, flagControl(col, { ...row, ...patch }, isDeleting, value => {
+          ensureCommittedPatch(panelItemType, row, fullIndex, key)[col.key] = value;
+          pruneUnchangedCommittedPatch(key);
+        })));
+      } else if (col.key === "tax") {
+        tr.append(buildCell(col, index, taxSpan));
+      } else if (col.key === "discount" && (patch?.noAccounting ?? row.noAccounting)) {
+        tr.append(buildCell(col, index, missingDash));
       } else if (col.key === "discount") {
         if (isAdmin && isEditing && !isWorkRow) {
           const discBox = buildDiscountInputs({
@@ -3571,7 +3657,8 @@ export function createOrderEditorController({
             const nextTotal = parseNonNegativeMoney(totalInput.value, calcEffTotal());
             if (normalize) totalInput.value = String(nextTotal);
             const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
-            p.price = Math.round((nextTotal / mult) * 100) / 100;
+            p.price = netPrice(nextTotal, mult, row.rate);
+            taxSpan.textContent = taxAmount(nextTotal, row.rate);
             if (priceInputRef) priceInputRef.value = String(p.price);
             pruneUnchangedCommittedPatch(key);
             notifySaveBar();
@@ -3823,7 +3910,9 @@ export function createOrderEditorController({
       } else {
         const addItems = validNew.map((item) => ({
           itemType: item.itemType,
-          productId: item.productId,
+          ...(item.temporary ? { temporaryName: item.name } : { productId: item.productId }),
+          ...(item.noWriteOff ? { noWriteOff: true } : {}),
+          ...(item.noAccounting ? { noAccounting: true } : {}),
           quantity: item.quantity,
           price: item.price,
           ...(item.performerId ? { performerId: item.performerId } : {}),
@@ -3849,13 +3938,15 @@ export function createOrderEditorController({
             ...(patch.itemType === "work" && (patch.performerId || "") !== (patch.origPerformerId || "")
               ? { performerId: patch.performerId || "" }
               : {}),
+            ...(patch.noWriteOff !== patch.origNoWriteOff ? { noWriteOff: patch.noWriteOff } : {}),
+            ...(patch.noAccounting !== patch.origNoAccounting ? { noAccounting: patch.noAccounting } : {}),
             ...(discChanged ? {
               discountPercent: patch.discountPercent || 0,
               discountAmount: patch.discountAmount || 0,
               ...(patch.discountMode ? { discountMode: patch.discountMode } : {}),
             } : {}),
           };
-          if (entry.productId !== undefined || entry.quantity !== undefined || entry.price !== undefined
+          if (entry.noWriteOff !== undefined || entry.noAccounting !== undefined || entry.productId !== undefined || entry.quantity !== undefined || entry.price !== undefined
             || entry.performerId !== undefined || entry.discountPercent !== undefined || entry.discountAmount !== undefined) {
             updateItems.push(entry);
           }
@@ -3916,6 +4007,7 @@ export function createOrderEditorController({
         saveSuccess = payload.posted
           ? "Изменения сохранены, заказ проведён в 1С."
           : "Изменения по черновикам сохранены.";
+        if (payload.details) taxSettings = payload.details;
         onSaved?.({
           kind: "apply",
           posted: payload.posted,
