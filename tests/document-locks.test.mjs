@@ -199,6 +199,75 @@ test("HTTP /api/document-locks requires auth, allows non-markup users, blocks co
     const d3 = await a3.json();
     assert.equal(d3.owned, true);
     assert.equal(d3.lock.userName, "Администратор");
+    assert.equal(d3.lock.source, "aggregator");
+
+    // 6. Bidirectional 1C <-> Aggregator integration route (/api/integration/1c/document-locks/*)
+    // Configure 1C integration token
+    const saveKey = await fetch(`${base}/api/nomenclature/connection`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(saveKey.status, 200);
+    const { token: oneCToken } = await saveKey.json();
+    assert.ok(oneCToken && oneCToken.length >= 32);
+
+    // 6a. Missing Bearer token -> 401
+    const bad1c = await fetch(`${base}/api/integration/1c/document-locks/acquire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documentType: "supplierOrder", documentId: docId, tabId: "1c:form-1", userName: "Менеджер 1С" }),
+    });
+    assert.equal(bad1c.status, 401);
+
+    // 6b. Aggregator -> 1C: 1C tries to open supplierOrder currently held by Admin in Aggregator -> blocked!
+    const oneCBlocked = await fetch(`${base}/api/integration/1c/document-locks/acquire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${oneCToken}` },
+      body: JSON.stringify({ documentType: "supplierOrder", documentId: docId, tabId: "1c:form-1", userId: "1c:u1", userName: "Менеджер 1С" }),
+    });
+    assert.equal(oneCBlocked.status, 200);
+    const oneCBlockedData = await oneCBlocked.json();
+    assert.equal(oneCBlockedData.owned, false);
+    assert.equal(oneCBlockedData.lock.userName, "Администратор");
+    assert.equal(oneCBlockedData.lock.source, "aggregator");
+
+    // 6c. 1C -> Aggregator + canonical workOrder <-> customerOrder lock collision
+    const orderId = randomUUID();
+    const oneCWin = await fetch(`${base}/api/integration/1c/document-locks/acquire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${oneCToken}` },
+      body: JSON.stringify({ documentType: "workOrder", documentId: orderId, tabId: "1c:zn-1", userId: "1c:u2", userName: "Киреев Андрей Александрович" }),
+    });
+    assert.equal(oneCWin.status, 200);
+    assert.equal((await oneCWin.json()).owned, true);
+
+    // Aggregator tries to open same ЗаказПокупателя as customerOrder -> blocked with source = "1c"!
+    const aggBlocked = await fetch(`${base}/api/document-locks/acquire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ documentType: "customerOrder", documentId: orderId, tabId: "tab-admin-2" }),
+    });
+    assert.equal(aggBlocked.status, 200);
+    const aggBlockedData = await aggBlocked.json();
+    assert.equal(aggBlockedData.owned, false);
+    assert.equal(aggBlockedData.lock.source, "1c");
+    assert.equal(aggBlockedData.lock.userName, "Киреев Андрей Александрович");
+
+    // 1C releases -> Aggregator acquires!
+    const oneCRel = await fetch(`${base}/api/integration/1c/document-locks/release`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${oneCToken}` },
+      body: JSON.stringify({ documentType: "workOrder", documentId: orderId, tabId: "1c:zn-1" }),
+    });
+    assert.equal((await oneCRel.json()).released, true);
+
+    const aggNowOk = await fetch(`${base}/api/document-locks/acquire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ documentType: "customerOrder", documentId: orderId, tabId: "tab-admin-2" }),
+    });
+    assert.equal((await aggNowOk.json()).owned, true);
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (prevDb === undefined) delete process.env.GARAGE_DB_PATH;

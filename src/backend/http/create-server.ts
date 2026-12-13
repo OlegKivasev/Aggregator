@@ -365,7 +365,14 @@ export function createAggregatorServer({
       await serveSalesRmk(request, response, nomenclature, auth?.enabled ? readCurrentUser ?? (() => null) : undefined);
       return;
     }
-    if (await serveDocumentLocks(request, response, url, documentLocks, auth?.enabled ? readCurrentUser ?? (() => null) : undefined)) {
+    if (await serveDocumentLocks(
+      request,
+      response,
+      url,
+      documentLocks,
+      auth?.enabled ? readCurrentUser ?? (() => null) : undefined,
+      (token) => nomenclature.authenticate(token),
+    )) {
       return;
     }
     if (url.pathname.startsWith("/api/sales/certificates")) {

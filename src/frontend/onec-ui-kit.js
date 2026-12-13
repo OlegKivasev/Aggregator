@@ -1394,7 +1394,7 @@ export async function acquireDocumentLock({ documentType, documentId, onLockLost
         const res = await fetch("/api/document-locks/renew", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ documentType: type, documentId: id, tabId }),
+          body: JSON.stringify({ documentType: type, documentId: id, tabId, reacquireIfFree: true }),
           signal: AbortSignal.timeout(8_000),
         });
         if (!res.ok) return;
@@ -1509,9 +1509,12 @@ export function createDocumentLockBanner({ lockInfo, documentLabel = "Докум
   );
 
   const timeSuffix = formatLockTime(lockInfo?.acquiredAt);
-  const msgText = lockInfo?.sameUser
-    ? `Этот документ уже открыт для редактирования в другой вашей вкладке или на другом устройстве${timeSuffix}. Чтобы избежать конфликтов, копия открыта только для просмотра.`
-    : `${documentLabel} сейчас редактирует «${lockInfo?.userName || "другой сотрудник"}»${timeSuffix}. Чтобы избежать конфликтов, документ открыт только для просмотра.`;
+  const from1C = lockInfo?.source === "1c";
+  const msgText = from1C
+    ? `${documentLabel} сейчас редактирует «${lockInfo?.userName || "пользователь"}» в 1С${timeSuffix}. Чтобы избежать конфликтов, документ открыт только для просмотра.`
+    : lockInfo?.sameUser
+      ? `Этот документ уже открыт для редактирования в другой вашей вкладке или на другом устройстве${timeSuffix}. Чтобы избежать конфликтов, копия открыта только для просмотра.`
+      : `${documentLabel} сейчас редактирует «${lockInfo?.userName || "другой сотрудник"}»${timeSuffix}. Чтобы избежать конфликтов, документ открыт только для просмотра.`;
   const desc = node("div", msgText, "dg-doc-lock-banner__text");
   body.append(head, desc);
 
