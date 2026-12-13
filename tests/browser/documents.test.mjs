@@ -29,6 +29,12 @@ test("Приходные накладные, создание заказов и 
     const ptPurchase = "55555555-5555-4555-8555-555555555555";
     const ptRetail = "66666666-6666-4666-8666-666666666666";
     const ptRetail15 = "77777777-7777-4777-8777-777777777777";
+    const vr22 = "88888888-8888-4888-8888-888888888881";
+    const vrNone = "88888888-8888-4888-8888-888888888882";
+    const sampleVatRates = [
+      { id: vr22, name: "22%", rate: 22, calc: false, exempt: false },
+      { id: vrNone, name: "Без НДС", rate: 0, calc: false, exempt: true },
+    ];
     let priceDocSaved = false;
     const todayLocal = (() => {
       const d = new Date();
@@ -36,7 +42,12 @@ test("Приходные накладные, создание заказов и 
     })();
     const doc = { editable: true, posted: true, incomingNumber: "Н-101", number: "235", date: "2026-12-11T15:40:00",
       party: "Поставщик", partyId: id, organizationId: id, warehouseId: id, contractId: id, organization: "ИП КИВАСЁВ",
-      warehouse: "Основной склад (ИП КИВАСЁВ)", contract: "Основной договор", rows: [{ line: 1, name: "Фильтр", article: "W712", productId: id, price: 36, quantity: 4, service: false, discount: 0 }] };
+      warehouse: "Основной склад (ИП КИВАСЁВ)", contract: "Основной договор", vat: false, vatIncluded: true, vatRates: sampleVatRates,
+      rows: [{
+        line: 1, name: "Фильтр", article: "W712", productId: id, price: 36, quantity: 4, service: false, discount: 0,
+        stockOrig: 12, stockRepl: 4, hadStockBefore: true,
+        buyer: "Иванов Иван", buyerOrderId: znId, buyerOrderKind: "workOrder", buyerOrderNumber: "2401", buyerOrderDate: "2026-12-10T10:00:00",
+      }] };
     const doc2 = { ...doc, id: id2, number: "236", date: `${todayLocal}T15:30:00`, incomingNumber: "Н-102", posted: true, pricesSet: false, deletionMark: false, total: 200 };
     const samplePriceTypes = [
       { id: ptPurchase, name: "Закупочная цена", isPurchase: true, editable: true },
@@ -104,6 +115,15 @@ test("Приходные накладные, создание заказов и 
           batchAction: {
             updated: (job.documentIds || []).map(docId => ({
               id: docId,
+              posted: job.command === "post",
+              deletionMark: job.command === "toggleDeletionMark",
+            })),
+            errors: [],
+          },
+          relatedAction: {
+            updated: (job.targets || []).map(t => ({
+              id: t.id,
+              kind: t.kind,
               posted: job.command === "post",
               deletionMark: job.command === "toggleDeletionMark",
             })),
@@ -216,8 +236,25 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__count').textContent(), "2");
     assert.equal(await form.locator(".dg-scanner-pill").count(), 0);
     assert.equal(await form.locator(".dg-mobile-scan-btn").isHidden(), true);
-    // Скидка, % column is hidden when no row has a discount; click-to-edit Кол-во and Сумма recalculates Цена
+    // Скидка, % column is hidden when no row has a discount; VAT columns hidden when НДС is not set; Остаток О/З + pink stock highlight + clickable buyer link visible!
     assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "Скидка" }).count(), 0);
+    assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "% НДС" }).count(), 0);
+    assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "Остаток" }).count(), 1);
+    assert.equal((await form.locator(".dg-table--editor tbody tr[data-dg-row] .dg-ed-stock-o").first().textContent()).trim(), "12");
+    assert.equal((await form.locator(".dg-table--editor tbody tr[data-dg-row] .dg-ed-stock-z").first().textContent()).trim(), "4");
+    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row].is-had-stock").count(), 1);
+    const pinkBg = await form.locator(".dg-table--editor tbody tr[data-dg-row].is-had-stock td").first().evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(pinkBg, "rgb(255, 224, 224)");
+    assert.equal((await form.locator(".dg-buyer-order-link").first().textContent()).trim(), "Иванов Иван");
+    // Toggling VAT link "без НДС" -> "НДС в сумме" shows % НДС, Сумма НДС, Всего columns; toggling back hides them
+    await form.locator(".dg-vat-toggle-link").click();
+    await form.locator(".dg-vat-menu").getByText("НДС в сумме", { exact: true }).click();
+    assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "% НДС" }).count(), 1);
+    assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "Сумма НДС" }).count(), 1);
+    assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "Всего" }).count(), 1);
+    await form.locator(".dg-vat-toggle-link").click();
+    await form.locator(".dg-vat-menu").getByText("Без НДС", { exact: true }).click();
+    assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "% НДС" }).count(), 0);
     const editCell = async (rowLoc, key, value) => {
       await rowLoc.locator(`td[data-dg-edit-cell="${key}"]`).click();
       const inp = rowLoc.locator(`td[data-dg-edit-cell="${key}"] input`);
@@ -310,10 +347,15 @@ test("Приходные накладные, создание заказов и 
     await form.getByText("Провести", { exact: true }).click();
     await form.locator(".dg-price-alert").waitFor({ state: "visible" });
     assert.match(await form.locator(".dg-price-alert").textContent(), /Цены по этой приходной накладной ещё не установлены/);
-    // Related documents tree dialog
+    // Related documents tree dialog: click selects row, ПКМ menu executes relatedAction (Отмена проведения)
     await form.getByRole("button", { name: "Связанные документы" }).click();
     await page.locator(".dg-related-dialog[open] .dg-related-table tbody tr").first().waitFor();
     assert.equal(await page.locator(".dg-related-dialog .dg-related-table tbody tr").count(), 2);
+    await page.locator(".dg-related-dialog .dg-related-table tbody tr").first().click({ button: "right" });
+    await page.locator(".dg-related-dialog .dg-ctx-menu").getByText("Отмена проведения", { exact: true }).click();
+    await page.locator(".dg-related-dialog .dg-banner", { hasText: "Проведение отменено." }).waitFor();
+    assert.equal(calls.at(-1).operation, "relatedAction");
+    assert.equal(calls.at(-1).command, "unpost");
     await page.locator(".dg-related-dialog footer").getByRole("button", { name: "Закрыть", exact: true }).click();
     await page.locator(".dg-related-dialog[open]").waitFor({ state: "detached" });
     // Создать на основании ▾ -> Установка цен -> asks mode choice (Только товары в магазине vs Все товары) -> opens Установка цен tab
@@ -323,7 +365,24 @@ test("Приходные накладные, создание заказов и 
     await page.locator(".dg-price-mode-dialog").getByRole("button", { name: /Только товары в магазине/ }).click();
     await form.locator(".dg-price-table tbody tr").first().waitFor();
     assert.equal(await form.locator(".dg-price-th-group").count(), 3);
-    // Click-to-edit Закупочная цена triggers priceRecalc and updates dependent Розничная цена & % изм.
+    // "Старая" column is visible for every price type group
+    assert.equal(await form.locator(".dg-price-th-old").count(), 3);
+    // Click-to-edit "% изм." on retail price updates Цена новая & marks manual override
+    await form.locator(`.dg-price-table td[data-dg-price-pct="${ptRetail}"]`).first().click();
+    const pctInp = form.locator(`.dg-price-table td[data-dg-price-pct="${ptRetail}"] input`).first();
+    await pctInp.waitFor();
+    await pctInp.fill("25");
+    await pctInp.press("Enter");
+    assert.equal((await form.locator(`.dg-price-table td[data-dg-price-input="${ptRetail}"]`).first().textContent()).replace(/\s/g, " ").trim(), "100,00");
+    // "Порядок колонок" dialog reorders price type columns
+    await form.locator(".dg-price-doc").getByRole("button", { name: "Порядок колонок" }).click();
+    await page.locator(".dg-col-order-dialog[open]").waitFor();
+    await page.locator(".dg-col-order-dialog .dg-col-order-item").nth(2).click();
+    await page.locator(".dg-col-order-dialog").getByTitle("Переместить выше").click();
+    await page.locator(".dg-col-order-dialog").getByRole("button", { name: "ОК", exact: true }).click();
+    await page.locator(".dg-col-order-dialog[open]").waitFor({ state: "detached" });
+    assert.equal((await form.locator(".dg-price-th-group").nth(1).textContent()).trim(), "Розничная 15%");
+    // Click-to-edit Закупочная цена triggers priceRecalc and updates untouched dependent Розничная 15% while preserving manual Розничная цена
     await form.locator('.dg-price-table td[data-dg-price-input="purchase"]').first().click();
     const pInp = form.locator('.dg-price-table td[data-dg-price-input="purchase"] input').first();
     await pInp.waitFor();
@@ -331,13 +390,17 @@ test("Приходные накладные, создание заказов и 
     await pInp.press("Enter");
     await page.waitForFunction(() => {
       const cells = [...document.querySelectorAll("#receipts-function .dg-price-table tbody tr td.dg-price-val")];
-      return cells.some(td => td.textContent.replace(/\s/g, " ").trim() === "110,00");
+      return cells.some(td => td.textContent.replace(/\s/g, " ").trim() === "57,00");
     });
     assert.equal(calls.some(c => c.operation === "priceRecalc" && c.purchasePrice === 50), true);
-    // Провести и закрыть posts Установка цен and clears amber alert on the parent receipt tab!
+    // Провести и закрыть posts Установка цен with manual retail override & clears amber alert on the parent receipt tab!
     await form.locator(".dg-price-doc").getByText("Провести и закрыть", { exact: true }).click();
     await form.locator(".dg-price-doc").waitFor({ state: "detached" });
-    assert.equal(calls.some(c => c.operation === "priceSave" && c.post === true && c.rows[0].purchasePrice === 50), true);
+    const psCall = calls.find(c => c.operation === "priceSave");
+    assert.equal(psCall?.post, true);
+    assert.equal(psCall?.rows?.[0]?.purchasePrice, 50);
+    assert.equal(psCall?.rows?.[0]?.cells?.[0]?.typeId, ptRetail);
+    assert.equal(psCall?.rows?.[0]?.cells?.[0]?.price, 100);
     // Switch back to receipt tab #235 and verify amber alert is gone & green status chip is visible
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"]').hover();
     await page.locator('#dw-tab-group-popover').getByText(/Приходная № 235/).click();

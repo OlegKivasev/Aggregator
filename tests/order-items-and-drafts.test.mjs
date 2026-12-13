@@ -881,11 +881,27 @@ test("Документы версии 38: права, выбор состоян�
       ],
     };
     const priceSaveRes = await exchange(
-      { operation: "priceSave", priceDocId: "", version: "", baseReceiptId: documentId, date: "2026-12-13T12:05:00", comment: "", post: true, rows: [{ productId: prodId, purchasePrice: 50 }] },
+      {
+        operation: "priceSave",
+        priceDocId: "",
+        version: "",
+        baseReceiptId: documentId,
+        date: "2026-12-13T12:05:00",
+        comment: "",
+        post: true,
+        rows: [{ productId: prodId, purchasePrice: 50, cells: [{ typeId: retailTypeId, price: 115 }] }],
+      },
       { priceDocId, version: "pv1", priceDoc },
       "purchasing",
     );
     assert.equal(priceSaveRes.priceDocId, priceDocId);
     assert.equal(priceSaveRes.priceDoc.posted, true);
+
+    const relActRes = await exchange(
+      { operation: "relatedAction", command: "unpost", targets: [{ id: priceDocId, kind: "priceSetting" }] },
+      { updated: [{ id: priceDocId, kind: "priceSetting", posted: false, deletionMark: false }], errors: [] },
+      "purchasing",
+    );
+    assert.equal(relActRes.updated[0].posted, false);
   });
 });

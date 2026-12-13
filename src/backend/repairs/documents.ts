@@ -32,18 +32,34 @@ const receiptFields = [...header, "supplierOrderId", "customerOrderId", "incomin
 function receiptInput(data: Record<string, unknown>) {
   const seen = new Set<string>();
   const rows = entries(data.rows, 1000).map((entry) => {
-    const row = objectFields(entry, ["service", "line", "productId", "quantity", "price", "discount"]);
+    const row = objectFields(entry, ["service", "line", "productId", "quantity", "price", "discount", "vatRateId"]);
     const line = num(row.line, 0, 100000);
     const key = String(flag(row.service)) + "/" + line;
     if (!Number.isInteger(line) || line && seen.has(key)) fail("Дублирование строки накладной.");
     seen.add(key);
     return { service: flag(row.service), line, productId: parseUuid(row.productId),
-      quantity: decimal(row.quantity, 0.001, 1e9, 3), price: decimal(row.price, 0, 1e12, 2), discount: decimal(row.discount, -1000, 100, 2) };
+      quantity: decimal(row.quantity, 0.001, 1e9, 3), price: decimal(row.price, 0, 1e12, 2), discount: decimal(row.discount, -1000, 100, 2),
+      ...(row.vatRateId === undefined ? {} : { vatRateId: optId(row.vatRateId) }) };
   });
   return { supplierOrderId: optId(data.supplierOrderId), customerOrderId: data.customerOrderId ? optId(data.customerOrderId) : "",
     incomingNumber: str(data.incomingNumber, 30),
     incomingDate: data.incomingDate ? date(data.incomingDate) : "", comment: str(data.comment, 2000),
-    upd: flag(data.upd), rows };
+    upd: flag(data.upd),
+    ...(data.vat === undefined ? {} : { vat: flag(data.vat) }),
+    ...(data.vatIncluded === undefined ? {} : { vatIncluded: flag(data.vatIncluded) }),
+    rows };
+}
+function parseVatRates(raw: unknown) {
+  return entries(raw, 60).map((entry) => {
+    const v = objectFields(entry, ["id", "name", "rate", "calc", "exempt"]);
+    return {
+      id: parseUuid(v.id),
+      name: str(v.name, 60, true),
+      rate: num(v.rate, 0, 100),
+      calc: flag(v.calc),
+      exempt: flag(v.exempt),
+    };
+  });
 }
 export function documentInput(body: unknown, purchasing: boolean) {
   const operation = (body as { operation?: unknown })?.operation;
@@ -88,8 +104,16 @@ export function documentInput(body: unknown, purchasing: boolean) {
     const priceDocId = d.priceDocId ? optId(d.priceDocId) : "";
     const baseReceiptId = d.baseReceiptId ? optId(d.baseReceiptId) : "";
     const rows = entries(d.rows, 1000).map((entry) => {
-      const r = objectFields(entry, ["productId", "purchasePrice"]);
-      return { productId: parseUuid(r.productId), purchasePrice: decimal(r.purchasePrice, 0.01, 1e12, 2) };
+      const r = objectFields(entry, ["productId", "purchasePrice", "cells"]);
+      const cells = r.cells === undefined ? undefined : entries(r.cells, 50).map((ce) => {
+        const c = objectFields(ce, ["typeId", "price"]);
+        return { typeId: parseUuid(c.typeId), price: decimal(c.price, 0.01, 1e12, 2) };
+      });
+      return {
+        productId: parseUuid(r.productId),
+        purchasePrice: decimal(r.purchasePrice, 0.01, 1e12, 2),
+        ...(cells && cells.length ? { cells } : {}),
+      };
     });
     if (!rows.length) fail("Добавьте хотя бы один товар для установки цен.");
     return {
@@ -103,6 +127,19 @@ export function documentInput(body: unknown, purchasing: boolean) {
       rows,
     };
   }
+  if (purchasing && operation === "relatedAction") {
+    const d = fields("command", "targets");
+    const command = str(d.command, 30, true);
+    if (command !== "post" && command !== "unpost" && command !== "toggleDeletionMark") fail();
+    const targets = entries(d.targets, 50).map((entry) => {
+      const t = objectFields(entry, ["id", "kind"]);
+      const kind = str(t.kind, 30, true);
+      if (!["receipt", "priceSetting", "supplierOrder", "workOrder", "customerOrder"].includes(kind)) fail();
+      return { id: parseUuid(t.id), kind };
+    });
+    if (!targets.length) fail("Выберите хотя бы один документ.");
+    return { operation, command: command as "post" | "unpost" | "toggleDeletionMark", targets };
+  }
   if (purchasing && operation === "batchAction") {
     const d = fields("command", "documentIds");
     const command = str(d.command, 30, true);
@@ -113,7 +150,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
     return { operation, command: command as "post" | "unpost" | "toggleDeletionMark", documentIds };
   }
   if (purchasing && operation === "save" || !purchasing && operation === "create") {
-    const d = purchasing ? objectFields(body, ["operation", ...header, "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "rows", "documentId", "version", "post"])
+    const d = purchasing ? objectFields(body, ["operation", ...header, "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "vat", "vatIncluded", "rows", "documentId", "version", "post"])
       : fields(...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone");
     const common = { operation, date: date(d.date, true), partyId: parseUuid(d.partyId), contractId: parseUuid(d.contractId),
       organizationId: parseUuid(d.organizationId), warehouseId: parseUuid(d.warehouseId) };
@@ -219,10 +256,15 @@ export function documentResult(value: unknown) {
       },
     };
   }
-  if (operation === "batchAction") {
+  if (operation === "batchAction" || operation === "relatedAction") {
     const updated = entries(data.updated ?? [], 50).map((entry) => {
-      const x = objectFields(entry, ["id", "posted", "deletionMark"]);
-      return { id: parseUuid(x.id), posted: flag(x.posted), deletionMark: flag(x.deletionMark) };
+      const x = objectFields(entry, ["id", "kind", "posted", "deletionMark"]);
+      return {
+        id: parseUuid(x.id),
+        ...(x.kind === undefined ? {} : { kind: str(x.kind, 30, true) }),
+        posted: flag(x.posted),
+        deletionMark: flag(x.deletionMark),
+      };
     });
     const errors = entries(data.errors ?? [], 50).map((entry) => {
       const x = objectFields(entry, ["id", "number", "message"]);
@@ -243,8 +285,14 @@ export function documentResult(value: unknown) {
   }
   if (operation === "list") {
     const defs = data.defaults === undefined ? undefined : (() => {
-      const d = objectFields(data.defaults, ["warehouseId", "warehouse", "organizationId", "organization"]);
-      return { warehouseId: optId(d.warehouseId), warehouse: str(d.warehouse, 300), organizationId: optId(d.organizationId), organization: str(d.organization, 300) };
+      const d = objectFields(data.defaults, ["warehouseId", "warehouse", "organizationId", "organization", "vatRates"]);
+      return {
+        warehouseId: optId(d.warehouseId),
+        warehouse: str(d.warehouse, 300),
+        organizationId: optId(d.organizationId),
+        organization: str(d.organization, 300),
+        ...(d.vatRates === undefined ? {} : { vatRates: parseVatRates(d.vatRates) }),
+      };
     })();
     return { ...base, hasMore: flag(data.hasMore), ...(defs ? { defaults: defs } : {}), items: entries(data.items, 50).map(entry => {
       const x = objectFields(entry, ["id","date","number","incomingNumber","party","warehouse","organization","total","posted","deletionMark","pricesSet"]);
@@ -259,14 +307,33 @@ export function documentResult(value: unknown) {
   if (operation === "setState") return { ...base, documentId, state: str(data.state), completed: flag(data.completed) };
   if (operation !== "get" && operation !== "save") fail();
   const doc = objectFields(data.document, [...receiptFields, "number", "posted", "operationName", "party", "contract", "organization",
-    "warehouse", "supplierOrder", "customerOrder", "total", "vat", "vatIncluded", "editable",
+    "warehouse", "supplierOrder", "customerOrder", "total", "vat", "vatIncluded", "vatRates", "editable",
     "pricesSet", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted"]);
   const rows = entries(doc.rows, 1000).map(entry => {
-    const x = objectFields(entry, ["name","article","line","productId","service","quantity","price","discount","total","tax","rate","buyer"]);
-    return { name: str(x.name,500), article: str(x.article), line: num(x.line,1), productId: optId(x.productId),
+    const x = objectFields(entry, [
+      "name","article","line","productId","service","quantity","price","discount","sum","total","tax","rate",
+      "vatRateId","vatRateName","vatCalc","stockOrig","stockRepl","hadStockBefore",
+      "buyer","buyerOrderId","buyerOrderKind","buyerOrderNumber","buyerOrderDate",
+    ]);
+    return {
+      name: str(x.name,500), article: str(x.article), line: num(x.line,1), productId: optId(x.productId),
       service: flag(x.service), quantity: num(x.quantity,-1e9), price: num(x.price,-1e12), discount: num(x.discount,-1e6),
-      total: num(x.total,-1e12), tax: num(x.tax,-1e12), rate: num(x.rate), buyer: str(x.buyer,500) };
+      ...(x.sum === undefined ? {} : { sum: num(x.sum,-1e12) }),
+      total: num(x.total,-1e12), tax: num(x.tax,-1e12), rate: num(x.rate),
+      ...(x.vatRateId === undefined ? {} : { vatRateId: optId(x.vatRateId) }),
+      ...(x.vatRateName === undefined ? {} : { vatRateName: str(x.vatRateName, 60) }),
+      ...(x.vatCalc === undefined ? {} : { vatCalc: flag(x.vatCalc) }),
+      ...(x.stockOrig === undefined ? {} : { stockOrig: num(x.stockOrig, 0, 1e12) }),
+      ...(x.stockRepl === undefined ? {} : { stockRepl: num(x.stockRepl, 0, 1e12) }),
+      ...(x.hadStockBefore === undefined ? {} : { hadStockBefore: flag(x.hadStockBefore) }),
+      buyer: str(x.buyer,500),
+      ...(x.buyerOrderId === undefined ? {} : { buyerOrderId: optId(x.buyerOrderId) }),
+      ...(x.buyerOrderKind === undefined ? {} : { buyerOrderKind: str(x.buyerOrderKind, 30) }),
+      ...(x.buyerOrderNumber === undefined ? {} : { buyerOrderNumber: str(x.buyerOrderNumber, 60) }),
+      ...(x.buyerOrderDate === undefined || x.buyerOrderDate === "" ? {} : { buyerOrderDate: date(x.buyerOrderDate, true) }),
+    };
   });
+  const vatRates = doc.vatRates === undefined ? undefined : parseVatRates(doc.vatRates);
   for (const key of ["partyId","contractId","organizationId","warehouseId","supplierOrderId"]) optId(doc[key]);
   if (doc.customerOrderId !== undefined) optId(doc.customerOrderId);
   if (doc.priceDocId !== undefined) optId(doc.priceDocId);
@@ -281,7 +348,7 @@ export function documentResult(value: unknown) {
     ...base,
     documentId,
     version: str(data.version, 100, true),
-    document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), rows },
+    document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), ...(vatRates ? { vatRates } : {}), rows },
     ...(data.customerOrderUpdated === undefined ? {} : { customerOrderUpdated: flag(data.customerOrderUpdated) }),
     ...(data.customerOrderAddedCount === undefined ? {} : { customerOrderAddedCount: num(data.customerOrderAddedCount, 0, 10000) }),
   };
