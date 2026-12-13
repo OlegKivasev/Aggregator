@@ -59,6 +59,7 @@ import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
 import { serveSalesCertificates } from "./sales-certificates.ts";
+import { serveSalesRmk } from "./sales-rmk.ts";
 import { serveCustomers } from "./customers.ts";
 import { serveSupplierCounterparties } from "./supplier-counterparties.ts";
 import { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
@@ -354,6 +355,10 @@ export function createAggregatorServer({
           return Boolean(current && (current.isAdmin || current.permissions.includes("personnel")));
         },
         () => reportError({ operation: "personnel", category: "internal" }));
+      return;
+    }
+    if (url.pathname === "/api/sales/rmk") {
+      await serveSalesRmk(request, response, nomenclature, auth?.enabled ? readCurrentUser ?? (() => null) : undefined);
       return;
     }
     if (url.pathname.startsWith("/api/sales/certificates")) {

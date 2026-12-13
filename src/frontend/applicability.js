@@ -54,11 +54,13 @@ const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature();
 import { bootstrapReceipts } from "./documents.js";
 import { bootstrapInventory } from "./inventory-ui.js?v=inv-6";
+import { bootstrapRmk } from "./rmk-ui.js?v=rmk-1";
 import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
 const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
 const receiptUi = bootstrapReceipts(document.getElementById("receipts-function"));
 const inventoryUi = bootstrapInventory(document.getElementById("inventory-function"));
-const extraFunctions = ["brands", "receipts", "inventory"].map((key) => {
+const rmkUi = bootstrapRmk(document.getElementById("rmk-function"));
+const extraFunctions = ["brands", "receipts", "inventory", "rmk"].map((key) => {
   const section = document.getElementById(key + "-function");
   const tab = document.getElementById(key + "-function-tab");
   tab.onclick = () => setActiveFunction(key);
@@ -248,7 +250,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", customers: "customers", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", customers: "customers", personnel: "personnel" };
   if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
     name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
   }
@@ -284,6 +286,7 @@ const setActiveFunction = (name) => {
   supplierOrdersUi.setActive(name);
   receiptUi.setActive(name);
   inventoryUi.setActive(name);
+  rmkUi.setActive(name);
   if (name === "brands") brandsDirectory.open();
   personnelUi.setActive(name);
   salesUi.setActive(name);
@@ -2146,7 +2149,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }

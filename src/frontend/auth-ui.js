@@ -63,6 +63,7 @@ const applyAccess = (user) => {
   const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
   const purchasingTab = document.querySelector("#purchasing-function-tab");
   const salesTab = document.querySelector("#sales-function-tab");
+  const rmkTab = document.querySelector("#rmk-function-tab");
   const customersTab = document.querySelector("#customers-function-tab");
   const personnelTab = document.querySelector("#personnel-function-tab");
   const markupSection = document.querySelector("#markup-function");
@@ -71,6 +72,7 @@ const applyAccess = (user) => {
   const nomenclatureSection = document.querySelector("#nomenclature-function");
   const purchasingSection = document.querySelector("#purchasing-function");
   const salesSection = document.querySelector("#sales-function");
+  const rmkSection = document.querySelector("#rmk-function");
   const customersSection = document.querySelector("#customers-function");
   const personnelSection = document.querySelector("#personnel-function");
   if (markupTab) markupTab.hidden = !canMarkup;
@@ -85,6 +87,7 @@ const applyAccess = (user) => {
   if (inventorySection && !user?.isAdmin) inventorySection.hidden = true;
   document.querySelector("#brands-function-tab").hidden = !user?.isAdmin || document.querySelector("#brands-function").hidden;
   if (salesTab) salesTab.hidden = !canSales;
+  if (rmkTab) rmkTab.hidden = !canSales;
   if (customersTab) customersTab.hidden = !canCustomers;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
   if (markupSection) markupSection.hidden = !canMarkup;
@@ -93,6 +96,7 @@ const applyAccess = (user) => {
   if (nomenclatureSection) nomenclatureSection.hidden = !canNomenclature;
   if (purchasingSection) purchasingSection.hidden = !canPurchase;
   if (salesSection) salesSection.hidden = !canSales;
+  if (rmkSection && !canSales) rmkSection.hidden = true;
   if (customersSection) customersSection.hidden = !canCustomers;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
