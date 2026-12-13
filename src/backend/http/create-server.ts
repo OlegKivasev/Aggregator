@@ -331,7 +331,13 @@ export function createAggregatorServer({
           return Boolean(current && (current.isAdmin || current.permissions.includes("purchasing")));
         },
         () => reportError({ operation: "supplier-orders", category: "internal" }),
-        auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined);
+        auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,
+        {
+          application,
+          supplierCounterparties,
+          importedSupplierOrders,
+          beginForeground: () => notifications?.beginForegroundOperation(),
+        });
       return;
     }
     if (url.pathname.startsWith("/api/personnel/")) {

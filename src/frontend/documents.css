@@ -319,7 +319,7 @@ html.desktop-workspace .dg-shell {
 }
 .dg-table {
   width: 100%;
-  min-width: 0 !important;
+  min-width: 0;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -2191,6 +2191,11 @@ html.desktop-workspace .dg-mobile-scan-btn {
   gap: 6px;
   min-width: 0;
 }
+.dg-ed-name-wrap > .dg-product-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .dg-ed-name-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -2631,15 +2636,256 @@ html.desktop-workspace .dg-mobile-scan-btn {
   max-height: none;
 }
 
+/* --- Receipt / Shipment Completion Indicator (1C list circle) --- */
+.dg-col-receipt-status {
+  padding-inline: 2px !important;
+}
+.dg-receipt-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+}
+.dg-receipt-status__svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* --- Cancelled Row in Supplier Order Goods Table --- */
+.dg-table--editor tbody tr.dg-ed-row.is-cancelled > td {
+  background: #f8fafc;
+  color: #8b9bb0;
+}
+.dg-table--editor tbody tr.dg-ed-row.is-cancelled > td.dg-ed-name,
+.dg-table--editor tbody tr.dg-ed-row.is-cancelled > td.dg-ed-art,
+.dg-table--editor tbody tr.dg-ed-row.is-cancelled > td.dg-ed-sum {
+  text-decoration: line-through;
+  text-decoration-color: rgba(185, 28, 28, 0.55);
+}
+.dg-so-cancel-check {
+  width: 15px;
+  height: 15px;
+  accent-color: #dc2626;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.dg-so-receipt-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dg-so-receipt-pill.is-received {
+  background: #dcfce7;
+  color: #166534;
+}
+.dg-so-receipt-pill.is-partial {
+  background: #fef3c7;
+  color: #92400e;
+}
+.dg-so-receipt-pill.is-cancelled {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.dg-so-receipt-pill.is-waiting {
+  color: var(--dg-ink-muted);
+}
+.dg-so-buyer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #005fa3;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.dg-so-buyer-link:hover {
+  color: #003e6b;
+}
+
+/* --- Supplier Order Reconcile & Aggregator Import Modals --- */
+.dg-reconcile-dialog,
+.dg-import-dialog {
+  width: min(1200px, calc(100vw - 36px));
+  max-width: calc(100vw - 36px);
+  max-height: calc(100dvh - 36px);
+  display: flex;
+  flex-direction: column;
+}
+.dg-reconcile-dialog:not([open]),
+.dg-import-dialog:not([open]) {
+  display: none;
+}
+.dg-modal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  background: var(--dg-chrome);
+  border-bottom: 1px solid var(--dg-rule);
+}
+.dg-modal-body {
+  flex: 1 1 auto;
+  min-height: 220px;
+  max-height: 66vh;
+  overflow: auto;
+  background: #ffffff;
+}
+.dg-modal-summary {
+  padding: 8px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--dg-cell-rule);
+  font-size: 12.5px;
+  color: var(--dg-ink-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.dg-modal-warn {
+  padding: 6px 14px;
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 12px;
+}
+.dg-reconcile-row.is-cancelled > td {
+  background: #fbd4d4 !important;
+}
+.dg-import-tabs {
+  display: inline-flex;
+  border: 1px solid #b8c6d8;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #ffffff;
+}
+.dg-import-tab {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--dg-ink-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dg-import-tab + .dg-import-tab {
+  border-left: 1px solid #cbd5e1;
+}
+.dg-import-tab.is-active {
+  background: var(--dg-primary);
+  color: #ffffff;
+}
+.dg-import-order-card {
+  margin: 12px;
+  border: 1px solid var(--dg-rule);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+}
+.dg-import-order-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  background: var(--dg-chrome);
+  border-bottom: 1px solid var(--dg-rule);
+}
+.dg-import-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.dg-import-badge.is-found {
+  background: #dcfce7;
+  color: #166534;
+}
+.dg-import-badge.is-new {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.dg-import-badge.is-done {
+  background: #e2e8f0;
+  color: #475569;
+}
+.dg-import-json-wrap {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dg-import-json-area {
+  width: 100%;
+  min-height: 180px;
+  padding: 10px;
+  border: 1px solid #b8c6d8;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+.dg-so-export-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  background: #f8fafc;
+}
+
 /* --- Responsive (Tablet & Mobile) --- */
 @media (max-width: 960px) {
+  #receipts-function.business-document,
+  #purchasing-function.business-document,
+  .business-document.dg-ledger-section {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .dg-shell {
+    height: auto;
+  }
   .dg-workspace {
     flex-direction: column;
+    overflow: visible;
+  }
+  .dg-table-pane {
+    overflow: visible;
+  }
+  .dg-scroll {
+    min-height: 280px;
+    max-height: 62dvh;
+  }
+  .dg-doc-body,
+  .dg-doc-section {
+    overflow: visible;
+  }
+  .dg-doc-scroll {
+    min-height: 240px;
+    max-height: 60dvh;
   }
   .dg-rail {
     order: -1;
     flex: 0 0 auto;
     width: 100%;
+    max-height: 250px;
+    overflow-y: auto;
     border-left: 0;
     border-bottom: 1px solid var(--dg-rule);
     padding: 10px;

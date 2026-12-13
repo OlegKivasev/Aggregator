@@ -415,6 +415,12 @@ export function activateDesktopReceipt(key) {
 export function closeDesktopReceipt(key) {
   return desktopReceiptsBridge ? desktopReceiptsBridge.close(key) : Promise.resolve(true);
 }
+export function openRelatedDocsForDocument(documentId, title) {
+  return desktopReceiptsBridge?.openRelatedDocs?.(documentId, title);
+}
+export function openNewReceiptFromDraft(receiptDraft) {
+  return desktopReceiptsBridge?.openReceiptFromDraft?.(receiptDraft);
+}
 
 export function bootstrapReceipts(section) {
   const journal = node("div", undefined, "dg-shell dg-receipts");
@@ -512,6 +518,16 @@ export function bootstrapReceipts(section) {
     },
     close(key) {
       return closeTab(key, false);
+    },
+    openRelatedDocs(docId, docTitle) {
+      return openRelatedDocsDialog(docId, docTitle);
+    },
+    openReceiptFromDraft(draft) {
+      document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
+      if (section.hidden) {
+        document.getElementById("receipts-function-tab")?.click();
+      }
+      edit({ document: draft });
     },
   };
 
@@ -3435,6 +3451,12 @@ export function bootstrapReceipts(section) {
       finish();
       if (it.kind === "priceSetting") {
         void openPriceSetting({ priceDocId: it.id });
+      } else if (it.kind === "receipt") {
+        document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
+        if (section.hidden) document.getElementById("receipts-function-tab")?.click();
+        void load(false, it.id);
+      } else if (it.kind === "supplierOrder") {
+        window.dispatchEvent(new CustomEvent("aggregator-open-supplier-order", { detail: { id: it.id } }));
       } else if (it.kind === "workOrder") {
         window.__aggregatorRepairsBridge?.openWorkOrder({ documentId: it.id, number: "", date: it.date, vehicleName: it.party });
       } else if (it.kind === "customerOrder") {

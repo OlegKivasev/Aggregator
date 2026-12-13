@@ -17,6 +17,11 @@ import {
   closeDesktopReceipt,
   getDesktopReceipts,
 } from "./documents.js";
+import {
+  activateDesktopSupplierOrder,
+  closeDesktopSupplierOrder,
+  getDesktopSupplierOrders,
+} from "./supplier-orders-ui.js?v=dg-supplier-2";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
@@ -551,6 +556,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   let activeOrderKey = null;
   let repairOrders = [];
   let receiptState = { tabs: [], activeKey: null };
+  let supplierOrderState = { tabs: [], activeKey: null };
   let returnOrderKeyAfterCard = null;
   const scrollByFunction = new Map();
   let favorites = new Set();
@@ -1138,6 +1144,14 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         return;
       }
     }
+    if (activeView === "function" && activeFunctionKey === "purchasing" && supplierOrderState.activeKey) {
+      const ord = supplierOrderState.tabs.find((t) => t.key === supplierOrderState.activeKey);
+      if (ord) {
+        activeTitleEl.textContent = ord.title;
+        activeTitleEl.title = ord.title;
+        return;
+      }
+    }
     const display = getTabDisplay(activeFunctionKey);
     const full = display.tag ? `${display.title} · ${display.tag}` : display.title;
     activeTitleEl.textContent = full;
@@ -1264,6 +1278,38 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
               activateDesktopReceipt(tab.key);
             },
             onClose: () => { void closeDesktopReceipt(tab.key); },
+          });
+        }
+      }
+      return items;
+    }
+
+    if (functionKey === "purchasing") {
+      if (supplierOrderState.tabs.length) {
+        items.push({
+          kind: "list",
+          title: "Заказы поставщикам (список)",
+          subtitle: "Журнал заказов поставщикам 1С",
+          icon: "purchasing",
+          isActive: activeView === "function" && activeFunctionKey === "purchasing" && !supplierOrderState.activeKey,
+          onSelect: () => {
+            focusFunctionTab("purchasing");
+            activateDesktopSupplierOrder(null);
+          },
+        });
+        for (const tab of supplierOrderState.tabs) {
+          items.push({
+            kind: "sub",
+            title: tab.title,
+            subtitle: tab.isDirty ? "Не сохранено" : (tab.posted ? "Проведён" : "Черновик"),
+            icon: "document",
+            hasDraft: tab.isDirty,
+            isActive: activeView === "function" && activeFunctionKey === "purchasing" && supplierOrderState.activeKey === tab.key,
+            onSelect: () => {
+              focusFunctionTab("purchasing");
+              activateDesktopSupplierOrder(tab.key);
+            },
+            onClose: () => { void closeDesktopSupplierOrder(tab.key); },
           });
         }
       }
@@ -1455,6 +1501,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const isNomGroup = key === "nomenclature";
       const isRepairsGroup = key === "repairs";
       const isReceiptsGroup = key === "receipts";
+      const isPurchasingGroup = key === "purchasing";
       const isAct = (activeView === "function" && activeFunctionKey === key)
         || (isNomGroup && activeView === "card" && Boolean(activeCardKey))
         || (isRepairsGroup && activeView === "order" && Boolean(activeOrderKey));
@@ -1504,6 +1551,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           subtitleText = `Открыта: ${truncateLabel(receiptState.tabs[0].title, 22)}`;
         } else {
           subtitleText = `Открыто накладных: ${receiptState.tabs.length}`;
+        }
+      } else if (isPurchasingGroup && supplierOrderState.tabs.length) {
+        hasDraft = supplierOrderState.tabs.some((t) => t.isDirty);
+        const activeOrd = supplierOrderState.activeKey
+          ? supplierOrderState.tabs.find((t) => t.key === supplierOrderState.activeKey)
+          : null;
+        if (activeOrd) {
+          subtitleText = activeOrd.title;
+        } else if (supplierOrderState.tabs.length === 1) {
+          subtitleText = `Открыт: ${truncateLabel(supplierOrderState.tabs[0].title, 22)}`;
+        } else {
+          subtitleText = `Открыто заказов: ${supplierOrderState.tabs.length}`;
         }
       }
 
@@ -1782,6 +1841,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       })();
       return;
     }
+    if (functionKey === "purchasing" && supplierOrderState.tabs.length) {
+      void (async () => {
+        for (const tab of [...supplierOrderState.tabs]) {
+          const closed = await closeDesktopSupplierOrder(tab.key);
+          if (!closed) return;
+        }
+        supplierOrderState = getDesktopSupplierOrders();
+        if (supplierOrderState.tabs.length === 0) closeFunctionTab("purchasing");
+      })();
+      return;
+    }
     const idx = openFunctions.indexOf(functionKey);
         if (idx >= 0) openFunctions.splice(idx, 1);
         persistState();
@@ -1813,6 +1883,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
         receiptState = getDesktopReceipts();
         if (receiptState.tabs.length === 0) closeFunctionTab("receipts");
+      })();
+      return;
+    }
+    if (functionKey === "purchasing" && supplierOrderState.tabs.length) {
+      void (async () => {
+        for (const tab of [...supplierOrderState.tabs]) {
+          const closed = await closeDesktopSupplierOrder(tab.key);
+          if (!closed) return;
+        }
+        supplierOrderState = getDesktopSupplierOrders();
+        if (supplierOrderState.tabs.length === 0) closeFunctionTab("purchasing");
       })();
       return;
     }
@@ -3130,6 +3211,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       } else if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
         event.preventDefault();
         void closeDesktopReceipt(receiptState.activeKey);
+      } else if (activeView === "function" && activeFunctionKey === "purchasing" && supplierOrderState.activeKey) {
+        event.preventDefault();
+        void closeDesktopSupplierOrder(supplierOrderState.activeKey);
       } else if (activeView === "function" && activeFunctionKey) {
         event.preventDefault();
         closeFunctionTab(activeFunctionKey);
@@ -3192,6 +3276,23 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         if (row && receiptState.tabs.length) showGroupPopover("receipts", row);
         else hideGroupPopover();
       }
+    }
+  });
+  document.addEventListener("dw-supplier-orders-changed", () => {
+    supplierOrderState = getDesktopSupplierOrders();
+    if (activeMode) {
+      renderOpenTabs();
+      if (!groupPopover.hidden && hoveredGroupKey === "purchasing") {
+        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="purchasing"]');
+        if (row && supplierOrderState.tabs.length) showGroupPopover("purchasing", row);
+        else hideGroupPopover();
+      }
+    }
+  });
+  document.addEventListener("dw-open-function", (event) => {
+    const key = event.detail?.key;
+    if (activeMode && key && isFunctionAllowed(key)) {
+      focusFunctionTab(key);
     }
   });
 

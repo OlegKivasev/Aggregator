@@ -134,7 +134,79 @@ export const ICONS = {
   navUp: ["M8 5 4.2 10.5h7.6Z"],
   navDown: ["M8 11 4.2 5.5h7.6Z"],
   navEnd: ["M3.5 12h9", "M8 9.5 4.2 4.5h7.6Z"],
+  plus: ["M8 3.2v9.6", "M3.2 8h9.6"],
+  search: ["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"],
+  checkCircle: ["M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6Z", "M5.4 8.2l1.8 1.8 3.4-3.6"],
+  download: ["M8 2.8v7.4", "M5 7.4 8 10.4 11 7.4", "M3 12.6h10"],
 };
+
+/** 1C receipt / shipment completion indicator circle (full green / half-filled / empty red / empty). */
+export function receiptStatusIcon(status) {
+  const s = status || "empty";
+  const titles = {
+    full: "Товар поступил полностью",
+    partial: "Поступила часть товара",
+    none: "Товар не поступил",
+    empty: "Нет активных позиций",
+  };
+  const title = titles[s] || titles.empty;
+  const wrap = node("span", undefined, `dg-receipt-status is-${s}`);
+  wrap.title = title;
+  wrap.setAttribute("aria-label", title);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "dg-receipt-status__svg");
+
+  if (s === "full") {
+    const circle = document.createElementNS(ns, "circle");
+    circle.setAttribute("cx", "8");
+    circle.setAttribute("cy", "8");
+    circle.setAttribute("r", "6");
+    circle.setAttribute("fill", "#15803d");
+    const check = document.createElementNS(ns, "path");
+    check.setAttribute("d", "M5.3 8.1 7.1 9.9 10.8 6.1");
+    check.setAttribute("fill", "none");
+    check.setAttribute("stroke", "#ffffff");
+    check.setAttribute("stroke-width", "1.7");
+    check.setAttribute("stroke-linecap", "round");
+    check.setAttribute("stroke-linejoin", "round");
+    svg.append(circle, check);
+  } else if (s === "partial") {
+    const ring = document.createElementNS(ns, "circle");
+    ring.setAttribute("cx", "8");
+    ring.setAttribute("cy", "8");
+    ring.setAttribute("r", "5.5");
+    ring.setAttribute("fill", "#ffffff");
+    ring.setAttribute("stroke", "#15803d");
+    ring.setAttribute("stroke-width", "1.4");
+    const half = document.createElementNS(ns, "path");
+    half.setAttribute("d", "M8 2.5A5.5 5.5 0 0 0 8 13.5Z");
+    half.setAttribute("fill", "#15803d");
+    svg.append(ring, half);
+  } else if (s === "none") {
+    const ring = document.createElementNS(ns, "circle");
+    ring.setAttribute("cx", "8");
+    ring.setAttribute("cy", "8");
+    ring.setAttribute("r", "5.5");
+    ring.setAttribute("fill", "#ffffff");
+    ring.setAttribute("stroke", "#dc2626");
+    ring.setAttribute("stroke-width", "1.5");
+    svg.append(ring);
+  } else {
+    const ring = document.createElementNS(ns, "circle");
+    ring.setAttribute("cx", "8");
+    ring.setAttribute("cy", "8");
+    ring.setAttribute("r", "4.8");
+    ring.setAttribute("fill", "none");
+    ring.setAttribute("stroke", "#cbd5e1");
+    ring.setAttribute("stroke-width", "1.3");
+    svg.append(ring);
+  }
+  wrap.append(svg);
+  return wrap;
+}
 
 export function postedStatusIcon(posted, deletionMark = false) {
   const cls = deletionMark
@@ -372,6 +444,19 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
   }
   tableEl.append(colgroup);
 
+  const syncTableMinWidth = () => {
+    let total = 0;
+    const curSaved = loadDgWidths(tableId);
+    for (const col of columns) {
+      const colEl = colMap.get(col.key);
+      if (!colEl || colEl.parentNode !== colgroup) continue;
+      const w = Number(curSaved[col.key] ?? col.width);
+      total += w > 0 ? w : (Number(col.minWidth) || 220);
+    }
+    if (total > 0) tableEl.style.minWidth = `${total}px`;
+  };
+  syncTableMinWidth();
+
   const syncOptionalCols = (show) => {
     tableEl.classList.toggle("dg-show-optional", show);
     const curSaved = loadDgWidths(tableId);
@@ -380,8 +465,8 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
       const colEl = colMap.get(col.key);
       if (!colEl) continue;
       if (show) {
-        if (!colEl.isConnected) {
-          const nextSibling = columns.slice(columns.indexOf(col) + 1).map(c => colMap.get(c.key)).find(el => el?.isConnected);
+        if (colEl.parentNode !== colgroup) {
+          const nextSibling = columns.slice(columns.indexOf(col) + 1).map(c => colMap.get(c.key)).find(el => el?.parentNode === colgroup);
           if (nextSibling) colgroup.insertBefore(colEl, nextSibling);
           else colgroup.append(colEl);
         }
@@ -391,6 +476,7 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
         colEl.remove();
       }
     }
+    syncTableMinWidth();
   };
 
   const thead = tableEl.createTHead();
@@ -407,6 +493,10 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
       th.title = col.label;
       th.setAttribute("aria-label", col.label);
       th.append(svgIcon(BOX_ICON_PATHS, "dg-head-icon"));
+    } else if (col.iconHeader === "receipt") {
+      th.title = col.label;
+      th.setAttribute("aria-label", col.label);
+      th.append(svgIcon(ICONS.checkCircle, "dg-head-icon"));
     } else if (col.iconHeader) {
       th.title = col.label;
       th.setAttribute("aria-label", col.label);
@@ -428,6 +518,7 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
         saveDgWidths(tableId, cur);
         const c = colMap.get(col.key);
         if (c) c.style.width = col.width ? `${col.width}px` : "";
+        syncTableMinWidth();
       });
       handle.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
@@ -460,6 +551,7 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
           const stored = loadDgWidths(tableId);
           stored[col.key] = curW;
           saveDgWidths(tableId, stored);
+          syncTableMinWidth();
         };
         handle.addEventListener("pointermove", onMove);
         handle.addEventListener("pointerup", finish);

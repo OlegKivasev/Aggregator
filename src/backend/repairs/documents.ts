@@ -67,7 +67,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
   if (operation === "lookup") {
     const d = fields("field", "query", "partyId", "date", "barcode");
     const field = str(d.field, 30);
-    if (![...header.slice(1), ...(purchasing ? ["supplierOrderId", "productId", "serviceId"] : ["responsibleId", "kindId"])].includes(field)) fail();
+    if (![...header.slice(1), ...(purchasing ? ["supplierOrderId", "supplierOrderStateId", "productId", "serviceId"] : ["responsibleId", "kindId"])].includes(field)) fail();
     return { operation, field, query: str(d.query, 100), purchasing, barcode: flag(d.barcode ?? false),
       partyId: field === "contractId" ? parseUuid(d.partyId) : field === "supplierOrderId" ? optId(d.partyId) : "",
       date: date(d.date, true) };
