@@ -80,14 +80,9 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const orderTab = page.locator("#purchasing-function .dg-supplier-order-form");
     const scrollPane = page.locator("#purchasing-function .dg-scroll");
 
-    const localIso = (deltaDays) => {
-      const d = new Date();
-      d.setDate(d.getDate() + deltaDays);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    };
-    const defaultFilters = { completion: "active", from: localIso(-6), to: localIso(0) };
+    const defaultFilters = { completion: "active" };
 
-    // Default initial load requests last 7 days + active (uncompleted) orders via listPage
+    // Default initial load requests all-time active (uncompleted) orders via listPage
     const listJob = await claim(10, 5);
     assert.deepEqual(listJob.options.supplierOrders, { view: "listPage", sort: "date", direction: "desc", query: "", ...defaultFilters, after: null });
     assert.equal(await claim(8), null);

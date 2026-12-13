@@ -424,8 +424,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
   journal.append(toolbar, workspace, goodsPopover, ctxMenu.el);
   section.replaceChildren(journal);
 
-  // --- State (Default: last 7 days + active/uncompleted orders, like 1C!) ---
-  const defaultPeriod = () => [localDay(-6), localDay(0)];
+  // --- State (Default: all time + active/uncompleted orders, like 1C!) ---
+  const defaultPeriod = () => ["", ""];
   const [initFrom, initTo] = defaultPeriod();
   let active = false;
   let nextCursor = null;
