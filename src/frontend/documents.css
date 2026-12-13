@@ -113,6 +113,11 @@ html.desktop-workspace .dg-shell {
   min-width: 0;
   flex-wrap: wrap;
 }
+.dg-toolbar__right {
+  margin-left: auto;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
 .dg-toolbar__title,
 .dg-doc-title {
   margin: 0 8px 0 0;
@@ -152,6 +157,19 @@ html.desktop-workspace .dg-shell {
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
+}
+.dg-btn--icon-only {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  gap: 0;
+  flex: 0 0 auto;
+}
+.dg-btn--icon-only.dg-btn--sm {
+  width: 27px;
+  min-width: 27px;
+  height: 27px;
 }
 .dg-btn--primary {
   background: var(--dg-primary);
@@ -953,10 +971,105 @@ html.desktop-workspace .dg-shell {
   height: 13px;
 }
 
-/* --- Right Filter & Inspector Rail --- */
+/* --- Right Filter & Inspector Rail (Draggable / Collapsible like Garage in Pricing) --- */
+.dg-rail-control {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-height: 0;
+}
+.dg-rail-control[data-rail-open="true"] .dg-rail-toggle {
+  display: none;
+}
+.dg-rail-toggle {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 30px;
+  flex: 0 0 30px;
+  align-self: stretch;
+  padding: 6px 0;
+  border: 0;
+  border-left: 1px solid var(--dg-rule);
+  background: var(--dg-rail-bg);
+  color: #64748b;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.dg-rail-toggle:hover,
+.dg-rail-toggle:focus-visible,
+.dg-rail-toggle.has-active-filters {
+  background: var(--dg-primary-tint);
+  color: var(--dg-primary-hover);
+  outline: 0;
+}
+.dg-rail-toggle__icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+.dg-rail-toggle__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--dg-primary);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dg-rail__resize {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  left: -10px;
+  display: grid;
+  width: 20px;
+  place-items: center;
+  border-radius: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.dg-rail__resize[hidden] {
+  display: none;
+}
+.dg-rail__resize::before {
+  width: 4px;
+  height: 72px;
+  border-right: 1px solid #c5d0da;
+  border-left: 1px solid #c5d0da;
+  border-radius: 2px;
+  background: repeating-linear-gradient(to bottom, #c5d0da 0 3px, transparent 3px 7px);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92);
+  content: "";
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+.dg-rail__resize:hover::before,
+.dg-rail__resize:focus-visible::before,
+.dg-rail__resize.is-active::before {
+  border-color: var(--dg-primary);
+  background: repeating-linear-gradient(to bottom, var(--dg-primary) 0 3px, transparent 3px 7px);
+  transform: scaleY(1.08);
+}
+.dg-rail__resize:focus-visible {
+  outline: 2px solid var(--dg-focus);
+  outline-offset: 1px;
+}
 .dg-rail {
-  flex: 0 0 280px;
-  width: 280px;
+  --dg-rail-width: 280px;
+  flex: 0 0 var(--dg-rail-width);
+  width: var(--dg-rail-width);
+  min-width: 180px;
+  max-width: 420px;
   min-height: 0;
   overflow-y: auto;
   display: flex;
@@ -965,6 +1078,9 @@ html.desktop-workspace .dg-shell {
   padding: 10px 12px;
   background: var(--dg-rail-bg);
   border-left: 1px solid var(--dg-rule);
+}
+.dg-rail[hidden] {
+  display: none;
 }
 .dg-rail-section {
   display: flex;
@@ -1513,9 +1629,34 @@ html.desktop-workspace .dg-shell {
 }
 
 /* --- 1C-Style Copy & Paste Toolbar Buttons --- */
+.dg-btn-group {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.dg-btn-group > .dg-btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.dg-btn-group > .dg-btn:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+}
+.dg-btn-group > .dg-btn:not(:first-child):not(:last-child) {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.dg-btn-group > .dg-btn:hover,
+.dg-btn-group > .dg-btn:focus-visible {
+  position: relative;
+  z-index: 1;
+}
 .dg-clip-btn {
   position: relative;
   width: 30px;
+  min-width: 30px;
+  height: 30px;
   padding: 0;
 }
 .dg-clip-btn.is-active {
@@ -2106,8 +2247,27 @@ html.desktop-workspace .dg-shell {
   border-top: 0;
   flex-wrap: wrap;
 }
+.dg-panel-toolbar__left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.dg-panel-toolbar__right {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.dg-panel-toolbar__right .dg-search {
+  width: clamp(190px, 24vw, 290px);
+}
 .dg-panel-toolbar__filter {
-  flex: 1 1 260px;
+  flex: 0 1 280px;
   min-width: 180px;
 }
 .dg-panel-toolbar__filter input {
@@ -2118,9 +2278,8 @@ html.desktop-workspace .dg-shell {
 .dg-panel-toolbar__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: 0 0 auto;
-  justify-content: flex-end;
   min-width: 0;
 }
 .dg-mobile-scan-btn {
@@ -2901,10 +3060,35 @@ html.desktop-workspace .dg-mobile-scan-btn {
     min-height: 240px;
     max-height: 60dvh;
   }
-  .dg-rail {
+  .dg-rail-control {
     order: -1;
+    flex-direction: column;
+    width: 100%;
+  }
+  .dg-rail__resize {
+    display: none;
+  }
+  .dg-rail-toggle {
+    flex-direction: row;
+    width: 100%;
+    flex: 0 0 auto;
+    height: 34px;
+    padding: 0 12px;
+    border-left: 0;
+    border-bottom: 1px solid var(--dg-rule);
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .dg-rail-toggle::after {
+    content: "Фильтры";
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .dg-rail {
     flex: 0 0 auto;
     width: 100%;
+    min-width: 0;
+    max-width: none;
     max-height: 250px;
     overflow-y: auto;
     border-left: 0;
@@ -2915,7 +3099,9 @@ html.desktop-workspace .dg-mobile-scan-btn {
     display: none;
   }
   .dg-search {
-    width: 100%;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
   }
   .dg-toolbar__right {
     flex: 1 1 100%;
@@ -2932,8 +3118,17 @@ html.desktop-workspace .dg-mobile-scan-btn {
   }
   .dg-panel-toolbar__filter,
   .dg-panel-toolbar__actions,
+  .dg-panel-toolbar__right,
   .dg-doc-addbar {
     max-width: none;
+  }
+  .dg-panel-toolbar__right {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .dg-panel-toolbar__right .dg-search {
+    width: 100%;
+    flex: 1 1 auto;
   }
   .dg-col-resizer {
     display: none;
@@ -2949,4 +3144,841 @@ html.desktop-workspace .dg-mobile-scan-btn {
   .dg-th-sort-btn {
     min-height: 44px;
   }
+}
+
+/* ============================================================================
+ * Inventory Documents (Инвентаризация запасов) — Built on Unified 1C UI Kit
+ * ============================================================================ */
+.dg-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  display: inline-block;
+}
+.dg-icon--xs {
+  width: 12px;
+  height: 12px;
+}
+.dg-inv-dev-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+}
+.dg-inv-dev-icon__svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.dg-local-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px 0;
+  background: var(--dg-surface-2, #f8fafc);
+  border-bottom: 1px solid var(--dg-rule, #d8e1ec);
+}
+.dg-local-tabs[hidden] {
+  display: none;
+}
+.dg-local-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--dg-rule, #d8e1ec);
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: #edf2f7;
+  color: var(--dg-ink-muted, #475569);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dg-local-tab.is-active {
+  background: #ffffff;
+  color: var(--dg-ink, #0f172a);
+  box-shadow: inset 0 2px 0 var(--dg-primary, #15803d);
+}
+.dg-local-tab__label {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.dg-local-tab__close {
+  border: 0;
+  background: transparent;
+  padding: 0 3px;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--dg-ink-muted, #64748b);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.dg-local-tab__close:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #dc2626;
+}
+
+.dg-inventory {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.dg-inventory .dg-list-view,
+.dg-inventory .dg-doc-host,
+.dg-inventory .dg-inv-doc {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.dg-inventory .dg-list-view[hidden],
+.dg-inventory .dg-doc-host[hidden],
+.dg-inventory .dg-inv-doc[hidden] {
+  display: none;
+}
+
+.dg-inventory .dg-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--dg-surface-2, #f8fafc);
+  border-bottom: 1px solid var(--dg-rule, #d8e1ec);
+}
+.dg-inventory .dg-toolbar__group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dg-inventory .dg-toolbar__group--right {
+  margin-left: auto;
+  flex-wrap: nowrap;
+}
+.dg-inventory .dg-doc-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--dg-ink, #0f172a);
+}
+.dg-inventory .dg-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: #e2e8f0;
+  color: #334155;
+  white-space: nowrap;
+}
+.dg-inventory .dg-pill.is-ok {
+  background: #dcfce7;
+  color: #166534;
+}
+.dg-inventory .dg-pill.is-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+.dg-inventory .dg-pill.is-danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.dg-inventory .dg-list-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.dg-inventory .dg-list-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.dg-inventory .dg-table-wrap {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-height: 220px;
+  background: #ffffff;
+}
+.dg-inventory .dg-list-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-top: 1px solid var(--dg-rule, #d8e1ec);
+  background: var(--dg-surface-2, #f8fafc);
+  font-size: 12.5px;
+  color: var(--dg-ink-muted, #475569);
+  font-variant-numeric: tabular-nums;
+}
+.dg-inventory .dg-filter-rail {
+  gap: 10px;
+}
+.dg-inventory .dg-filter-rail__heading {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0369a1;
+}
+.dg-inventory .dg-period-presets {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.dg-inventory .dg-period-btn {
+  flex: 1 1 auto;
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #334155;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dg-inventory .dg-period-btn.is-active {
+  background: var(--dg-primary, #15803d);
+  border-color: var(--dg-primary, #15803d);
+  color: #ffffff;
+}
+.dg-inventory .dg-date-range {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dg-inventory .dg-date-range .dg-input {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.dg-inventory .dg-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dg-inventory .dg-filter-field__label,
+.dg-inventory .dg-field__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dg-ink-muted, #475569);
+}
+.dg-inventory .dg-input,
+.dg-inventory .dg-select,
+.dg-inventory .dg-search-input,
+.dg-inventory .dg-textarea {
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--dg-ink, #0f172a);
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+.dg-inventory .dg-input--sm {
+  padding: 3px 6px;
+  font-size: 12px;
+}
+.dg-inventory .dg-search-input {
+  min-width: 210px;
+}
+.dg-inventory .dg-btn--sm {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  gap: 5px;
+}
+.dg-inventory .dg-btn-group {
+  display: inline-flex;
+}
+.dg-inventory .dg-btn-group > .dg-btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.dg-inventory .dg-btn-group > .dg-btn:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+}
+.dg-inventory .dg-link-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0369a1;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dg-inventory .dg-link-btn:hover {
+  color: #0c4a6e;
+}
+
+/* Inventory Document Header */
+.dg-inv-header {
+  padding: 8px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--dg-rule, #d8e1ec);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dg-inv-header__row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.dg-inv-header .dg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dg-inv-field--wh {
+  min-width: 240px;
+  flex: 1 1 240px;
+  max-width: 340px;
+}
+.dg-inv-field--cell {
+  min-width: 140px;
+}
+.dg-inv-field--num {
+  width: 130px;
+}
+.dg-inv-date-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dg-inv-cond-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 4px;
+}
+.dg-inv-cond-reset {
+  border: 0;
+  background: transparent;
+  color: #dc2626;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.dg-doc-extra-details {
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 5px;
+}
+.dg-doc-extra-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dg-ink-muted, #475569);
+  cursor: pointer;
+  user-select: none;
+}
+.dg-inv-extra-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px 12px;
+  padding-top: 8px;
+}
+.dg-readonly-val {
+  font-size: 12.5px;
+  color: var(--dg-ink, #0f172a);
+  padding: 4px 0;
+}
+
+/* Searchable 1C Ref Picker */
+.dg-inv-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.dg-inv-picker__input {
+  width: 100%;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--dg-ink, #0f172a);
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 4px 24px 4px 8px;
+}
+.dg-inv-picker.dg-required-empty .dg-inv-picker__input {
+  border-bottom: 2px dashed #dc2626;
+}
+.dg-inv-picker__clear {
+  position: absolute;
+  right: 4px;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.dg-inv-picker .doc-choices {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  min-width: 240px;
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 120;
+  background: #ffffff;
+  border: 1px solid #b8c6d8;
+  border-radius: 6px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+}
+.dg-inv-picker .doc-choices[hidden] {
+  display: none;
+}
+.dg-inv-picker__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid #f1f5f9;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--dg-ink, #0f172a);
+  cursor: pointer;
+}
+.dg-inv-picker__option:hover {
+  background: #f1f5f9;
+}
+.dg-inv-picker__opt-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-inv-picker__opt-meta {
+  font-size: 11.5px;
+  color: #64748b;
+  white-space: nowrap;
+}
+.dg-inv-picker__opt-stock {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #94a3b8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dg-inv-picker__opt-stock.is-pos {
+  color: #15803d;
+}
+.dg-inv-picker__empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+/* Autosave Control */
+.dg-inv-autosave {
+  position: relative;
+  display: inline-flex;
+}
+.dg-inv-autosave__btn.is-active {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+.dg-inv-autosave__pop {
+  right: 0;
+  left: auto;
+  min-width: 245px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+.dg-inv-autosave__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dg-ink, #0f172a);
+  cursor: pointer;
+}
+.dg-inv-autosave__min {
+  width: 68px;
+  text-align: right;
+}
+.dg-inv-autosave__hint {
+  font-size: 11.5px;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+/* Non-blocking Toast / Scan Feedback Bar */
+.dg-inv-toast {
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid transparent;
+}
+.dg-inv-toast[hidden] {
+  display: none;
+}
+.dg-inv-toast.is-info {
+  background: #f0f9ff;
+  border-bottom-color: #bae6fd;
+  color: #0369a1;
+}
+.dg-inv-toast.is-success {
+  background: #f0fdf4;
+  border-bottom-color: #bbf7d0;
+  color: #166534;
+}
+.dg-inv-toast.is-error {
+  background: #fef2f2;
+  border-bottom-color: #fca5a5;
+  color: #b91c1c;
+}
+
+/* Table Sub-Toolbar & Batch Bar & Filter Ribbon */
+.dg-inv-tblbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--dg-rule, #d8e1ec);
+}
+.dg-inv-tblbar .dg-toolbar__group--right {
+  flex-wrap: nowrap;
+}
+.dg-inv-tbl-search {
+  width: 210px;
+  min-width: 160px;
+}
+.dg-inv-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #0369a1;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dg-inv-filter-menu {
+  min-width: 240px;
+}
+.dg-inv-filter-menu .dg-ctx-menu__item.is-active {
+  background: #e0f2fe;
+  color: #0369a1;
+  font-weight: 700;
+}
+.dg-inv-filter-menu__cnt {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.dg-inv-batch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  background: #fffbeb;
+  border-left: 1px solid var(--dg-rule);
+  border-right: 1px solid var(--dg-rule);
+  border-bottom: 1px solid #f59e0b;
+}
+.dg-inv-batch-bar[hidden] {
+  display: none;
+}
+.dg-inv-batch-lbl {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #78350f;
+}
+.dg-inv-batch-select {
+  width: auto !important;
+  min-width: 260px;
+  max-width: 340px;
+}
+.dg-inv-pricetype-select {
+  width: auto !important;
+  min-width: 170px;
+  max-width: 240px;
+}
+
+.dg-inv-filter-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  background: #fefce8;
+  border-left: 1px solid var(--dg-rule);
+  border-right: 1px solid var(--dg-rule);
+  border-bottom: 1px solid #fde047;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #713f12;
+}
+.dg-inv-filter-ribbon[hidden] {
+  display: none;
+}
+
+/* 1C Faithful Conditional Highlighting on Inventory Cells + Virtual Scroll Row Height */
+.dg-inv-table tbody tr {
+  height: 30px;
+}
+.dg-inv-table tbody tr.dg-virt-spacer,
+.dg-inv-table tbody tr.dg-virt-spacer:hover {
+  height: auto;
+  background: transparent !important;
+  pointer-events: none;
+}
+.dg-inv-table tbody tr.dg-virt-spacer td {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+.dg-inv-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.dg-inv-name-cell__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-inv-card-link {
+  flex: 0 0 auto;
+  opacity: 0.65;
+}
+.dg-inv-card-link:hover {
+  opacity: 1;
+}
+.dg-inv-qty-zero {
+  color: #94a3b8 !important;
+  font-style: normal;
+  font-size: 12px;
+}
+.dg-inv-cell-surplus {
+  background: #dcfce7 !important;
+  color: #166534;
+  font-weight: 700;
+}
+.dg-inv-cell-shortage {
+  background: #ffe4e6 !important;
+  color: #b91c1c;
+  font-weight: 700;
+}
+.dg-inv-cell-stale {
+  background: #ffe4e6 !important;
+  color: #b91c1c;
+  font-weight: 600;
+}
+.dg-inv-dev-pos {
+  color: #15803d;
+  font-weight: 700;
+}
+.dg-inv-dev-neg {
+  color: #dc2626;
+  font-weight: 700;
+}
+.dg-inv-has-active {
+  color: #0369a1;
+  font-weight: 700;
+}
+.dg-inv-has-expense {
+  color: #92400e;
+  font-weight: 700;
+}
+.dg-inv-table td.dg-editable {
+  cursor: text;
+}
+.dg-inv-table .dg-cell-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--dg-primary, #15803d);
+  border-radius: 3px;
+  padding: 1px 4px;
+  font: inherit;
+  text-align: right;
+  background: #ffffff;
+}
+.dg-inv-scan-flash {
+  animation: dgInvFlash 0.85s ease-out;
+}
+@keyframes dgInvFlash {
+  0% { background-color: #86efac; }
+  100% { background-color: transparent; }
+}
+
+/* Inventory Footer (Comment + Green-Highlighted 3-Block Totals) */
+.dg-inv-footer {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-top: 1px solid var(--dg-rule, #d8e1ec);
+}
+.dg-inv-comment {
+  flex: 1 1 280px;
+  max-width: 460px;
+  min-height: 48px;
+  resize: vertical;
+}
+.dg-inv-totals {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.dg-inv-totals__group {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 12px;
+  background: #eef4f1;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  min-width: 185px;
+}
+.dg-inv-totals__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.dg-inv-totals__lbl {
+  color: #475569;
+  font-weight: 600;
+}
+.dg-inv-totals__val {
+  font-weight: 700;
+  color: var(--dg-ink, #0f172a);
+}
+.dg-inv-totals__row.is-surplus .dg-inv-totals__val {
+  color: #15803d;
+}
+.dg-inv-totals__row.is-shortage .dg-inv-totals__val {
+  color: #dc2626;
+}
+
+/* Conditions & Duplicate Dialogs */
+.dg-inv-cond-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.dg-inv-cond-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dg-inv-cond-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dg-inv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+}
+.dg-inv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  background: #e0f2fe;
+  color: #0369a1;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.dg-inv-chip__rm {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0 2px;
+}
+.dg-inv-dups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dg-inv-dup-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font: inherit;
+  cursor: pointer;
+}
+.dg-inv-dup-btn:hover {
+  background: #f0fdf4;
+  border-color: #15803d;
+}
+.dg-empty-cell {
+  text-align: center;
+  padding: 24px 12px !important;
+  color: #64748b;
+}
+.dg-is-deleted-row,
+tr.is-deleted-row td {
+  opacity: 0.55;
+  text-decoration: line-through;
 }

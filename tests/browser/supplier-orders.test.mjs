@@ -112,7 +112,24 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal(await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Выполнить проверку" }).isVisible(), true);
     assert.equal(await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Добавить из агрегатора" }).isVisible(), true);
     assert.equal(await page.getByRole("button", { name: "Показать ещё" }).count(), 0, "No legacy Show more button — uses infinite scroll");
-    assert.ok((await search.boundingBox()).x > (await refresh.boundingBox()).x, "Search sits on right of unified 1C toolbar");
+    assert.equal(await page.locator('#purchasing-function .dg-toolbar button:has-text("Фильтры")').count(), 0, "Toolbar must NOT have a separate Фильтры button");
+    assert.equal((await refresh.textContent()).trim(), "", "Refresh button must be icon-only without text");
+    const searchBox = await search.boundingBox();
+    const refreshBox = await refresh.boundingBox();
+    const createBox = await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Создать" }).boundingBox();
+    assert.ok(searchBox.x > createBox.x, "Search sits on right of unified 1C toolbar");
+    assert.ok(refreshBox.x >= searchBox.x + searchBox.width - 1, "Icon-only refresh button sits to the right of search");
+    const clippedHeaders = await page.evaluate(() => {
+      const out = [];
+      for (const th of document.querySelectorAll("#supplier-orders-table thead th")) {
+        const span = th.querySelector(".dg-th-label");
+        if (span && span.scrollWidth > span.clientWidth + 2) {
+          out.push({ text: span.textContent, sw: span.scrollWidth, cw: span.clientWidth });
+        }
+      }
+      return out;
+    });
+    assert.deepEqual(clippedHeaders, [], `Supplier orders table headers must not clip: ${JSON.stringify(clippedHeaders)}`);
     assert.equal(requests.length, 1, "No prefetch or per-row requests");
 
     // Infinite auto-scroll triggers loading the next page when scrolled to bottom

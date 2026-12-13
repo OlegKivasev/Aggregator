@@ -10,7 +10,9 @@ import {
   postedStatusIcon, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues, createVatModeDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-3";
+  createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
+  createTableActionButton, createClipboardButtons, createTableToolbar,
+} from "./onec-ui-kit.js?v=dg-kit-8";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
@@ -543,12 +545,6 @@ export function bootstrapReceipts(section) {
   createBtn.append(svgIcon(["M8 3.2v9.6", "M3.2 8h9.6"], "dg-btn__icon"), node("span", "Создать"));
   createBtn.onclick = () => { closeContextMenu(); closeGoodsPopover(); edit(); };
 
-  const refreshBtn = node("button", undefined, "dg-btn dg-btn--ghost");
-  refreshBtn.type = "button";
-  refreshBtn.title = "Обновить список из 1С";
-  refreshBtn.append(svgIcon(["M13.5 8a5.5 5.5 0 1 1-1.35-3.6", "M13.5 2.5v2.8h-2.8"], "dg-btn__icon"), node("span", "Обновить"));
-  refreshBtn.onclick = () => { goodsCache.clear(); load(); };
-
   let showExtraCols = false;
   try { showExtraCols = localStorage.getItem("autoservice.receipts.extraCols.v1") === "1"; } catch { /* ignore */ }
   const colsToggleBtn = node("button", undefined, "dg-btn dg-btn--ghost");
@@ -557,44 +553,33 @@ export function bootstrapReceipts(section) {
   colsToggleBtn.title = "Показать или скрыть колонки «Склад» и «Организация» в таблице";
   colsToggleBtn.append(svgIcon(["M2.5 3h11v10h-11Z", "M6.5 3v10", "M10 3v10"], "dg-btn__icon"), node("span", "Склад и орг."));
 
-  let railCollapsed = false;
-  try { railCollapsed = localStorage.getItem("autoservice.receipts.railCollapsed.v1") === "1"; } catch { /* ignore */ }
-  const railToggleBtn = node("button", undefined, "dg-btn dg-btn--ghost");
-  railToggleBtn.type = "button";
-  railToggleBtn.setAttribute("aria-pressed", String(!railCollapsed));
-  railToggleBtn.title = "Показать или скрыть панель фильтров и сведений";
-  const railBadge = node("span", "", "dg-filter-badge");
-  railBadge.hidden = true;
-  railToggleBtn.append(svgIcon(["M2.5 3.5h11L9.5 8.2v4.3l-3 1.2V8.2Z"], "dg-btn__icon"), node("span", "Фильтры"), railBadge);
+  toolLeft.append(titleEl, createBtn, colsToggleBtn);
 
-  toolLeft.append(titleEl, createBtn, refreshBtn, colsToggleBtn, railToggleBtn);
-
-  // Search box with icon & clear button
-  const searchWrap = node("div", undefined, "dg-search");
-  const searchIcon = svgIcon(["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"], "dg-search__icon");
-  const search = input("search", "", value => {
-    query.query = value;
-    searchClear.hidden = !value;
-    syncFilterState();
-    schedule();
+  // Right side of toolbar: Search + Icon-only Refresh button (right of search)
+  const searchCtrl = createToolbarSearch({
+    placeholder: "Номер, № вх. документа или поставщик…",
+    ariaLabel: "Поиск по приходным накладным",
+    onInput: (value) => {
+      query.query = value;
+      syncFilterState();
+      schedule();
+    },
+    onClear: () => {
+      query.query = "";
+      syncFilterState();
+      load();
+    },
   });
-  search.className = "dg-search__input";
-  search.placeholder = "Номер, № вх. документа или поставщик…";
-  search.setAttribute("aria-label", "Поиск по приходным накладным");
-  const searchClear = node("button", "×", "dg-search__clear");
-  searchClear.type = "button";
-  searchClear.hidden = true;
-  searchClear.setAttribute("aria-label", "Очистить поиск");
-  searchClear.onclick = () => {
-    search.value = "";
-    query.query = "";
-    searchClear.hidden = true;
-    syncFilterState();
-    load();
-    search.focus();
-  };
-  searchWrap.append(searchIcon, search, searchClear);
-  toolRight.append(searchWrap);
+  const search = searchCtrl.input;
+  const searchClear = searchCtrl.clearBtn;
+
+  const refreshBtn = createRefreshIconButton({
+    title: "Обновить список из 1С",
+    ariaLabel: "Обновить список",
+    onClick: () => { goodsCache.clear(); load(); },
+  });
+
+  toolRight.append(searchCtrl.el, refreshBtn);
   toolbar.append(toolLeft, toolRight);
 
   // --- 2. Main Ledger Table (Warehouse Box + Status + ALL 1C Columns sortable by click) ---
@@ -697,17 +682,13 @@ export function bootstrapReceipts(section) {
   const tablePane = node("div", undefined, "dg-table-pane");
   tablePane.append(status, scroll, listFooter);
 
-  // --- 4. Right Filter & Inspector Rail (1C-Style Sidebar) ---
-  const rail = node("aside", undefined, "dg-rail");
-  rail.hidden = railCollapsed;
-  railToggleBtn.classList.toggle("is-active", !railCollapsed);
-  railToggleBtn.onclick = () => {
-    railCollapsed = !railCollapsed;
-    rail.hidden = railCollapsed;
-    railToggleBtn.setAttribute("aria-pressed", String(!railCollapsed));
-    railToggleBtn.classList.toggle("is-active", !railCollapsed);
-    try { localStorage.setItem("autoservice.receipts.railCollapsed.v1", railCollapsed ? "1" : "0"); } catch { /* ignore */ }
-  };
+  // --- 4. Right Draggable / Collapsible Filter & Inspector Rail ---
+  const railCtrl = createCollapsibleFilterRail({
+    storageKey: "autoservice.receipts.rail.v1",
+    defaultWidth: 280,
+    ariaLabel: "Фильтры и сведения",
+  });
+  const rail = railCtrl.rail;
 
   const schedule = () => { clearTimeout(timer); pending?.abort(); timer = setTimeout(load, 320); };
 
@@ -853,7 +834,7 @@ export function bootstrapReceipts(section) {
   rail.append(periodGroup, filtersGroup, inspector);
 
   const grid = node("div", undefined, "dg-workspace");
-  grid.append(tablePane, rail);
+  grid.append(tablePane, railCtrl.el);
 
   // --- 5. Quick Goods Preview Popover (Warehouse Box Hover / Click) ---
   const goodsPopover = node("div", undefined, "dg-goods-popover");
@@ -1283,8 +1264,7 @@ export function bootstrapReceipts(section) {
     const [defFrom, defTo] = defaultPeriod();
     const isCustomPeriod = query.from !== defFrom || query.to !== defTo;
     const activeCount = [isCustomPeriod, query.warehouse, query.organization, query.posted].filter(Boolean).length;
-    railBadge.textContent = String(activeCount);
-    railBadge.hidden = activeCount === 0;
+    railCtrl.setActiveCount(activeCount);
     resetFiltersBtn.disabled = activeCount === 0 && !query.query;
 
     const today = localDay(0);
@@ -1904,27 +1884,29 @@ export function bootstrapReceipts(section) {
     // Work-Order-style padded document section: Folder Tabs + Attached Panel Toolbar + Bordered Table
     const docSection = node("div", undefined, "dg-doc-section");
     const tabs = node("nav", undefined, "dg-tabs");
-    const panelToolbar = node("div", undefined, "dg-panel-toolbar");
-
-    const filterWrap = node("div", undefined, "dg-panel-toolbar__filter");
     let rowFilterQuery = "";
-    const rowFilterInput = input("search", "", value => {
-      rowFilterQuery = value;
-      paintEditorTable();
+    const rowSearchCtrl = createToolbarSearch({
+      placeholder: "Поиск по товарам в накладной…",
+      ariaLabel: "Поиск по строкам накладной",
+      onInput: (value) => {
+        rowFilterQuery = value;
+        paintEditorTable();
+      },
+      onClear: () => {
+        rowFilterQuery = "";
+        paintEditorTable();
+      },
     });
-    rowFilterInput.placeholder = "Поиск по товарам в накладной…";
-    rowFilterInput.setAttribute("aria-label", "Поиск по строкам накладной");
-    filterWrap.append(rowFilterInput);
+    const rowFilterInput = rowSearchCtrl.input;
 
-    const toolbarActions = node("div", undefined, "dg-panel-toolbar__actions");
-    const mobileScanBtn = node("button", undefined, "dg-btn dg-btn--outline dg-mobile-scan-btn");
-    mobileScanBtn.type = "button";
-    mobileScanBtn.title = "Сканировать штрихкод камерой";
-    mobileScanBtn.setAttribute("aria-label", "Сканировать штрихкод камерой");
-    mobileScanBtn.append(svgIcon([
-      "M2 4.5V3h2.5M14 4.5V3h-2.5M2 11.5V13h2.5M14 11.5V13h-2.5",
-      "M4.5 5v6M6.5 5v6M8.5 5v6M11 5v6",
-    ], "dg-btn__icon"));
+    const mobileScanBtn = createTableActionButton({
+      icon: ICONS.barcode,
+      variant: "outline",
+      iconOnly: true,
+      title: "Сканировать штрихкод камерой",
+      ariaLabel: "Сканировать штрихкод камерой",
+      className: "dg-mobile-scan-btn",
+    });
     mobileScanBtn.hidden = !model.editable;
     mobileScanBtn.onclick = () => {
       if (!model.editable) return;
@@ -1947,51 +1929,56 @@ export function bootstrapReceipts(section) {
     };
 
     let addingInlineRow = false;
-    const primaryAddBtn = node("button", "+ Добавить товар", "dg-btn dg-btn--primary dg-doc-add-btn");
-    primaryAddBtn.type = "button";
+    const primaryAddBtn = createTableActionButton({
+      label: "Добавить товар",
+      icon: ICONS.plus,
+      variant: "primary",
+      ariaLabel: "+ Добавить товар",
+      className: "dg-doc-add-btn",
+      onClick: () => {
+        addingInlineRow = true;
+        paintEditorTable();
+        viewport.querySelector(".dg-inline-add-row input")?.focus();
+      },
+    });
     primaryAddBtn.hidden = !model.editable;
-    primaryAddBtn.onclick = () => {
-      addingInlineRow = true;
-      paintEditorTable();
-      viewport.querySelector(".dg-inline-add-row input")?.focus();
-    };
 
-    const secondaryTabBtn = node("button", "+ Добавить услугу", "dg-btn dg-btn--outline");
-    secondaryTabBtn.type = "button";
+    const secondaryTabBtn = createTableActionButton({
+      label: "Добавить услугу",
+      icon: ICONS.plus,
+      variant: "outline",
+      ariaLabel: "+ Добавить услугу",
+    });
     secondaryTabBtn.hidden = true;
 
-    // 1C-style Copy & Paste toolbar buttons sharing clipboard with Work Orders & Customer Orders
-    const copyRowsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-clip-btn");
-    copyRowsBtn.type = "button";
-    copyRowsBtn.title = "Копировать выделенные строки (в буфер обмена для приходных и заказов)";
-    copyRowsBtn.setAttribute("aria-label", "Копировать строки");
-    copyRowsBtn.append(svgIcon(["M5.5 5.5h7v8h-7Z", "M3.5 10.5v-7h7"], "dg-btn__icon"));
-
-    const pasteRowsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-clip-btn");
-    pasteRowsBtn.type = "button";
-    pasteRowsBtn.title = "Вставить строки из буфера обмена";
-    pasteRowsBtn.setAttribute("aria-label", "Вставить строки");
-    const pasteCountBadge = node("span", "", "dg-clip-badge");
-    pasteCountBadge.hidden = true;
-    pasteRowsBtn.append(svgIcon(["M5 3.5h6v2H5Z", "M4 4.5H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"], "dg-btn__icon"), pasteCountBadge);
+    // Unified 1C-style Copy & Paste toolbar buttons on the left side of the table
+    const clipCtrl = createClipboardButtons({
+      copyTitle: "Копировать выделенные строки (в буфер обмена для приходных и заказов)",
+      pasteTitle: "Вставить строки из буфера обмена",
+      copyAriaLabel: "Копировать строки",
+      pasteAriaLabel: "Вставить строки",
+    });
+    const copyRowsBtn = clipCtrl.copyBtn;
+    const pasteRowsBtn = clipCtrl.pasteBtn;
 
     const syncClipboardButtons = () => {
       const targetType = service ? "work" : "goods";
       const clip = readSharedClipboard();
       const compat = clip && clip.itemType === targetType ? clip : null;
-      pasteRowsBtn.disabled = !model.editable || !compat;
-      pasteCountBadge.hidden = !compat;
-      if (compat) {
-        pasteCountBadge.textContent = String(compat.items.length);
-        pasteRowsBtn.title = `Вставить из буфера (${compat.items.length} поз.${compat.sourceNumber ? ` из № ${compat.sourceNumber}` : ""})`;
-      } else {
-        pasteRowsBtn.title = "Вставить строки из буфера обмена (буфер пуст)";
-      }
+      clipCtrl.setPasteState({
+        count: compat ? compat.items.length : 0,
+        disabled: !model.editable || !compat,
+        title: compat
+          ? `Вставить из буфера (${compat.items.length} поз.${compat.sourceNumber ? ` из № ${compat.sourceNumber}` : ""})`
+          : "Вставить строки из буфера обмена (буфер пуст)",
+      });
       const selCount = model.rows.filter(r => r.service === service && selectedRows.has(r)).length;
-      copyRowsBtn.classList.toggle("is-active", selCount > 0);
-      copyRowsBtn.title = selCount > 0
-        ? `Копировать выделенные строки (${selCount}) в буфер обмена`
-        : "Копировать выделенные строки в буфер обмена (выделите строки кликом)";
+      clipCtrl.setCopyActive(
+        selCount > 0,
+        selCount > 0
+          ? `Копировать выделенные строки (${selCount}) в буфер обмена`
+          : "Копировать выделенные строки в буфер обмена (выделите строки кликом)",
+      );
     };
     copyRowsBtn.onclick = () => {
       const picked = model.rows.filter(r => r.service === service && selectedRows.has(r) && r.productId);
@@ -2075,8 +2062,10 @@ export function bootstrapReceipts(section) {
     };
     const onClipboardChanged = () => syncClipboardButtons();
 
-    toolbarActions.append(copyRowsBtn, pasteRowsBtn, mobileScanBtn, primaryAddBtn, secondaryTabBtn);
-    panelToolbar.append(filterWrap, toolbarActions);
+    const panelToolbar = createTableToolbar({
+      left: [primaryAddBtn, secondaryTabBtn, clipCtrl.el, mobileScanBtn],
+      right: [rowSearchCtrl.el],
+    }).el;
 
     const scanMatchesBar = node("div", undefined, "dg-scan-matches");
     scanMatchesBar.hidden = true;
@@ -3275,14 +3264,21 @@ export function bootstrapReceipts(section) {
       }
 
       rowFilterInput.placeholder = service ? "Поиск по услугам в накладной…" : "Поиск по товарам в накладной…";
-      primaryAddBtn.textContent = service ? "+ Добавить услугу" : "+ Добавить товар";
+      const primaryLbl = service ? "Добавить услугу" : "Добавить товар";
+      const primarySpan = primaryAddBtn.querySelector(".dg-btn__label");
+      if (primarySpan) primarySpan.textContent = primaryLbl;
+      primaryAddBtn.setAttribute("aria-label", `+ ${primaryLbl}`);
       primaryAddBtn.hidden = !model.editable;
       mobileScanBtn.hidden = !model.editable || service;
       if (model.editable && !service && !showServicesTab) {
-        secondaryTabBtn.textContent = "+ Добавить услугу";
+        const secSpan = secondaryTabBtn.querySelector(".dg-btn__label");
+        if (secSpan) secSpan.textContent = "Добавить услугу";
+        secondaryTabBtn.setAttribute("aria-label", "+ Добавить услугу");
         secondaryTabBtn.hidden = false;
       } else if (model.editable && service && !showGoodsTab) {
-        secondaryTabBtn.textContent = "+ Добавить товар";
+        const secSpan = secondaryTabBtn.querySelector(".dg-btn__label");
+        if (secSpan) secSpan.textContent = "Добавить товар";
+        secondaryTabBtn.setAttribute("aria-label", "+ Добавить товар");
         secondaryTabBtn.hidden = false;
       } else {
         secondaryTabBtn.hidden = true;
@@ -3297,7 +3293,7 @@ export function bootstrapReceipts(section) {
     form.append(commands, priceAlertBar, message, fields, rowCtxMenu);
     viewport.addEventListener("scroll", closeRowCtxMenu, { passive: true });
     form.oninput = form.onchange = event => {
-      if (filterWrap.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
+      if (rowSearchCtrl.el.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
       markDirty();
       message.textContent = "";
       delete message.dataset.tone;
@@ -3417,8 +3413,10 @@ export function bootstrapReceipts(section) {
 
     const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-related-footer");
     const selHint = node("span", "ПКМ — провести / отменить / пометить на удаление · двойной клик — открыть", "dg-related-hint");
-    const refreshBtn = node("button", "Обновить", "dg-btn dg-btn--ghost");
-    refreshBtn.type = "button";
+    const refreshBtn = createRefreshIconButton({
+      title: "Обновить связанные документы из 1С",
+      ariaLabel: "Обновить",
+    });
     const okBtn = node("button", "Закрыть", "dg-btn dg-btn--outline");
     okBtn.type = "button";
     actions.append(selHint, refreshBtn, okBtn);
@@ -3991,15 +3989,19 @@ export function bootstrapReceipts(section) {
     tabBtn.append(svgIcon(BOX_ICON_PATHS, "dg-tab__icon"), tabCountSpan);
     tabs.append(tabBtn);
 
-    const panelToolbar = node("div", undefined, "dg-panel-toolbar");
-    const filterWrap = node("div", undefined, "dg-panel-toolbar__filter");
     let rowFilterQuery = "";
-    const rowFilterInput = input("search", "", value => {
-      rowFilterQuery = value;
-      paintPriceTable();
+    const priceSearchCtrl = createToolbarSearch({
+      placeholder: "Поиск по товарам в установке цен…",
+      ariaLabel: "Поиск по товарам в установке цен",
+      onInput: (value) => {
+        rowFilterQuery = value;
+        paintPriceTable();
+      },
+      onClear: () => {
+        rowFilterQuery = "";
+        paintPriceTable();
+      },
     });
-    rowFilterInput.placeholder = "Поиск по товарам в установке цен…";
-    filterWrap.append(rowFilterInput);
 
     // Per-user persisted column order & visibility for price types ("Порядок колонок" like 1C)
     const PRICE_COL_PREFS_KEY = `autoservice.priceSetting.colOrder.v1.${window.aggregatorAuthState?.user?.id || "default"}`;
@@ -4054,12 +4056,16 @@ export function bootstrapReceipts(section) {
       },
     });
 
-    const colOrderBtn = node("button", "Порядок колонок", "dg-btn dg-btn--outline");
-    colOrderBtn.type = "button";
-    colOrderBtn.onclick = openPriceColumnOrder;
-    const priceToolbarActions = node("div", undefined, "dg-panel-toolbar__actions");
-    priceToolbarActions.append(colOrderBtn);
-    panelToolbar.append(filterWrap, priceToolbarActions);
+    const colOrderBtn = createTableActionButton({
+      label: "Порядок колонок",
+      icon: ICONS.columns,
+      variant: "outline",
+      onClick: openPriceColumnOrder,
+    });
+    const panelToolbar = createTableToolbar({
+      left: [colOrderBtn],
+      right: [priceSearchCtrl.el],
+    }).el;
 
     const viewport = node("div", undefined, "dg-scroll dg-doc-scroll");
     docSection.append(tabs, panelToolbar, viewport);

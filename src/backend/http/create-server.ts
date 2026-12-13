@@ -40,6 +40,7 @@ import { GarageConflictError, GarageNotFoundError, GarageOfferExpiredError, Gara
 import { getGarageDatabasePath, readRepairIntegrationSecret } from "../config.ts";
 import { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
 import { serveDocuments } from "./documents.ts";
+import { serveInventory } from "./inventory.ts";
 import { serveRepairs } from "./repairs.ts";
 import { CartApplicationService, CartError, type RealOrderGateway } from "../purchasing/cart-application-service.ts";
 import { SqliteCartRepository } from "../purchasing/sqlite-cart-repository.ts";
@@ -137,6 +138,7 @@ function requiredPermission(url: URL): UserPermission | "admin" | null {
   if (pathname.startsWith("/api/nomenclature/")) return "nomenclature";
   if (pathname.startsWith("/api/purchasing/")) return "purchasing";
   if (pathname.startsWith("/api/personnel/")) return "personnel";
+  if (pathname === "/api/inventory/documents") return "admin";
   if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname === "/api/customers" || pathname.startsWith("/api/customers/")) return "customers";
   if (pathname.startsWith("/api/")) return "markup";
@@ -303,6 +305,10 @@ export function createAggregatorServer({
     if (url.pathname === "/api/purchasing/documents" || url.pathname === "/api/repairs/documents") {
       await serveDocuments(request, response, url.pathname.startsWith("/api/purchasing/"), nomenclature, repairs,
         auth?.enabled ? readCurrentUser ?? (() => null) : undefined);
+      return;
+    }
+    if (url.pathname === "/api/inventory/documents") {
+      await serveInventory(request, response, nomenclature, auth?.enabled ? readCurrentUser ?? (() => null) : undefined);
       return;
     }
     if (await serveRepairs(request, response, url, repairs, nomenclature, repairIntegrationSecret,

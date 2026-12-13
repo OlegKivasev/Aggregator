@@ -138,6 +138,11 @@ export const ICONS = {
   search: ["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"],
   checkCircle: ["M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6Z", "M5.4 8.2l1.8 1.8 3.4-3.6"],
   download: ["M8 2.8v7.4", "M5 7.4 8 10.4 11 7.4", "M3 12.6h10"],
+  filter: ["M2.2 3h11.6L9.4 8.2v4.3L6.6 13.8V8.2L2.2 3Z"],
+  clock: ["M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6Z", "M8 4.8V8l2.2 1.4"],
+  checkAll: ["M2.5 4.5h5v5h-5Z", "M4 7l1 1 2-2.2", "M9.5 5h4", "M9.5 8h4", "M3 12h10.5"],
+  uncheckAll: ["M2.5 4.5h5v5h-5Z", "M9.5 5h4", "M9.5 8h4", "M3 12h10.5"],
+  columns: ["M2.5 3h11v10h-11Z", "M6.5 3v10", "M10.5 3v10"],
 };
 
 /** 1C receipt / shipment completion indicator circle (full green / half-filled / empty red / empty). */
@@ -206,6 +211,91 @@ export function receiptStatusIcon(status) {
   }
   wrap.append(svg);
   return wrap;
+}
+
+/** 1C Inventory deviations indicator icon (none / surplus / shortage / both). */
+export function inventoryDeviationIcon(status) {
+  const s = status || "none";
+  const titles = {
+    none: "Отклонений нет",
+    surplus: "Есть излишки",
+    shortage: "Есть недостачи",
+    both: "Есть излишки и недостачи",
+  };
+  const title = titles[s] || titles.none;
+  const wrap = node("span", undefined, `dg-inv-dev-icon is-${s}`);
+  wrap.title = title;
+  wrap.setAttribute("aria-label", title);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "dg-inv-dev-icon__svg");
+  if (s === "none") {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", "M4 8.5 6.8 11.2 12.2 5.2");
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "#15803d");
+    p.setAttribute("stroke-width", "1.7");
+    p.setAttribute("stroke-linecap", "round");
+    p.setAttribute("stroke-linejoin", "round");
+    svg.append(p);
+  } else {
+    if (s === "surplus" || s === "both") {
+      const up = document.createElementNS(ns, "path");
+      up.setAttribute("d", s === "both" ? "M5 12V4.5M2.6 7 5 4.5 7.4 7" : "M8 12.5V3.5M4.5 7 8 3.5 11.5 7");
+      up.setAttribute("fill", "none");
+      up.setAttribute("stroke", "#15803d");
+      up.setAttribute("stroke-width", "1.7");
+      up.setAttribute("stroke-linecap", "round");
+      up.setAttribute("stroke-linejoin", "round");
+      svg.append(up);
+    }
+    if (s === "shortage" || s === "both") {
+      const dn = document.createElementNS(ns, "path");
+      dn.setAttribute("d", s === "both" ? "M11 4v7.5M8.6 9 11 11.5 13.4 9" : "M8 3.5v9M4.5 9 8 12.5 11.5 9");
+      dn.setAttribute("fill", "none");
+      dn.setAttribute("stroke", "#dc2626");
+      dn.setAttribute("stroke-width", "1.7");
+      dn.setAttribute("stroke-linecap", "round");
+      dn.setAttribute("stroke-linejoin", "round");
+      svg.append(dn);
+    }
+  }
+  wrap.append(svg);
+  return wrap;
+}
+
+let sharedAudioCtx = null;
+
+/** Audible Web Audio error alert tone (1C-style double low beep for unknown barcode / error). */
+export function playScanErrorSound() {
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+      sharedAudioCtx = new AudioCtor();
+    }
+    if (sharedAudioCtx.state === "suspended") {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    const now = sharedAudioCtx.currentTime;
+    const playTone = (startOffset, freq, duration) => {
+      const osc = sharedAudioCtx.createOscillator();
+      const gain = sharedAudioCtx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(sharedAudioCtx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+    playTone(0, 320, 0.14);
+    playTone(0.17, 230, 0.22);
+  } catch { /* Audio blocked or unsupported */ }
 }
 
 export function postedStatusIcon(posted, deletionMark = false) {
@@ -534,7 +624,11 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
     if (col.iconHeader) {
       const iconPaths = col.iconHeader === "box"
         ? BOX_ICON_PATHS
-        : col.iconHeader === "receipt" ? ICONS.checkCircle : DOC_ICON_PATHS;
+        : col.iconHeader === "receipt"
+          ? ICONS.checkCircle
+          : col.iconHeader === "deviation"
+            ? ["M5 12V4.5M2.6 7 5 4.5 7.4 7", "M11 4v7.5M8.6 9 11 11.5 13.4 9"]
+            : DOC_ICON_PATHS;
       const iconEl = svgIcon(iconPaths, "dg-head-icon");
       th.title = col.label;
       if (colSortKey && typeof options.onSort === "function") {
@@ -784,4 +878,428 @@ export function openColumnOrderDialog({
   document.body.append(dialog);
   renderList();
   dialog.showModal();
+}
+
+/** Icon-only refresh button for UI Kit toolbars (always placed to the right of search). */
+export function createRefreshIconButton({
+  id = "",
+  title = "Обновить список из 1С",
+  ariaLabel = "Обновить список",
+  className = "",
+  onClick,
+} = {}) {
+  const btn = node("button", undefined, `dg-btn dg-btn--ghost dg-btn--icon-only${className ? ` ${className}` : ""}`);
+  btn.type = "button";
+  if (id) btn.id = id;
+  btn.title = title;
+  btn.setAttribute("aria-label", ariaLabel);
+  btn.append(svgIcon(ICONS.refresh, "dg-btn__icon"));
+  if (typeof onClick === "function") btn.addEventListener("click", onClick);
+  return btn;
+}
+
+/**
+ * Unified action button for document table toolbars (Добавить, Изменить, Заполнить, etc.).
+ * Guarantees identical height (30px), icon size (14px), and visual style across all UI Kit tables.
+ */
+export function createTableActionButton({
+  label = "",
+  icon = null,
+  trailingIcon = null,
+  variant = "outline",
+  iconOnly = false,
+  title = "",
+  ariaLabel = "",
+  className = "",
+  disabled = false,
+  onClick,
+} = {}) {
+  const variantClass = variant === "primary"
+    ? "dg-btn--primary"
+    : variant === "ghost"
+      ? "dg-btn--ghost"
+      : "dg-btn--outline";
+  const cls = [
+    "dg-btn",
+    variantClass,
+    iconOnly ? "dg-btn--icon-only" : "",
+    className,
+  ].filter(Boolean).join(" ");
+  const btn = node("button", undefined, cls);
+  btn.type = "button";
+  btn.disabled = Boolean(disabled);
+  if (title) btn.title = title;
+  if (ariaLabel) btn.setAttribute("aria-label", ariaLabel);
+  if (icon) btn.append(svgIcon(icon, "dg-btn__icon"));
+  if (label && !iconOnly) btn.append(node("span", label, "dg-btn__label"));
+  if (trailingIcon) btn.append(svgIcon(trailingIcon, "dg-icon dg-icon--xs"));
+  if (typeof onClick === "function") btn.addEventListener("click", onClick);
+  return btn;
+}
+
+/**
+ * Unified paired Copy / Paste buttons for document table toolbars (placed on the left side of the table).
+ * Shares identical 30x30 button sizing, icons, border-radius grouping, and count badge across all documents.
+ */
+export function createClipboardButtons({
+  copyTitle = "Копировать выделенные строки (F9)",
+  pasteTitle = "Вставить строки из буфера обмена",
+  copyAriaLabel = "Копировать строки",
+  pasteAriaLabel = "Вставить строки",
+  onCopy,
+  onPaste,
+} = {}) {
+  const group = node("div", undefined, "dg-btn-group dg-clip-group");
+
+  const copyBtn = createTableActionButton({
+    icon: ICONS.copy,
+    variant: "outline",
+    iconOnly: true,
+    title: copyTitle,
+    ariaLabel: copyAriaLabel,
+    className: "dg-clip-btn",
+    onClick: onCopy,
+  });
+
+  const pasteBtn = createTableActionButton({
+    icon: ICONS.paste,
+    variant: "outline",
+    iconOnly: true,
+    title: pasteTitle,
+    ariaLabel: pasteAriaLabel,
+    className: "dg-clip-btn",
+    onClick: onPaste,
+  });
+  const pasteBadge = node("span", "", "dg-clip-badge");
+  pasteBadge.hidden = true;
+  pasteBtn.append(pasteBadge);
+
+  group.append(copyBtn, pasteBtn);
+
+  return {
+    el: group,
+    copyBtn,
+    pasteBtn,
+    pasteBadge,
+    setCopyActive(active, title) {
+      copyBtn.classList.toggle("is-active", Boolean(active));
+      if (title) copyBtn.title = title;
+    },
+    setPasteState({ count = 0, disabled = false, title = "" } = {}) {
+      const n = Number(count) || 0;
+      pasteBtn.disabled = Boolean(disabled);
+      pasteBtn.classList.toggle("is-active", !disabled && n > 0);
+      pasteBadge.textContent = n > 0 ? String(n) : "";
+      pasteBadge.hidden = n <= 0;
+      if (title) pasteBtn.title = title;
+    },
+  };
+}
+
+/**
+ * Unified document table section folder tabs (.dg-tabs > .dg-tab[aria-pressed="true"]),
+ * matching Receipts ("Товары (N) 144,00 ₽"). Placed directly above createTableToolbar()
+ * inside a .dg-doc-section container — NEVER put row count badges inside the button toolbar.
+ */
+export function createTableSectionTabs(tabDefs = []) {
+  const nav = node("nav", undefined, "dg-tabs");
+  const map = new Map();
+  for (const def of tabDefs) {
+    const id = def.id || def.label || String(map.size);
+    const btn = node("button", undefined, "dg-tab");
+    btn.type = "button";
+    btn.setAttribute("aria-pressed", String(def.active !== false));
+    const iconEl = svgIcon(def.icon || BOX_ICON_PATHS, "dg-tab__icon");
+    const labelEl = node("span", def.label || "");
+    const sumEl = node("span", def.sumText || "", "dg-tab__sum");
+    sumEl.hidden = !def.sumText;
+    btn.append(iconEl, labelEl, sumEl);
+    if (typeof def.onClick === "function") btn.addEventListener("click", def.onClick);
+    nav.append(btn);
+    map.set(id, {
+      btn,
+      labelEl,
+      sumEl,
+      setLabel(text) {
+        labelEl.textContent = text || "";
+      },
+      setSum(text) {
+        sumEl.textContent = text || "";
+        sumEl.hidden = !text;
+      },
+      setActive(active) {
+        btn.setAttribute("aria-pressed", String(Boolean(active)));
+      },
+    });
+  }
+  return { el: nav, tabs: map };
+}
+
+/**
+ * Unified document table command bar (.dg-panel-toolbar):
+ * - Left (.dg-panel-toolbar__left): ALL table action buttons (Добавить, Изменить, Копировать/Вставить, Заполнить, Фильтр, etc.)
+ * - Right (.dg-panel-toolbar__right): table search + icon-only refresh / column settings.
+ */
+export function createTableToolbar({ left = [], right = [], className = "" } = {}) {
+  const bar = node("div", undefined, `dg-panel-toolbar${className ? ` ${className}` : ""}`);
+  const leftGroup = node("div", undefined, "dg-panel-toolbar__left");
+  const rightGroup = node("div", undefined, "dg-panel-toolbar__right");
+  if (left.length) leftGroup.append(...left);
+  if (right.length) rightGroup.append(...right);
+  bar.append(leftGroup, rightGroup);
+  return { el: bar, left: leftGroup, right: rightGroup };
+}
+
+/** Unified right-aligned search control for UI Kit toolbars. */
+export function createToolbarSearch({
+  id = "",
+  formId = "",
+  placeholder = "Поиск…",
+  ariaLabel = "Поиск",
+  maxLength = 100,
+  asForm = false,
+  className = "",
+  onInput,
+  onClear,
+  onSubmit,
+} = {}) {
+  const wrap = node(asForm ? "form" : "div", undefined, `dg-search${className ? ` ${className}` : ""}`);
+  if (asForm) {
+    if (formId) wrap.id = formId;
+    wrap.setAttribute("role", "search");
+    wrap.addEventListener("submit", (e) => {
+      e.preventDefault();
+      onSubmit?.(inputEl.value);
+    });
+  }
+  const icon = svgIcon(ICONS.search, "dg-search__icon");
+  const inputEl = node("input", undefined, "dg-search__input");
+  if (id) inputEl.id = id;
+  inputEl.type = "search";
+  inputEl.maxLength = maxLength;
+  inputEl.autocomplete = "off";
+  inputEl.placeholder = placeholder;
+  inputEl.setAttribute("aria-label", ariaLabel);
+
+  const clearBtn = node("button", "×", "dg-search__clear");
+  clearBtn.type = "button";
+  clearBtn.hidden = true;
+  clearBtn.setAttribute("aria-label", "Очистить поиск");
+
+  inputEl.addEventListener("input", () => {
+    clearBtn.hidden = !inputEl.value;
+    onInput?.(inputEl.value);
+  });
+  clearBtn.addEventListener("click", () => {
+    inputEl.value = "";
+    clearBtn.hidden = true;
+    if (typeof onClear === "function") onClear();
+    else onInput?.("");
+    inputEl.focus();
+  });
+
+  wrap.append(icon, inputEl, clearBtn);
+  return {
+    el: wrap,
+    input: inputEl,
+    clearBtn,
+    setValue(v) {
+      const next = v == null ? "" : String(v);
+      inputEl.value = next;
+      clearBtn.hidden = !next;
+    },
+  };
+}
+
+/**
+ * Unified collapsible & draggable right-side filter rail (like Garage in Pricing).
+ * - Drag left edge right past threshold -> collapses rail.
+ * - Right-click (or left-click / drag left) on collapsed filter handle -> reopens rail.
+ * - Never requires a separate "Фильтры" button in the top toolbar.
+ */
+export function createCollapsibleFilterRail({
+  storageKey = "",
+  defaultWidth = 280,
+  minWidth = 180,
+  maxWidth = 420,
+  defaultOpen = true,
+  ariaLabel = "Фильтры",
+  toggleTitle = "Открыть фильтры (ПКМ или клик)",
+  railClassName = "",
+} = {}) {
+  const collapsedKey = storageKey ? `${storageKey}.collapsed` : "";
+  const widthKey = storageKey ? `${storageKey}.width` : "";
+
+  let open = defaultOpen;
+  if (collapsedKey) {
+    try {
+      const saved = localStorage.getItem(collapsedKey);
+      if (saved === "1" || saved === "0") open = saved === "0";
+    } catch { /* ignore */ }
+  }
+
+  let width = defaultWidth;
+  if (widthKey) {
+    try {
+      const savedW = Number(localStorage.getItem(widthKey));
+      if (Number.isFinite(savedW) && savedW >= minWidth && savedW <= maxWidth) width = savedW;
+    } catch { /* ignore */ }
+  }
+
+  const wrap = node("div", undefined, "dg-rail-control");
+  const toggleBtn = node("button", undefined, "dg-rail-toggle");
+  toggleBtn.type = "button";
+  toggleBtn.setAttribute("aria-label", `Открыть ${ariaLabel.toLowerCase()}`);
+  toggleBtn.title = toggleTitle;
+  const badge = node("span", "", "dg-rail-toggle__badge");
+  badge.hidden = true;
+  toggleBtn.append(svgIcon(ICONS.filter, "dg-rail-toggle__icon"), badge);
+
+  const resizeHandle = node("div", undefined, "dg-rail__resize");
+  resizeHandle.setAttribute("role", "separator");
+  resizeHandle.setAttribute("aria-orientation", "vertical");
+  resizeHandle.setAttribute("aria-label", "Изменить ширину панели фильтров (сдвиньте вправо, чтобы скрыть)");
+  resizeHandle.title = "Потяните для изменения ширины · сдвиньте вправо, чтобы скрыть · двойной клик — сбросить";
+  resizeHandle.tabIndex = 0;
+
+  const rail = node("aside", undefined, `dg-rail${railClassName ? ` ${railClassName}` : ""}`);
+  rail.setAttribute("aria-label", ariaLabel);
+
+  const applyWidth = (val, persist = true) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return;
+    width = Math.min(maxWidth, Math.max(minWidth, Math.round(num / 10) * 10));
+    rail.style.setProperty("--dg-rail-width", `${width}px`);
+    if (persist && widthKey) {
+      try { localStorage.setItem(widthKey, String(width)); } catch { /* ignore */ }
+    }
+  };
+
+  const setOpen = (nextOpen, persist = true) => {
+    open = Boolean(nextOpen);
+    rail.hidden = !open;
+    resizeHandle.hidden = !open;
+    wrap.dataset.railOpen = open ? "true" : "false";
+    toggleBtn.setAttribute("aria-expanded", String(open));
+    if (persist && collapsedKey) {
+      try { localStorage.setItem(collapsedKey, open ? "0" : "1"); } catch { /* ignore */ }
+    }
+  };
+
+  applyWidth(width, false);
+  setOpen(open, false);
+
+  // Open on right-click (ПКМ) AND left-click on collapsed filter handle
+  toggleBtn.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    setOpen(true);
+  });
+  let dragOpenStart = null;
+  let suppressToggleClick = false;
+  toggleBtn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    dragOpenStart = { pointerId: e.pointerId, startX: e.clientX };
+    try { toggleBtn.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  toggleBtn.addEventListener("pointermove", (e) => {
+    if (!dragOpenStart || e.pointerId !== dragOpenStart.pointerId) return;
+    if (dragOpenStart.startX - e.clientX >= 14) {
+      dragOpenStart = null;
+      suppressToggleClick = true;
+      try { toggleBtn.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      setOpen(true);
+    }
+  });
+  const endDragOpen = (e) => {
+    if (dragOpenStart && e.pointerId === dragOpenStart.pointerId) dragOpenStart = null;
+  };
+  toggleBtn.addEventListener("pointerup", endDragOpen);
+  toggleBtn.addEventListener("pointercancel", endDragOpen);
+  toggleBtn.addEventListener("lostpointercapture", () => { dragOpenStart = null; });
+  toggleBtn.addEventListener("click", () => {
+    if (suppressToggleClick) {
+      suppressToggleClick = false;
+      return;
+    }
+    setOpen(!open);
+  });
+
+  // Resize & drag-right-to-close on left edge of open rail
+  let resizeState = null;
+  const getCloseThreshold = () => {
+    const containerW = wrap.parentElement?.getBoundingClientRect().width || window.innerWidth || 1200;
+    return Math.max(96, Math.min(136, containerW * 0.1));
+  };
+  resizeHandle.addEventListener("contextmenu", (e) => e.preventDefault());
+  resizeHandle.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    applyWidth(defaultWidth, true);
+  });
+  resizeHandle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    resizeState = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startWidth: rail.getBoundingClientRect().width || width,
+    };
+    resizeHandle.classList.add("is-active");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    try { resizeHandle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  const stopResize = () => {
+    if (!resizeState) return;
+    const pid = resizeState.pointerId;
+    resizeState = null;
+    resizeHandle.classList.remove("is-active");
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    try { resizeHandle.releasePointerCapture(pid); } catch { /* ignore */ }
+  };
+  resizeHandle.addEventListener("pointermove", (e) => {
+    if (!resizeState || e.pointerId !== resizeState.pointerId) return;
+    const nextW = resizeState.startWidth + (resizeState.startX - e.clientX);
+    if (nextW <= getCloseThreshold()) {
+      stopResize();
+      setOpen(false);
+      return;
+    }
+    applyWidth(nextW, true);
+  });
+  resizeHandle.addEventListener("pointerup", (e) => {
+    if (resizeState && e.pointerId === resizeState.pointerId) stopResize();
+  });
+  resizeHandle.addEventListener("pointercancel", (e) => {
+    if (resizeState && e.pointerId === resizeState.pointerId) stopResize();
+  });
+  resizeHandle.addEventListener("lostpointercapture", stopResize);
+  resizeHandle.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const curW = rail.getBoundingClientRect().width || width;
+    if (e.key === "ArrowRight" && curW <= minWidth) {
+      setOpen(false);
+      toggleBtn.focus({ preventScroll: true });
+      return;
+    }
+    applyWidth(curW + (e.key === "ArrowLeft" ? 10 : -10), true);
+  });
+
+  wrap.append(toggleBtn, resizeHandle, rail);
+  return {
+    el: wrap,
+    rail,
+    toggleBtn,
+    resizeHandle,
+    setOpen,
+    isOpen: () => open,
+    setWidth: (val) => applyWidth(val, true),
+    setActiveCount(count) {
+      const n = Number(count) || 0;
+      badge.textContent = String(n);
+      badge.hidden = n <= 0;
+      toggleBtn.classList.toggle("has-active-filters", n > 0);
+    },
+  };
 }

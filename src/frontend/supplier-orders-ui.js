@@ -6,7 +6,7 @@
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-2";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-2";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-4";
 import {
   money,
   qtyFmt,
@@ -26,7 +26,10 @@ import {
   createContextMenu,
   createListNavCluster,
   createDataGridTable,
-} from "./onec-ui-kit.js?v=dg-kit-3";
+  createRefreshIconButton,
+  createToolbarSearch,
+  createCollapsibleFilterRail,
+} from "./onec-ui-kit.js?v=dg-kit-8";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -155,7 +158,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
   // --- Unified 1C Ledger Shell (.dg-shell + onec-ui-kit.js) ---
   const journal = node("div", undefined, "dg-shell dg-supplier-orders");
 
-  // 1. Top Command Bar (Создать, Выполнить проверку, Добавить из агрегатора, Обновить, Фильтры, Поиск)
+  // 1. Top Command Bar (Left: Создать, Выполнить проверку, Добавить из агрегатора | Right: Поиск + Иконка «Обновить»)
   const toolbar = node("header", undefined, "dg-toolbar");
   const toolLeft = node("div", undefined, "dg-toolbar__left");
   const toolRight = node("div", undefined, "dg-toolbar__right");
@@ -177,63 +180,40 @@ export function bootstrapSupplierOrders(section, productPricing) {
   importBtn.title = "Перенести заказы из истории Агрегатора или JSON-буфера в 1С";
   importBtn.append(svgIcon(ICONS.download, "dg-btn__icon"), node("span", "Добавить из агрегатора"));
 
-  const refresh = node("button", undefined, "dg-btn dg-btn--ghost");
-  refresh.id = "supplier-orders-refresh";
-  refresh.type = "button";
-  refresh.title = "Обновить список из 1С";
-  refresh.setAttribute("aria-label", "Обновить список");
-  refresh.append(svgIcon(ICONS.refresh, "dg-btn__icon"), node("span", "Обновить"));
+  toolLeft.append(titleHeading, createBtn, reconcileBtn, importBtn);
 
-  let railCollapsed = window.innerWidth <= 960;
-  try {
-    const savedRail = localStorage.getItem("autoservice.supplierOrders.railCollapsed.v1");
-    if (savedRail === "1" || savedRail === "0") railCollapsed = savedRail === "1";
-  } catch { /* ignore */ }
-  const railToggleBtn = node("button", undefined, "dg-btn dg-btn--ghost");
-  railToggleBtn.type = "button";
-  railToggleBtn.setAttribute("aria-pressed", String(!railCollapsed));
-  railToggleBtn.title = "Показать или скрыть панель фильтров и сведений";
-  const railBadge = node("span", "", "dg-filter-badge");
-  railBadge.hidden = true;
-  railToggleBtn.append(
-    svgIcon(["M2.5 3.5h11L9.5 8.2v4.3l-3 1.2V8.2Z"], "dg-btn__icon"),
-    node("span", "Фильтры"),
-    railBadge,
-  );
+  const searchCtrl = createToolbarSearch({
+    asForm: true,
+    formId: "supplier-orders-search",
+    id: "supplier-orders-query",
+    placeholder: "Номер, поставщик или покупатель…",
+    ariaLabel: "Поиск заказов поставщикам",
+  });
+  const search = searchCtrl.el;
+  const queryInput = searchCtrl.input;
+  const searchClear = searchCtrl.clearBtn;
 
-  toolLeft.append(titleHeading, createBtn, reconcileBtn, importBtn, refresh, railToggleBtn);
+  const refresh = createRefreshIconButton({
+    id: "supplier-orders-refresh",
+    title: "Обновить список из 1С",
+    ariaLabel: "Обновить список",
+  });
 
-  const search = node("form", undefined, "dg-search");
-  search.id = "supplier-orders-search";
-  search.setAttribute("role", "search");
-  const searchIcon = svgIcon(ICONS.search, "dg-search__icon");
-  const queryInput = node("input", undefined, "dg-search__input");
-  queryInput.id = "supplier-orders-query";
-  queryInput.type = "search";
-  queryInput.maxLength = 100;
-  queryInput.autocomplete = "off";
-  queryInput.placeholder = "Номер, поставщик или покупатель…";
-  queryInput.setAttribute("aria-label", "Поиск заказов поставщикам");
-  const searchClear = node("button", "×", "dg-search__clear");
-  searchClear.type = "button";
-  searchClear.hidden = true;
-  searchClear.setAttribute("aria-label", "Очистить поиск");
-  search.append(searchIcon, queryInput, searchClear);
-  toolRight.append(search);
+  toolRight.append(search, refresh);
   toolbar.append(toolLeft, toolRight);
 
   // 2. Main 1C Ledger Table (Receipt completion circle + Box + Status + ALL 1C columns sortable by click)
   const listColumns = [
-    { key: "receiptStatus", label: "Поступление товаров", width: 34, align: "center", iconHeader: "receipt", resizable: false, className: "dg-col-receipt-status", sortKey: "receiptStatus" },
-    { key: "items", label: "Быстрый просмотр товаров", width: 32, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
-    { key: "status", label: "Проведение", width: 34, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status", sortKey: "posted" },
-    { key: "date", label: "Дата", width: 84, className: "dg-col-date", sortKey: "date" },
-    { key: "number", label: "Номер", width: 112, className: "dg-col-number", sortKey: "number" },
-    { key: "state", label: "Состояние", width: 92, className: "dg-col-state", sortKey: "state" },
+    { key: "receiptStatus", label: "Поступление товаров", width: 38, align: "center", iconHeader: "receipt", resizable: false, className: "dg-col-receipt-status", sortKey: "receiptStatus" },
+    { key: "items", label: "Быстрый просмотр товаров", width: 34, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
+    { key: "status", label: "Проведение", width: 38, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status", sortKey: "posted" },
+    { key: "date", label: "Дата", width: 92, className: "dg-col-date", sortKey: "date" },
+    { key: "number", label: "Номер", width: 118, className: "dg-col-number", sortKey: "number" },
+    { key: "state", label: "Состояние", width: 108, className: "dg-col-state", sortKey: "state" },
     { key: "supplier", label: "Поставщик", className: "dg-col-party", sortKey: "supplier" },
     { key: "buyer", label: "Покупатель", width: 180, className: "dg-col-party", sortKey: "buyer" },
-    { key: "amount", label: "Сумма", width: 104, align: "right", className: "dg-col-total", sortKey: "amount" },
-    { key: "expectedDate", label: "Дата поступления", width: 136, className: "dg-col-expected", sortKey: "expectedDate" },
+    { key: "amount", label: "Сумма", width: 108, align: "right", className: "dg-col-total", sortKey: "amount" },
+    { key: "expectedDate", label: "Дата поступления", width: 150, className: "dg-col-expected", sortKey: "expectedDate" },
   ];
   let onListSort = () => {};
   const { tableEl: listTable, tbody: rows, setSort: setListSort } = createDataGridTable(
@@ -296,10 +276,14 @@ export function bootstrapSupplierOrders(section, productPricing) {
   const tablePane = node("div", undefined, "dg-table-pane");
   tablePane.append(status, scroll, listFooter);
 
-  // 4. Right Filter & Inspector Rail (Period + Completion All/Active/Completed + Purpose + Posted)
-  const rail = node("aside", undefined, "dg-rail");
-  rail.hidden = railCollapsed;
-  railToggleBtn.classList.toggle("is-active", !railCollapsed);
+  // 4. Right Draggable / Collapsible Filter & Inspector Rail (Period + Completion All/Active/Completed + Purpose + Posted)
+  const railCtrl = createCollapsibleFilterRail({
+    storageKey: "autoservice.supplierOrders.rail.v1",
+    defaultWidth: 280,
+    defaultOpen: window.innerWidth > 960,
+    ariaLabel: "Фильтры и сведения",
+  });
+  const rail = railCtrl.rail;
 
   const periodGroup = node("section", undefined, "dg-rail-section");
   const periodHead = node("div", undefined, "dg-rail-section__head");
@@ -397,7 +381,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
   rail.append(periodGroup, filtersGroup, inspector);
 
   const workspace = node("div", undefined, "dg-workspace");
-  workspace.append(tablePane, rail);
+  workspace.append(tablePane, railCtrl.el);
 
   // 5. Quick Goods Preview Popover
   const goodsPopover = node("div", undefined, "dg-goods-popover");
@@ -669,8 +653,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       Boolean(purposeFilter),
       Boolean(postedFilter),
     ].filter(Boolean).length;
-    railBadge.textContent = String(activeCount);
-    railBadge.hidden = activeCount === 0;
+    railCtrl.setActiveCount(activeCount);
     resetFiltersBtn.disabled = activeCount === 0 && !query;
 
     const today = localDay(0);
@@ -1374,13 +1357,6 @@ export function bootstrapSupplierOrders(section, productPricing) {
   refresh.addEventListener("click", () => {
     orderPreviewCache.clear();
     void loadList();
-  });
-  railToggleBtn.addEventListener("click", () => {
-    railCollapsed = !railCollapsed;
-    rail.hidden = railCollapsed;
-    railToggleBtn.setAttribute("aria-pressed", String(!railCollapsed));
-    railToggleBtn.classList.toggle("is-active", !railCollapsed);
-    try { localStorage.setItem("autoservice.supplierOrders.railCollapsed.v1", railCollapsed ? "1" : "0"); } catch { /* ignore */ }
   });
   selClearBtn.addEventListener("click", () => clearSelection());
 

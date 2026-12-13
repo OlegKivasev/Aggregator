@@ -24,7 +24,7 @@ const ttl = 30_000;
 const splitProductTtl = 60_000;
 const brandUpdateTtl = 90_000;
 const stockRequestTtl = (options?: StockOptions | null): number =>
-  options?.productEdit?.action === "updateBrand" ? brandUpdateTtl
+  options?.productEdit?.action === "updateBrand" || options?.orderEdit?.action === "inventory" ? brandUpdateTtl
     : options?.productEdit?.action === "splitProduct"
       || options?.productEdit?.action === "mergeProducts"
       || options?.productEdit?.action === "receiptProduct"
@@ -54,6 +54,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const headerEdit = options?.orderEdit?.action === "headerOptions"
     || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
   const edit = options?.orderEdit;
+  if (edit?.action === "inventory") return 40;
   if (edit?.action === "documents" && edit.operation === "batchAction") return 39;
   if (edit?.action === "documents" || edit?.action === "applyAdminChanges" &&
     [...(edit.addItems ?? []), ...(edit.updateItems ?? [])].some(row => "temporaryName" in row || "noWriteOff" in row || "noAccounting" in row)) return 38;
