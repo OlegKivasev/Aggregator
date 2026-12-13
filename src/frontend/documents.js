@@ -1200,8 +1200,8 @@ export function bootstrapReceipts(section) {
       + (item.deletionMark ? " is-deleted" : item.posted ? " is-posted" : " is-draft")
       + (selectedIds.has(item.id) ? " is-selected" : "");
     row.title = item.deletionMark
-      ? "Помечена на удаление — ПКМ для снятия пометки"
-      : item.posted ? "Проведена — нажмите, чтобы открыть" : "Не проведена — нажмите, чтобы открыть";
+      ? "Помечена на удаление — двойной клик для просмотра, ПКМ для снятия пометки"
+      : item.posted ? "Проведена — двойной клик для открытия" : "Не проведена — двойной клик для открытия";
     const statusCell = row.cells[1];
     if (statusCell) statusCell.replaceChildren(postedStatusIcon(item.posted, item.deletionMark));
   }
@@ -1407,6 +1407,7 @@ export function bootstrapReceipts(section) {
             else selectedIds.add(item.id);
             lastSelectedId = item.id;
             syncSelectionUI();
+            renderInspector(item);
             return;
           }
           if (event.shiftKey && lastSelectedId) {
@@ -1418,9 +1419,19 @@ export function bootstrapReceipts(section) {
               selectedIds.clear();
               for (let i = lo; i <= hi; i += 1) selectedIds.add(loadedItems[i].id);
               syncSelectionUI();
+              renderInspector(item);
               return;
             }
           }
+          selectedIds.clear();
+          selectedIds.add(item.id);
+          lastSelectedId = item.id;
+          syncSelectionUI();
+          renderInspector(item);
+        };
+        row.ondblclick = (event) => {
+          if (event.target.closest(".dg-box-btn")) return;
+          window.getSelection?.()?.removeAllRanges?.();
           load(false, item.id);
         };
         frag.append(row);

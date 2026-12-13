@@ -103,8 +103,12 @@ test("Приходные накладные, создание заказов и 
     await form.getByText("Накладная проведена.").waitFor();
     assert.equal(calls.at(-1).operation, "batchAction");
     assert.equal(calls.at(-1).command, "post");
-    // Open receipt editor
-    await form.locator("tbody tr").first().locator("td").nth(3).click();
+    // Single click selects the row without opening the receipt; double click opens the editor
+    const firstCell = form.locator("tbody tr").first().locator("td").nth(3);
+    await firstCell.click();
+    assert.equal(await form.locator(".dg-doc-form").count(), 0);
+    assert.equal(await form.locator("tbody tr.is-selected").count(), 1);
+    await firstCell.dblclick();
     await form.getByLabel("Количество").fill("5");
     // Empty "Услуги (0)" tab is hidden until user clicks "+ Добавить услугу"
     assert.equal(await form.locator(".dg-tab", { hasText: "Услуги" }).count(), 0);
