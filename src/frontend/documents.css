@@ -113,6 +113,11 @@ html.desktop-workspace .dg-shell {
   min-width: 0;
   flex-wrap: wrap;
 }
+.dg-toolbar__right {
+  margin-left: auto;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
 .dg-toolbar__title,
 .dg-doc-title {
   margin: 0 8px 0 0;
@@ -152,6 +157,19 @@ html.desktop-workspace .dg-shell {
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
+}
+.dg-btn--icon-only {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  gap: 0;
+  flex: 0 0 auto;
+}
+.dg-btn--icon-only.dg-btn--sm {
+  width: 27px;
+  min-width: 27px;
+  height: 27px;
 }
 .dg-btn--primary {
   background: var(--dg-primary);
@@ -953,10 +971,105 @@ html.desktop-workspace .dg-shell {
   height: 13px;
 }
 
-/* --- Right Filter & Inspector Rail --- */
+/* --- Right Filter & Inspector Rail (Draggable / Collapsible like Garage in Pricing) --- */
+.dg-rail-control {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-height: 0;
+}
+.dg-rail-control[data-rail-open="true"] .dg-rail-toggle {
+  display: none;
+}
+.dg-rail-toggle {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 30px;
+  flex: 0 0 30px;
+  align-self: stretch;
+  padding: 6px 0;
+  border: 0;
+  border-left: 1px solid var(--dg-rule);
+  background: var(--dg-rail-bg);
+  color: #64748b;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.dg-rail-toggle:hover,
+.dg-rail-toggle:focus-visible,
+.dg-rail-toggle.has-active-filters {
+  background: var(--dg-primary-tint);
+  color: var(--dg-primary-hover);
+  outline: 0;
+}
+.dg-rail-toggle__icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+.dg-rail-toggle__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--dg-primary);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dg-rail__resize {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  left: -10px;
+  display: grid;
+  width: 20px;
+  place-items: center;
+  border-radius: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.dg-rail__resize[hidden] {
+  display: none;
+}
+.dg-rail__resize::before {
+  width: 4px;
+  height: 72px;
+  border-right: 1px solid #c5d0da;
+  border-left: 1px solid #c5d0da;
+  border-radius: 2px;
+  background: repeating-linear-gradient(to bottom, #c5d0da 0 3px, transparent 3px 7px);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92);
+  content: "";
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+.dg-rail__resize:hover::before,
+.dg-rail__resize:focus-visible::before,
+.dg-rail__resize.is-active::before {
+  border-color: var(--dg-primary);
+  background: repeating-linear-gradient(to bottom, var(--dg-primary) 0 3px, transparent 3px 7px);
+  transform: scaleY(1.08);
+}
+.dg-rail__resize:focus-visible {
+  outline: 2px solid var(--dg-focus);
+  outline-offset: 1px;
+}
 .dg-rail {
-  flex: 0 0 280px;
-  width: 280px;
+  --dg-rail-width: 280px;
+  flex: 0 0 var(--dg-rail-width);
+  width: var(--dg-rail-width);
+  min-width: 180px;
+  max-width: 420px;
   min-height: 0;
   overflow-y: auto;
   display: flex;
@@ -965,6 +1078,9 @@ html.desktop-workspace .dg-shell {
   padding: 10px 12px;
   background: var(--dg-rail-bg);
   border-left: 1px solid var(--dg-rule);
+}
+.dg-rail[hidden] {
+  display: none;
 }
 .dg-rail-section {
   display: flex;
@@ -2901,10 +3017,35 @@ html.desktop-workspace .dg-mobile-scan-btn {
     min-height: 240px;
     max-height: 60dvh;
   }
-  .dg-rail {
+  .dg-rail-control {
     order: -1;
+    flex-direction: column;
+    width: 100%;
+  }
+  .dg-rail__resize {
+    display: none;
+  }
+  .dg-rail-toggle {
+    flex-direction: row;
+    width: 100%;
+    flex: 0 0 auto;
+    height: 34px;
+    padding: 0 12px;
+    border-left: 0;
+    border-bottom: 1px solid var(--dg-rule);
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .dg-rail-toggle::after {
+    content: "Фильтры";
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .dg-rail {
     flex: 0 0 auto;
     width: 100%;
+    min-width: 0;
+    max-width: none;
     max-height: 250px;
     overflow-y: auto;
     border-left: 0;
@@ -2915,7 +3056,9 @@ html.desktop-workspace .dg-mobile-scan-btn {
     display: none;
   }
   .dg-search {
-    width: 100%;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
   }
   .dg-toolbar__right {
     flex: 1 1 100%;
@@ -3140,18 +3283,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
   font-variant-numeric: tabular-nums;
 }
 .dg-inventory .dg-filter-rail {
-  width: 248px;
-  flex: 0 0 248px;
-  padding: 10px 12px;
-  border-left: 1px solid var(--dg-rule, #d8e1ec);
-  background: #f8fafc;
-  display: flex;
-  flex-direction: column;
   gap: 10px;
-  overflow-y: auto;
-}
-.dg-inventory .dg-filter-rail[hidden] {
-  display: none;
 }
 .dg-inventory .dg-filter-rail__heading {
   font-size: 12.5px;

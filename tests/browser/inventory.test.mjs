@@ -301,6 +301,52 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     const periodButtons = await page.locator(".dg-inv-list .dg-period-btn").allTextContents();
     assert.deepEqual(periodButtons, ["Всё", "Сегодня", "Месяц"]);
     assert.match(await page.locator(".dg-inv-list .dg-filter-rail__heading").textContent(), /за всё время/);
+
+    // 1b. Verify UI Kit rules: NO "Фильтры" button in toolbar, search on right, icon-only refresh right of search, no clipped headers
+    assert.equal(await page.locator('.dg-inv-list .dg-toolbar button:has-text("Фильтры")').count(), 0, "Toolbar must NOT have a separate Фильтры button");
+    const toolbarLayout = await page.evaluate(() => {
+      const tb = document.querySelector(".dg-inv-list .dg-toolbar");
+      const search = tb.querySelector(".dg-search");
+      const refresh = tb.querySelector('button[aria-label="Обновить список"]');
+      const tbRect = tb.getBoundingClientRect();
+      const sRect = search.getBoundingClientRect();
+      const rRect = refresh.getBoundingClientRect();
+      return {
+        refreshText: refresh.textContent.trim(),
+        searchRightOfCenter: sRect.left > tbRect.left + tbRect.width * 0.4,
+        refreshRightOfSearch: rRect.left >= sRect.right - 1,
+        refreshInsideToolbar: rRect.right <= tbRect.right + 1,
+      };
+    });
+    assert.equal(toolbarLayout.refreshText, "", "Refresh button must be icon-only without text");
+    assert.equal(toolbarLayout.searchRightOfCenter, true, "Search must be on the right side");
+    assert.equal(toolbarLayout.refreshRightOfSearch, true, "Icon-only refresh must be right of search");
+    assert.equal(toolbarLayout.refreshInsideToolbar, true, "Refresh button must not clip past toolbar right edge");
+
+    const listHeaderClip = await page.evaluate(() => {
+      const clipped = [];
+      for (const th of document.querySelectorAll(".dg-inv-list thead th")) {
+        const span = th.querySelector(".dg-th-label");
+        if (span && span.scrollWidth > span.clientWidth + 2) {
+          clipped.push({ text: span.textContent, sw: span.scrollWidth, cw: span.clientWidth });
+        }
+      }
+      return clipped;
+    });
+    assert.deepEqual(listHeaderClip, [], `List column headers must not clip: ${JSON.stringify(listHeaderClip)}`);
+
+    // 1c. Verify draggable right filter rail: drag right -> closes; right-click on collapsed filter icon -> opens!
+    const resizeBox = await page.locator(".dg-inv-list .dg-rail__resize").boundingBox();
+    assert.ok(resizeBox, "Filter rail resize handle must be visible");
+    await page.mouse.move(resizeBox.x + resizeBox.width / 2, resizeBox.y + resizeBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(resizeBox.x + 260, resizeBox.y + resizeBox.height / 2, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await page.locator(".dg-inv-list .dg-rail").isHidden(), true, "Dragging filter rail right must collapse it");
+    assert.equal(await page.locator(".dg-inv-list .dg-rail-toggle").isVisible(), true, "Collapsed filter icon handle must appear");
+    await page.locator(".dg-inv-list .dg-rail-toggle").click({ button: "right" });
+    assert.equal(await page.locator(".dg-inv-list .dg-rail").isVisible(), true, "Right-clicking collapsed filter handle must reopen it");
+
     if (process.env.INVENTORY_E2E_LIST_SHOT) {
       await page.screenshot({ path: process.env.INVENTORY_E2E_LIST_SHOT, fullPage: false });
     }
@@ -309,6 +355,17 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     await page.locator(".dg-inv-list tbody tr[data-doc-id]").first().dblclick();
     await page.waitForSelector(".dg-inv-table tbody tr[data-row-uid]", { timeout: 10_000 });
     assert.equal(await page.locator(".dg-inv-table tbody tr[data-row-uid]").count(), 3);
+    const docHeaderClip = await page.evaluate(() => {
+      const clipped = [];
+      for (const th of document.querySelectorAll(".dg-inv-table thead th")) {
+        const span = th.querySelector(".dg-th-label");
+        if (span && span.scrollWidth > span.clientWidth + 2) {
+          clipped.push({ text: span.textContent, sw: span.scrollWidth, cw: span.clientWidth });
+        }
+      }
+      return clipped;
+    });
+    assert.deepEqual(docHeaderClip, [], `Document table column headers must not clip: ${JSON.stringify(docHeaderClip)}`);
 
     // Verify 1C conditional highlighting on 3 rows:
     // Row 1: surplus (11 vs 10) -> green qty, stale currentStock (9 vs 10) -> pink currentStock

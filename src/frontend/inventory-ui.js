@@ -10,7 +10,8 @@ import {
   copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues,
-} from "./onec-ui-kit.js?v=dg-kit-5";
+  createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
+} from "./onec-ui-kit.js?v=dg-kit-6";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -459,30 +460,32 @@ export function bootstrapInventory(section) {
     if (item) void openInventoryRelatedDocsDialog(item.id, `№ ${item.number || "—"} от ${formatShortDate(item.date)}`);
   };
 
-  const listRefreshBtn = node("button", undefined, "dg-btn dg-btn--outline");
-  listRefreshBtn.type = "button";
-  listRefreshBtn.title = "Обновить список";
-  listRefreshBtn.append(svgIcon(ICONS.refresh, "dg-icon"), node("span", "Обновить"));
-  listRefreshBtn.onclick = () => { void loadList(false); };
+  const listRefreshBtn = createRefreshIconButton({
+    title: "Обновить список из 1С",
+    ariaLabel: "Обновить список",
+    onClick: () => { void loadList(false); },
+  });
 
-  const listSearchInput = node("input", undefined, "dg-search-input");
-  listSearchInput.type = "search";
-  listSearchInput.placeholder = "Поиск по номеру, складу, комментарию…";
-  listSearchInput.oninput = () => {
-    listQuery.query = listSearchInput.value.trim();
-    clearTimeout(listTimer);
-    listTimer = setTimeout(() => { void loadList(false); }, 220);
-  };
+  const listSearchCtrl = createToolbarSearch({
+    placeholder: "Поиск по номеру, складу, комментарию…",
+    ariaLabel: "Поиск по инвентаризациям",
+    onInput: (val) => {
+      listQuery.query = val.trim();
+      clearTimeout(listTimer);
+      listTimer = setTimeout(() => { void loadList(false); }, 220);
+    },
+    onClear: () => {
+      listQuery.query = "";
+      clearTimeout(listTimer);
+      void loadList(false);
+    },
+  });
+  const listSearchInput = listSearchCtrl.input;
 
-  const filterToggleBtn = node("button", undefined, "dg-btn dg-btn--outline dg-filter-toggle");
-  filterToggleBtn.type = "button";
-  filterToggleBtn.title = "Показать или скрыть фильтры";
-  filterToggleBtn.append(svgIcon(ICONS.filter, "dg-icon"), node("span", "Фильтры"));
-
-  const listLeftTools = node("div", undefined, "dg-toolbar__group");
-  listLeftTools.append(createBtn, listRelatedBtn, listRefreshBtn);
-  const listRightTools = node("div", undefined, "dg-toolbar__group dg-toolbar__group--right");
-  listRightTools.append(listSearchInput, filterToggleBtn);
+  const listLeftTools = node("div", undefined, "dg-toolbar__left");
+  listLeftTools.append(createBtn, listRelatedBtn);
+  const listRightTools = node("div", undefined, "dg-toolbar__right");
+  listRightTools.append(listSearchCtrl.el, listRefreshBtn);
   listToolbar.append(listLeftTools, listRightTools);
 
   const listFeedback = node("div", "", "dg-feedback");
@@ -526,8 +529,18 @@ export function bootstrapInventory(section) {
   listFooter.append(listCountEl, navCluster.el);
   listMain.append(listTableWrap, listFooter);
 
-  // Right filter rail (matches Screenshot 1: Период / Склад / Организация / Отклонения; NO 7-day preset!)
-  const listSidebar = node("aside", undefined, "dg-filter-rail");
+  // Right draggable/collapsible filter rail (matches Screenshot 1: Период / Склад / Организация / Отклонения; NO 7-day preset!)
+  const listRailCtrl = createCollapsibleFilterRail({
+    storageKey: "autoservice.inventory.rail.v1",
+    defaultWidth: 280,
+    ariaLabel: "Фильтры инвентаризаций",
+    railClassName: "dg-filter-rail",
+  });
+  const listSidebar = listRailCtrl.rail;
+  const syncListRailBadge = () => {
+    const activeCount = [listQuery.from || listQuery.to, listQuery.warehouse, listQuery.organization, listQuery.deviations].filter(Boolean).length;
+    listRailCtrl.setActiveCount(activeCount);
+  };
   const periodLabel = node("div", "Период: за всё время", "dg-filter-rail__heading");
   const periodPresets = node("div", undefined, "dg-period-presets");
   const presetButtons = [];
@@ -577,6 +590,7 @@ export function bootstrapInventory(section) {
       const [f, t] = p.getRange();
       p.btn.classList.toggle("is-active", listQuery.from === f && listQuery.to === t);
     }
+    syncListRailBadge();
   };
   syncPeriodUI();
 
@@ -584,6 +598,7 @@ export function bootstrapInventory(section) {
   whFilterSelect.append(new Option("Склад (все)", ""));
   whFilterSelect.onchange = () => {
     listQuery.warehouse = whFilterSelect.value;
+    syncListRailBadge();
     void loadList(false);
   };
 
@@ -591,6 +606,7 @@ export function bootstrapInventory(section) {
   orgFilterSelect.append(new Option("Организация (все)", ""));
   orgFilterSelect.onchange = () => {
     listQuery.organization = orgFilterSelect.value;
+    syncListRailBadge();
     void loadList(false);
   };
 
@@ -604,6 +620,7 @@ export function bootstrapInventory(section) {
   );
   devFilterSelect.onchange = () => {
     listQuery.deviations = devFilterSelect.value;
+    syncListRailBadge();
     void loadList(false);
   };
 
@@ -616,7 +633,7 @@ export function bootstrapInventory(section) {
     listQuery.from = "";
     listQuery.to = "";
     listQuery.deviations = "";
-    listSearchInput.value = "";
+    listSearchCtrl.setValue("");
     fromInput.value = "";
     toInput.value = "";
     whFilterSelect.value = "";
@@ -641,13 +658,7 @@ export function bootstrapInventory(section) {
     resetFiltersBtn,
   );
 
-  filterToggleBtn.onclick = () => {
-    listSidebar.hidden = !listSidebar.hidden;
-    filterToggleBtn.classList.toggle("is-active", !listSidebar.hidden);
-  };
-  filterToggleBtn.classList.add("is-active");
-
-  listBody.append(listMain, listSidebar);
+  listBody.append(listMain, listRailCtrl.el);
   listView.append(listToolbar, listFeedback, listBody);
 
   const listCtx = createContextMenu();
@@ -1485,12 +1496,13 @@ export function bootstrapInventory(section) {
     };
     filterDrop.append(filterBtn, filterMenu);
 
-    // Refresh live metrics button
-    const refreshMetricsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--sm");
-    refreshMetricsBtn.type = "button";
-    refreshMetricsBtn.title = "Обновить расчётные колонки (В активных заказах, Расход после инв., Остаток сейчас)";
-    refreshMetricsBtn.append(svgIcon(ICONS.refresh, "dg-icon"));
-    refreshMetricsBtn.onclick = () => { void refreshLiveMetrics(false); };
+    // Refresh live metrics button (icon-only, placed right of table search)
+    const refreshMetricsBtn = createRefreshIconButton({
+      className: "dg-btn--sm",
+      title: "Обновить расчётные колонки (В активных заказах, Расход после инв., Остаток сейчас)",
+      ariaLabel: "Обновить расчётные колонки",
+      onClick: () => { void refreshLiveMetrics(false); },
+    });
 
     // Local table search (<1 ms)
     const tableSearchInput = node("input", undefined, "dg-search-input dg-inv-tbl-search");
@@ -1524,9 +1536,9 @@ export function bootstrapInventory(section) {
     const rowsCounterBadge = node("span", "Запасы (0)", "dg-inv-rows-badge");
 
     const tblLeft = node("div", undefined, "dg-toolbar__group");
-    tblLeft.append(rowsCounterBadge, addRowBtn, barcodeBtn, clipGroup, fillDrop, editRowsBtn, filterDrop, refreshMetricsBtn);
+    tblLeft.append(rowsCounterBadge, addRowBtn, barcodeBtn, clipGroup, fillDrop, editRowsBtn, filterDrop);
     const tblRight = node("div", undefined, "dg-toolbar__group dg-toolbar__group--right");
-    tblRight.append(tableSearchInput, colSettingsBtn);
+    tblRight.append(tableSearchInput, refreshMetricsBtn, colSettingsBtn);
     tblBar.append(tblLeft, tblRight);
 
     // --- Group Row Modification Bar (shown when Изменить clicked, 1-to-1 with 1C) ---
@@ -1629,16 +1641,16 @@ export function bootstrapInventory(section) {
       name: { key: "name", label: "Номенклатура", minWidth: 260, sortKey: "name" },
       article: { key: "article", label: "Артикул", width: 130, sortKey: "article" },
       barcode: { key: "barcode", label: "Штрихкод", width: 132, sortKey: "barcode" },
-      agreed: { key: "agreed", label: "Согласованность", width: 72, align: "center", sortKey: "agreed" },
-      deviation: { key: "deviation", label: "Отклонение", width: 92, align: "right", sortKey: "deviation" },
-      qty: { key: "qty", label: "Количество", width: 102, align: "right", sortKey: "qty" },
-      activeOrdersQty: { key: "activeOrdersQty", label: "В активных заказах", width: 92, align: "right", sortKey: "activeOrdersQty" },
-      expenseAfterQty: { key: "expenseAfterQty", label: "Расход после инв.", width: 92, align: "right", sortKey: "expenseAfterQty" },
-      qtyAccounting: { key: "qtyAccounting", label: "Количество (учет)", width: 100, align: "right", sortKey: "qtyAccounting" },
-      currentStock: { key: "currentStock", label: "Остаток сейчас", width: 96, align: "right", sortKey: "currentStock" },
-      price: { key: "price", label: "Цена", width: 88, align: "right", sortKey: "price" },
-      sum: { key: "sum", label: "Сумма", width: 96, align: "right", sortKey: "sum" },
-      sumAccounting: { key: "sumAccounting", label: "Сумма (учет)", width: 100, align: "right", sortKey: "sumAccounting" },
+      agreed: { key: "agreed", label: "Согласованность", width: 134, align: "center", sortKey: "agreed" },
+      deviation: { key: "deviation", label: "Отклонение", width: 112, align: "right", sortKey: "deviation" },
+      qty: { key: "qty", label: "Количество", width: 112, align: "right", sortKey: "qty" },
+      activeOrdersQty: { key: "activeOrdersQty", label: "В активных заказах", width: 152, align: "right", sortKey: "activeOrdersQty" },
+      expenseAfterQty: { key: "expenseAfterQty", label: "Расход после инв.", width: 144, align: "right", sortKey: "expenseAfterQty" },
+      qtyAccounting: { key: "qtyAccounting", label: "Количество (учет)", width: 144, align: "right", sortKey: "qtyAccounting" },
+      currentStock: { key: "currentStock", label: "Остаток сейчас", width: 130, align: "right", sortKey: "currentStock" },
+      price: { key: "price", label: "Цена", width: 92, align: "right", sortKey: "price" },
+      sum: { key: "sum", label: "Сумма", width: 100, align: "right", sortKey: "sum" },
+      sumAccounting: { key: "sumAccounting", label: "Сумма (учет)", width: 122, align: "right", sortKey: "sumAccounting" },
     };
 
     const rowCtx = createContextMenu();
@@ -1651,7 +1663,7 @@ export function bootstrapInventory(section) {
       for (const id of colPrefs.order) {
         if (!hiddenSet.has(id) && COL_SPEC[id]) visibleColDefs.push(COL_SPEC[id]);
       }
-      rowsGrid = createDataGridTable("inventory-rows", visibleColDefs, "dg-table--editor dg-inv-table", {
+      rowsGrid = createDataGridTable("inventory-rows-v2", visibleColDefs, "dg-table--editor dg-inv-table", {
         sortKey: rowSortKey,
         sortDirection: rowSortDir,
         onSort: (k, dir) => {
