@@ -17,6 +17,9 @@
   --dg-tab-active: #20354c;
   --dg-active-row: #ffe8a3;
   --dg-active-bar: #d97706;
+  --dg-selected-row: #fde68a;
+  --dg-selected-hover: #fcd34d;
+  --dg-selected-bar: #b45309;
   --dg-primary: var(--accent, #165b49);
   --dg-primary-hover: var(--accent-dark, #0e4436);
   --dg-primary-tint: color-mix(in srgb, var(--dg-primary) 12%, #ffffff);
@@ -1442,6 +1445,9 @@ html.desktop-workspace .dg-mobile-scan-btn {
   border-color: #d6dee8;
   font-size: 13px;
 }
+.dg-table--editor tbody tr[data-dg-row] {
+  cursor: pointer;
+}
 .dg-table--editor tbody tr:hover > td {
   background: var(--dg-active-row);
 }
@@ -1452,7 +1458,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
   background: var(--dg-selected-row);
 }
 .dg-table--editor tbody tr.is-selected > td:first-child {
-  box-shadow: inset 3px 0 0 var(--dg-primary);
+  box-shadow: inset 3px 0 0 var(--dg-selected-bar);
 }
 .dg-table--editor tbody tr.is-selected:hover > td {
   background: var(--dg-selected-hover);

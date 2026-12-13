@@ -1847,6 +1847,7 @@ export function bootstrapReceipts(section) {
 
     let tabDirty = false;
     let tabScanner = null;
+    const selectedRows = new Set();
     let selectedRowRef = null;
     let rowCtxActiveRow = null;
     const rowCtxMenu = node("div", undefined, "dg-ctx-menu");
@@ -2007,8 +2008,14 @@ export function bootstrapReceipts(section) {
 
     const syncEditorRowSelection = () => {
       for (const [tr, rowObj] of editorRowMap) {
-        tr.classList.toggle("is-selected", rowObj === selectedRowRef);
+        tr.classList.toggle("is-selected", selectedRows.has(rowObj));
       }
+    };
+
+    const getOrderedSelectedRows = (fallbackRow = null) => {
+      const picked = model.rows.filter(r => r.service === service && selectedRows.has(r));
+      if (picked.length) return picked;
+      return fallbackRow && model.rows.includes(fallbackRow) ? [fallbackRow] : [];
     };
 
     const renameRowProduct = (row) => {
@@ -2039,16 +2046,20 @@ export function bootstrapReceipts(section) {
       );
     };
 
-    const duplicateRow = (row) => {
-      if (!model.editable || !row) return;
-      if (model.rows.length >= 1000) {
+    const duplicateRows = (rowsToCopy) => {
+      if (!model.editable || !rowsToCopy.length) return;
+      if (model.rows.length + rowsToCopy.length > 1000) {
         message.textContent = "Достигнут предел в 1000 строк.";
         message.dataset.tone = "error";
         return;
       }
-      const idx = model.rows.indexOf(row);
-      if (idx < 0) return;
-      const copy = {
+      let lastIdx = -1;
+      for (const r of rowsToCopy) {
+        const idx = model.rows.indexOf(r);
+        if (idx > lastIdx) lastIdx = idx;
+      }
+      if (lastIdx < 0) return;
+      const copies = rowsToCopy.map(row => ({
         service: row.service,
         line: 0,
         productId: row.productId,
@@ -2059,41 +2070,56 @@ export function bootstrapReceipts(section) {
         discount: row.discount,
         rate: row.rate,
         buyer: row.buyer,
-      };
-      model.rows.splice(idx + 1, 0, copy);
-      selectedRowRef = copy;
+      }));
+      model.rows.splice(lastIdx + 1, 0, ...copies);
+      selectedRows.clear();
+      for (const c of copies) selectedRows.add(c);
+      selectedRowRef = copies[copies.length - 1] || null;
       markDirty();
       renderRows();
     };
 
-    const deleteRow = (row) => {
-      if (!model.editable || !row) return;
-      const idx = model.rows.indexOf(row);
-      if (idx < 0) return;
-      model.rows.splice(idx, 1);
-      if (selectedRowRef === row) {
-        const sameType = model.rows.filter(r => r.service === service);
-        selectedRowRef = sameType[Math.min(idx, sameType.length - 1)] || null;
+    const deleteRows = (rowsToDelete) => {
+      if (!model.editable || !rowsToDelete.length) return;
+      const toRemove = new Set(rowsToDelete);
+      let firstIdx = -1;
+      for (let i = model.rows.length - 1; i >= 0; i -= 1) {
+        if (toRemove.has(model.rows[i])) {
+          firstIdx = i;
+          model.rows.splice(i, 1);
+        }
       }
+      selectedRows.clear();
+      const sameType = model.rows.filter(r => r.service === service);
+      const next = sameType[Math.min(Math.max(0, firstIdx), sameType.length - 1)] || null;
+      if (next) selectedRows.add(next);
+      selectedRowRef = next;
       markDirty();
       renderRows();
     };
 
-    const moveRow = (row, delta) => {
-      if (!model.editable || !row || rowFilterQuery.trim()) return;
+    const moveRows = (rowsToMove, delta) => {
+      if (!model.editable || !rowsToMove.length || rowFilterQuery.trim()) return;
+      const moving = new Set(rowsToMove);
       const sameTypeIndices = [];
       for (let i = 0; i < model.rows.length; i += 1) {
-        if (model.rows[i].service === row.service) sameTypeIndices.push(i);
+        if (model.rows[i].service === service) sameTypeIndices.push(i);
       }
-      const curPos = sameTypeIndices.findIndex(i => model.rows[i] === row);
-      const nextPos = curPos + delta;
-      if (curPos < 0 || nextPos < 0 || nextPos >= sameTypeIndices.length) return;
-      const fromIdx = sameTypeIndices[curPos];
-      const toIdx = sameTypeIndices[nextPos];
-      const tmp = model.rows[fromIdx];
-      model.rows[fromIdx] = model.rows[toIdx];
-      model.rows[toIdx] = tmp;
-      selectedRowRef = row;
+      const selectedPositions = [];
+      for (let p = 0; p < sameTypeIndices.length; p += 1) {
+        if (moving.has(model.rows[sameTypeIndices[p]])) selectedPositions.push(p);
+      }
+      if (!selectedPositions.length) return;
+      if (delta < 0 && selectedPositions[0] <= 0) return;
+      if (delta > 0 && selectedPositions[selectedPositions.length - 1] >= sameTypeIndices.length - 1) return;
+      const ordered = delta < 0 ? selectedPositions : [...selectedPositions].reverse();
+      for (const p of ordered) {
+        const fromIdx = sameTypeIndices[p];
+        const toIdx = sameTypeIndices[p + delta];
+        const tmp = model.rows[fromIdx];
+        model.rows[fromIdx] = model.rows[toIdx];
+        model.rows[toIdx] = tmp;
+      }
       markDirty();
       renderRows();
     };
@@ -2101,33 +2127,44 @@ export function bootstrapReceipts(section) {
     const openRowCtxMenu = (event, row, tr) => {
       event.preventDefault();
       event.stopPropagation();
+      if (!selectedRows.has(row)) {
+        selectedRows.clear();
+        selectedRows.add(row);
+      }
       selectedRowRef = row;
       rowCtxActiveRow = row;
       syncEditorRowSelection();
 
+      const targetRows = getOrderedSelectedRows(row);
+      const multiCount = targetRows.length;
       const sameType = model.rows.filter(r => r.service === row.service);
-      const pos = sameType.indexOf(row);
+      const targetSet = new Set(targetRows);
+      const positions = [];
+      for (let i = 0; i < sameType.length; i += 1) {
+        if (targetSet.has(sameType[i])) positions.push(i);
+      }
       const filtered = Boolean(rowFilterQuery.trim());
-      const canUp = model.editable && !filtered && pos > 0;
-      const canDown = model.editable && !filtered && pos >= 0 && pos < sameType.length - 1;
-      const canRename = !row.service && Boolean(row.productId) && canQuickEditNomenclature();
-      const canOpenCard = !row.service && Boolean(row.productId);
+      const canUp = model.editable && !filtered && positions.length > 0 && positions[0] > 0;
+      const canDown = model.editable && !filtered && positions.length > 0 && positions[positions.length - 1] < sameType.length - 1;
+      const canRename = multiCount === 1 && !row.service && Boolean(row.productId) && canQuickEditNomenclature();
+      const canOpenCard = multiCount === 1 && !row.service && Boolean(row.productId);
+      const countSuffix = multiCount > 1 ? ` (${multiCount})` : "";
 
       const items = [
         {
-          label: "Скопировать",
+          label: `Скопировать${countSuffix}`,
           kbd: "F9",
           icon: ["M5.5 5.5h7v8h-7Z", "M3.5 10.5v-7h7"],
           disabled: !model.editable,
-          run: () => duplicateRow(row),
+          run: () => duplicateRows(targetRows),
         },
         {
-          label: "Удалить",
+          label: `Удалить${countSuffix}`,
           kbd: "Del",
           icon: ["M4 4l8 8", "M12 4l-8 8"],
           danger: true,
           disabled: !model.editable,
-          run: () => deleteRow(row),
+          run: () => deleteRows(targetRows),
         },
         { divider: true },
         {
@@ -2135,14 +2172,14 @@ export function bootstrapReceipts(section) {
           kbd: "Ctrl+Shift+↑",
           icon: ["M8 12.5V3.5", "M4.5 7 8 3.5 11.5 7"],
           disabled: !canUp,
-          run: () => moveRow(row, -1),
+          run: () => moveRows(targetRows, -1),
         },
         {
           label: "Переместить вниз",
           kbd: "Ctrl+Shift+↓",
           icon: ["M8 3.5v9", "M4.5 9 8 12.5 11.5 9"],
           disabled: !canDown,
-          run: () => moveRow(row, 1),
+          run: () => moveRows(targetRows, 1),
         },
       ];
       if (canRename || canOpenCard) {
@@ -2245,22 +2282,22 @@ export function bootstrapReceipts(section) {
       }
 
       if (event.key === "F9" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        const row = resolveTargetRow();
-        if (model.editable && row) {
+        const rows = getOrderedSelectedRows(resolveTargetRow());
+        if (model.editable && rows.length) {
           event.preventDefault();
           event.stopPropagation();
-          duplicateRow(row);
+          duplicateRows(rows);
         }
         return;
       }
 
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey
         && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
-        const row = resolveTargetRow();
-        if (model.editable && row && !rowFilterQuery.trim()) {
+        const rows = getOrderedSelectedRows(resolveTargetRow());
+        if (model.editable && rows.length && !rowFilterQuery.trim()) {
           event.preventDefault();
           event.stopPropagation();
-          moveRow(row, event.key === "ArrowUp" ? -1 : 1);
+          moveRows(rows, event.key === "ArrowUp" ? -1 : 1);
         }
         return;
       }
@@ -2268,11 +2305,11 @@ export function bootstrapReceipts(section) {
       if (event.key === "Delete" && !event.ctrlKey && !event.metaKey && !event.altKey) {
         const active = document.activeElement;
         if (active && active.matches("input, textarea, select, [contenteditable='true']")) return;
-        const row = resolveTargetRow();
-        if (model.editable && row) {
+        const rows = getOrderedSelectedRows(resolveTargetRow());
+        if (model.editable && rows.length) {
           event.preventDefault();
           event.stopPropagation();
-          deleteRow(row);
+          deleteRows(rows);
         }
       }
     };
@@ -2580,9 +2617,33 @@ export function bootstrapReceipts(section) {
         tr.dataset.dgRow = "1";
         if (row.productId) tr.dataset.productId = row.productId;
         if (row === lastScannedRowRef) tr.classList.add("is-just-scanned");
-        if (row === selectedRowRef) tr.classList.add("is-selected");
+        if (selectedRows.has(row)) tr.classList.add("is-selected");
         editorRowMap.set(tr, row);
-        tr.addEventListener("click", () => {
+        tr.addEventListener("click", (event) => {
+          if (event.target.closest(".dg-row-remove")) return;
+          if (event.ctrlKey || event.metaKey) {
+            if (!event.target.closest("input")) event.preventDefault();
+            if (selectedRows.has(row)) selectedRows.delete(row);
+            else selectedRows.add(row);
+            selectedRowRef = row;
+            syncEditorRowSelection();
+            return;
+          }
+          if (event.shiftKey && selectedRowRef) {
+            const a = visibleRows.indexOf(selectedRowRef);
+            const b = index;
+            if (a >= 0) {
+              if (!event.target.closest("input")) event.preventDefault();
+              window.getSelection?.()?.removeAllRanges?.();
+              const [lo, hi] = a <= b ? [a, b] : [b, a];
+              selectedRows.clear();
+              for (let i = lo; i <= hi; i += 1) selectedRows.add(visibleRows[i]);
+              syncEditorRowSelection();
+              return;
+            }
+          }
+          selectedRows.clear();
+          selectedRows.add(row);
           selectedRowRef = row;
           syncEditorRowSelection();
         });

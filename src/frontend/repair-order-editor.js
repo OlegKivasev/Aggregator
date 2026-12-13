@@ -1648,9 +1648,19 @@ export function createOrderEditorController({
               syncSumDisplay();
               notifySaveBar();
             });
-            tr.append(buildCell(col, index, priceInput));
+            const priceCell = buildCell(col, index, priceInput);
+            if (row.priceFromSupplierOrder) {
+              priceCell.classList.add("order-supplier-price-cell");
+              priceCell.title = "Цена из заказа поставщика";
+            }
+            tr.append(priceCell);
           } else {
-            tr.append(buildCell(col, index, row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash));
+            const priceCell = buildCell(col, index, row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash);
+            if (row.priceFromSupplierOrder) {
+              priceCell.classList.add("order-supplier-price-cell");
+              priceCell.title = "Цена из заказа поставщика";
+            }
+            tr.append(priceCell);
           }
         } else if (col.key === "quantity" || col.key === "multiplier") {
           const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
@@ -3491,12 +3501,20 @@ export function createOrderEditorController({
         }
       } else if (col.key === "price") {
         if (isEditing) {
-          const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
+          const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
+          const priceInput = el(
+            "input",
+            undefined,
+            isBlue
+              ? "order-edit-input order-edit-input--price order-edit-input--supplier-price"
+              : "order-edit-input order-edit-input--price",
+          );
           priceInput.type = "number";
           priceInput.min = "0";
           priceInput.step = "0.01";
           priceInput.dataset.orderCommittedPrice = key;
           priceInput.setAttribute("aria-label", "Цена");
+          if (isBlue) priceInput.title = "Цена из заказа поставщика";
           priceInput.value = String(effPrice);
           priceInputRef = priceInput;
           const applyPrice = (normalize) => {
@@ -3513,13 +3531,23 @@ export function createOrderEditorController({
           };
           priceInput.addEventListener("input", () => applyPrice(false));
           priceInput.addEventListener("change", () => applyPrice(true));
-          tr.append(buildCell(col, index, priceInput));
+          const priceCell = buildCell(col, index, priceInput);
+          if (isBlue) {
+            priceCell.classList.add("order-supplier-price-cell");
+            priceCell.title = "Цена из заказа поставщика";
+          }
+          tr.append(priceCell);
         } else {
           const priceText = tableMoneyFmt.format(effPrice);
           const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
           const priceNode = isBlue ? el("span", priceText, "order-supplier-price") : priceText;
           if (isBlue) priceNode.title = "Цена из заказа поставщика";
-          tr.append(buildCell(col, index, priceNode));
+          const priceCell = buildCell(col, index, priceNode);
+          if (isBlue) {
+            priceCell.classList.add("order-supplier-price-cell");
+            priceCell.title = "Цена из заказа поставщика";
+          }
+          tr.append(priceCell);
         }
       } else if (col.key === "quantity" || col.key === "multiplier") {
         if (isEditing) {

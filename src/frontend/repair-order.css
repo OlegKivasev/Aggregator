@@ -1044,16 +1044,29 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   text-decoration: line-through;
 }
 
+.repair-order-table tbody td.order-supplier-price-cell,
+.repair-order-table tbody td:has(> .order-supplier-price),
+.repair-order-table tbody td:has(> .order-edit-input--supplier-price) {
+  background: #cceeff;
+  color: #0f172a;
+}
+
+.repair-order-table tbody tr:hover td.order-supplier-price-cell,
+.repair-order-table tbody tr:hover td:has(> .order-supplier-price),
+.repair-order-table tbody tr:hover td:has(> .order-edit-input--supplier-price) {
+  background: #b8e4fc;
+}
+
 .order-supplier-price {
-  color: #1557b0;
-  font-weight: 700;
+  color: inherit;
+  font-weight: 600;
 }
 
 .order-edit-input--supplier-price {
-  color: #1557b0;
-  border-color: #93b8e8;
-  background: #f4f9ff;
-  font-weight: 700;
+  color: #0f172a;
+  border-color: #7cc4e8;
+  background: #cceeff;
+  font-weight: 600;
 }
 
 .order-draft-badge--supplier-price {

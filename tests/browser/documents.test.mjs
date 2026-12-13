@@ -95,7 +95,7 @@ test("Приходные накладные, создание заказов и 
           documentType: "order", canEditPermanent: true, canChangeStatus: true, statusSource: "oneC", hasOneCUser: true, drafts: [],
           details: { customer: "Клиент", contract: "Договор", vat: true, vatRate: 20, vatIncluded: true, goods: [{
             name: "Ремень", lineNumber: 1, productId: id, quantity: 1, price: 120, tax: 20, rate: 20, total: 120,
-            original: 0, replacement: 0, discountAmount: 0, discountPercent: 0 }], work: [], total: 120, paidAmount: 0 } } });
+            original: 0, replacement: 0, discountAmount: 0, discountPercent: 0, priceFromSupplierOrder: true }], work: [], total: 120, paidAmount: 0 } } });
       }
       if (url.pathname.endsWith("/apply")) {
         calls.push(route.request().postDataJSON());
@@ -164,12 +164,20 @@ test("Приходные накладные, создание заказов и 
     await page.locator("dialog.product-card[open]").waitFor({ state: "detached" });
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__main').click();
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().waitFor();
-    // Right-click menu on goods row: Скопировать, Переместить вверх/вниз, Переименовать (F2), Удалить
+    // Right-click menu on goods row: Скопировать, Переместить вверх/вниз, Переименовать (F2), Удалить + Click/Ctrl+Click selection with amber highlight
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click();
+    await page.mouse.move(0, 0);
+    const selBg = await form.locator(".dg-table--editor tbody tr[data-dg-row].is-selected td").first().evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(selBg, "rgb(253, 230, 138)");
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().click({ button: "right" });
     await form.locator(".dg-ctx-menu").getByText("Скопировать", { exact: true }).click();
     assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 2);
+    // Ctrl+Click selects both rows
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().locator("td").first().click({ modifiers: ["Control"] });
+    assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row].is-selected").count(), 2);
     // Change second row price to 200 and move it up -> first row should now have price 200
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).getByLabel("Цена").fill("200");
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).locator("td").first().click();
     await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).click({ button: "right" });
     await form.locator(".dg-ctx-menu").getByText("Переместить вверх", { exact: true }).click();
     assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").first().getByLabel("Цена").inputValue(), "200");
@@ -286,6 +294,8 @@ test("Приходные накладные, создание заказов и 
     await popup.getByText("Записать и открыть").click();
     const order = page.locator(".repair-order[open]").first();
     await order.getByText("НДС", { exact: true }).first().waitFor();
+    const blueCellBg = await order.locator("td.order-supplier-price-cell").first().evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(blueCellBg, "rgb(204, 238, 255)");
     await order.locator('[aria-label="Не учитывать"]').first().click();
     await order.locator(".order-panel-toolbar__add").first().click();
     await order.locator("[data-order-row-search]").fill("Временный фильтр");

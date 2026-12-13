@@ -934,6 +934,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           }
           return text;
         },
+        decorateCell: (cell, row) => {
+          if (row.priceFromSupplierOrder === true) {
+            cell.classList.add("order-supplier-price-cell");
+            cell.title = "Цена из заказа поставщика";
+          }
+        },
         className: "repair-order-numeric repair-order-price",
       },
       ...(!isOrder ? [{
