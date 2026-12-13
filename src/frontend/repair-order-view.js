@@ -10,6 +10,7 @@ import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState } from "./onec-ui-kit.js?v=dg-kit-9";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -215,6 +216,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       </div>
       <p class="repair-order-status-feedback" role="status" aria-live="polite"></p>
     </header>
+    <div class="repair-order-lock-host" hidden></div>
     <div class="order-save-bar" hidden></div>
     <div class="repair-order-scroll">
       <p class="repair-order-status" role="status"></p>
@@ -253,6 +255,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const details = dialog.querySelector(".repair-order-details");
   const footer = dialog.querySelector(".repair-order-footer");
   const footerLedger = dialog.querySelector(".repair-order-footer__ledger");
+  const lockHost = dialog.querySelector(".repair-order-lock-host");
   const saveBar = dialog.querySelector(".order-save-bar");
   const summary = dialog.querySelector(".repair-order-facts");
   const statusCurrent = dialog.querySelector(".repair-order-status-bar__current");
@@ -1467,18 +1470,47 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
   };
 
+  const paintLockBanner = (view) => {
+    const locked = Boolean(view?.lockSession && !view.lockSession.owned);
+    applyDocumentLockState(dialog, locked);
+    if (!locked) {
+      lockHost.hidden = true;
+      lockHost.replaceChildren();
+      return;
+    }
+    const label = view.documentType === "order" ? "Заказ покупателя" : "Заказ-наряд";
+    const banner = createDocumentLockBanner({
+      lockInfo: view.lockSession.lock,
+      documentLabel: label,
+      onRetry: async () => {
+        if (!view.lockSession) return;
+        const next = await view.lockSession.retry();
+        if (next.owned && isViewAlive(view)) {
+          if (view.documentType === "order") await loadCustomerOrder(view);
+          else await load(view);
+        }
+      },
+    });
+    lockHost.replaceChildren(banner);
+    lockHost.hidden = false;
+  };
+
   const render = (view, card, data, options) => {
+    const lockedByOther = Boolean(view.lockSession && !view.lockSession.owned);
     const {
       requestId = null,
       documentType = "workOrder",
       canOpenProductCards = false,
-      canChangeStatus = false,
+      canChangeStatus: rawCanChangeStatus = false,
       canOpenCustomers = false,
-      canEditPermanent = false,
-      canEditDrafts = false,
+      canEditPermanent: rawCanEditPermanent = false,
+      canEditDrafts: rawCanEditDrafts = false,
       hasOneCUser = false,
       drafts = data.drafts ?? [],
     } = options;
+    const canChangeStatus = lockedByOther ? false : rawCanChangeStatus;
+    const canEditPermanent = lockedByOther ? false : rawCanEditPermanent;
+    const canEditDrafts = lockedByOther ? false : rawCanEditDrafts;
     view.editor?.destroy();
     view.card = card;
     view.data = data;
@@ -1558,6 +1590,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       },
     });
     if (current === view) {
+      paintLockBanner(view);
       paintHeader(view);
       scannerReadyBadge.hidden = !Boolean(view.editor?.isAdmin);
       paintBody(view);
@@ -1582,10 +1615,22 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       dialog.setAttribute("aria-busy", "true");
     }
     try {
-      const response = await fetch("/api/repairs/refresh", {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({ documentIds: [view.card.documentId], includeDetails: true }),
-      });
+      const lockPromise = view.lockSession
+        ? Promise.resolve(view.lockSession)
+        : acquireDocumentLock({ documentType: "workOrder", documentId: view.card.documentId });
+      const [response, lockSession] = await Promise.all([
+        fetch("/api/repairs/refresh", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({ documentIds: [view.card.documentId], includeDetails: true }),
+        }),
+        lockPromise,
+      ]);
+      if (!isViewAlive(view)) {
+        if (!view.lockSession) lockSession.release();
+        return;
+      }
+      view.lockSession = lockSession;
+      if (current === view) paintLockBanner(view);
       if (response.status === 404) throw new Error("Заказ-наряд больше недоступен.");
       if (!response.ok) throw new Error((await response.json()).message);
       let { refresh } = await response.json();
@@ -1647,12 +1692,23 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       dialog.setAttribute("aria-busy", "true");
     }
     try {
-      const response = await fetch(`/api/repairs/open-orders/${encodeURIComponent(view.card.documentId)}`, {
-        cache: "no-store",
-        signal,
-      });
+      const lockPromise = view.lockSession
+        ? Promise.resolve(view.lockSession)
+        : acquireDocumentLock({ documentType: "customerOrder", documentId: view.card.documentId });
+      const [response, lockSession] = await Promise.all([
+        fetch(`/api/repairs/open-orders/${encodeURIComponent(view.card.documentId)}`, {
+          cache: "no-store",
+          signal,
+        }),
+        lockPromise,
+      ]);
       const payload = await response.json().catch(() => null);
-      if (!isViewAlive(view)) return;
+      if (!isViewAlive(view)) {
+        if (!view.lockSession) lockSession.release();
+        return;
+      }
+      view.lockSession = lockSession;
+      if (current === view) paintLockBanner(view);
       if (!response.ok) {
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить заказ покупателя.");
       }
@@ -1693,6 +1749,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!view) return;
     view.editor?.destroy();
     view.controller.abort();
+    view.lockSession?.release();
+    view.lockSession = null;
     cancel(view.route);
     view.route = undefined;
   };
@@ -1703,6 +1761,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     summary.replaceChildren();
     saveBar.replaceChildren();
     saveBar.hidden = true;
+    lockHost.replaceChildren();
+    lockHost.hidden = true;
+    applyDocumentLockState(dialog, false);
     statusCurrent.textContent = "";
     statusCurrent.hidden = true;
     scannerReadyBadge.hidden = true;
@@ -1751,6 +1812,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     statusFeedback.textContent = "";
     delete statusFeedback.dataset.tone;
     if (view.data) {
+      paintLockBanner(view);
       paintHeader(view);
       scannerReadyBadge.hidden = !Boolean(view.editor?.isAdmin);
       paintBody(view);

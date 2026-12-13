@@ -846,6 +846,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #purchasing-function,
   html.desktop-workspace #receipts-function,
   html.desktop-workspace #inventory-function,
+  html.desktop-workspace #rmk-function,
   html.desktop-workspace #brands-function,
   html.desktop-workspace #customers-function,
   html.desktop-workspace #repairs-function,

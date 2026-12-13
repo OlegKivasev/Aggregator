@@ -12,7 +12,8 @@ import {
   compareGridValues,
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
-} from "./onec-ui-kit.js?v=dg-kit-8";
+  acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
+} from "./onec-ui-kit.js?v=dg-kit-9";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -1023,6 +1024,9 @@ export function bootstrapInventory(section) {
     let dirty = false;
     let saving = false;
     let destroyed = false;
+    let lockSession = null;
+    let lockedByOther = false;
+    let lockBannerEl = null;
 
     let rows = [];
     let rowUidSeq = 1;
@@ -1899,6 +1903,7 @@ export function bootstrapInventory(section) {
           cb.type = "checkbox";
           cb.className = "dg-inv-agreed-cb";
           cb.checked = Boolean(row.agreed);
+          cb.disabled = lockedByOther;
           cb.title = "Согласованность";
           td.append(cb);
         } else if (col.key === "deviation") {
@@ -2173,6 +2178,10 @@ export function bootstrapInventory(section) {
         const row = rowByUid.get(Number(tr.dataset.rowUid));
         if (!row) return;
         if (e.target.classList.contains("dg-inv-agreed-cb")) {
+          if (lockedByOther) {
+            e.target.checked = Boolean(row.agreed);
+            return;
+          }
           const idxBefore = cachedVisibleRows.indexOf(row);
           const nextUid = idxBefore >= 0 ? (cachedVisibleRows[idxBefore + 1]?._uid ?? cachedVisibleRows[idxBefore - 1]?._uid ?? 0) : 0;
           row.agreed = e.target.checked;
@@ -2228,7 +2237,7 @@ export function bootstrapInventory(section) {
         const td = e.target.closest("td[data-col]");
         if (!td) return;
         const col = td.dataset.col;
-        if (col === "qty" || col === "price" || col === "sum") {
+        if (!lockedByOther && (col === "qty" || col === "price" || col === "sum")) {
           openCellEditor(td, row, col);
         } else if ((col === "article" || col === "barcode") && td.textContent.trim()) {
           void copyText(td.textContent.trim()).then((ok) => {
@@ -2311,7 +2320,7 @@ export function bootstrapInventory(section) {
     }
 
     function deleteSelectedRows() {
-      if (!selectedRowUids.size) return;
+      if (lockedByOther || !selectedRowUids.size) return;
       rows = rows.filter((r) => !selectedRowUids.has(r._uid));
       selectedRowUids.clear();
       lastSelectedRowUid = 0;
@@ -2339,6 +2348,7 @@ export function bootstrapInventory(section) {
     }
 
     async function pasteRowsFromClipboard() {
+      if (lockedByOther) return;
       const clip = readSharedClipboard();
       if (!clip || clip.itemType !== "goods" || !clip.items?.length) return;
       const addedIndices = [];
@@ -3109,7 +3119,7 @@ export function bootstrapInventory(section) {
 
     // Always-active PC USB HID barcode scanner (when this inventory tab is active & visible)
     const hidScanner = createHidBarcodeScanner({
-      isActive: () => !destroyed && sectionActive && activeTabKey === key && !root.hidden && Boolean(doc),
+      isActive: () => !destroyed && !lockedByOther && sectionActive && activeTabKey === key && !root.hidden && Boolean(doc),
       searchInput: () => tableSearchInput,
       canScanWhenDialogOpen: () => false,
       onCancelSearchInput: (prevValue) => {
@@ -3258,12 +3268,55 @@ export function bootstrapInventory(section) {
         : "Доп. реквизиты и подписи";
     }
 
+    function syncLockUI() {
+      lockBannerEl?.remove();
+      lockBannerEl = null;
+      applyDocumentLockState(root, lockedByOther);
+      saveBtn.disabled = lockedByOther || saving;
+      saveCloseBtn.disabled = lockedByOther || saving;
+      autosaveToggleBtn.disabled = lockedByOther;
+      headerBox.inert = lockedByOther;
+      tblBar.inert = lockedByOther;
+      batchBar.inert = lockedByOther;
+      if (lockedByOther) {
+        if (autosaveTimer) { clearInterval(autosaveTimer); autosaveTimer = null; }
+        lockBannerEl = createDocumentLockBanner({
+          lockInfo: lockSession?.lock,
+          documentLabel: "Инвентаризация",
+          onRetry: async () => {
+            if (!lockSession) return;
+            const next = await lockSession.retry();
+            if (next.owned) {
+              lockedByOther = false;
+              await load(true);
+              showToast("Блокировка снята — можно редактировать.", "success", 3000);
+            }
+          },
+        });
+        toolbar.after(lockBannerEl);
+      }
+    }
+
     // --- Load Document from 1C ---
-    async function load() {
+    async function load(reuseExistingLock = false) {
       showToast("Загрузка инвентаризации из 1С…", "info", 0);
       try {
-        const res = await invApi({ operation: "get", documentId: docId });
-        if (destroyed) return;
+        const shouldLock = Boolean(docId) && !reuseExistingLock;
+        const [res, acquired] = shouldLock
+          ? await Promise.all([
+              invApi({ operation: "get", documentId: docId }),
+              acquireDocumentLock({ documentType: "inventory", documentId: docId }),
+            ])
+          : [await invApi({ operation: "get", documentId: docId }), null];
+        if (destroyed) {
+          acquired?.release();
+          return;
+        }
+        if (acquired) {
+          lockSession?.release();
+          lockSession = acquired;
+          lockedByOther = !acquired.owned;
+        }
         doc = res.document;
         docId = res.documentId || doc.id || "";
         docVersion = res.version || doc.version || "";
@@ -3287,9 +3340,10 @@ export function bootstrapInventory(section) {
 
         dirty = false;
         syncHeaderState();
+        syncLockUI();
         rebuildRowsGrid();
         showToast("", "info", 0);
-        restartAutosaveTimer();
+        if (!lockedByOther) restartAutosaveTimer();
         renderLocalTabStrip();
         notifyWorkspace();
       } catch (err) {
@@ -3299,7 +3353,7 @@ export function bootstrapInventory(section) {
 
     // --- Save Document to 1C (manual or 5-min autosave) ---
     async function saveDocument({ closeAfter = false, isAuto = false }) {
-      if (!doc || saving) return false;
+      if (!doc || saving || lockedByOther) return false;
       if (!doc.warehouseId || !doc.organizationId) {
         if (!isAuto) showToast("Заполните обязательные поля: Склад и Организация.", "error", 4000);
         return false;
@@ -3392,6 +3446,8 @@ export function bootstrapInventory(section) {
       clearTimeout(pendingMetricsTimer);
       if (virtScrollRaf) { cancelAnimationFrame(virtScrollRaf); virtScrollRaf = 0; }
       hidScanner.destroy();
+      lockSession?.release();
+      lockSession = null;
       document.removeEventListener("keydown", onDocKeydown);
       document.removeEventListener("click", onGlobalClickCloseMenus);
       window.removeEventListener("aggregator-clipboard-changed", onClipChanged);

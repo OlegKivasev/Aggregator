@@ -1,0 +1,917 @@
+/* Рабочее место кассира (РМК) — стиль 1С УНФ + дизайн-система Агрегатора */
+
+.rmk-section {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 110px);
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface, #fff);
+}
+
+.rmk-section[hidden] {
+  display: none !important;
+}
+
+/* Верхняя командная панель (скриншот 1) */
+.rmk-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dg-border, #d4dae3);
+  background: var(--dg-toolbar-bg, #f7f9fc);
+  flex-wrap: wrap;
+}
+
+.rmk-topbar__left,
+.rmk-topbar__right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rmk-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rmk-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dg-text, #1a2332);
+  margin: 0;
+}
+
+.rmk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rmk-badge--open {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.rmk-badge--closed {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.rmk-badge--warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.rmk-badge--return {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.rmk-badge--device {
+  background: #eff6ff;
+  color: #1e40af;
+  font-weight: 500;
+}
+
+.rmk-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--dg-border, #cbd5e1);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--dg-text, #1a2332);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.rmk-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.rmk-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rmk-btn--icon {
+  width: 32px;
+  padding: 0;
+}
+
+.rmk-btn--primary {
+  background: var(--dg-primary, #15803d);
+  border-color: var(--dg-primary, #15803d);
+  color: #fff;
+}
+
+.rmk-btn--primary:hover:not(:disabled) {
+  background: #166534;
+  border-color: #166534;
+}
+
+.rmk-btn--pay {
+  width: 100%;
+  height: 44px;
+  background: #facc15;
+  border-color: #eab308;
+  color: #1c1917;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.rmk-btn--pay:hover:not(:disabled) {
+  background: #eab308;
+  border-color: #ca8a04;
+}
+
+.rmk-btn--danger {
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.rmk-btn--danger:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #f87171;
+}
+
+/* Выпадающие меню Режим / Ещё */
+.rmk-dropdown {
+  position: relative;
+}
+
+.rmk-dropdown__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  min-width: 240px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rmk-dropdown__menu[hidden] {
+  display: none;
+}
+
+.rmk-dropdown__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dg-text, #1a2332);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rmk-dropdown__item:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.rmk-dropdown__item.is-active {
+  background: #ecfdf5;
+  color: #166534;
+  font-weight: 600;
+}
+
+.rmk-dropdown__item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rmk-dropdown__divider {
+  height: 1px;
+  margin: 4px 0;
+  background: #e2e8f0;
+}
+
+/* Уведомления / ошибки (неблокирующая полоса) */
+.rmk-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-bottom: 1px solid transparent;
+}
+
+.rmk-banner[hidden] {
+  display: none;
+}
+
+.rmk-banner--error {
+  background: #fef2f2;
+  color: #991b1b;
+  border-bottom-color: #fecaca;
+}
+
+.rmk-banner--warn {
+  background: #fffbeb;
+  color: #92400e;
+  border-bottom-color: #fde68a;
+}
+
+.rmk-banner--ok {
+  background: #f0fdf4;
+  color: #166534;
+  border-bottom-color: #bbf7d0;
+}
+
+/* Тело РМК */
+.rmk-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Пустой экран (скриншот 1) */
+.rmk-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 40px 20px;
+  text-align: center;
+  color: #475569;
+}
+
+.rmk-empty__cashier {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.rmk-empty__bag {
+  width: 82px;
+  height: 82px;
+  color: #15803d;
+}
+
+.rmk-empty__hint {
+  max-width: 340px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.rmk-empty__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+/* Экран каталога (скриншот 2) */
+.rmk-catalog {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.rmk-catalog__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #d4dae3;
+  background: #f8fafc;
+}
+
+.rmk-catalog__search {
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #94a3b8;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 14px;
+  background: #fff;
+}
+
+.rmk-catalog__search:focus {
+  outline: 2px solid #22c55e;
+  outline-offset: -1px;
+}
+
+.rmk-catalog__scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-height: 0;
+}
+
+.rmk-section table {
+  min-width: 0;
+}
+
+.rmk-catalog-table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rmk-catalog-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f1f5f9;
+  border-bottom: 1px solid #cbd5e1;
+  border-right: 1px solid #e2e8f0;
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.rmk-catalog-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #eef2f6;
+  border-right: 1px solid #f1f5f9;
+  vertical-align: middle;
+}
+
+.rmk-catalog-table tbody tr {
+  cursor: pointer;
+}
+
+.rmk-catalog-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.rmk-catalog-table tbody tr.is-selected {
+  background: var(--dg-selected-row, #fde68a);
+}
+
+.rmk-catalog-table td.num,
+.rmk-catalog-table th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rmk-catalog-table td.rmk-stock-cell {
+  white-space: nowrap;
+  text-align: center;
+  background: var(--stock-indication-bg, transparent);
+}
+
+.rmk-catalog__footer {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #64748b;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Основная рабочая область чека (скриншоты 3, 4, 6, 7) */
+.rmk-workspace {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.rmk-left {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid #cbd5e1;
+}
+
+/* Карточка выбранного товара / Скидка на чек (скриншоты 3, 6) */
+.rmk-item-editor {
+  padding: 12px 14px;
+  background: #edf7f1;
+  border-bottom: 1px solid #c7dfd0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rmk-item-editor--return {
+  background: #fef2f2;
+  border-bottom-color: #fecaca;
+}
+
+.rmk-item-editor__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rmk-item-editor__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.rmk-item-editor__meta {
+  font-size: 12px;
+  color: #475569;
+  font-style: italic;
+  margin-top: 2px;
+}
+
+.rmk-item-editor__controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rmk-field-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rmk-field-group__label {
+  font-size: 12px;
+  color: #475569;
+  margin-right: 2px;
+}
+
+.rmk-num-input {
+  width: 92px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rmk-num-input--qty {
+  width: 78px;
+  text-align: center;
+}
+
+.rmk-num-input:focus {
+  outline: 2px solid #22c55e;
+  outline-offset: -1px;
+}
+
+.rmk-toggle-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rmk-toggle-btn.is-active {
+  background: #15803d;
+  border-color: #15803d;
+  color: #fff;
+}
+
+/* Таблица товаров чека (скриншот 3) */
+.rmk-check-scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-height: 0;
+}
+
+.rmk-check-table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rmk-check-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f1f5f9;
+  border-bottom: 1px solid #cbd5e1;
+  border-right: 1px solid #e2e8f0;
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.rmk-check-table th.num,
+.rmk-check-table td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rmk-check-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #eef2f6;
+  vertical-align: middle;
+}
+
+.rmk-check-table tbody tr {
+  cursor: pointer;
+}
+
+.rmk-check-table tbody tr.is-selected {
+  background: var(--dg-selected-row, #fde68a);
+}
+
+.rmk-check-item__link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0f172a;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: normal;
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.rmk-check-item__link:hover {
+  color: #15803d;
+}
+
+.rmk-check-item__sub {
+  font-size: 11.5px;
+  color: #475569;
+  font-style: italic;
+  margin-top: 2px;
+}
+
+.rmk-check-item__cert {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Правая панель расчёта и оплаты (скриншоты 3, 4, 7) */
+.rmk-right {
+  width: 336px;
+  flex: 0 0 336px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #f5f2e9;
+  padding: 10px 12px;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.rmk-right__top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rmk-right__bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rmk-customer-btn {
+  width: 100%;
+  height: 36px;
+  justify-content: flex-start;
+  padding: 0 10px;
+  font-weight: 600;
+}
+
+.rmk-customer-btn__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rmk-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rmk-summary-row--total {
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+}
+
+.rmk-summary-row--change {
+  font-size: 18px;
+  font-weight: 700;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+
+.rmk-summary-row--sub {
+  font-size: 12px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.rmk-cash-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid #e2ddd0;
+}
+
+.rmk-cash-mode-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+/* Панель оплаты (скриншот 7) */
+.rmk-pay-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.rmk-pay-method-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rmk-pay-method-btn {
+  flex: 1 1 auto;
+  height: 36px;
+  justify-content: space-between;
+  padding: 0 12px;
+  font-weight: 600;
+}
+
+.rmk-pay-method-btn.is-active {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #14532d;
+}
+
+.rmk-pay-kbd {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.rmk-pay-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d6d3c8;
+}
+
+.rmk-pay-input-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.rmk-pay-input-row input {
+  width: 130px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rmk-quick-cash {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rmk-quick-cash button {
+  padding: 3px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #f8fafc;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rmk-quick-cash button:hover {
+  background: #e2e8f0;
+}
+
+/* Диалоги РМК (Контрагенты, Сертификаты, Куда пойдёт карта, Остатки после продажи, Возврат, Отчёты) */
+dialog.rmk-dialog {
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  max-width: min(860px, 94vw);
+  width: 100%;
+  max-height: 86vh;
+  overflow: hidden;
+  background: #fff;
+}
+
+dialog.rmk-dialog--compact {
+  max-width: min(460px, 94vw);
+}
+
+dialog.rmk-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.rmk-dialog__shell {
+  display: flex;
+  flex-direction: column;
+  max-height: 86vh;
+}
+
+.rmk-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.rmk-dialog__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.rmk-dialog__body {
+  padding: 12px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+dialog.rmk-dialog table {
+  width: 100%;
+  min-width: 0;
+}
+
+.rmk-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.rmk-card-dest-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.rmk-card-dest-btn {
+  height: 48px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.rmk-card-dest-btn.is-default {
+  background: #fef08a;
+  border-color: #eab308;
+}
+
+.rmk-stock-popover {
+  position: fixed;
+  z-index: 90;
+  min-width: 260px;
+  max-width: 380px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.2);
+  font-size: 12.5px;
+}
+
+.rmk-stock-popover[hidden] {
+  display: none;
+}
+
+.rmk-post-sale-note {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 13px;
+}
+
+/* Адаптив для планшетов и телефонов */
+@media (max-width: 960px) {
+  .rmk-workspace {
+    flex-direction: column;
+  }
+
+  .rmk-left {
+    border-right: 0;
+    border-bottom: 1px solid #cbd5e1;
+  }
+
+  .rmk-right {
+    width: 100%;
+    flex: 0 0 auto;
+  }
+}

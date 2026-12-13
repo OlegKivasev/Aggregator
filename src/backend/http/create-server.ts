@@ -59,6 +59,9 @@ import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
 import { serveSalesCertificates } from "./sales-certificates.ts";
+import { serveSalesRmk } from "./sales-rmk.ts";
+import { DocumentLockManager } from "../documents/document-lock-manager.ts";
+import { serveDocumentLocks } from "./document-locks.ts";
 import { serveCustomers } from "./customers.ts";
 import { serveSupplierCounterparties } from "./supplier-counterparties.ts";
 import { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
@@ -140,6 +143,7 @@ function requiredPermission(url: URL): UserPermission | "admin" | null {
   if (pathname.startsWith("/api/personnel/")) return "personnel";
   if (pathname === "/api/inventory/documents") return "admin";
   if (pathname.startsWith("/api/sales/")) return "sales";
+  if (pathname.startsWith("/api/document-locks")) return null;
   if (pathname === "/api/customers" || pathname.startsWith("/api/customers/")) return "customers";
   if (pathname.startsWith("/api/")) return "markup";
   return null;
@@ -278,6 +282,7 @@ export function createAggregatorServer({
   const supplierOrderNotes = new SupplierOrderNotes(getGarageDatabasePath());
   const supplierCounterparties = new SupplierCounterparties(getGarageDatabasePath());
   const importedSupplierOrders = new ImportedSupplierOrders(getGarageDatabasePath());
+  const documentLocks = new DocumentLockManager();
 
   const server = createServer(async (request, response) => {
     if (!request.url) {
@@ -354,6 +359,20 @@ export function createAggregatorServer({
           return Boolean(current && (current.isAdmin || current.permissions.includes("personnel")));
         },
         () => reportError({ operation: "personnel", category: "internal" }));
+      return;
+    }
+    if (url.pathname === "/api/sales/rmk") {
+      await serveSalesRmk(request, response, nomenclature, auth?.enabled ? readCurrentUser ?? (() => null) : undefined);
+      return;
+    }
+    if (await serveDocumentLocks(
+      request,
+      response,
+      url,
+      documentLocks,
+      auth?.enabled ? readCurrentUser ?? (() => null) : undefined,
+      (token) => nomenclature.authenticate(token),
+    )) {
       return;
     }
     if (url.pathname.startsWith("/api/sales/certificates")) {

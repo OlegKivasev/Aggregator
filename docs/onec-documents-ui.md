@@ -27,6 +27,7 @@
 | Форматирование чисел, сумм, процентов, дат | `money`, `qtyFmt`, `pctFmt`, `amount`, `localDate`, `localDay`, `monthStartDay`, `formatShortDate`, `formatLedgerDate` | `font-variant-numeric: tabular-nums` |
 | Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)`, `inventoryDeviationIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status`, `.dg-inv-dev-icon` |
 | Звуковое оповещение ошибки сканера | `playScanErrorSound()` | — |
+| Блокировка одновременного редактирования документа | `acquireDocumentLock({ documentType, documentId })`, `createDocumentLockBanner({ lockInfo, documentLabel, onRetry })`, `applyDocumentLockState(containerEl, locked)` | `.dg-doc-lock-banner`, `.dg-doc-lock-banner__pill`, `.is-doc-locked` |
 | Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |
 | Правая подвижная панель фильтров (без кнопки в тулбаре) | `createCollapsibleFilterRail({ storageKey, defaultWidth, minWidth, maxWidth, defaultOpen, ariaLabel })` | `.dg-rail-control`, `.dg-rail`, `.dg-rail__resize`, `.dg-rail-toggle` |
 | Правая группа тулбара (Поиск + иконка «Обновить») | `createToolbarSearch({ id, placeholder, ariaLabel, onInput, onClear })`, `createRefreshIconButton({ id, title, ariaLabel, onClick })` | `.dg-toolbar__right`, `.dg-search`, `.dg-btn--icon-only` |
@@ -95,6 +96,10 @@
   - Незаполненные обязательные поля шапки и обязательные числовые ячейки (`Цена`, `Закупочная цена`) подчёркиваются красным пунктиром (`.dg-required-empty`, `.dg-cell-required`).
   - Режим НДС переключается единым компонентом `createVatModeDropdown` из `onec-ui-kit.js` (синяя подчёркнутая ссылка `.dg-vat-toggle-link` справа в `.dg-doc-extra-bar`: `без НДС` / `НДС в сумме` / `НДС сверху`).
 - **Проведение vs Запись:** `Записать` только сохраняет документ; автопереносы в связанные документы и очереди расчёта цен выполняются только при проведении (`Провести`).
+- **Блокировка одновременного редактирования в обе стороны (1С ↔ Агрегатор — обязательное правило для каждого документа):**
+  - Единым центром учёта активных блокировок выступает сервер Агрегатора (`DocumentLockManager`: `/api/document-locks/*` для браузера и `/api/integration/1c/document-locks/*` с `Bearer`-авторизацией для 1С; in-memory TTL 45 с, автопродление каждые 15–20 с с `reacquireIfFree`, мгновенное снятие при закрытии вкладки/формы/браузера; `workOrder` и `customerOrder` нормализуются в одно пространство ключей `Документ.ЗаказПокупателя`).
+  - **В Агрегаторе:** при открытии любого существующего документа (`receipt`, `priceSet`, `inventory`, `supplierOrder`, `workOrder`, `customerOrder` и все будущие формы) параллельно с загрузкой документа из 1С вызывается `acquireDocumentLock({ documentType, documentId })` из `onec-ui-kit.js`. Если `owned === false`, документ открывается строго в режиме **«Только чтение»** с `applyDocumentLockState(el, true)` (`.is-doc-locked`) и верхним баннером `createDocumentLockBanner(...)` (`.dg-doc-lock-banner` с указанием ФИО, источника «в 1С» / «в другой вкладке» и кнопкой «Проверить снова»). В `destroy()` обязательно вызывается `lockSession?.release()`.
+  - **В 1С:** к формам всех редактируемых документов подключается `АС_БлокировкаДокументовСервер` (`ИнициализироватьБлокировкуФормы` в `ПриСозданииНаСервере`, продление каждые 20 с в `ПриОткрытии`, освобождение в `ПриЗакрытии`, динамический верхний баннер с красной надписью, кнопкой «Проверить снова» и `ЭтаФорма.ТолькоПросмотр = Истина` без правок `Form.xml`). При недоступности Агрегатора 1С не блокирует открытие формы (fail-open, таймаут 1–2 с).
 
 ---
 
@@ -116,7 +121,7 @@
   - Везде доступна кнопка перехода в **Карточку товара** (`↗`) и `F2` для быстрого редактирования (наименование, артикул, бренд, категория).
   - В подборе товаров показываются остатки (`Ост.: N` / `Нет`), первыми идут позиции с остатком.
   - В выборе заказов (`Заказ`) показываются только незавершённые заказы.
-- **Сканер штрихкодов:** USB HID сканер работает в фоне без плашки «Сканер готов» и без ввода штрихкода в активные поля `Цена`/`Кол-во`; кнопка сканера камерой видна **только на телефонах и планшетах**.
+- **Сканер штрихкодов и звуковой сигнал ошибки (обязательное правило):** USB HID сканер работает в фоне без плашки «Сканер готов» и без ввода штрихкода в активные поля `Цена`/`Кол-во`; кнопка сканера камерой видна **только на телефонах и планшетах**. При любом некорректном/ненайденном товаре или ошибке поиска по штрихкоду во **всех** разделах агрегатора (РМК, Инвентаризация, Приходные накладные, Заказ-наряды/Заказы покупателей, Заказы поставщикам, Номенклатура и любые новые формы) **обязательно** вызывать `playScanErrorSound()` из `onec-ui-kit.js` (двойной низкий звуковой сигнал ошибки в стиле 1С) совместно с неблокирующим визуальным сообщением, чтобы оператор сразу слышал ошибку без отрыва от сканера.
 - **Настройки пользователя:** ширины столбцов (`createDataGridTable`) и порядок колонок (`openColumnOrderDialog`) сохраняются per-user в `localStorage`.
 - **Единые цветовые маркеры:**
   - Остаток до поступления — розовый фон строки (`.is-had-stock`, `#ffe0e0`); остаток оригинала `О` — оранжевый (`#e67e00`), аналогов `З` — синий с подчёркиванием (`#005fa3`).

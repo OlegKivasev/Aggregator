@@ -1,4 +1,5 @@
 import { closeProductCardIfIdle, openProductCard } from "./product-card.js?v=dw-2";
+import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-8";
 
 const POLL_DELAYS_MS = [150, 250, 400, 650];
 
@@ -165,6 +166,7 @@ export function bootstrapNomenclatureLookup() {
         choices.scrollIntoView({ block: "nearest" });
       } else if (lookup.status === "not_found") {
         closeProductCardIfIdle();
+        playScanErrorSound();
         feedback("Товар с таким кодом в 1С не найден.");
         lookupStatus.scrollIntoView({ block: "nearest" });
       } else throw new Error(lookup.status === "expired" ? "1С не ответила вовремя. Повторите поиск." : "1С не смогла получить карточку товара. Проверьте настройки и повторите поиск.");
@@ -172,6 +174,7 @@ export function bootstrapNomenclatureLookup() {
     } catch (error) {
       if (attempt !== generation || !active) return;
       closeProductCardIfIdle();
+      playScanErrorSound();
       feedback(error?.name === "TimeoutError" || abort.signal.reason?.name === "TimeoutError" ? "1С не ответила вовремя. Повторите поиск."
         : error instanceof Error ? error.message : "Не удалось получить карточку товара.", "error");
       lookupStatus.scrollIntoView({ block: "nearest" });

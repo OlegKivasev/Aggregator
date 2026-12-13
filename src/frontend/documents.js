@@ -7,12 +7,13 @@ import {
   readSharedClipboard, writeSharedClipboard,
   localDate, localDay, monthStartDay, formatShortDate, formatLedgerDate,
   node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
-  postedStatusIcon, copyText, dgConfirmDialog,
+  postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableToolbar,
-} from "./onec-ui-kit.js?v=dg-kit-8";
+  acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
+} from "./onec-ui-kit.js?v=dg-kit-9";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
@@ -1481,15 +1482,23 @@ export function bootstrapReceipts(section) {
       const payload = documentId
         ? { operation: "get", documentId }
         : { operation: "list", ...query, offset: append ? offset : 0, ...(jumpTail ? { tail: true } : {}) };
-      const result = await api(true, payload, controller.signal);
-      if (controller.signal.aborted) return;
+      const [result, lockSession] = documentId
+        ? await Promise.all([
+            api(true, payload, controller.signal),
+            acquireDocumentLock({ documentType: "receipt", documentId }),
+          ])
+        : [await api(true, payload, controller.signal), null];
+      if (controller.signal.aborted) {
+        lockSession?.release();
+        return;
+      }
       if (!append) {
         status.textContent = "";
         delete status.dataset.tone;
       }
       if (documentId) {
         if (Array.isArray(result?.document?.rows)) goodsCache.set(documentId, result.document.rows);
-        edit(result);
+        edit(result, "", null, lockSession);
         return;
       }
       loaded = true;
@@ -1658,7 +1667,7 @@ export function bootstrapReceipts(section) {
   }
 
   // --- 7. Receipt Document Editor (1C Header + Work-Order-Style Goods Table + Multi-Tab + HID Scanner) ---
-  function edit(saved = {}, success = "", replaceTabKey = null) {
+  function edit(saved = {}, success = "", replaceTabKey = null, lockSession = null) {
     pending?.abort();
     pending = null;
     clearTimeout(timer);
@@ -1670,12 +1679,15 @@ export function bootstrapReceipts(section) {
       openTabs.get(replaceTabKey).destroy();
       openTabs.delete(replaceTabKey);
     } else if (!replaceTabKey && saved.documentId && openTabs.has(saved.documentId)) {
+      lockSession?.release();
       activateTab(saved.documentId);
       return;
     }
 
     let tabDirty = false;
     let tabScanner = null;
+    let lockHandedOff = false;
+    const lockedByOther = Boolean(lockSession && !lockSession.owned);
     const selectedRows = new Set();
     let selectedRowRef = null;
     let rowCtxActiveRow = null;
@@ -1708,6 +1720,9 @@ export function bootstrapReceipts(section) {
     };
     if (!Array.isArray(model.vatRates) || !model.vatRates.length) {
       model.vatRates = receiptDefaults?.vatRates || [];
+    }
+    if (lockedByOther) {
+      model.editable = false;
     }
     const findDefaultVatRate = () =>
       model.vatRates.find(v => !v.exempt && !v.calc && v.rate > 0)
@@ -2509,11 +2524,13 @@ export function bootstrapReceipts(section) {
               );
               scanMatchesBar.hidden = false;
             } else {
+              playScanErrorSound();
               message.textContent = `Товар со штрихкодом «${code}» не найден в 1С.`;
               message.dataset.tone = "error";
             }
           } catch (error) {
             if (form.isConnected) {
+              playScanErrorSound();
               message.textContent = error.message || "Ошибка поиска по штрихкоду.";
               message.dataset.tone = "error";
             }
@@ -3290,7 +3307,22 @@ export function bootstrapReceipts(section) {
     }
 
     fields.append(headerWrap, docSection, footer);
-    form.append(commands, priceAlertBar, message, fields, rowCtxMenu);
+    applyDocumentLockState(form, lockedByOther);
+    const lockBanner = lockedByOther
+      ? createDocumentLockBanner({
+          lockInfo: lockSession.lock,
+          documentLabel: "Приходная накладная",
+          onRetry: async () => {
+            const next = await lockSession.retry();
+            if (next.owned && saved.documentId) {
+              const fresh = await api(true, { operation: "get", documentId: saved.documentId });
+              lockHandedOff = true;
+              edit(fresh, "Блокировка снята — можно редактировать.", targetKey, lockSession);
+            }
+          },
+        })
+      : null;
+    form.append(commands, ...(lockBanner ? [lockBanner] : []), priceAlertBar, message, fields, rowCtxMenu);
     viewport.addEventListener("scroll", closeRowCtxMenu, { passive: true });
     form.oninput = form.onchange = event => {
       if (rowSearchCtrl.el.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
@@ -3351,7 +3383,8 @@ export function bootstrapReceipts(section) {
             status.dataset.tone = "success";
           }
         } else {
-          edit(result, (result.document.posted ? "Проведено в 1С" : "Записано в 1С") + orderSyncSuffix, targetKey);
+          lockHandedOff = true;
+          edit(result, (result.document.posted ? "Проведено в 1С" : "Записано в 1С") + orderSyncSuffix, targetKey, lockSession);
         }
       } catch (error) {
         form.inert = false;
@@ -3389,6 +3422,7 @@ export function bootstrapReceipts(section) {
         disarmScanner();
         detachEditorShortcuts();
         clearTimeout(lastScannedTimer);
+        if (!lockHandedOff) lockSession?.release();
       },
     };
     openTabs.set(targetKey, tabEntry);
@@ -3863,8 +3897,11 @@ export function bootstrapReceipts(section) {
       return;
     }
     try {
-      const prepared = await api(true, { operation: "pricePrepare", priceDocId, mode: "all" });
-      openPriceSettingTab(prepared);
+      const [prepared, lockSession] = await Promise.all([
+        api(true, { operation: "pricePrepare", priceDocId, mode: "all" }),
+        acquireDocumentLock({ documentType: "priceSet", documentId: priceDocId }),
+      ]);
+      openPriceSettingTab(prepared, "", null, lockSession);
     } catch (error) {
       await dgConfirmDialog({
         title: "Установка цен",
@@ -3875,26 +3912,32 @@ export function bootstrapReceipts(section) {
     }
   }
 
-  function openPriceSettingTab(prepared, success = "", replaceTabKey = null) {
+  function openPriceSettingTab(prepared, success = "", replaceTabKey = null, lockSession = null) {
     const pd = prepared.priceDoc;
-    if (!pd) return;
+    if (!pd) {
+      lockSession?.release();
+      return;
+    }
     const targetKey = prepared.priceDocId ? `price:${prepared.priceDocId}` : (replaceTabKey || `price-new:${++newTabSeq}`);
     if (replaceTabKey && openTabs.has(replaceTabKey)) {
       openTabs.get(replaceTabKey).destroy();
       openTabs.delete(replaceTabKey);
     } else if (!replaceTabKey && prepared.priceDocId && openTabs.has(targetKey)) {
+      lockSession?.release();
       activateTab(targetKey);
       return;
     }
 
-    let tabDirty = !prepared.priceDocId;
+    let lockHandedOff = false;
+    const lockedByOther = Boolean(lockSession && !lockSession.owned);
+    let tabDirty = !prepared.priceDocId && !lockedByOther;
     const model = {
       priceDocId: prepared.priceDocId || "",
       version: prepared.version || "",
       number: pd.number || "",
       date: pd.date || localDate(),
       posted: Boolean(pd.posted),
-      editable: pd.editable !== false,
+      editable: pd.editable !== false && !lockedByOther,
       comment: pd.comment || "",
       baseReceiptId: pd.baseReceiptId || "",
       baseReceiptTitle: pd.baseReceiptTitle || "",
@@ -4465,7 +4508,22 @@ export function bootstrapReceipts(section) {
     }
 
     fields.append(headerWrap, docSection, footer);
-    form.append(commands, message, fields);
+    applyDocumentLockState(form, lockedByOther);
+    const lockBanner = lockedByOther
+      ? createDocumentLockBanner({
+          lockInfo: lockSession.lock,
+          documentLabel: "Установка цен",
+          onRetry: async () => {
+            const next = await lockSession.retry();
+            if (next.owned && model.priceDocId) {
+              const fresh = await api(true, { operation: "pricePrepare", priceDocId: model.priceDocId, mode: "all" });
+              lockHandedOff = true;
+              openPriceSettingTab(fresh, "Блокировка снята — можно редактировать.", targetKey, lockSession);
+            }
+          },
+        })
+      : null;
+    form.append(commands, ...(lockBanner ? [lockBanner] : []), message, fields);
     form.onsubmit = async (event) => {
       event.preventDefault();
       if (form.inert || !model.editable || !event.submitter) return;
@@ -4530,7 +4588,8 @@ export function bootstrapReceipts(section) {
           status.textContent = `Установка цен № ${result.priceDoc?.number || ""} проведена в 1С.`.trim();
           status.dataset.tone = "success";
         } else {
-          openPriceSettingTab(result, result.priceDoc?.posted ? "Установка цен проведена в 1С" : "Установка цен записана в 1С", targetKey);
+          lockHandedOff = true;
+          openPriceSettingTab(result, result.priceDoc?.posted ? "Установка цен проведена в 1С" : "Установка цен записана в 1С", targetKey, lockSession);
         }
       } catch (error) {
         form.inert = false;
@@ -4556,7 +4615,11 @@ export function bootstrapReceipts(section) {
       },
       activate: () => { document.addEventListener("keydown", onPriceDocKeyDown, true); },
       deactivate: () => { document.removeEventListener("keydown", onPriceDocKeyDown, true); closeActivePriceCell(true); },
-      destroy: () => { document.removeEventListener("keydown", onPriceDocKeyDown, true); closeActivePriceCell(true); },
+      destroy: () => {
+        document.removeEventListener("keydown", onPriceDocKeyDown, true);
+        closeActivePriceCell(true);
+        if (!lockHandedOff) lockSession?.release();
+      },
     };
     openTabs.set(targetKey, tabEntry);
     paintPriceTable();

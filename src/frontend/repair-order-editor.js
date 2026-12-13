@@ -1,4 +1,5 @@
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
+import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-8";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -3159,6 +3160,7 @@ export function createOrderEditorController({
         throw new Error(payload?.message || "Не удалось найти товар по штрихкоду в 1С.");
       }
       if (payload.items.length === 0) {
+        playScanErrorSound();
         clipboardFeedback = {
           tone: "warn",
           text: `Товар со штрихкодом «${barcode}» в базе 1С не найден.`,
@@ -3177,6 +3179,7 @@ export function createOrderEditorController({
       notify();
     } catch (error) {
       if (error?.name === "AbortError") return;
+      playScanErrorSound();
       clipboardFeedback = {
         tone: "error",
         text: error instanceof Error ? error.message : "Ошибка при поиске штрихкода.",

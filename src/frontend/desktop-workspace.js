@@ -182,6 +182,7 @@ const FUNCTION_META = {
   purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
+  rmk: { key: "rmk", title: "РМК (Касса)", tabButtonId: "rmk-function-tab", sectionId: "rmk-function", icon: "cart" },
   sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
   personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
@@ -319,6 +320,14 @@ const FORM_ITEMS = {
     icon: "customers",
     keywords: "покупатели клиенты контрагенты договоры история",
   },
+  "fn:rmk": {
+    id: "fn:rmk",
+    functionKey: "rmk",
+    title: "РМК (Касса)",
+    description: "Розничная продажа, возвраты, смены и отчёты о розничных продажах",
+    icon: "cart",
+    keywords: "рмк касса чек продажа возврат смена наличные карта сертификат сканер",
+  },
   "fn:sales": {
     id: "fn:sales",
     functionKey: "sales",
@@ -373,7 +382,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Продажи",
-        items: ["fn:customers", "fn:sales"],
+        items: ["fn:rmk", "fn:customers", "fn:sales"],
       },
       {
         title: "Товары и услуги",

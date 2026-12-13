@@ -35,6 +35,7 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.supplierOrders?.view === "updateProduct"
       || options?.supplierOrders?.view === "removeProduct"
       || options?.orderEdit?.action === "documents"
+      || options?.orderEdit?.action === "rmk"
       || options?.orderEdit?.action === "applyAdminChanges"
       || options?.orderEdit?.action === "saveDrafts"
       || options?.orderEdit?.action === "createWork" ? splitProductTtl
@@ -54,6 +55,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const headerEdit = options?.orderEdit?.action === "headerOptions"
     || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
   const edit = options?.orderEdit;
+  if (edit?.action === "rmk") return 41;
   if (edit?.action === "inventory") return 40;
   if (edit?.action === "documents" && edit.operation === "batchAction") return 39;
   if (edit?.action === "documents" || edit?.action === "applyAdminChanges" &&

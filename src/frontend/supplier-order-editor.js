@@ -32,6 +32,7 @@ import {
   svgIcon,
   BOX_ICON_PATHS,
   ICONS,
+  playScanErrorSound,
   copyText,
   createContextMenu,
   createDataGridTable,
@@ -41,7 +42,9 @@ import {
   createClipboardButtons,
   createTableSectionTabs,
   createTableToolbar,
-} from "./onec-ui-kit.js?v=dg-kit-8";
+  createDocumentLockBanner,
+  applyDocumentLockState,
+} from "./onec-ui-kit.js?v=dg-kit-9";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -193,6 +196,8 @@ export function createSupplierOrderTab({
   tabKey,
   initialOrder,
   newTemplate,
+  lockSession = null,
+  onReloadWithLock,
   noteEditor,
   productPricing,
   onBackToList,
@@ -231,6 +236,7 @@ export function createSupplierOrderTab({
     replacementCardProofs: p.replacementCardProofs || null,
   });
 
+  const lockedByOther = Boolean(lockSession && !lockSession.owned);
   const model = {
     id: initialOrder?.id || "",
     version: initialOrder?.version || "",
@@ -238,7 +244,7 @@ export function createSupplierOrderTab({
     date: initialOrder?.date || newTemplate?.date || localDate(),
     posted: Boolean(initialOrder?.posted),
     deletionMark: Boolean(initialOrder?.deletionMark),
-    editable: initialOrder ? initialOrder.editable !== false : true,
+    editable: (initialOrder ? initialOrder.editable !== false : true) && !lockedByOther,
     market: Boolean(initialOrder?.market),
     stateId: initialOrder?.stateId || newTemplate?.stateId || "",
     state: initialOrder?.state || newTemplate?.state || "В работе",
@@ -1563,7 +1569,20 @@ export function createSupplierOrderTab({
   }
 
   workBody.append(sectionTabs.el, panelToolbar, editorScroll);
-  form.append(toolbar, feedback, headerCard, workBody, exportWrap, docFooter, rowCtx.el);
+  applyDocumentLockState(form, lockedByOther);
+  const lockBanner = lockedByOther
+    ? createDocumentLockBanner({
+        lockInfo: lockSession.lock,
+        documentLabel: "Заказ поставщику",
+        onRetry: async () => {
+          const next = await lockSession.retry();
+          if (next.owned && model.id && onReloadWithLock) {
+            await onReloadWithLock(model.id, lockSession);
+          }
+        },
+      })
+    : null;
+  form.append(toolbar, ...(lockBanner ? [lockBanner] : []), feedback, headerCard, workBody, exportWrap, docFooter, rowCtx.el);
 
   // --- 6. Save / Post to 1C ---
   async function saveOrder({ post = false, closeAfter = false } = {}) {
@@ -1701,6 +1720,7 @@ export function createSupplierOrderTab({
         barcode: true,
       });
       if (!items?.length) {
+        playScanErrorSound();
         setFeedback(`Товар по штрихкоду «${code}» не найден.`, "error");
         return;
       }
@@ -1716,6 +1736,7 @@ export function createSupplierOrderTab({
       }
       setFeedback(`Добавлен по штрихкоду: ${picked.name}`, "success");
     } catch (error) {
+      playScanErrorSound();
       setFeedback(error?.message || "Ошибка поиска штрихкода.", "error");
     }
   }
@@ -1788,9 +1809,10 @@ export function createSupplierOrderTab({
       baseMenu.hidden = true;
       vatDropdown.close();
     },
-    destroy() {
+    destroy({ keepLock = false } = {}) {
       this.deactivate();
       cancelBarcodeScanner?.();
+      if (!keepLock) lockSession?.release();
       window.removeEventListener("aggregator-clipboard-changed", onClipChange);
       document.removeEventListener("pointerdown", onDocPointer);
       document.removeEventListener("keydown", onDocKey);
