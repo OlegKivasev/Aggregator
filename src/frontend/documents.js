@@ -7,7 +7,7 @@ import {
   readSharedClipboard, writeSharedClipboard,
   localDate, localDay, monthStartDay, formatShortDate, formatLedgerDate,
   node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
-  postedStatusIcon, copyText, dgConfirmDialog,
+  postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
@@ -2509,11 +2509,13 @@ export function bootstrapReceipts(section) {
               );
               scanMatchesBar.hidden = false;
             } else {
+              playScanErrorSound();
               message.textContent = `Товар со штрихкодом «${code}» не найден в 1С.`;
               message.dataset.tone = "error";
             }
           } catch (error) {
             if (form.isConnected) {
+              playScanErrorSound();
               message.textContent = error.message || "Ошибка поиска по штрихкоду.";
               message.dataset.tone = "error";
             }

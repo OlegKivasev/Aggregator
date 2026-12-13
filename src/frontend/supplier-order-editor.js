@@ -32,6 +32,7 @@ import {
   svgIcon,
   BOX_ICON_PATHS,
   ICONS,
+  playScanErrorSound,
   copyText,
   createContextMenu,
   createDataGridTable,
@@ -1701,6 +1702,7 @@ export function createSupplierOrderTab({
         barcode: true,
       });
       if (!items?.length) {
+        playScanErrorSound();
         setFeedback(`Товар по штрихкоду «${code}» не найден.`, "error");
         return;
       }
@@ -1716,6 +1718,7 @@ export function createSupplierOrderTab({
       }
       setFeedback(`Добавлен по штрихкоду: ${picked.name}`, "success");
     } catch (error) {
+      playScanErrorSound();
       setFeedback(error?.message || "Ошибка поиска штрихкода.", "error");
     }
   }
