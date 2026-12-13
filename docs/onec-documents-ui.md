@@ -10,7 +10,7 @@
 - **Общая дизайн-система (единый источник стилей и токенов `--dg-*`, `.dg-*`):** [`src/frontend/documents.css`](../src/frontend/documents.css) (подключён глобально в `src/frontend/index.html`)
 - **Эталонное применение:** [`src/frontend/documents.js`](../src/frontend/documents.js) («Приходные накладные», «Связанные документы», «Установка цен»)
 
-Любое изменение оформления или поведения общего элемента (цвет выделения строки, шрифты, иконки проведения, ПКМ-меню, диалоги подтверждения, кнопки навигации списка, ресайз колонок, буфер обмена, настройка порядка колонок) вносится **только в `onec-ui-kit.js` и `documents.css`** — и автоматически применяется ко всем документам и спискам.
+Любое изменение оформления или поведения общего элемента (цвет выделения строки, шрифты, иконки проведения/поступления, сортировка по столбцам, выбор режима НДС, ПКМ-меню, диалоги подтверждения, кнопки навигации списка, ресайз колонок, буфер обмена, настройка порядка колонок) вносится **только в `onec-ui-kit.js` и `documents.css`** (с обязательным обновлением этого файла `docs/onec-documents-ui.md`) — и автоматически применяется ко всем документам и спискам. Если пользователь прислал правку или нашёл баг в конкретном документе, который относится к общему поведению UI Kit, агент обязан перенести исправление в общий UI Kit и обновить документацию, чтобы не наступать на те же грабли в следующих формах.
 
 > **Обязательный этап 0 — Согласование состава формы перед реализацией:**
 > Когда пользователь просит переделать или создать список или форму документа (особенно по скриншоту из 1С), агент **не начинает сразу писать код и план по догадкам**. Сначала агент обязан:
@@ -25,8 +25,9 @@
 | Задача | Экспорт из `onec-ui-kit.js` | CSS-классы из `documents.css` |
 |---|---|---|
 | Форматирование чисел, сумм, процентов, дат | `money`, `qtyFmt`, `pctFmt`, `amount`, `localDate`, `localDay`, `monthStartDay`, `formatShortDate`, `formatLedgerDate` | `font-variant-numeric: tabular-nums` |
-| Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)` | `.dg-icon`, `.dg-status-icon` (`.is-posted`, `.is-draft`, `.is-deleted`) |
-| Таблица с сохранением ширин колонок | `createDataGridTable(tableId, columns, extraClass)`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer` |
+| Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status` |
+| Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |
+| Переключатель режима НДС (1С) | `createVatModeDropdown({ getState, onChange })` | `.dg-vat-dropdown`, `.dg-vat-toggle-link`, `.dg-vat-menu` |
 | ПКМ-меню (списки, строки, связанные док.) | `createContextMenu()` → `{ el, open(event, items), close(), isOpen() }` | `.dg-ctx-menu`, `.dg-ctx-menu__item`, `.dg-ctx-menu__divider` |
 | Диалоги подтверждения / предупреждения | `dgConfirmDialog({ title, text, confirmLabel, cancelLabel, danger, alertOnly })` | `.dg-confirm-dialog` |
 | Блок 4 кнопок навигации списка (1С) | `createListNavCluster({ onTop, onUp, onDown, onEnd })` | `.dg-nav-cluster`, `.dg-nav-btn` |
