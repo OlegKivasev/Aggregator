@@ -11,7 +11,8 @@ import {
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues,
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
-} from "./onec-ui-kit.js?v=dg-kit-6";
+  createTableActionButton, createClipboardButtons, createTableToolbar,
+} from "./onec-ui-kit.js?v=dg-kit-7";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -1382,52 +1383,48 @@ export function bootstrapInventory(section) {
     headerBox.append(mainRow, extraDetails);
 
     // --- Table Command Bar (all green-highlighted buttons + Filter funnel + local search) ---
-    const tblBar = node("div", undefined, "dg-subtoolbar dg-inv-tblbar");
-
     // 1. Добавить
-    const addRowBtn = node("button", undefined, "dg-btn dg-btn--primary dg-btn--sm");
-    addRowBtn.type = "button";
-    addRowBtn.append(svgIcon(ICONS.plus, "dg-icon"), node("span", "Добавить"));
-    addRowBtn.onclick = () => openAddProductDialog();
+    const addRowBtn = createTableActionButton({
+      label: "Добавить",
+      icon: ICONS.plus,
+      variant: "primary",
+      onClick: () => openAddProductDialog(),
+    });
 
     // 2. Поиск по штрихкоду (F7)
-    const barcodeBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--sm");
-    barcodeBtn.type = "button";
-    barcodeBtn.title = "Поиск по штрихкоду (F7). USB-сканер также работает автоматически.";
-    barcodeBtn.append(svgIcon(ICONS.barcode, "dg-icon"));
-    barcodeBtn.onclick = () => openManualBarcodeDialog();
+    const barcodeBtn = createTableActionButton({
+      icon: ICONS.barcode,
+      variant: "outline",
+      iconOnly: true,
+      title: "Поиск по штрихкоду (F7). USB-сканер также работает автоматически.",
+      ariaLabel: "Поиск по штрихкоду",
+      onClick: () => openManualBarcodeDialog(),
+    });
 
-    // 3. Копировать / Вставить строки (shared clipboard)
-    const clipGroup = node("div", undefined, "dg-btn-group");
-    const copyRowsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--sm dg-clip-btn");
-    copyRowsBtn.type = "button";
-    copyRowsBtn.title = "Копировать выделенные строки (Ctrl+Alt+C)";
-    copyRowsBtn.append(svgIcon(ICONS.copy, "dg-icon"));
-    copyRowsBtn.onclick = () => copySelectedRowsToClipboard();
-
-    const pasteRowsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--sm dg-clip-btn");
-    pasteRowsBtn.type = "button";
-    pasteRowsBtn.title = "Вставить строки из буфера (Ctrl+Alt+V)";
-    const pasteBadge = node("span", "", "dg-clip-badge");
-    pasteBadge.hidden = true;
-    pasteRowsBtn.append(svgIcon(ICONS.paste, "dg-icon"), pasteBadge);
-    pasteRowsBtn.onclick = () => { void pasteRowsFromClipboard(); };
-    clipGroup.append(copyRowsBtn, pasteRowsBtn);
+    // 3. Копировать / Вставить строки (unified shared clipboard buttons on left side)
+    const clipCtrl = createClipboardButtons({
+      copyTitle: "Копировать выделенные строки (Ctrl+Alt+C)",
+      pasteTitle: "Вставить строки из буфера (Ctrl+Alt+V)",
+      copyAriaLabel: "Копировать строки",
+      pasteAriaLabel: "Вставить строки",
+      onCopy: () => copySelectedRowsToClipboard(),
+      onPaste: () => { void pasteRowsFromClipboard(); },
+    });
 
     const syncClipboardBadge = () => {
       const clip = readSharedClipboard();
       const cnt = clip?.itemType === "goods" ? clip.items.length : 0;
-      pasteBadge.textContent = cnt ? String(cnt) : "";
-      pasteBadge.hidden = !cnt;
-      pasteRowsBtn.disabled = !cnt;
+      clipCtrl.setPasteState({ count: cnt, disabled: !cnt });
     };
     syncClipboardBadge();
 
     // 4. Заполнить ▾
     const fillDrop = node("div", undefined, "dg-dropdown");
-    const fillBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--sm");
-    fillBtn.type = "button";
-    fillBtn.append(node("span", "Заполнить"), svgIcon(ICONS.chevronDown, "dg-icon dg-icon--xs"));
+    const fillBtn = createTableActionButton({
+      label: "Заполнить",
+      trailingIcon: ICONS.chevronDown,
+      variant: "outline",
+    });
     const fillMenu = node("div", undefined, "dg-dropdown__menu");
     fillMenu.hidden = true;
 
@@ -1449,18 +1446,21 @@ export function bootstrapInventory(section) {
     fillDrop.append(fillBtn, fillMenu);
 
     // 5. Изменить (group row modification panel, 1-to-1 with 1C + extension)
-    const editRowsBtn = node("button", "Изменить", "dg-btn dg-btn--outline dg-btn--sm");
-    editRowsBtn.type = "button";
-    editRowsBtn.onclick = () => toggleBatchEditMode(!batchMode);
+    const editRowsBtn = createTableActionButton({
+      label: "Изменить",
+      icon: ICONS.pencil,
+      variant: "outline",
+      onClick: () => toggleBatchEditMode(!batchMode),
+    });
 
     // 6. Фильтр-воронка ▽ ▾ (all 8 filters 1-to-1 with extension)
     const filterDrop = node("div", undefined, "dg-dropdown");
-    const filterBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--sm");
+    const filterBtn = node("button", undefined, "dg-btn dg-btn--outline");
     filterBtn.type = "button";
     filterBtn.title = "Фильтр строк таблицы (как в расширении 1С)";
     const filterBtnBadge = node("span", "", "dg-inv-filter-count");
     filterBtnBadge.hidden = true;
-    filterBtn.append(svgIcon(ICONS.filter, "dg-icon"), filterBtnBadge, svgIcon(ICONS.chevronDown, "dg-icon dg-icon--xs"));
+    filterBtn.append(svgIcon(ICONS.filter, "dg-btn__icon"), filterBtnBadge, svgIcon(ICONS.chevronDown, "dg-icon dg-icon--xs"));
     const filterMenu = node("div", undefined, "dg-dropdown__menu dg-inv-filter-menu");
     filterMenu.hidden = true;
 
@@ -1498,48 +1498,57 @@ export function bootstrapInventory(section) {
 
     // Refresh live metrics button (icon-only, placed right of table search)
     const refreshMetricsBtn = createRefreshIconButton({
-      className: "dg-btn--sm",
       title: "Обновить расчётные колонки (В активных заказах, Расход после инв., Остаток сейчас)",
       ariaLabel: "Обновить расчётные колонки",
       onClick: () => { void refreshLiveMetrics(false); },
     });
 
-    // Local table search (<1 ms)
-    const tableSearchInput = node("input", undefined, "dg-search-input dg-inv-tbl-search");
-    tableSearchInput.type = "search";
-    tableSearchInput.placeholder = "Поиск по товарам, артикулу, ШК…";
-    tableSearchInput.oninput = () => {
-      localSearch = tableSearchInput.value.trim();
-      renderRowsTable();
-    };
+    // Local table search (<1 ms, placed on the right side of the toolbar)
+    const tableSearchCtrl = createToolbarSearch({
+      placeholder: "Поиск по товарам, артикулу, ШК…",
+      ariaLabel: "Поиск по товарам в инвентаризации",
+      className: "dg-inv-tbl-search",
+      onInput: (val) => {
+        localSearch = val.trim();
+        renderRowsTable();
+      },
+      onClear: () => {
+        localSearch = "";
+        renderRowsTable();
+      },
+    });
+    const tableSearchInput = tableSearchCtrl.input;
 
     // Column settings button
-    const colSettingsBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--sm");
-    colSettingsBtn.type = "button";
-    colSettingsBtn.title = "Настроить порядок и видимость колонок";
-    colSettingsBtn.append(svgIcon(ICONS.columns, "dg-icon"));
-    colSettingsBtn.onclick = () => {
-      const items = colPrefs.order.map((id) => DEFAULT_ROW_COLUMNS.find((c) => c.id === id)).filter(Boolean);
-      openColumnOrderDialog({
-        title: "Колонки таблицы «Запасы»",
-        items,
-        defaultItems: DEFAULT_ROW_COLUMNS,
-        hiddenIds: colPrefs.hidden,
-        onApply: (newOrder, newHidden) => {
-          colPrefs = { order: newOrder.map((x) => x.id), hidden: newHidden };
-          saveRowColumnPrefs(colPrefs);
-          rebuildRowsGrid();
-        },
-      });
-    };
+    const colSettingsBtn = createTableActionButton({
+      icon: ICONS.columns,
+      variant: "outline",
+      iconOnly: true,
+      title: "Настроить порядок и видимость колонок",
+      ariaLabel: "Настроить колонки",
+      onClick: () => {
+        const items = colPrefs.order.map((id) => DEFAULT_ROW_COLUMNS.find((c) => c.id === id)).filter(Boolean);
+        openColumnOrderDialog({
+          title: "Колонки таблицы «Запасы»",
+          items,
+          defaultItems: DEFAULT_ROW_COLUMNS,
+          hiddenIds: colPrefs.hidden,
+          onApply: (newOrder, newHidden) => {
+            colPrefs = { order: newOrder.map((x) => x.id), hidden: newHidden };
+            saveRowColumnPrefs(colPrefs);
+            rebuildRowsGrid();
+          },
+        });
+      },
+    });
 
     const rowsCounterBadge = node("span", "Запасы (0)", "dg-inv-rows-badge");
 
-    const tblLeft = node("div", undefined, "dg-toolbar__group");
-    tblLeft.append(rowsCounterBadge, addRowBtn, barcodeBtn, clipGroup, fillDrop, editRowsBtn, filterDrop);
-    const tblRight = node("div", undefined, "dg-toolbar__group dg-toolbar__group--right");
-    tblRight.append(tableSearchInput, refreshMetricsBtn, colSettingsBtn);
-    tblBar.append(tblLeft, tblRight);
+    const tblBar = createTableToolbar({
+      className: "dg-inv-tblbar",
+      left: [rowsCounterBadge, addRowBtn, barcodeBtn, clipCtrl.el, fillDrop, editRowsBtn, filterDrop],
+      right: [tableSearchCtrl.el, refreshMetricsBtn, colSettingsBtn],
+    }).el;
 
     // --- Group Row Modification Bar (shown when Изменить clicked, 1-to-1 with 1C) ---
     const batchBar = node("div", undefined, "dg-inv-batch-bar");

@@ -319,6 +319,24 @@ test("Приходные накладные, создание заказов и 
     assert.equal(nativeDialogs.length, 0);
     await page.locator(".dg-confirm-dialog").getByRole("button", { name: "Остаться" }).click();
     await page.locator(".dg-confirm-dialog[open]").waitFor({ state: "detached" });
+    // Unified UI Kit table toolbar: Добавить + Копировать/Вставить are on the LEFT with equal 30px height, search is on the RIGHT
+    const receiptToolbarCheck = await form.evaluate((el) => {
+      const bar = el.querySelector(".dg-panel-toolbar");
+      const addBtn = bar.querySelector(".dg-doc-add-btn");
+      const copyBtn = bar.querySelector('button[aria-label="Копировать строки"]');
+      const pasteBtn = bar.querySelector('button[aria-label="Вставить строки"]');
+      const searchEl = bar.querySelector(".dg-search");
+      const a = addBtn.getBoundingClientRect();
+      const c = copyBtn.getBoundingClientRect();
+      const p = pasteBtn.getBoundingClientRect();
+      const s = searchEl.getBoundingClientRect();
+      return {
+        heights: [Math.round(a.height), Math.round(c.height), Math.round(p.height)],
+        actionsLeftOfSearch: a.right < s.left && c.right < s.left && p.right < s.left,
+      };
+    });
+    assert.deepEqual(receiptToolbarCheck.heights, [30, 30, 30], "Receipt table toolbar buttons must share uniform 30px height");
+    assert.equal(receiptToolbarCheck.actionsLeftOfSearch, true, "Add/Copy/Paste buttons must sit on the left side of the table");
     // + Добавить товар inserts inline picker row inside table
     await form.getByRole("button", { name: "+ Добавить товар" }).click();
     await form.locator(".dg-inline-add-row input").waitFor();

@@ -36,7 +36,10 @@ import {
   createDataGridTable,
   compareGridValues,
   createVatModeDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-6";
+  createTableActionButton,
+  createClipboardButtons,
+  createTableToolbar,
+} from "./onec-ui-kit.js?v=dg-kit-7";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -616,20 +619,23 @@ export function createSupplierOrderTab({
 
   // --- 3. Goods Section (1C Click-to-Edit Table with ALL 1C columns + Cancel checkbox) ---
   const workBody = node("div", undefined, "dg-doc-body");
-  const panelToolbar = node("div", undefined, "dg-panel-toolbar");
-  const panelLeft = node("div", undefined, "dg-toolbar__left");
-  const panelRight = node("div", undefined, "dg-toolbar__right");
 
-  const addEmptyBtn = node("button", undefined, "dg-btn dg-btn--primary");
-  addEmptyBtn.type = "button";
-  addEmptyBtn.disabled = !model.editable;
-  addEmptyBtn.append(svgIcon(ICONS.plus, "dg-btn__icon"), node("span", "Добавить"));
+  const addEmptyBtn = createTableActionButton({
+    label: "Добавить",
+    icon: ICONS.plus,
+    variant: "primary",
+    disabled: !model.editable,
+  });
 
-  const quickCreateBtn = node("button", "+ Создать товар", "dg-btn dg-btn--ghost");
-  quickCreateBtn.type = "button";
-  quickCreateBtn.disabled = !model.editable;
+  const quickCreateBtn = createTableActionButton({
+    label: "Создать товар",
+    icon: ICONS.plus,
+    variant: "outline",
+    ariaLabel: "+ Создать товар",
+    disabled: !model.editable,
+  });
 
-  // Quick product search bar
+  // Quick product search bar (right side of table toolbar)
   const addBarWrap = node("div", undefined, "dg-doc-addbar");
   const quickPicker = createLookupPicker({
     model: { productId: "", product: "", get date() { return model.date; } },
@@ -644,61 +650,73 @@ export function createSupplierOrderTab({
   addBarWrap.append(quickPicker.wrap);
 
   // Mobile-only camera barcode scanner button (per 1C standard)
-  const camScanBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-mobile-scan-btn");
-  camScanBtn.type = "button";
-  camScanBtn.title = "Сканировать штрихкод камерой";
-  camScanBtn.setAttribute("aria-label", "Сканировать штрихкод камерой");
-  camScanBtn.disabled = !model.editable;
-  camScanBtn.append(svgIcon(ICONS.barcode, "dg-btn__icon"));
-  camScanBtn.onclick = async () => {
-    try {
-      const code = await openBarcodeScanner();
-      if (code) await handleBarcodeScan(code);
-    } catch { /* cancelled */ }
-  };
+  const camScanBtn = createTableActionButton({
+    icon: ICONS.barcode,
+    variant: "outline",
+    iconOnly: true,
+    title: "Сканировать штрихкод камерой",
+    ariaLabel: "Сканировать штрихкод камерой",
+    className: "dg-mobile-scan-btn",
+    disabled: !model.editable,
+    onClick: async () => {
+      try {
+        const code = await openBarcodeScanner();
+        if (code) await handleBarcodeScan(code);
+      } catch { /* cancelled */ }
+    },
+  });
 
-  // Shared cross-document clipboard Copy / Paste buttons
-  const copySelBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-clip-btn");
-  copySelBtn.type = "button";
-  copySelBtn.title = "Копировать выделенные строки (F9)";
-  copySelBtn.append(svgIcon(ICONS.copy, "dg-btn__icon"));
-
-  const pasteBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-clip-btn");
-  pasteBtn.type = "button";
-  pasteBtn.title = "Вставить строки из буфера";
-  pasteBtn.disabled = !model.editable;
-  const pasteBadge = node("span", "", "dg-clip-badge");
-  pasteBadge.hidden = true;
-  pasteBtn.append(svgIcon(ICONS.paste, "dg-btn__icon"), pasteBadge);
+  // Unified Copy / Paste buttons (always on the left side of the table)
+  const clipCtrl = createClipboardButtons({
+    copyTitle: "Копировать выделенные строки (F9)",
+    pasteTitle: "Вставить строки из буфера",
+    copyAriaLabel: "Копировать строки",
+    pasteAriaLabel: "Вставить строки",
+  });
+  const copySelBtn = clipCtrl.copyBtn;
+  const pasteBtn = clipCtrl.pasteBtn;
 
   const syncClipboardBtn = () => {
     const clip = readSharedClipboard();
     const count = clip?.itemType === "goods" ? clip.items.length : 0;
-    pasteBtn.disabled = !model.editable || count === 0;
-    pasteBtn.classList.toggle("is-active", count > 0);
-    pasteBadge.textContent = String(count);
-    pasteBadge.hidden = count === 0;
+    clipCtrl.setPasteState({
+      count,
+      disabled: !model.editable || count === 0,
+    });
   };
   syncClipboardBtn();
 
-  const moveUpBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-clip-btn");
-  moveUpBtn.type = "button";
-  moveUpBtn.title = "Переместить строку выше";
-  moveUpBtn.append(svgIcon(ICONS.arrowUp, "dg-btn__icon"));
+  const moveUpBtn = createTableActionButton({
+    icon: ICONS.arrowUp,
+    variant: "outline",
+    iconOnly: true,
+    title: "Переместить строку выше",
+    ariaLabel: "Переместить строку выше",
+    className: "dg-clip-btn",
+  });
 
-  const moveDownBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-clip-btn");
-  moveDownBtn.type = "button";
-  moveDownBtn.title = "Переместить строку ниже";
-  moveDownBtn.append(svgIcon(ICONS.arrowDown, "dg-btn__icon"));
+  const moveDownBtn = createTableActionButton({
+    icon: ICONS.arrowDown,
+    variant: "outline",
+    iconOnly: true,
+    title: "Переместить строку ниже",
+    ariaLabel: "Переместить строку ниже",
+    className: "dg-clip-btn",
+  });
 
-  const delRowBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-clip-btn");
-  delRowBtn.type = "button";
-  delRowBtn.title = "Удалить выделенные строки (Del)";
-  delRowBtn.append(svgIcon(ICONS.trash, "dg-btn__icon"));
+  const delRowBtn = createTableActionButton({
+    icon: ICONS.trash,
+    variant: "outline",
+    iconOnly: true,
+    title: "Удалить выделенные строки (Del)",
+    ariaLabel: "Удалить выделенные строки",
+    className: "dg-clip-btn",
+  });
 
-  panelLeft.append(addEmptyBtn, quickCreateBtn, camScanBtn);
-  panelRight.append(copySelBtn, pasteBtn, moveUpBtn, moveDownBtn, delRowBtn);
-  panelToolbar.append(panelLeft, addBarWrap, panelRight);
+  const panelToolbar = createTableToolbar({
+    left: [addEmptyBtn, quickCreateBtn, clipCtrl.el, moveUpBtn, moveDownBtn, delRowBtn, camScanBtn],
+    right: [addBarWrap],
+  }).el;
 
   // Table with ALL 1C columns from user's screenshot
   const editorScroll = node("div", undefined, "dg-scroll");

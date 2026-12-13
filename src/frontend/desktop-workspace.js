@@ -21,12 +21,12 @@ import {
   activateDesktopInventory,
   closeDesktopInventory,
   getDesktopInventories,
-} from "./inventory-ui.js?v=inv-3";
+} from "./inventory-ui.js?v=inv-4";
 import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
-} from "./supplier-orders-ui.js?v=dg-supplier-6";
+} from "./supplier-orders-ui.js?v=dg-supplier-7";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";

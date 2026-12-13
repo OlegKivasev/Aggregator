@@ -30,6 +30,7 @@
 | Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |
 | Правая подвижная панель фильтров (без кнопки в тулбаре) | `createCollapsibleFilterRail({ storageKey, defaultWidth, minWidth, maxWidth, defaultOpen, ariaLabel })` | `.dg-rail-control`, `.dg-rail`, `.dg-rail__resize`, `.dg-rail-toggle` |
 | Правая группа тулбара (Поиск + иконка «Обновить») | `createToolbarSearch({ id, placeholder, ariaLabel, onInput, onClear })`, `createRefreshIconButton({ id, title, ariaLabel, onClick })` | `.dg-toolbar__right`, `.dg-search`, `.dg-btn--icon-only` |
+| Командная панель таблицы (кнопки действий слева, поиск справа) | `createTableToolbar({ left, right, className })`, `createTableActionButton({ label, icon, variant, iconOnly, ... })`, `createClipboardButtons({ onCopy, onPaste, ... })` | `.dg-panel-toolbar`, `.dg-panel-toolbar__left`, `.dg-panel-toolbar__right`, `.dg-btn-group`, `.dg-clip-btn` |
 | Переключатель режима НДС (1С) | `createVatModeDropdown({ getState, onChange })` | `.dg-vat-dropdown`, `.dg-vat-toggle-link`, `.dg-vat-menu` |
 | ПКМ-меню (списки, строки, связанные док.) | `createContextMenu()` → `{ el, open(event, items), close(), isOpen() }` | `.dg-ctx-menu`, `.dg-ctx-menu__item`, `.dg-ctx-menu__divider` |
 | Диалоги подтверждения / предупреждения | `dgConfirmDialog({ title, text, confirmLabel, cancelLabel, danger, alertOnly })` | `.dg-confirm-dialog` |
@@ -101,7 +102,10 @@
 - **1С click-to-edit (0 лишних `<input>` в покое):** в обычном состоянии ячейки отображаются чистым текстом. Клик по редактируемой ячейке (`Наименование`, `Кол-во`, `Цена`, `Сумма`, `% НДС`, `% изм.`, `Цена новая`) открывает inline-редактор (`Enter` / `blur` фиксирует, `Esc` отменяет, `Tab` переходит к следующей ячейке).
 - **Связанные пересчёты:** редактирование `Сумма` пересчитывает `Цена`; в установке цен редактирование `% изм.` пересчитывает `Цена новая` и наоборот.
 - **Выделение и ПКМ по строкам:** клик / `Ctrl+Click` / `Shift+Click` (жёлтая подсветка); ПКМ-меню строки через `createContextMenu`: `Скопировать` (`F9`), `Удалить` (`Del`), `Переместить вверх/вниз` (`Ctrl+Shift+↑/↓`), `Переименовать` (`F2`), `Карточка товара`.
-- **Междокументный буфер:** кнопки «Копировать» и «Вставить» в тулбаре таблицы с общим `SHARED_CLIPBOARD_KEY` (`aggregator_order_clipboard_v1`) и синхронизацией по событию `aggregator-clipboard-changed`.
+- **Междокументный буфер и единая командная панель таблицы (`createTableToolbar`):**
+  - Все кнопки действий над строками таблицы (`Добавить`, `Изменить`, спаренные `Копировать` / `Вставить` через `createClipboardButtons`, `Заполнить`, `Фильтр`, `Порядок колонок`, перемещение/удаление строк) создаются через единые фабрики `createTableActionButton` + `createClipboardButtons` (одинаковая высота 30px, единые иконки `14px` и стиль) и **всегда располагаются по левую сторону таблицы** (`.dg-panel-toolbar__left`).
+  - Поиск по таблице (`createToolbarSearch`) и иконка обновления (`createRefreshIconButton`) — **всегда по правую сторону** (`.dg-panel-toolbar__right`).
+  - Кнопки «Копировать» и «Вставить» используют общий `SHARED_CLIPBOARD_KEY` (`aggregator_order_clipboard_v1`) с синхронизацией по событию `aggregator-clipboard-changed`.
 - **Номенклатура и заказы:**
   - Везде доступна кнопка перехода в **Карточку товара** (`↗`) и `F2` для быстрого редактирования (наименование, артикул, бренд, категория).
   - В подборе товаров показываются остатки (`Ост.: N` / `Нет`), первыми идут позиции с остатком.

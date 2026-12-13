@@ -898,6 +898,119 @@ export function createRefreshIconButton({
   return btn;
 }
 
+/**
+ * Unified action button for document table toolbars (Добавить, Изменить, Заполнить, etc.).
+ * Guarantees identical height (30px), icon size (14px), and visual style across all UI Kit tables.
+ */
+export function createTableActionButton({
+  label = "",
+  icon = null,
+  trailingIcon = null,
+  variant = "outline",
+  iconOnly = false,
+  title = "",
+  ariaLabel = "",
+  className = "",
+  disabled = false,
+  onClick,
+} = {}) {
+  const variantClass = variant === "primary"
+    ? "dg-btn--primary"
+    : variant === "ghost"
+      ? "dg-btn--ghost"
+      : "dg-btn--outline";
+  const cls = [
+    "dg-btn",
+    variantClass,
+    iconOnly ? "dg-btn--icon-only" : "",
+    className,
+  ].filter(Boolean).join(" ");
+  const btn = node("button", undefined, cls);
+  btn.type = "button";
+  btn.disabled = Boolean(disabled);
+  if (title) btn.title = title;
+  if (ariaLabel) btn.setAttribute("aria-label", ariaLabel);
+  if (icon) btn.append(svgIcon(icon, "dg-btn__icon"));
+  if (label && !iconOnly) btn.append(node("span", label, "dg-btn__label"));
+  if (trailingIcon) btn.append(svgIcon(trailingIcon, "dg-icon dg-icon--xs"));
+  if (typeof onClick === "function") btn.addEventListener("click", onClick);
+  return btn;
+}
+
+/**
+ * Unified paired Copy / Paste buttons for document table toolbars (placed on the left side of the table).
+ * Shares identical 30x30 button sizing, icons, border-radius grouping, and count badge across all documents.
+ */
+export function createClipboardButtons({
+  copyTitle = "Копировать выделенные строки (F9)",
+  pasteTitle = "Вставить строки из буфера обмена",
+  copyAriaLabel = "Копировать строки",
+  pasteAriaLabel = "Вставить строки",
+  onCopy,
+  onPaste,
+} = {}) {
+  const group = node("div", undefined, "dg-btn-group dg-clip-group");
+
+  const copyBtn = createTableActionButton({
+    icon: ICONS.copy,
+    variant: "outline",
+    iconOnly: true,
+    title: copyTitle,
+    ariaLabel: copyAriaLabel,
+    className: "dg-clip-btn",
+    onClick: onCopy,
+  });
+
+  const pasteBtn = createTableActionButton({
+    icon: ICONS.paste,
+    variant: "outline",
+    iconOnly: true,
+    title: pasteTitle,
+    ariaLabel: pasteAriaLabel,
+    className: "dg-clip-btn",
+    onClick: onPaste,
+  });
+  const pasteBadge = node("span", "", "dg-clip-badge");
+  pasteBadge.hidden = true;
+  pasteBtn.append(pasteBadge);
+
+  group.append(copyBtn, pasteBtn);
+
+  return {
+    el: group,
+    copyBtn,
+    pasteBtn,
+    pasteBadge,
+    setCopyActive(active, title) {
+      copyBtn.classList.toggle("is-active", Boolean(active));
+      if (title) copyBtn.title = title;
+    },
+    setPasteState({ count = 0, disabled = false, title = "" } = {}) {
+      const n = Number(count) || 0;
+      pasteBtn.disabled = Boolean(disabled);
+      pasteBtn.classList.toggle("is-active", !disabled && n > 0);
+      pasteBadge.textContent = n > 0 ? String(n) : "";
+      pasteBadge.hidden = n <= 0;
+      if (title) pasteBtn.title = title;
+    },
+  };
+}
+
+/**
+ * Unified document table command bar (.dg-panel-toolbar):
+ * - Left (.dg-panel-toolbar__left): ALL table action buttons (Добавить, Изменить, Копировать/Вставить, Заполнить, Фильтр, etc.)
+ * - Right (.dg-panel-toolbar__right): table search + icon-only refresh / column settings.
+ */
+export function createTableToolbar({ left = [], right = [], className = "" } = {}) {
+  const bar = node("div", undefined, `dg-panel-toolbar${className ? ` ${className}` : ""}`);
+  const leftGroup = node("div", undefined, "dg-panel-toolbar__left");
+  const rightGroup = node("div", undefined, "dg-panel-toolbar__right");
+  if (left.length) leftGroup.append(...left);
+  if (right.length) rightGroup.append(...right);
+  bar.append(leftGroup, rightGroup);
+  return { el: bar, left: leftGroup, right: rightGroup };
+}
+
 /** Unified right-aligned search control for UI Kit toolbars. */
 export function createToolbarSearch({
   id = "",

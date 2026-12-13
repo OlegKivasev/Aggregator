@@ -367,6 +367,27 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     });
     assert.deepEqual(docHeaderClip, [], `Document table column headers must not clip: ${JSON.stringify(docHeaderClip)}`);
 
+    // Verify unified UI Kit table toolbar: Добавить, Изменить, Копировать, Вставить have uniform 30px height & sit on the LEFT of the table
+    const invTblBarCheck = await page.evaluate(() => {
+      const bar = document.querySelector(".dg-inv-tblbar");
+      const addBtn = [...bar.querySelectorAll("button")].find((b) => b.textContent.trim() === "Добавить");
+      const editBtn = [...bar.querySelectorAll("button")].find((b) => b.textContent.trim() === "Изменить");
+      const copyBtn = bar.querySelector('button[aria-label="Копировать строки"]');
+      const pasteBtn = bar.querySelector('button[aria-label="Вставить строки"]');
+      const searchEl = bar.querySelector(".dg-search");
+      const a = addBtn.getBoundingClientRect();
+      const e = editBtn.getBoundingClientRect();
+      const c = copyBtn.getBoundingClientRect();
+      const p = pasteBtn.getBoundingClientRect();
+      const s = searchEl.getBoundingClientRect();
+      return {
+        heights: [Math.round(a.height), Math.round(e.height), Math.round(c.height), Math.round(p.height)],
+        actionsLeftOfSearch: a.right < s.left && e.right < s.left && c.right < s.left && p.right < s.left,
+      };
+    });
+    assert.deepEqual(invTblBarCheck.heights, [30, 30, 30, 30], "Inventory table action buttons must share uniform 30px height");
+    assert.equal(invTblBarCheck.actionsLeftOfSearch, true, "Add/Edit/Copy/Paste buttons must sit on the left side of the table");
+
     // Verify 1C conditional highlighting on 3 rows:
     // Row 1: surplus (11 vs 10) -> green qty, stale currentStock (9 vs 10) -> pink currentStock
     const row1QtyClass = await page.locator('.dg-inv-table tbody tr:nth-child(1) td[data-col="qty"]').getAttribute("class");
