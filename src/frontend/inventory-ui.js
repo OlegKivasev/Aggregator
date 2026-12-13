@@ -1503,16 +1503,24 @@ export function bootstrapInventory(section) {
       onClick: () => { void refreshLiveMetrics(false); },
     });
 
-    // Local table search (<1 ms, placed on the right side of the toolbar)
+    // Local table search (debounced 120ms so fast typing / scanner bursts never freeze main thread)
+    let tableSearchTimer = null;
     const tableSearchCtrl = createToolbarSearch({
       placeholder: "Поиск по товарам, артикулу, ШК…",
       ariaLabel: "Поиск по товарам в инвентаризации",
       className: "dg-inv-tbl-search",
       onInput: (val) => {
-        localSearch = val.trim();
-        renderRowsTable();
+        clearTimeout(tableSearchTimer);
+        const next = val.trim();
+        tableSearchTimer = setTimeout(() => {
+          if (localSearch === next) return;
+          localSearch = next;
+          renderRowsTable();
+        }, 120);
       },
       onClear: () => {
+        clearTimeout(tableSearchTimer);
+        if (!localSearch) return;
         localSearch = "";
         renderRowsTable();
       },
@@ -1646,6 +1654,62 @@ export function bootstrapInventory(section) {
     const tableWrap = node("div", undefined, "dg-scroll dg-doc-scroll dg-inv-table-wrap");
     let rowsGrid = null;
     let visibleColDefs = [];
+
+    // O(1) lookup indexes + Virtual Scroll state (renders only ~40-55 visible rows for 60 FPS on 3000+ rows)
+    const VIRTUAL_THRESHOLD = 80;
+    const VIRTUAL_ROW_H = 30;
+    const VIRTUAL_OVERSCAN = 10;
+    const rowByUid = new Map();
+    const rowsByBarcode = new Map();
+    const rowsByProductId = new Map();
+    const renderedTrByUid = new Map();
+    let cachedVisibleRows = [];
+    let virtStart = -1;
+    let virtEnd = -1;
+    let virtScrollRaf = 0;
+    const pendingMetricsUids = new Set();
+    let pendingMetricsTimer = null;
+
+    function indexRow(row) {
+      rowByUid.set(row._uid, row);
+      if (row.productId) {
+        let arr = rowsByProductId.get(row.productId);
+        if (!arr) {
+          arr = [];
+          rowsByProductId.set(row.productId, arr);
+        }
+        if (!arr.includes(row)) arr.push(row);
+      }
+      const addCode = (c) => {
+        const norm = typeof c === "string" ? c.trim() : "";
+        if (!norm) return;
+        let set = rowsByBarcode.get(norm);
+        if (!set) {
+          set = new Set();
+          rowsByBarcode.set(norm, set);
+        }
+        set.add(row);
+      };
+      if (row.barcode) addCode(row.barcode);
+      if (Array.isArray(row.barcodes)) {
+        for (const c of row.barcodes) addCode(c);
+      }
+    }
+
+    function rebuildRowIndexes() {
+      rowByUid.clear();
+      rowsByBarcode.clear();
+      rowsByProductId.clear();
+      for (const r of rows) indexRow(r);
+    }
+
+    tableWrap.addEventListener("scroll", () => {
+      if (cachedVisibleRows.length <= VIRTUAL_THRESHOLD || virtScrollRaf) return;
+      virtScrollRaf = requestAnimationFrame(() => {
+        virtScrollRaf = 0;
+        renderVirtualWindow(false);
+      });
+    }, { passive: true });
 
     const COL_SPEC = {
       mark: { key: "mark", label: "", width: 34, align: "center" },
@@ -1806,14 +1870,14 @@ export function bootstrapInventory(section) {
           nm.title = row.name || "";
           wrap.append(nm);
           if (row.productId) {
-            const cardBtn = productCardButton(
-              { id: row.productId, name: row.name || "", article: row.article || "" },
-              catalogueUrl({ id: row.productId }),
-            );
+            // Lightweight button with 0 per-row listeners (delegated click on tbody opens product card on demand)
+            const cardBtn = document.createElement("button");
+            cardBtn.type = "button";
+            cardBtn.dataset.openCard = "1";
             cardBtn.className = "dg-ed-open-card dg-inv-card-link";
             cardBtn.title = "Открыть карточку товара";
             cardBtn.setAttribute("aria-label", `Открыть карточку товара ${row.name || ""}`);
-            cardBtn.replaceChildren(svgIcon(ICONS.externalLink, "dg-icon dg-icon--xs"));
+            cardBtn.append(svgIcon(ICONS.externalLink, "dg-icon dg-icon--xs"));
             wrap.append(cardBtn);
           }
           td.append(wrap);
@@ -1883,51 +1947,142 @@ export function bootstrapInventory(section) {
       return tr;
     }
 
-    function patchSingleRowDom(row) {
-      if (!rowsGrid) return false;
-      const oldTr = rowsGrid.tbody.querySelector(`tr[data-row-uid="${row._uid}"]`);
-      if (!oldTr) return false;
-      const stillVisible = rowMatchesFilter(row, activeFilter) && rowMatchesSearch(row, localSearch);
-      if (!stillVisible) {
-        oldTr.remove();
-        syncFilterRibbon();
-        recalcTotals();
-        return false;
-      }
-      const nextTr = buildRowTr(row);
-      oldTr.replaceWith(nextTr);
-      recalcTotals();
-      syncFilterRibbon();
-      return true;
-    }
-
-    function renderRowsTable() {
+    function renderVirtualWindow(force = false) {
       if (!rowsGrid) return;
-      assignLineNumbers();
-      const visible = getFilteredRows();
-      const frag = document.createDocumentFragment();
-      if (!visible.length) {
+      const total = cachedVisibleRows.length;
+      if (!total) {
+        renderedTrByUid.clear();
+        virtStart = 0;
+        virtEnd = 0;
         const tr = document.createElement("tr");
         const td = document.createElement("td");
-        td.colSpan = visibleColDefs.length;
+        td.colSpan = visibleColDefs.length || 1;
         td.className = "dg-empty-cell";
         td.textContent = rows.length
           ? "Нет строк, соответствующих текущему фильтру или поиску."
           : "Таблица пуста. Нажмите «Заполнить», «Добавить» или отсканируйте штрихкод.";
         tr.append(td);
-        frag.append(tr);
-      } else {
-        for (const r of visible) frag.append(buildRowTr(r));
+        rowsGrid.tbody.replaceChildren(tr);
+        return;
       }
+
+      const useVirt = total > VIRTUAL_THRESHOLD;
+      let start = 0;
+      let end = total;
+      if (useVirt) {
+        const scrollTop = tableWrap.scrollTop || 0;
+        const viewH = tableWrap.clientHeight || 560;
+        start = Math.max(0, Math.floor(scrollTop / VIRTUAL_ROW_H) - VIRTUAL_OVERSCAN);
+        end = Math.min(total, Math.ceil((scrollTop + viewH) / VIRTUAL_ROW_H) + VIRTUAL_OVERSCAN);
+      }
+
+      if (!force && start === virtStart && end === virtEnd && renderedTrByUid.size > 0) {
+        return;
+      }
+      virtStart = start;
+      virtEnd = end;
+      renderedTrByUid.clear();
+
+      const frag = document.createDocumentFragment();
+      if (useVirt && start > 0) {
+        const topSp = document.createElement("tr");
+        topSp.className = "dg-virt-spacer";
+        topSp.setAttribute("aria-hidden", "true");
+        const td = document.createElement("td");
+        td.colSpan = visibleColDefs.length || 1;
+        td.style.height = `${start * VIRTUAL_ROW_H}px`;
+        topSp.append(td);
+        frag.append(topSp);
+      }
+
+      for (let i = start; i < end; i++) {
+        const r = cachedVisibleRows[i];
+        const tr = buildRowTr(r);
+        renderedTrByUid.set(r._uid, tr);
+        frag.append(tr);
+      }
+
+      if (useVirt && end < total) {
+        const botSp = document.createElement("tr");
+        botSp.className = "dg-virt-spacer";
+        botSp.setAttribute("aria-hidden", "true");
+        const td = document.createElement("td");
+        td.colSpan = visibleColDefs.length || 1;
+        td.style.height = `${(total - end) * VIRTUAL_ROW_H}px`;
+        botSp.append(td);
+        frag.append(botSp);
+      }
+
       rowsGrid.tbody.replaceChildren(frag);
+    }
+
+    function scrollToRowUid(uid, { flash = false } = {}) {
+      if (!rowsGrid) return null;
+      const idx = cachedVisibleRows.findIndex((r) => r._uid === uid);
+      if (idx < 0) return null;
+      if (cachedVisibleRows.length > VIRTUAL_THRESHOLD && (idx < virtStart || idx >= virtEnd)) {
+        const viewH = tableWrap.clientHeight || 520;
+        tableWrap.scrollTop = Math.max(0, idx * VIRTUAL_ROW_H - Math.floor(viewH / 2) + VIRTUAL_ROW_H);
+        renderVirtualWindow(true);
+      }
+      const tr = renderedTrByUid.get(uid) || rowsGrid.tbody.querySelector(`tr[data-row-uid="${uid}"]`);
+      if (tr) {
+        tr.scrollIntoView({ block: "nearest" });
+        if (flash) {
+          tr.classList.add("dg-inv-scan-flash");
+          setTimeout(() => tr.classList.remove("dg-inv-scan-flash"), 900);
+        }
+      }
+      return tr;
+    }
+
+    function patchSingleRowDom(row) {
+      if (!rowsGrid) return false;
+      const stillVisible = rowMatchesFilter(row, activeFilter) && rowMatchesSearch(row, localSearch);
+      const oldTr = renderedTrByUid.get(row._uid);
+      if (!stillVisible) {
+        const idx = cachedVisibleRows.indexOf(row);
+        if (idx >= 0) cachedVisibleRows.splice(idx, 1);
+        if (oldTr) {
+          renderedTrByUid.delete(row._uid);
+          if (cachedVisibleRows.length <= VIRTUAL_THRESHOLD) oldTr.remove();
+          else renderVirtualWindow(true);
+        }
+        syncFilterRibbon();
+        recalcTotals();
+        return false;
+      }
+      if (oldTr && oldTr.isConnected) {
+        const nextTr = buildRowTr(row);
+        oldTr.replaceWith(nextTr);
+        renderedTrByUid.set(row._uid, nextTr);
+        recalcTotals();
+        syncFilterRibbon();
+        return true;
+      }
+      // Row is visible in filter but currently outside virtual scroll viewport: no DOM rebuild needed
+      if (cachedVisibleRows.includes(row)) {
+        recalcTotals();
+        syncFilterRibbon();
+        return true;
+      }
+      return false;
+    }
+
+    function renderRowsTable() {
+      if (!rowsGrid) return;
+      assignLineNumbers();
+      rebuildRowIndexes();
+      cachedVisibleRows = getFilteredRows();
+      renderVirtualWindow(true);
       recalcTotals();
       syncFilterRibbon();
     }
 
     function syncRowSelectionDOM() {
       if (!rowsGrid) return;
-      for (const tr of rowsGrid.tbody.querySelectorAll("tr[data-row-uid]")) {
-        tr.classList.toggle("is-selected", selectedRowUids.has(Number(tr.dataset.rowUid)));
+      for (const [uid, tr] of renderedTrByUid) {
+        tr.classList.toggle("is-selected", selectedRowUids.has(uid));
       }
     }
 
@@ -1977,9 +2132,9 @@ export function bootstrapInventory(section) {
           selectedRowUids.add(nextFallbackUid);
           lastSelectedRowUid = nextFallbackUid;
           syncRowSelectionDOM();
-          rowsGrid.tbody.querySelector(`tr[data-row-uid="${nextFallbackUid}"]`)?.scrollIntoView({ block: "nearest" });
+          scrollToRowUid(nextFallbackUid);
         } else if (moveDir !== 0) {
-          const vis = getFilteredRows();
+          const vis = cachedVisibleRows;
           const curIdx = vis.findIndex((r) => r._uid === row._uid);
           const target = vis[curIdx + moveDir];
           if (target) {
@@ -1987,7 +2142,8 @@ export function bootstrapInventory(section) {
             selectedRowUids.add(target._uid);
             lastSelectedRowUid = target._uid;
             syncRowSelectionDOM();
-            const nextTd = rowsGrid.tbody.querySelector(`tr[data-row-uid="${target._uid}"] td[data-col="${field}"]`);
+            const targetTr = scrollToRowUid(target._uid);
+            const nextTd = targetTr?.querySelector(`td[data-col="${field}"]`);
             if (nextTd) openCellEditor(nextTd, target, field);
           }
         }
@@ -2001,16 +2157,24 @@ export function bootstrapInventory(section) {
       inp.onblur = () => commit(false, 0);
     }
 
+    function openProductCardForRow(row) {
+      if (!row?.productId) return;
+      const btn = productCardButton(
+        { id: row.productId, name: row.name || "", article: row.article || "" },
+        catalogueUrl({ id: row.productId }),
+      );
+      btn.click();
+    }
+
     function attachRowsTbodyDelegation(tbody) {
       tbody.addEventListener("change", (e) => {
         const tr = e.target.closest("tr[data-row-uid]");
         if (!tr) return;
-        const row = rows.find((r) => r._uid === Number(tr.dataset.rowUid));
+        const row = rowByUid.get(Number(tr.dataset.rowUid));
         if (!row) return;
         if (e.target.classList.contains("dg-inv-agreed-cb")) {
-          const visibleBefore = getFilteredRows();
-          const idxBefore = visibleBefore.findIndex((r) => r._uid === row._uid);
-          const nextUid = idxBefore >= 0 ? (visibleBefore[idxBefore + 1]?._uid ?? visibleBefore[idxBefore - 1]?._uid ?? 0) : 0;
+          const idxBefore = cachedVisibleRows.indexOf(row);
+          const nextUid = idxBefore >= 0 ? (cachedVisibleRows[idxBefore + 1]?._uid ?? cachedVisibleRows[idxBefore - 1]?._uid ?? 0) : 0;
           row.agreed = e.target.checked;
           markDirty(true);
           const kept = patchSingleRowDom(row);
@@ -2026,15 +2190,22 @@ export function bootstrapInventory(section) {
       });
 
       tbody.addEventListener("click", (e) => {
+        const cardBtn = e.target.closest("button[data-open-card]");
+        if (cardBtn) {
+          const tr = cardBtn.closest("tr[data-row-uid]");
+          const row = tr ? rowByUid.get(Number(tr.dataset.rowUid)) : null;
+          if (row) openProductCardForRow(row);
+          return;
+        }
         if (e.target.closest("input, button, a")) return;
         const tr = e.target.closest("tr[data-row-uid]");
         if (!tr) return;
         const uid = Number(tr.dataset.rowUid);
-        const row = rows.find((r) => r._uid === uid);
+        const row = rowByUid.get(uid);
         if (!row) return;
 
         // Selection
-        const vis = getFilteredRows();
+        const vis = cachedVisibleRows;
         if (e.shiftKey && lastSelectedRowUid) {
           const a = vis.findIndex((r) => r._uid === lastSelectedRowUid);
           const b = vis.findIndex((r) => r._uid === uid);
@@ -2077,17 +2248,14 @@ export function bootstrapInventory(section) {
           lastSelectedRowUid = uid;
           syncRowSelectionDOM();
         }
-        const row = rows.find((r) => r._uid === uid);
+        const row = rowByUid.get(uid);
         const selCount = selectedRowUids.size;
         rowCtx.open(e, [
           {
             label: "Карточка товара",
             icon: ICONS.externalLink,
             disabled: selCount !== 1 || !row?.productId,
-            run: () => {
-              const btn = tr.querySelector(".dg-inv-card-link");
-              btn?.click();
-            },
+            run: () => openProductCardForRow(row),
           },
           {
             label: "Переименовать товар",
@@ -2728,15 +2896,65 @@ export function bootstrapInventory(section) {
       dialog.showModal();
     }
 
+    // --- Background Debounced Batch Metrics Refresh for Newly Scanned Rows ---
+    function schedulePendingMetricsFlush() {
+      if (!pendingMetricsUids.size || destroyed) return;
+      clearTimeout(pendingMetricsTimer);
+      pendingMetricsTimer = setTimeout(() => {
+        pendingMetricsTimer = null;
+        void flushPendingMetrics();
+      }, 700);
+    }
+
+    async function flushPendingMetrics() {
+      if (destroyed || !doc || !pendingMetricsUids.size) return;
+      const targetRows = [];
+      for (const uid of pendingMetricsUids) {
+        const r = rowByUid.get(uid);
+        if (r && r.productId) targetRows.push(r);
+      }
+      pendingMetricsUids.clear();
+      if (!targetRows.length) return;
+      try {
+        const res = await invApi({
+          operation: "refreshMetrics",
+          warehouseId: doc.warehouseId || "",
+          organizationId: doc.organizationId || "",
+          cellId: doc.cellId || "",
+          date: doc.date || localDate(),
+          rows: targetRows.map((r) => ({
+            productId: r.productId,
+            characteristicId: r.characteristicId || "",
+            batchId: r.batchId || "",
+            unitId: r.unitId || "",
+          })),
+        });
+        if (destroyed) return;
+        for (const it of res.items || []) {
+          const r = targetRows[it.index];
+          if (!r) continue;
+          if (!r.article && it.article) r.article = it.article;
+          if (!r.barcode && it.barcode) r.barcode = it.barcode;
+          if (Array.isArray(it.barcodes) && it.barcodes.length) r.barcodes = it.barcodes;
+          r.activeOrdersQty = round3(it.activeOrdersQty);
+          r.expenseAfterQty = round3(it.expenseAfterQty);
+          r.soldOrActive = Boolean(it.soldOrActive);
+          r.currentStock = round3(it.currentStock);
+          r.needsRefresh = Math.abs(round3(r.qtyAccounting) - r.currentStock) > 1e-9;
+          indexRow(r);
+          patchSingleRowDom(r);
+        }
+      } catch {
+        // Silent background enrichment: user continues scanning uninterrupted
+      }
+    }
+
     // --- Barcode Scanning Core (1-to-1 with 1C + User Filter & Sound Rules) ---
     function applyMatchedProductScan(match, scannedQty) {
       const qtyAdd = round3(scannedQty || 1);
-      // Match existing row in table (1C ЗаполнитьПоДаннымШтрихкодов merges on Номенклатура + пустые Характеристика/Партия)
-      let row = rows.find((r) =>
-        r.productId === match.productId
-        && !(r.characteristicId || "")
-        && !(r.batchId || ""),
-      ) || rows.find((r) => r.productId === match.productId);
+      // O(1) lookup via rowsByProductId (1C merges on Номенклатура + empty Характеристика/Партия)
+      const candidates = rowsByProductId.get(match.productId) || [];
+      let row = candidates.find((r) => !(r.characteristicId || "") && !(r.batchId || "")) || candidates[0] || null;
 
       let isNewRow = false;
       if (row) {
@@ -2747,10 +2965,12 @@ export function bootstrapInventory(section) {
           const set = new Set([...(row.barcodes || []), ...match.barcodes]);
           row.barcodes = [...set];
         }
+        indexRow(row);
       } else {
         isNewRow = true;
         row = {
           _uid: rowUidSeq++,
+          _lineNum: rows.length + 1,
           productId: match.productId,
           name: match.name,
           article: match.article || "",
@@ -2777,14 +2997,24 @@ export function bootstrapInventory(section) {
           marked: false,
         };
         rows.push(row);
+        indexRow(row);
+        if (match.metricsPending) {
+          pendingMetricsUids.add(row._uid);
+          schedulePendingMetricsFlush();
+        }
       }
 
       markDirty(true);
 
-      // Update DOM fast (single-row patch when existing row stays visible; otherwise full render)
+      // Update DOM fast (O(1) single-row patch or O(1) virtual window append)
       const visibleAfter = rowMatchesFilter(row, activeFilter) && rowMatchesSearch(row, localSearch);
       if (!isNewRow && visibleAfter) {
         if (!patchSingleRowDom(row)) renderRowsTable();
+      } else if (isNewRow && visibleAfter && !rowSortKey) {
+        cachedVisibleRows.push(row);
+        renderVirtualWindow(true);
+        recalcTotals();
+        syncFilterRibbon();
       } else {
         renderRowsTable();
       }
@@ -2794,12 +3024,7 @@ export function bootstrapInventory(section) {
         selectedRowUids.add(row._uid);
         lastSelectedRowUid = row._uid;
         syncRowSelectionDOM();
-        const tr = rowsGrid?.tbody.querySelector(`tr[data-row-uid="${row._uid}"]`);
-        if (tr) {
-          tr.scrollIntoView({ block: "nearest" });
-          tr.classList.add("dg-inv-scan-flash");
-          setTimeout(() => tr.classList.remove("dg-inv-scan-flash"), 900);
-        }
+        scrollToRowUid(row._uid, { flash: true });
         showToast(
           isNewRow
             ? `Добавлен: ${row.name} (${qtyFmt.format(row.qty)} шт.)`
@@ -2831,24 +3056,28 @@ export function bootstrapInventory(section) {
       try {
         while (pendingBarcodes.length && !destroyed) {
           const code = pendingBarcodes.shift();
-          // Fast-path (<1ms, 0 network): unique match in already-loaded document rows' full barcodes array
-          const localMatches = rows.filter((r) =>
-            r.barcode === code || (Array.isArray(r.barcodes) && r.barcodes.includes(code)),
-          );
-          const uniqueLocalProducts = new Set(localMatches.map((r) => r.productId));
-          if (uniqueLocalProducts.size === 1) {
-            const first = localMatches[0];
-            applyMatchedProductScan({
-              productId: first.productId,
-              name: first.name,
-              article: first.article,
-              barcode: first.barcode || code,
-              barcodes: first.barcodes,
-            }, 1);
-            continue;
+          // O(1) fast-path (<1ms, 0 network): unique match in already-loaded document rows' barcode index
+          const localSet = rowsByBarcode.get(code);
+          if (localSet && localSet.size > 0) {
+            const uniqueLocalProducts = new Set();
+            let first = null;
+            for (const r of localSet) {
+              if (!first) first = r;
+              uniqueLocalProducts.add(r.productId);
+            }
+            if (uniqueLocalProducts.size === 1 && first) {
+              applyMatchedProductScan({
+                productId: first.productId,
+                name: first.name,
+                article: first.article,
+                barcode: first.barcode || code,
+                barcodes: first.barcodes,
+              }, 1);
+              continue;
+            }
           }
 
-          // Server lookup in 1C
+          // Server lookup in 1C (lightweight 1-batch query, no heavy register scans)
           try {
             const res = await invApi({
               operation: "scanBarcode",
@@ -2883,6 +3112,15 @@ export function bootstrapInventory(section) {
       isActive: () => !destroyed && sectionActive && activeTabKey === key && !root.hidden && Boolean(doc),
       searchInput: () => tableSearchInput,
       canScanWhenDialogOpen: () => false,
+      onCancelSearchInput: (prevValue) => {
+        clearTimeout(tableSearchTimer);
+        tableSearchCtrl.setValue(prevValue);
+        const next = String(prevValue || "").trim();
+        if (localSearch !== next) {
+          localSearch = next;
+          renderRowsTable();
+        }
+      },
       onScan: (barcode) => enqueueBarcodeScan(barcode),
     });
 
@@ -3150,6 +3388,9 @@ export function bootstrapInventory(section) {
       destroyed = true;
       if (autosaveTimer) { clearInterval(autosaveTimer); autosaveTimer = null; }
       clearTimeout(scanToastTimer);
+      clearTimeout(tableSearchTimer);
+      clearTimeout(pendingMetricsTimer);
+      if (virtScrollRaf) { cancelAnimationFrame(virtScrollRaf); virtScrollRaf = 0; }
       hidScanner.destroy();
       document.removeEventListener("keydown", onDocKeydown);
       document.removeEventListener("click", onGlobalClickCloseMenus);

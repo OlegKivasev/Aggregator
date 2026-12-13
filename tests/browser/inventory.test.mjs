@@ -40,6 +40,7 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
 
   let savedPayloads = [];
   let scanNetworkCalls = 0;
+  const refreshMetricsBatches = [];
   let stopWorker = false;
   let workerLoop;
   let browser;
@@ -206,6 +207,7 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
                     expenseAfterQty: 0,
                     soldOrActive: false,
                     currentStock: 0,
+                    metricsPending: true,
                   }],
                 };
               } else {
@@ -233,6 +235,51 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
                   needsRefresh: false,
                 })),
               };
+            } else if (op === "refreshMetrics") {
+              refreshMetricsBatches.push(edit.rows.length);
+              body.orderEdit = {
+                view: "inventory",
+                operation: "refreshMetrics",
+                items: edit.rows.map((r, idx) => ({
+                  index: idx,
+                  article: "252135-п2",
+                  barcode: "4607000001234",
+                  barcodes: ["4607000001234"],
+                  activeOrdersQty: 1,
+                  expenseAfterQty: 0,
+                  soldOrActive: true,
+                  currentStock: 7,
+                })),
+              };
+            } else if (op === "fill") {
+              const bigRows = Array.from({ length: 250 }, (_, i) => ({
+                line: i + 1,
+                origIndex: i,
+                productId: randomUUID(),
+                name: `Товар виртуального скролла #${i + 1}`,
+                article: `ART-${String(i + 1).padStart(4, "0")}`,
+                barcode: `2900009${String(i + 1).padStart(6, "0")}`,
+                barcodes: [`2900009${String(i + 1).padStart(6, "0")}`],
+                unitId: "",
+                unitName: "шт",
+                characteristicId: "",
+                batchId: "",
+                series: "",
+                linkKey: 0,
+                cellId: "",
+                agreed: false,
+                qty: 5,
+                qtyAccounting: 5,
+                activeOrdersQty: 0,
+                expenseAfterQty: 0,
+                soldOrActive: false,
+                currentStock: 5,
+                needsRefresh: false,
+                price: 100,
+                sum: 500,
+                sumAccounting: 500,
+              }));
+              body.orderEdit = { view: "inventory", operation: "fill", rows: bigRows };
             } else if (op === "pricesByType") {
               body.orderEdit = {
                 view: "inventory",
@@ -446,6 +493,12 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     }
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelectorAll(".dg-inv-table tbody tr[data-row-uid]").length === 4, { timeout: 5000 });
+    // Background debounced batch refreshMetrics enriches ONLY the newly scanned row (1 row, not full table!)
+    await page.waitForFunction(() => {
+      const cells = [...document.querySelectorAll('.dg-inv-table tbody tr[data-row-uid] td[data-col="currentStock"]')];
+      return cells.some((td) => td.textContent.includes("7"));
+    }, { timeout: 5000 });
+    assert.deepEqual(refreshMetricsBatches, [1], "Background refreshMetrics must batch only newly scanned pending rows");
 
     // 4. Test "Изменить" -> "Обновить только учётные данные" (exact 1C extension rule: prod3 had qtyAccounting=1 -> became 0 -> deleted & re-added with qty=1, qtyAccounting=0!)
     await page.locator('.dg-inv-tblbar button:has-text("Изменить")').click();
@@ -463,6 +516,26 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     await page.waitForFunction(() => document.querySelector(".dg-inv-toast.is-success")?.textContent?.includes("записана в 1С"), { timeout: 5000 });
     assert.equal(savedPayloads.length, 1);
     assert.equal(savedPayloads[0].rows.length, 4);
+
+    // 6. Test Virtual Scroll on 250 rows (Заполнить -> Остатками по условию): DOM must stay windowed (<= 75 rows) + O(1) scan of row #240 with 0 network calls!
+    await page.locator('.dg-inv-tblbar button:has-text("Заполнить")').click();
+    await page.locator('.dg-dropdown__menu button:has-text("Остатками по условию")').click();
+    await page.locator('.dg-confirm-dialog[open] button:has-text("Заполнить заново")').click();
+    await page.waitForFunction(() => document.querySelector(".dg-inv-doc .dg-tab")?.textContent?.includes("Запасы (250)"), undefined, { timeout: 5000 });
+    const virtStats = await page.evaluate(() => ({
+      renderedRows: document.querySelectorAll(".dg-inv-table tbody tr[data-row-uid]").length,
+      spacers: document.querySelectorAll(".dg-inv-table tbody tr.dg-virt-spacer").length,
+    }));
+    assert.ok(virtStats.renderedRows > 0 && virtStats.renderedRows <= 75, `Virtual scroll must cap rendered DOM rows, got ${virtStats.renderedRows}`);
+    assert.ok(virtStats.spacers >= 1, "Virtual scroll must render spacer row for offscreen rows");
+
+    const scansBeforeVirt = scanNetworkCalls;
+    for (const ch of "2900009000240") {
+      await page.keyboard.press(ch);
+    }
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".dg-inv-toast")?.textContent?.includes("Товар виртуального скролла #240"), { timeout: 3000 });
+    assert.equal(scanNetworkCalls, scansBeforeVirt, "O(1) barcode index scan on 250-row virtual table must use 0 network calls");
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
   } finally {
     stopWorker = true;

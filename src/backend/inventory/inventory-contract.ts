@@ -449,6 +449,7 @@ export function inventoryResult(value: unknown) {
       const x = objectFields(entry, [
         "productId", "name", "article", "barcode", "barcodes",
         "unitId", "unitName", "activeOrdersQty", "expenseAfterQty", "soldOrActive", "currentStock",
+        "metricsPending",
       ]);
       return {
         productId: parseUuid(x.productId),
@@ -462,6 +463,7 @@ export function inventoryResult(value: unknown) {
         expenseAfterQty: num(x.expenseAfterQty, 0, 1e9),
         soldOrActive: flag(x.soldOrActive),
         currentStock: num(x.currentStock, -1e9, 1e9),
+        ...(x.metricsPending === undefined ? {} : { metricsPending: flag(x.metricsPending) }),
       };
     });
     return {

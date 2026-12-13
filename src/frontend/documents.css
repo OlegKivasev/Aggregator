@@ -3764,10 +3764,20 @@ html.desktop-workspace .dg-mobile-scan-btn {
   display: none;
 }
 
-/* 1C Faithful Conditional Highlighting on Inventory Cells */
+/* 1C Faithful Conditional Highlighting on Inventory Cells + Virtual Scroll Row Height */
 .dg-inv-table tbody tr {
-  content-visibility: auto;
-  contain-intrinsic-size: 28px;
+  height: 30px;
+}
+.dg-inv-table tbody tr.dg-virt-spacer,
+.dg-inv-table tbody tr.dg-virt-spacer:hover {
+  height: auto;
+  background: transparent !important;
+  pointer-events: none;
+}
+.dg-inv-table tbody tr.dg-virt-spacer td {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
 }
 .dg-inv-name-cell {
   display: flex;
