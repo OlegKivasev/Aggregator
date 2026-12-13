@@ -253,6 +253,10 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
   const list = node("div", undefined, "doc-choices");
   const name = key.slice(0, -2);
   let timer, pending;
+  const syncRequired = () => {
+    if (required && !onSelect) wrap.classList.toggle("dg-required-empty", !model[key]);
+  };
+  wrap._syncRequired = syncRequired;
   function choose(item) {
     clearTimeout(timer);
     pending?.abort();
@@ -262,6 +266,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     if (onSelect) { onSelect(item); return; }
     model[key] = item.id;
     model[name] = item.name;
+    syncRequired();
     onPicked?.(item, el);
     wrap.dispatchEvent(new Event("change", { bubbles: true }));
   }
@@ -315,6 +320,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     clearTimeout(timer);
     if (!onSelect) {
       model[key] = model[name] = "";
+      syncRequired();
       onPicked?.(null, el);
       el.setCustomValidity(value ? "Выберите значение из списка" : "");
       wrap.dispatchEvent(new Event("change", { bubbles: true }));
@@ -339,18 +345,25 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     if (!wrap.contains(event.relatedTarget)) { clearTimeout(timer); pending?.abort(); list.hidden = true; }
   };
   wrap.append(el, list);
+  syncRequired();
   return wrap;
 }
 
 function headerFields(purchasing, model) {
   const wrap = purchasing ? node("div", undefined, "dg-doc-header-wrap") : null;
   const grid = node("div", undefined, purchasing ? "doc-grid dg-doc-header-grid" : "doc-grid");
-  const date = input("datetime-local", model.date, v => { model.date = v.length === 16 ? v + ":00" : v; }, true);
+  const date = input("datetime-local", model.date, v => {
+    model.date = v.length === 16 ? v + ":00" : v;
+    date.classList.toggle("dg-required-empty", !v);
+  }, true);
   date.step = 1;
+  date.classList.toggle("dg-required-empty", !date.value);
   const links = {};
+  const pickerControls = {};
   const addTo = (target, key, label, required = true, opts = {}) => {
     const control = picker({ purchasing, model, key, required, ...opts });
     links[key] = control.querySelector("input");
+    pickerControls[key] = control;
     target.append(field(label, control));
     return control;
   };
@@ -367,6 +380,7 @@ function headerFields(purchasing, model) {
       model.incomingNumber ? `Вх. № ${model.incomingNumber}` : "",
     ].filter(Boolean);
     extraSummary.textContent = parts.join(" · ");
+    extraToggleBtn?.classList.toggle("dg-required-empty", !model.warehouseId || !model.organizationId);
   };
 
   if (purchasing) {
@@ -455,6 +469,7 @@ function headerFields(purchasing, model) {
       contractAbort?.abort();
       model.contractId = model.contract = links.contractId.value = "";
       links.contractId.setCustomValidity("");
+      pickerControls.contractId?._syncRequired?.();
       if (model.supplierOrderId) {
         model.supplierOrderId = model.supplierOrder = "";
         if (!model.customerOrderId) {
@@ -470,6 +485,7 @@ function headerFields(purchasing, model) {
         model.contract = lastPickedPartyItem.contract || "Основной договор";
         links.contractId.value = model.contract;
         links.contractId.setCustomValidity("");
+        pickerControls.contractId?._syncRequired?.();
         return;
       }
       // 2) Fallback: fetch contracts for selected supplier and pick "Основной договор" or single contract
@@ -485,6 +501,7 @@ function headerFields(purchasing, model) {
           model.contract = primary.name;
           links.contractId.value = primary.name;
           links.contractId.setCustomValidity("");
+          pickerControls.contractId?._syncRequired?.();
         }
       } catch { /* user can pick contract manually */ }
     });
@@ -2816,12 +2833,26 @@ export function bootstrapReceipts(section) {
 
         const cellDisplays = {};
         const numKeys = showDiscount ? ["quantity", "price", "discount"] : ["quantity", "price"];
+        const isCellRequiredMissing = (key) => model.editable && (
+          (key === "price" && !(Number(row.price) > 0))
+          || (key === "quantity" && !(Number(row.quantity) > 0))
+        );
         const formatCellVal = (key) => {
-          if (key === "quantity") return Number.isFinite(Number(row.quantity)) ? qtyFmt.format(Number(row.quantity)) : "—";
-          if (key === "price") return Number.isFinite(Number(row.price)) ? money.format(Number(row.price)) : "—";
+          if (key === "quantity") {
+            if (isCellRequiredMissing("quantity")) return "";
+            return Number.isFinite(Number(row.quantity)) ? qtyFmt.format(Number(row.quantity)) : "—";
+          }
+          if (key === "price") {
+            if (isCellRequiredMissing("price")) return "";
+            return Number.isFinite(Number(row.price)) ? money.format(Number(row.price)) : "—";
+          }
           if (key === "discount") return Number.isFinite(Number(row.discount)) ? qtyFmt.format(Number(row.discount)) : "0";
           const [s] = tax(row);
+          if (model.editable && !(Number(row.price) > 0) && s === 0) return "";
           return Number.isFinite(s) ? money.format(s) : "—";
+        };
+        const syncRequiredCellClass = (cell, key) => {
+          cell.classList.toggle("dg-cell-required", isCellRequiredMissing(key) && activeCellEditor?.td !== cell);
         };
         const editableOrder = ["name", ...numKeys, "sum"];
         const stepCellEditor = (curTr, curKey, dir) => {
@@ -2843,6 +2874,7 @@ export function bootstrapReceipts(section) {
           if (!model.editable) return;
           if (activeCellEditor?.td === cell) return;
           closeActiveCellEditor(true);
+          cell.classList.remove("dg-cell-required");
           cell.classList.add("dg-cell-editing");
 
           const snapshot = {
@@ -2925,6 +2957,7 @@ export function bootstrapReceipts(section) {
           cell.dataset.dgEditCell = key;
           cell.setAttribute("aria-label", ({ quantity: "Количество", price: "Цена", discount: "Скидка" })[key]);
           cell.textContent = formatCellVal(key);
+          syncRequiredCellClass(cell, key);
           cellDisplays[key] = cell;
           if (model.editable) {
             cell.addEventListener("click", (event) => {
@@ -2944,7 +2977,7 @@ export function bootstrapReceipts(section) {
         sumCell.className = `dg-ed-sum dg-align-right dg-ed-sum-val${model.editable ? " dg-cell-editable" : ""}`;
         sumCell.dataset.dgEditCell = "sum";
         sumCell.setAttribute("aria-label", "Сумма");
-        sumCell.textContent = Number.isFinite(initSum) ? money.format(initSum) : "—";
+        sumCell.textContent = formatCellVal("sum");
         cellDisplays.sum = sumCell;
         if (model.editable) {
           sumCell.addEventListener("click", (event) => {
@@ -2960,10 +2993,11 @@ export function bootstrapReceipts(section) {
             const c = cellDisplays[k];
             if (c && activeCellEditor?.td !== c) {
               c.textContent = formatCellVal(k);
+              syncRequiredCellClass(c, k);
             }
           }
           if (activeCellEditor?.td !== sumCell || source === "commit") {
-            sumCell.textContent = Number.isFinite(sum) ? money.format(sum) : "—";
+            sumCell.textContent = formatCellVal("sum");
           }
           if (taxCell) taxCell.textContent = row.rate === undefined ? "При записи" : money.format(vat);
           totals();

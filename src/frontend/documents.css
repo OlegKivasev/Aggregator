@@ -1517,6 +1517,37 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-table--editor td.dg-cell-editable {
   cursor: text;
 }
+.dg-table--editor td.dg-cell-required {
+  position: relative;
+}
+.dg-table--editor td.dg-cell-required::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 8px;
+  bottom: 5px;
+  border-bottom: 1.5px dotted #dc2626;
+  pointer-events: none;
+}
+.doc-picker.dg-required-empty::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  border-bottom: 1.5px dotted #dc2626;
+  pointer-events: none;
+}
+.business-document input.dg-required-empty {
+  background-image: radial-gradient(circle, #dc2626 0.85px, transparent 0.9px) !important;
+  background-position: 8px calc(100% - 4px) !important;
+  background-size: 4px 2px !important;
+  background-repeat: repeat-x !important;
+}
+.dg-doc-extra-toggle.dg-required-empty {
+  border-color: #f87171;
+  color: #b91c1c;
+}
 .dg-table--editor td.dg-cell-editing {
   padding: 0 !important;
   background: #ffffff !important;

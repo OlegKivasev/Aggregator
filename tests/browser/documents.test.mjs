@@ -244,12 +244,14 @@ test("Приходные накладные, создание заказов и 
     await form.getByText("← К списку").click();
     await form.locator("tbody tr").first().waitFor();
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="receipts"] .dw-open-tab__count').textContent(), "2");
-    // Create new receipt: Склад & Организация auto-filled & hidden; Договор auto-filled on Поставщик pick; Заказ picks З-Н by car plate; HID scanner adds & increments item even when Цена is focused
+    // Create new receipt: required Поставщик & Договор marked with 1C red dotted underline until filled; Склад & Организация auto-filled & hidden; Заказ picks З-Н by car plate; HID scanner adds item with required Цена underline
     await form.getByText("Создать", { exact: true }).click();
     assert.equal(await form.locator(".dg-doc-extra-fields").isHidden(), true);
+    assert.equal(await form.locator(".dg-doc-header .doc-picker.dg-required-empty").count(), 2);
     await form.getByText("Поставщик", { exact: true }).locator("..").locator("input").click();
     await form.locator(".doc-choices:visible button").first().click();
     assert.equal(await form.getByText("Договор", { exact: true }).locator("..").locator("input").inputValue(), "Основной договор");
+    assert.equal(await form.locator(".dg-doc-header .doc-picker.dg-required-empty").count(), 0);
     const orderInput = form.getByPlaceholder(/Номер машины/);
     await orderInput.fill("С412МО");
     await form.locator(".doc-choices:visible button").first().click();
@@ -260,7 +262,8 @@ test("Приходные накладные, создание заказов и 
     await page.keyboard.press("Enter");
     await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().waitFor();
     assert.equal((await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="quantity"]').textContent()).trim(), "1");
-    // User clicks Цена, types 56, and LEAVES cursor inside active Цена input, then scans barcode #2 -> Цена MUST stay 56 and qty MUST become 2!
+    assert.equal(await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"].dg-cell-required').count(), 1);
+    // User clicks Цена, types 56, and LEAVES cursor inside active Цена input, then scans barcode #2 -> Цена MUST stay 56 (and no longer required-empty) and qty MUST become 2!
     await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"]').click();
     await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"] input').fill("56");
     await page.keyboard.press("F7");
@@ -268,6 +271,7 @@ test("Приходные накладные, создание заказов и 
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector('#receipts-function td[data-dg-edit-cell="quantity"]')?.textContent?.trim() === "2");
     assert.equal((await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"]').textContent()).replace(/\s/g, " "), "56,00");
+    assert.equal(await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"].dg-cell-required').count(), 0);
     await form.getByText("Провести", { exact: true }).click();
     await form.getByText(/Проведено в 1С · В заказ-наряд добавлено поз\.: 1/).waitFor();
     assert.equal(calls.at(-1).post, true);
