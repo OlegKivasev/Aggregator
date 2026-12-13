@@ -3533,9 +3533,22 @@ export function bootstrapReceipts(section) {
         return;
       }
       const table = node("table", undefined, "dg-related-table");
+      const hasComment = items.some(it => Boolean(it.comment && String(it.comment).trim()));
+      const colgroup = document.createElement("colgroup");
+      const colWidths = hasComment
+        ? ["44%", "115px", "18%", "125px", "16%"]
+        : ["54%", "120px", "22%", "140px"];
+      for (const w of colWidths) {
+        const col = document.createElement("col");
+        col.style.width = w;
+        colgroup.append(col);
+      }
       const thead = document.createElement("thead");
       const htr = document.createElement("tr");
-      for (const h of ["Документ", "Сумма", "Контрагент", "Организация", "Комментарий"]) {
+      const headers = hasComment
+        ? ["Документ", "Сумма", "Контрагент", "Организация", "Комментарий"]
+        : ["Документ", "Сумма", "Контрагент", "Организация"];
+      for (const h of headers) {
         const th = node("th", h);
         if (h === "Сумма") th.className = "dg-align-right";
         htr.append(th);
@@ -3548,7 +3561,8 @@ export function bootstrapReceipts(section) {
         if (it.openable) tr.classList.add("is-openable");
         const cDoc = tr.insertCell();
         cDoc.className = "dg-related-doc-cell";
-        cDoc.style.paddingLeft = `${10 + (it.level || 0) * 20}px`;
+        cDoc.style.paddingLeft = `${12 + (it.level || 0) * 20}px`;
+        cDoc.title = it.title || "";
         cDoc.append(
           postedStatusIcon(it.posted, it.deletionMark),
           it.openable
@@ -3572,14 +3586,21 @@ export function bootstrapReceipts(section) {
         const cSum = tr.insertCell();
         cSum.className = "dg-align-right";
         cSum.textContent = it.sum ? `${money.format(it.sum)} ₽` : "";
-        tr.insertCell().textContent = it.party || "";
-        tr.insertCell().textContent = it.organization || "";
-        const cCom = tr.insertCell();
-        cCom.className = "dg-related-comment";
-        cCom.textContent = it.comment || "";
+        const cParty = tr.insertCell();
+        cParty.textContent = it.party || "";
+        cParty.title = it.party || "";
+        const cOrg = tr.insertCell();
+        cOrg.textContent = it.organization || "";
+        cOrg.title = it.organization || "";
+        if (hasComment) {
+          const cCom = tr.insertCell();
+          cCom.className = "dg-related-comment";
+          cCom.textContent = it.comment || "";
+          cCom.title = it.comment || "";
+        }
         tb.append(tr);
       }
-      table.append(thead, tb);
+      table.append(colgroup, thead, tb);
       body.replaceChildren(table);
     } catch (error) {
       if (dialog.isConnected) {
