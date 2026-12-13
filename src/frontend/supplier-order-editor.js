@@ -34,7 +34,9 @@ import {
   copyText,
   createContextMenu,
   createDataGridTable,
-} from "./onec-ui-kit.js?v=dg-kit-1";
+  compareGridValues,
+  createVatModeDropdown,
+} from "./onec-ui-kit.js?v=dg-kit-2";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -299,6 +301,9 @@ export function createSupplierOrderTab({
   const exportExcludedIndices = new Set();
   const selectedRows = new Set();
   let selectedRowRef = null;
+  let hoveredRowRef = null;
+  let goodsSortKey = "";
+  let goodsSortDir = "asc";
   let saving = false;
   let scanner = null;
 
@@ -529,30 +534,27 @@ export function createSupplierOrderTab({
   commentInput.disabled = !model.editable;
   commentInput.oninput = () => { model.comment = commentInput.value; markDirty(); };
 
-  // VAT mode toggle link (1C style: "без НДС" / "НДС в сумме" / "НДС сверху")
-  const vatToggleBtn = node("button", "", "dg-vat-link");
-  vatToggleBtn.type = "button";
-  vatToggleBtn.disabled = !model.editable;
-  const syncVatBtn = () => {
-    vatToggleBtn.textContent = !model.vat ? "без НДС" : model.vatIncluded ? "НДС в сумме" : "НДС сверху";
-    vatToggleBtn.classList.toggle("is-active", model.vat);
-  };
-  vatToggleBtn.onclick = () => {
-    if (!model.vat) {
-      model.vat = true;
-      model.vatIncluded = true;
-    } else if (model.vatIncluded) {
-      model.vatIncluded = false;
-    } else {
-      model.vat = false;
-      model.vatIncluded = false;
-    }
-    syncVatBtn();
-    recalcAllRows();
-    markDirty();
-    renderRows();
-  };
-  syncVatBtn();
+  // Unified 1C VAT mode toggle link dropdown ("без НДС" / "НДС в сумме" / "НДС сверху") on the right of extraBar
+  const vatDropdown = createVatModeDropdown({
+    getState: () => ({ vat: model.vat, vatIncluded: model.vatIncluded, editable: model.editable }),
+    onChange(vatOn, vatInc) {
+      if (Boolean(model.vat) === vatOn && (!vatOn || Boolean(model.vatIncluded) === vatInc)) return;
+      model.vat = vatOn;
+      model.vatIncluded = vatInc;
+      const defRate = vatOn ? (model.vatRates.find((v) => !v.exempt && !v.calc) || model.vatRates[0]) : null;
+      for (const r of model.rows) {
+        if (vatOn && !r.vatRateId && defRate) {
+          r.vatRateId = defRate.id;
+          r.vatRateName = defRate.name;
+          r.rate = defRate.rate;
+          r.vatCalc = defRate.calc;
+        }
+      }
+      recalcAllRows();
+      markDirty();
+      renderRows();
+    },
+  });
 
   mainGrid.append(
     docField("Состояние", stateSelect),
@@ -563,13 +565,13 @@ export function createSupplierOrderTab({
     docField("Комментарий", commentInput),
   );
 
-  // Collapsible Доп. реквизиты (Организация, Склад, № вх. документа, Дата вх. документа) + НДС link
+  // Collapsible Доп. реквизиты (Организация, Склад, № вх. документа, Дата вх. документа) + 1C VAT link on the right
   const extraBar = node("div", undefined, "dg-doc-extra-bar");
   const extraToggleBtn = node("button", "▸ Доп. реквизиты", "dg-doc-extra-toggle");
   extraToggleBtn.type = "button";
   extraToggleBtn.setAttribute("aria-expanded", "false");
   const extraSummary = node("span", "", "dg-doc-extra-summary");
-  extraBar.append(extraToggleBtn, extraSummary, vatToggleBtn);
+  extraBar.append(extraToggleBtn, extraSummary, vatDropdown.el);
 
   const extraFields = node("div", undefined, "doc-grid dg-doc-header-grid dg-doc-extra-fields");
   extraFields.hidden = true;
@@ -703,28 +705,54 @@ export function createSupplierOrderTab({
   let goodsTableEl = null;
   let goodsTbody = null;
 
+  function sortGoodsRows(key, dir) {
+    goodsSortKey = key;
+    goodsSortDir = dir;
+    const valueOf = (r) => {
+      if (key === "name") return r.name || "";
+      if (key === "article") return r.article || "";
+      if (key === "qty") return Number(r.quantity) || 0;
+      if (key === "price") return Number(r.price) || 0;
+      if (key === "stock") return Number(r.stock) || 0;
+      if (key === "returnDays") return Number(r.returnDays) || 0;
+      if (key === "expectedDate") return r.expectedDate || "";
+      if (key === "sum") return Number(r.sum) || 0;
+      if (key === "vatRate") return Number(r.rate) || 0;
+      if (key === "vatSum") return Number(r.tax) || 0;
+      if (key === "total") return Number(r.total) || 0;
+      if (key === "receipt") return r.cancelled ? "Отменён" : (r.receipt || "");
+      return "";
+    };
+    model.rows.sort((a, b) => compareGridValues(valueOf(a), valueOf(b), dir));
+    renderRows();
+  }
+
   function buildGoodsTableStructure() {
     const showVat = Boolean(model.vat && !model.market);
     const cols = [
-      { key: "name", label: "Номенклатура", minWidth: 260 },
-      { key: "article", label: "Артикул", width: 112 },
-      { key: "qty", label: "Кол-во", width: 72, align: "right" },
-      ...(!model.market ? [{ key: "price", label: "Цена", width: 88, align: "right" }] : []),
-      { key: "stock", label: "Остаток", width: 88, align: "center" },
+      { key: "name", label: "Номенклатура", minWidth: 260, sortable: true },
+      { key: "article", label: "Артикул", width: 112, sortable: true },
+      { key: "qty", label: "Кол-во", width: 72, align: "right", sortable: true },
+      ...(!model.market ? [{ key: "price", label: "Цена", width: 88, align: "right", sortable: true }] : []),
+      { key: "stock", label: "Остаток", width: 88, align: "center", sortable: true },
       ...(!model.market ? [
-        { key: "returnDays", label: "В-т", width: 54, align: "right" },
-        { key: "expectedDate", label: "Поступление", width: 108 },
-        { key: "sum", label: "Сумма", width: 96, align: "right" },
+        { key: "returnDays", label: "В-т", width: 54, align: "right", sortable: true },
+        { key: "expectedDate", label: "Поступление", width: 108, sortable: true },
+        { key: "sum", label: "Сумма", width: 96, align: "right", sortable: true },
       ] : []),
       ...(showVat ? [
-        { key: "vatRate", label: "% НДС", width: 78 },
-        { key: "vatSum", label: "Сумма НДС", width: 88, align: "right" },
-        { key: "total", label: "Всего", width: 96, align: "right" },
+        { key: "vatRate", label: "% НДС", width: 78, sortable: true },
+        { key: "vatSum", label: "Сумма НДС", width: 88, align: "right", sortable: true },
+        { key: "total", label: "Всего", width: 96, align: "right", sortable: true },
       ] : []),
-      { key: "receipt", label: "Состояние", width: 112 },
+      { key: "receipt", label: "Состояние", width: 112, sortable: true },
       { key: "cancelled", label: "Отмена", width: 72, align: "center", resizable: false },
     ];
-    const built = createDataGridTable("supplier-order-goods", cols, "dg-table--editor");
+    const built = createDataGridTable("supplier-order-goods", cols, "dg-table--editor", {
+      sortKey: goodsSortKey,
+      sortDirection: goodsSortDir,
+      onSort: sortGoodsRows,
+    });
     goodsTableEl = built.tableEl;
     goodsTbody = built.tbody;
     editorScroll.replaceChildren(goodsTableEl);
@@ -868,27 +896,46 @@ export function createSupplierOrderTab({
 
   function openInlineProductEdit(td, row) {
     if (!model.editable || td.querySelector("input")) return;
+    td.classList.add("dg-cell-editing");
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      td.classList.remove("dg-cell-editing");
+      renderRows();
+    };
     const picker = createLookupPicker({
       model: { productId: row.productId, product: row.name, get date() { return model.date; } },
       key: "productId",
-      placeholder: "Найти товар в 1С…",
+      placeholder: "Введите название, артикул или штрихкод…",
+      barcode: true,
       onSelect(item) {
-        row.productId = item.id;
-        row.name = item.name;
-        row.article = item.article || "";
-        if (typeof item.stock === "number") row.stock = item.stock;
-        markDirty();
+        if (!item) return;
+        finished = true;
+        td.classList.remove("dg-cell-editing");
+        if (item.id !== row.productId) {
+          row.line = 0;
+          row.productId = item.id;
+          row.name = item.name;
+          row.article = item.article || "";
+          if (typeof item.stock === "number") row.stock = item.stock;
+          if (Number(item.purchasePrice) > 0 && (!row.price || row.price <= 0)) row.price = Number(item.purchasePrice);
+          recalcRow(row);
+          markDirty();
+        }
         renderRows();
       },
     });
-    picker.input.value = row.name;
+    picker.input.value = row.name || "";
+    picker.input.setAttribute("aria-label", "Наименование");
+    picker.input.classList.add("dg-cell-input", "dg-cell-input--name");
     picker.input.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { e.preventDefault(); renderRows(); }
+      if (e.key === "Escape") { e.preventDefault(); finish(); }
     });
-    picker.wrap.addEventListener("focusout", (e) => {
-      if (!picker.wrap.contains(e.relatedTarget)) {
-        setTimeout(() => { if (td.contains(picker.wrap)) renderRows(); }, 120);
-      }
+    picker.wrap.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!finished && !picker.wrap.contains(document.activeElement)) finish();
+      }, 140);
     });
     td.replaceChildren(picker.wrap);
     picker.input.focus();
@@ -976,8 +1023,35 @@ export function createSupplierOrderTab({
     renderRows();
   }
 
+  function renameRowProduct(row) {
+    if (!row?.productId || !canQuickEditNomenclature()) return;
+    rowCtx.close();
+    openQuickEditProductDialog(
+      { id: row.productId, name: row.name || "", article: row.article || "" },
+      {
+        onUpdated(updated) {
+          if (!updated) return;
+          for (const r of model.rows) {
+            if (r.productId === updated.id) {
+              if (typeof updated.name === "string" && updated.name) r.name = updated.name;
+              if (typeof updated.article === "string") r.article = updated.article;
+            }
+          }
+          renderRows();
+        },
+      },
+    );
+  }
+
   function wireTableDelegation() {
     if (!goodsTbody) return;
+    goodsTbody.addEventListener("mouseover", (event) => {
+      const tr = event.target.closest("tr[data-row-idx]");
+      hoveredRowRef = tr ? (model.rows[Number(tr.dataset.rowIdx)] || null) : null;
+    });
+    goodsTbody.addEventListener("mouseleave", () => {
+      hoveredRowRef = null;
+    });
     goodsTbody.addEventListener("click", (event) => {
       const tr = event.target.closest("tr[data-row-idx]");
       if (!tr) return;
@@ -985,7 +1059,7 @@ export function createSupplierOrderTab({
       const row = model.rows[idx];
       if (!row) return;
 
-      if (event.target.closest("button, a, input, select")) return;
+      if (event.target.closest("button, a, input, select, .doc-picker")) return;
 
       if (event.ctrlKey || event.metaKey) {
         if (selectedRows.has(row)) selectedRows.delete(row);
@@ -1006,7 +1080,6 @@ export function createSupplierOrderTab({
         }
       }
 
-      const alreadySelected = selectedRows.size === 1 && selectedRows.has(row);
       selectedRows.clear();
       selectedRows.add(row);
       selectedRowRef = row;
@@ -1021,7 +1094,7 @@ export function createSupplierOrderTab({
       else if (col === "returnDays" && model.fixedReturnDays <= 0) openInlineNumberEdit(td, row, "returnDays", { min: 0, step: "1" });
       else if (col === "expectedDate") openInlineDateEdit(td, row);
       else if (col === "vatRate") openInlineVatEdit(td, row);
-      else if (col === "name" && (alreadySelected || !row.productId)) openInlineProductEdit(td, row);
+      else if (col === "name") openInlineProductEdit(td, row);
     });
 
     goodsTbody.addEventListener("dblclick", (event) => {
@@ -1072,14 +1145,7 @@ export function createSupplierOrderTab({
           label: "Переименовать / категория",
           kbd: "F2",
           icon: ICONS.pencil,
-          run: () => openQuickEditProductDialog({
-            product: { id: row.productId, name: row.name, article: row.article },
-            onSaved(updated) {
-              row.name = updated.name || row.name;
-              row.article = updated.article ?? row.article;
-              renderRows();
-            },
-          }),
+          run: () => renameRowProduct(row),
         }] : []),
         ...(cardUrl ? [{
           label: "Карточка товара",
@@ -1122,21 +1188,23 @@ export function createSupplierOrderTab({
         const tr = node("tr", undefined, `dg-ed-row${row.cancelled ? " is-cancelled" : ""}${selectedRows.has(row) ? " is-selected" : ""}`);
         tr.dataset.rowIdx = String(idx);
 
-        // 1. Номенклатура (link + warning badge + note + photo/pricing actions)
-        const nameTd = node("td", undefined, "dg-ed-name");
+        // 1. Номенклатура (1C click-to-edit text + open-card icon button + warning + note + photo/pricing actions)
+        const nameTd = node("td", undefined, `dg-ed-name${model.editable ? " dg-cell-editable" : ""}`);
         nameTd.dataset.edCol = "name";
+        if (model.editable) nameTd.title = "Нажмите, чтобы заменить товар · F2 — переименовать";
         const nameWrap = node("div", undefined, "dg-ed-name-wrap");
         const inferredBrand = row.name.includes("|") ? row.name.split("|").pop().trim() : "";
         const warnBadge = createWarningBadgeElement(matchProductWarnings({ title: row.name, article: row.article, brand: inferredBrand }));
         if (warnBadge) tr.classList.add("offer-row--has-warning");
 
         const cardUrl = row.productId ? resolveCardUrl({ id: row.productId, name: row.name }) : null;
-        if (cardUrl) {
+        if (!model.editable && cardUrl) {
           const linkBtn = productCardButton({ id: row.productId, name: row.name || "Выберите товар…", article: row.article }, cardUrl, () => { stockPopover.close(); return null; });
           linkBtn.classList.add("dg-product-link");
           nameWrap.append(linkBtn);
         } else {
-          nameWrap.append(node("span", row.name || "Нажмите, чтобы выбрать товар…", row.productId ? "" : "dg-empty-cell"));
+          const nameSpan = node("span", row.name || "Нажмите, чтобы выбрать товар…", row.productId ? "dg-ed-name-text" : "dg-ed-name-text dg-empty-cell");
+          nameWrap.append(nameSpan);
         }
         if (warnBadge) nameWrap.append(" ", warnBadge);
 
@@ -1163,6 +1231,20 @@ export function createSupplierOrderTab({
               noteEditor.open(model.id, row, () => { syncNote(); renderRows(); }, cardUrl);
             };
             actions.append(noteBtn);
+          }
+          if (model.editable && cardUrl) {
+            const cardBtn = productCardButton(
+              { id: row.productId, name: row.name || "Товар", article: row.article },
+              cardUrl,
+              () => { stockPopover.close(); return null; },
+            );
+            cardBtn.className = "dg-ed-open-card";
+            cardBtn.textContent = "";
+            cardBtn.title = "Открыть карточку товара";
+            cardBtn.setAttribute("aria-label", row.name || "Открыть карточку товара");
+            cardBtn.append(svgIcon(ICONS.externalLink, "dg-icon"));
+            cardBtn.addEventListener("click", (e) => e.stopPropagation());
+            actions.append(cardBtn);
           }
           nameWrap.append(actions);
         }
@@ -1616,6 +1698,7 @@ export function createSupplierOrderTab({
   const onClipChange = () => syncClipboardBtn();
   const onDocPointer = (e) => {
     if (!baseMenu.hidden && !baseWrap.contains(e.target)) baseMenu.hidden = true;
+    if (!vatDropdown.menu.hidden && !vatDropdown.el.contains(e.target)) vatDropdown.close();
     if (rowCtx.isOpen() && !rowCtx.el.contains(e.target)) rowCtx.close();
   };
   const onDocKey = (e) => {
@@ -1624,20 +1707,17 @@ export function createSupplierOrderTab({
     if (e.key === "Escape") {
       if (rowCtx.isOpen()) { e.preventDefault(); rowCtx.close(); return; }
       if (!baseMenu.hidden) { e.preventDefault(); baseMenu.hidden = true; return; }
+      if (!vatDropdown.menu.hidden) { e.preventDefault(); vatDropdown.close(); return; }
     }
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === "F9") { e.preventDefault(); copySelectedRows(); }
     else if (e.key === "Delete") { e.preventDefault(); deleteSelectedRows(); }
-    else if (e.key === "F2" && selectedRowRef?.productId && canQuickEditNomenclature()) {
-      e.preventDefault();
-      openQuickEditProductDialog({
-        product: { id: selectedRowRef.productId, name: selectedRowRef.name, article: selectedRowRef.article },
-        onSaved(updated) {
-          selectedRowRef.name = updated.name || selectedRowRef.name;
-          selectedRowRef.article = updated.article ?? selectedRowRef.article;
-          renderRows();
-        },
-      });
+    else if (e.key === "F2") {
+      const targetRow = hoveredRowRef || selectedRowRef || (model.rows.length === 1 ? model.rows[0] : null);
+      if (targetRow?.productId && canQuickEditNomenclature()) {
+        e.preventDefault();
+        renameRowProduct(targetRow);
+      }
     }
   };
   const onWarningsChanged = () => { if (form.isConnected) renderRows(); };
@@ -1680,6 +1760,7 @@ export function createSupplierOrderTab({
       stockPopover.close();
       rowCtx.close();
       baseMenu.hidden = true;
+      vatDropdown.close();
     },
     destroy() {
       this.deactivate();

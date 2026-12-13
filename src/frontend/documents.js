@@ -9,7 +9,8 @@ import {
   node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
   postedStatusIcon, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
-} from "./onec-ui-kit.js?v=dg-kit-1";
+  compareGridValues, createVatModeDropdown,
+} from "./onec-ui-kit.js?v=dg-kit-2";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
@@ -596,19 +597,26 @@ export function bootstrapReceipts(section) {
   toolRight.append(searchWrap);
   toolbar.append(toolLeft, toolRight);
 
-  // --- 2. Main Ledger Table (Warehouse Box + Status + 1C Columns) ---
+  // --- 2. Main Ledger Table (Warehouse Box + Status + ALL 1C Columns sortable by click) ---
   const columns = [
     { key: "items", label: "Быстрый просмотр товаров", width: 34, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
     { key: "status", label: "Проведение", width: 34, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status" },
-    { key: "date", label: "Дата", width: 104, className: "dg-col-date" },
-    { key: "incomingNumber", label: "№ вх. документа", width: 168, className: "dg-col-incoming" },
-    { key: "number", label: "Номер", width: 134, className: "dg-col-number" },
-    { key: "party", label: "Поставщик / Покупатель", className: "dg-col-party" },
-    { key: "warehouse", label: "Склад", width: 185, optional: true, className: "dg-col-warehouse" },
-    { key: "organization", label: "Организация", width: 140, optional: true, className: "dg-col-org" },
-    { key: "total", label: "Сумма", width: 128, align: "right", className: "dg-col-total" },
+    { key: "date", label: "Дата", width: 104, className: "dg-col-date", sortable: true },
+    { key: "incomingNumber", label: "№ вх. документа", width: 168, className: "dg-col-incoming", sortable: true },
+    { key: "number", label: "Номер", width: 134, className: "dg-col-number", sortable: true },
+    { key: "party", label: "Поставщик / Покупатель", className: "dg-col-party", sortable: true },
+    { key: "warehouse", label: "Склад", width: 185, optional: true, className: "dg-col-warehouse", sortable: true },
+    { key: "organization", label: "Организация", width: 140, optional: true, className: "dg-col-org", sortable: true },
+    { key: "total", label: "Сумма", width: 128, align: "right", className: "dg-col-total", sortable: true },
   ];
-  const { tableEl: list, tbody, syncOptionalCols } = createDataGridTable("receipts", columns);
+  let receiptsSortKey = "date";
+  let receiptsSortDir = "desc";
+  let onReceiptsSort = () => {};
+  const { tableEl: list, tbody, syncOptionalCols } = createDataGridTable("receipts", columns, "", {
+    sortKey: receiptsSortKey,
+    sortDirection: receiptsSortDir,
+    onSort: (key, dir) => onReceiptsSort(key, dir),
+  });
   syncOptionalCols(showExtraCols);
 
   colsToggleBtn.onclick = () => {
@@ -1519,10 +1527,7 @@ export function bootstrapReceipts(section) {
         offset = 0;
         scroll.scrollTop = 0;
       }
-      const frag = document.createDocumentFragment();
-      const todayIso = localDay(0);
-      for (const item of result.items) {
-        loadedItems.push(item);
+      const buildReceiptRow = (item, todayIso) => {
         const row = document.createElement("tr");
         row.tabIndex = 0;
         row.dataset.receiptId = item.id;
@@ -1604,9 +1609,34 @@ export function bootstrapReceipts(section) {
         cSum.textContent = money.format(item.total);
 
         updateReceiptRowVisuals(row, item);
-        frag.append(row);
+        return row;
+      };
+      const sortLoadedReceipts = (key, dir) => {
+        receiptsSortKey = key;
+        receiptsSortDir = dir;
+        if (!loadedItems.length) return;
+        const val = (it) => (key === "total" ? Number(it.total) || 0 : (it[key] || ""));
+        loadedItems.sort((a, b) => compareGridValues(val(a), val(b), dir));
+        const todayNow = localDay(0);
+        const sortedFrag = document.createDocumentFragment();
+        rowById.clear();
+        for (const it of loadedItems) sortedFrag.append(buildReceiptRow(it, todayNow));
+        tbody.replaceChildren(sortedFrag);
+        syncSelectionUI();
+      };
+      onReceiptsSort = sortLoadedReceipts;
+
+      const frag = document.createDocumentFragment();
+      const todayIso = localDay(0);
+      for (const item of result.items) {
+        loadedItems.push(item);
+        frag.append(buildReceiptRow(item, todayIso));
       }
-      tbody.append(frag);
+      if (receiptsSortKey !== "date" || receiptsSortDir !== "desc") {
+        sortLoadedReceipts(receiptsSortKey, receiptsSortDir);
+      } else {
+        tbody.append(frag);
+      }
       offset += result.items.length;
       hasMore = !inTailMode && result.hasMore === true && result.items.length > 0;
       syncSelectionUI();
@@ -1836,58 +1866,33 @@ export function bootstrapReceipts(section) {
     const headerNode = headerFields(true, model);
     headerWrap.append(headerNode);
 
-    // 1C-style VAT mode toggle link ("без НДС" / "НДС в сумме" / "НДС сверху") on the right of extraBar
-    let vatMenuEl = null;
-    const closeVatMenu = () => { if (vatMenuEl) vatMenuEl.hidden = true; };
-    const vatWrap = node("div", undefined, "dg-dropdown dg-vat-dropdown");
-    const vatLinkBtn = node("button", "", "dg-vat-toggle-link");
-    vatLinkBtn.type = "button";
-    const syncVatLinkLabel = () => {
-      vatLinkBtn.textContent = !model.vat ? "без НДС" : (model.vatIncluded ? "НДС в сумме" : "НДС сверху");
-      vatLinkBtn.disabled = !model.editable;
-    };
-    syncVatLinkLabel();
-    vatMenuEl = node("div", undefined, "dg-dropdown__menu dg-vat-menu");
-    vatMenuEl.setAttribute("role", "menu");
-    vatMenuEl.hidden = true;
-    const applyVatMode = (vatOn, vatInc) => {
-      closeVatMenu();
-      if (Boolean(model.vat) === vatOn && (!vatOn || Boolean(model.vatIncluded) === vatInc)) return;
-      model.vat = vatOn;
-      model.vatIncluded = vatInc;
-      const defRate = vatOn ? findDefaultVatRate() : null;
-      for (const r of model.rows) {
-        delete r.total;
-        delete r.sum;
-        if (vatOn && !r.vatRateId && defRate) {
-          r.vatRateId = defRate.id;
-          r.vatRateName = defRate.name;
-          r.rate = defRate.rate;
-          r.vatCalc = defRate.calc;
+    // Unified 1C VAT mode toggle link ("без НДС" / "НДС в сумме" / "НДС сверху") on the right of extraBar
+    const vatDropdownCtrl = createVatModeDropdown({
+      getState: () => ({ vat: model.vat, vatIncluded: model.vatIncluded, editable: model.editable }),
+      onChange(vatOn, vatInc) {
+        if (Boolean(model.vat) === vatOn && (!vatOn || Boolean(model.vatIncluded) === vatInc)) return;
+        model.vat = vatOn;
+        model.vatIncluded = vatInc;
+        const defRate = vatOn ? findDefaultVatRate() : null;
+        for (const r of model.rows) {
+          delete r.total;
+          delete r.sum;
+          if (vatOn && !r.vatRateId && defRate) {
+            r.vatRateId = defRate.id;
+            r.vatRateName = defRate.name;
+            r.rate = defRate.rate;
+            r.vatCalc = defRate.calc;
+          }
         }
-      }
-      syncVatLinkLabel();
-      markDirty();
-      paintEditorTable();
-      totals();
-    };
-    for (const opt of [
-      { label: "Без НДС", vat: false, inc: false },
-      { label: "НДС в сумме", vat: true, inc: true },
-      { label: "НДС сверху", vat: true, inc: false },
-    ]) {
-      const mBtn = node("button", opt.label, "dg-ctx-menu__item");
-      mBtn.type = "button";
-      mBtn.setAttribute("role", "menuitem");
-      mBtn.onclick = () => applyVatMode(opt.vat, opt.inc);
-      vatMenuEl.append(mBtn);
-    }
-    vatLinkBtn.onclick = (e) => {
-      e.stopPropagation();
-      if (!model.editable) return;
-      vatMenuEl.hidden = !vatMenuEl.hidden;
-    };
-    vatWrap.append(vatLinkBtn, vatMenuEl);
+        markDirty();
+        paintEditorTable();
+        totals();
+      },
+    });
+    const vatWrap = vatDropdownCtrl.el;
+    const vatMenuEl = vatDropdownCtrl.menu;
+    const closeVatMenu = vatDropdownCtrl.close;
+    const syncVatLinkLabel = vatDropdownCtrl.sync;
     const extraBarEl = headerNode.querySelector(".dg-doc-extra-bar");
     if (extraBarEl) extraBarEl.append(vatWrap);
     else headerWrap.append(vatWrap);

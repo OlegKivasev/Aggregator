@@ -5,8 +5,8 @@
 
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
-import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-1";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-1";
+import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-2";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-2";
 import {
   money,
   qtyFmt,
@@ -26,7 +26,7 @@ import {
   createContextMenu,
   createListNavCluster,
   createDataGridTable,
-} from "./onec-ui-kit.js?v=dg-kit-1";
+} from "./onec-ui-kit.js?v=dg-kit-2";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -222,39 +222,33 @@ export function bootstrapSupplierOrders(section, productPricing) {
   toolRight.append(search);
   toolbar.append(toolLeft, toolRight);
 
-  // 2. Main 1C Ledger Table (Receipt completion circle + Box + Status + Exact 1C columns)
+  // 2. Main 1C Ledger Table (Receipt completion circle + Box + Status + ALL 1C columns sortable by click)
   const listColumns = [
     { key: "receiptStatus", label: "Поступление товаров", width: 28, align: "center", iconHeader: "receipt", resizable: false, className: "dg-col-receipt-status" },
     { key: "items", label: "Быстрый просмотр товаров", width: 32, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
     { key: "status", label: "Проведение", width: 32, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status" },
     { key: "date", label: "Дата", width: 84, className: "dg-col-date", sortKey: "date" },
     { key: "number", label: "Номер", width: 112, className: "dg-col-number", sortKey: "number" },
-    { key: "state", label: "Состояние", width: 86, className: "dg-col-state" },
+    { key: "state", label: "Состояние", width: 92, className: "dg-col-state", sortKey: "state" },
     { key: "supplier", label: "Поставщик", className: "dg-col-party", sortKey: "supplier" },
     { key: "buyer", label: "Покупатель", width: 180, className: "dg-col-party", sortKey: "buyer" },
     { key: "amount", label: "Сумма", width: 104, align: "right", className: "dg-col-total", sortKey: "amount" },
-    { key: "expectedDate", label: "Дата поступления", width: 130, className: "dg-col-expected" },
+    { key: "expectedDate", label: "Дата поступления", width: 136, className: "dg-col-expected", sortKey: "expectedDate" },
   ];
-  const { tableEl: listTable, tbody: rows } = createDataGridTable("supplier-orders-list-v2", listColumns);
+  let onListSort = () => {};
+  const { tableEl: listTable, tbody: rows, setSort: setListSort } = createDataGridTable(
+    "supplier-orders-list-v2",
+    listColumns,
+    "",
+    {
+      sortKey: "date",
+      sortDirection: "desc",
+      sortDataAttr: "data-supplier-sort",
+      onSort: (field, nextDir) => onListSort(field, nextDir),
+    },
+  );
   listTable.id = "supplier-orders-table";
   rows.id = "supplier-orders-rows";
-
-  const sortButtons = [];
-  for (const col of listColumns) {
-    if (!col.sortKey) continue;
-    const th = listTable.querySelector(`thead th[data-dg-col="${col.key}"]`);
-    if (!th) continue;
-    const labelSpan = th.querySelector(".dg-th-label");
-    const btn = node("button", undefined, "dg-th-sort-btn");
-    btn.type = "button";
-    btn.dataset.supplierSort = col.sortKey;
-    const arrow = node("span", "", "dg-th-sort-arrow");
-    arrow.setAttribute("aria-hidden", "true");
-    btn.append(node("span", col.label), arrow);
-    if (labelSpan) labelSpan.replaceWith(btn);
-    else th.prepend(btn);
-    sortButtons.push({ field: col.sortKey, th, btn, arrow });
-  }
 
   const scroll = node("div", undefined, "dg-scroll");
   const scrollLoader = node("div", "Загрузка следующих заказов…", "dg-scroll-loader");
@@ -658,12 +652,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
 
   function syncSortHeaders() {
-    for (const entry of sortButtons) {
-      const isActive = entry.field === sortField;
-      entry.btn.classList.toggle("is-active", isActive);
-      entry.th.setAttribute("aria-sort", !isActive ? "none" : direction === "asc" ? "ascending" : "descending");
-      entry.arrow.textContent = !isActive ? "" : direction === "asc" ? "▲" : "▼";
-    }
+    setListSort(sortField, direction);
   }
   syncSortHeaders();
 
@@ -1650,15 +1639,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
   queryInput.addEventListener("input", scheduleSearch);
   queryInput.addEventListener("compositionend", scheduleSearch);
-  for (const entry of sortButtons) {
-    entry.btn.addEventListener("click", () => {
-      const field = entry.field;
-      direction = field === sortField ? (direction === "asc" ? "desc" : "asc") : (field === "date" ? "desc" : "asc");
-      sortField = field;
-      syncSortHeaders();
-      void loadList();
-    });
-  }
+  onListSort = (field, nextDir) => {
+    sortField = field;
+    direction = nextDir;
+    syncSortHeaders();
+    void loadList();
+  };
 
   document.addEventListener("aggregator-auth-ready", clear);
 

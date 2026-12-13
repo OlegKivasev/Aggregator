@@ -428,11 +428,29 @@ export function saveDgWidths(tableId, map) {
   } catch { /* ignore */ }
 }
 
-export function createDataGridTable(tableId, columns, extraClass = "") {
+export function compareGridValues(a, b, direction = "asc") {
+  const mul = direction === "desc" ? -1 : 1;
+  const aEmpty = a === null || a === undefined || a === "";
+  const bEmpty = b === null || b === undefined || b === "";
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+  if (typeof a === "number" && typeof b === "number") {
+    return (a - b) * mul;
+  }
+  const sa = String(a);
+  const sb = String(b);
+  return sa.localeCompare(sb, "ru", { numeric: true, sensitivity: "base" }) * mul;
+}
+
+export function createDataGridTable(tableId, columns, extraClass = "", options = {}) {
   const tableEl = node("table", undefined, extraClass ? `dg-table ${extraClass}` : "dg-table");
   const saved = loadDgWidths(tableId);
   const colgroup = document.createElement("colgroup");
   const colMap = new Map();
+  let activeSortKey = options.sortKey || "";
+  let activeSortDir = options.sortDirection === "asc" ? "asc" : "desc";
+  const sortControls = new Map();
   for (const col of columns) {
     const colEl = document.createElement("col");
     colEl.dataset.dgCol = col.key;
@@ -489,6 +507,7 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
     if (col.align === "right") th.classList.add("dg-align-right");
     else if (col.align === "center") th.classList.add("dg-align-center");
 
+    const colSortKey = col.sortKey || (col.sortable ? col.key : "");
     if (col.iconHeader === "box") {
       th.title = col.label;
       th.setAttribute("aria-label", col.label);
@@ -501,6 +520,23 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
       th.title = col.label;
       th.setAttribute("aria-label", col.label);
       th.append(svgIcon(DOC_ICON_PATHS, "dg-head-icon"));
+    } else if (colSortKey && typeof options.onSort === "function") {
+      const sortBtn = node("button", undefined, "dg-th-sort-btn");
+      sortBtn.type = "button";
+      sortBtn.dataset.dgSort = colSortKey;
+      if (options.sortDataAttr) sortBtn.setAttribute(options.sortDataAttr, colSortKey);
+      const arrow = node("span", "", "dg-th-sort-arrow");
+      arrow.setAttribute("aria-hidden", "true");
+      sortBtn.append(node("span", col.label, "dg-th-label"), arrow);
+      sortBtn.onclick = () => {
+        const nextDir = activeSortKey === colSortKey
+          ? (activeSortDir === "asc" ? "desc" : "asc")
+          : (col.defaultSortDir || "asc");
+        setSort(colSortKey, nextDir);
+        options.onSort(colSortKey, nextDir);
+      };
+      th.append(sortBtn);
+      sortControls.set(colSortKey, { th, btn: sortBtn, arrow });
     } else {
       th.append(node("span", col.label, "dg-th-label"));
     }
@@ -564,8 +600,60 @@ export function createDataGridTable(tableId, columns, extraClass = "") {
     hr.append(th);
   });
 
+  function setSort(sortKey, direction = "desc") {
+    activeSortKey = sortKey || "";
+    activeSortDir = direction === "asc" ? "asc" : "desc";
+    for (const [key, ctrl] of sortControls) {
+      const isActive = key === activeSortKey;
+      ctrl.th.setAttribute("aria-sort", isActive ? (activeSortDir === "asc" ? "ascending" : "descending") : "none");
+      ctrl.arrow.textContent = isActive ? (activeSortDir === "asc" ? "▲" : "▼") : "";
+      ctrl.btn.classList.toggle("is-active", isActive);
+    }
+  }
+  if (sortControls.size) setSort(activeSortKey, activeSortDir);
+
   const tbody = tableEl.createTBody();
-  return { tableEl, tbody, syncOptionalCols };
+  return { tableEl, tbody, syncOptionalCols, setSort };
+}
+
+// --- Unified 1C VAT Mode Link Dropdown ("без НДС" / "НДС в сумме" / "НДС сверху") ---
+export function createVatModeDropdown({ getState, onChange }) {
+  const wrap = node("div", undefined, "dg-dropdown dg-vat-dropdown");
+  const linkBtn = node("button", "", "dg-vat-toggle-link");
+  linkBtn.type = "button";
+  const menu = node("div", undefined, "dg-dropdown__menu dg-vat-menu");
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+
+  const close = () => { menu.hidden = true; };
+  const sync = () => {
+    const st = getState();
+    linkBtn.textContent = !st.vat ? "без НДС" : (st.vatIncluded ? "НДС в сумме" : "НДС сверху");
+    linkBtn.disabled = st.editable === false;
+  };
+  for (const opt of [
+    { label: "Без НДС", vat: false, inc: false },
+    { label: "НДС в сумме", vat: true, inc: true },
+    { label: "НДС сверху", vat: true, inc: false },
+  ]) {
+    const item = node("button", opt.label, "dg-ctx-menu__item");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.onclick = () => {
+      close();
+      onChange(opt.vat, opt.inc);
+      sync();
+    };
+    menu.append(item);
+  }
+  linkBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (linkBtn.disabled) return;
+    menu.hidden = !menu.hidden;
+  };
+  wrap.append(linkBtn, menu);
+  sync();
+  return { el: wrap, button: linkBtn, menu, sync, close };
 }
 
 // --- Unified 1C Column Order & Visibility Dialog ("Порядок колонок") ---

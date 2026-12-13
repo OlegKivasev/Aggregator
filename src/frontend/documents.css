@@ -2223,6 +2223,11 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-ed-open-card:focus-visible {
   opacity: 1;
 }
+@media (hover: none), (max-width: 960px) {
+  .dg-ed-open-card {
+    opacity: 0.85;
+  }
+}
 .dg-ed-open-card:hover {
   background: rgba(21, 93, 162, 0.12);
   border-color: rgba(21, 93, 162, 0.25);
