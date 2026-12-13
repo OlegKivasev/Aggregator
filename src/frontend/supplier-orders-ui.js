@@ -6,7 +6,7 @@
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-2";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-4";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-5";
 import {
   money,
   qtyFmt,
@@ -29,7 +29,8 @@ import {
   createRefreshIconButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
-} from "./onec-ui-kit.js?v=dg-kit-8";
+  acquireDocumentLock,
+} from "./onec-ui-kit.js?v=dg-kit-9";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -541,11 +542,22 @@ export function bootstrapSupplierOrders(section, productPricing) {
     }
   }
 
-  function mountEditorTab(tabKey, initialOrder, newTemplate) {
+  function mountEditorTab(tabKey, initialOrder, newTemplate, lockSession = null) {
     const tab = createSupplierOrderTab({
       tabKey,
       initialOrder,
       newTemplate,
+      lockSession,
+      onReloadWithLock: async (docId, existingLock) => {
+        const fresh = await read(`${endpoint}/${encodeURIComponent(docId)}`);
+        if (Array.isArray(fresh?.products)) orderPreviewCache.set(docId, fresh.products);
+        const prev = openTabs.get(tabKey);
+        if (prev) {
+          prev.destroy({ keepLock: true });
+          openTabs.delete(tabKey);
+        }
+        mountEditorTab(tabKey, fresh, null, existingLock);
+      },
       noteEditor,
       productPricing,
       onBackToList: () => showList(),
@@ -599,11 +611,19 @@ export function bootstrapSupplierOrders(section, productPricing) {
     status.textContent = "Открываем заказ поставщику из 1С…";
     status.dataset.tone = "loading";
     try {
-      const data = await read(`${endpoint}/${encodeURIComponent(id)}`);
+      const [data, lockSession] = await Promise.all([
+        read(`${endpoint}/${encodeURIComponent(id)}`),
+        acquireDocumentLock({ documentType: "supplierOrder", documentId: id }),
+      ]);
+      if (openTabs.has(id)) {
+        lockSession.release();
+        activateTab(id);
+        return;
+      }
       if (Array.isArray(data?.products)) orderPreviewCache.set(id, data.products);
       status.textContent = "";
       delete status.dataset.tone;
-      mountEditorTab(id, data, null);
+      mountEditorTab(id, data, null, lockSession);
     } catch (error) {
       status.textContent = error?.message || "Не удалось открыть заказ поставщику.";
       status.dataset.tone = "error";

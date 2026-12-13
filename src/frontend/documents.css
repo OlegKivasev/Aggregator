@@ -3982,3 +3982,125 @@ tr.is-deleted-row td {
   opacity: 0.55;
   text-decoration: line-through;
 }
+
+/* --- Unified Document Edit Lock Banner & Read-Only State (UI Kit) --- */
+.dg-doc-lock-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 12px 4px;
+  padding: 10px 14px;
+  border: 1px solid #fca5a5;
+  border-left: 4px solid #dc2626;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%);
+  color: #7f1d1d;
+  box-shadow: 0 2px 8px rgba(185, 28, 28, 0.08);
+}
+
+.dg-doc-lock-banner__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+.dg-doc-lock-banner__svg {
+  width: 18px;
+  height: 18px;
+}
+
+.dg-doc-lock-banner__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dg-doc-lock-banner__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dg-doc-lock-banner__title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #991b1b;
+}
+
+.dg-doc-lock-banner__pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid #f87171;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.dg-doc-lock-banner__text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #7c2d12;
+}
+
+.dg-doc-lock-banner__actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dg-doc-lock-banner__retry {
+  border-color: #f87171 !important;
+  background: #ffffff !important;
+  color: #991b1b !important;
+  font-weight: 600 !important;
+}
+
+.dg-doc-lock-banner__retry:hover:not(:disabled) {
+  background: #fef2f2 !important;
+  border-color: #dc2626 !important;
+}
+
+.is-doc-locked .dg-doc-toolbar,
+.is-doc-locked .dg-toolbar {
+  border-top: 2px solid #ef4444;
+}
+
+.is-doc-locked .dg-table--editor td {
+  cursor: default !important;
+}
+
+.is-doc-locked .dg-table--editor td:hover {
+  background: transparent;
+}
+
+@media (max-width: 720px) {
+  .dg-doc-lock-banner {
+    flex-wrap: wrap;
+    margin: 6px 8px 4px;
+    padding: 9px 10px;
+  }
+
+  .dg-doc-lock-banner__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

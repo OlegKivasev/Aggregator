@@ -27,6 +27,7 @@
 | Форматирование чисел, сумм, процентов, дат | `money`, `qtyFmt`, `pctFmt`, `amount`, `localDate`, `localDay`, `monthStartDay`, `formatShortDate`, `formatLedgerDate` | `font-variant-numeric: tabular-nums` |
 | Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)`, `inventoryDeviationIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status`, `.dg-inv-dev-icon` |
 | Звуковое оповещение ошибки сканера | `playScanErrorSound()` | — |
+| Блокировка одновременного редактирования документа | `acquireDocumentLock({ documentType, documentId })`, `createDocumentLockBanner({ lockInfo, documentLabel, onRetry })`, `applyDocumentLockState(containerEl, locked)` | `.dg-doc-lock-banner`, `.dg-doc-lock-banner__pill`, `.is-doc-locked` |
 | Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |
 | Правая подвижная панель фильтров (без кнопки в тулбаре) | `createCollapsibleFilterRail({ storageKey, defaultWidth, minWidth, maxWidth, defaultOpen, ariaLabel })` | `.dg-rail-control`, `.dg-rail`, `.dg-rail__resize`, `.dg-rail-toggle` |
 | Правая группа тулбара (Поиск + иконка «Обновить») | `createToolbarSearch({ id, placeholder, ariaLabel, onInput, onClear })`, `createRefreshIconButton({ id, title, ariaLabel, onClick })` | `.dg-toolbar__right`, `.dg-search`, `.dg-btn--icon-only` |
@@ -95,6 +96,11 @@
   - Незаполненные обязательные поля шапки и обязательные числовые ячейки (`Цена`, `Закупочная цена`) подчёркиваются красным пунктиром (`.dg-required-empty`, `.dg-cell-required`).
   - Режим НДС переключается единым компонентом `createVatModeDropdown` из `onec-ui-kit.js` (синяя подчёркнутая ссылка `.dg-vat-toggle-link` справа в `.dg-doc-extra-bar`: `без НДС` / `НДС в сумме` / `НДС сверху`).
 - **Проведение vs Запись:** `Записать` только сохраняет документ; автопереносы в связанные документы и очереди расчёта цен выполняются только при проведении (`Провести`).
+- **Блокировка одновременного редактирования (обязательное правило для каждого документа):**
+  - При открытии любого существующего документа (приходная накладная `receipt`, установка цен `priceSet`, инвентаризация `inventory`, заказ поставщику `supplierOrder`, заказ-наряд `workOrder`, заказ покупателя `customerOrder` и все будущие формы) параллельно с загрузкой документа из 1С вызывается `acquireDocumentLock({ documentType, documentId })` из `onec-ui-kit.js` (серверный endpoint `/api/document-locks`, in-memory TTL 45 с, продление каждые 15 с, мгновенное освобождение при закрытии вкладки и через `sendBeacon` при закрытии страницы).
+  - Если `lockSession.owned === false` (документ уже открыт для редактирования другим пользователем или в другой вкладке/устройстве), документ принудительно открывается в режиме **«Только чтение»** (редактирование полей/таблиц, сканер, сохранение и проведение заблокированы), на контейнер формы вешается `applyDocumentLockState(el, true)` (`.is-doc-locked`), а сразу под верхней командной панелью выводится единый баннер `createDocumentLockBanner({ lockInfo, documentLabel, onRetry })` (`.dg-doc-lock-banner` — красно-янтарный акцент с иконкой замка, бейджем «Только чтение», ФИО редактора, временем открытия и кнопкой «Проверить снова»).
+  - По клику «Проверить снова» вызывается `lockSession.retry()`; если блокировка снята, документ перезагружается из 1С уже в режиме редактирования.
+  - В `destroy()` вкладки/диалога обязательно вызывается `lockSession?.release()`.
 
 ---
 

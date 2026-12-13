@@ -143,6 +143,7 @@ export const ICONS = {
   checkAll: ["M2.5 4.5h5v5h-5Z", "M4 7l1 1 2-2.2", "M9.5 5h4", "M9.5 8h4", "M3 12h10.5"],
   uncheckAll: ["M2.5 4.5h5v5h-5Z", "M9.5 5h4", "M9.5 8h4", "M3 12h10.5"],
   columns: ["M2.5 3h11v10h-11Z", "M6.5 3v10", "M10.5 3v10"],
+  lock: ["M4.5 7.2V5.4a3.5 3.5 0 0 1 7 0v1.8", "M3.5 7.2h9a1 1 0 0 1 1 1v4.6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8.2a1 1 0 0 1 1-1Z", "M8 10.1v1.4"],
 };
 
 /** 1C receipt / shipment completion indicator circle (full green / half-filled / empty red / empty). */
@@ -1302,4 +1303,248 @@ export function createCollapsibleFilterRail({
       toggleBtn.classList.toggle("has-active-filters", n > 0);
     },
   };
+}
+
+// --- Unified Document Edit Lock (prevents concurrent edit conflicts across all documents) ---
+const DOC_LOCK_HEARTBEAT_MS = 15_000;
+
+function generateLockTabId() {
+  try {
+    if (typeof crypto?.randomUUID === "function") return crypto.randomUUID();
+  } catch { /* fallback below */ }
+  return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function formatLockTime(iso) {
+  if (!iso || typeof iso !== "string") return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return ` (с ${d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })})`;
+}
+
+/**
+ * Acquires a cooperative exclusive edit lock for an existing document BEFORE entering edit mode.
+ * Returns a lock session with `.owned`, `.lock`, `.retry()`, and `.release()`.
+ * New unsaved documents (empty documentId) immediately return an owned no-op session.
+ */
+export async function acquireDocumentLock({ documentType, documentId, onLockLost } = {}) {
+  const type = String(documentType || "").trim();
+  const id = String(documentId || "").trim();
+  if (!type || !id) {
+    return {
+      owned: true,
+      lock: null,
+      tabId: "",
+      isOwned: () => true,
+      getLockInfo: () => null,
+      retry: async () => ({ owned: true, lock: null }),
+      release: () => {},
+    };
+  }
+
+  const tabId = generateLockTabId();
+  let owned = false;
+  let lockInfo = null;
+  let released = false;
+  let heartbeatTimer = null;
+
+  const stopHeartbeat = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+
+  const sendBeaconRelease = () => {
+    if (!owned || released) return;
+    released = true;
+    stopHeartbeat();
+    const payload = JSON.stringify({ documentType: type, documentId: id, tabId });
+    try {
+      if (typeof navigator?.sendBeacon === "function") {
+        navigator.sendBeacon("/api/document-locks/release", new Blob([payload], { type: "application/json" }));
+        return;
+      }
+    } catch { /* fallback below */ }
+    try {
+      void fetch("/api/document-locks/release", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    } catch { /* ignore */ }
+  };
+
+  const detachUnload = () => {
+    window.removeEventListener("pagehide", sendBeaconRelease);
+    window.removeEventListener("beforeunload", sendBeaconRelease);
+  };
+
+  const startHeartbeat = () => {
+    stopHeartbeat();
+    window.addEventListener("pagehide", sendBeaconRelease);
+    window.addEventListener("beforeunload", sendBeaconRelease);
+    heartbeatTimer = setInterval(async () => {
+      if (released || !owned) {
+        stopHeartbeat();
+        return;
+      }
+      try {
+        const res = await fetch("/api/document-locks/renew", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ documentType: type, documentId: id, tabId }),
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (typeof data?.owned !== "boolean") return;
+        if (released) return;
+        if (data?.owned) {
+          lockInfo = data.lock || lockInfo;
+        } else {
+          owned = false;
+          lockInfo = data?.lock || null;
+          stopHeartbeat();
+          detachUnload();
+          if (lockInfo) onLockLost?.(lockInfo);
+        }
+      } catch {
+        // Transient network hiccup — next heartbeat will re-check before TTL expires.
+      }
+    }, DOC_LOCK_HEARTBEAT_MS);
+  };
+
+  const doAcquire = async () => {
+    if (released) return { owned: false, lock: lockInfo };
+    try {
+      const res = await fetch("/api/document-locks/acquire", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ documentType: type, documentId: id, tabId }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) {
+        owned = true;
+        lockInfo = null;
+        return { owned: true, lock: null };
+      }
+      const data = await res.json().catch(() => null);
+      if (typeof data?.owned !== "boolean") {
+        owned = true;
+        lockInfo = null;
+        return { owned: true, lock: null };
+      }
+      if (released) {
+        if (data?.owned) {
+          void fetch("/api/document-locks/release", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ documentType: type, documentId: id, tabId }),
+            keepalive: true,
+          }).catch(() => {});
+        }
+        return { owned: false, lock: null };
+      }
+      owned = Boolean(data?.owned);
+      lockInfo = data?.lock || null;
+      if (owned) startHeartbeat();
+      return { owned, lock: lockInfo };
+    } catch {
+      owned = true;
+      lockInfo = null;
+      return { owned: true, lock: null };
+    }
+  };
+
+  await doAcquire();
+
+  const session = {
+    get owned() { return owned; },
+    get lock() { return lockInfo; },
+    tabId,
+    isOwned: () => owned,
+    getLockInfo: () => lockInfo,
+    retry: async () => {
+      if (released) return { owned: false, lock: lockInfo };
+      return doAcquire();
+    },
+    release: () => {
+      if (released) return;
+      const wasOwned = owned;
+      released = true;
+      owned = false;
+      stopHeartbeat();
+      detachUnload();
+      if (wasOwned) {
+        void fetch("/api/document-locks/release", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ documentType: type, documentId: id, tabId }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    },
+  };
+  return session;
+}
+
+/**
+ * Renders the standardized document edit-lock alert banner (`.dg-doc-lock-banner`).
+ * Always displayed at the top of a document when another user or another tab holds the edit lock.
+ */
+export function createDocumentLockBanner({ lockInfo, documentLabel = "Документ", onRetry } = {}) {
+  const wrap = node("div", undefined, "dg-doc-lock-banner");
+  wrap.setAttribute("role", "alert");
+
+  const iconWrap = node("span", undefined, "dg-doc-lock-banner__icon");
+  iconWrap.append(svgIcon(ICONS.lock, "dg-doc-lock-banner__svg"));
+
+  const body = node("div", undefined, "dg-doc-lock-banner__body");
+  const head = node("div", undefined, "dg-doc-lock-banner__head");
+  head.append(
+    node("strong", "Редактирование заблокировано", "dg-doc-lock-banner__title"),
+    node("span", "Только чтение", "dg-doc-lock-banner__pill"),
+  );
+
+  const timeSuffix = formatLockTime(lockInfo?.acquiredAt);
+  const msgText = lockInfo?.sameUser
+    ? `Этот документ уже открыт для редактирования в другой вашей вкладке или на другом устройстве${timeSuffix}. Чтобы избежать конфликтов, копия открыта только для просмотра.`
+    : `${documentLabel} сейчас редактирует «${lockInfo?.userName || "другой сотрудник"}»${timeSuffix}. Чтобы избежать конфликтов, документ открыт только для просмотра.`;
+  const desc = node("div", msgText, "dg-doc-lock-banner__text");
+  body.append(head, desc);
+
+  wrap.append(iconWrap, body);
+
+  if (typeof onRetry === "function") {
+    const actions = node("div", undefined, "dg-doc-lock-banner__actions");
+    const retryBtn = node("button", "Проверить снова", "dg-btn dg-doc-lock-banner__retry");
+    retryBtn.type = "button";
+    retryBtn.onclick = async () => {
+      if (retryBtn.disabled) return;
+      retryBtn.disabled = true;
+      retryBtn.textContent = "Проверка…";
+      try {
+        await onRetry();
+      } finally {
+        if (retryBtn.isConnected) {
+          retryBtn.disabled = false;
+          retryBtn.textContent = "Проверить снова";
+        }
+      }
+    };
+    actions.append(retryBtn);
+    wrap.append(actions);
+  }
+
+  return wrap;
+}
+
+/** Applies or removes the unified locked read-only visual state on any document container. */
+export function applyDocumentLockState(containerEl, locked) {
+  if (!containerEl) return;
+  containerEl.classList.toggle("is-doc-locked", Boolean(locked));
+  if (locked) containerEl.dataset.docLocked = "true";
+  else delete containerEl.dataset.docLocked;
 }
