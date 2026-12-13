@@ -187,6 +187,11 @@ export function bootstrapRmk(section) {
   const modeBadge = el("span", "rmk-badge rmk-badge--return", "Возврат");
   modeBadge.hidden = true;
   const shiftBadge = el("span", "rmk-badge rmk-badge--closed", "Смена закрыта");
+  shiftBadge.style.cursor = "pointer";
+  shiftBadge.title = "Нажмите, чтобы обновить состояние смены из 1С";
+  shiftBadge.onclick = () => {
+    if (!state.loading) void loadBootstrap(state.activeSettingId);
+  };
   const deviceBadge = el("span", "rmk-badge rmk-badge--device");
   deviceBadge.hidden = true;
   titleGroup.append(titleEl, modeBadge, shiftBadge, deviceBadge);
@@ -542,6 +547,7 @@ export function bootstrapRmk(section) {
       state.catalog.items = append ? [...state.catalog.items, ...res.items] : res.items;
       state.catalog.hasMore = Boolean(res.hasMore);
       if (!append) state.catalog.selectedIndex = 0;
+      if (!state.shift && !state.loading) void loadBootstrap(state.activeSettingId);
     } catch (err) {
       if (!controller.signal.aborted) showBanner("error", err.message);
     } finally {
@@ -2296,8 +2302,10 @@ export function bootstrapRmk(section) {
           } else if (found.length === 1) {
             if (state.view === "catalog") state.view = "check";
             addProductToCheck(found[0], 1);
+            if (!state.shift && !state.loading) void loadBootstrap(state.activeSettingId);
           } else {
             openBarcodeDuplicateDialog(barcode, found);
+            if (!state.shift && !state.loading) void loadBootstrap(state.activeSettingId);
           }
         } catch (err) {
           playScanErrorSound();
@@ -2471,8 +2479,12 @@ export function bootstrapRmk(section) {
       if (!state.payment.acquiringTerminalId) {
         state.payment.acquiringTerminalId = getActiveSetting()?.acquiringTerminals?.[0]?.id || "";
       }
-      state.bootstrapped = true;
-      if (res.warning) showBanner("warn", res.warning);
+      state.bootstrapped = Boolean(state.shift && state.settings.length > 0);
+      if (res.warning) {
+        showBanner("warn", res.warning);
+      } else if (state.banner?.type === "warn" || state.banner?.type === "error") {
+        showBanner("", "");
+      }
     } catch (err) {
       showBanner("error", err.message);
     } finally {
@@ -2490,7 +2502,7 @@ export function bootstrapRmk(section) {
       closeStockPopover();
       if (nextActive) {
         render();
-        if (!state.bootstrapped) {
+        if (!state.bootstrapped || !state.shift || state.settings.length === 0) {
           loadBootstrap();
         }
       }
