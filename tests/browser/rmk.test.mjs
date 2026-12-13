@@ -396,8 +396,17 @@ test("E2E RMK: Продажи -> РМК, открытие смены, катал
     await page.locator(".rmk-btn--pay", { hasText: "Пробить чек" }).click();
     await page.locator("dialog.rmk-dialog").getByRole("button", { name: "Озон" }).click();
 
-    // Проверяем окно остатков после продажи
+    // Проверяем окно остатков после продажи (включая отсутствие горизонтального скролла)
     await page.locator("dialog.rmk-dialog .rmk-dialog__title", { hasText: "Остатки после продажи" }).waitFor({ state: "visible" });
+    const postSaleOverflowX = await page.evaluate(() => {
+      const body = document.querySelector("dialog.rmk-dialog .rmk-dialog__body");
+      const table = document.querySelector("dialog.rmk-dialog table");
+      return Math.max(
+        (body?.scrollWidth ?? 0) - (body?.clientWidth ?? 0),
+        (table?.scrollWidth ?? 0) - (body?.clientWidth ?? 0),
+      );
+    });
+    assert.ok(postSaleOverflowX <= 1, `Unexpected horizontal scroll in post-sale stock dialog: ${postSaleOverflowX}px`);
     assert.equal(submittedPayloads.length, 1);
     assert.equal(submittedPayloads[0].cardDestination, "Озон");
     assert.equal(submittedPayloads[0].customerId, cust1);

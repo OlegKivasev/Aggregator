@@ -339,8 +339,13 @@
   min-height: 0;
 }
 
+.rmk-section table {
+  min-width: 0;
+}
+
 .rmk-catalog-table {
   width: 100%;
+  min-width: 0;
   border-collapse: collapse;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -526,6 +531,7 @@
 
 .rmk-check-table {
   width: 100%;
+  min-width: 0;
   border-collapse: collapse;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -575,6 +581,8 @@
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 2px;
+  white-space: normal;
+  word-break: break-word;
   cursor: pointer;
 }
 
@@ -823,11 +831,17 @@ dialog.rmk-dialog::backdrop {
 
 .rmk-dialog__body {
   padding: 12px 16px;
+  overflow-x: hidden;
   overflow-y: auto;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+dialog.rmk-dialog table {
+  width: 100%;
+  min-width: 0;
 }
 
 .rmk-dialog__footer {
