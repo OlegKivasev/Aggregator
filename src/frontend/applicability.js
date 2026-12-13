@@ -11,7 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-5
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-4";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-7";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=inv-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -53,10 +53,12 @@ const nomenclatureFunction = document.querySelector("#nomenclature-function");
 const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature();
 import { bootstrapReceipts } from "./documents.js";
+import { bootstrapInventory } from "./inventory-ui.js?v=inv-1";
 import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
 const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
 const receiptUi = bootstrapReceipts(document.getElementById("receipts-function"));
-const extraFunctions = ["brands", "receipts"].map((key) => {
+const inventoryUi = bootstrapInventory(document.getElementById("inventory-function"));
+const extraFunctions = ["brands", "receipts", "inventory"].map((key) => {
   const section = document.getElementById(key + "-function");
   const tab = document.getElementById(key + "-function-tab");
   tab.onclick = () => setActiveFunction(key);
@@ -246,7 +248,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", brands: "admin", sales: "sales", customers: "customers", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", customers: "customers", personnel: "personnel" };
   if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
     name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
   }
@@ -281,6 +283,7 @@ const setActiveFunction = (name) => {
   nomenclatureUi.setActive(name);
   supplierOrdersUi.setActive(name);
   receiptUi.setActive(name);
+  inventoryUi.setActive(name);
   if (name === "brands") brandsDirectory.open();
   personnelUi.setActive(name);
   salesUi.setActive(name);

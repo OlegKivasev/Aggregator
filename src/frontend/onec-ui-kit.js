@@ -138,6 +138,11 @@ export const ICONS = {
   search: ["M7.2 12.2a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M13.8 13.8l-3-3"],
   checkCircle: ["M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6Z", "M5.4 8.2l1.8 1.8 3.4-3.6"],
   download: ["M8 2.8v7.4", "M5 7.4 8 10.4 11 7.4", "M3 12.6h10"],
+  filter: ["M2.2 3h11.6L9.4 8.2v4.3L6.6 13.8V8.2L2.2 3Z"],
+  clock: ["M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6Z", "M8 4.8V8l2.2 1.4"],
+  checkAll: ["M2.5 4.5h5v5h-5Z", "M4 7l1 1 2-2.2", "M9.5 5h4", "M9.5 8h4", "M3 12h10.5"],
+  uncheckAll: ["M2.5 4.5h5v5h-5Z", "M9.5 5h4", "M9.5 8h4", "M3 12h10.5"],
+  columns: ["M2.5 3h11v10h-11Z", "M6.5 3v10", "M10.5 3v10"],
 };
 
 /** 1C receipt / shipment completion indicator circle (full green / half-filled / empty red / empty). */
@@ -206,6 +211,91 @@ export function receiptStatusIcon(status) {
   }
   wrap.append(svg);
   return wrap;
+}
+
+/** 1C Inventory deviations indicator icon (none / surplus / shortage / both). */
+export function inventoryDeviationIcon(status) {
+  const s = status || "none";
+  const titles = {
+    none: "Отклонений нет",
+    surplus: "Есть излишки",
+    shortage: "Есть недостачи",
+    both: "Есть излишки и недостачи",
+  };
+  const title = titles[s] || titles.none;
+  const wrap = node("span", undefined, `dg-inv-dev-icon is-${s}`);
+  wrap.title = title;
+  wrap.setAttribute("aria-label", title);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "dg-inv-dev-icon__svg");
+  if (s === "none") {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", "M4 8.5 6.8 11.2 12.2 5.2");
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "#15803d");
+    p.setAttribute("stroke-width", "1.7");
+    p.setAttribute("stroke-linecap", "round");
+    p.setAttribute("stroke-linejoin", "round");
+    svg.append(p);
+  } else {
+    if (s === "surplus" || s === "both") {
+      const up = document.createElementNS(ns, "path");
+      up.setAttribute("d", s === "both" ? "M5 12V4.5M2.6 7 5 4.5 7.4 7" : "M8 12.5V3.5M4.5 7 8 3.5 11.5 7");
+      up.setAttribute("fill", "none");
+      up.setAttribute("stroke", "#15803d");
+      up.setAttribute("stroke-width", "1.7");
+      up.setAttribute("stroke-linecap", "round");
+      up.setAttribute("stroke-linejoin", "round");
+      svg.append(up);
+    }
+    if (s === "shortage" || s === "both") {
+      const dn = document.createElementNS(ns, "path");
+      dn.setAttribute("d", s === "both" ? "M11 4v7.5M8.6 9 11 11.5 13.4 9" : "M8 3.5v9M4.5 9 8 12.5 11.5 9");
+      dn.setAttribute("fill", "none");
+      dn.setAttribute("stroke", "#dc2626");
+      dn.setAttribute("stroke-width", "1.7");
+      dn.setAttribute("stroke-linecap", "round");
+      dn.setAttribute("stroke-linejoin", "round");
+      svg.append(dn);
+    }
+  }
+  wrap.append(svg);
+  return wrap;
+}
+
+let sharedAudioCtx = null;
+
+/** Audible Web Audio error alert tone (1C-style double low beep for unknown barcode / error). */
+export function playScanErrorSound() {
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+      sharedAudioCtx = new AudioCtor();
+    }
+    if (sharedAudioCtx.state === "suspended") {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    const now = sharedAudioCtx.currentTime;
+    const playTone = (startOffset, freq, duration) => {
+      const osc = sharedAudioCtx.createOscillator();
+      const gain = sharedAudioCtx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(sharedAudioCtx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+    playTone(0, 320, 0.14);
+    playTone(0.17, 230, 0.22);
+  } catch { /* Audio blocked or unsupported */ }
 }
 
 export function postedStatusIcon(posted, deletionMark = false) {

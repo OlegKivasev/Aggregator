@@ -1,5 +1,6 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import { documentResult, type DocumentJob } from "./documents.ts";
+import { inventoryResult, type InventoryJob } from "../inventory/inventory-contract.ts";
 import { parseRepairStatusTarget } from "./repair-status-contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 import { parseRepairDetails, repairDetailsForUser, repairProductForUser, type RepairDetails } from "./repair-details.ts";
@@ -218,6 +219,7 @@ function parseHeaderChanges(input: unknown) {
 
 export type OrderEditRequest =
   | DocumentJob
+  | InventoryJob
   | ReturnType<typeof parseHeaderLookup>
   | {
     action: "openOrders";
@@ -284,6 +286,7 @@ export type OrderEditRequest =
 
 export type OrderEditResult =
   | ReturnType<typeof documentResult>
+  | ReturnType<typeof inventoryResult>
   | { view: "headerOptions"; items: { id: string; name: string; amount?: number }[] }
   | {
     view: "openOrders";
@@ -549,6 +552,7 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
   const view = record.view;
 
   if (view === "documents") return documentResult(value);
+  if (view === "inventory") return inventoryResult(value);
   if (view === "headerOptions") {
     const data = objectFields(record, ["view", "items"]);
     if (!Array.isArray(data.items) || data.items.length > 100) invalid();
@@ -754,6 +758,10 @@ export function parseOrderEditResult(value: unknown): OrderEditResult {
 
 export function validateOrderEditResponse(expected: OrderEditRequest, actual: OrderEditResult): void {
   if (expected.action === "documents" && actual.view === "documents") {
+    if (expected.operation !== actual.operation || (!("error" in actual) && "documentId" in expected && expected.documentId
+      && (!("documentId" in actual) || actual.documentId !== expected.documentId))) invalid("Ответ относится к другому документу.");
+  }
+  if (expected.action === "inventory" && actual.view === "inventory") {
     if (expected.operation !== actual.operation || (!("error" in actual) && "documentId" in expected && expected.documentId
       && (!("documentId" in actual) || actual.documentId !== expected.documentId))) invalid("Ответ относится к другому документу.");
   }

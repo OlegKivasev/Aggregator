@@ -25,7 +25,8 @@
 | Задача | Экспорт из `onec-ui-kit.js` | CSS-классы из `documents.css` |
 |---|---|---|
 | Форматирование чисел, сумм, процентов, дат | `money`, `qtyFmt`, `pctFmt`, `amount`, `localDate`, `localDay`, `monthStartDay`, `formatShortDate`, `formatLedgerDate` | `font-variant-numeric: tabular-nums` |
-| Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status` |
+| Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)`, `inventoryDeviationIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status`, `.dg-inv-dev-icon` |
+| Звуковое оповещение ошибки сканера | `playScanErrorSound()` | — |
 | Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |
 | Переключатель режима НДС (1С) | `createVatModeDropdown({ getState, onChange })` | `.dg-vat-dropdown`, `.dg-vat-toggle-link`, `.dg-vat-menu` |
 | ПКМ-меню (списки, строки, связанные док.) | `createContextMenu()` → `{ el, open(event, items), close(), isOpen() }` | `.dg-ctx-menu`, `.dg-ctx-menu__item`, `.dg-ctx-menu__divider` |
@@ -63,8 +64,8 @@
   - Клик по заголовку столбца сортирует по возрастанию (`▲`), повторный клик — по убыванию (`▼`), с обновлением `aria-sort`.
 - **Левые служебные колонки журнала:** иконка складского ящика (`BOX_ICON_PATHS` — быстрый предпросмотр состава по наведению/клику с кешем, без открытия документа) + `postedStatusIcon(posted, deletionMark)`.
 - **Период и подгрузка:**
-  - Фильтр периода по умолчанию ограничен (7 дней для журналов; текущие сутки для «Проданный товар»).
-  - Пресеты периода (`Всё`, `Сегодня`, `7 дн.`, `Месяц`) в одну строку без переноса (`white-space: nowrap`).
+  - Период по умолчанию зависит от частоты документов: для частых операционных журналов («Приходные накладные») — 7 дней, для «Проданный товар» — текущие сутки, а для редких документов (например, «Инвентаризация запасов») — **«Всё»** (без пресета `7 дн.`).
+  - Пресеты периода в одну строку без переноса (`white-space: nowrap`).
   - Бесконечная автоподгрузка при скролле (IntersectionObserver), **без кнопки «Показать ещё»**.
 - **Навигация и подвал:** количество документов, `createListNavCluster` (`В начало`, `Вверх`, `Вниз`, `В конец` — переход в конец выполняется за 1 клик через `tail: true`), итог по списку. Справа — сворачиваемая панель фильтров + карточка-инспектор.
 - **Единое ПКМ-меню списка (`createContextMenu`):** работает одинаково и в журнале, и в окне «Связанные документы», поддерживает пакетное выполнение по всем выделенным строкам:

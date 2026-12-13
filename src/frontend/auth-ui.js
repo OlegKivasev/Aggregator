@@ -79,6 +79,10 @@ const applyAccess = (user) => {
   if (nomenclatureTab) nomenclatureTab.hidden = !canNomenclature;
   if (purchasingTab) purchasingTab.hidden = !canPurchase;
   document.querySelector("#receipts-function-tab").hidden = !canPurchase;
+  const inventoryTab = document.querySelector("#inventory-function-tab");
+  if (inventoryTab) inventoryTab.hidden = !user?.isAdmin;
+  const inventorySection = document.querySelector("#inventory-function");
+  if (inventorySection && !user?.isAdmin) inventorySection.hidden = true;
   document.querySelector("#brands-function-tab").hidden = !user?.isAdmin || document.querySelector("#brands-function").hidden;
   if (salesTab) salesTab.hidden = !canSales;
   if (customersTab) customersTab.hidden = !canCustomers;

@@ -18,6 +18,11 @@ import {
   getDesktopReceipts,
 } from "./documents.js";
 import {
+  activateDesktopInventory,
+  closeDesktopInventory,
+  getDesktopInventories,
+} from "./inventory-ui.js?v=inv-1";
+import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
@@ -173,6 +178,7 @@ const FUNCTION_META = {
   "nomenclature:oil": { key: "nomenclature:oil", baseKey: "nomenclature", nomenclatureMode: "oil", title: "Подбор масла по допускам", tabButtonId: "nomenclature-function-tab", sectionId: "nomenclature-function", icon: "oil" },
   brands: { key: "brands", title: "Бренды", tabButtonId: "brands-function-tab", sectionId: "brands-function", icon: "tag" },
   receipts: { key: "receipts", title: "Приходные накладные", tabButtonId: "receipts-function-tab", sectionId: "receipts-function", icon: "purchasing" },
+  inventory: { key: "inventory", title: "Инвентаризации запасов", tabButtonId: "inventory-function-tab", sectionId: "inventory-function", icon: "warehouse" },
   purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
@@ -285,6 +291,10 @@ const FORM_ITEMS = {
     id: "fn:receipts", functionKey: "receipts", title: "Приходные накладные",
     description: "Поступления от поставщиков", icon: "purchasing", keywords: "накладные приход поставщик",
   },
+  "fn:inventory": {
+    id: "fn:inventory", functionKey: "inventory", title: "Инвентаризации запасов",
+    description: "Пересчёт остатков, сканирование и согласование по складу", icon: "warehouse", keywords: "инвентаризация запасы склад пересчет сканер остатки отклонения",
+  },
   "fn:purchasing": {
     id: "fn:purchasing",
     functionKey: "purchasing",
@@ -393,7 +403,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Номенклатура",
-        items: ["fn:nomenclature", "act:create-product"],
+        items: ["fn:nomenclature", "act:create-product", "fn:inventory"],
       },
       {
         title: "Подбор и сервис",
@@ -556,6 +566,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   let activeOrderKey = null;
   let repairOrders = [];
   let receiptState = { tabs: [], activeKey: null };
+  let inventoryState = { tabs: [], activeKey: null };
   let supplierOrderState = { tabs: [], activeKey: null };
   let returnOrderKeyAfterCard = null;
   const scrollByFunction = new Map();
@@ -1144,6 +1155,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         return;
       }
     }
+    if (activeView === "function" && activeFunctionKey === "inventory" && inventoryState.activeKey) {
+      const inv = inventoryState.tabs.find((t) => t.key === inventoryState.activeKey);
+      if (inv) {
+        const label = inv.subtitle ? `${inv.title} · ${inv.subtitle}` : inv.title;
+        activeTitleEl.textContent = label;
+        activeTitleEl.title = label;
+        return;
+      }
+    }
     if (activeView === "function" && activeFunctionKey === "purchasing" && supplierOrderState.activeKey) {
       const ord = supplierOrderState.tabs.find((t) => t.key === supplierOrderState.activeKey);
       if (ord) {
@@ -1278,6 +1298,38 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
               activateDesktopReceipt(tab.key);
             },
             onClose: () => { void closeDesktopReceipt(tab.key); },
+          });
+        }
+      }
+      return items;
+    }
+
+    if (functionKey === "inventory") {
+      if (inventoryState.tabs.length) {
+        items.push({
+          kind: "list",
+          title: "Инвентаризации запасов (список)",
+          subtitle: "Журнал инвентаризаций из 1С",
+          icon: "warehouse",
+          isActive: activeView === "function" && activeFunctionKey === "inventory" && !inventoryState.activeKey,
+          onSelect: () => {
+            focusFunctionTab("inventory");
+            activateDesktopInventory(null);
+          },
+        });
+        for (const tab of inventoryState.tabs) {
+          items.push({
+            kind: "sub",
+            title: tab.title,
+            subtitle: tab.isDirty ? `Не сохранено · ${tab.subtitle}` : tab.subtitle,
+            icon: "document",
+            hasDraft: tab.isDirty,
+            isActive: activeView === "function" && activeFunctionKey === "inventory" && inventoryState.activeKey === tab.key,
+            onSelect: () => {
+              focusFunctionTab("inventory");
+              activateDesktopInventory(tab.key);
+            },
+            onClose: () => { void closeDesktopInventory(tab.key); },
           });
         }
       }
@@ -1501,6 +1553,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const isNomGroup = key === "nomenclature";
       const isRepairsGroup = key === "repairs";
       const isReceiptsGroup = key === "receipts";
+      const isInventoryGroup = key === "inventory";
       const isPurchasingGroup = key === "purchasing";
       const isAct = (activeView === "function" && activeFunctionKey === key)
         || (isNomGroup && activeView === "card" && Boolean(activeCardKey))
@@ -1551,6 +1604,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           subtitleText = `Открыта: ${truncateLabel(receiptState.tabs[0].title, 22)}`;
         } else {
           subtitleText = `Открыто накладных: ${receiptState.tabs.length}`;
+        }
+      } else if (isInventoryGroup && inventoryState.tabs.length) {
+        hasDraft = inventoryState.tabs.some((t) => t.isDirty);
+        const activeInv = inventoryState.activeKey
+          ? inventoryState.tabs.find((t) => t.key === inventoryState.activeKey)
+          : null;
+        if (activeInv) {
+          subtitleText = activeInv.title;
+        } else if (inventoryState.tabs.length === 1) {
+          subtitleText = `Открыта: ${truncateLabel(inventoryState.tabs[0].title, 22)}`;
+        } else {
+          subtitleText = `Открыто инвентаризаций: ${inventoryState.tabs.length}`;
         }
       } else if (isPurchasingGroup && supplierOrderState.tabs.length) {
         hasDraft = supplierOrderState.tabs.some((t) => t.isDirty);
@@ -1841,6 +1906,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       })();
       return;
     }
+    if (functionKey === "inventory" && inventoryState.tabs.length) {
+      void (async () => {
+        for (const tab of [...inventoryState.tabs]) {
+          const closed = await closeDesktopInventory(tab.key);
+          if (!closed) return;
+        }
+        inventoryState = getDesktopInventories();
+        if (inventoryState.tabs.length === 0) closeFunctionTab("inventory");
+      })();
+      return;
+    }
     if (functionKey === "purchasing" && supplierOrderState.tabs.length) {
       void (async () => {
         for (const tab of [...supplierOrderState.tabs]) {
@@ -1883,6 +1959,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
         receiptState = getDesktopReceipts();
         if (receiptState.tabs.length === 0) closeFunctionTab("receipts");
+      })();
+      return;
+    }
+    if (functionKey === "inventory" && inventoryState.tabs.length) {
+      void (async () => {
+        for (const tab of [...inventoryState.tabs]) {
+          const closed = await closeDesktopInventory(tab.key);
+          if (!closed) return;
+        }
+        inventoryState = getDesktopInventories();
+        if (inventoryState.tabs.length === 0) closeFunctionTab("inventory");
       })();
       return;
     }
@@ -2917,6 +3004,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     else if (activeView === "order" && activeOrderKey) closeOrderTab(activeOrderKey);
     else if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
       void closeDesktopReceipt(receiptState.activeKey);
+    } else if (activeView === "function" && activeFunctionKey === "inventory" && inventoryState.activeKey) {
+      void closeDesktopInventory(inventoryState.activeKey);
     } else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
   });
 
@@ -3211,6 +3300,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       } else if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
         event.preventDefault();
         void closeDesktopReceipt(receiptState.activeKey);
+      } else if (activeView === "function" && activeFunctionKey === "inventory" && inventoryState.activeKey) {
+        event.preventDefault();
+        void closeDesktopInventory(inventoryState.activeKey);
       } else if (activeView === "function" && activeFunctionKey === "purchasing" && supplierOrderState.activeKey) {
         event.preventDefault();
         void closeDesktopSupplierOrder(supplierOrderState.activeKey);
@@ -3274,6 +3366,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (!groupPopover.hidden && hoveredGroupKey === "receipts") {
         const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="receipts"]');
         if (row && receiptState.tabs.length) showGroupPopover("receipts", row);
+        else hideGroupPopover();
+      }
+    }
+  });
+  document.addEventListener("dw-inventories-changed", () => {
+    inventoryState = getDesktopInventories();
+    if (activeMode) {
+      renderOpenTabs();
+      if (!groupPopover.hidden && hoveredGroupKey === "inventory") {
+        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="inventory"]');
+        if (row && inventoryState.tabs.length) showGroupPopover("inventory", row);
         else hideGroupPopover();
       }
     }
