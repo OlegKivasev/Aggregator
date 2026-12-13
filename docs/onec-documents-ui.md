@@ -30,6 +30,7 @@
 | Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |
 | Правая подвижная панель фильтров (без кнопки в тулбаре) | `createCollapsibleFilterRail({ storageKey, defaultWidth, minWidth, maxWidth, defaultOpen, ariaLabel })` | `.dg-rail-control`, `.dg-rail`, `.dg-rail__resize`, `.dg-rail-toggle` |
 | Правая группа тулбара (Поиск + иконка «Обновить») | `createToolbarSearch({ id, placeholder, ariaLabel, onInput, onClear })`, `createRefreshIconButton({ id, title, ariaLabel, onClick })` | `.dg-toolbar__right`, `.dg-search`, `.dg-btn--icon-only` |
+| Вкладки табличной части документа (над тулбаром таблицы) | `createTableSectionTabs([{ id, label, icon, active, sumText, onClick }])` | `.dg-doc-section`, `.dg-tabs`, `.dg-tab`, `.dg-tab__icon`, `.dg-tab__sum`, `.dg-scroll.dg-doc-scroll` |
 | Командная панель таблицы (кнопки действий слева, поиск справа) | `createTableToolbar({ left, right, className })`, `createTableActionButton({ label, icon, variant, iconOnly, ... })`, `createClipboardButtons({ onCopy, onPaste, ... })` | `.dg-panel-toolbar`, `.dg-panel-toolbar__left`, `.dg-panel-toolbar__right`, `.dg-btn-group`, `.dg-clip-btn` |
 | Переключатель режима НДС (1С) | `createVatModeDropdown({ getState, onChange })` | `.dg-vat-dropdown`, `.dg-vat-toggle-link`, `.dg-vat-menu` |
 | ПКМ-меню (списки, строки, связанные док.) | `createContextMenu()` → `{ el, open(event, items), close(), isOpen() }` | `.dg-ctx-menu`, `.dg-ctx-menu__item`, `.dg-ctx-menu__divider` |
@@ -102,6 +103,11 @@
 - **1С click-to-edit (0 лишних `<input>` в покое):** в обычном состоянии ячейки отображаются чистым текстом. Клик по редактируемой ячейке (`Наименование`, `Кол-во`, `Цена`, `Сумма`, `% НДС`, `% изм.`, `Цена новая`) открывает inline-редактор (`Enter` / `blur` фиксирует, `Esc` отменяет, `Tab` переходит к следующей ячейке).
 - **Связанные пересчёты:** редактирование `Сумма` пересчитывает `Цена`; в установке цен редактирование `% изм.` пересчитывает `Цена новая` и наоборот.
 - **Выделение и ПКМ по строкам:** клик / `Ctrl+Click` / `Shift+Click` (жёлтая подсветка); ПКМ-меню строки через `createContextMenu`: `Скопировать` (`F9`), `Удалить` (`Del`), `Переместить вверх/вниз` (`Ctrl+Shift+↑/↓`), `Переименовать` (`F2`), `Карточка товара`.
+- **Единый каркас табличной части документа (как в Приходной накладной):**
+  - Вся табличная часть документа оборачивается в `.dg-doc-section` и состоит строго из трёх пристыкованных блоков:
+    1. Вкладки секции **НАД** панелью кнопок через `createTableSectionTabs` (`.dg-tabs > .dg-tab[aria-pressed="true"]` с иконкой коробки `BOX_ICON_PATHS`, счётчиком `Товары (N)` / `Запасы (N)` и суммой `.dg-tab__sum`). **Запрещено вставлять текстовый бейдж счётчика (`Запасы (0)`) внутрь строки кнопок тулбара.**
+    2. Командная панель таблицы через `createTableToolbar` (`.dg-panel-toolbar`).
+    3. Прокручиваемый контейнер таблицы `.dg-scroll.dg-doc-scroll` (шапка `<thead>` отрисовывается сразу, без пустого белого поля).
 - **Междокументный буфер и единая командная панель таблицы (`createTableToolbar`):**
   - Все кнопки действий над строками таблицы (`Добавить`, `Изменить`, спаренные `Копировать` / `Вставить` через `createClipboardButtons`, `Заполнить`, `Фильтр`, `Порядок колонок`, перемещение/удаление строк) создаются через единые фабрики `createTableActionButton` + `createClipboardButtons` (одинаковая высота 30px, единые иконки `14px` и стиль) и **всегда располагаются по левую сторону таблицы** (`.dg-panel-toolbar__left`).
   - Поиск по таблице (`createToolbarSearch`) и иконка обновления (`createRefreshIconButton`) — **всегда по правую сторону** (`.dg-panel-toolbar__right`).

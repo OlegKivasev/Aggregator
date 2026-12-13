@@ -3683,15 +3683,6 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-inv-tblbar .dg-toolbar__group--right {
   flex-wrap: nowrap;
 }
-.dg-inv-rows-badge {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--dg-ink, #0f172a);
-  padding: 3px 8px;
-  background: #e2e8f0;
-  border-radius: 5px;
-  font-variant-numeric: tabular-nums;
-}
 .dg-inv-tbl-search {
   width: 210px;
   min-width: 160px;
@@ -3733,6 +3724,8 @@ html.desktop-workspace .dg-mobile-scan-btn {
   gap: 6px;
   padding: 6px 12px;
   background: #fffbeb;
+  border-left: 1px solid var(--dg-rule);
+  border-right: 1px solid var(--dg-rule);
   border-bottom: 1px solid #f59e0b;
 }
 .dg-inv-batch-bar[hidden] {
@@ -3760,6 +3753,8 @@ html.desktop-workspace .dg-mobile-scan-btn {
   gap: 10px;
   padding: 5px 12px;
   background: #fefce8;
+  border-left: 1px solid var(--dg-rule);
+  border-right: 1px solid var(--dg-rule);
   border-bottom: 1px solid #fde047;
   font-size: 12.5px;
   font-weight: 700;

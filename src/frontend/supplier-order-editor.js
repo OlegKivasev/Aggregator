@@ -30,6 +30,7 @@ import {
   formatShortDate,
   node,
   svgIcon,
+  BOX_ICON_PATHS,
   ICONS,
   copyText,
   createContextMenu,
@@ -38,8 +39,9 @@ import {
   createVatModeDropdown,
   createTableActionButton,
   createClipboardButtons,
+  createTableSectionTabs,
   createTableToolbar,
-} from "./onec-ui-kit.js?v=dg-kit-7";
+} from "./onec-ui-kit.js?v=dg-kit-8";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -617,8 +619,12 @@ export function createSupplierOrderTab({
   headerWrap.append(mainGrid, extraBar, extraFields);
   headerCard.append(headerWrap);
 
-  // --- 3. Goods Section (1C Click-to-Edit Table with ALL 1C columns + Cancel checkbox) ---
-  const workBody = node("div", undefined, "dg-doc-body");
+  // --- 3. Goods Section (Unified .dg-doc-section + .dg-tabs + .dg-panel-toolbar + .dg-scroll.dg-doc-scroll) ---
+  const workBody = node("div", undefined, "dg-doc-section");
+  const sectionTabs = createTableSectionTabs([
+    { id: "goods", label: "Товары (0)", icon: BOX_ICON_PATHS, active: true },
+  ]);
+  const goodsTabCtrl = sectionTabs.tabs.get("goods");
 
   const addEmptyBtn = createTableActionButton({
     label: "Добавить",
@@ -719,7 +725,7 @@ export function createSupplierOrderTab({
   }).el;
 
   // Table with ALL 1C columns from user's screenshot
-  const editorScroll = node("div", undefined, "dg-scroll");
+  const editorScroll = node("div", undefined, "dg-scroll dg-doc-scroll");
   let goodsTableEl = null;
   let goodsTbody = null;
 
@@ -1552,9 +1558,11 @@ export function createSupplierOrderTab({
       vatSumEl.hidden = true;
     }
     totalSumEl.textContent = model.market ? "Без цены" : `${money.format(totMinor / 100)} ₽`;
+    goodsTabCtrl.setLabel(`Товары (${activeRows.length})`);
+    goodsTabCtrl.setSum(model.market ? "" : `${money.format(totMinor / 100)} ₽`);
   }
 
-  workBody.append(panelToolbar, editorScroll);
+  workBody.append(sectionTabs.el, panelToolbar, editorScroll);
   form.append(toolbar, feedback, headerCard, workBody, exportWrap, docFooter, rowCtx.el);
 
   // --- 6. Save / Post to 1C ---

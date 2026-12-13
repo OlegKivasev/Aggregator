@@ -997,6 +997,45 @@ export function createClipboardButtons({
 }
 
 /**
+ * Unified document table section folder tabs (.dg-tabs > .dg-tab[aria-pressed="true"]),
+ * matching Receipts ("Товары (N) 144,00 ₽"). Placed directly above createTableToolbar()
+ * inside a .dg-doc-section container — NEVER put row count badges inside the button toolbar.
+ */
+export function createTableSectionTabs(tabDefs = []) {
+  const nav = node("nav", undefined, "dg-tabs");
+  const map = new Map();
+  for (const def of tabDefs) {
+    const id = def.id || def.label || String(map.size);
+    const btn = node("button", undefined, "dg-tab");
+    btn.type = "button";
+    btn.setAttribute("aria-pressed", String(def.active !== false));
+    const iconEl = svgIcon(def.icon || BOX_ICON_PATHS, "dg-tab__icon");
+    const labelEl = node("span", def.label || "");
+    const sumEl = node("span", def.sumText || "", "dg-tab__sum");
+    sumEl.hidden = !def.sumText;
+    btn.append(iconEl, labelEl, sumEl);
+    if (typeof def.onClick === "function") btn.addEventListener("click", def.onClick);
+    nav.append(btn);
+    map.set(id, {
+      btn,
+      labelEl,
+      sumEl,
+      setLabel(text) {
+        labelEl.textContent = text || "";
+      },
+      setSum(text) {
+        sumEl.textContent = text || "";
+        sumEl.hidden = !text;
+      },
+      setActive(active) {
+        btn.setAttribute("aria-pressed", String(Boolean(active)));
+      },
+    });
+  }
+  return { el: nav, tabs: map };
+}
+
+/**
  * Unified document table command bar (.dg-panel-toolbar):
  * - Left (.dg-panel-toolbar__left): ALL table action buttons (Добавить, Изменить, Копировать/Вставить, Заполнить, Фильтр, etc.)
  * - Right (.dg-panel-toolbar__right): table search + icon-only refresh / column settings.

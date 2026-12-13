@@ -367,24 +367,32 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     });
     assert.deepEqual(docHeaderClip, [], `Document table column headers must not clip: ${JSON.stringify(docHeaderClip)}`);
 
-    // Verify unified UI Kit table toolbar: Добавить, Изменить, Копировать, Вставить have uniform 30px height & sit on the LEFT of the table
+    // Verify unified UI Kit table section (.dg-doc-section > .dg-tabs above .dg-panel-toolbar) & 30px left-side action buttons
     const invTblBarCheck = await page.evaluate(() => {
-      const bar = document.querySelector(".dg-inv-tblbar");
+      const sec = document.querySelector(".dg-inv-doc .dg-doc-section");
+      const tab = sec.querySelector('.dg-tabs > .dg-tab[aria-pressed="true"]');
+      const bar = sec.querySelector(".dg-inv-tblbar");
       const addBtn = [...bar.querySelectorAll("button")].find((b) => b.textContent.trim() === "Добавить");
       const editBtn = [...bar.querySelectorAll("button")].find((b) => b.textContent.trim() === "Изменить");
       const copyBtn = bar.querySelector('button[aria-label="Копировать строки"]');
       const pasteBtn = bar.querySelector('button[aria-label="Вставить строки"]');
       const searchEl = bar.querySelector(".dg-search");
+      const t = tab.getBoundingClientRect();
+      const b = bar.getBoundingClientRect();
       const a = addBtn.getBoundingClientRect();
       const e = editBtn.getBoundingClientRect();
       const c = copyBtn.getBoundingClientRect();
       const p = pasteBtn.getBoundingClientRect();
       const s = searchEl.getBoundingClientRect();
       return {
+        tabText: tab.textContent.trim(),
+        tabAboveBar: t.bottom <= b.top + 2,
         heights: [Math.round(a.height), Math.round(e.height), Math.round(c.height), Math.round(p.height)],
         actionsLeftOfSearch: a.right < s.left && e.right < s.left && c.right < s.left && p.right < s.left,
       };
     });
+    assert.match(invTblBarCheck.tabText, /Запасы \(3\)/, "Table section must use unified .dg-tabs folder tab");
+    assert.equal(invTblBarCheck.tabAboveBar, true, "Folder tab must sit above the table toolbar like Receipts");
     assert.deepEqual(invTblBarCheck.heights, [30, 30, 30, 30], "Inventory table action buttons must share uniform 30px height");
     assert.equal(invTblBarCheck.actionsLeftOfSearch, true, "Add/Edit/Copy/Paste buttons must sit on the left side of the table");
 

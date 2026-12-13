@@ -12,7 +12,7 @@ import {
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableToolbar,
-} from "./onec-ui-kit.js?v=dg-kit-7";
+} from "./onec-ui-kit.js?v=dg-kit-8";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");

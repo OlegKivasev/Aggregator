@@ -6,7 +6,7 @@
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-2";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-3";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-4";
 import {
   money,
   qtyFmt,
@@ -29,7 +29,7 @@ import {
   createRefreshIconButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
-} from "./onec-ui-kit.js?v=dg-kit-7";
+} from "./onec-ui-kit.js?v=dg-kit-8";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

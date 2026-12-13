@@ -5,14 +5,14 @@ import {
   money, qtyFmt, amount,
   readSharedClipboard, writeSharedClipboard,
   localDate, localDay, monthStartDay, formatShortDate, formatLedgerDate,
-  node, svgIcon, ICONS,
+  node, svgIcon, BOX_ICON_PATHS, ICONS,
   postedStatusIcon, inventoryDeviationIcon, playScanErrorSound,
   copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues,
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
-  createTableActionButton, createClipboardButtons, createTableToolbar,
-} from "./onec-ui-kit.js?v=dg-kit-7";
+  createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
+} from "./onec-ui-kit.js?v=dg-kit-8";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -1542,11 +1542,14 @@ export function bootstrapInventory(section) {
       },
     });
 
-    const rowsCounterBadge = node("span", "Запасы (0)", "dg-inv-rows-badge");
+    const sectionTabs = createTableSectionTabs([
+      { id: "goods", label: "Запасы (0)", icon: BOX_ICON_PATHS, active: true },
+    ]);
+    const goodsTabCtrl = sectionTabs.tabs.get("goods");
 
     const tblBar = createTableToolbar({
       className: "dg-inv-tblbar",
-      left: [rowsCounterBadge, addRowBtn, barcodeBtn, clipCtrl.el, fillDrop, editRowsBtn, filterDrop],
+      left: [addRowBtn, barcodeBtn, clipCtrl.el, fillDrop, editRowsBtn, filterDrop],
       right: [tableSearchCtrl.el, refreshMetricsBtn, colSettingsBtn],
     }).el;
 
@@ -1639,8 +1642,8 @@ export function bootstrapInventory(section) {
       filterBtnBadge.hidden = false;
     }
 
-    // --- Data Grid Table Host ---
-    const tableWrap = node("div", undefined, "dg-table-wrap dg-inv-table-wrap");
+    // --- Data Grid Table Host (unified .dg-doc-section + .dg-tabs + .dg-panel-toolbar + .dg-scroll.dg-doc-scroll) ---
+    const tableWrap = node("div", undefined, "dg-scroll dg-doc-scroll dg-inv-table-wrap");
     let rowsGrid = null;
     let visibleColDefs = [];
 
@@ -1721,7 +1724,13 @@ export function bootstrapInventory(section) {
 
     footer.append(commentInput, totalsWrap);
 
-    root.append(toolbar, toastBar, headerBox, tblBar, batchBar, filterRibbon, tableWrap, footer);
+    const docSection = node("div", undefined, "dg-doc-section");
+    docSection.append(sectionTabs.el, tblBar, batchBar, filterRibbon, tableWrap);
+
+    root.append(toolbar, toastBar, headerBox, docSection, footer);
+
+    // Render empty table header immediately so grid chrome is visible even while loading
+    rebuildRowsGrid();
 
     // --- Helper Calculations & DOM Patching ---
     function recalcTotals() {
@@ -1746,7 +1755,8 @@ export function bootstrapInventory(section) {
       totQty.val.textContent = fmtQty3(sumQty);
       totSumAcc.val.textContent = money.format(amount(sumSumAcc));
       totSum.val.textContent = money.format(amount(sumSum));
-      rowsCounterBadge.textContent = `Запасы (${rows.length})`;
+      goodsTabCtrl.setLabel(`Запасы (${rows.length})`);
+      goodsTabCtrl.setSum(sumSumAcc > 0 ? `${money.format(amount(sumSumAcc))} ₽` : "");
     }
 
     function getFilteredRows() {
