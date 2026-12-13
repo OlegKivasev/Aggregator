@@ -24,10 +24,13 @@ test("Приходные накладные, создание заказов и 
     page.on("pageerror", e => { errors.push(e.message); console.error(e.message); });
     const id = "11111111-1111-4111-8111-111111111111";
     const id2 = "22222222-2222-4222-8222-222222222222";
+    const znId = "33333333-3333-4333-8333-333333333333";
     const doc = { editable: true, posted: true, incomingNumber: "Н-101", number: "235", date: "2026-12-11T15:40:00",
-      party: "Поставщик", partyId: id, organizationId: id, warehouseId: id, contractId: id, organization: "ООО",
-      warehouse: "Склад", contract: "Договор", rows: [{ line: 1, name: "Фильтр", article: "W712", productId: id, price: 36, quantity: 4, service: false, discount: 0 }] };
+      party: "Поставщик", partyId: id, organizationId: id, warehouseId: id, contractId: id, organization: "ИП КИВАСЁВ",
+      warehouse: "Основной склад (ИП КИВАСЁВ)", contract: "Основной договор", rows: [{ line: 1, name: "Фильтр", article: "W712", productId: id, price: 36, quantity: 4, service: false, discount: 0 }] };
     const doc2 = { ...doc, id: id2, number: "236", incomingNumber: "Н-102", posted: false, deletionMark: false, total: 200 };
+    const nativeDialogs = [];
+    page.on("dialog", d => { nativeDialogs.push(d.message()); d.dismiss(); });
     await page.route("**/*", async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
@@ -45,7 +48,11 @@ test("Приходные накладные, создание заказов и 
           create: { documentId: id },
           states: { version: "state-v", items: [{ id, name: "Контроль качества" }] },
           setState: { state: "Контроль качества", completed: false },
-          list: { items: job.offset > 0 ? [doc2] : [{ ...doc, id, total: 144, posted: false, deletionMark: false }], hasMore: job.offset === 0 },
+          list: {
+            items: job.offset > 0 ? [doc2] : [{ ...doc, id, total: 144, posted: false, deletionMark: false }],
+            hasMore: job.offset === 0,
+            defaults: { warehouseId: id, warehouse: "Основной склад (ИП КИВАСЁВ)", organizationId: id, organization: "ИП КИВАСЁВ" },
+          },
           get: { document: { ...doc, posted: false }, documentId: job.documentId || id, version: "first" },
           batchAction: {
             updated: (job.documentIds || []).map(docId => ({
@@ -55,7 +62,13 @@ test("Приходные накладные, создание заказов и 
             })),
             errors: [],
           },
-          lookup: { items: [{ id, name: "Фильтр" }] },
+          lookup: {
+            items: job.field === "partyId"
+              ? [{ id, name: "«Автоконтракты» ООО", contractId: id, contract: "Основной договор" }]
+              : job.field === "supplierOrderId"
+                ? [{ id: znId, name: "Заказ-наряд 00НФ-000064 · С412МО797 · Клиент", orderKind: "customerOrder" }]
+                : [{ id, name: "Фильтр", article: "W712" }],
+          },
           save: { document: { ...doc, ...job, number: "235", posted: Boolean(job.post) }, documentId: id, version: "second" },
         };
         return route.fulfill({ json: data[job.operation] });
@@ -103,6 +116,11 @@ test("Приходные накладные, создание заказов и 
     await form.getByText("Накладная проведена.").waitFor();
     assert.equal(calls.at(-1).operation, "batchAction");
     assert.equal(calls.at(-1).command, "post");
+    // List navigation cluster (End / Start)
+    await form.getByRole("button", { name: "В конец списка" }).click();
+    assert.equal(await form.locator("tbody tr").nth(1).evaluate(el => el.classList.contains("is-selected")), true);
+    await form.getByRole("button", { name: "В начало списка" }).click();
+    assert.equal(await form.locator("tbody tr").first().evaluate(el => el.classList.contains("is-selected")), true);
     // Single click selects the row without opening the receipt; double click opens the editor
     const firstCell = form.locator("tbody tr").first().locator("td").nth(3);
     await firstCell.click();
@@ -110,6 +128,12 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await form.locator("tbody tr.is-selected").count(), 1);
     await firstCell.dblclick();
     await form.getByLabel("Количество").fill("5");
+    // Unsaved changes back button shows styled in-app dialog (NOT native browser confirm)
+    await form.getByText("← К списку").click();
+    await page.locator(".dg-confirm-dialog[open]").waitFor();
+    assert.equal(nativeDialogs.length, 0);
+    await page.locator(".dg-confirm-dialog").getByRole("button", { name: "Остаться" }).click();
+    await page.locator(".dg-confirm-dialog[open]").waitFor({ state: "detached" });
     // Empty "Услуги (0)" tab is hidden until user clicks "+ Добавить услугу"
     assert.equal(await form.locator(".dg-tab", { hasText: "Услуги" }).count(), 0);
     await form.getByRole("button", { name: "+ Добавить услугу" }).click();
@@ -122,18 +146,35 @@ test("Приходные накладные, создание заказов и 
     assert.equal(calls.at(-1).rows[0].quantity, 5);
     await form.getByText("← К списку").click();
     await form.locator("tbody tr").first().waitFor();
+    // Create new receipt: Склад & Организация auto-filled & hidden; Договор auto-filled on Поставщик pick; Заказ picks З-Н by car plate; HID scanner adds & increments item
     await form.getByText("Создать", { exact: true }).click();
-    for (const name of ["Поставщик", "Договор", "Организация", "Склад"]) {
-      await form.getByText(name, { exact: true }).locator("..").locator("input").click();
-      await form.locator(".doc-choices:visible button").first().click();
-    }
-    await form.getByPlaceholder(/Добавить товар/).fill("1234567890123");
-    await form.getByPlaceholder(/Добавить товар/).press("Enter");
+    assert.equal(await form.locator(".dg-doc-extra-fields").isHidden(), true);
+    await form.getByText("Поставщик", { exact: true }).locator("..").locator("input").click();
+    await form.locator(".doc-choices:visible button").first().click();
+    assert.equal(await form.getByText("Договор", { exact: true }).locator("..").locator("input").inputValue(), "Основной договор");
+    const orderInput = form.getByPlaceholder(/Номер машины/);
+    await orderInput.fill("С412МО");
+    await form.locator(".doc-choices:visible button").first().click();
+    // HID scanner burst (F7 + barcode + Enter) inside open receipt
+    await form.locator(".dg-doc-title").click();
+    await page.keyboard.press("F7");
+    for (const ch of "1234567890123") await page.keyboard.press(ch);
+    await page.keyboard.press("Enter");
+    await form.getByLabel("Цена").waitFor();
+    assert.equal(await form.getByLabel("Количество").inputValue(), "1");
+    // Second scan of same barcode increments quantity to 2
+    await form.locator(".dg-doc-title").click();
+    await page.keyboard.press("F7");
+    for (const ch of "1234567890123") await page.keyboard.press(ch);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector('#receipts-function [aria-label="Количество"]')?.value === "2");
     await form.getByLabel("Цена").fill("56");
     await form.getByText("Провести", { exact: true }).click();
     await form.getByText("Проведено в 1С").waitFor();
     assert.equal(calls.at(-1).post, true);
     assert.equal(calls.at(-1).documentId, "");
+    assert.equal(calls.at(-1).customerOrderId, znId);
+    assert.equal(calls.at(-1).rows[0].quantity, 2);
     assert.equal(calls.at(-2).barcode, true);
     await page.click("#settings-toggle");
     await page.click("#settings-tab-directories");

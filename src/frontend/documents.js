@@ -1,3 +1,5 @@
+import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
+
 const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const localDate = () => {
@@ -146,9 +148,65 @@ function popup(title) {
   return { dialog, body, message };
 }
 
+function dgConfirmDialog({ title = "Подтверждение", text, confirmLabel = "Подтвердить", cancelLabel = "Отмена", danger = false, alertOnly = false }) {
+  return new Promise((resolve) => {
+    const dialog = node("dialog", undefined, "dg-confirm-dialog");
+    const head = node("header", undefined, "dg-confirm-dialog__head");
+    const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    head.append(node("h3", title, "dg-confirm-dialog__title"), closeBtn);
+
+    const body = node("div", text, "dg-confirm-dialog__body");
+    const actions = node("footer", undefined, "dg-confirm-dialog__actions");
+
+    let settled = false;
+    const finish = (answer) => {
+      if (settled) return;
+      settled = true;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      resolve(answer);
+    };
+
+    if (!alertOnly) {
+      const cancelBtn = node("button", cancelLabel, "dg-btn dg-btn--outline");
+      cancelBtn.type = "button";
+      cancelBtn.onclick = () => finish(false);
+      actions.append(cancelBtn);
+    }
+    const okBtn = node("button", confirmLabel, danger ? "dg-btn dg-btn--danger" : "dg-btn dg-btn--primary");
+    okBtn.type = "button";
+    okBtn.onclick = () => finish(true);
+    actions.append(okBtn);
+
+    closeBtn.onclick = () => finish(false);
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finish(false);
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) finish(false);
+    });
+    dialog.append(head, body, actions);
+    document.body.append(dialog);
+    dialog.showModal();
+    if (!alertOnly) actions.querySelector(".dg-btn--outline")?.focus();
+    else okBtn.focus();
+  });
+}
+
 export function stateButton(documentId, workOrder, archive, onSuccess, isBusy = () => false) {
   return button("Изменить статус", async () => {
-    if (isBusy()) { window.alert("Сначала сохраните или отмените правки заказа."); return; }
+    if (isBusy()) {
+      await dgConfirmDialog({
+        title: "Есть несохранённые правки",
+        text: "Сначала сохраните или отмените правки заказа.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+      return;
+    }
     const { dialog, body, message } = popup("Состояние заказа");
     const scope = { documentId, workOrder, archive };
     message.textContent = "Получаем доступные состояния из 1С…";
@@ -180,7 +238,7 @@ export function stateButton(documentId, workOrder, archive, onSuccess, isBusy = 
 }
 
 // Справочник читается при обращении к полю. Текст сам по себе не является ссылкой 1С.
-function picker({ purchasing, model, key, required = false, onSelect, placeholder, barcode = false }) {
+function picker({ purchasing, model, key, required = false, onSelect, placeholder, barcode = false, onPicked }) {
   const wrap = node("div", undefined, "doc-picker");
   const list = node("div", undefined, "doc-choices");
   const name = key.slice(0, -2);
@@ -194,6 +252,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     if (onSelect) { onSelect(item); return; }
     model[key] = item.id;
     model[name] = item.name;
+    onPicked?.(item, el);
     wrap.dispatchEvent(new Event("change", { bubbles: true }));
   }
   const search = async (scan = false) => {
@@ -201,7 +260,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     pending?.abort();
     if (!wrap.isConnected) return;
     list.hidden = false;
-    if ((key === "contractId" || key === "supplierOrderId") && !model.partyId) {
+    if (key === "contractId" && !model.partyId) {
       list.textContent = purchasing ? "Сначала выберите поставщика" : "Сначала выберите покупателя";
       return;
     }
@@ -222,6 +281,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     clearTimeout(timer);
     if (!onSelect) {
       model[key] = model[name] = "";
+      onPicked?.(null, el);
       el.setCustomValidity(value ? "Выберите значение из списка" : "");
       wrap.dispatchEvent(new Event("change", { bubbles: true }));
     }
@@ -249,37 +309,165 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
 }
 
 function headerFields(purchasing, model) {
+  const wrap = purchasing ? node("div", undefined, "dg-doc-header-wrap") : null;
   const grid = node("div", undefined, purchasing ? "doc-grid dg-doc-header-grid" : "doc-grid");
   const date = input("datetime-local", model.date, v => { model.date = v.length === 16 ? v + ":00" : v; }, true);
   date.step = 1;
   const links = {};
-  const add = (key, label, required = true) => {
-    const control = picker({ purchasing, model, key, required });
+  const addTo = (target, key, label, required = true, opts = {}) => {
+    const control = picker({ purchasing, model, key, required, ...opts });
     links[key] = control.querySelector("input");
-    grid.append(field(label, control));
+    target.append(field(label, control));
+    return control;
   };
+  const add = (key, label, required = true, opts = {}) => addTo(grid, key, label, required, opts);
+
+  let extraFields = null;
+  let extraToggleBtn = null;
+  let extraSummary = null;
+  const updateExtraSummary = () => {
+    if (!extraSummary) return;
+    const parts = [
+      model.warehouse || "Склад не выбран",
+      model.organization || "Организация не выбрана",
+      model.incomingNumber ? `Вх. № ${model.incomingNumber}` : "",
+    ].filter(Boolean);
+    extraSummary.textContent = parts.join(" · ");
+  };
+
   if (purchasing) {
-    add("partyId", "Поставщик");
+    let lastPickedPartyItem = null;
+    add("partyId", "Поставщик", true, {
+      onPicked: (item) => { lastPickedPartyItem = item; },
+    });
     grid.append(field("Дата", date));
     add("contractId", "Договор");
-    grid.append(field("Входящий номер", input("text", model.incomingNumber, v => model.incomingNumber = v)));
-    add("supplierOrderId", "Заказ поставщику", false);
-    grid.append(field("Дата входящего документа", input("date", model.incomingDate, v => model.incomingDate = v)));
-    add("warehouseId", "Склад");
-    add("organizationId", "Организация");
-  } else {
-    grid.append(field("Дата", date));
-    add("partyId", "Покупатель");
-    add("contractId", "Договор");
-    add("organizationId", "Организация");
-    add("warehouseId", "Склад");
-    add("responsibleId", "Ответственный");
-    if (model.workOrder) {
-      add("kindId", "Вид заказ-наряда", false);
-      links.kindId.placeholder = "Основной";
-      grid.append(field("Механик контрагента", input("text", "", v => model.mechanic = v)),
-        field("Телефон механика", input("tel", "", v => model.phone = v)));
-    }
+
+    // Smart "Заказ" field: supports both Заказ поставщику and Заказ-наряд (by car license plate / customer / number)
+    const orderDisplay = model.supplierOrder || model.customerOrder || "";
+    const orderProxy = {
+      orderId: model.supplierOrderId || model.customerOrderId || "",
+      order: orderDisplay,
+      get partyId() { return model.partyId || ""; },
+      get date() { return model.date || localDate(); },
+    };
+    const orderPicker = picker({
+      purchasing: true,
+      model: {
+        get partyId() { return model.partyId || ""; },
+        get date() { return model.date || localDate(); },
+        get supplierOrderId() { return orderProxy.orderId; },
+        set supplierOrderId(v) { orderProxy.orderId = v; },
+        get supplierOrder() { return orderProxy.order; },
+        set supplierOrder(v) { orderProxy.order = v; },
+      },
+      key: "supplierOrderId",
+      required: false,
+      placeholder: "Номер машины, З-Н или заказ поставщику",
+      onPicked(item) {
+        if (!item) {
+          model.supplierOrderId = model.supplierOrder = "";
+          model.customerOrderId = model.customerOrder = "";
+          orderProxy.orderId = orderProxy.order = "";
+          return;
+        }
+        if (item.orderKind === "customerOrder") {
+          model.customerOrderId = item.id;
+          model.customerOrder = item.name;
+          model.supplierOrderId = model.supplierOrder = "";
+        } else {
+          model.supplierOrderId = item.id;
+          model.supplierOrder = item.name;
+          model.customerOrderId = model.customerOrder = "";
+        }
+      },
+    });
+    links.supplierOrderId = orderPicker.querySelector("input");
+    links.supplierOrderId.value = orderDisplay;
+    grid.append(field("Заказ", orderPicker));
+
+    // Collapsible secondary fields (Склад, Организация, Вх. номер, Дата вх. документа) — auto-filled & hidden by default
+    const extraBar = node("div", undefined, "dg-doc-extra-bar");
+    extraToggleBtn = node("button", "▸ Доп. реквизиты", "dg-doc-extra-toggle");
+    extraToggleBtn.type = "button";
+    extraToggleBtn.setAttribute("aria-expanded", "false");
+    extraSummary = node("span", "", "dg-doc-extra-summary");
+    extraBar.append(extraToggleBtn, extraSummary);
+
+    extraFields = node("div", undefined, "doc-grid dg-doc-header-grid dg-doc-extra-fields");
+    extraFields.hidden = true;
+    addTo(extraFields, "warehouseId", "Склад", true, { onPicked: () => updateExtraSummary() });
+    addTo(extraFields, "organizationId", "Организация", true, { onPicked: () => updateExtraSummary() });
+    const incNumInput = input("text", model.incomingNumber, v => { model.incomingNumber = v; updateExtraSummary(); });
+    extraFields.append(field("Входящий номер", incNumInput));
+    extraFields.append(field("Дата входящего документа", input("date", model.incomingDate, v => model.incomingDate = v)));
+
+    const setExtraOpen = (open) => {
+      extraFields.hidden = !open;
+      extraToggleBtn.setAttribute("aria-expanded", String(open));
+      extraToggleBtn.textContent = open ? "▾ Доп. реквизиты" : "▸ Доп. реквизиты";
+    };
+    extraToggleBtn.onclick = () => setExtraOpen(extraFields.hidden);
+    updateExtraSummary();
+
+    wrap.append(grid, extraBar, extraFields);
+    wrap._expandExtra = () => setExtraOpen(true);
+
+    let party = model.partyId;
+    let contractAbort = null;
+    wrap.addEventListener("change", async () => {
+      if (party === model.partyId) { updateExtraSummary(); return; }
+      party = model.partyId;
+      contractAbort?.abort();
+      model.contractId = model.contract = links.contractId.value = "";
+      links.contractId.setCustomValidity("");
+      if (model.supplierOrderId) {
+        model.supplierOrderId = model.supplierOrder = "";
+        if (!model.customerOrderId) {
+          orderProxy.orderId = orderProxy.order = "";
+          links.supplierOrderId.value = "";
+          links.supplierOrderId.setCustomValidity("");
+        }
+      }
+      if (!party) return;
+      // 1) Instant 0-request auto-fill from supplier's default contract returned by 1C
+      if (lastPickedPartyItem && lastPickedPartyItem.id === party && lastPickedPartyItem.contractId) {
+        model.contractId = lastPickedPartyItem.contractId;
+        model.contract = lastPickedPartyItem.contract || "Основной договор";
+        links.contractId.value = model.contract;
+        links.contractId.setCustomValidity("");
+        return;
+      }
+      // 2) Fallback: fetch contracts for selected supplier and pick "Основной договор" or single contract
+      const ctrl = contractAbort = new AbortController();
+      try {
+        const { items } = await api(true, {
+          operation: "lookup", field: "contractId", partyId: party, query: "", date: model.date || localDate(), barcode: false,
+        }, ctrl.signal);
+        if (ctrl.signal.aborted || model.partyId !== party || model.contractId) return;
+        const primary = items.find(x => /^основной договор$/i.test((x.name || "").trim())) || (items.length === 1 ? items[0] : items[0]);
+        if (primary) {
+          model.contractId = primary.id;
+          model.contract = primary.name;
+          links.contractId.value = primary.name;
+          links.contractId.setCustomValidity("");
+        }
+      } catch { /* user can pick contract manually */ }
+    });
+    return wrap;
+  }
+
+  grid.append(field("Дата", date));
+  add("partyId", "Покупатель");
+  add("contractId", "Договор");
+  add("organizationId", "Организация");
+  add("warehouseId", "Склад");
+  add("responsibleId", "Ответственный");
+  if (model.workOrder) {
+    add("kindId", "Вид заказ-наряда", false);
+    links.kindId.placeholder = "Основной";
+    grid.append(field("Механик контрагента", input("text", "", v => model.mechanic = v)),
+      field("Телефон механика", input("tel", "", v => model.phone = v)));
   }
   let party = model.partyId;
   grid.addEventListener("change", () => {
@@ -477,6 +665,8 @@ export function bootstrapReceipts(section) {
   let hasMore = false, loadingMore = false;
   let loadedItems = [];
   let activePreviewId = "";
+  let receiptDefaults = null;
+  let activeScanner = null;
   const selectedIds = new Set();
   let lastSelectedId = "";
   const goodsCache = new Map();
@@ -596,9 +786,49 @@ export function bootstrapReceipts(section) {
   footerLeft.append(countLabel, selChip, moreHint);
 
   const footerRight = node("div", undefined, "dg-footer__right");
+  const navCluster = node("div", undefined, "dg-nav-cluster");
+  navCluster.setAttribute("role", "group");
+  navCluster.setAttribute("aria-label", "Навигация по списку");
+  const makeNavBtn = (title, paths, onClick) => {
+    const b = node("button", undefined, "dg-nav-btn");
+    b.type = "button";
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    b.disabled = true;
+    b.append(svgIcon(paths));
+    b.onclick = onClick;
+    return b;
+  };
+  const selectAndScrollRow = (index, edge = "") => {
+    if (!loadedItems.length) return;
+    const clamped = Math.max(0, Math.min(loadedItems.length - 1, index));
+    const item = loadedItems[clamped];
+    const rowEl = rowById.get(item.id);
+    selectedIds.clear();
+    selectedIds.add(item.id);
+    lastSelectedId = item.id;
+    syncSelectionUI();
+    renderInspector(item);
+    if (edge === "start") scroll.scrollTop = 0;
+    else if (edge === "end") scroll.scrollTop = scroll.scrollHeight;
+    else rowEl?.scrollIntoView({ block: "nearest" });
+    rowEl?.focus({ preventScroll: true });
+    if (edge === "end" && hasMore) maybeLoadMore();
+  };
+  const stepNav = (delta) => {
+    if (!loadedItems.length) return;
+    const curIdx = lastSelectedId ? loadedItems.findIndex(x => x.id === lastSelectedId) : (delta > 0 ? -1 : loadedItems.length);
+    selectAndScrollRow((curIdx < 0 ? 0 : curIdx) + delta);
+  };
+  const navTopBtn = makeNavBtn("В начало списка", ["M3.5 4h9", "M8 6.5 4.2 11.5h7.6Z"], () => selectAndScrollRow(0, "start"));
+  const navUpBtn = makeNavBtn("Строка вверх", ["M8 5 4.2 10.5h7.6Z"], () => stepNav(-1));
+  const navDownBtn = makeNavBtn("Строка вниз", ["M8 11 4.2 5.5h7.6Z"], () => stepNav(1));
+  const navEndBtn = makeNavBtn("В конец списка", ["M3.5 12h9", "M8 9.5 4.2 4.5h7.6Z"], () => selectAndScrollRow(loadedItems.length - 1, "end"));
+  navCluster.append(navTopBtn, navUpBtn, navDownBtn, navEndBtn);
+
   const sumLabel = node("span", "Итого по списку:", "dg-footer__sum-label");
   const sumValue = node("strong", "0,00 ₽", "dg-footer__sum-value");
-  footerRight.append(sumLabel, sumValue);
+  footerRight.append(navCluster, sumLabel, sumValue);
   listFooter.append(footerLeft, footerRight);
 
   const tablePane = node("div", undefined, "dg-table-pane");
@@ -1193,6 +1423,11 @@ export function bootstrapReceipts(section) {
     for (const item of loadedItems) minor += Math.round((Number(item.total) || 0) * 100);
     sumValue.textContent = `${money.format(minor / 100)} ₽`;
     moreHint.hidden = !hasMore;
+    const empty = loadedItems.length === 0;
+    navTopBtn.disabled = empty;
+    navUpBtn.disabled = empty;
+    navDownBtn.disabled = empty;
+    navEndBtn.disabled = empty;
   }
 
   function updateReceiptRowVisuals(row, item) {
@@ -1313,6 +1548,9 @@ export function bootstrapReceipts(section) {
       }
       loaded = true;
       stale = false;
+      if (result.defaults && typeof result.defaults === "object") {
+        receiptDefaults = result.defaults;
+      }
       if (!append) {
         tbody.replaceChildren();
         rowById.clear();
@@ -1467,31 +1705,61 @@ export function bootstrapReceipts(section) {
     }
   }
 
-  // --- 7. Receipt Document Editor (1C Header + Work-Order-Style Goods Table) ---
+  // --- 7. Receipt Document Editor (1C Header + Work-Order-Style Goods Table + HID Scanner) ---
   function edit(saved = {}, success = "") {
     pending?.abort();
     pending = null;
     clearTimeout(timer);
     closeContextMenu();
     closeGoodsPopover();
+    activeScanner?.destroy();
+    activeScanner = null;
     dirty = false;
-    const model = saved.document ?? { date: localDate(), supplierOrderId: "", incomingNumber: "", incomingDate: "", upd: false,
-      comment: "", rows: [], editable: true, operationName: "Поступление от поставщика" };
+    const isNew = !saved.document;
+    const model = saved.document ?? {
+      date: localDate(),
+      supplierOrderId: "",
+      supplierOrder: "",
+      customerOrderId: "",
+      customerOrder: "",
+      warehouseId: receiptDefaults?.warehouseId || "",
+      warehouse: receiptDefaults?.warehouse || "",
+      organizationId: receiptDefaults?.organizationId || "",
+      organization: receiptDefaults?.organization || "",
+      incomingNumber: "",
+      incomingDate: "",
+      upd: false,
+      comment: "",
+      rows: [],
+      editable: true,
+      operationName: "Поступление от поставщика",
+    };
 
     const form = node("form", undefined, "dg-shell dg-doc-form doc-form");
     const commands = node("header", undefined, "dg-toolbar dg-doc-toolbar");
     const cmdLeft = node("div", undefined, "dg-toolbar__left");
     const cmdRight = node("div", undefined, "dg-toolbar__right");
 
-    const back = () => {
-      if (dirty && !window.confirm("Закрыть накладную без сохранения изменений?")) return;
+    const back = async (force = false) => {
+      if (!force && dirty) {
+        const confirmed = await dgConfirmDialog({
+          title: "Несохранённые изменения",
+          text: "Закрыть приходную накладную без сохранения изменений?",
+          confirmLabel: "Закрыть без сохранения",
+          cancelLabel: "Остаться",
+          danger: true,
+        });
+        if (!confirmed) return;
+      }
+      activeScanner?.destroy();
+      activeScanner = null;
       dirty = false;
       section.replaceChildren(journal);
       if (stale || !loaded) load();
     };
     const backBtn = node("button", "← К списку", "dg-btn dg-btn--ghost");
     backBtn.type = "button";
-    backBtn.onclick = back;
+    backBtn.onclick = () => { void back(false); };
 
     const docHeading = node("h3", saved.documentId ? `Приходная накладная № ${model.number}` : "Новая приходная накладная", "dg-doc-title");
     const statusPill = node(
@@ -1500,7 +1768,14 @@ export function bootstrapReceipts(section) {
       saved.documentId ? (model.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft") : "dg-pill dg-pill--new",
     );
     cmdLeft.append(backBtn, docHeading, statusPill);
-    if (!model.editable) cmdLeft.append(node("span", "Только просмотр", "dg-pill dg-pill--readonly"));
+    if (model.editable) {
+      const scanReady = node("span", undefined, "dg-scanner-ready");
+      scanReady.title = "USB-сканер штрихкодов активен автоматически — просто отсканируйте товар";
+      scanReady.append(node("span", undefined, "dg-scanner-ready__dot"), node("span", "Сканер готов"));
+      cmdLeft.append(scanReady);
+    } else {
+      cmdLeft.append(node("span", "Только просмотр", "dg-pill dg-pill--readonly"));
+    }
 
     if (model.editable) {
       for (const action of ["Провести и закрыть", "Записать", "Провести"]) {
@@ -1520,7 +1795,8 @@ export function bootstrapReceipts(section) {
     fields.disabled = !model.editable;
 
     const headerWrap = node("div", undefined, "dg-doc-header");
-    headerWrap.append(headerFields(true, model));
+    const headerNode = headerFields(true, model);
+    headerWrap.append(headerNode);
 
     // Work-Order-style padded document section: Folder Tabs + Attached Panel Toolbar + Bordered Table
     const docSection = node("div", undefined, "dg-doc-section");
@@ -1545,8 +1821,132 @@ export function bootstrapReceipts(section) {
     toolbarActions.append(controls, secondaryTabBtn);
     panelToolbar.append(filterWrap, toolbarActions);
 
+    const scanMatchesBar = node("div", undefined, "dg-scan-matches");
+    scanMatchesBar.hidden = true;
+
     const viewport = node("div", undefined, "dg-scroll dg-doc-scroll");
-    docSection.append(tabs, panelToolbar, viewport);
+    docSection.append(tabs, panelToolbar, scanMatchesBar, viewport);
+
+    let lastScannedRowRef = null;
+    let lastScannedTimer = null;
+    function addOrIncrementProduct(item, fromScan = false) {
+      if (model.rows.length >= 1000) {
+        message.textContent = "Достигнут предел в 1000 строк.";
+        message.dataset.tone = "error";
+        return;
+      }
+      if (fromScan && service) {
+        showGoodsTab = true;
+        service = false;
+      }
+      const existing = fromScan && !service
+        ? model.rows.find(r => !r.service && r.productId === item.id)
+        : null;
+      let targetRow;
+      if (existing) {
+        existing.quantity = Math.round(((Number(existing.quantity) || 0) + 1) * 1000) / 1000;
+        delete existing.total;
+        targetRow = existing;
+      } else {
+        targetRow = {
+          service: fromScan ? false : service,
+          line: 0,
+          productId: item.id,
+          name: item.name,
+          article: item.article,
+          quantity: 1,
+          price: 0,
+          discount: 0,
+        };
+        model.rows.push(targetRow);
+      }
+      dirty = true;
+      lastScannedRowRef = targetRow;
+      clearTimeout(lastScannedTimer);
+      lastScannedTimer = setTimeout(() => { lastScannedRowRef = null; }, 2200);
+      scanMatchesBar.hidden = true;
+      scanMatchesBar.replaceChildren();
+      renderRows();
+      const targetTr = viewport.querySelector("tr.is-just-scanned") || viewport.querySelector("tbody tr:last-child");
+      targetTr?.scrollIntoView({ block: "nearest" });
+      if (!existing) targetTr?.querySelector("input[data-key=price]")?.select();
+    }
+
+    // Automatic USB HID barcode scanner (1C F7 prefix + standard rapid HID keyboard wedge)
+    const scanQueue = [];
+    let scanBusy = false;
+    async function drainScanQueue() {
+      if (scanBusy || !form.isConnected || !model.editable) return;
+      scanBusy = true;
+      try {
+        while (scanQueue.length && form.isConnected && model.editable) {
+          const code = scanQueue.shift();
+          message.textContent = `Поиск по штрихкоду «${code}»…`;
+          message.dataset.tone = "loading";
+          try {
+            const { items } = await api(true, {
+              operation: "lookup",
+              field: "productId",
+              partyId: model.partyId || "",
+              query: code,
+              date: model.date || localDate(),
+              barcode: true,
+            });
+            if (!form.isConnected) return;
+            if (items.length === 1) {
+              message.textContent = "";
+              delete message.dataset.tone;
+              addOrIncrementProduct(items[0], true);
+            } else if (items.length > 1) {
+              message.textContent = "";
+              delete message.dataset.tone;
+              scanMatchesBar.replaceChildren(
+                node("span", `Найдено по штрихкоду «${code}»:`, "dg-scan-matches__label"),
+                ...items.slice(0, 8).map(item => {
+                  const b = node("button", [item.name, item.article].filter(Boolean).join(" · "), "dg-btn dg-btn--outline");
+                  b.type = "button";
+                  b.onclick = () => addOrIncrementProduct(item, true);
+                  return b;
+                }),
+                (() => {
+                  const cancel = node("button", "×", "dg-btn dg-btn--subtle");
+                  cancel.type = "button";
+                  cancel.onclick = () => { scanMatchesBar.hidden = true; scanMatchesBar.replaceChildren(); };
+                  return cancel;
+                })(),
+              );
+              scanMatchesBar.hidden = false;
+            } else {
+              message.textContent = `Товар со штрихкодом «${code}» не найден в 1С.`;
+              message.dataset.tone = "error";
+            }
+          } catch (error) {
+            if (form.isConnected) {
+              message.textContent = error.message || "Ошибка поиска по штрихкоду.";
+              message.dataset.tone = "error";
+            }
+          }
+        }
+      } finally {
+        scanBusy = false;
+      }
+    }
+    if (model.editable) {
+      activeScanner = createHidBarcodeScanner({
+        isActive: () => form.isConnected && !form.inert && model.editable && !document.querySelector("dialog[open]"),
+        searchInput: () => rowFilterInput,
+        canScanWhenDialogOpen: () => false,
+        onCancelSearchInput: (prevVal) => {
+          rowFilterInput.value = prevVal;
+          rowFilterQuery = prevVal;
+          paintEditorTable();
+        },
+        onScan: (code) => {
+          scanQueue.push(code);
+          void drainScanQueue();
+        },
+      });
+    }
 
     const footer = node("footer", undefined, "dg-footer dg-doc-footer");
     const commentInput = input("text", model.comment, value => model.comment = value);
@@ -1634,6 +2034,7 @@ export function bootstrapReceipts(section) {
       const frag = document.createDocumentFragment();
       visibleRows.forEach((row, index) => {
         const tr = document.createElement("tr");
+        if (row === lastScannedRowRef) tr.classList.add("is-just-scanned");
 
         const cIdx = tr.insertCell();
         cIdx.className = "dg-ed-index dg-align-center";
@@ -1764,15 +2165,7 @@ export function bootstrapReceipts(section) {
 
       const tools = picker({ purchasing: true, model, key: service ? "serviceId" : "productId",
         placeholder: service ? "Добавить услугу…" : "Добавить товар по названию, артикулу или штрихкоду ↵", barcode: !service,
-        onSelect(item) {
-          if (model.rows.length >= 1000) { message.textContent = "Достигнут предел в 1000 строк."; message.dataset.tone = "error"; return; }
-          model.rows.push({ service, line: 0, productId: item.id, name: item.name, article: item.article,
-            quantity: 1, price: 0, discount: 0 });
-          dirty = true;
-          renderRows();
-          viewport.scrollTop = viewport.scrollHeight;
-          viewport.querySelector("tr:last-child input[data-key=price]")?.select();
-        } });
+        onSelect(item) { addOrIncrementProduct(item, false); } });
       controls.replaceChildren(tools);
       controls.hidden = !model.editable;
 
@@ -1796,7 +2189,13 @@ export function bootstrapReceipts(section) {
       event.preventDefault();
       if (form.inert || !model.editable || !event.submitter) return;
       const action = event.submitter.textContent;
-      const { date, partyId, contractId, organizationId, warehouseId, supplierOrderId, incomingNumber, incomingDate, comment, upd } = model;
+      const { date, partyId, contractId, organizationId, warehouseId, supplierOrderId, customerOrderId = "", incomingNumber, incomingDate, comment, upd } = model;
+      if (!warehouseId || !organizationId) {
+        headerNode._expandExtra?.();
+        message.textContent = "Укажите склад и организацию в дополнительных реквизитах.";
+        message.dataset.tone = "error";
+        return;
+      }
       const rows = model.rows.map(({ service, line, productId, quantity, price, discount }) =>
         ({ service, line, productId, quantity, price, discount }));
       if (rows.some(row => !(row.quantity > 0 && row.price >= 0 && Number.isFinite(row.discount) && row.discount <= 100))) {
@@ -1814,12 +2213,12 @@ export function bootstrapReceipts(section) {
       message.dataset.tone = "loading";
       try {
         const result = await api(true, { operation: "save", documentId: saved.documentId || "", version: saved.version || "",
-          date, partyId, contractId, organizationId, warehouseId, supplierOrderId, incomingNumber, incomingDate, comment, upd,
+          date, partyId, contractId, organizationId, warehouseId, supplierOrderId, customerOrderId, incomingNumber, incomingDate, comment, upd,
           rows, post: action !== "Записать" });
         stale = true;
         dirty = false;
         if (result.documentId) goodsCache.set(result.documentId, result.document.rows || []);
-        if (action === "Провести и закрыть") back();
+        if (action === "Провести и закрыть") void back(true);
         else edit(result, result.document.posted ? "Проведено в 1С" : "Записано в 1С");
       } catch (error) {
         form.inert = false;

@@ -837,6 +837,49 @@ html.desktop-workspace .dg-shell {
   color: var(--dg-ink);
 }
 
+/* 1C-Style 4-Button List Navigation Cluster (Top / Up / Down / Bottom) */
+.dg-nav-cluster {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #b8c6d8;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #ffffff;
+}
+.dg-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid #d5dfe9;
+  background: transparent;
+  color: var(--dg-ink-secondary);
+  cursor: pointer;
+  transition: background-color 0.1s ease, color 0.1s ease;
+}
+.dg-nav-btn:last-child {
+  border-right: 0;
+}
+.dg-nav-btn:hover:not(:disabled) {
+  background: var(--dg-primary-tint);
+  color: var(--dg-primary-hover);
+}
+.dg-nav-btn:focus-visible {
+  outline: 2px solid var(--dg-focus);
+  outline-offset: -2px;
+}
+.dg-nav-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+.dg-nav-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
 /* --- Right Filter & Inspector Rail --- */
 .dg-rail {
   flex: 0 0 280px;
@@ -1097,6 +1140,160 @@ html.desktop-workspace .dg-shell {
   height: 30px;
   padding: 4px 9px !important;
   font-size: 13px !important;
+}
+.dg-doc-extra-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed #d5dfe9;
+  flex-wrap: wrap;
+}
+.dg-doc-extra-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--dg-ink-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dg-doc-extra-toggle:hover {
+  background: var(--dg-primary-tint);
+  border-color: var(--dg-primary-border);
+  color: var(--dg-primary-hover);
+}
+.dg-doc-extra-summary {
+  font-size: 12px;
+  color: var(--dg-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dg-doc-extra-fields {
+  margin-top: 8px;
+}
+
+/* Scanner Ready Indicator & Scan Highlight inside Receipt Editor */
+.dg-scanner-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid #b9e4c9;
+  border-radius: 5px;
+  background: #eefaf2;
+  color: #166534;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.dg-scanner-ready__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.2);
+}
+.dg-scan-matches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: #fffbeb;
+  border: 1px solid #e6c675;
+  border-top: 0;
+  font-size: 12.5px;
+}
+.dg-scan-matches__label {
+  font-weight: 700;
+  color: #78350f;
+}
+.dg-table--editor tbody tr.is-just-scanned > td {
+  background: #dcfce7 !important;
+  transition: background-color 0.25s ease;
+}
+.dg-table--editor tbody tr.is-just-scanned > td:first-child {
+  box-shadow: inset 3px 0 0 #16a34a;
+}
+
+/* In-App Styled Confirmation / Alert Dialog (replaces native browser window.confirm) */
+.dg-confirm-dialog {
+  width: min(440px, calc(100vw - 24px));
+  padding: 0;
+  border: 1px solid var(--dg-rule);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--dg-ink);
+  box-shadow: 0 20px 52px rgba(15, 23, 42, 0.24);
+  font-family: inherit;
+  overflow: hidden;
+}
+.dg-confirm-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.42);
+}
+.dg-confirm-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  background: var(--dg-chrome);
+  border-bottom: 1px solid var(--dg-rule);
+}
+.dg-confirm-dialog__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--dg-ink);
+}
+.dg-confirm-dialog__close {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dg-ink-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dg-confirm-dialog__close:hover {
+  background: #e2e8f0;
+  color: var(--dg-ink);
+}
+.dg-confirm-dialog__body {
+  padding: 16px;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--dg-ink-secondary);
+}
+.dg-confirm-dialog__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 11px 16px;
+  background: #f8fafc;
+  border-top: 1px solid var(--dg-cell-rule);
+}
+.dg-btn--danger {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+.dg-btn--danger:hover:not(:disabled) {
+  background: #991b1b;
+  border-color: #991b1b;
 }
 
 /* Work-Order-Style Padded Document Content Area */
