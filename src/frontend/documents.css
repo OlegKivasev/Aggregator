@@ -440,6 +440,22 @@ html.desktop-workspace .dg-shell {
 .dg-th-sort-btn:hover {
   color: var(--dg-primary-hover);
 }
+.dg-th-sort-btn--icon {
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+}
+.dg-th-sort-btn--icon .dg-head-icon {
+  flex: 0 0 auto;
+}
+.dg-th-sort-btn--icon.is-active .dg-head-icon {
+  color: var(--dg-primary);
+}
+.dg-th-sort-btn--icon .dg-th-sort-arrow {
+  font-size: 8.5px;
+  line-height: 1;
+}
 .dg-th-sort-arrow {
   font-size: 10px;
   color: var(--dg-primary);

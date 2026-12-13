@@ -36,7 +36,7 @@ import {
   createDataGridTable,
   compareGridValues,
   createVatModeDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-2";
+} from "./onec-ui-kit.js?v=dg-kit-3";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 

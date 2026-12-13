@@ -508,26 +508,18 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
     else if (col.align === "center") th.classList.add("dg-align-center");
 
     const colSortKey = col.sortKey || (col.sortable ? col.key : "");
-    if (col.iconHeader === "box") {
-      th.title = col.label;
-      th.setAttribute("aria-label", col.label);
-      th.append(svgIcon(BOX_ICON_PATHS, "dg-head-icon"));
-    } else if (col.iconHeader === "receipt") {
-      th.title = col.label;
-      th.setAttribute("aria-label", col.label);
-      th.append(svgIcon(ICONS.checkCircle, "dg-head-icon"));
-    } else if (col.iconHeader) {
-      th.title = col.label;
-      th.setAttribute("aria-label", col.label);
-      th.append(svgIcon(DOC_ICON_PATHS, "dg-head-icon"));
-    } else if (colSortKey && typeof options.onSort === "function") {
-      const sortBtn = node("button", undefined, "dg-th-sort-btn");
+    const makeSortBtn = (contentEl, isIcon = false) => {
+      const sortBtn = node("button", undefined, isIcon ? "dg-th-sort-btn dg-th-sort-btn--icon" : "dg-th-sort-btn");
       sortBtn.type = "button";
       sortBtn.dataset.dgSort = colSortKey;
       if (options.sortDataAttr) sortBtn.setAttribute(options.sortDataAttr, colSortKey);
+      if (isIcon) {
+        sortBtn.title = `${col.label} — сортировать`;
+        sortBtn.setAttribute("aria-label", col.label);
+      }
       const arrow = node("span", "", "dg-th-sort-arrow");
       arrow.setAttribute("aria-hidden", "true");
-      sortBtn.append(node("span", col.label, "dg-th-label"), arrow);
+      sortBtn.append(contentEl, arrow);
       sortBtn.onclick = () => {
         const nextDir = activeSortKey === colSortKey
           ? (activeSortDir === "asc" ? "desc" : "asc")
@@ -535,8 +527,24 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
         setSort(colSortKey, nextDir);
         options.onSort(colSortKey, nextDir);
       };
-      th.append(sortBtn);
       sortControls.set(colSortKey, { th, btn: sortBtn, arrow });
+      return sortBtn;
+    };
+
+    if (col.iconHeader) {
+      const iconPaths = col.iconHeader === "box"
+        ? BOX_ICON_PATHS
+        : col.iconHeader === "receipt" ? ICONS.checkCircle : DOC_ICON_PATHS;
+      const iconEl = svgIcon(iconPaths, "dg-head-icon");
+      th.title = col.label;
+      if (colSortKey && typeof options.onSort === "function") {
+        th.append(makeSortBtn(iconEl, true));
+      } else {
+        th.setAttribute("aria-label", col.label);
+        th.append(iconEl);
+      }
+    } else if (colSortKey && typeof options.onSort === "function") {
+      th.append(makeSortBtn(node("span", col.label, "dg-th-label"), false));
     } else {
       th.append(node("span", col.label, "dg-th-label"));
     }

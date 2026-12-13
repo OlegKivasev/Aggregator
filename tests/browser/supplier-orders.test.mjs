@@ -80,9 +80,16 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const orderTab = page.locator("#purchasing-function .dg-supplier-order-form");
     const scrollPane = page.locator("#purchasing-function .dg-scroll");
 
-    // Default initial load requests ALL orders (completion: "all") via listPage
+    const localIso = (deltaDays) => {
+      const d = new Date();
+      d.setDate(d.getDate() + deltaDays);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+    const defaultFilters = { completion: "active", from: localIso(-6), to: localIso(0) };
+
+    // Default initial load requests last 7 days + active (uncompleted) orders via listPage
     const listJob = await claim(10, 5);
-    assert.deepEqual(listJob.options.supplierOrders, { view: "listPage", sort: "date", direction: "desc", query: "", completion: "all", after: null });
+    assert.deepEqual(listJob.options.supplierOrders, { view: "listPage", sort: "date", direction: "desc", query: "", ...defaultFilters, after: null });
     assert.equal(await claim(8), null);
     const many = Array.from({ length: 48 }, (_, index) => ({ ...other, id: randomUUID(), number: `НФНФ-01${index}`, date: "2026-11-13T15:00:00", receiptStatus: "full", completed: true, state: "Завершен" }));
     const last = many.at(-1);
@@ -116,7 +123,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     // Infinite auto-scroll triggers loading the next page when scrolled to bottom
     await scrollPane.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const next = await claim(10, 5);
-    assert.deepEqual(next.options.supplierOrders, { view: "listPage", sort: "date", direction: "desc", query: "", completion: "all", after: { id: last.id, value: last.date } });
+    assert.deepEqual(next.options.supplierOrders, { view: "listPage", sort: "date", direction: "desc", query: "", ...defaultFilters, after: { id: last.id, value: last.date } });
     assert.equal((await reply(next, { view: "listPage", orders: [last], hasMore: false })).status, 400);
     assert.equal((await reply(next, { view: "listPage", orders: [{ ...last, date: "2026-11-12T00:00:00", id: randomUUID() }], hasMore: false })).status, 200);
     await page.waitForFunction(() => document.querySelectorAll("#supplier-orders-table tbody tr").length === 51);
@@ -228,14 +235,14 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal(requests.length, 7, "Opening a product adds only its card request and closing it does not reload the order");
 
     assert.equal(await claim(10), null);
-    const sortableFields = ["date", "number", "supplier", "buyer", "amount"];
+    const sortableFields = ["receiptStatus", "posted", "date", "number", "state", "supplier", "buyer", "expectedDate", "amount"];
     for (const sort of sortableFields) {
       for (const direction of ["asc", "desc"]) {
         const beforeSort = requests.length;
         await sortBy(sort).click();
         assert.equal(await sortBy(sort).locator("..").getAttribute("aria-sort"), direction === "asc" ? "ascending" : "descending");
         const read = await claim(10, 5);
-        assert.deepEqual(read.options.supplierOrders, { view: "listPage", sort, direction, query: "", completion: "all", after: null });
+        assert.deepEqual(read.options.supplierOrders, { view: "listPage", sort, direction, query: "", ...defaultFilters, after: null });
         const sorted = sort === "date" && direction === "asc" ? [other, market] : [market, other];
         const orders = sort === "amount" ? [other, market] : sorted;
         assert.equal((await reply(read, { view: "listPage", orders, hasMore: false })).status, 200);
@@ -254,7 +261,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal(await claim(9), null, "Older workers cannot consume filtered requests");
     const searched = await claim(10, 5);
     assert.deepEqual(searched.options.supplierOrders, { view: "listPage", sort: "amount", direction: "desc",
-      query: "автопитер нфнф", completion: "all", after: null });
+      query: "автопитер нфнф", ...defaultFilters, after: null });
     const withoutPrice = many.map((order) => ({ ...order, amount: null }));
     const unpricedLast = { ...last, id: randomUUID(), number: "НФНФ-01099", amount: null };
     assert.equal((await reply(searched, { view: "listPage", orders: [...withoutPrice, unpricedLast, other], hasMore: true, lastValue: other.amount })).status, 400);

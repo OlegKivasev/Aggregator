@@ -3,7 +3,7 @@ import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
 import { parseStockDetails, type StockDetails } from "../nomenclature/stock-details.ts";
 
 export const supplierOrdersPageSize = 50;
-const sortFields = ["date", "number", "state", "supplier", "buyer", "amount", "expectedDate"] as const;
+const sortFields = ["receiptStatus", "posted", "date", "number", "state", "supplier", "buyer", "amount", "expectedDate"] as const;
 const completionFilters = ["all", "active", "completed"] as const;
 const receiptStatuses = ["none", "partial", "full", "empty"] as const;
 type SortField = typeof sortFields[number];
@@ -381,6 +381,11 @@ function validateSortValue(value: unknown, field: SortField): SortValue {
     if (value === "") return "";
     if (typeof value !== "string" || !validCalendarDate(value)) throw invalid();
     return value;
+  }
+  if (field === "posted" || field === "receiptStatus") {
+    const n = number(value);
+    if (!Number.isSafeInteger(n) || n < 0 || n > 3) throw invalid();
+    return n;
   }
   if (field === "amount") return optionalNumber(value);
   if (typeof value !== "string" || value.length > (field === "number" ? 32 : 500) || value.includes("\0")) throw invalid();

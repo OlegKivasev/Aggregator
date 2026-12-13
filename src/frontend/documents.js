@@ -10,7 +10,7 @@ import {
   postedStatusIcon, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues, createVatModeDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-2";
+} from "./onec-ui-kit.js?v=dg-kit-3";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
@@ -600,7 +600,7 @@ export function bootstrapReceipts(section) {
   // --- 2. Main Ledger Table (Warehouse Box + Status + ALL 1C Columns sortable by click) ---
   const columns = [
     { key: "items", label: "Быстрый просмотр товаров", width: 34, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
-    { key: "status", label: "Проведение", width: 34, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status" },
+    { key: "status", label: "Проведение", width: 36, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status", sortable: true },
     { key: "date", label: "Дата", width: 104, className: "dg-col-date", sortable: true },
     { key: "incomingNumber", label: "№ вх. документа", width: 168, className: "dg-col-incoming", sortable: true },
     { key: "number", label: "Номер", width: 134, className: "dg-col-number", sortable: true },
@@ -1615,7 +1615,11 @@ export function bootstrapReceipts(section) {
         receiptsSortKey = key;
         receiptsSortDir = dir;
         if (!loadedItems.length) return;
-        const val = (it) => (key === "total" ? Number(it.total) || 0 : (it[key] || ""));
+        const val = (it) => (
+          key === "total" ? (Number(it.total) || 0)
+            : key === "status" ? (it.deletionMark ? 0 : it.posted ? 2 : 1)
+              : (it[key] || "")
+        );
         loadedItems.sort((a, b) => compareGridValues(val(a), val(b), dir));
         const todayNow = localDay(0);
         const sortedFrag = document.createDocumentFragment();

@@ -13,7 +13,7 @@ import {
   svgIcon,
   ICONS,
   createDataGridTable,
-} from "./onec-ui-kit.js?v=dg-kit-2";
+} from "./onec-ui-kit.js?v=dg-kit-3";
 import { orderImportPayload } from "./order-copy.js?v=dg-so-1";
 
 const SUPPLIER_LABELS = {

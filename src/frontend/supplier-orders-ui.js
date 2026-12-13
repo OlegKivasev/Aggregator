@@ -26,7 +26,7 @@ import {
   createContextMenu,
   createListNavCluster,
   createDataGridTable,
-} from "./onec-ui-kit.js?v=dg-kit-2";
+} from "./onec-ui-kit.js?v=dg-kit-3";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -224,9 +224,9 @@ export function bootstrapSupplierOrders(section, productPricing) {
 
   // 2. Main 1C Ledger Table (Receipt completion circle + Box + Status + ALL 1C columns sortable by click)
   const listColumns = [
-    { key: "receiptStatus", label: "Поступление товаров", width: 28, align: "center", iconHeader: "receipt", resizable: false, className: "dg-col-receipt-status" },
+    { key: "receiptStatus", label: "Поступление товаров", width: 34, align: "center", iconHeader: "receipt", resizable: false, className: "dg-col-receipt-status", sortKey: "receiptStatus" },
     { key: "items", label: "Быстрый просмотр товаров", width: 32, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" },
-    { key: "status", label: "Проведение", width: 32, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status" },
+    { key: "status", label: "Проведение", width: 34, align: "center", iconHeader: "doc", resizable: false, className: "dg-col-status", sortKey: "posted" },
     { key: "date", label: "Дата", width: 84, className: "dg-col-date", sortKey: "date" },
     { key: "number", label: "Номер", width: 112, className: "dg-col-number", sortKey: "number" },
     { key: "state", label: "Состояние", width: 92, className: "dg-col-state", sortKey: "state" },
@@ -424,7 +424,9 @@ export function bootstrapSupplierOrders(section, productPricing) {
   journal.append(toolbar, workspace, goodsPopover, ctxMenu.el);
   section.replaceChildren(journal);
 
-  // --- State ---
+  // --- State (Default: last 7 days + active/uncompleted orders, like 1C!) ---
+  const defaultPeriod = () => [localDay(-6), localDay(0)];
+  const [initFrom, initTo] = defaultPeriod();
   let active = false;
   let nextCursor = null;
   let listRead = null;
@@ -432,9 +434,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
   let query = "";
   let sortField = "date";
   let direction = "desc";
-  let completionFilter = "all"; // Show ALL orders by default!
-  let periodFrom = "";
-  let periodTo = "";
+  let completionFilter = "active";
+  let periodFrom = initFrom;
+  let periodTo = initTo;
+  fromInput.value = initFrom;
+  toInput.value = initTo;
   let purposeFilter = "";
   let postedFilter = "";
   let stale = false;
@@ -657,10 +661,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
   syncSortHeaders();
 
   function syncFilterUI() {
-    const hasPeriod = Boolean(periodFrom || periodTo);
+    const [defFrom, defTo] = defaultPeriod();
+    const periodModified = periodFrom !== defFrom || periodTo !== defTo;
     const activeCount = [
-      completionFilter !== "all",
-      hasPeriod,
+      completionFilter !== "active",
+      periodModified,
       Boolean(purposeFilter),
       Boolean(postedFilter),
     ].filter(Boolean).length;
@@ -1419,10 +1424,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
     });
   }
   resetFiltersBtn.addEventListener("click", () => {
-    const serverChanged = Boolean(query) || completionFilter !== "all" || Boolean(periodFrom || periodTo);
-    completionFilter = "all";
-    periodFrom = fromInput.value = "";
-    periodTo = toInput.value = "";
+    const [defFrom, defTo] = defaultPeriod();
+    const serverChanged = Boolean(query) || completionFilter !== "active" || periodFrom !== defFrom || periodTo !== defTo;
+    completionFilter = "active";
+    periodFrom = fromInput.value = defFrom;
+    periodTo = toInput.value = defTo;
     purposeFilter = "";
     postedFilter = "";
     query = "";
