@@ -1,3 +1,5 @@
+import { svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-11";
+
 // The complete small navigation snapshot is received with the first stock page.
 // Expanding and searching it never sends catalogue requests.
 export function createNomenclatureNavigation(changed) {
@@ -6,7 +8,23 @@ export function createNomenclatureNavigation(changed) {
   const toggle = document.querySelector("#nomenclature-navigation-toggle");
   const shell = document.querySelector(".nomenclature-navigation-shell");
   const workspace = document.querySelector(".nomenclature-workspace");
+  const isDesktopWs = () => document.documentElement.classList.contains("desktop-workspace");
+
+  // Add UI Kit rail filter icon + active count badge for PC desktop-workspace mode
+  // (classic mode keeps its "⋮" text untouched via CSS).
+  const desktopToggleIcon = svgIcon(ICONS.filter, "dg-rail-toggle__icon dg-nom-rail-toggle-icon");
+  const desktopToggleBadge = document.createElement("span");
+  desktopToggleBadge.className = "dg-rail-toggle__badge dg-nom-rail-toggle-badge";
+  desktopToggleBadge.hidden = true;
+  if (toggle && !toggle.querySelector(".dg-nom-rail-toggle-icon")) {
+    toggle.append(desktopToggleIcon, desktopToggleBadge);
+  }
+
   const fitPanelHeight = () => {
+    if (isDesktopWs()) {
+      workspace.style.removeProperty("--nomenclature-navigation-height");
+      return;
+    }
     if (innerWidth <= 800 || !workspace.getClientRects().length) return;
     const form = workspace.closest(".nomenclature-function");
     const page = workspace.closest(".page");
@@ -29,6 +47,8 @@ export function createNomenclatureNavigation(changed) {
   const syncToggleBadge = () => {
     const active = Boolean(selected[mode]);
     toggle.classList.toggle("has-active-filters", active);
+    desktopToggleBadge.textContent = active ? "1" : "";
+    desktopToggleBadge.hidden = !active;
   };
   const setOpen = (open, persist = true) => {
     shell.hidden = !open;
@@ -58,6 +78,7 @@ export function createNomenclatureNavigation(changed) {
   };
   applyInitialOpen();
   new MutationObserver(() => {
+    fitPanelHeight();
     let savedCollapsed = null;
     try { savedCollapsed = localStorage.getItem(collapsedKey); } catch { /* ignore */ }
     if (document.documentElement.classList.contains("desktop-workspace") && savedCollapsed !== "1" && shell.hidden) {
@@ -94,20 +115,38 @@ export function createNomenclatureNavigation(changed) {
   const finishResize = () => {
     if (frame !== undefined) { cancelAnimationFrame(frame); frame = undefined; }
     if (pendingWidth !== undefined) { setWidth(pendingWidth); pendingWidth = undefined; }
-    if (drag) saveWidth();
+    if (drag) {
+      saveWidth();
+      resize.classList.remove("is-active");
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    }
     drag = undefined;
+  };
+  const getCloseThreshold = () => {
+    const containerW = workspace.getBoundingClientRect().width || window.innerWidth || 1200;
+    return Math.max(96, Math.min(136, containerW * 0.1));
   };
   resize.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault(); resize.focus();
-    drag = { pointerId: event.pointerId, x: event.clientX, width };
-    resize.setPointerCapture(event.pointerId);
+    const measuredW = shell.getBoundingClientRect().width || width;
+    drag = { pointerId: event.pointerId, x: event.clientX, width: measuredW };
+    resize.classList.add("is-active");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    try { resize.setPointerCapture(event.pointerId); } catch { /* ignore */ }
   });
   resize.addEventListener("pointermove", (event) => {
     if (!drag || drag.pointerId !== event.pointerId) return;
     const next = drag.width + drag.x - event.clientX;
-    if (next <= workspace.getBoundingClientRect().width * 0.1) {
-      finishResize(); resize.releasePointerCapture(event.pointerId); setOpen(false); toggle.focus(); return;
+    if (next <= getCloseThreshold()) {
+      const pid = event.pointerId;
+      finishResize();
+      try { resize.releasePointerCapture(pid); } catch { /* ignore */ }
+      setOpen(false);
+      toggle.focus({ preventScroll: true });
+      return;
     }
     pendingWidth = next;
     frame ??= requestAnimationFrame(() => { frame = undefined; setWidth(pendingWidth); pendingWidth = undefined; });

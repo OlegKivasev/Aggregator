@@ -2,7 +2,7 @@ import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
 import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-1";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-1";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-2";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -1908,6 +1908,18 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
             });
           pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
         }
+        if (archiveItems.length) {
+          archiveItems = archiveItems.map((a) => {
+            const u = map.get(a.documentId);
+            return u ? { ...a, cancelled: Boolean(u.deletionMark || !u.posted) } : a;
+          });
+          pcJournal?.updateArchiveData({ items: archiveItems });
+        }
+      }
+      if (view.mode === "archive") {
+        void loadArchive();
+      } else {
+        archiveLoaded = false;
       }
       void refresh({ background: true });
       void loadOpenOrdersMergedPc();

@@ -7,14 +7,11 @@
 
 import {
   money,
-  qtyFmt,
   formatLedgerDate,
   formatShortDate,
   localDay,
   monthStartDay,
   node,
-  svgIcon,
-  BOX_ICON_PATHS,
   ICONS,
   postedStatusIcon,
   paymentStatusIcon,
@@ -30,7 +27,7 @@ import {
   createToolbarSearch,
   createCollapsibleFilterRail,
   createTableActionButton,
-} from "./onec-ui-kit.js?v=dg-kit-10";
+} from "./onec-ui-kit.js?v=dg-kit-11";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
 const ACTIVE_COL_PREFS_PREFIX = "autoservice.repairsActiveCols.v1";
@@ -43,7 +40,6 @@ const ORDER_SIGNALS = new Map([
 ]);
 
 const ACTIVE_DEFAULT_COLS = [
-  { key: "preview", label: "Состав заказа", iconHeader: "box", width: 32, align: "center", resizable: false, locked: true },
   { key: "posted", label: "Проведение", iconHeader: "doc", width: 30, align: "center", resizable: false, sortable: true, locked: true },
   { key: "payment", label: "Оплата", iconHeader: "money", width: 34, align: "center", resizable: false, sortable: true, locked: true },
   { key: "readiness", label: "Готовность товаров", iconHeader: "receipt", width: 34, align: "center", resizable: false, sortable: true, locked: true },
@@ -515,15 +511,10 @@ export function createRepairsPcJournal({
   railCtrl.rail.append(activeFiltersBox, archiveFiltersBox);
   body.append(main, railCtrl.el);
 
-  // --- 6. Context Menu (ПКМ) & Quick Preview Popover ---
+  // --- 6. Context Menu (ПКМ) ---
   const ctxCtrl = createContextMenu();
-  const previewPop = node("div", undefined, "dg-preview-popover");
-  previewPop.hidden = true;
-  const previewCache = new Map(); // documentId -> { goods, work }
-  let previewTimer = null;
-  let previewDocId = "";
 
-  shell.append(toolbar, banner, body, ctxCtrl.el, previewPop);
+  shell.append(toolbar, banner, body, ctxCtrl.el);
   mountEl.replaceChildren(shell);
 
   // --- State ---
@@ -553,77 +544,10 @@ export function createRepairsPcJournal({
   // --- Helpers ---
   const isPcVisible = () => document.documentElement.classList.contains("desktop-workspace");
 
-  const closePreview = () => {
-    clearTimeout(previewTimer);
-    previewTimer = null;
-    previewDocId = "";
-    previewPop.hidden = true;
-    previewPop.replaceChildren();
-  };
-
-  const openPreview = async (item, anchorEl) => {
-    if (!item?.documentId || !anchorEl) return;
-    previewDocId = item.documentId;
-    const rect = anchorEl.getBoundingClientRect();
-    previewPop.hidden = false;
-    previewPop.style.left = `${Math.min(window.innerWidth - 430, Math.max(8, rect.right + 6))}px`;
-    previewPop.style.top = `${Math.min(window.innerHeight - 280, Math.max(8, rect.top - 8))}px`;
-
-    const renderPreviewData = (data) => {
-      const frag = document.createDocumentFragment();
-      const head = node("div", `${item._docKind === "customerOrder" ? "Заказ" : "ЗН"} № ${formatShortNumber(item.number)} · ${item.buyer}`, "dg-preview-popover__head");
-      frag.append(head);
-      const goods = Array.isArray(data?.goods) ? data.goods : [];
-      const work = Array.isArray(data?.work) ? data.work : [];
-      if (!goods.length && !work.length) {
-        frag.append(node("div", "Позиций пока нет.", "dg-preview-popover__empty"));
-      } else {
-        const list = node("div", undefined, "dg-preview-popover__list");
-        const maxRows = 14;
-        const combined = [
-          ...goods.map((g) => ({ name: g.name, qty: qtyFmt.format(g.quantity || 0), sum: money.format(g.total || 0), tag: "" })),
-          ...work.map((w) => ({ name: w.name, qty: qtyFmt.format(w.multiplier || 1), sum: money.format(w.total || 0), tag: "Работа" })),
-        ];
-        for (const r of combined.slice(0, maxRows)) {
-          const line = node("div", undefined, "dg-preview-popover__row");
-          const nm = node("span", r.tag ? `[${r.tag}] ${r.name}` : r.name, "dg-preview-popover__name");
-          const q = node("span", `${r.qty} ×`, "dg-preview-popover__qty");
-          const s = node("span", r.sum, "dg-preview-popover__sum");
-          line.append(nm, q, s);
-          list.append(line);
-        }
-        if (combined.length > maxRows) {
-          list.append(node("div", `… ещё ${combined.length - maxRows} поз.`, "dg-preview-popover__more"));
-        }
-        frag.append(list);
-      }
-      previewPop.replaceChildren(frag);
-    };
-
-    if (previewCache.has(item.documentId)) {
-      renderPreviewData(previewCache.get(item.documentId));
-      return;
-    }
-    previewPop.replaceChildren(node("div", "Загрузка состава…", "dg-preview-popover__empty"));
-    try {
-      const res = await fetch(`/api/repairs/open-orders/${encodeURIComponent(item.documentId)}`, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(15_000),
-      });
-      const payload = await res.json().catch(() => null);
-      if (previewDocId !== item.documentId || previewPop.hidden) return;
-      if (!res.ok || !payload?.details) {
-        previewPop.replaceChildren(node("div", payload?.message || "Не удалось загрузить состав.", "dg-preview-popover__empty"));
-        return;
-      }
-      previewCache.set(item.documentId, payload.details);
-      renderPreviewData(payload.details);
-    } catch {
-      if (previewDocId === item.documentId && !previewPop.hidden) {
-        previewPop.replaceChildren(node("div", "Не удалось загрузить состав.", "dg-preview-popover__empty"));
-      }
-    }
-  };
+  const docKindOf = (it) => (
+    it?._docKind === "customerOrder"
+    || (it?._docKind !== "workOrder" && it?.documentType && it.documentType !== "workOrder")
+  ) ? "customerOrder" : "workOrder";
 
   const getOrderedColumns = (defaultCols, prefs) => {
     const byKey = new Map(defaultCols.map((c) => [c.key, c]));
@@ -812,7 +736,7 @@ export function createRepairsPcJournal({
           command,
           targets: items.map((it) => ({
             id: it.documentId,
-            kind: it._docKind === "customerOrder" ? "customerOrder" : "workOrder",
+            kind: docKindOf(it),
           })),
         }),
         signal: AbortSignal.timeout(45_000),
@@ -837,18 +761,11 @@ export function createRepairsPcJournal({
 
   const openRowContextMenu = (event, item) => {
     event.preventDefault();
-    closePreview();
     if (!selectedIds.has(item.documentId)) {
       selectSingle(item.documentId);
     }
-    const mode = getMode?.() === "archive" ? "archive" : "active";
-    if (mode === "archive") {
-      ctxCtrl.open(event, [
-        { label: "Открыть", icon: ICONS.openDoc, kbd: "Enter", run: () => openItemById(item.documentId) },
-      ]);
-      return;
-    }
-    const targets = visibleActiveRows.filter((r) => selectedIds.has(r.documentId));
+    const rows = currentRowList();
+    const targets = rows.filter((r) => selectedIds.has(r.documentId));
     const single = targets.length === 1;
     const isAdmin = Boolean(getAuthUser?.()?.isAdmin);
     const suffix = targets.length > 1 ? ` (${targets.length})` : "";
@@ -930,17 +847,6 @@ export function createRepairsPcJournal({
 
     // Delegated tbody events (0 per-row listeners)
     grid.tbody.addEventListener("click", (event) => {
-      const previewBtn = event.target.closest("[data-dg-preview-btn]");
-      if (previewBtn) {
-        event.stopPropagation();
-        const tr = previewBtn.closest("tr[data-dg-id]");
-        const it = visibleActiveRows.find((r) => r.documentId === tr?.dataset.dgId);
-        if (it) {
-          if (!previewPop.hidden && previewDocId === it.documentId) closePreview();
-          else void openPreview(it, previewBtn);
-        }
-        return;
-      }
       const tr = event.target.closest("tr[data-dg-id]");
       if (!tr) return;
       const id = tr.dataset.dgId;
@@ -964,7 +870,6 @@ export function createRepairsPcJournal({
     });
 
     grid.tbody.addEventListener("dblclick", (event) => {
-      if (event.target.closest("[data-dg-preview-btn]")) return;
       const tr = event.target.closest("tr[data-dg-id]");
       if (!tr) return;
       openItemById(tr.dataset.dgId);
@@ -976,24 +881,6 @@ export function createRepairsPcJournal({
       const rows = currentRowList();
       const item = rows.find((r) => r.documentId === tr.dataset.dgId);
       if (item) openRowContextMenu(event, item);
-    });
-
-    grid.tbody.addEventListener("pointerover", (event) => {
-      const previewBtn = event.target.closest("[data-dg-preview-btn]");
-      if (!previewBtn) return;
-      const tr = previewBtn.closest("tr[data-dg-id]");
-      const it = visibleActiveRows.find((r) => r.documentId === tr?.dataset.dgId);
-      if (!it || previewDocId === it.documentId) return;
-      clearTimeout(previewTimer);
-      previewTimer = setTimeout(() => { void openPreview(it, previewBtn); }, 260);
-    });
-
-    grid.tbody.addEventListener("pointerout", (event) => {
-      const previewBtn = event.target.closest("[data-dg-preview-btn]");
-      if (previewBtn) {
-        clearTimeout(previewTimer);
-        previewTimer = null;
-      }
     });
 
     tableHost.replaceChildren(grid.tableEl);
@@ -1033,16 +920,6 @@ export function createRepairsPcJournal({
       else if (col.align === "center") td.classList.add("dg-align-center");
 
       switch (col.key) {
-        case "preview": {
-          const btn = node("button", undefined, "dg-preview-trigger");
-          btn.type = "button";
-          btn.dataset.dgPreviewBtn = "1";
-          btn.title = "Предпросмотр состава заказа";
-          btn.setAttribute("aria-label", "Предпросмотр состава заказа");
-          btn.append(svgIcon(BOX_ICON_PATHS, "dg-icon"));
-          td.append(btn);
-          break;
-        }
         case "posted":
           td.append(postedStatusIcon(!item.unposted, false));
           break;
@@ -1414,12 +1291,9 @@ export function createRepairsPcJournal({
     else render();
   };
 
-  // Global dismiss for context menu & preview popover
+  // Global dismiss for context menu
   document.addEventListener("pointerdown", (e) => {
     if (ctxCtrl.isOpen() && !ctxCtrl.el.contains(e.target)) ctxCtrl.close();
-    if (!previewPop.hidden && !previewPop.contains(e.target) && !e.target.closest("[data-dg-preview-btn]")) {
-      closePreview();
-    }
   }, true);
 
   shell.addEventListener("keydown", (e) => {
@@ -1427,7 +1301,6 @@ export function createRepairsPcJournal({
     if (e.target.closest("input, select, textarea")) return;
     if (e.key === "Escape") {
       if (ctxCtrl.isOpen()) { e.preventDefault(); ctxCtrl.close(); }
-      else if (!previewPop.hidden) { e.preventDefault(); closePreview(); }
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       moveSelection("down");
@@ -1440,9 +1313,9 @@ export function createRepairsPcJournal({
         e.preventDefault();
         openItemById(id);
       }
-    } else if (e.key === "Delete" && getMode?.() !== "archive" && getAuthUser?.()?.isAdmin && selectedIds.size > 0) {
+    } else if (e.key === "Delete" && getAuthUser?.()?.isAdmin && selectedIds.size > 0) {
       e.preventDefault();
-      const targets = visibleActiveRows.filter((r) => selectedIds.has(r.documentId));
+      const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
       if (targets.length) void runBatchDocAction("toggleDeletionMark", targets);
     }
   });
@@ -1460,7 +1333,6 @@ export function createRepairsPcJournal({
     updateActiveData({ workOrders, customerOrders }) {
       if (Array.isArray(workOrders)) latestWorkOrders = workOrders;
       if (Array.isArray(customerOrders)) latestCustomerOrders = customerOrders;
-      previewCache.clear();
       render();
     },
     updateArchiveData({ items, totalCount, hasMore, loading }) {
@@ -1483,7 +1355,6 @@ export function createRepairsPcJournal({
       currentGridMode = "";
       selectedIds.clear();
       lastSelectedId = "";
-      previewCache.clear();
       latestWorkOrders = [];
       latestCustomerOrders = [];
       latestArchiveItems = [];

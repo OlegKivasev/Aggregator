@@ -357,6 +357,51 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
         return route.fulfill({ json: { documentType: "order", canOpenProductCards: true,
           details: { ...firstOrder.details, work: [], goods: [firstOrder.details.goods[0]] } } });
       }
+      if (url.pathname === "/api/repairs/archive") {
+        return route.fulfill({
+          json: {
+            items: [
+              {
+                documentId: "66666666-6666-4666-8666-666666666666",
+                number: "НФНФ-002100",
+                date: "2026-12-01T12:00:00",
+                documentType: "workOrder",
+                cancelled: false,
+                isLegalEntity: true,
+                customerName: "«Экологика» ООО",
+                contractName: "Lada 2107 | О362РО63",
+                total: 12400,
+              },
+              {
+                documentId: "77777777-7777-4777-8777-777777777777",
+                number: "НФНФ-002101",
+                date: "2026-12-02T15:30:00",
+                documentType: "order",
+                cancelled: false,
+                isLegalEntity: false,
+                customerName: "Петров Иван",
+                contractName: "Основной договор",
+                total: 3500,
+              },
+            ],
+            totalCount: 2,
+            hasMore: false,
+          },
+        });
+      }
+      if (url.pathname === "/api/repairs/catalog-search") {
+        return route.fulfill({
+          json: {
+            view: "searchCatalog",
+            itemType: url.searchParams.get("itemType") || "goods",
+            items: [
+              { id: "prod-ant-1", name: "Антифриз красный 1л | Felix", article: "430206001", brand: "Felix", itemType: "goods", stock: 5, price: 440 },
+              { id: "prod-ant-2", name: "Антифриз красный G12+ (5л) | Felix", article: "430206005", brand: "Felix", itemType: "goods", stock: 2, price: 1720 },
+              { id: "prod-ant-3", name: "Антифриз красный 10л | Felix", article: "430206010", brand: "Felix", itemType: "goods", stock: 0, price: 3100 },
+            ],
+          },
+        });
+      }
       if (url.pathname === "/api/repairs/open-orders") {
         return route.fulfill({
           json: {
@@ -477,15 +522,36 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await page.locator("#dw-flyout-title").textContent(), "Закупки");
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:nomenclature"]').click();
     await page.locator("#nomenclature-stock-rows button.product-card-link").first().waitFor({ state: "visible" });
-    // Verify Nomenclature PC UI-Kit layout: top filters, right collapsible Categories/Groups rail, list nav cluster, context menu
+    // Verify Nomenclature PC UI-Kit layout: top filters, right collapsible Categories/Groups rail,
+    // zero empty spacer/loading rows, list nav cluster UNDER table on the left, context menu
     assert.equal(await page.locator("#nomenclature-navigation").isVisible(), true, "Right categories/groups panel must be visible on PC");
     assert.equal(await page.locator("#nomenclature-stock-bar .dg-nav-cluster").isVisible(), true, "List nav cluster must be visible in Nomenclature bar");
-    const nomClipped = await page.evaluate(() => {
-      return [...document.querySelectorAll("#nomenclature-stock-table thead th")]
+    const nomGeom = await page.evaluate(() => {
+      const tableRect = document.querySelector("#nomenclature-stock-table").getBoundingClientRect();
+      const barRect = document.querySelector("#nomenclature-stock-bar").getBoundingClientRect();
+      const navRect = document.querySelector("#nomenclature-stock-bar .dg-nav-cluster").getBoundingClientRect();
+      const beforeH = document.querySelector("#nomenclature-stock-before").getBoundingClientRect().height;
+      const afterH = document.querySelector("#nomenclature-stock-after").getBoundingClientRect().height;
+      const loadingRow = document.querySelector("#nomenclature-stock-loading-row");
+      const loadingHidden = getComputedStyle(loadingRow).display === "none" || loadingRow.getBoundingClientRect().height === 0;
+      const clipped = [...document.querySelectorAll("#nomenclature-stock-table thead th")]
         .filter((th) => th.offsetWidth > 0 && th.scrollWidth > th.clientWidth + 1)
         .map((th) => `${th.textContent.trim()}:${th.scrollWidth}>${th.clientWidth}`);
+      return {
+        clipped,
+        beforeH,
+        afterH,
+        loadingHidden,
+        barBelowTable: barRect.top >= tableRect.bottom - 2,
+        navOnLeft: navRect.left - barRect.left <= 24,
+      };
     });
-    assert.deepEqual(nomClipped, [], `Clipped nomenclature headers: ${nomClipped.join(", ")}`);
+    assert.deepEqual(nomGeom.clipped, [], `Clipped nomenclature headers: ${nomGeom.clipped.join(", ")}`);
+    assert.equal(nomGeom.beforeH, 0, "Top virtual-scroll spacer must take 0px height (no empty row)");
+    assert.equal(nomGeom.afterH, 0, "Bottom virtual-scroll spacer must take 0px height (no empty row)");
+    assert.equal(nomGeom.loadingHidden, true, "Hidden loading row must not render an empty row");
+    assert.equal(nomGeom.barBelowTable, true, "Nomenclature nav cluster bar must sit UNDER the table");
+    assert.equal(nomGeom.navOnLeft, true, "Nomenclature nav cluster must sit on the left side of the footer bar");
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "02a-desktop-nomenclature-1440.png") });
     }
@@ -495,11 +561,27 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     const nomCtx = (await page.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").allTextContents()).map((s) => s.trim());
     assert.ok(nomCtx.some((t) => t.includes("Открыть карточку")), `Expected Открыть карточку in nomenclature context menu: ${nomCtx.join(", ")}`);
     await page.keyboard.press("Escape");
-    // Close right categories panel and reopen via right-click on toggle tab (UI Kit rail contract)
+    // Dragging right Categories rail handle by 40px right on a wide viewport MUST resize (not immediately close!)
+    await page.setViewportSize({ width: 1920, height: 900 });
+    const nomResizeHandle = page.locator("#nomenclature-navigation-resize");
+    const nomPanel = page.locator("#nomenclature-navigation");
+    const startW = Math.round((await nomPanel.boundingBox()).width);
+    const rBox = await nomResizeHandle.boundingBox();
+    await page.mouse.move(rBox.x + rBox.width / 2, rBox.y + rBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rBox.x + 40, rBox.y + rBox.height / 2, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await nomPanel.isVisible(), true, "Dragging categories rail slightly right on 1920px must NOT immediately close it");
+    const resizedW = Math.round((await nomPanel.boundingBox()).width);
+    assert.ok(resizedW < startW && resizedW >= 180, `Expected categories rail to resize narrower (${startW} -> ${resizedW})`);
+    // Close right categories panel and verify full-height right-edge toggle strip + reopen via right-click
     await page.locator("#nomenclature-navigation-close").click();
-    assert.equal(await page.locator("#nomenclature-navigation").isVisible(), false);
+    assert.equal(await nomPanel.isVisible(), false);
+    const toggleBox = await page.locator("#nomenclature-navigation-toggle").boundingBox();
+    assert.ok(toggleBox.height >= 400, `Expected full-height UI Kit rail toggle strip, got ${toggleBox.height}px`);
     await page.locator("#nomenclature-navigation-toggle").click({ button: "right" });
-    assert.equal(await page.locator("#nomenclature-navigation").isVisible(), true);
+    assert.equal(await nomPanel.isVisible(), true);
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     // Open Product #1 -> opens as a FLUSH FULL-WORKSPACE TAB with 1C-style × close button!
     await page.locator("#nomenclature-stock-rows button.product-card-link").nth(0).click();
@@ -625,6 +707,8 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(railPos.railRightOfPane, true, "Filter rail must sit to the right of the table pane");
     assert.equal(railPos.footerNearBottom, true, "Journal footer must be pinned to the bottom");
     assert.match(await pcJournal.locator(".dg-rail-inspector__body").textContent(), /89649795162/);
+    assert.equal(await pcJournal.locator('thead th[data-dg-col="preview"]').count(), 0, "Quick preview column must be removed from ЗН/ЗП");
+    assert.equal(await pcJournal.locator("[data-dg-preview-btn]").count(), 0, "Quick preview buttons must be removed from ЗН/ЗП");
     assert.equal(await pcJournal.locator('thead th[data-dg-col="payment"] svg').count(), 1, "Payment column must have 1C money icon header");
     assert.equal(await pcJournal.locator('thead th[data-dg-col="discount"]').textContent(), "Скидка, %");
     assert.match(await pcJournal.locator('tbody tr.dg-row[data-dg-id="11111111-1111-4111-8111-111111111111"]').textContent(), /7,5%/);
@@ -653,6 +737,19 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     }
     await page.keyboard.press("Escape");
 
+    // Archive ЗН / ЗП must have the EXACT SAME full RMB context menu!
+    await pcJournal.locator('.dg-repairs-mode-btn[data-pc-mode="archive"]').click();
+    await pcJournal.locator('tbody tr.dg-row[data-dg-id="66666666-6666-4666-8666-666666666666"]').waitFor({ state: "visible" });
+    await pcJournal.locator('tbody tr.dg-row[data-dg-id="66666666-6666-4666-8666-666666666666"]').click({ button: "right" });
+    await page.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
+    const archCtxLabels = (await page.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").allTextContents()).map((s) => s.trim());
+    for (const expected of ["Открыть", "Изменить", "Провести", "Отмена проведения", "Пометить на удаление"]) {
+      assert.ok(archCtxLabels.some((t) => t.includes(expected)), `Expected archive context menu item «${expected}», got: ${archCtxLabels.join(", ")}`);
+    }
+    await page.keyboard.press("Escape");
+    await pcJournal.locator('.dg-repairs-mode-btn[data-pc-mode="active"]').click();
+    await pcJournal.locator('tbody tr.dg-row[data-dg-id="11111111-1111-4111-8111-111111111111"]').waitFor({ state: "visible" });
+
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "06-desktop-repairs-dense-1c-1440.png") });
     }
@@ -672,13 +769,34 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-scanner-ready").isVisible(), false, "Scanner-ready badge must be hidden on PC");
 
     const form = page.locator("dialog.repair-order.repair-order--workspace-tab[open]");
-    // Verify UI-Kit top command bar buttons
+    // Verify UI-Kit top command bar buttons (and NO separate "Изменить статус" button on PC!)
     assert.equal(await form.locator(".dg-ro-toolbar").getByText("← К списку").isVisible(), true);
+    assert.equal(await form.locator(".dg-ro-toolbar").getByText("Изменить статус").count(), 0, "Separate Изменить статус button must not be shown on PC toolbar");
     assert.equal(await form.locator(".dg-ro-toolbar").getByText("Создать на основании").isVisible(), true);
     assert.equal(await form.locator(".dg-ro-toolbar").getByText("Связанные документы").isVisible(), true);
     assert.equal(await form.locator('[data-order-pc-save="post-close"]').isVisible(), true);
     assert.equal(await form.locator('[data-order-pc-save="write"]').isVisible(), true);
     assert.equal(await form.locator('[data-order-pc-save="post"]').isVisible(), true);
+    // Verify semantic grouping of PC header (3 main groups) & non-cramped table frame height + unclipped picker dropdown
+    assert.equal(await form.locator(".dg-ro-header__groups > .dg-doc-header-group").count(), 3, "PC header must be grouped into 3 semantic blocks");
+    const tableFrameH = await form.locator("#repair-order-goods .repair-order-table-host.dg-doc-scroll").evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    assert.ok(tableFrameH >= 280, `Table frame must stretch when few items exist, got ${tableFrameH}px`);
+    await form.locator('#repair-order-goods [data-order-add-row="goods"]').click();
+    const inlineInput = form.locator('#repair-order-goods input[data-order-row-search="goods"]').first();
+    await inlineInput.fill("ант");
+    const inlineDrop = form.locator("#repair-order-goods .order-inline-search-dropdown:not([hidden])").first();
+    await inlineDrop.locator(".order-composer__option").nth(2).waitFor({ state: "visible" });
+    const dropGeom = await inlineDrop.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { position: getComputedStyle(el).position, height: r.height, bottom: r.bottom, vh: window.innerHeight };
+    });
+    assert.equal(dropGeom.position, "fixed", "Inline picker dropdown must use fixed positioning to avoid scroll clipping");
+    assert.ok(dropGeom.height >= 120 && dropGeom.bottom <= dropGeom.vh, `Picker dropdown must be unclipped, got height=${dropGeom.height}, bottom=${dropGeom.bottom}/${dropGeom.vh}`);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "08a-desktop-work-order-picker-open-1440.png") });
+    }
+    await page.keyboard.press("Escape");
+    await form.locator('#repair-order-goods [data-order-row-remove="true"]').first().click();
     // Verify № column in goods table & default "без НДС" VAT dropdown
     assert.equal(await form.locator("#repair-order-goods thead th").first().textContent(), "№");
     assert.match(await form.locator(".dg-vat-toggle-link").textContent(), /без НДС/i);

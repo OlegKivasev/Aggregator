@@ -1,6 +1,6 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-1";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-2";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
@@ -29,7 +29,7 @@ import {
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
-} from "./onec-ui-kit.js?v=dg-kit-10";
+} from "./onec-ui-kit.js?v=dg-kit-11";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -826,16 +826,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       },
     });
 
-    const oneCStateBtn = view.statusSource === "oneC" && view.canChangeStatus
-      ? (() => {
-        const b = stateButton(card.documentId, view.documentType === "workOrder", false, forceClose,
-          () => view.editor?.isDirty() || view.editor?.isSaving());
-        b.className = "dg-btn dg-btn--outline";
-        return b;
-      })()
-      : null;
-
-    left.append(backBtn, postIcon, titleEl, ...(statusPill ? [statusPill] : []), ...(oneCStateBtn ? [oneCStateBtn] : []), baseWrap, relatedBtn);
+    // Status is edited directly inside the unified PC document header ("Состояние"),
+    // so no separate "Изменить статус" button is shown in the PC command toolbar.
+    left.append(backBtn, postIcon, titleEl, ...(statusPill ? [statusPill] : []), baseWrap, relatedBtn);
 
     if (ed?.isAdmin && !locked) {
       const postCloseBtn = createTableActionButton({

@@ -10,7 +10,8 @@ import {
   ICONS,
   copyText,
   createVatModeDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-10";
+  createDocHeaderGroup,
+} from "./onec-ui-kit.js?v=dg-kit-11";
 
 const STATUS_TARGETS = ["В работе", "Готов к проверке", "Готов к отправке"];
 
@@ -266,8 +267,8 @@ export function buildPcOrderHeader({
     return { row, input: inp };
   };
 
-  // --- Main Grid (Always visible fields) ---
-  const mainGrid = node("div", undefined, "dg-doc-header__grid dg-ro-header__grid");
+  // --- Main Semantic Header Groups (UI Kit .dg-doc-header-groups) ---
+  const groupsWrap = node("div", undefined, "dg-doc-header-groups dg-ro-header__groups");
 
   const customerId = data.customerId || card.counterpartyId || "";
   const contractId = data.contractId || (data.contract ? card.contractId || "" : "");
@@ -381,19 +382,39 @@ export function buildPcOrderHeader({
   }
   cashLabel.append(cashChk, node("span", "Оплата наличными"));
 
-  mainGrid.append(
-    makeField("Покупатель", buyerPicker, "dg-ro-field--wide"),
-    makeField("Договор", contractPicker, "dg-ro-field--wide"),
-    makeField("Телефон", phoneCtrl.row),
-    makeField("VIN", vinCtrl.row),
-    makeField("Пробег, км", mileageInp, "dg-ro-field--sm"),
-    makeField("Ячейка ключей", keySlotInp, "dg-ro-field--sm"),
-    makeField("Ответственный", respPicker),
-    makeField("Состояние", statusSel),
-    makeField("Номер", numInp, "dg-ro-field--sm"),
-    makeField("Дата", dateInp),
-    makeField("", cashLabel, "dg-ro-field--check"),
-  );
+  const clientGroup = createDocHeaderGroup({
+    title: "Клиент и договор",
+    className: "dg-ro-group--client",
+    fields: [
+      makeField("Покупатель", buyerPicker, "dg-field--span2"),
+      makeField("Договор", contractPicker),
+      makeField("Телефон", phoneCtrl.row),
+    ],
+  });
+
+  const vehicleGroup = createDocHeaderGroup({
+    title: "Автомобиль",
+    className: "dg-ro-group--vehicle",
+    fields: [
+      makeField("VIN", vinCtrl.row, "dg-field--span2"),
+      makeField("Пробег, км", mileageInp, "dg-ro-field--sm"),
+      makeField("Ячейка ключей", keySlotInp, "dg-ro-field--sm"),
+    ],
+  });
+
+  const docGroup = createDocHeaderGroup({
+    title: "Документ и статус",
+    headerRight: cashLabel,
+    className: "dg-ro-group--doc",
+    fields: [
+      makeField("Состояние", statusSel),
+      makeField("Ответственный", respPicker),
+      makeField("Номер", numInp, "dg-ro-field--sm"),
+      makeField("Дата", dateInp),
+    ],
+  });
+
+  groupsWrap.append(clientGroup.el, vehicleGroup.el, docGroup.el);
 
   // --- Extra bar: Collapsible "Доп. реквизиты" + VAT Mode Dropdown ---
   const extraBar = node("div", undefined, "dg-doc-extra-bar");
@@ -415,7 +436,7 @@ export function buildPcOrderHeader({
     ...(summaryParts.length ? [node("span", summaryParts.join(" · "), "dg-doc-extra__meta")] : []),
   );
 
-  const extraGrid = node("div", undefined, "dg-doc-header__grid dg-ro-extra-grid");
+  const extraGroups = node("div", undefined, "dg-doc-header-groups dg-ro-extra-groups");
   const orgPicker = makePicker("organizationId", header.organization || "");
   const whPicker = makePicker("warehouseId", header.warehouse || "");
   const kindPicker = makePicker("kindId", header.kind || "");
@@ -467,19 +488,33 @@ export function buildPcOrderHeader({
   commentInp.readOnly = !canEdit;
   if (canEdit) commentInp.addEventListener("change", () => patchField("comment", commentInp.value.trim()));
 
-  extraGrid.append(
-    makeField("Организация", orgPicker),
-    makeField("Склад", whPicker),
-    makeField("Вид заказа", kindPicker),
-    makeField("Старт", makeDt("startedAt", header.startedAt)),
-    makeField("Финиш", makeDt("finishedAt", header.finishedAt)),
-    makeField("Оплата (дата)", makeDt("paidAt", header.paidAt)),
-    makeField("ФИО механика", mechInp),
-    makeField("Телефон механика", mechPhoneInp),
-    makeField("Сертификаты", certWrap),
-    makeField("Комментарий", commentInp, "dg-ro-field--full"),
-  );
-  extraDetails.append(summaryEl, extraGrid);
+  const orgGroup = createDocHeaderGroup({
+    title: "Учёт и склад",
+    fields: [
+      makeField("Организация", orgPicker, "dg-field--span2"),
+      makeField("Склад", whPicker),
+      makeField("Вид заказа", kindPicker),
+    ],
+  });
+  const timingGroup = createDocHeaderGroup({
+    title: "Сроки и оплата",
+    fields: [
+      makeField("Старт", makeDt("startedAt", header.startedAt)),
+      makeField("Финиш", makeDt("finishedAt", header.finishedAt)),
+      makeField("Оплата (дата)", makeDt("paidAt", header.paidAt), "dg-field--span2"),
+    ],
+  });
+  const workshopGroup = createDocHeaderGroup({
+    title: "Механик и примечание",
+    fields: [
+      makeField("ФИО механика", mechInp),
+      makeField("Телефон механика", mechPhoneInp),
+      makeField("Сертификаты", certWrap),
+      makeField("Комментарий", commentInp),
+    ],
+  });
+  extraGroups.append(orgGroup.el, timingGroup.el, workshopGroup.el);
+  extraDetails.append(summaryEl, extraGroups);
 
   // Unified VAT Mode Dropdown (default: без НДС)
   const vatCtrl = createVatModeDropdown({
@@ -507,7 +542,7 @@ export function buildPcOrderHeader({
   });
 
   extraBar.append(extraDetails, vatCtrl.el);
-  wrap.append(mainGrid, extraBar);
+  wrap.append(groupsWrap, extraBar);
 
   return {
     el: wrap,

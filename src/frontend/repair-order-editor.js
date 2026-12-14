@@ -1,5 +1,5 @@
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
-import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-10";
+import { playScanErrorSound, positionFloatingDropdown } from "./onec-ui-kit.js?v=dg-kit-11";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -708,6 +708,7 @@ export function createOrderEditorController({
         });
       }
       dropdown.replaceChildren(frag);
+      positionFloatingDropdown(dropdown, input, { minWidth: 240, maxWidth: 340, preferredMaxHeight: 260 });
     };
 
     input.addEventListener("focus", () => {
@@ -816,6 +817,14 @@ export function createOrderEditorController({
     const comboAbort = new AbortController();
     panelComboListeners[panelItemType]?.add(comboAbort);
     const comboSignal = AbortSignal.any([controller.signal, comboAbort.signal]);
+
+    const syncDropdownPos = () => {
+      if (open && !dropdown.hidden) {
+        positionFloatingDropdown(dropdown, input, { minWidth: 240, maxWidth: 340, preferredMaxHeight: 260 });
+      }
+    };
+    window.addEventListener("scroll", syncDropdownPos, { capture: true, passive: true, signal: comboSignal });
+    window.addEventListener("resize", syncDropdownPos, { passive: true, signal: comboSignal });
 
     document.addEventListener("pointerdown", (event) => {
       if (!open) return;
@@ -1202,6 +1211,7 @@ export function createOrderEditorController({
       }
 
       dropdown.replaceChildren(frag);
+      positionFloatingDropdown(dropdown, input, { minWidth: 420, maxWidth: 620, preferredMaxHeight: 320 });
     };
 
     const triggerSearch = async (queryText) => {
@@ -1289,6 +1299,14 @@ export function createOrderEditorController({
     const uiAbort = new AbortController();
     rowUiListeners.set(row.localId, uiAbort);
     const uiSignal = AbortSignal.any([controller.signal, uiAbort.signal]);
+
+    const syncDropdownPos = () => {
+      if (open && !dropdown.hidden) {
+        positionFloatingDropdown(dropdown, input, { minWidth: 420, maxWidth: 620, preferredMaxHeight: 320 });
+      }
+    };
+    window.addEventListener("scroll", syncDropdownPos, { capture: true, passive: true, signal: uiSignal });
+    window.addEventListener("resize", syncDropdownPos, { passive: true, signal: uiSignal });
 
     document.addEventListener("pointerdown", (event) => {
       if (!open) return;

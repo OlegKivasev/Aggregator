@@ -1,6 +1,6 @@
-import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-1";
-import { createStockTable } from "./nomenclature-stock-table.js?v=dg-nom-1";
-import { createListNavCluster } from "./onec-ui-kit.js?v=dg-kit-10";
+import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
+import { createStockTable } from "./nomenclature-stock-table.js?v=dg-nom-2";
+import { createListNavCluster } from "./onec-ui-kit.js?v=dg-kit-11";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";

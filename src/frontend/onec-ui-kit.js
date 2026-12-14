@@ -1582,3 +1582,76 @@ export function applyDocumentLockState(containerEl, locked) {
   if (locked) containerEl.dataset.docLocked = "true";
   else delete containerEl.dataset.docLocked;
 }
+
+/**
+ * Semantic header group block for open document forms (.dg-doc-header-group).
+ * Document headers must group fields by meaning (e.g. Client, Vehicle/Object, Document & Status)
+ * instead of dumping all fields into a single flat horizontal row.
+ */
+export function createDocHeaderGroup({
+  title = "",
+  headerRight = null,
+  fields = [],
+  className = "",
+  gridClassName = "",
+} = {}) {
+  const group = node("section", undefined, `dg-doc-header-group${className ? ` ${className}` : ""}`);
+  if (title || headerRight) {
+    const head = node("div", undefined, "dg-doc-header-group__head");
+    if (title) head.append(node("h3", title, "dg-doc-header-group__title"));
+    if (headerRight) {
+      const rightWrap = node("div", undefined, "dg-doc-header-group__right");
+      rightWrap.append(headerRight);
+      head.append(rightWrap);
+    }
+    group.append(head);
+  }
+  const grid = node("div", undefined, `dg-doc-header-group__grid${gridClassName ? ` ${gridClassName}` : ""}`);
+  for (const fieldEl of fields) {
+    if (fieldEl) grid.append(fieldEl);
+  }
+  group.append(grid);
+  return { el: group, grid };
+}
+
+/**
+ * Positions an inline autocomplete/picker dropdown using fixed viewport coordinates
+ * so it is never clipped by overflow:auto / overflow:hidden table containers,
+ * even when the document table has only 1-2 rows.
+ */
+export function positionFloatingDropdown(dropdownEl, anchorEl, {
+  minWidth = 360,
+  maxWidth = 620,
+  preferredMaxHeight = 320,
+  gap = 3,
+} = {}) {
+  if (!dropdownEl || !anchorEl || dropdownEl.hidden) return;
+  const rect = anchorEl.getBoundingClientRect();
+  if (rect.width <= 0 && rect.height <= 0) return;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+  const margin = 12;
+  const availWidth = Math.max(220, vw - margin * 2);
+  const width = Math.min(maxWidth, availWidth, Math.max(minWidth, Math.round(rect.width)));
+  const left = Math.max(margin, Math.min(rect.left, vw - width - margin));
+  const spaceBelow = vh - rect.bottom - margin - gap;
+  const spaceAbove = rect.top - margin - gap;
+  const openUp = spaceBelow < 210 && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(140, Math.min(preferredMaxHeight, Math.floor(openUp ? spaceAbove : spaceBelow)));
+
+  dropdownEl.style.position = "fixed";
+  dropdownEl.style.left = `${Math.round(left)}px`;
+  dropdownEl.style.right = "auto";
+  dropdownEl.style.width = `${Math.round(width)}px`;
+  dropdownEl.style.minWidth = `${Math.round(width)}px`;
+  dropdownEl.style.maxWidth = `${Math.round(availWidth)}px`;
+  dropdownEl.style.maxHeight = `${maxHeight}px`;
+  dropdownEl.style.zIndex = "1300";
+  if (openUp) {
+    dropdownEl.style.top = "auto";
+    dropdownEl.style.bottom = `${Math.round(vh - rect.top + gap)}px`;
+  } else {
+    dropdownEl.style.bottom = "auto";
+    dropdownEl.style.top = `${Math.round(rect.bottom + gap)}px`;
+  }
+}

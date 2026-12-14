@@ -2310,11 +2310,12 @@ html.desktop-workspace .dg-mobile-scan-btn {
 /* Attached Work-Order-Style Editor Table Host */
 .dg-doc-scroll {
   flex: 1 1 auto;
-  min-height: 160px;
+  min-height: min(340px, 46dvh);
   border: 1px solid var(--dg-rule);
   border-top: 0;
   border-radius: 0 0 5px 5px;
   background: var(--dg-canvas);
+  contain: style;
 }
 
 /* Editor Table Columns & Cells (Work-Order clarity, single uniform font) */
@@ -4341,72 +4342,6 @@ html.desktop-workspace #repairs-pc-mount .dg-repairs-journal .dg-table-wrap {
   background: #fef2f2;
 }
 
-.dg-preview-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 22px;
-  border: 0;
-  background: transparent;
-  color: var(--dg-ink-muted);
-  border-radius: 4px;
-  cursor: pointer;
-}
-.dg-preview-trigger:hover {
-  background: var(--dg-chrome-strong);
-  color: var(--dg-ink);
-}
-
-.dg-preview-popover {
-  position: fixed;
-  z-index: 1200;
-  width: 410px;
-  max-width: calc(100vw - 24px);
-  max-height: 300px;
-  overflow-y: auto;
-  background: #ffffff;
-  border: 1px solid var(--dg-rule);
-  border-radius: 8px;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
-  padding: 8px 10px;
-  font-size: 12px;
-  color: var(--dg-ink);
-}
-.dg-preview-popover__head {
-  font-weight: 700;
-  padding-bottom: 5px;
-  margin-bottom: 5px;
-  border-bottom: 1px solid var(--dg-cell-rule);
-}
-.dg-preview-popover__row {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: 8px;
-  padding: 2px 0;
-  border-bottom: 1px dashed var(--dg-cell-rule);
-}
-.dg-preview-popover__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dg-preview-popover__qty,
-.dg-preview-popover__sum {
-  font-variant-numeric: tabular-nums;
-  color: var(--dg-ink-secondary);
-  white-space: nowrap;
-}
-.dg-preview-popover__sum {
-  font-weight: 600;
-  color: var(--dg-ink);
-}
-.dg-preview-popover__empty,
-.dg-preview-popover__more {
-  color: var(--dg-ink-muted);
-  padding: 4px 0;
-}
-
 /* Rail filters & inspector card */
 .dg-rail-section {
   display: flex;
@@ -4563,27 +4498,85 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
 .dg-ro-banner[data-tone="warn"] { background: #fef3c7; color: #92400e; }
 .dg-ro-banner[data-tone="error"] { background: #fee2e2; color: #991b1b; }
 
+/* --- Unified Semantic Document Header Groups (UI Kit) --- */
+.dg-doc-header-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+  gap: 8px;
+  align-items: stretch;
+  container-type: inline-size;
+}
+.dg-doc-header-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 9px 8px;
+  background: #ffffff;
+  border: 1px solid var(--dg-cell-rule);
+  border-radius: 6px;
+}
+.dg-doc-header-group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--dg-cell-rule);
+}
+.dg-doc-header-group__title {
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dg-ink-muted);
+  white-space: nowrap;
+}
+.dg-doc-header-group__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dg-doc-header-group__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 8px;
+  align-items: end;
+}
+.dg-field--span2 {
+  grid-column: 1 / -1;
+}
+
 .dg-ro-header {
   padding: 8px 12px 6px;
   background: var(--dg-rail-bg);
   border-bottom: 1px solid var(--dg-rule);
+  container-type: inline-size;
 }
-.dg-ro-header__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
-  gap: 6px 10px;
-  align-items: end;
+.dg-ro-header__groups {
+  grid-template-columns: minmax(290px, 1.25fr) minmax(240px, 0.95fr) minmax(290px, 1.2fr);
 }
-.dg-ro-field--wide {
-  grid-column: span 2;
+@container (max-width: 960px) {
+  .dg-ro-header__groups,
+  .dg-ro-extra-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 620px) {
+  .dg-ro-header__groups,
+  .dg-ro-extra-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.dg-ro-extra-groups {
+  margin-top: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .dg-ro-field--sm {
-  min-width: 110px;
-}
-.dg-ro-field--check {
-  display: flex;
-  align-items: center;
-  min-height: 28px;
+  min-width: 0;
 }
 .dg-ro-field--full {
   grid-column: 1 / -1;
@@ -4716,12 +4709,38 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
   font-size: 11.5px !important;
 }
 
+dialog.repair-order.repair-order--workspace-tab .repair-order-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-details:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 dialog.repair-order.repair-order--workspace-tab .repair-order-body.dg-doc-section {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0;
   border: 0;
   border-radius: 0;
+  overflow: visible;
+}
+dialog.repair-order.repair-order--workspace-tab #repair-order-goods:not([hidden]),
+dialog.repair-order.repair-order--workspace-tab #repair-order-work:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table-host.dg-doc-scroll {
+  flex: 1 1 auto;
+  min-height: min(360px, 48dvh);
 }
 dialog.repair-order.repair-order--workspace-tab .dg-ro-tabs-host {
   background: var(--dg-chrome);
@@ -4779,6 +4798,7 @@ dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbo
 
 /* --- 3. PC Nomenclature List (1C UI Kit, Top Filters + Right Categories Rail) --- */
 html.desktop-workspace #nomenclature-function {
+  gap: 0 !important;
   padding: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
@@ -4787,10 +4807,14 @@ html.desktop-workspace #nomenclature-function {
 }
 
 html.desktop-workspace #nomenclature-function .nomenclature-header {
+  position: sticky;
+  top: calc(var(--dw-topbar-h, 38px) + var(--dw-garland-offset, 0px));
+  z-index: 7;
   display: flex !important;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  height: 45px;
   padding: 7px 12px;
   margin: 0 !important;
   background: var(--dg-chrome);
@@ -4812,8 +4836,8 @@ html.desktop-workspace #nomenclature-function .nomenclature-oil-import-button {
   border-radius: 5px;
 }
 html.desktop-workspace #nomenclature-function .nomenclature-create-button {
-  background: var(--dg-primary);
-  border-color: var(--dg-primary);
+  background: var(--dg-primary) !important;
+  border-color: var(--dg-primary) !important;
 }
 html.desktop-workspace #nomenclature-function .nomenclature-oil-import-button {
   background: #ffffff;
@@ -4825,11 +4849,35 @@ html.desktop-workspace #nomenclature-function .nomenclature-workspace {
   gap: 0 !important;
   align-items: stretch;
   position: relative;
+  min-height: calc(100dvh - var(--dw-topbar-h, 38px) - var(--dw-garland-offset, 0px) - 45px);
+  grid-template-columns: minmax(0, 1fr) var(--nomenclature-navigation-width, 280px);
+}
+html.desktop-workspace #nomenclature-function .nomenclature-workspace[data-nav-open="false"],
+html.desktop-workspace #nomenclature-function .nomenclature-workspace:has(.nomenclature-navigation-shell[hidden]) {
+  grid-template-columns: minmax(0, 1fr) 30px;
 }
 
 html.desktop-workspace #nomenclature-function .nomenclature-main {
   padding: 0;
+  gap: 0;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+html.desktop-workspace #nomenclature-function .nomenclature-stock {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+html.desktop-workspace #nomenclature-function #nomenclature-stock-status {
+  order: 1;
+}
+html.desktop-workspace #nomenclature-function #nomenclature-stock-table {
+  order: 2;
+}
+html.desktop-workspace #nomenclature-function #nomenclature-stock-sentinel {
+  order: 3;
 }
 
 /* Top Filters strip (1C style above toolbar/table) */
@@ -4950,58 +4998,97 @@ html.desktop-workspace #nomenclature-stock-table thead th {
   color: var(--dg-ink-secondary);
   white-space: nowrap;
 }
-html.desktop-workspace #nomenclature-stock-table tbody td {
+html.desktop-workspace #nomenclature-stock-table tbody#nomenclature-stock-rows td {
   padding: 4px 8px !important;
   border-bottom: 1px solid var(--dg-cell-rule) !important;
   border-right: 1px solid var(--dg-cell-rule);
   vertical-align: middle;
 }
-html.desktop-workspace #nomenclature-stock-table tbody tr:nth-child(even) td {
+html.desktop-workspace #nomenclature-stock-table tbody#nomenclature-stock-rows tr:nth-child(even) td {
   background: var(--dg-zebra);
 }
-html.desktop-workspace #nomenclature-stock-table tbody tr:hover td {
+html.desktop-workspace #nomenclature-stock-table tbody#nomenclature-stock-rows tr:hover td {
   background: #eef4fb;
 }
-html.desktop-workspace #nomenclature-stock-table tbody tr[aria-selected="true"] td {
+html.desktop-workspace #nomenclature-stock-table tbody#nomenclature-stock-rows tr[aria-selected="true"] td {
   background: var(--dg-selected-row) !important;
 }
-html.desktop-workspace #nomenclature-stock-table tbody tr[aria-selected="true"] td:first-child {
+html.desktop-workspace #nomenclature-stock-table tbody#nomenclature-stock-rows tr[aria-selected="true"] td:first-child {
   box-shadow: inset 3px 0 0 var(--dg-selected-bar);
 }
+html.desktop-workspace #nomenclature-stock-table td.nomenclature-stock-spacer,
+html.desktop-workspace #nomenclature-stock-table td.nomenclature-stock-loading-cell {
+  padding: 0 !important;
+  border: 0 !important;
+  line-height: 0 !important;
+  font-size: 0 !important;
+  background: transparent !important;
+}
+#nomenclature-stock-loading-row:has(#nomenclature-stock-loading[hidden]) {
+  display: none;
+}
 
-/* Compact UI Kit statistics & nav bar */
+/* Unified UI Kit bottom-left footer bar (nav cluster + stats ALWAYS under the table on the left) */
 html.desktop-workspace #nomenclature-stock-bar {
-  margin: 0 !important;
+  order: 10;
+  margin: auto 0 0 !important;
   padding: 5px 12px !important;
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
   background: var(--dg-chrome);
-  border-bottom: 1px solid var(--dg-rule);
+  border-top: 1px solid var(--dg-rule) !important;
+  border-bottom: 0 !important;
   border-radius: 0 !important;
+  box-shadow: 0 -1px 0 rgba(15, 23, 42, 0.04);
+}
+html.desktop-workspace #nomenclature-stock-bar .nomenclature-stock-bar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 html.desktop-workspace #nomenclature-select-mode {
   display: none !important;
 }
 .dg-nom-nav-cluster {
-  margin-right: 8px;
+  margin-right: 2px;
 }
 html:not(.desktop-workspace) .dg-nom-nav-cluster {
+  display: none !important;
+}
+html:not(.desktop-workspace) .dg-nom-rail-toggle-icon,
+html:not(.desktop-workspace) .dg-nom-rail-toggle-badge {
   display: none !important;
 }
 
 /* Right Categories / Groups Rail matching UI Kit createCollapsibleFilterRail */
 html.desktop-workspace #nomenclature-function .nomenclature-navigation-shell {
+  position: sticky;
+  top: calc(var(--dw-topbar-h, 38px) + var(--dw-garland-offset, 0px) + 45px);
+  height: calc(100dvh - var(--dw-topbar-h, 38px) - var(--dw-garland-offset, 0px) - 45px);
   border-left: 1px solid var(--dg-rule);
   background: var(--dg-rail-bg);
 }
 html.desktop-workspace #nomenclature-function .nomenclature-navigation {
+  border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
   background: var(--dg-rail-bg) !important;
-  padding: 8px 10px !important;
+  padding: 10px 12px !important;
+  height: 100%;
 }
 html.desktop-workspace #nomenclature-function .nomenclature-navigation-control {
   position: sticky;
-  top: 48px;
-  align-self: flex-start;
+  top: calc(var(--dw-topbar-h, 38px) + var(--dw-garland-offset, 0px) + 45px);
+  height: calc(100dvh - var(--dw-topbar-h, 38px) - var(--dw-garland-offset, 0px) - 45px);
+  width: 30px;
+  align-self: start;
+  display: flex;
   z-index: 5;
 }
 html.desktop-workspace #nomenclature-function .nomenclature-workspace[data-nav-open="true"] .nomenclature-navigation-control {
@@ -5030,29 +5117,63 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-close:hov
   color: var(--dg-ink);
 }
 html.desktop-workspace #nomenclature-function #nomenclature-navigation-toggle {
+  position: relative;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  min-height: 44px;
-  border-radius: 6px 0 0 6px;
-  border: 1px solid var(--dg-rule);
-  border-right: 0;
-  background: var(--dg-chrome);
-  color: var(--dg-ink-secondary);
-  box-shadow: -2px 2px 6px rgba(15, 23, 42, 0.08);
+  gap: 4px;
+  width: 30px;
+  height: 100%;
+  min-height: 100%;
+  padding: 6px 0;
+  border: 0;
+  border-left: 1px solid var(--dg-rule);
+  border-radius: 0;
+  background: var(--dg-rail-bg);
+  color: #64748b;
+  font-size: 0;
+  line-height: 0;
+  box-shadow: none;
   cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
+html.desktop-workspace #nomenclature-function #nomenclature-navigation-toggle:hover,
+html.desktop-workspace #nomenclature-function #nomenclature-navigation-toggle:focus-visible,
 html.desktop-workspace #nomenclature-function #nomenclature-navigation-toggle.has-active-filters {
   background: var(--dg-primary-tint);
-  border-color: var(--dg-primary-border);
-  color: var(--dg-primary);
+  color: var(--dg-primary-hover);
+  outline: 0;
 }
 html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize {
-  width: 6px;
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  bottom: 0;
+  left: -10px;
+  display: grid;
+  width: 20px;
+  place-items: center;
+  border-radius: 6px;
   background: transparent;
   cursor: col-resize;
+  touch-action: none;
 }
-html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize:hover {
-  background: var(--dg-primary-border);
+html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize::before {
+  width: 4px;
+  height: 72px;
+  border-right: 1px solid #c5d0da;
+  border-left: 1px solid #c5d0da;
+  border-radius: 2px;
+  background: repeating-linear-gradient(to bottom, #c5d0da 0 3px, transparent 3px 7px);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92);
+  content: "";
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize:hover::before,
+html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize:focus-visible::before,
+html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is-active::before {
+  border-color: var(--dg-primary);
+  background: repeating-linear-gradient(to bottom, var(--dg-primary) 0 3px, transparent 3px 7px);
+  transform: scaleY(1.08);
 }
