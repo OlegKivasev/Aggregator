@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
+import { isOpenRepair, normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
 import { repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
 import { parseRepairStatusTarget } from "../repairs/repair-status-contract.ts";
 import {
@@ -251,11 +251,14 @@ export async function serveRepairs(
         if (result.view !== "getOrder") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить заказ покупателя.");
         response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="get"`);
         if (!result.found || !result.details || !result.card) {
-          serveJson(response, 404, { message: "Незавершённый заказ не найден в 1С." });
+          serveJson(response, 404, { message: "Заказ не найден в 1С." });
         } else {
           const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility);
+          const cardStatus = typeof result.card.status === "string" ? result.card.status : "";
+          const isArchived = result.documentType === "workOrder" && Boolean(cardStatus) && !isOpenRepair(cardStatus);
           serveJson(response, 200, {
             documentType: result.documentType,
+            ...(isArchived ? { isArchived: true } : {}),
             canChangeStatus: canChangeRepairStatus(current),
             statusSource: "oneC",
             canEditHeader: !!current?.isAdmin,
@@ -383,7 +386,10 @@ export async function serveRepairs(
         if (!result.ok) {
           serveJson(response, 400, { message: result.error });
         } else {
-          if (result.card) repository.save(result.card);
+          if (result.card) {
+            if (isOpenRepair(result.card.status)) repository.save(result.card);
+            else repository.remove(documentId);
+          }
           serveJson(response, 200, {
             documentId: result.documentId,
             drafts: result.drafts.map((draft) => orderDraftForUser(draft, refreshedUser?.repairVisibility)),
@@ -436,8 +442,10 @@ export async function serveRepairs(
           serveJson(response, 400, { message: result.error });
         } else {
           if (result.card && !("documentType" in result.card) && typeof result.card.documentId === "string") {
-            repository.save(result.card as Parameters<typeof repository.save>[0]);
-          } else if (body.header?.status && /^(?:заверш[её]н|отмен[её]н)/iu.test(body.header.status)) {
+            const repairCard = result.card as Parameters<typeof repository.save>[0];
+            if (isOpenRepair(repairCard.status)) repository.save(repairCard);
+            else repository.remove(documentId);
+          } else if (body.header?.status && !isOpenRepair(body.header.status)) {
             repository.remove(documentId);
           }
           const projected = projectDetailsAndDrafts(result.details, result.drafts, refreshedUser?.repairVisibility);
@@ -830,7 +838,10 @@ export async function serveRepairs(
         if (!result.ok) {
           serveJson(response, 400, { message: result.error });
         } else {
-          if (result.card) repository.save(result.card);
+          if (result.card) {
+            if (isOpenRepair(result.card.status)) repository.save(result.card);
+            else repository.remove(documentId);
+          }
           const refreshedUser = readCurrentUser ? readCurrentUser() : current;
           const refreshedAccess = repairAccess(refreshedUser ?? current);
           const stillVisible = repository.readableIds([documentId], refreshedAccess).has(documentId);

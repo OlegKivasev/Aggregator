@@ -1,7 +1,7 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-3";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-4";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-5";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
@@ -38,6 +38,8 @@ const tableMoney = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, ma
 const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeZone: "UTC" });
 const missing = "—";
 const statusTargets = ["В работе", "Готов к проверке", "Готов к отправке"];
+const isArchivedStatus = (status) => /^(?:заверш[её]н|отмен[её]н)/iu.test((status || "").trim());
+const useDirectLoad = (view) => Boolean(view?.directLoad || view?.documentType === "order");
 const urgentReturn = (row) => row.returnDays != null && row.returnDays <= 5;
 const hasIncoming = (row) => row.original > 0 || row.replacement > 0;
 const canViewIncoming = (row) => Boolean(row.productId) && hasIncoming(row);
@@ -638,12 +640,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const openHistory = (scope, trigger) => {
       if (!customerId) return;
       if (canOpenCustomers && typeof onOpenCustomerHistory === "function") {
+        const isArch = Boolean(current?.isArchive || isArchivedStatus(card.status));
         const target = {
           customerId,
           contractId: scope === "contract" && hasContract ? contractId : "",
           customerName: customerLabel,
           contractName: scope === "contract" && hasContract ? (data.contract || "") : "",
-          returnTo: { type: "activeRepair", documentId: card.documentId, number: card.number },
+          returnTo: isArch
+            ? { type: "archiveOrder", documentId: card.documentId, number: card.number, documentType: current?.documentType || "workOrder" }
+            : { type: "activeRepair", documentId: card.documentId, number: card.number },
         };
         if (dialog.classList.contains("repair-order--workspace-tab")) suspendActiveForTabSwitch();
         else close();
@@ -651,7 +656,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         return;
       }
       inlineHistoryDialog.open({
-        baseUrl: `/api/repairs/refresh/${requestId}/history`,
+        baseUrl: requestId
+          ? `/api/repairs/refresh/${requestId}/history`
+          : `/api/repairs/archive/${encodeURIComponent(card.documentId)}/history`,
         scope: scope === "contract" && hasContract ? "contract" : "customer",
         customerName: customerLabel,
         contractName: data.contract || "",
@@ -965,18 +972,23 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           const customerLabel = data.customer || card.counterpartyName || card.vehicleName || "";
           if (!customerId) return;
           if (view.canOpenCustomers && typeof onOpenCustomerHistory === "function") {
+            const isArch = Boolean(view.isArchive || isArchivedStatus(card.status));
             suspendActiveForTabSwitch();
             onOpenCustomerHistory({
               customerId,
               contractId: scope === "contract" && hasContract ? contractId : "",
               customerName: customerLabel,
               contractName: scope === "contract" && hasContract ? (data.contract || "") : "",
-              returnTo: { type: "activeRepair", documentId: card.documentId, number: card.number },
+              returnTo: isArch
+                ? { type: "archiveOrder", documentId: card.documentId, number: card.number, documentType: view.documentType || "workOrder" }
+                : { type: "activeRepair", documentId: card.documentId, number: card.number },
             });
             return;
           }
           inlineHistoryDialog.open({
-            baseUrl: `/api/repairs/refresh/${view.requestId}/history`,
+            baseUrl: view.requestId
+              ? `/api/repairs/refresh/${view.requestId}/history`
+              : `/api/repairs/archive/${encodeURIComponent(card.documentId)}/history`,
             scope: scope === "contract" && hasContract ? "contract" : "customer",
             customerName: customerLabel,
             contractName: data.contract || "",
@@ -1027,7 +1039,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       statusBar.hidden = false;
       statusConfirm.hidden = true;
       statusFeedback.textContent = "";
-      const change = stateButton(card.documentId, view.documentType === "workOrder", false, forceClose,
+      const change = stateButton(card.documentId, view.documentType === "workOrder", isArchivedStatus(card.status), forceClose,
         () => view.editor?.isDirty() || view.editor?.isSaving());
       change.className = "repair-header-edit";
       statusActions.replaceChildren(change);
@@ -2067,10 +2079,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     } = view;
     const isOrder = documentType === "order";
     const source = requestId ? `/api/repairs/refresh/${requestId}` : null;
-    const supplySource = source ? source + "/incoming" : isOrder && canOpenProductCards ? "/api/nomenclature/incoming" : null;
+    const supplySource = source ? source + "/incoming" : canOpenProductCards ? "/api/nomenclature/incoming" : null;
     const cardUrl = canOpenProductCards && source
       ? (row) => row.id ? `${source}/products/${row.id}${row.cardProof ? "?grant=" + row.cardProof : ""}` : null
-      : canOpenProductCards && isOrder
+      : canOpenProductCards
         ? (row) => row.id ? `/api/nomenclature/products/${row.id}` : null
         : undefined;
 
@@ -2198,7 +2210,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         if (!view.lockSession) return;
         const next = await view.lockSession.retry();
         if (next.owned && isViewAlive(view)) {
-          if (view.documentType === "order") await loadCustomerOrder(view);
+          if (useDirectLoad(view)) await loadDirectOrder(view);
           else await load(view);
         }
       },
@@ -2287,6 +2299,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           view.card = headerChanged && outcome.card.vehicleName !== undefined
             ? outcome.card : { ...view.card, ...outcome.card };
         }
+        view.isArchive = isArchivedStatus(view.card?.status);
         if (outcome.details) view.data = outcome.details;
         if (current === view) {
           paintHeader(view);
@@ -2395,9 +2408,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
   };
 
-  const loadCustomerOrder = async (view) => {
+  const loadDirectOrder = async (view) => {
+    const isOrder = view.documentType === "order";
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(40_000)]);
-    view.statusText = "Загружается заказ покупателя из 1С…";
+    view.statusText = isOrder ? "Загружается заказ покупателя из 1С…" : "Загружается заказ-наряд из 1С…";
     view.retryVisible = false;
     if (current === view) {
       retry.hidden = true;
@@ -2408,7 +2422,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     try {
       const lockPromise = view.lockSession
         ? Promise.resolve(view.lockSession)
-        : acquireDocumentLock({ documentType: "customerOrder", documentId: view.card.documentId });
+        : acquireDocumentLock({
+          documentType: isOrder ? "customerOrder" : "workOrder",
+          documentId: view.card.documentId,
+        });
       const [response, lockSession] = await Promise.all([
         fetch(`/api/repairs/open-orders/${encodeURIComponent(view.card.documentId)}`, {
           cache: "no-store",
@@ -2424,7 +2441,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       view.lockSession = lockSession;
       if (current === view) paintLockBanner(view);
       if (!response.ok) {
-        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить заказ покупателя.");
+        throw new Error(typeof payload?.message === "string" ? payload.message
+          : (isOrder ? "Не удалось загрузить заказ покупателя." : "Не удалось загрузить заказ-наряд."));
       }
       const orderCard = {
         ...view.card,
@@ -2432,6 +2450,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         counterpartyName: payload.card?.counterpartyName || (payload.card?.isLegalEntity ? payload.card?.customerName : undefined),
         vehicleName: payload.card?.vehicleName || payload.card?.contractName || payload.card?.customerName || "",
       };
+      view.isArchive = Boolean(payload.isArchived || isArchivedStatus(orderCard.status));
       render(view, orderCard, payload.details, {
         requestId: null,
         documentType: payload.documentType === "workOrder" ? "workOrder" : "order",
@@ -2448,7 +2467,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     } catch (error) {
       if (!isViewAlive(view)) return;
       view.statusText = error.name === "TimeoutError" ? "1С не ответила вовремя." :
-        error instanceof TypeError || error instanceof SyntaxError ? "Не удалось загрузить заказ покупателя." : error.message;
+        error instanceof TypeError || error instanceof SyntaxError
+          ? (isOrder ? "Не удалось загрузить заказ покупателя." : "Не удалось загрузить заказ-наряд.")
+          : error.message;
       view.retryVisible = true;
       if (current === view) {
         status.textContent = view.statusText;
@@ -2577,7 +2598,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     hydrateDialogFromView(view);
     if (view.stale && !view.editor?.hasUnsavedChanges?.()) {
       view.stale = false;
-      if (view.documentType === "order") void loadCustomerOrder(view);
+      if (useDirectLoad(view)) void loadDirectOrder(view);
       else void load(view);
     }
     const tabMode = showDialogForCurrentMode();
@@ -2672,7 +2693,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   dialog.querySelector(".repair-order-close").addEventListener("click", requestClose);
   retry.addEventListener("click", () => {
     if (!current) return;
-    if (current.documentType === "order") void loadCustomerOrder(current);
+    if (useDirectLoad(current)) void loadDirectOrder(current);
     else void load(current);
   });
   document.addEventListener("aggregator-orders-refresh", (event) => {
@@ -2680,7 +2701,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!docId) return;
     if (current?.card?.documentId === docId) {
       if (!current.editor?.hasUnsavedChanges?.()) {
-        if (current.documentType === "order") void loadCustomerOrder(current);
+        if (useDirectLoad(current)) void loadDirectOrder(current);
         else void load(current);
       }
       return;
@@ -2743,7 +2764,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   dialog.addEventListener("pointerdown", (event) => { backdropPress = onBackdrop(event); });
   dialog.addEventListener("click", (event) => { if (backdropPress && onBackdrop(event)) requestClose(); });
 
-  const openDocument = (card, trigger, documentType) => {
+  const openDocument = (card, trigger, documentType, { directLoad = false, isArchive = false } = {}) => {
     const docId = card.documentId;
     if (current?.card?.documentId === docId) {
       const tabMode = showDialogForCurrentMode();
@@ -2765,10 +2786,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         forceClose();
       }
     }
+    const shouldDirectLoad = Boolean(directLoad || documentType === "order");
     current = {
       card,
       trigger,
       documentType,
+      directLoad: shouldDirectLoad,
+      isArchive: Boolean(isArchive || isArchivedStatus(card.status)),
       controller: new AbortController(),
       scrollTop: 0,
       statusText: "",
@@ -2784,7 +2808,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const tabMode = showDialogForCurrentMode();
     if (tabMode) window.scrollTo({ top: 0, behavior: "instant" });
     else scrollContainer.scrollTop = 0;
-    if (documentType === "order") void loadCustomerOrder(current);
+    if (shouldDirectLoad) void loadDirectOrder(current);
     else void load(current);
   };
 
@@ -2800,6 +2824,23 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     open(card, trigger) {
       openDocument(card, trigger, "workOrder");
     },
+    openArchivedWorkOrder(item, trigger) {
+      const status = item.status || (item.cancelled ? "Отменен" : "Завершен успешно");
+      const card = {
+        documentId: item.documentId,
+        number: item.number || "",
+        date: item.date || "",
+        status,
+        responsibleFio: item.responsibleFio || "",
+        counterpartyId: item.customerId || "",
+        counterpartyName: item.isLegalEntity ? item.customerName : undefined,
+        contractId: item.contractId || "",
+        vehicleName: item.vehicleName || (item.isLegalEntity ? item.contractName : item.customerName) || "",
+        ...(typeof item.total === "number" ? { total: item.total } : {}),
+        ...(typeof item.paidAmount === "number" ? { paidAmount: item.paidAmount } : {}),
+      };
+      openDocument(card, trigger, "workOrder", { directLoad: true, isArchive: true });
+    },
     openCustomerOrder(item, trigger) {
       const card = {
         documentId: item.documentId,
@@ -2812,7 +2853,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         contractId: item.contractId || "",
         vehicleName: item.contractName || item.customerName || "",
       };
-      openDocument(card, trigger, "order");
+      openDocument(card, trigger, "order", { directLoad: true });
     },
     close,
   };

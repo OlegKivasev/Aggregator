@@ -18,6 +18,13 @@ import {
 const STATUS_TARGETS = ["В работе", "Готов к проверке", "Готов к отправке", "Обратить внимание"];
 const COMPLETE_SUCCESS_VAL = "__complete_success__";
 const COMPLETE_CANCEL_VAL = "__complete_cancelled__";
+const isTerminalStatus = (s) => /^(?:заверш[её]н|отмен[её]н)/iu.test((s || "").trim());
+const statusToSelectValue = (s) => {
+  const text = (s || "").trim();
+  if (/^отмен[её]н/iu.test(text)) return COMPLETE_CANCEL_VAL;
+  if (/^заверш[её]н/iu.test(text)) return COMPLETE_SUCCESS_VAL;
+  return text;
+};
 
 function formatDateTimeInput(iso) {
   if (!iso || typeof iso !== "string") return "";
@@ -367,6 +374,7 @@ export function buildPcOrderHeader({
   }
 
   const curStatus = card.status || "";
+  const isArchived = isTerminalStatus(curStatus);
   const canCompleteViaOneC = Boolean(canOneCStatus);
   let oneCStatesLoaded = false;
   let oneCStatesPromise = null;
@@ -387,7 +395,7 @@ export function buildPcOrderHeader({
             operation: "states",
             documentId: card.documentId,
             workOrder: Boolean(isWorkOrder),
-            archive: false,
+            archive: isArchived,
           }),
           signal: AbortSignal.timeout(30_000),
         });
@@ -442,7 +450,7 @@ export function buildPcOrderHeader({
           operation: "setState",
           documentId: card.documentId,
           workOrder: Boolean(isWorkOrder),
-          archive: false,
+          archive: isArchived,
           stateId: targetStateId,
           version: oneCStateVersion,
           ...(completionVariant ? { completionVariant } : {}),
@@ -526,15 +534,15 @@ export function buildPcOrderHeader({
     const stagedStatus = view.headerDraft?.patch?.status || curStatus;
     const baseStatuses = STATUS_TARGETS.includes(curStatus)
       ? [...STATUS_TARGETS]
-      : (curStatus ? [curStatus, ...STATUS_TARGETS] : [...STATUS_TARGETS]);
-    if (stagedStatus && !baseStatuses.includes(stagedStatus)) baseStatuses.unshift(stagedStatus);
+      : (curStatus && !isTerminalStatus(curStatus) ? [curStatus, ...STATUS_TARGETS] : [...STATUS_TARGETS]);
+    if (stagedStatus && !isTerminalStatus(stagedStatus) && !baseStatuses.includes(stagedStatus)) baseStatuses.unshift(stagedStatus);
     const buildEditableOptions = (extraNames = []) => {
       const names = [...baseStatuses];
       for (const nm of extraNames) {
-        if (nm && !names.includes(nm)) names.push(nm);
+        if (nm && !isTerminalStatus(nm) && !names.includes(nm)) names.push(nm);
       }
       const opts = names.map((s) => ({ value: s, label: s }));
-      if (canEdit && canCompleteViaOneC) {
+      if ((canEdit && canCompleteViaOneC) || isArchived) {
         opts.push(
           { group: "Завершение" },
           { value: COMPLETE_SUCCESS_VAL, label: "Завершен успешно" },
@@ -546,25 +554,38 @@ export function buildPcOrderHeader({
     statusCtrl = createUiKitSelect({
       ariaLabel: "Статус заказ-наряда",
       options: buildEditableOptions(),
-      value: stagedStatus,
+      value: statusToSelectValue(stagedStatus),
       disabled: !canEdit,
       dataset: { roField: "status" },
       onBeforeOpen: canEdit && canCompleteViaOneC ? async () => {
         const items = await loadOneCStates();
         if (!items.length || destroyed) return;
         const activeNames = items
-          .filter((it) => !it.completed && !/^заверш[её]н/iu.test(it.name || ""))
+          .filter((it) => !it.completed && !isTerminalStatus(it.name))
           .map((it) => it.name);
         statusCtrl.setOptions(buildEditableOptions(activeNames), statusCtrl.getValue());
       } : null,
       onChange: async (nextVal) => {
+        const canonicalVal = nextVal === COMPLETE_SUCCESS_VAL
+          ? "Завершен успешно"
+          : nextVal === COMPLETE_CANCEL_VAL
+            ? "Отменен"
+            : nextVal;
+        if (canonicalVal === curStatus) {
+          patchField("status", curStatus);
+          return;
+        }
         if (nextVal === COMPLETE_SUCCESS_VAL || nextVal === COMPLETE_CANCEL_VAL) {
-          const variant = nextVal === COMPLETE_CANCEL_VAL ? "cancelled" : "success";
-          await applyOneCState({
-            stateId: oneCCompletedStateId,
-            completionVariant: variant,
-            revertTo: view.headerDraft?.patch?.status || curStatus,
-          });
+          if (canEdit && canCompleteViaOneC) {
+            const variant = nextVal === COMPLETE_CANCEL_VAL ? "cancelled" : "success";
+            await applyOneCState({
+              stateId: oneCCompletedStateId,
+              completionVariant: variant,
+              revertTo: statusToSelectValue(view.headerDraft?.patch?.status || curStatus),
+            });
+          } else {
+            statusCtrl.setValue(statusToSelectValue(view.headerDraft?.patch?.status || curStatus));
+          }
           return;
         }
         patchField("status", nextVal);

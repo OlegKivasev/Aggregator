@@ -1,7 +1,7 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-6";
+import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-7";
 import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-5";
 import {
   createCustomerDocumentDialog,
@@ -594,23 +594,66 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
             pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
           }
         }
-      } else if (Array.isArray(view.repairs)) {
-        view.repairs = view.repairs.map((item) => {
-          if (item.documentId !== documentId) return item;
-          const next = updatedCard && typeof updatedCard.vehicleName === "string"
-            ? { ...(headerChanged ? {} : item), ...updatedCard }
-            : { ...item };
-          if (typeof draftsCount === "number") {
-            if (draftsCount > 0) next.draftsCount = draftsCount;
-            else delete next.draftsCount;
+      } else {
+        const isTerminal = typeof updatedCard?.status === "string"
+          && /^(?:заверш[её]н|отмен[её]н)/iu.test(updatedCard.status.trim());
+        if (Array.isArray(view.repairs)) {
+          if (isTerminal) {
+            view.repairs = view.repairs.filter((item) => item.documentId !== documentId);
+          } else {
+            const exists = view.repairs.some((item) => item.documentId === documentId);
+            if (exists) {
+              view.repairs = view.repairs.map((item) => {
+                if (item.documentId !== documentId) return item;
+                const next = updatedCard && typeof updatedCard.vehicleName === "string"
+                  ? { ...(headerChanged ? {} : item), ...updatedCard }
+                  : { ...item };
+                if (typeof draftsCount === "number") {
+                  if (draftsCount > 0) next.draftsCount = draftsCount;
+                  else delete next.draftsCount;
+                }
+                if (typeof missingDraftsCount === "number") {
+                  if (missingDraftsCount > 0) next.missingDraftsCount = missingDraftsCount;
+                  else delete next.missingDraftsCount;
+                }
+                return next;
+              });
+            } else if (updatedCard && typeof updatedCard.vehicleName === "string") {
+              view.repairs = [updatedCard, ...view.repairs];
+            }
           }
-          if (typeof missingDraftsCount === "number") {
-            if (missingDraftsCount > 0) next.missingDraftsCount = missingDraftsCount;
-            else delete next.missingDraftsCount;
+          if (view.mode === "active") renderRows();
+          else pcJournal?.updateActiveData({ workOrders: view.repairs, customerOrders: openOrdersItems });
+        }
+        if (archiveItems.length) {
+          if (!isTerminal) {
+            archiveItems = archiveItems.filter((item) => item.documentId !== documentId);
+          } else if (updatedCard) {
+            const isCancelled = /^отмен[её]н/iu.test((updatedCard.status || "").trim());
+            archiveItems = archiveItems.map((item) => {
+              if (item.documentId !== documentId) return item;
+              return {
+                ...item,
+                ...(typeof updatedCard.number === "string" && updatedCard.number ? { number: updatedCard.number } : {}),
+                ...(typeof updatedCard.date === "string" && updatedCard.date ? { date: updatedCard.date } : {}),
+                ...(typeof updatedCard.total === "number" ? { total: updatedCard.total } : {}),
+                ...(typeof updatedCard.paidAmount === "number" ? { paidAmount: updatedCard.paidAmount } : {}),
+                ...(typeof updatedCard.responsibleFio === "string" ? { responsibleFio: updatedCard.responsibleFio } : {}),
+                ...(typeof updatedCard.counterpartyName === "string" && updatedCard.counterpartyName
+                  ? { customerName: updatedCard.counterpartyName, isLegalEntity: true }
+                  : {}),
+                ...(typeof updatedCard.vehicleName === "string" && updatedCard.vehicleName
+                  ? (item.isLegalEntity ? { contractName: updatedCard.vehicleName } : { customerName: updatedCard.vehicleName, vehicleName: updatedCard.vehicleName })
+                  : {}),
+                cancelled: isCancelled,
+              };
+            });
           }
-          return next;
-        });
-        if (view.mode === "active") renderRows();
+          pcJournal?.updateArchiveData({ items: archiveItems });
+          if (view.mode === "archive") renderArchiveRows();
+        } else if (isTerminal) {
+          archiveLoaded = false;
+        }
       }
     },
   });
@@ -1559,6 +1602,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   };
 
   const openArchiveOrder = (documentId, item = null, trigger = null) => {
+    if (item?.documentType === "workOrder") {
+      orderView.openArchivedWorkOrder(item, trigger);
+      return;
+    }
     archiveDocDialog.open({
       url: `/api/repairs/archive/${encodeURIComponent(documentId)}`,
       title: item ? formatDocumentFullTitle(item.documentType, item.number, item.date) : "Завершённый заказ",
@@ -2328,9 +2375,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     orderView.open(card, trigger);
   };
 
-  const openArchiveById = (documentId) => {
+  const openArchiveById = (documentId, documentType = null) => {
     setRepairsMode("archive");
     const item = archiveItems.find((entry) => entry.documentId === documentId) ?? null;
+    if ((item?.documentType || documentType) === "workOrder") {
+      orderView.openArchivedWorkOrder(item ?? { documentId, number: "", date: "", documentType: "workOrder" }, null);
+      return;
+    }
     openArchiveOrder(documentId, item, null);
   };
 

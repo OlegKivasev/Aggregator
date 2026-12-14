@@ -48,7 +48,7 @@ export interface RepairAccess {
   statuses?: ReadonlySet<string>;
 }
 
-export const isOpenRepair = (status: string) => !/^заверш[её]н$/iu.test(status.trim());
+export const isOpenRepair = (status: string) => !/^(?:заверш[её]н(?:\s+успешно)?|отмен[её]н)$/iu.test(status.trim());
 
 export const normalizeRepairOwner = (fio: string) => fio.replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
 
