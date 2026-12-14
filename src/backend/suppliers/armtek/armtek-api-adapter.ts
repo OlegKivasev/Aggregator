@@ -655,8 +655,12 @@ async function runArmtekSearchRequest<T>(
   }
 }
 
-async function confirmArmtekAuthRejection(credentials: ArmtekCredentials, signal: AbortSignal): Promise<boolean> {
-  for (let probe = 0; probe <= armtekConfirmAuthProbeDelaysMs.length; probe++) {
+export async function confirmArmtekAuthRejection(
+  credentials: ArmtekCredentials,
+  signal: AbortSignal,
+  probeDelaysMs: readonly number[] = armtekConfirmAuthProbeDelaysMs,
+): Promise<boolean> {
+  for (let probe = 0; probe <= probeDelaysMs.length; probe++) {
     signal.throwIfAborted();
     try {
       await requestArmtek<{ ARRAY?: ArmtekVkorgItem | ArmtekVkorgItem[] } | ArmtekVkorgItem[]>(
@@ -673,8 +677,8 @@ async function confirmArmtekAuthRejection(credentials: ArmtekCredentials, signal
       if (!isRetryableArmtekAuthError(error)) {
         return true;
       }
-      if (probe < armtekConfirmAuthProbeDelaysMs.length) {
-        await waitRetryDelay(armtekConfirmAuthProbeDelaysMs[probe], signal);
+      if (probe < probeDelaysMs.length) {
+        await waitRetryDelay(probeDelaysMs[probe], signal);
       }
     }
   }

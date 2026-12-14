@@ -3,8 +3,8 @@ import type { PurchaseLine } from "../../purchasing/purchase-offer.ts";
 import type { ArmtekOrderReceipt, OrderGroupResult } from "../../purchasing/order-contract.ts";
 import type { ArmtekCredentials } from "../../types.ts";
 import { createBoundedAbortSignal } from "../../abort.ts";
-import { SupplierIntegrationError } from "../errors.ts";
-import { getArmtekRetryAfterMs, isRetryableArmtekAuthError, requestArmtek, requestArmtekEnvelope, resolveArmtekConfig } from "./armtek-api-adapter.ts";
+import { SupplierAuthError, SupplierIntegrationError } from "../errors.ts";
+import { confirmArmtekAuthRejection, getArmtekRetryAfterMs, isRetryableArmtekAuthError, requestArmtek, requestArmtekEnvelope, resolveArmtekConfig } from "./armtek-api-adapter.ts";
 import type { OrderHistory, OrderHistoryItem, OrderHistoryOrder } from "../../purchasing/order-history-contract.ts";
 import { finishOrderHistory, historyDate, historyNumber, historyText } from "../../purchasing/order-history-values.ts";
 
@@ -180,7 +180,8 @@ function applyArmtekReturn(item: OrderHistoryItem, returned: number) {
 }
 
 const defaultArmtekHistoryRetryDelaysMs = [120, 180, 250, 350, 450, 600, 750, 900, 1050, 1200, 1400];
-const maxArmtekHistoryAuthRetries = 2;
+const defaultArmtekHistoryAuthRetryDelaysMs = [200, 350, 500, 750, 1000];
+const maxArmtekHistoryAuthRetries = defaultArmtekHistoryAuthRetryDelaysMs.length;
 
 function isRetryableArmtekHistoryError(error: unknown): boolean {
   return error instanceof SupplierIntegrationError
@@ -192,6 +193,7 @@ async function withArmtekHistoryRetry<T>(
   operation: () => Promise<T>,
   signal: AbortSignal,
   retryDelaysMs: readonly number[],
+  authRetryDelaysMs: readonly number[],
 ): Promise<T> {
   let authRetries = 0;
   for (let attempt = 0; ; attempt++) {
@@ -202,13 +204,13 @@ async function withArmtekHistoryRetry<T>(
       if (signal.aborted) {
         throw error;
       }
-      const isFlakyAuth = isRetryableArmtekAuthError(error) && authRetries < Math.min(maxArmtekHistoryAuthRetries, retryDelaysMs.length);
+      const isFlakyAuth = isRetryableArmtekAuthError(error) && authRetries < authRetryDelaysMs.length;
       const isTransientIntegration = attempt < retryDelaysMs.length && isRetryableArmtekHistoryError(error);
       if (!isFlakyAuth && !isTransientIntegration) {
         throw error;
       }
       const retryAfterMs = getArmtekRetryAfterMs(error);
-      const baseDelay = isFlakyAuth ? retryDelaysMs[authRetries] : retryDelaysMs[attempt];
+      const baseDelay = isFlakyAuth ? authRetryDelaysMs[authRetries] : retryDelaysMs[attempt];
       if (isFlakyAuth) authRetries += 1;
       const waitMs = retryAfterMs !== undefined ? Math.max(baseDelay, retryAfterMs) : baseDelay;
       if (waitMs > 0) {
@@ -232,7 +234,37 @@ export async function listArmtekOrderHistory(
 ): Promise<OrderHistory> {
   signal.throwIfAborted();
   const retryDelaysMs = options?.retryDelaysMs ?? defaultArmtekHistoryRetryDelaysMs;
-  const { vkorg, kunnrRg } = await withArmtekHistoryRetry(() => resolveArmtekConfig(credentials, signal), signal, retryDelaysMs);
+  const authRetryDelaysMs = options?.retryDelaysMs
+    ? options.retryDelaysMs.slice(0, maxArmtekHistoryAuthRetries)
+    : defaultArmtekHistoryAuthRetryDelaysMs;
+  const confirmProbeDelaysMs = options?.retryDelaysMs ? [0, 0] : undefined;
+  try {
+    return await loadArmtekOrderHistoryAttempt(credentials, from, to, signal, retryDelaysMs, authRetryDelaysMs);
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    if (error instanceof SupplierAuthError && isRetryableArmtekAuthError(error)) {
+      const confirmed = await confirmArmtekAuthRejection(credentials, signal, confirmProbeDelaysMs);
+      if (!confirmed) {
+        throw new SupplierIntegrationError("Armtek temporarily rejected history authorization", {
+          cause: error,
+          diagnosticCode: "armtek_transient_auth_error",
+          publicMessage: "временный сбой авторизации на стороне Armtek — повторите проверку",
+        });
+      }
+    }
+    throw error;
+  }
+}
+
+async function loadArmtekOrderHistoryAttempt(
+  credentials: ArmtekCredentials,
+  from: string,
+  to: string,
+  signal: AbortSignal,
+  retryDelaysMs: readonly number[],
+  authRetryDelaysMs: readonly number[],
+): Promise<OrderHistory> {
+  const { vkorg, kunnrRg } = await withArmtekHistoryRetry(() => resolveArmtekConfig(credentials, signal), signal, retryDelaysMs, authRetryDelaysMs);
   const reportParams = { VKORG: vkorg, KUNNR_RG: kunnrRg, SCRDATE: from.replaceAll("-", ""), ECRDATE: to.replaceAll("-", ""),
     TYPEZK_SALE: "1", KURR_LOGIN: "1" };
   const report = (path: string, includeReturns: "0" | "1") => requestArmtekEnvelope<unknown>(`ws_reports/${path}`, credentials, {
@@ -242,7 +274,7 @@ export async function listArmtekOrderHistory(
     const envelope = await report("getOrderPositionsReportByDate2", "1");
     const parsedRows = armtekReportRows(envelope.resp, envelope.messages);
     return { rows: parsedRows, history: parseArmtekHistoryRows(parsedRows) };
-  }, signal, retryDelaysMs);
+  }, signal, retryDelaysMs, authRetryDelaysMs);
   const returnParts = new Set(rows.filter(armtekReturnDocument).map((row) => armtekPartKey(row.PIN, row.BRAND)));
   if (!returnParts.size) return history;
 
@@ -267,7 +299,7 @@ export async function listArmtekOrderHistory(
   const orderReportRows = await withArmtekHistoryRetry(async () => {
     const envelope = await report("getOrderReportByDate", "0");
     return armtekReportRows(envelope.resp, envelope.messages);
-  }, signal, retryDelaysMs);
+  }, signal, retryDelaysMs, authRetryDelaysMs);
   for (const row of orderReportRows) {
     const number = armtekPosition(row.ORDER);
     const invoice = historyText(row.INVOICE, 10);
@@ -284,7 +316,7 @@ export async function listArmtekOrderHistory(
         throw new SupplierIntegrationError("Armtek invoice items are invalid", { diagnosticCode: "armtek_invoice_invalid" });
       }
       return array(response.ITEMS) as Array<Record<string, unknown>>;
-    }, signal, retryDelaysMs);
+    }, signal, retryDelaysMs, authRetryDelaysMs);
     const seen = new Map<string, { item: OrderHistoryItem; returned: number }>();
     for (const row of items) {
       const number = armtekPosition(row?.ORDER);

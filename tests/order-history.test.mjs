@@ -670,33 +670,53 @@ test("Armtek history retries transient upstream failures across reports and sequ
 test("Armtek never retries auth errors, domain parse errors, aborts during backoff, or createOrder", async (t) => {
   const credentials = { login: "no-retry-fixture", password: "fixture" };
 
-  // 1. Persistent auth error (HTTP 401) stops after bounded flaky-401 probes (at most 3 attempts, never full 5xx loop).
+  // 1. Persistent auth error (HTTP 401 on both report and getUserVkorgList probes) throws SupplierAuthError after bounded retries.
   let authAttempts = 0;
+  let reportStarted = false;
   t.mock.method(globalThis, "fetch", async (url) => {
     const method = new URL(url).pathname.split("/").at(-1);
-    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserVkorgList") {
+      if (!reportStarted) return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+      return new Response("Unauthorized", { status: 401 });
+    }
     if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    reportStarted = true;
     authAttempts++;
     return new Response("Unauthorized", { status: 401 });
   });
   await assert.rejects(
-    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0, 0, 0, 0] }),
+    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0, 0, 0, 0, 0] }),
     SupplierAuthError,
   );
-  assert.equal(authAttempts, 3);
+  assert.equal(authAttempts, 6);
 
-  // 1b. Flaky single HTTP 401 recovers on retry.
+  // 1b. Persistent 401 on report while getUserVkorgList confirms valid credentials -> SupplierIntegrationError (not false "требуется авторизация").
+  let transientReportAttempts = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    transientReportAttempts++;
+    return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
+  });
+  await assert.rejects(
+    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0, 0, 0] }),
+    (error) => error instanceof SupplierIntegrationError && error.diagnosticCode === "armtek_transient_auth_error",
+  );
+  assert.equal(transientReportAttempts, 6);
+
+  // 1c. Flaky HTTP 401 burst (e.g. 3 consecutive 401s) recovers on retry #4.
   let flakyHistoryAuthAttempts = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     const method = new URL(url).pathname.split("/").at(-1);
     if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
     if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
     flakyHistoryAuthAttempts++;
-    if (flakyHistoryAuthAttempts === 1) return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
+    if (flakyHistoryAuthAttempts <= 3) return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
     return Response.json({ STATUS: 200, RESP: [] });
   });
-  const recoveredHistory = await listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0] });
-  assert.equal(flakyHistoryAuthAttempts, 2);
+  const recoveredHistory = await listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0, 0, 0] });
+  assert.equal(flakyHistoryAuthAttempts, 4);
   assert.deepEqual(recoveredHistory.orders, []);
 
   // 2. Domain validation error (unsupported currency) is not retried.
