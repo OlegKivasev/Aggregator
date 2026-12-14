@@ -754,8 +754,10 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
       await page.screenshot({ path: join(screenshotDir, "06-desktop-repairs-dense-1c-1440.png") });
     }
 
-    // Filter by Responsible locally across merged work orders + customer orders (0 network calls)
-    await pcJournal.locator("#dg-rep-filter-resp").selectOption("Кивасёв Олег Владимирович");
+    // Filter by Responsible locally across merged work orders + customer orders (0 network calls, UI Kit dropdown)
+    assert.equal(await pcJournal.locator(".dg-rail select").count(), 0, "Filter rail must use UI Kit custom dropdowns, not native <select>");
+    await pcJournal.locator("#dg-rep-filter-resp").click();
+    await pcJournal.locator('.dg-select-menu:not([hidden]) [role="option"]', { hasText: "Кивасёв Олег Владимирович" }).click();
     assert.equal(await pcJournal.locator("tbody tr.dg-row").count(), 2);
     await pcJournal.locator(".dg-rail-reset:visible").click();
     assert.equal(await pcJournal.locator("tbody tr.dg-row").count(), 5);
@@ -883,17 +885,22 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
 
     const pcHeader = form.locator(".dg-ro-header");
     const selector = pcHeader.getByRole("combobox", { name: "Статус заказ-наряда" });
+    const pickHeaderStatus = async (label) => {
+      await selector.click();
+      await pcHeader.locator('.dg-select-menu [role="option"]', { hasText: label }).first().click();
+    };
     const discount = form.locator(".repair-order-footer [data-order-total-discount-pct]");
+    assert.equal(await pcHeader.locator("select").count(), 0, "PC header must use UI Kit dropdowns instead of native OS <select>");
     assert.match(await pcHeader.locator(".dg-doc-extra__summary").innerText(), /ИП Кивасёв/);
     assert.match(await pcHeader.locator(".dg-doc-extra__summary").innerText(), /Серт\.: 2/);
     assert.equal(await discount.isVisible(), true);
     assert.equal(await form.locator("#repair-order-goods .order-discount-bar").count(), 0);
-    assert.equal(await selector.inputValue(), "В работе");
+    assert.equal(await selector.getAttribute("data-value"), "В работе");
     // Changing status stages in draft and does NOT immediately post until "Провести"
-    await selector.selectOption("Готов к проверке");
+    await pickHeaderStatus("Готов к проверке");
     assert.deepEqual(headerChanges, []);
     await form.locator('[data-order-pc-cancel="true"]').click();
-    assert.equal(await selector.inputValue(), "В работе");
+    assert.equal(await selector.getAttribute("data-value"), "В работе");
     assert.deepEqual(headerChanges, []);
     assert.deepEqual(await form.locator("th.repair-order-supply .stock-split-header span").allTextContents(), ["О", "З"]);
     assert.deepEqual(await form.locator("td.repair-order-supply").first().locator("button").allTextContents(), ["1", "2"]);
@@ -912,7 +919,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await verifyIncoming("/api/repairs/refresh/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/incoming", "original");
 
     // Edit inline header fields (status, mileage, responsible) + certificates inside Доп. реквизиты, then click Провести
-    await selector.selectOption("Готов к проверке");
+    await pickHeaderStatus("Готов к проверке");
     await pcHeader.locator('[data-ro-field="mileage"]').fill("152000");
     await pcHeader.locator('[data-ro-field="mileage"]').dispatchEvent("change");
     await pcHeader.locator('[data-ro-field="responsibleId"]').click();
@@ -921,7 +928,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await form.locator('[data-order-pc-save="post"]').click();
     await form.locator('.dg-ro-banner[data-tone="success"]').waitFor();
     assert.deepEqual(headerChanges, [{ status: "Готов к проверке", mileage: 152000, responsibleId: "employee" }]);
-    assert.equal(await selector.inputValue(), "Готов к проверке");
+    assert.equal(await selector.getAttribute("data-value"), "Готов к проверке");
     // After saving/posting, PC header fields must stay editable (not stuck disabled while saving!)
     assert.equal(await selector.isDisabled(), false, "Status select must remain enabled after posting");
     assert.equal(await pcHeader.locator('[data-ro-field="mileage"]').evaluate((el) => el.readOnly), false, "Mileage input must remain editable after posting");
@@ -965,7 +972,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.match(await page.locator("#dw-active-title").textContent(), /Заказ-наряд 2401/);
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"] .dw-open-tab__count').textContent(), "3");
 
-    assert.equal(await selector.inputValue(), "Готов к проверке", "Admin can change individual order status");
+    assert.equal(await selector.getAttribute("data-value"), "Готов к проверке", "Admin can change individual order status");
     assert.equal(await pcHeader.locator('[data-ro-field="mileage"]').inputValue(), "0");
     assert.doesNotMatch(await pcHeader.locator(".dg-doc-extra__summary").innerText(), /ИП Кивасёв/);
     // Individual work order: "Оплата наличными" checkbox must be clickable and IMMEDIATELY update footer total (like 1C)
@@ -1000,7 +1007,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(orderRefreshRequests, refreshReqsBefore, "Switching to already-open Work Order tab must trigger 0 extra 1C requests");
     await page.locator("dialog.repair-order.repair-order--workspace-tab .repair-order-table tbody", { hasText: "Свеча зажигания NGK BKR6E" }).waitFor({ state: "visible" });
 
-    assert.equal(await selector.inputValue(), "Готов к проверке");
+    assert.equal(await selector.getAttribute("data-value"), "Готов к проверке");
     await discount.fill("10");
     await discount.press("Enter");
     assert.equal(await discount.inputValue(), "10");
@@ -1027,7 +1034,8 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await page.locator("#dw-close-active-tab").click();
 
     // Open Customer Order directly from the merged Заказ-наряды list (filter by "Только заказы покупателя")!
-    await pcJournal.locator("#dg-rep-filter-kind").selectOption("customerOrder");
+    await pcJournal.locator("#dg-rep-filter-kind").click();
+    await pcJournal.locator('.dg-select-menu:not([hidden]) [role="option"][data-value="customerOrder"]').click();
     assert.equal(await pcJournal.locator("tbody tr.dg-row").count(), 2, "Expected 2 customer orders in merged list");
     assert.equal(await pcJournal.locator("tbody tr.dg-group-row").count(), 2, "Expected Юр. лица and Физ. лица groups in З-П");
 

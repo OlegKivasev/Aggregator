@@ -905,6 +905,203 @@ export function createVatModeDropdown({ getState, onChange }) {
   return { el: wrap, button: linkBtn, menu, sync, close };
 }
 
+/**
+ * Unified PC UI Kit Custom Select Dropdown (replaces native OS blue <select> popups).
+ * Renders a crisp .dg-select-btn trigger + floating .dg-dropdown__menu.dg-select-menu
+ * with flat .dg-ctx-menu__item options, optional section headers/dividers, and keyboard navigation.
+ */
+export function createUiKitSelect({
+  ariaLabel = "",
+  placeholder = "Выберите…",
+  options = [],
+  value = "",
+  disabled = false,
+  className = "",
+  dataset = null,
+  onBeforeOpen = null,
+  onChange = null,
+} = {}) {
+  const wrap = node("div", undefined, `dg-dropdown dg-uiselect${className ? ` ${className}` : ""}`);
+  const trigger = node("button", undefined, "dg-select-btn");
+  trigger.type = "button";
+  trigger.setAttribute("role", "combobox");
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  if (ariaLabel) trigger.setAttribute("aria-label", ariaLabel);
+  if (dataset && typeof dataset === "object") {
+    for (const [k, v] of Object.entries(dataset)) {
+      if (v !== undefined && v !== null) trigger.dataset[k] = String(v);
+    }
+  }
+  const labelEl = node("span", "", "dg-select-btn__label");
+  const arrowEl = svgIcon(ICONS.chevronDown, "dg-select-btn__arrow");
+  trigger.append(labelEl, arrowEl);
+
+  const menu = node("div", undefined, "dg-dropdown__menu dg-select-menu");
+  menu.setAttribute("role", "listbox");
+  menu.hidden = true;
+  wrap.append(trigger, menu);
+
+  let currentOptions = Array.isArray(options) ? [...options] : [];
+  let currentValue = value ?? "";
+  let isDisabled = Boolean(disabled);
+  let destroyed = false;
+
+  const findLabel = (val) => {
+    const found = currentOptions.find((o) => !o.divider && !o.group && String(o.value) === String(val));
+    return found ? found.label : (val || placeholder);
+  };
+
+  const syncTrigger = () => {
+    trigger.disabled = isDisabled;
+    trigger.dataset.value = String(currentValue ?? "");
+    const lbl = findLabel(currentValue);
+    labelEl.textContent = lbl;
+    trigger.title = lbl;
+    trigger.classList.toggle("is-placeholder", !currentValue && lbl === placeholder);
+  };
+
+  const close = () => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  };
+
+  const renderMenu = () => {
+    const frag = document.createDocumentFragment();
+    for (const entry of currentOptions) {
+      if (entry.divider) {
+        frag.append(node("div", undefined, "dg-ctx-menu__divider"));
+        continue;
+      }
+      if (entry.group) {
+        frag.append(node("div", entry.group, "dg-select-menu__group"));
+        continue;
+      }
+      const selected = String(entry.value) === String(currentValue);
+      const cls = [
+        "dg-ctx-menu__item",
+        "dg-select-menu__opt",
+        selected ? "is-current" : "",
+        entry.danger ? "is-danger" : "",
+      ].filter(Boolean).join(" ");
+      const optBtn = node("button", undefined, cls);
+      optBtn.type = "button";
+      optBtn.setAttribute("role", "option");
+      optBtn.setAttribute("aria-selected", String(selected));
+      optBtn.dataset.value = String(entry.value ?? "");
+      if (entry.disabled) optBtn.disabled = true;
+      const dot = node("span", selected ? "●" : "", "dg-ctx-menu__dot");
+      dot.setAttribute("aria-hidden", "true");
+      optBtn.append(dot, node("span", entry.label, "dg-ctx-menu__label"));
+      optBtn.addEventListener("pointerdown", (ev) => ev.preventDefault());
+      optBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (optBtn.disabled) return;
+        const nextVal = String(entry.value ?? "");
+        const prevVal = String(currentValue ?? "");
+        close();
+        if (nextVal !== prevVal) {
+          currentValue = nextVal;
+          syncTrigger();
+          onChange?.(nextVal, entry, prevVal);
+        }
+      };
+      frag.append(optBtn);
+    }
+    menu.replaceChildren(frag);
+  };
+
+  const open = async () => {
+    if (isDisabled || destroyed) return;
+    renderMenu();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    const minW = Math.max(180, Math.round(trigger.getBoundingClientRect().width));
+    positionFloatingDropdown(menu, trigger, { minWidth: minW, maxWidth: 420, preferredMaxHeight: 300 });
+    if (typeof onBeforeOpen === "function") {
+      try {
+        await onBeforeOpen();
+      } catch { /* non-critical */ }
+      if (!menu.hidden && !destroyed) {
+        renderMenu();
+        positionFloatingDropdown(menu, trigger, { minWidth: minW, maxWidth: 420, preferredMaxHeight: 300 });
+      }
+    }
+  };
+
+  const onDocPointerDown = (ev) => {
+    if (!menu.hidden && !wrap.contains(ev.target)) close();
+  };
+  const onDocKeyDown = (ev) => {
+    if (menu.hidden) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+      trigger.focus();
+    } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      const opts = [...menu.querySelectorAll('button[role="option"]:not(:disabled)')];
+      if (!opts.length) return;
+      ev.preventDefault();
+      const idx = opts.indexOf(document.activeElement);
+      const next = ev.key === "ArrowDown"
+        ? (idx < 0 || idx >= opts.length - 1 ? 0 : idx + 1)
+        : (idx <= 0 ? opts.length - 1 : idx - 1);
+      opts[next].focus();
+    }
+  };
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+  document.addEventListener("keydown", onDocKeyDown, true);
+
+  trigger.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (menu.hidden) void open();
+    else close();
+  });
+  trigger.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowDown" || ev.key === "Enter" || ev.key === " ") {
+      if (menu.hidden) {
+        ev.preventDefault();
+        void open();
+      }
+    }
+  });
+
+  syncTrigger();
+
+  return {
+    el: wrap,
+    trigger,
+    menu,
+    getValue: () => String(currentValue ?? ""),
+    setValue(nextVal) {
+      currentValue = nextVal ?? "";
+      syncTrigger();
+      if (!menu.hidden) renderMenu();
+    },
+    setOptions(nextOpts, nextValue) {
+      currentOptions = Array.isArray(nextOpts) ? [...nextOpts] : [];
+      if (nextValue !== undefined) currentValue = nextValue;
+      syncTrigger();
+      if (!menu.hidden) renderMenu();
+    },
+    setDisabled(nextDisabled) {
+      isDisabled = Boolean(nextDisabled);
+      if (isDisabled) close();
+      syncTrigger();
+    },
+    open,
+    close,
+    destroy() {
+      destroyed = true;
+      close();
+      document.removeEventListener("pointerdown", onDocPointerDown, true);
+      document.removeEventListener("keydown", onDocKeyDown, true);
+    },
+  };
+}
+
 // --- Unified 1C Column Order & Visibility Dialog ("Порядок колонок") ---
 export function openColumnOrderDialog({
   title = "Порядок колонок",

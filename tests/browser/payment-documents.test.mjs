@@ -188,6 +188,7 @@ test("PC work order creates Поступление в кассу and Посту�
   const savedPayloads = [];
   const stateCalls = [];
   let currentOrderStatus = "В работе";
+  let currentOrderCompleted = false;
   let browser;
   try {
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -229,7 +230,7 @@ test("PC work order creates Поступление в кассу and Посту�
           body: JSON.stringify({
             allOpen: true,
             updatedAt: "2026-12-14T11:30:00Z",
-            repairs: [{
+            repairs: currentOrderCompleted ? [] : [{
               documentId: ORDER_ID,
               number: "НФНФ-002414",
               date: "2026-11-29T09:26:41",
@@ -364,6 +365,7 @@ test("PC work order creates Поступление в кассу and Посту�
         }
         if (body.operation === "setState") {
           stateCalls.push(body);
+          if (body.completionVariant) currentOrderCompleted = true;
           return route.fulfill({
             contentType: "application/json",
             body: JSON.stringify({
@@ -682,20 +684,28 @@ test("PC work order creates Поступление в кассу and Посту�
     await relCashRow.dblclick();
     await cashTab.waitFor({ state: "visible" });
 
-    // 5. Return to Work Order -> complete it via "Завершен успешно" right from header "Состояние" select!
+    // 5. Return to Work Order -> complete it via UI Kit "Состояние" dropdown (zero native <select>, instant list removal, zero AbortError!)
     await cashTab.getByRole("button", { name: "← Назад" }).click();
     await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
-    const statusSelect = orderForm.locator('select[data-ro-field="status"]');
-    assert.match(await statusSelect.textContent(), /Обратить внимание/);
-    assert.match(await statusSelect.textContent(), /Завершен успешно/);
-    assert.match(await statusSelect.textContent(), /Отменен/);
-    await statusSelect.selectOption("__complete_success__");
+    assert.equal(await orderForm.locator(".dg-ro-header select").count(), 0, "Header must use UI Kit custom dropdown, not native <select>");
+    const statusBtn = orderForm.locator('.dg-ro-header [data-ro-field="status"]');
+    await statusBtn.click();
+    const statusMenu = orderForm.locator(".dg-ro-header .dg-select-menu");
+    await statusMenu.waitFor({ state: "visible" });
+    const statusMenuText = await statusMenu.textContent();
+    assert.match(statusMenuText, /Обратить внимание/);
+    assert.match(statusMenuText, /Завершен успешно/);
+    assert.match(statusMenuText, /Отменен/);
+    await statusMenu.locator('[role="option"]', { hasText: "Завершен успешно" }).click();
     await orderForm.waitFor({ state: "hidden" });
     assert.equal(
       stateCalls.some((c) => c.operation === "setState" && c.completionVariant === "success"),
       true,
       "Selecting Завершен успешно in Work Order header must call setState with completionVariant=success",
     );
+    // Completed order must disappear IMMEDIATELY from active list without manual refresh & with zero error dialogs!
+    assert.equal(await page.locator("dialog.dg-confirm-dialog[open]").count(), 0, "No spurious AbortError dialog after completing order");
+    await page.locator("#repairs-pc-mount tbody tr.dg-row").waitFor({ state: "detached" });
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
   } finally {

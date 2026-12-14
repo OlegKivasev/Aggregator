@@ -27,8 +27,9 @@ import {
   createToolbarSearch,
   createCollapsibleFilterRail,
   createTableActionButton,
-} from "./onec-ui-kit.js?v=dg-kit-12";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-2";
+  createUiKitSelect,
+} from "./onec-ui-kit.js?v=dg-kit-13";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-3";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
 const ACTIVE_COL_PREFS_PREFIX = "autoservice.repairsActiveCols.v1";
@@ -366,39 +367,59 @@ export function createRepairsPcJournal({
     return f;
   };
 
-  const selStatus = node("select", undefined, "dg-rail-select");
-  selStatus.id = "dg-rep-filter-status";
-  selStatus.append(new Option("Все состояния", ""));
+  const selStatus = createUiKitSelect({
+    ariaLabel: "Фильтр по состоянию",
+    options: [{ value: "", label: "Все состояния" }],
+    value: "",
+    onChange: (val) => { filters.status = val; render(); },
+  });
+  selStatus.trigger.id = "dg-rep-filter-status";
 
-  const selResponsible = node("select", undefined, "dg-rail-select");
-  selResponsible.id = "dg-rep-filter-resp";
-  selResponsible.append(new Option("Все ответственные", ""));
+  const selResponsible = createUiKitSelect({
+    ariaLabel: "Фильтр по ответственному",
+    options: [{ value: "", label: "Все ответственные" }],
+    value: "",
+    onChange: (val) => { filters.responsible = val; render(); },
+  });
+  selResponsible.trigger.id = "dg-rep-filter-resp";
 
-  const selPayment = node("select", undefined, "dg-rail-select");
-  selPayment.id = "dg-rep-filter-pay";
-  selPayment.append(
-    new Option("Любая оплата", ""),
-    new Option("Не оплачен", "payment_required"),
-    new Option("Частично оплачен", "partially_paid"),
-    new Option("Оплачен", "paid"),
-  );
+  const selPayment = createUiKitSelect({
+    ariaLabel: "Фильтр по оплате",
+    options: [
+      { value: "", label: "Любая оплата" },
+      { value: "payment_required", label: "Не оплачен" },
+      { value: "partially_paid", label: "Частично оплачен" },
+      { value: "paid", label: "Оплачен" },
+    ],
+    value: "",
+    onChange: (val) => { filters.payment = val; render(); },
+  });
+  selPayment.trigger.id = "dg-rep-filter-pay";
 
-  const selReadiness = node("select", undefined, "dg-rail-select");
-  selReadiness.id = "dg-rep-filter-ready";
-  selReadiness.append(
-    new Option("Любая готовность", ""),
-    new Option("Все товары в наличии", "ready"),
-    new Option("Есть товары к получению", "waiting"),
-    new Option("Нет товаров", "empty"),
-  );
+  const selReadiness = createUiKitSelect({
+    ariaLabel: "Фильтр по готовности товаров",
+    options: [
+      { value: "", label: "Любая готовность" },
+      { value: "ready", label: "Все товары в наличии" },
+      { value: "waiting", label: "Есть товары к получению" },
+      { value: "empty", label: "Нет товаров" },
+    ],
+    value: "",
+    onChange: (val) => { filters.readiness = val; render(); },
+  });
+  selReadiness.trigger.id = "dg-rep-filter-ready";
 
-  const selDocKind = node("select", undefined, "dg-rail-select");
-  selDocKind.id = "dg-rep-filter-kind";
-  selDocKind.append(
-    new Option("Все (ЗН + Заказы)", ""),
-    new Option("Только заказ-наряды", "workOrder"),
-    new Option("Только заказы покупателя", "customerOrder"),
-  );
+  const selDocKind = createUiKitSelect({
+    ariaLabel: "Фильтр по виду документа",
+    options: [
+      { value: "", label: "Все (ЗН + Заказы)" },
+      { value: "workOrder", label: "Только заказ-наряды" },
+      { value: "customerOrder", label: "Только заказы покупателя" },
+    ],
+    value: "",
+    onChange: (val) => { filters.docKind = val; render(); },
+  });
+  selDocKind.trigger.id = "dg-rep-filter-kind";
 
   const clientChipsWrap = node("div", undefined, "dg-rail-chips");
   clientChipsWrap.setAttribute("role", "group");
@@ -428,11 +449,11 @@ export function createRepairsPcJournal({
   contactCard.append(contactTitle, contactBody);
 
   activeFiltersBox.append(
-    makeRailField("Состояние", selStatus),
-    makeRailField("Ответственный", selResponsible),
-    makeRailField("Оплата", selPayment),
-    makeRailField("Готовность товаров", selReadiness),
-    makeRailField("Вид документа", selDocKind),
+    makeRailField("Состояние", selStatus.el),
+    makeRailField("Ответственный", selResponsible.el),
+    makeRailField("Оплата", selPayment.el),
+    makeRailField("Готовность товаров", selReadiness.el),
+    makeRailField("Вид документа", selDocKind.el),
     makeRailField("Вид контрагента", clientChipsWrap),
     resetActiveBtn,
     contactCard,
@@ -559,14 +580,11 @@ export function createRepairsPcJournal({
       .filter((c) => c && (c.locked || !hiddenSet.has(c.key)));
   };
 
-  const syncSelect = (selectEl, values, placeholder, current) => {
+  const syncSelect = (selectCtrl, values, placeholder, current) => {
     const unique = [...new Set(values.filter((v) => typeof v === "string" && v.trim()))].sort((a, b) => a.localeCompare(b, "ru-RU"));
-    const frag = document.createDocumentFragment();
-    frag.append(new Option(placeholder, ""));
-    for (const v of unique) frag.append(new Option(v, v));
-    if (current && !unique.includes(current)) frag.append(new Option(current, current));
-    selectEl.replaceChildren(frag);
-    selectEl.value = current;
+    const opts = [{ value: "", label: placeholder }, ...unique.map((v) => ({ value: v, label: v }))];
+    if (current && !unique.includes(current)) opts.push({ value: current, label: current });
+    selectCtrl.setOptions(opts, current);
   };
 
   const renderContactCard = (item) => {
@@ -1469,23 +1487,13 @@ export function createRepairsPcJournal({
   modeActiveBtn.onclick = () => setMode?.("active");
   modeArchiveBtn.onclick = () => setMode?.("archive");
 
-  const onActiveFilterChange = () => {
-    filters.status = selStatus.value;
-    filters.responsible = selResponsible.value;
-    filters.payment = selPayment.value;
-    filters.readiness = selReadiness.value;
-    filters.docKind = selDocKind.value;
-    render();
-  };
-  selStatus.onchange = onActiveFilterChange;
-  selResponsible.onchange = onActiveFilterChange;
-  selPayment.onchange = onActiveFilterChange;
-  selReadiness.onchange = onActiveFilterChange;
-  selDocKind.onchange = onActiveFilterChange;
-
   resetActiveBtn.onclick = () => {
     filters.status = filters.responsible = filters.payment = filters.readiness = filters.docKind = "";
-    selStatus.value = selResponsible.value = selPayment.value = selReadiness.value = selDocKind.value = "";
+    selStatus.setValue("");
+    selResponsible.setValue("");
+    selPayment.setValue("");
+    selReadiness.setValue("");
+    selDocKind.setValue("");
     if (getClientFilter?.() !== "all") setClientFilter?.("all");
     else render();
   };

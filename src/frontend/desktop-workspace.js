@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-5";
+} from "./repair-order-view.js?v=dg-ro-6";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -33,7 +33,7 @@ import {
   exitDesktopPaymentDocHost,
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
-} from "./payment-documents-ui.js?v=pay-2";
+} from "./payment-documents-ui.js?v=pay-3";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";

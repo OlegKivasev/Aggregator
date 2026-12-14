@@ -3521,7 +3521,7 @@ export function bootstrapReceipts(section) {
       } else if (it.kind === "customerOrder") {
         window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
       } else if (it.kind === "cashReceipt" || it.kind === "bankReceipt") {
-        void import("./payment-documents-ui.js?v=pay-2").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
+        void import("./payment-documents-ui.js?v=pay-3").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
       }
     };
 

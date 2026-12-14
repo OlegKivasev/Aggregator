@@ -18,11 +18,12 @@ import {
   createTableSectionTabs,
   createTableToolbar,
   createTableActionButton,
+  createUiKitSelect,
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
   positionFloatingDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-11";
+} from "./onec-ui-kit.js?v=dg-kit-13";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController
@@ -825,18 +826,18 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
 
     const extraGroups = node("div", undefined, "dg-doc-header-groups dg-ro-extra-groups");
 
-    const opSel = node("select", undefined, "dg-select");
-    for (const op of model.operations) {
-      opSel.append(new Option(op.name, op.id, op.id === model.operationType, op.id === model.operationType));
-    }
-    opSel.disabled = !canEdit;
-    if (canEdit) {
-      opSel.addEventListener("change", () => {
-        model.operationType = opSel.value;
+    const opCtrl = createUiKitSelect({
+      ariaLabel: "Операция",
+      options: model.operations.map((op) => ({ value: op.id, label: op.name })),
+      value: model.operationType,
+      disabled: !canEdit,
+      onChange: (nextVal) => {
+        model.operationType = nextVal;
         updateExtraSummary();
         markDirty();
-      });
-    }
+      },
+    });
+    pickersToDestroy.push(opCtrl);
 
     const cfPicker = createLookupPicker({
       field: "cashFlowItemId",
@@ -877,7 +878,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     const extraMainGroup = createDocHeaderGroup({
       title: "Учёт и аналитика",
       fields: [
-        makeField("Операция", opSel),
+        makeField("Операция", opCtrl.el),
         makeField("Статья ДДС", cfPicker.el),
         makeField("Организация", orgPicker.el, "dg-field--span2"),
       ],
@@ -1103,38 +1104,44 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           paintAdv();
           if (canEdit) {
             cAdv.addEventListener("click", (e) => {
-              if (e.target.closest("select")) return;
+              if (e.target.closest(".dg-uiselect")) return;
               if (activeCellEditor?.td === cAdv) return;
               closeActiveCell(true);
               cAdv.classList.add("dg-cell-editing");
-              const sel = node("select", undefined, "dg-select dg-cell-input--inline");
-              sel.append(
-                new Option("предоплата", "1", Boolean(row.advance), Boolean(row.advance)),
-                new Option("оплата", "0", !row.advance, !row.advance),
-              );
               let done = false;
-              const finish = (commit = true) => {
+              let advCtrl = null;
+              const finish = () => {
                 if (done) return;
                 done = true;
                 if (activeCellEditor?.td === cAdv) activeCellEditor = null;
+                advCtrl?.destroy();
                 cAdv.classList.remove("dg-cell-editing");
-                if (commit) {
-                  const nextAdv = sel.value === "1";
+                paintAdv();
+              };
+              advCtrl = createUiKitSelect({
+                ariaLabel: "Тип оплаты",
+                options: [
+                  { value: "1", label: "предоплата" },
+                  { value: "0", label: "оплата" },
+                ],
+                value: row.advance ? "1" : "0",
+                onChange: (nextVal) => {
+                  const nextAdv = nextVal === "1";
                   if (nextAdv !== Boolean(row.advance)) {
                     row.advance = nextAdv;
                     markDirty();
                   }
-                }
-                paintAdv();
-              };
-              sel.addEventListener("change", () => finish(true));
-              sel.addEventListener("blur", () => finish(true));
-              sel.addEventListener("keydown", (ev) => {
-                if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); finish(false); }
+                  finish();
+                },
+              });
+              advCtrl.el.addEventListener("focusout", () => {
+                setTimeout(() => {
+                  if (!done && !cAdv.contains(document.activeElement)) finish();
+                }, 140);
               });
               activeCellEditor = { td: cAdv, finish };
-              cAdv.replaceChildren(sel);
-              sel.focus();
+              cAdv.replaceChildren(advCtrl.el);
+              void advCtrl.open();
             });
           }
 

@@ -527,12 +527,14 @@ test("Приходные накладные, создание заказов и 
     assert.equal(patch.addItems[0].temporaryName, "Временный фильтр");
     assert.equal(patch.addItems[0].noWriteOff, true);
     assert.equal(patch.updateItems[0].noAccounting, true);
-    // Status on PC is changed directly from the unified header "Состояние" field (no separate "Изменить статус" button)
+    // Status on PC is changed directly from the unified UI Kit header "Состояние" dropdown (no native <select> or separate "Изменить статус" button)
     assert.equal(await order.locator(".dg-ro-toolbar").getByText("Изменить статус").count(), 0);
+    assert.equal(await order.locator(".dg-ro-header select").count(), 0);
     const statusSel = order.locator('.dg-ro-header [data-ro-field="status"]');
-    await statusSel.focus();
-    await statusSel.locator(`option[value="${id}"]`).waitFor({ state: "attached" });
-    await statusSel.selectOption(id);
+    await statusSel.click();
+    const statusOpt = order.locator(`.dg-ro-header .dg-select-menu [role="option"][data-value="${id}"]`);
+    await statusOpt.waitFor({ state: "visible" });
+    await statusOpt.click();
     await order.waitFor({ state: "hidden" });
     assert.equal(calls.at(-1).operation, "setState");
     assert.equal(calls.at(-1).version, "state-v");

@@ -11,8 +11,9 @@ import {
   copyText,
   dgConfirmDialog,
   createVatModeDropdown,
+  createUiKitSelect,
   createDocHeaderGroup,
-} from "./onec-ui-kit.js?v=dg-kit-11";
+} from "./onec-ui-kit.js?v=dg-kit-13";
 
 const STATUS_TARGETS = ["В работе", "Готов к проверке", "Готов к отправке", "Обратить внимание"];
 const COMPLETE_SUCCESS_VAL = "__complete_success__";
@@ -365,13 +366,9 @@ export function buildPcOrderHeader({
     });
   }
 
-  const statusSel = node("select", undefined, "dg-select");
-  statusSel.setAttribute("aria-label", "Статус заказ-наряда");
-  statusSel.dataset.roField = "status";
   const curStatus = card.status || "";
   const canCompleteViaOneC = Boolean(canOneCStatus);
   let oneCStatesLoaded = false;
-  let oneCStatesLoading = false;
   let oneCStatesPromise = null;
   let oneCStateVersion = "";
   let oneCCompletedStateId = "";
@@ -381,7 +378,6 @@ export function buildPcOrderHeader({
     if (oneCStatesLoaded) return oneCItems;
     if (oneCStatesPromise) return oneCStatesPromise;
     if (destroyed) return [];
-    oneCStatesLoading = true;
     oneCStatesPromise = (async () => {
       try {
         const res = await fetch("/api/repairs/documents", {
@@ -393,7 +389,7 @@ export function buildPcOrderHeader({
             workOrder: Boolean(isWorkOrder),
             archive: false,
           }),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+          signal: AbortSignal.timeout(30_000),
         });
         const body = await res.json().catch(() => null);
         if (!res.ok || !Array.isArray(body?.items) || destroyed) return [];
@@ -406,16 +402,18 @@ export function buildPcOrderHeader({
       } catch {
         return [];
       } finally {
-        oneCStatesLoading = false;
         oneCStatesPromise = null;
       }
     })();
     return oneCStatesPromise;
   };
 
+  let statusCtrl = null;
+  const useOneCStateSelect = !canEdit && canCompleteViaOneC;
+
   const applyOneCState = async ({ stateId, completionVariant = "", revertTo }) => {
     if (isEditorBusy()) {
-      statusSel.value = revertTo;
+      statusCtrl?.setValue(revertTo);
       await dgConfirmDialog({
         title: "Есть несохранённые правки",
         text: "Сначала проведите или отмените правки заказа, чтобы завершить или сменить его состояние.",
@@ -424,7 +422,7 @@ export function buildPcOrderHeader({
       });
       return false;
     }
-    statusSel.disabled = true;
+    statusCtrl?.setDisabled(true);
     try {
       let targetStateId = stateId;
       if (!targetStateId || !oneCStateVersion) {
@@ -449,15 +447,25 @@ export function buildPcOrderHeader({
           version: oneCStateVersion,
           ...(completionVariant ? { completionVariant } : {}),
         }),
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        signal: AbortSignal.timeout(45_000),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.message || "Не удалось изменить статус в 1С.");
-      document.dispatchEvent(new Event("orders-updated"));
+      document.dispatchEvent(new CustomEvent("orders-updated", {
+        detail: {
+          documentId: card.documentId,
+          workOrder: Boolean(isWorkOrder),
+          state: body?.state || "",
+          completed: Boolean(body?.completed),
+          cancelled: Boolean(body?.cancelled),
+          card: body?.card || null,
+        },
+      }));
       onOneCStatusChanged?.(body);
       return true;
     } catch (err) {
-      statusSel.value = revertTo;
+      if (destroyed || err?.name === "AbortError") return false;
+      statusCtrl?.setValue(revertTo);
       await dgConfirmDialog({
         title: "Ошибка смены статуса",
         text: err?.message || "Не удалось изменить статус в 1С.",
@@ -466,97 +474,90 @@ export function buildPcOrderHeader({
       });
       return false;
     } finally {
-      if (!destroyed) statusSel.disabled = false;
+      if (!destroyed) statusCtrl?.setDisabled(false);
     }
   };
 
-  const useOneCStateSelect = !canEdit && canCompleteViaOneC;
   if (useOneCStateSelect) {
-    statusSel.append(new Option(curStatus || "Выберите состояние", ""));
-    statusSel.value = "";
-    statusSel.disabled = false;
     let oneCCurrentVal = "";
-    const populateOneCSelect = async () => {
-      const items = await loadOneCStates();
-      if (!items.length || destroyed) return;
-      statusSel.replaceChildren();
+    const buildOneCOptions = (items) => {
+      const opts = [];
       const activeItems = items.filter((it) => !it.completed && !/^заверш[её]н/iu.test(it.name || ""));
       const terminalItems = items.filter((it) => it.completed || /^заверш[её]н/iu.test(it.name || ""));
       for (const item of activeItems) {
-        const val = item.id;
-        const opt = new Option(item.name, val, Boolean(item.current), Boolean(item.current));
-        if (item.current) oneCCurrentVal = val;
-        statusSel.append(opt);
+        if (item.current) oneCCurrentVal = item.id;
+        opts.push({ value: item.id, label: item.name });
       }
       if (terminalItems.length) {
-        const grp = document.createElement("optgroup");
-        grp.label = "Завершение";
+        opts.push({ group: "Завершение" });
         for (const item of terminalItems) {
           const isCancelled = item.completionVariant === "cancelled" || /^отмен[её]н/iu.test(item.name || "");
           const val = isCancelled ? `${item.id}|cancelled` : item.id;
-          const opt = new Option(item.name, val, Boolean(item.current), Boolean(item.current));
           if (item.current) oneCCurrentVal = val;
-          grp.append(opt);
+          opts.push({ value: val, label: item.name, danger: isCancelled });
         }
-        statusSel.append(grp);
       }
-      if (oneCCurrentVal) statusSel.value = oneCCurrentVal;
+      return opts;
     };
-    statusSel.addEventListener("pointerdown", () => { void populateOneCSelect(); });
-    statusSel.addEventListener("focus", () => { void populateOneCSelect(); });
-    statusSel.addEventListener("change", async () => {
-      const raw = statusSel.value;
-      if (!raw || raw === oneCCurrentVal) return;
-      const [stateId, variantSuffix = ""] = raw.split("|");
-      const completionVariant = variantSuffix === "cancelled"
-        ? "cancelled"
-        : (stateId === oneCCompletedStateId ? "success" : "");
-      const ok = await applyOneCState({ stateId, completionVariant, revertTo: oneCCurrentVal });
-      if (ok) oneCCurrentVal = raw;
+    statusCtrl = createUiKitSelect({
+      ariaLabel: "Статус заказ-наряда",
+      placeholder: curStatus || "Выберите состояние",
+      options: curStatus ? [{ value: "", label: curStatus }] : [],
+      value: "",
+      disabled: false,
+      dataset: { roField: "status" },
+      onBeforeOpen: async () => {
+        const items = await loadOneCStates();
+        if (!items.length || destroyed) return;
+        const opts = buildOneCOptions(items);
+        statusCtrl.setOptions(opts, oneCCurrentVal);
+      },
+      onChange: async (raw) => {
+        if (!raw || raw === oneCCurrentVal) return;
+        const [stateId, variantSuffix = ""] = raw.split("|");
+        const completionVariant = variantSuffix === "cancelled"
+          ? "cancelled"
+          : (stateId === oneCCompletedStateId ? "success" : "");
+        const ok = await applyOneCState({ stateId, completionVariant, revertTo: oneCCurrentVal });
+        if (ok) oneCCurrentVal = raw;
+      },
     });
   } else {
     const stagedStatus = view.headerDraft?.patch?.status || curStatus;
-    const allStatuses = STATUS_TARGETS.includes(curStatus)
+    const baseStatuses = STATUS_TARGETS.includes(curStatus)
       ? [...STATUS_TARGETS]
       : (curStatus ? [curStatus, ...STATUS_TARGETS] : [...STATUS_TARGETS]);
-    if (stagedStatus && !allStatuses.includes(stagedStatus)) allStatuses.unshift(stagedStatus);
-    const rebuildEditableStatusOptions = (extraNames = []) => {
-      const prevVal = statusSel.value || stagedStatus;
-      statusSel.replaceChildren();
-      const names = [...allStatuses];
+    if (stagedStatus && !baseStatuses.includes(stagedStatus)) baseStatuses.unshift(stagedStatus);
+    const buildEditableOptions = (extraNames = []) => {
+      const names = [...baseStatuses];
       for (const nm of extraNames) {
         if (nm && !names.includes(nm)) names.push(nm);
       }
-      for (const s of names) statusSel.append(new Option(s, s));
+      const opts = names.map((s) => ({ value: s, label: s }));
       if (canEdit && canCompleteViaOneC) {
-        const grp = document.createElement("optgroup");
-        grp.label = "Завершение";
-        grp.append(
-          new Option("Завершен успешно", COMPLETE_SUCCESS_VAL),
-          new Option("Отменен", COMPLETE_CANCEL_VAL),
+        opts.push(
+          { group: "Завершение" },
+          { value: COMPLETE_SUCCESS_VAL, label: "Завершен успешно" },
+          { value: COMPLETE_CANCEL_VAL, label: "Отменен", danger: true },
         );
-        statusSel.append(grp);
       }
-      statusSel.value = prevVal;
+      return opts;
     };
-    rebuildEditableStatusOptions();
-    statusSel.value = stagedStatus;
-    statusSel.disabled = !canEdit;
-    if (canEdit) {
-      if (canCompleteViaOneC) {
-        const lazySyncStates = async () => {
-          const items = await loadOneCStates();
-          if (!items.length || destroyed) return;
-          const activeNames = items
-            .filter((it) => !it.completed && !/^заверш[её]н/iu.test(it.name || ""))
-            .map((it) => it.name);
-          rebuildEditableStatusOptions(activeNames);
-        };
-        statusSel.addEventListener("pointerdown", () => { void lazySyncStates(); });
-        statusSel.addEventListener("focus", () => { void lazySyncStates(); });
-      }
-      statusSel.addEventListener("change", async () => {
-        const nextVal = statusSel.value;
+    statusCtrl = createUiKitSelect({
+      ariaLabel: "Статус заказ-наряда",
+      options: buildEditableOptions(),
+      value: stagedStatus,
+      disabled: !canEdit,
+      dataset: { roField: "status" },
+      onBeforeOpen: canEdit && canCompleteViaOneC ? async () => {
+        const items = await loadOneCStates();
+        if (!items.length || destroyed) return;
+        const activeNames = items
+          .filter((it) => !it.completed && !/^заверш[её]н/iu.test(it.name || ""))
+          .map((it) => it.name);
+        statusCtrl.setOptions(buildEditableOptions(activeNames), statusCtrl.getValue());
+      } : null,
+      onChange: async (nextVal) => {
         if (nextVal === COMPLETE_SUCCESS_VAL || nextVal === COMPLETE_CANCEL_VAL) {
           const variant = nextVal === COMPLETE_CANCEL_VAL ? "cancelled" : "success";
           await applyOneCState({
@@ -567,9 +568,10 @@ export function buildPcOrderHeader({
           return;
         }
         patchField("status", nextVal);
-      });
-    }
+      },
+    });
   }
+  const statusSel = statusCtrl.el;
 
   const isLegal = Boolean(card.counterpartyName || data.isLegalEntity);
   const cashLabel = node("label", undefined, "dg-checkbox-field");
@@ -749,6 +751,7 @@ export function buildPcOrderHeader({
     destroy() {
       destroyed = true;
       activeListCloser?.();
+      statusCtrl?.destroy();
       vatCtrl.close();
       controller.abort();
     },

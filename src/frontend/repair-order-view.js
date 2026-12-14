@@ -1,7 +1,7 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-2";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-3";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-3";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-4";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";

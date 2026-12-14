@@ -1,8 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-5";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-4";
+import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-6";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-5";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -681,11 +681,44 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       else void loadOpenOrders();
     });
   };
-  document.addEventListener("orders-updated", () => {
+  document.addEventListener("orders-updated", (event) => {
+    const detail = event?.detail && typeof event.detail === "object" ? event.detail : null;
+    if (detail?.documentId) {
+      if (Array.isArray(view.repairs)) {
+        if (detail.completed) {
+          view.repairs = view.repairs.filter((c) => c.documentId !== detail.documentId);
+        } else if (detail.card) {
+          const exists = view.repairs.some((c) => c.documentId === detail.documentId);
+          view.repairs = exists
+            ? view.repairs.map((c) => (c.documentId === detail.documentId ? detail.card : c))
+            : [detail.card, ...view.repairs];
+        } else if (detail.state) {
+          view.repairs = view.repairs.map((c) => (c.documentId === detail.documentId ? { ...c, status: detail.state } : c));
+        }
+        renderRows();
+      }
+      if (openOrdersItems.length) {
+        if (detail.completed) {
+          openOrdersItems = openOrdersItems.filter((o) => o.documentId !== detail.documentId);
+        } else if (detail.state) {
+          openOrdersItems = openOrdersItems.map((o) => (o.documentId === detail.documentId ? { ...o, status: detail.state } : o));
+        }
+        pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
+      }
+      if (archiveItems.length) {
+        if (!detail.completed) {
+          archiveItems = archiveItems.filter((a) => a.documentId !== detail.documentId);
+        } else {
+          archiveItems = archiveItems.map((a) => (a.documentId === detail.documentId ? { ...a, cancelled: Boolean(detail.cancelled) } : a));
+        }
+        pcJournal?.updateArchiveData({ items: archiveItems });
+      }
+    }
     if (view.mode === "archive") void loadArchive();
     else if (view.mode === "orders") void loadOpenOrders();
     else {
-      void refresh({ live: true });
+      archiveLoaded = false;
+      void refresh({ background: true });
       if (isPcDenseMode()) void loadOpenOrdersMergedPc();
     }
   });

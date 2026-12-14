@@ -36,6 +36,7 @@
 | Правая группа тулбара (Поиск + иконка «Обновить») | `createToolbarSearch({ id, placeholder, ariaLabel, onInput, onClear })`, `createRefreshIconButton({ id, title, ariaLabel, onClick })` | `.dg-toolbar__right`, `.dg-search`, `.dg-btn--icon-only` |
 | Вкладки табличной части документа (над тулбаром таблицы) | `createTableSectionTabs([{ id, label, icon, active, sumText, onClick }])` | `.dg-doc-section`, `.dg-tabs`, `.dg-tab`, `.dg-tab__icon`, `.dg-tab__sum`, `.dg-scroll.dg-doc-scroll` |
 | Командная панель таблицы (кнопки действий слева, поиск справа) | `createTableToolbar({ left, right, className })`, `createTableActionButton({ label, icon, variant, iconOnly, ... })`, `createClipboardButtons({ onCopy, onPaste, ... })` | `.dg-panel-toolbar`, `.dg-panel-toolbar__left`, `.dg-panel-toolbar__right`, `.dg-btn-group`, `.dg-clip-btn` |
+| Выпадающий список (замена системного `<select>`) | `createUiKitSelect({ ariaLabel, options, value, disabled, onBeforeOpen, onChange })` | `.dg-uiselect`, `.dg-select-btn`, `.dg-select-menu`, `.dg-select-menu__group` |
 | Переключатель режима НДС (1С) | `createVatModeDropdown({ getState, onChange })` | `.dg-vat-dropdown`, `.dg-vat-toggle-link`, `.dg-vat-menu` |
 | ПКМ-меню (списки, строки, связанные док.) | `createContextMenu()` → `{ el, open(event, items), close(), isOpen() }` | `.dg-ctx-menu`, `.dg-ctx-menu__item`, `.dg-ctx-menu__divider` |
 | Диалоги подтверждения / предупреждения | `dgConfirmDialog({ title, text, confirmLabel, cancelLabel, danger, alertOnly })` | `.dg-confirm-dialog` |
@@ -55,7 +56,10 @@
 2. **Палитра:**
    - Главные кнопки действия (`Создать`, `Провести и закрыть`, `+ Добавить товар`) — фирменный цвет темы `--dg-primary` (зелёный). Не использовать случайный оранжевый цвет.
    - Жёлто-янтарный используется строго для выделения строк (`--dg-selected-row: #fde68a` / `--dg-selected-bar: #b45309`) и предупреждений (`Нет цен`, баннер `.dg-price-alert`).
-3. **Запрет браузерных диалогов:** вместо `window.confirm` / `window.alert` всегда использовать `dgConfirmDialog(...)`.
+3. **Запрет браузерных диалогов и нативных системных контролов в ПК-версии:**
+   - Вместо `window.confirm` / `window.alert` всегда использовать `dgConfirmDialog(...)`.
+   - **Запрещены нативные выпадающие `<select>` с системным синим меню ОС** и нестилизованные браузерные кнопки (`<button>` без классов `.dg-btn` / `.dg-ctx-menu__item`): для всех выпадающих списков в ПК-формах и панелях фильтров использовать единый `createUiKitSelect(...)` из `onec-ui-kit.js`.
+   - В любых полях поиска с собственной кнопкой очистки (`×`) обязательно скрывать системный крестик браузера (`::-webkit-search-cancel-button`, `::-ms-clear`), чтобы никогда не было двойного крестика.
 4. **Никакого пустого визуального шума:**
    - Пустые таблицы/вкладки (`0` строк, например «Услуги (0)» или «Работы (0)») скрываются до явного добавления.
    - Опциональные столбцы (`Скидка, %`, `Комментарий` в связанных документах) скрыты, если пусты во всех строках.
