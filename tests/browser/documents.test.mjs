@@ -521,6 +521,12 @@ test("Приходные накладные, создание заказов и 
     await order.locator("[data-order-row-search]").fill("Временный фильтр");
     await order.locator("[data-order-temporary]").click();
     assert.equal(await order.locator('[aria-label="Не списывать"]:disabled:checked').count(), 1);
+    const tempRowStyle = await order.locator("tr.order-inline-row.is-temporary td").first().evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      color: getComputedStyle(el).color,
+    }));
+    assert.equal(tempRowStyle.bg, "rgb(237, 230, 255)");
+    assert.equal(tempRowStyle.color, "rgb(76, 45, 120)");
     await order.locator('[data-order-pc-save="post"]').click();
     await order.locator('.dg-ro-banner[data-tone="success"]').waitFor();
     const patch = calls.at(-1);

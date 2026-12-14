@@ -1191,11 +1191,14 @@ export function createOrderEditorController({
               const temporary = el(
                 "button",
                 undefined,
-                isPc ? "dg-picker-create-btn dg-picker-create-btn--secondary" : "order-composer__custom-btn",
+                isPc ? "dg-picker-create-btn dg-picker-create-btn--temporary" : "order-composer__custom-btn order-composer__custom-btn--temporary",
               );
               temporary.type = "button";
               temporary.dataset.orderTemporary = "true";
-              temporary.append(el("span", `Создать временный товар «${q}»`, isPc ? "dg-picker-create-btn__title" : "order-composer__custom-title"));
+              temporary.append(
+                el("span", `Создать временный товар «${q}»`, isPc ? "dg-picker-create-btn__title" : "order-composer__custom-title"),
+                el("span", "Разовая позиция без карточки в 1С · Не списывать", isPc ? "dg-picker-create-btn__hint" : "order-composer__custom-hint"),
+              );
               temporary.onmousedown = event => event.preventDefault();
               temporary.onclick = () => {
                 row.temporary = true;
@@ -1922,6 +1925,8 @@ export function createOrderEditorController({
         if (isMechanic && !row.productId && row.name.trim().length >= 2) {
           tr.classList.add("is-missing");
         }
+      } else if (row.temporary) {
+        if (!row.noAccounting) tr.classList.add("is-temporary");
       } else if (row.scannedBadge) {
         tr.classList.add("is-approving", "is-scanned");
       } else if (isAdmin && row.productId) {
@@ -1982,7 +1987,9 @@ export function createOrderEditorController({
                   row.temporary ? "Временный товар" : row.pastedBadge
                     ? "Вставлено · к проведению"
                     : "К проведению",
-                  "order-draft-badge order-draft-badge--approve",
+                  row.temporary
+                    ? "order-draft-badge order-draft-badge--temporary"
+                    : "order-draft-badge order-draft-badge--approve",
                 ));
               } else if (!isAdmin && !row.existsInBase) {
                 titleLine.append(el("span", "Нет в базе 1С · не сохранён", "order-draft-badge order-draft-badge--missing"));
@@ -4028,6 +4035,9 @@ export function createOrderEditorController({
     if (row.article) tr.dataset.orderProductArticle = row.article;
     if (row.returnDays != null && row.returnDays <= 5) tr.classList.add("repair-order-return-urgent");
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
+    const isEffTemporary = Boolean((row.temporary || row.isTemporary) && !(patch && patch.changedProduct));
+    const isEffNoAccounting = Boolean(patch ? patch.noAccounting : row.noAccounting);
+    if (isEffTemporary && !isEffNoAccounting && !isDeleting) tr.classList.add("is-temporary");
     if (isDeleting) tr.classList.add("is-removing");
     else if (isEditing) tr.classList.add("is-editing");
     else if (patch) tr.classList.add(isMechanic ? "is-mechanic-correction" : "is-edited");
@@ -4092,6 +4102,9 @@ export function createOrderEditorController({
     const syncPcRowState = () => {
       if (!pcInline || isDeleting) return;
       const curPatch = stagedCommittedUpdates.get(key) || null;
+      const curEffTemporary = Boolean((row.temporary || row.isTemporary) && !(curPatch && curPatch.changedProduct));
+      const curEffNoAccounting = Boolean(curPatch ? curPatch.noAccounting : row.noAccounting);
+      tr.classList.toggle("is-temporary", curEffTemporary && !curEffNoAccounting);
       tr.classList.toggle("is-edited", !isMechanic && Boolean(curPatch));
       tr.classList.toggle("is-mechanic-correction", (isMechanic && Boolean(curPatch)) || (!curPatch && Boolean(serverCorr)));
       if (pcRevertBtnRef) pcRevertBtnRef.hidden = !curPatch;

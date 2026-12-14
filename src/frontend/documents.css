@@ -3062,6 +3062,14 @@ html.desktop-workspace .dg-mobile-scan-btn {
   background: var(--dg-hover);
   color: var(--dg-ink);
 }
+.dg-picker-create-btn--temporary {
+  color: #4c2d78;
+}
+.dg-picker-create-btn--temporary:hover,
+.dg-picker-create-btn--temporary:focus-visible {
+  background: #ede6ff;
+  color: #3b2060;
+}
 .dg-picker-create-btn__title {
   font-size: 12.5px;
   font-weight: 700;
@@ -5100,6 +5108,17 @@ dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbo
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:nth-child(even) > td,
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:nth-child(even) > th {
   background: var(--dg-zebra);
+}
+/* Exact 1C temporary good highlight: Новый Цвет(237, 230, 255) / Новый Цвет(76, 45, 120) */
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.order-committed-row--selected):not(.is-removing) > :is(td, th):not(.dg-cell-editing) {
+  background: #ede6ff !important;
+  color: #4c2d78;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.order-committed-row--selected):not(.is-removing):hover > :is(td, th):not(.dg-cell-editing) {
+  background: #e4d9ff !important;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.order-committed-row--selected):not(.is-removing) :is(.repair-order-seller, .repair-order-added-at, .dg-ro-line-col, .order-draft-row__name) {
+  color: #4c2d78;
 }
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.order-committed-row--selected > td,
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.order-committed-row--selected > th {

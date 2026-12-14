@@ -279,7 +279,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
             { productId: "prod-2", name: "Цилиндр тормозной задний 2105 | Hofer", article: "HF244185", stock: 7, originalStock: 1, replacementStock: 6, price: 490, quantity: 2, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 980, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:07:00Z" },
             { productId: "prod-3", name: "Колодки тормозные барабанные 2121 | BM", article: "BS1001", stock: 1, originalStock: 0, replacementStock: 1, price: 1400, quantity: 1, original: 2, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 1400, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:07:00Z" },
             { productId: "prod-4", name: "Ремкомплект задних тормозных колодок ВАЗ 2101 (набор) ТЗТО", article: "", stock: 8, originalStock: 8, replacementStock: 0, price: 870, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 870, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:08:00Z" },
-            { productId: "prod-5", name: "Гайка М12*10*1.25", article: "", stock: 36, originalStock: 36, replacementStock: 0, price: 40, quantity: 2, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 80, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:30:00Z" },
+            { productId: "", name: "Гайка М12*10*1.25", article: "", stock: null, originalStock: 0, replacementStock: 0, price: 40, quantity: 2, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 80, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:30:00Z", temporary: true, noWriteOff: true },
             { productId: "prod-6", name: "Р/к полуоси! ВАЗ 2101-2107 | Trialli", article: "CS 768", stock: 0, originalStock: 0, replacementStock: 0, price: 1050, quantity: 2, original: 2, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 2100, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:53:00Z" },
             { productId: "prod-7", name: "Фильтр масляный ВАЗ 2108-2112 | Fortech", article: "FO-014", stock: 9, originalStock: 9, replacementStock: 0, price: 330, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 10, discountAmount: 33, total: 297, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:55:00Z" },
             { productId: "prod-8", name: "Антифриз красный G12+ (5кг) | X-FREEZE", article: "430140009", stock: 49, originalStock: 49, replacementStock: 0, price: 1200, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 1200, seller: "Киреев Андрей Александрович", addedAt: "2026-12-11T15:58:00Z" },
@@ -354,8 +354,11 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
         return route.fulfill({ json: { orders: [], hasMore: false } });
       }
       if (url.pathname.startsWith("/api/repairs/open-orders/")) {
-        return route.fulfill({ json: { documentType: "order", canOpenProductCards: true,
-          details: { ...firstOrder.details, work: [], goods: [firstOrder.details.goods[0]] } } });
+        return route.fulfill({ json: { documentType: "order", canOpenProductCards: true, canEditPermanent: true,
+          details: { ...firstOrder.details, work: [], goods: [
+            firstOrder.details.goods[0],
+            { productId: "", name: "Разовая прокладка коллектора", article: "", stock: null, price: 450, quantity: 1, original: 0, replacement: 0, returnDays: null, discountPercent: 0, discountAmount: 0, total: 450, seller: "Киреев Андрей Александрович", temporary: true, noWriteOff: true },
+          ] } } });
       }
       if (url.pathname === "/api/repairs/archive") {
         return route.fulfill({
@@ -996,6 +999,46 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "08-desktop-work-order-tab-1440.png") });
     }
+    // Verify exact 1C temporary good highlight (#ede6ff / #4c2d78) in З-Н (both committed row and newly added row)
+    const committedTempRow = form.locator("#repair-order-goods tbody tr.order-committed-row.is-temporary").first();
+    await committedTempRow.waitFor({ state: "visible" });
+    const committedTempStyle = await committedTempRow.locator("th.repair-order-line-name").evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      color: getComputedStyle(el).color,
+    }));
+    assert.equal(committedTempStyle.bg, "rgb(237, 230, 255)", "Committed temporary row in З-Н must match 1C purple bg");
+    assert.equal(committedTempStyle.color, "rgb(76, 45, 120)", "Committed temporary row in З-Н must match 1C purple text");
+    // Toggling «Не учитывать» suppresses temporary purple highlight just like 1C
+    await committedTempRow.locator('input[aria-label="Не учитывать"]').click();
+    assert.equal(await form.locator("#repair-order-goods tbody tr.order-committed-row.is-temporary").count(), 0, "Checking Не учитывать must suppress temporary purple highlight");
+    await form.locator("#repair-order-goods tbody tr.order-committed-row [data-order-committed-revert]:not([hidden])").first().click();
+    assert.equal(await form.locator("#repair-order-goods tbody tr.order-committed-row.is-temporary").count(), 1, "Reverting restores temporary purple highlight");
+    // Verify temporary highlight also works for З-П (Заказ покупателя) — both committed and newly added temporary rows
+    await form.locator(".dg-ro-toolbar").getByText("← К списку").click();
+    await pcJournal.locator('tbody tr.dg-row[data-dg-id="44444444-4444-4444-8444-444444444444"]').dblclick();
+    const zpForm = page.locator('dialog.repair-order.repair-order--workspace-tab[open][data-document-type="order"]');
+    await zpForm.locator("#repair-order-goods tbody tr.order-committed-row.is-temporary").first().waitFor({ state: "visible" });
+    const zpTempStyle = await zpForm.locator("#repair-order-goods tbody tr.order-committed-row.is-temporary th.repair-order-line-name").first().evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      color: getComputedStyle(el).color,
+    }));
+    assert.equal(zpTempStyle.bg, "rgb(237, 230, 255)", "Committed temporary row in З-П must match 1C purple bg");
+    assert.equal(zpTempStyle.color, "rgb(76, 45, 120)", "Committed temporary row in З-П must match 1C purple text");
+    await zpForm.locator('#repair-order-goods [data-order-add-row="order"]').click();
+    await zpForm.locator('#repair-order-goods input[data-order-row-search="goods"]').first().fill("Временная заглушка");
+    await zpForm.locator('#repair-order-goods [data-order-temporary="true"]').click();
+    const zpNewTempStyle = await zpForm.locator("#repair-order-goods tbody tr.order-inline-row.is-temporary th.repair-order-line-name").first().evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      color: getComputedStyle(el).color,
+    }));
+    assert.equal(zpNewTempStyle.bg, "rgb(237, 230, 255)", "Newly added temporary row in З-П must match 1C purple bg");
+    assert.equal(zpNewTempStyle.color, "rgb(76, 45, 120)", "Newly added temporary row in З-П must match 1C purple text");
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "08d-desktop-zp-temporary-1440.png") });
+    }
+    await zpForm.locator('#repair-order-goods [data-order-row-remove="true"]').first().click();
+    await zpForm.locator(".dg-ro-toolbar .dg-btn--icon-only").last().click();
+    await form.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
 
     const host = page.locator("#dw-order-host");
     for (const width of [1920, 3200, 1440]) {

@@ -7,7 +7,7 @@ import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-3";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-4";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -159,6 +159,7 @@ function lines(columns, rows, title, prependFragment = null, renderRow = null) {
     }
     const tr = body.insertRow();
     tr.setAttribute("role", "row");
+    if ((row.temporary === true || row.isTemporary === true) && !row.noAccounting) tr.classList.add("is-temporary");
     if (urgentReturn(row)) tr.classList.add("repair-order-return-urgent");
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
     for (const [index, col] of columns.entries()) {

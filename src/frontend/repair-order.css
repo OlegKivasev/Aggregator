@@ -522,6 +522,16 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .repair-order-added-sep { color: #96a4b3; }
 .repair-order-added-at { color: var(--order-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.repair-order-table tbody tr.is-temporary {
+  background: #ede6ff;
+  color: #4c2d78;
+}
+.repair-order-table tbody tr.is-temporary:hover {
+  background: #e4d9ff;
+}
+.repair-order-table tbody tr.is-temporary :is(.repair-order-seller, .repair-order-added-at, .order-draft-row__name) {
+  color: #4c2d78;
+}
 .repair-order-table tbody tr:is(.repair-order-return-urgent, .repair-order-awaiting-delivery) {
   outline: 2px solid;
   outline-offset: -2px;
@@ -1563,6 +1573,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 
 .order-composer__custom-btn:hover { background: #f0f4f8; }
 .order-composer__custom-btn--missing:hover { background: var(--order-missing-bg); }
+.order-composer__custom-btn--temporary .order-composer__custom-title { color: #4c2d78; }
+.order-composer__custom-btn--temporary:hover { background: #ede6ff; }
 
 .order-composer__custom-title {
   font-size: 13px;
@@ -1783,6 +1795,12 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   border: 1px solid var(--order-staged-add-border);
   background: #fff;
   color: var(--order-staged-add-ink);
+}
+
+.order-draft-badge--temporary {
+  border: 1px solid #c5b0f5;
+  background: #dfd3ff;
+  color: #4c2d78;
 }
 
 .order-draft-badge--linked {
