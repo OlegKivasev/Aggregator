@@ -39,6 +39,7 @@ export interface DocumentLockStatusResult {
 
 const DEFAULT_TTL_MS = 45_000;
 const MAX_LOCKS = 10_000;
+const MAX_LOCKS_PER_USER = 50;
 
 export class DocumentLockManager {
   private readonly locks = new Map<string, DocumentLockRecord>();
@@ -111,6 +112,28 @@ export class DocumentLockManager {
         owned: false,
         lock: this.toPublic(existing, input.userId, nowMs),
       };
+    }
+
+    if (!existing && source === "aggregator") {
+      this.pruneExpired();
+      let userLocks = 0;
+      for (const rec of this.locks.values()) {
+        if (rec.source === "aggregator" && rec.userId === input.userId) userLocks += 1;
+      }
+      if (userLocks >= MAX_LOCKS_PER_USER) {
+        return {
+          owned: false,
+          lock: {
+            documentType: input.documentType,
+            documentId: input.documentId,
+            userName: input.userName,
+            source,
+            acquiredAt: new Date(nowMs).toISOString(),
+            sameUser: true,
+            expiresInMs: 0,
+          },
+        };
+      }
     }
 
     if (!existing && this.locks.size >= MAX_LOCKS) {
@@ -189,11 +212,13 @@ export class DocumentLockManager {
     documentType: string;
     documentId: string;
     tabId: string;
+    userId?: string;
   }): boolean {
     const nowMs = this.now();
     const k = this.key(input.documentType, input.documentId);
     const existing = this.getActive(k, nowMs);
     if (!existing || existing.tabId !== input.tabId) return false;
+    if (input.userId !== undefined && existing.userId !== input.userId) return false;
     this.locks.delete(k);
     return true;
   }

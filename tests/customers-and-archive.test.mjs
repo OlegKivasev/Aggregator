@@ -224,7 +224,7 @@ test("customers & archive HTTP API enforce v31 gating, permissions, visibility, 
         documentId: archiveOrderId, documentType: "order", number: "НФ-000555", date: "2026-10-05T12:30:00",
         status: "Завершен", cancelled: false, unposted: false, isLegalEntity: true,
         customerId, customerName: "ООО Вектор", contractId, contractName: "ГАЗель NEXT | А111АА163",
-        vehicleName: "ГАЗель NEXT | А111АА163", responsibleFio: "Другой мастер", contactName: "Сергей",
+        vehicleName: "ГАЗель NEXT | А111АА163", responsibleFio: "Механик Тест", contactName: "Сергей",
         contactPhone: "+79990001122", mileage: 85000, total: 4500, paidAmount: 4500, amountDue: 0,
         paymentStatus: "paid", goodsCount: 1, worksCount: 1,
       }],
@@ -249,7 +249,7 @@ test("customers & archive HTTP API enforce v31 gating, permissions, visibility, 
         documentId: archiveOrderId, documentType: "order", number: "НФ-000555", date: "2026-10-05T12:30:00",
         status: "Завершен", cancelled: false, unposted: false, isLegalEntity: true,
         customerId, customerName: "ООО Вектор", contractId, contractName: "ГАЗель NEXT | А111АА163",
-        mileage: 85000, vin: "X96A21R22K0001234", keySlot: 0, cashPayment: false, responsibleFio: "Другой мастер",
+        mileage: 85000, vin: "X96A21R22K0001234", keySlot: 0, cashPayment: false, responsibleFio: "Механик Тест",
         contactName: "Сергей", contactPhone: "+79990001122", comment: "Плановое ТО",
         goods: [{
           lineNumber: 1, name: "Масло моторное 5W-40 | SHELL", article: "SH-5W40-4L", productId: randomUUID(),
@@ -266,8 +266,22 @@ test("customers & archive HTTP API enforce v31 gating, permissions, visibility, 
     assert.equal(archDocData.document.goods[0].article, "");
     assert.equal(archDocData.document.goods[0].name, "Масло моторное 5W-40");
 
-    // Mechanic opens scoped history from that archived order -> gets signed docProof + masked articles
+    // Mechanic opens scoped history from that archived order -> server verifies ownership first, then returns signed docProof + masked articles
     const archHistReq = fetch(`${origin}/api/repairs/archive/${archiveOrderId}/history?scope=contract`, { headers: { Cookie: mechCookie } });
+    const archHistOwnerJob = (await (await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=31`, { headers: stockHeaders })).json()).request;
+    assert.equal(archHistOwnerJob.options.customers.view, "document");
+    await completeStock(archHistOwnerJob, {
+      view: "document",
+      found: true,
+      document: {
+        documentId: archiveOrderId, documentType: "order", number: "НФ-000555", date: "2026-10-05T12:30:00",
+        status: "Завершен", cancelled: false, unposted: false, isLegalEntity: true,
+        customerId, customerName: "ООО Вектор", contractId, contractName: "ГАЗель NEXT | А111АА163",
+        mileage: 85000, vin: "X96A21R22K0001234", keySlot: 0, cashPayment: false, responsibleFio: "Механик Тест",
+        contactName: "Сергей", contactPhone: "+79990001122", comment: "Плановое ТО",
+        goods: [], works: [], goodsTotal: 0, worksTotal: 0, total: 0, paidAmount: 0, amountDue: 0, paymentStatus: "paid",
+      },
+    });
     const archHistJob = (await (await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=31`, { headers: stockHeaders })).json()).request;
     assert.equal(archHistJob.options.customers.view, "history");
     assert.equal(archHistJob.options.customers.archiveDocumentId, archiveOrderId);

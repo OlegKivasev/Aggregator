@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createBoundedAbortSignal } from "../../abort.ts";
-import { getStateFilePath, mladovConfig, supplierAuthorizationTimeoutMs, supplierMaxResponseBytes } from "../../config.ts";
-import { writeJsonStateFileAtomic } from "../../session/state-file.ts";
+import { getStateFilePath, mladovConfig, supplierAuthorizationTimeoutMs, supplierCredentialsEncryptionKey, supplierMaxResponseBytes } from "../../config.ts";
+import { readProtectedJsonStateFile, writeProtectedJsonStateFileAtomic } from "../../session/encrypted-state-file.ts";
 import type { MladovCredentials } from "../../types.ts";
 import { SupplierAuthError, SupplierIntegrationError } from "../errors.ts";
 import { siteHttpRequest, type SiteHttpResponse } from "../site-http.ts";
@@ -128,19 +128,22 @@ export function clearMladovStorageState(): void {
   }
 }
 
+const mladovStateAad = "autoservice-aggregator:mladov-storage-state:v1";
+
 function loadMladovStorageState(): StoredPlaywrightState | null {
   if (!hasMladovStorageState()) {
     return null;
   }
-  try {
-    const parsed = JSON.parse(readFileSync(storageStatePath, "utf-8")) as Partial<StoredPlaywrightState>;
-    return {
-      cookies: Array.isArray(parsed.cookies) ? parsed.cookies : [],
-      origins: Array.isArray(parsed.origins) ? parsed.origins : [],
-    };
-  } catch {
-    return null;
-  }
+  const parsed = readProtectedJsonStateFile<Partial<StoredPlaywrightState>>(
+    storageStatePath,
+    supplierCredentialsEncryptionKey,
+    mladovStateAad,
+  );
+  if (!parsed) return null;
+  return {
+    cookies: Array.isArray(parsed.cookies) ? parsed.cookies : [],
+    origins: Array.isArray(parsed.origins) ? parsed.origins : [],
+  };
 }
 
 function cookieMatchesHost(cookieDomain: string | undefined): boolean {
@@ -264,9 +267,11 @@ export function mergeMladovSetCookies(setCookieHeaders: string[], expectedGenera
 
   const nextCookies = [...byKey.values()];
   if (changed && storageStateGeneration === expectedGeneration) {
-    writeJsonStateFileAtomic(
+    writeProtectedJsonStateFileAtomic(
       storageStatePath,
       { cookies: nextCookies, origins: current.origins },
+      supplierCredentialsEncryptionKey,
+      mladovStateAad,
       () => storageStateGeneration === expectedGeneration,
     );
   }
@@ -370,7 +375,10 @@ export async function createMladovContext(browser: any, useStoredState = true, s
     locale: "ru-RU",
   };
   if (useStoredState && hasMladovStorageState()) {
-    contextOptions.storageState = storageStatePath;
+    const stored = loadMladovStorageState();
+    if (stored) {
+      contextOptions.storageState = stored;
+    }
   }
   const contextPromise: Promise<any> = browser.newContext(contextOptions);
   return waitForResource(contextPromise, signal, (context) => context.close());
@@ -384,9 +392,11 @@ export async function saveMladovStorageState(
   signal?.throwIfAborted();
   const state = await context.storageState();
   signal?.throwIfAborted();
-  writeJsonStateFileAtomic(
+  writeProtectedJsonStateFileAtomic(
     storageStatePath,
     state,
+    supplierCredentialsEncryptionKey,
+    mladovStateAad,
     () => storageStateGeneration === expectedGeneration && !signal?.aborted,
   );
 }

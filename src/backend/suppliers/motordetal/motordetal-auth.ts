@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createBoundedAbortSignal } from "../../abort.ts";
-import { getStateFilePath, motorDetalConfig, supplierMaxResponseBytes } from "../../config.ts";
-import { writeJsonStateFileAtomic } from "../../session/state-file.ts";
+import { getStateFilePath, motorDetalConfig, supplierCredentialsEncryptionKey, supplierMaxResponseBytes } from "../../config.ts";
+import { readProtectedJsonStateFile, writeProtectedJsonStateFileAtomic } from "../../session/encrypted-state-file.ts";
 import type { MotorDetalCredentials } from "../../types.ts";
 import { SupplierAuthError, SupplierIntegrationError } from "../errors.ts";
 import { readBoundedJsonResponse } from "../fetch-json.ts";
@@ -182,10 +182,14 @@ function tokenStateFromAuth(data: MotorDetalAuthData | undefined): MotorDetalTok
   return { accessToken, refreshToken };
 }
 
+const motorDetalStateAad = "autoservice-aggregator:motordetal-tokens:v1";
+
 function saveMotorDetalTokenState(state: MotorDetalTokenState, expectedGeneration: number): void {
-  writeJsonStateFileAtomic(
+  writeProtectedJsonStateFileAtomic(
     motorDetalTokenStatePath,
     state,
+    supplierCredentialsEncryptionKey,
+    motorDetalStateAad,
     () => tokenStateGeneration === expectedGeneration,
   );
 }
@@ -218,14 +222,14 @@ export function loadMotorDetalTokenState(): MotorDetalTokenState | null {
     return null;
   }
 
-  try {
-    const state = JSON.parse(readFileSync(motorDetalTokenStatePath, "utf-8")) as Partial<MotorDetalTokenState>;
-    return state.accessToken && state.refreshToken
-      ? { accessToken: state.accessToken, refreshToken: state.refreshToken }
-      : null;
-  } catch {
-    return null;
-  }
+  const state = readProtectedJsonStateFile<Partial<MotorDetalTokenState>>(
+    motorDetalTokenStatePath,
+    supplierCredentialsEncryptionKey,
+    motorDetalStateAad,
+  );
+  return state?.accessToken && state?.refreshToken
+    ? { accessToken: state.accessToken, refreshToken: state.refreshToken }
+    : null;
 }
 
 export function clearMotorDetalTokenState(): void {

@@ -128,10 +128,44 @@ export interface OperationalErrorEvent {
   diagnosticCode?: string;
 }
 
-function requiredPermission(url: URL): UserPermission | "admin" | null {
+function isBlockedCsrfMutation(request: IncomingMessage, url: URL): boolean {
+  const method = (request.method ?? "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
+  if (request.headers["sec-fetch-site"] === "cross-site") return true;
+  const origin = request.headers.origin;
+  if (typeof origin === "string" && origin.trim() !== "") {
+    const host = request.headers.host?.trim().toLowerCase();
+    try {
+      const parsedOrigin = new URL(origin);
+      if (!host || parsedOrigin.host.toLowerCase() !== host) return true;
+    } catch {
+      return true;
+    }
+  }
+  const contentType = request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
+  if (contentType) {
+    if (contentType === "application/x-www-form-urlencoded" || contentType === "multipart/form-data") return true;
+    if (contentType === "text/plain" && url.pathname !== "/api/document-locks/release" && Boolean(request.headers.cookie)) return true;
+  }
+  return false;
+}
+
+function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" | null {
   const { pathname } = url;
+  const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
   if (pathname === "/api/suppliers/sessions") return "markup";
   if (pathname === "/api/ui-preferences/theme") return "admin";
+  if (isMutation && (
+    pathname === "/api/cart/order"
+    || pathname === "/api/ui-preferences/markup"
+    || pathname === "/api/ui-preferences/supplier-priorities"
+    || pathname === "/api/ui-preferences/product-warnings"
+    || pathname === "/api/applicability/api-key"
+    || pathname === "/api/applicability/proxies"
+    || pathname.startsWith("/api/applicability/proxies/")
+    || pathname === "/api/applicability/proxy-route"
+    || pathname === "/api/applicability/proxy-usage/reset"
+  )) return "admin";
   if (pathname === "/api/repairs/statuses") return "admin";
   if (pathname === "/api/users" || pathname.startsWith("/api/vk-notifications") || pathname.startsWith("/api/notifications/vk")
     || pathname.startsWith("/api/suppliers/") && !pathname.endsWith("/sessions/validate")) return "admin";
@@ -296,12 +330,16 @@ export function createAggregatorServer({
     const integrationRequest = url.pathname.startsWith("/api/integration/1c/");
     const publicThemeRead = url.pathname === "/api/ui-preferences/theme" && request.method === "GET";
     const apiRequest = url.pathname.startsWith("/api/");
+    if (apiRequest && !integrationRequest && isBlockedCsrfMutation(request, url)) {
+      serveJson(response, 403, { message: "Межсайтовый запрос отклонён." });
+      return;
+    }
     if (auth) {
       if (await auth.serve(request, response, url)) return;
       // Keep the static application shell public so an unauthenticated browser
       // can load the login screen. Authentication is enforced for API routes.
       if (apiRequest && !integrationRequest && !publicThemeRead) {
-        authenticatedUser = auth.authorize(request, response, requiredPermission(url));
+        authenticatedUser = auth.authorize(request, response, requiredPermission(url, request.method));
         if (!authenticatedUser && auth.enabled) return;
       }
     }
