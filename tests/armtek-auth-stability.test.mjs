@@ -69,11 +69,49 @@ test("Armtek HTTP 403 HTML/WAF and non-auth JSON STATUS 403 do not throw Supplie
   clearArmtekApiAccountState();
 });
 
-test("Armtek transient 401 on ws_search/search does not disconnect when getUserVkorgList confirms credentials are valid", async (t) => {
+test("Armtek search retries flaky 401 and succeeds without disconnecting", async (t) => {
+  clearArmtekApiAccountState();
+  const { sessions } = makeArmtekSession("armtek-flaky-search-401");
+  let disconnected = false;
+  let searchAttempts = 0;
+  const adapter = new ArmtekApiAdapter();
+  const searchService = new SearchApplicationService([adapter], sessions, () => {
+    disconnected = true;
+    sessions.clearArmtekCredentials();
+    sessions.markUnauthorized("armtek");
+  });
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "1001" }] } } });
+    searchAttempts++;
+    if (searchAttempts <= 2) {
+      return Response.json({ STATUS: 401, MESSAGES: [{ TYPE: "E", TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
+    }
+    return Response.json({
+      STATUS: 200,
+      RESP: [{ PIN: "FO-014", BRAND: "FORTECH", NAME: "Фильтр масляный", PRICE: "400.06", RVALUE: "5", KEYZAK: "UFA1", STOCK_NAME: "ЦЗ Уфа" }],
+    });
+  });
+
+  const events = [];
+  await searchService.streamSearch({ article: "FO-014", suppliers: ["armtek"] }, (e) => events.push(e), new AbortController().signal);
+
+  assert.equal(searchAttempts, 3, "must retry flaky 401 on ws_search/search");
+  assert.equal(disconnected, false, "flaky 401 must not disconnect Armtek");
+  assert.equal(events.filter((e) => e.type === "result").length, 1);
+  assert.equal(events.findLast((e) => e.type === "supplier_status")?.status, "completed");
+
+  clearArmtekApiAccountState();
+});
+
+test("Armtek transient 401 on ws_search/search does not disconnect when getUserVkorgList recovers on a subsequent probe", async (t) => {
   clearArmtekApiAccountState();
   const { sessions } = makeArmtekSession("armtek-transient-401");
   let disconnected = false;
   let vkorgCalls = 0;
+  let searchCalled = false;
   const adapter = new ArmtekApiAdapter();
   const searchService = new SearchApplicationService([adapter], sessions, () => {
     disconnected = true;
@@ -85,17 +123,22 @@ test("Armtek transient 401 on ws_search/search does not disconnect when getUserV
     const method = new URL(url).pathname.split("/").at(-1);
     if (method === "getUserVkorgList") {
       vkorgCalls++;
+      // Initial config succeeds; probe #1 hits flaky 401; probe #2 confirms credentials are valid.
+      if (searchCalled && vkorgCalls === 2) {
+        return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
+      }
       return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
     }
     if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "1001" }] } } });
+    searchCalled = true;
     return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Temporary auth glitch" }] }, { status: 401 });
   });
 
   const events = [];
-  await searchService.streamSearch({ article: "2109160120000", suppliers: ["armtek"] }, (e) => events.push(e), new AbortController().signal);
+  await searchService.streamSearch({ article: "2109160120000", suppliers: ["armtek"], preserveArticleSuffix: true }, (e) => events.push(e), new AbortController().signal);
 
-  assert.ok(vkorgCalls >= 2, "must confirm auth failure via getUserVkorgList before disconnecting");
-  assert.equal(disconnected, false, "valid credentials must not be wiped on transient ws_search 401");
+  assert.ok(vkorgCalls >= 3, "must probe getUserVkorgList multiple times before disconnecting");
+  assert.equal(disconnected, false, "valid credentials must not be wiped when probe #2 succeeds");
   assert.equal(sessions.getSession("armtek").authorized, true);
   assert.equal(events.findLast((e) => e.type === "supplier_status")?.status, "error");
 
@@ -126,7 +169,7 @@ test("Armtek confirmed 401 on both ws_search/search and getUserVkorgList disconn
   });
 
   const events = [];
-  await searchService.streamSearch({ article: "2109160120000", suppliers: ["armtek"] }, (e) => events.push(e), new AbortController().signal);
+  await searchService.streamSearch({ article: "2109160120000", suppliers: ["armtek"], preserveArticleSuffix: true }, (e) => events.push(e), new AbortController().signal);
 
   assert.equal(disconnected, true, "confirmed 401 on getUserVkorgList must disconnect Armtek");
   assert.equal(sessions.getSession("armtek").authorized, false);
@@ -158,7 +201,7 @@ test("Armtek optional getStoreList returning 401/403 after successful search doe
   });
 
   const events = [];
-  await searchService.streamSearch({ article: "2109160120000", suppliers: ["armtek"] }, (e) => events.push(e), new AbortController().signal);
+  await searchService.streamSearch({ article: "2109160120000", suppliers: ["armtek"], preserveArticleSuffix: true }, (e) => events.push(e), new AbortController().signal);
 
   assert.equal(disconnected, false, "optional getStoreList failure must not disconnect Armtek");
   assert.equal(events.filter((e) => e.type === "result").length, 1);
@@ -294,7 +337,27 @@ test("verifyArmtekCredentials retries transient 502s and produces safe actionabl
   assert.equal(vkorgAttempts, 3);
   assert.equal(userInfoAttempts, 2);
 
-  // 2. HTTP 401 with password-change notice -> SupplierAuthError with safe Russian publicMessage (no retry)
+  // 2. Retries flaky 401 on getUserVkorgList / getUserInfo and succeeds on first click
+  clearArmtekApiAccountState();
+  let flaky401Vkorg = 0;
+  let flaky401Info = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") {
+      flaky401Vkorg++;
+      if (flaky401Vkorg === 1) return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
+      return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    }
+    flaky401Info++;
+    if (flaky401Info === 1) return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
+    return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "1001" }] } } });
+  });
+  const verifiedAfterFlaky401 = await verifyArmtekCredentials(credentials, new AbortController().signal, { retryDelaysMs: [0, 0, 0] });
+  assert.equal(verifiedAfterFlaky401, "Armtek account verified");
+  assert.equal(flaky401Vkorg, 2);
+  assert.equal(flaky401Info, 2);
+
+  // 3. HTTP 401 with password-change notice -> SupplierAuthError with safe Russian publicMessage (no retry)
   clearArmtekApiAccountState();
   let pwChangeAttempts = 0;
   t.mock.method(globalThis, "fetch", async () => {

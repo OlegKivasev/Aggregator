@@ -216,6 +216,10 @@ function isArmtekAuthRejectionMessage(response: ArmtekResponse<unknown>): boolea
   return Boolean(message && armtekAuthRejectionMessagePattern.test(message));
 }
 
+export function isRetryableArmtekAuthError(error: unknown): boolean {
+  return error instanceof SupplierAuthError && error.message !== "Armtek requires password change";
+}
+
 function buildArmtekAuthError(payload?: ArmtekResponse<unknown>): SupplierAuthError {
   const message = payload?.MESSAGES?.map((entry) => entry.TEXT?.trim()).filter(Boolean).join("; ") ?? "";
   if (message && armtekPasswordChangeMessagePattern.test(message)) {
@@ -618,18 +622,63 @@ function armtekResultKey(result: NormalizedSearchResult): string {
   ]);
 }
 
-async function confirmArmtekAuthRejection(credentials: ArmtekCredentials, signal: AbortSignal): Promise<boolean> {
+const armtekSearchAuthRetryDelaysMs = [150, 350, 700];
+const armtekConfirmAuthProbeDelaysMs = [150, 350];
+const armtekMaxVerifyAuthRetries = 2;
+
+async function waitRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return;
   try {
-    await requestArmtek<{ ARRAY?: ArmtekVkorgItem | ArmtekVkorgItem[] } | ArmtekVkorgItem[]>(
-      "ws_user/getUserVkorgList",
-      credentials,
-      { method: "GET", signal },
-    );
-    return false;
+    await delay(ms, undefined, { signal });
   } catch (error) {
-    signal.throwIfAborted();
-    return error instanceof SupplierAuthError;
+    if (signal?.aborted) throw signal.reason;
+    throw error;
   }
+}
+
+async function runArmtekSearchRequest<T>(
+  operation: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await operation();
+    } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      if (isRetryableArmtekAuthError(error) && attempt < armtekSearchAuthRetryDelaysMs.length) {
+        await waitRetryDelay(armtekSearchAuthRetryDelaysMs[attempt], signal);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+async function confirmArmtekAuthRejection(credentials: ArmtekCredentials, signal: AbortSignal): Promise<boolean> {
+  for (let probe = 0; probe <= armtekConfirmAuthProbeDelaysMs.length; probe++) {
+    signal.throwIfAborted();
+    try {
+      await requestArmtek<{ ARRAY?: ArmtekVkorgItem | ArmtekVkorgItem[] } | ArmtekVkorgItem[]>(
+        "ws_user/getUserVkorgList",
+        credentials,
+        { method: "GET", signal },
+      );
+      return false;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof SupplierAuthError)) {
+        return false;
+      }
+      if (!isRetryableArmtekAuthError(error)) {
+        return true;
+      }
+      if (probe < armtekConfirmAuthProbeDelaysMs.length) {
+        await waitRetryDelay(armtekConfirmAuthProbeDelaysMs[probe], signal);
+      }
+    }
+  }
+  return true;
 }
 
 async function resolveArmtekSearchError(
@@ -693,25 +742,24 @@ export async function verifyArmtekCredentials(
   invalidateArmtekApiAccountStateWrites();
   const retryDelaysMs = options?.retryDelaysMs ?? defaultArmtekVerifyRetryDelaysMs;
   const runStep = async <T>(operation: () => Promise<T>): Promise<T> => {
+    let authRetries = 0;
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       try {
         return await operation();
       } catch (error) {
         if (signal?.aborted) throw signal.reason;
+        if (isRetryableArmtekAuthError(error) && authRetries < Math.min(armtekMaxVerifyAuthRetries, retryDelaysMs.length)) {
+          await waitRetryDelay(retryDelaysMs[authRetries], signal);
+          authRetries += 1;
+          continue;
+        }
         if (error instanceof SupplierIntegrationError) {
           const canRetry = attempt < retryDelaysMs.length && !nonRetryableArmtekVerifyCodes.has(error.diagnosticCode ?? "");
           if (canRetry) {
             const retryAfterMs = getArmtekRetryAfterMs(error);
             const waitMs = retryAfterMs !== undefined ? Math.max(retryDelaysMs[attempt], retryAfterMs) : retryDelaysMs[attempt];
-            if (waitMs > 0) {
-              try {
-                await delay(waitMs, undefined, { signal });
-              } catch (delayError) {
-                if (signal?.aborted) throw signal.reason;
-                throw delayError;
-              }
-            }
+            await waitRetryDelay(waitMs, signal);
             continue;
           }
         }
@@ -787,11 +835,11 @@ export class ArmtekApiAdapter implements SupplierAdapter {
 
     let searchResponse: { ARRAY?: ArmtekSearchItem | ArmtekSearchItem[] } | ArmtekSearchItem[];
     try {
-      searchResponse = await requestArmtek("ws_search/search", credentials, {
+      searchResponse = await runArmtekSearchRequest(() => requestArmtek("ws_search/search", credentials, {
         method: "POST",
         params: buildArmtekSearchParams(resolved, article, "1", singleBrand || undefined),
         signal: searchContext.signal,
-      });
+      }), searchContext.signal);
     } catch (error) {
       throw await resolveArmtekSearchError(error, credentials, searchContext.signal, "Armtek search request failed", "armtek_search_request");
     }
@@ -830,11 +878,11 @@ export class ArmtekApiAdapter implements SupplierAdapter {
     const resolved = await resolveArmtekConfig(credentials, searchContext.signal);
     let analogResponse: { ARRAY?: ArmtekSearchItem | ArmtekSearchItem[] } | ArmtekSearchItem[];
     try {
-      analogResponse = await requestArmtek("ws_search/search", credentials, {
+      analogResponse = await runArmtekSearchRequest(() => requestArmtek("ws_search/search", credentials, {
         method: "POST",
         params: buildArmtekSearchParams(resolved, query.article.trim(), "2", query.brand.trim()),
         signal: searchContext.signal,
-      });
+      }), searchContext.signal);
     } catch (error) {
       throw await resolveArmtekSearchError(error, credentials, searchContext.signal, "Armtek analog search request failed", "armtek_analog_search_request");
     }
@@ -875,11 +923,11 @@ export class ArmtekApiAdapter implements SupplierAdapter {
     const article = query.article.trim();
     let response: { ARRAY?: ArmtekSearchItem | ArmtekSearchItem[] } | ArmtekSearchItem[];
     try {
-      response = await requestArmtek("ws_search/assortment_search", credentials, {
+      response = await runArmtekSearchRequest(() => requestArmtek("ws_search/assortment_search", credentials, {
         method: "POST",
         params: new URLSearchParams({ VKORG: resolved.vkorg, PIN: article }),
         signal: searchContext.signal,
-      });
+      }), searchContext.signal);
     } catch (error) {
       throw await resolveArmtekSearchError(error, credentials, searchContext.signal, "Armtek brand search request failed", "armtek_brand_search_request");
     }

@@ -4,7 +4,7 @@ import type { ArmtekOrderReceipt, OrderGroupResult } from "../../purchasing/orde
 import type { ArmtekCredentials } from "../../types.ts";
 import { createBoundedAbortSignal } from "../../abort.ts";
 import { SupplierIntegrationError } from "../errors.ts";
-import { getArmtekRetryAfterMs, requestArmtek, requestArmtekEnvelope, resolveArmtekConfig } from "./armtek-api-adapter.ts";
+import { getArmtekRetryAfterMs, isRetryableArmtekAuthError, requestArmtek, requestArmtekEnvelope, resolveArmtekConfig } from "./armtek-api-adapter.ts";
 import type { OrderHistory, OrderHistoryItem, OrderHistoryOrder } from "../../purchasing/order-history-contract.ts";
 import { finishOrderHistory, historyDate, historyNumber, historyText } from "../../purchasing/order-history-values.ts";
 
@@ -180,6 +180,7 @@ function applyArmtekReturn(item: OrderHistoryItem, returned: number) {
 }
 
 const defaultArmtekHistoryRetryDelaysMs = [120, 180, 250, 350, 450, 600, 750, 900, 1050, 1200, 1400];
+const maxArmtekHistoryAuthRetries = 2;
 
 function isRetryableArmtekHistoryError(error: unknown): boolean {
   return error instanceof SupplierIntegrationError
@@ -192,16 +193,24 @@ async function withArmtekHistoryRetry<T>(
   signal: AbortSignal,
   retryDelaysMs: readonly number[],
 ): Promise<T> {
+  let authRetries = 0;
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
       return await operation();
     } catch (error) {
-      if (signal.aborted || attempt >= retryDelaysMs.length || !isRetryableArmtekHistoryError(error)) {
+      if (signal.aborted) {
+        throw error;
+      }
+      const isFlakyAuth = isRetryableArmtekAuthError(error) && authRetries < Math.min(maxArmtekHistoryAuthRetries, retryDelaysMs.length);
+      const isTransientIntegration = attempt < retryDelaysMs.length && isRetryableArmtekHistoryError(error);
+      if (!isFlakyAuth && !isTransientIntegration) {
         throw error;
       }
       const retryAfterMs = getArmtekRetryAfterMs(error);
-      const waitMs = retryAfterMs !== undefined ? Math.max(retryDelaysMs[attempt], retryAfterMs) : retryDelaysMs[attempt];
+      const baseDelay = isFlakyAuth ? retryDelaysMs[authRetries] : retryDelaysMs[attempt];
+      if (isFlakyAuth) authRetries += 1;
+      const waitMs = retryAfterMs !== undefined ? Math.max(baseDelay, retryAfterMs) : baseDelay;
       if (waitMs > 0) {
         try {
           await delay(waitMs, undefined, { signal });

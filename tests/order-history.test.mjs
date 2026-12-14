@@ -670,7 +670,7 @@ test("Armtek history retries transient upstream failures across reports and sequ
 test("Armtek never retries auth errors, domain parse errors, aborts during backoff, or createOrder", async (t) => {
   const credentials = { login: "no-retry-fixture", password: "fixture" };
 
-  // 1. Auth error (HTTP 401) stops on attempt 1.
+  // 1. Persistent auth error (HTTP 401) stops after bounded flaky-401 probes (at most 3 attempts, never full 5xx loop).
   let authAttempts = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     const method = new URL(url).pathname.split("/").at(-1);
@@ -680,10 +680,24 @@ test("Armtek never retries auth errors, domain parse errors, aborts during backo
     return new Response("Unauthorized", { status: 401 });
   });
   await assert.rejects(
-    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0] }),
+    listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0, 0, 0, 0] }),
     SupplierAuthError,
   );
-  assert.equal(authAttempts, 1);
+  assert.equal(authAttempts, 3);
+
+  // 1b. Flaky single HTTP 401 recovers on retry.
+  let flakyHistoryAuthAttempts = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    flakyHistoryAuthAttempts++;
+    if (flakyHistoryAuthAttempts === 1) return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Не верный пользователь, либо пароль" }] }, { status: 401 });
+    return Response.json({ STATUS: 200, RESP: [] });
+  });
+  const recoveredHistory = await listArmtekOrderHistory(credentials, "2026-11-23", "2026-11-30", new AbortController().signal, { retryDelaysMs: [0, 0, 0] });
+  assert.equal(flakyHistoryAuthAttempts, 2);
+  assert.deepEqual(recoveredHistory.orders, []);
 
   // 2. Domain validation error (unsupported currency) is not retried.
   let parseAttempts = 0;

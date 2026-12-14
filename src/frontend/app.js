@@ -2929,7 +2929,7 @@ armtekAuthForm.addEventListener("submit", async (event) => {
   try {
     const payload = await postJson("/api/suppliers/armtek/authorize", {
       login: armtekLoginInput.value.trim(),
-      password: armtekPasswordInput.value.trim(),
+      password: armtekPasswordInput.value,
     });
     handleAuthorizeResult(payload.session, "armtek", armtekAuthFeedback, "Armtek отклонил авторизацию", updateArmtekSessionCard);
   } catch (error) {
