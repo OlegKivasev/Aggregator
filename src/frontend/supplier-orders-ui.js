@@ -5,7 +5,7 @@
 
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
-import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-2";
+import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-3";
 import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-5";
 import {
   money,
@@ -951,6 +951,81 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
 
   // --- Batch Actions (ПКМ-меню) ---
+  let batchStateBusy = false;
+
+  async function runBatchSetState(completionVariant, ids, displayLabel) {
+    ctxMenu.close();
+    closeGoodsPopover();
+    if (batchStateBusy || !ids.length) return;
+    batchStateBusy = true;
+    status.textContent = `Устанавливаем состояние «${displayLabel}»${ids.length > 1 ? ` (${ids.length})` : ""}…`;
+    status.dataset.tone = "loading";
+    try {
+      const response = await fetch(`${endpoint}/batch-state`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, completionVariant }),
+        signal: AbortSignal.timeout(65000),
+      });
+      const res = await response.json().catch(() => null);
+      if (!response.ok || !res) throw new Error(res?.message || "Не удалось изменить состояние в 1С.");
+      const updatedList = Array.isArray(res.updated) ? res.updated : [];
+      const errList = Array.isArray(res.errors) ? res.errors : [];
+      let listStructureChanged = false;
+      for (const u of updatedList) {
+        orderPreviewCache.delete(u.id);
+        const idx = loadedOrders.findIndex((x) => x.id === u.id);
+        if (idx < 0) continue;
+        const item = loadedOrders[idx];
+        item.state = u.state || displayLabel;
+        item.completed = Boolean(u.completed);
+        item.cancelled = Boolean(u.cancelled);
+        item.posted = Boolean(u.posted);
+        const dropFromView = (completionFilter === "active" && item.completed)
+          || (completionFilter === "completed" && !item.completed);
+        if (dropFromView) {
+          loadedOrders.splice(idx, 1);
+          seen.delete(u.id);
+          selectedIds.delete(u.id);
+          if (lastSelectedId === u.id) lastSelectedId = "";
+          if (activePreviewId === u.id) activePreviewId = "";
+          listStructureChanged = true;
+        } else {
+          const tr = rowById.get(u.id);
+          if (tr) {
+            updateOrderRowVisuals(tr, item);
+            const stateTd = tr.querySelector('td[data-dg-cell="state"]');
+            if (stateTd) {
+              stateTd.textContent = item.state || "В работе";
+              stateTd.title = stateTd.textContent;
+            }
+          }
+          if (activePreviewId === u.id) renderInspector(item);
+        }
+      }
+      if (listStructureChanged) {
+        renderFilteredRows();
+        syncSelectionUI();
+      }
+      if (errList.length) {
+        const firstErr = errList[0];
+        const prefix = updatedList.length ? `Обновлено: ${updatedList.length}. ` : "";
+        status.textContent = `${prefix}Ошибка (${firstErr.number || "заказ"}): ${firstErr.message}`;
+        status.dataset.tone = "error";
+      } else {
+        status.textContent = updatedList.length === 1
+          ? `Состояние «${displayLabel}» установлено.`
+          : `Состояние «${displayLabel}» установлено (${updatedList.length}).`;
+        status.dataset.tone = "success";
+      }
+    } catch (error) {
+      status.textContent = error?.message || "Не удалось изменить состояние в 1С.";
+      status.dataset.tone = "error";
+    } finally {
+      batchStateBusy = false;
+    }
+  }
+
   async function runBatchOrderAction(command, ids) {
     ctxMenu.close();
     closeGoodsPopover();
@@ -1027,10 +1102,50 @@ export function bootstrapSupplierOrders(section, productPricing) {
     const allDeleted = items.every((x) => isOrderDeleted(x));
     const canPost = items.some((x) => !isOrderPosted(x) && !isOrderDeleted(x));
     const canUnpost = items.some((x) => isOrderPosted(x));
+    const editableItems = items.filter((x) => !isOrderDeleted(x));
+    const editableIds = editableItems.map((x) => x.id);
+    const hasCompletedInSelection = editableItems.some((x) => Boolean(x.completed));
 
     const menuItems = [
       { label: "Создать", kbd: "Ins", icon: ICONS.plus, run: () => void openNewOrderTab() },
       { label: "Открыть", kbd: "F2", icon: ICONS.openDoc, disabled: items.length !== 1, run: () => void openOrderTab(order) },
+      ...(editableIds.length ? [
+        { divider: true },
+        {
+          label: `Установить состояние${editableIds.length > 1 ? ` (${editableIds.length})` : ""}`,
+          icon: ICONS.checkCircle,
+          submenuName: "supplier-order-status",
+          disabled: batchStateBusy,
+          children: [
+            ...(hasCompletedInSelection ? [
+              {
+                label: "В работе",
+                active: editableItems.length === 1 && !editableItems[0].completed,
+                disabled: batchStateBusy,
+                dataAttr: { ctxStatusAction: "active" },
+                run: () => void runBatchSetState("active", editableIds, "В работе"),
+              },
+              { divider: true },
+            ] : []),
+            {
+              label: "Завершен успешно",
+              active: editableItems.length === 1 && Boolean(editableItems[0].completed) && !editableItems[0].cancelled,
+              disabled: batchStateBusy,
+              dataAttr: { ctxStatusAction: "success" },
+              run: () => void runBatchSetState("success", editableIds, "Завершен успешно"),
+            },
+            {
+              label: "Завершен с отменой",
+              danger: true,
+              active: editableItems.length === 1 && Boolean(editableItems[0].completed) && Boolean(editableItems[0].cancelled),
+              disabled: batchStateBusy,
+              dataAttr: { ctxStatusAction: "cancelled" },
+              run: () => void runBatchSetState("cancelled", editableIds, "Завершен с отменой"),
+            },
+          ],
+        },
+      ] : []),
+      { divider: true },
       {
         label: items.length === 1
           ? (isOrderDeleted(order) ? "Снять пометку удаления" : "Пометить на удаление")

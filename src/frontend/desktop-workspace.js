@@ -26,7 +26,7 @@ import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
-} from "./supplier-orders-ui.js?v=dg-supplier-8";
+} from "./supplier-orders-ui.js?v=dg-supplier-9";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,

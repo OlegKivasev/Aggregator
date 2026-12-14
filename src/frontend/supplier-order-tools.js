@@ -1,28 +1,45 @@
 // ============================================================================
 // Supplier Orders Tools: "Выполнить проверку" (Reconciliation)
 // and "Добавить из агрегатора" (Import Aggregator Orders into 1C)
-// Built on unified 1C UI Kit (onec-ui-kit.js + documents.css)
+// Built strictly on the unified 1C UI Kit (onec-ui-kit.js + documents.css)
 // ============================================================================
 
 import {
   money,
   qtyFmt,
+  amount,
   localDay,
   formatShortDate,
   node,
   svgIcon,
   ICONS,
+  BOX_ICON_PATHS,
   createDataGridTable,
-} from "./onec-ui-kit.js?v=dg-kit-8";
+  compareGridValues,
+  createToolbarSearch,
+  createRefreshIconButton,
+  createTableSectionTabs,
+  createTableToolbar,
+  createDocHeaderGroup,
+  positionFloatingDropdown,
+  createPickerCreateProductAction,
+} from "./onec-ui-kit.js?v=dg-kit-14";
 import { orderImportPayload } from "./order-copy.js?v=dg-so-1";
+import {
+  compileHistorySearchQuery,
+  matchesHistorySearchQuery,
+  prepareHistoryOrderEntry,
+} from "./order-history-search.js?v=history-search-1";
 
-const SUPPLIER_LABELS = {
-  "part-kom": "PartKOM",
-  armtek: "Armtek",
-  "forum-auto": "Forum Auto",
-  rossko: "Rossko",
-  autopiter: "Автопитер",
-};
+const SUPPLIERS = [
+  ["part-kom", "PartKOM"],
+  ["armtek", "Armtek"],
+  ["forum-auto", "Forum Auto"],
+  ["rossko", "Rossko"],
+  ["autopiter", "Автопитер"],
+];
+
+const SUPPLIER_LABELS = Object.fromEntries(SUPPLIERS);
 
 const RECONCILE_STATUS_LABELS = {
   received: "Частично получено",
@@ -44,6 +61,12 @@ async function postJson(url, body, signal) {
   return data;
 }
 
+function parseLocaleNumber(raw) {
+  const cleaned = String(raw ?? "").replace(/\s+/g, "").replace(",", ".");
+  const val = Number(cleaned);
+  return Number.isFinite(val) ? val : NaN;
+}
+
 // ============================================================================
 // 1. "Выполнить проверку" (1C АС_ПроверитьЗаказПоставщику)
 // ============================================================================
@@ -58,17 +81,19 @@ export function openSupplierOrderReconcileDialog() {
   const toolbar = node("div", undefined, "dg-modal-toolbar");
   const fromInput = document.createElement("input");
   fromInput.type = "date";
+  fromInput.className = "dg-date-input";
   fromInput.value = localDay(-30);
   fromInput.setAttribute("aria-label", "Период с");
   const toInput = document.createElement("input");
   toInput.type = "date";
+  toInput.className = "dg-date-input";
   toInput.value = localDay(1);
   toInput.setAttribute("aria-label", "Период по");
 
-  const fromLabel = node("label", undefined, "doc-field");
-  fromLabel.append(node("span", "С"), fromInput);
-  const toLabel = node("label", undefined, "doc-field");
-  toLabel.append(node("span", "По"), toInput);
+  const fromLabel = node("label", undefined, "dg-inline-date");
+  fromLabel.append(node("span", "С", "dg-inline-date__label"), fromInput);
+  const toLabel = node("label", undefined, "dg-inline-date");
+  toLabel.append(node("span", "По", "dg-inline-date__label"), toInput);
 
   const presets = node("div", undefined, "dg-presets");
   for (const [days, label] of [[7, "7 дн."], [14, "14 дн."], [30, "30 дн."], [60, "60 дн."]]) {
@@ -203,58 +228,322 @@ export function openSupplierOrderReconcileDialog() {
 }
 
 // ============================================================================
-// 2. "Добавить из агрегатора" (1C АС_ИмпортЗаказаПоставщику)
+// Shared UI Kit Lookup Picker for Import Step 2 (Организация / Склад / З-Н / З-П)
+// ============================================================================
+function createImportLookupPicker({
+  field,
+  valueId = "",
+  valueName = "",
+  placeholder = "Найти в 1С…",
+  ariaLabel = "",
+  clearable = false,
+  onPick,
+}) {
+  const wrap = node("div", undefined, "doc-picker dg-import-picker");
+  const input = document.createElement("input");
+  input.type = "search";
+  input.className = "dg-import-picker__input";
+  input.value = valueName || "";
+  input.placeholder = placeholder;
+  input.autocomplete = "off";
+  input.maxLength = 100;
+  if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
+
+  const clearBtn = node("button", "×", "dg-import-picker__clear");
+  clearBtn.type = "button";
+  clearBtn.setAttribute("aria-label", "Очистить поле");
+  clearBtn.hidden = !clearable || !input.value;
+
+  const list = node("div", undefined, "doc-choices");
+  list.hidden = true;
+
+  let curId = valueId || "";
+  let curName = valueName || "";
+  let timer = null;
+  let pending = null;
+
+  const syncClear = () => {
+    clearBtn.hidden = !clearable || (!input.value && !curId);
+  };
+
+  const choose = (item) => {
+    clearTimeout(timer);
+    pending?.abort();
+    list.hidden = true;
+    curId = item?.id || "";
+    curName = item?.name || "";
+    input.value = curName;
+    syncClear();
+    onPick?.({ id: curId, name: curName });
+  };
+
+  const search = async () => {
+    clearTimeout(timer);
+    pending?.abort();
+    if (!wrap.isConnected) return;
+    const ctrl = pending = new AbortController();
+    list.hidden = false;
+    list.replaceChildren(node("div", "Поиск в 1С…", "dg-picker-empty"));
+    positionFloatingDropdown(list, input, { minWidth: 320, maxWidth: 560, preferredMaxHeight: 280 });
+    try {
+      const typed = input.value.trim();
+      const query = curId && typed === curName ? "" : typed;
+      const data = await postJson("/api/purchasing/documents", {
+        operation: "lookup",
+        field,
+        partyId: "",
+        query,
+        date: `${localDay(0)}T00:00:00`,
+        barcode: false,
+      }, ctrl.signal);
+      if (ctrl.signal.aborted || !wrap.isConnected) return;
+      const items = Array.isArray(data?.items) ? data.items : [];
+      if (!items.length) {
+        list.replaceChildren(node("div", "Ничего не найдено", "dg-picker-empty"));
+      } else {
+        const frag = document.createDocumentFragment();
+        for (const it of items) {
+          const btn = node("button", it.name, "btn dg-picker-option");
+          btn.type = "button";
+          btn.onmousedown = (e) => e.preventDefault();
+          btn.onclick = () => choose(it);
+          frag.append(btn);
+        }
+        list.replaceChildren(frag);
+      }
+      positionFloatingDropdown(list, input, { minWidth: 320, maxWidth: 560, preferredMaxHeight: 280 });
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        list.replaceChildren(node("div", err?.message || "Ошибка поиска в 1С", "dg-picker-empty"));
+      }
+    }
+  };
+
+  input.onfocus = () => {
+    input.select();
+    void search();
+  };
+  input.oninput = () => {
+    if (curId && input.value !== curName) {
+      curId = "";
+      curName = "";
+      onPick?.({ id: "", name: "" });
+    }
+    syncClear();
+    clearTimeout(timer);
+    timer = setTimeout(() => void search(), 220);
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Escape" && !list.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      list.hidden = true;
+    } else if (e.key === "Enter" && !list.hidden) {
+      e.preventDefault();
+      list.querySelector("button.dg-picker-option")?.click();
+    }
+  };
+  clearBtn.onmousedown = (e) => e.preventDefault();
+  clearBtn.onclick = () => {
+    choose({ id: "", name: "" });
+    input.focus();
+  };
+  list.onmousedown = (e) => e.preventDefault();
+  wrap.onfocusout = (e) => {
+    if (!wrap.contains(e.relatedTarget)) {
+      clearTimeout(timer);
+      pending?.abort();
+      list.hidden = true;
+      if (!clearable && !curId && valueId) {
+        curId = valueId;
+        curName = valueName;
+        input.value = valueName;
+      } else if (curId) {
+        input.value = curName;
+      }
+      syncClear();
+    }
+  };
+
+  wrap.append(input, clearBtn, list);
+  return {
+    el: wrap,
+    input,
+    destroy() {
+      clearTimeout(timer);
+      pending?.abort();
+    },
+  };
+}
+
+// ============================================================================
+// 2. "Добавить из агрегатора" (1C АС_ИмпортЗаказаПоставщику on Unified UI Kit)
 // ============================================================================
 export function openImportFromAggregatorDialog({ onImported } = {}) {
   const dialog = node("dialog", undefined, "dg-confirm-dialog dg-import-dialog");
+
   const head = node("header", undefined, "dg-confirm-dialog__head");
+  const titleEl = node("h3", "Добавить заказы из агрегатора в 1С", "dg-confirm-dialog__title");
   const closeBtn = node("button", "×", "dg-confirm-dialog__close");
   closeBtn.type = "button";
   closeBtn.setAttribute("aria-label", "Закрыть");
-  head.append(node("h3", "Добавить заказы из агрегатора в 1С", "dg-confirm-dialog__title"), closeBtn);
+  head.append(titleEl, closeBtn);
 
-  const toolbar = node("div", undefined, "dg-modal-toolbar");
-  const modeTabs = node("div", undefined, "dg-import-tabs");
-  const tabHistory = node("button", "Из истории заказов", "dg-import-tab is-active");
-  tabHistory.type = "button";
-  const tabJson = node("button", "Вставить JSON из буфера", "dg-import-tab");
-  tabJson.type = "button";
-  modeTabs.append(tabHistory, tabJson);
+  // --- Step 1: Supplier Folder Tabs (matching "История заказов" + JSON tab) ---
+  const tabsBar = node("nav", undefined, "dg-tabs dg-import-supplier-tabs");
+  tabsBar.setAttribute("role", "tablist");
+  tabsBar.setAttribute("aria-label", "Поставщики и источники импорта");
 
-  const histFromInput = document.createElement("input");
-  histFromInput.type = "date";
-  histFromInput.value = localDay(-14);
-  const histToInput = document.createElement("input");
-  histToInput.type = "date";
-  histToInput.value = localDay(0);
-  const loadHistBtn = node("button", "Загрузить историю", "dg-btn dg-btn--ghost");
-  loadHistBtn.type = "button";
-  const histControls = node("div", undefined, "dg-toolbar__left");
-  histControls.append(node("span", "С:"), histFromInput, node("span", "По:"), histToInput, loadHistBtn);
+  // --- Step 1: Unified Filter & Search Bar ---
+  const filterToolbar = node("div", undefined, "dg-panel-toolbar dg-import-toolbar");
+  const filterLeft = node("div", undefined, "dg-panel-toolbar__left dg-import-toolbar__left");
+  const filterRight = node("div", undefined, "dg-panel-toolbar__right dg-import-toolbar__right");
 
-  toolbar.append(modeTabs, histControls);
+  const statusSeg = node("div", undefined, "dg-segmented");
+  statusSeg.setAttribute("role", "group");
+  statusSeg.setAttribute("aria-label", "Статус переноса в 1С");
+  const statusBtns = [];
+  for (const [val, label] of [["new", "Только новые"], ["all", "Все"]]) {
+    const btn = node("button", label, "dg-segmented__btn");
+    btn.type = "button";
+    btn.dataset.value = val;
+    btn.setAttribute("aria-pressed", String(val === "new"));
+    btn.classList.toggle("is-active", val === "new");
+    statusBtns.push(btn);
+    statusSeg.append(btn);
+  }
+
+  const presetsRow = node("div", undefined, "dg-presets dg-import-presets");
+  const presetDefs = [
+    { id: "today", label: "Сегодня", days: 0 },
+    { id: "7", label: "7 дн.", days: 6 },
+    { id: "14", label: "14 дн.", days: 13 },
+    { id: "30", label: "30 дн.", days: 29 },
+    { id: "all", label: "Всё", days: null },
+  ];
+  const presetBtns = new Map();
+  for (const def of presetDefs) {
+    const btn = node("button", def.label, "dg-preset");
+    btn.type = "button";
+    btn.dataset.dgPreset = def.id;
+    presetBtns.set(def.id, btn);
+    presetsRow.append(btn);
+  }
+
+  const fromInput = document.createElement("input");
+  fromInput.type = "date";
+  fromInput.className = "dg-date-input";
+  fromInput.setAttribute("aria-label", "Период с");
+  const toInput = document.createElement("input");
+  toInput.type = "date";
+  toInput.className = "dg-date-input";
+  toInput.setAttribute("aria-label", "Период по");
+  const fromWrap = node("label", undefined, "dg-inline-date");
+  fromWrap.append(node("span", "С", "dg-inline-date__label"), fromInput);
+  const toWrap = node("label", undefined, "dg-inline-date");
+  toWrap.append(node("span", "По", "dg-inline-date__label"), toInput);
+
+  filterLeft.append(statusSeg, presetsRow, fromWrap, toWrap);
+
+  const searchCtrl = createToolbarSearch({
+    placeholder: "Номер, артикул, бренд, товар…",
+    ariaLabel: "Поиск по заказам и товарам",
+    onInput: (val) => {
+      const f = tabFilters.get(activeTab);
+      if (f) f.query = val;
+      if (step === "select" && activeTab !== "json") renderSelectTable();
+    },
+    onClear: () => {
+      const f = tabFilters.get(activeTab);
+      if (f) f.query = "";
+      if (step === "select" && activeTab !== "json") renderSelectTable();
+    },
+  });
+  const refreshBtn = createRefreshIconButton({
+    title: "Обновить историю заказов поставщика",
+    ariaLabel: "Обновить историю",
+    onClick: () => void loadActiveTab(true),
+  });
+  filterRight.append(searchCtrl.el, refreshBtn);
+  filterToolbar.append(filterLeft, filterRight);
 
   const banner = node("div", "", "dg-banner");
-  const body = node("div", undefined, "dg-modal-body");
-  const actions = node("footer", undefined, "dg-confirm-dialog__actions");
+  const body = node("div", undefined, "dg-modal-body dg-import-body");
+
+  // --- Unified Footer (Left: selection summary / back | Right: Cancel + Primary CTA) ---
+  const footer = node("footer", undefined, "dg-footer dg-import-footer");
+  const footerLeft = node("div", undefined, "dg-footer__left");
+  const countLabel = node("span", "", "dg-footer__count");
+  const selChip = node("span", undefined, "dg-footer__sel");
+  selChip.hidden = true;
+  const selCountText = node("span");
+  const selClearBtn = node("button", "Снять", "dg-footer__sel-clear");
+  selClearBtn.type = "button";
+  selChip.append(selCountText, selClearBtn);
   const backBtn = node("button", "← Назад к выбору", "dg-btn dg-btn--outline");
   backBtn.type = "button";
   backBtn.hidden = true;
+  footerLeft.append(backBtn, countLabel, selChip);
+
+  const footerRight = node("div", undefined, "dg-footer__right");
   const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
   cancelBtn.type = "button";
-  const primaryBtn = node("button", "Подобрать товары в 1С →", "dg-btn dg-btn--primary");
+  const primaryBtn = node("button", "Подобрать товары в 1С", "dg-btn dg-btn--primary");
   primaryBtn.type = "button";
-  actions.append(backBtn, cancelBtn, primaryBtn);
+  primaryBtn.disabled = true;
+  footerRight.append(cancelBtn, primaryBtn);
+  footer.append(footerLeft, footerRight);
 
-  let mode = "history"; // "history" | "json"
+  // --- Dialog State ---
   let step = "select"; // "select" | "preview"
-  let historyEntries = []; // { key, supplier, counterpartyId, counterpartyName, order, payload, imported, selected }
-  let preparedOrders = [];
-  let pendingAbort = null;
+  let activeTab = "part-kom"; // supplier id | "all" | "json"
+  let statusFilter = "new"; // "new" | "all"
+  let selectSortKey = "date";
+  let selectSortDir = "desc";
+  let mappingsBySupplier = new Map(); // supplier -> { supplier, id, name }
+  const supplierCache = new Map(); // supplier -> { periodKey, entries, loading, error, controller }
+  const selectedEntries = new Map(); // key (payload.id) -> entry
   let jsonDraft = "";
 
+  let preparedOrders = [];
+  let previewOrderIndex = 0;
+  let previewRowSearch = "";
+  let previewCleanups = [];
+  let pendingAbort = null;
+  let initAbort = null;
+
+  const defaultTabFilter = (tabId) => {
+    if (tabId === "armtek" || tabId === "autopiter") {
+      return { from: localDay(-29), to: localDay(0), query: "" };
+    }
+    if (tabId === "all") {
+      return { from: localDay(-13), to: localDay(0), query: "" };
+    }
+    return { from: "", to: "", query: "" };
+  };
+  const tabFilters = new Map([
+    ...SUPPLIERS.map(([id]) => [id, defaultTabFilter(id)]),
+    ["all", defaultTabFilter("all")],
+  ]);
+
+  const setBanner = (msg, tone = "") => {
+    banner.textContent = msg || "";
+    if (tone) banner.dataset.tone = tone;
+    else delete banner.dataset.tone;
+  };
+
+  const cleanupPreview = () => {
+    for (const fn of previewCleanups) {
+      try { fn(); } catch { /* ignore */ }
+    }
+    previewCleanups = [];
+  };
+
   const finish = () => {
+    initAbort?.abort();
     pendingAbort?.abort();
+    for (const st of supplierCache.values()) st.controller?.abort();
+    cleanupPreview();
     if (dialog.open) dialog.close();
     dialog.remove();
   };
@@ -263,191 +552,1068 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
   dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
   dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
 
-  const setBanner = (msg, tone = "") => {
-    banner.textContent = msg || "";
-    if (tone) banner.dataset.tone = tone;
-    else delete banner.dataset.tone;
+  const orderTotalSum = (ord) => amount((ord.items || []).reduce((acc, it) => (
+    acc + amount((Number(it.price) || 0) * (Number(it.quantity) || 0))
+  ), 0));
+
+  const formatOrderItemsPreview = (order) => {
+    const items = Array.isArray(order?.items) ? order.items : [];
+    const shown = items.slice(0, 2).map((it) => {
+      const part = [it.brand, it.article].filter(Boolean).join(" ");
+      const title = it.title ? ` — ${it.title}` : "";
+      const text = `${part}${title}`.trim();
+      const short = text.length > 58 ? `${text.slice(0, 57)}…` : text;
+      return `${short} (${qtyFmt.format(it.quantity)} шт.)`;
+    }).join("; ");
+    return items.length > 2 ? `${shown} + ещё ${items.length - 2}` : shown;
   };
 
-  function renderSelectStep() {
-    step = "select";
-    toolbar.hidden = false;
-    backBtn.hidden = true;
-    histControls.hidden = mode !== "history";
-    tabHistory.classList.toggle("is-active", mode === "history");
-    tabJson.classList.toggle("is-active", mode === "json");
-    primaryBtn.textContent = "Подобрать товары в 1С →";
+  const formatOrderItemsTooltip = (order) => (order?.items || []).map((it) => (
+    `${[it.brand, it.article].filter(Boolean).join(" ")} · ${it.title || "Без названия"} — ${qtyFmt.format(it.quantity)} шт. × ${it.price !== null && it.price !== undefined ? `${money.format(it.price)} ₽` : "—"}`
+  )).join("\n");
 
-    if (mode === "json") {
-      const wrap = node("div", undefined, "dg-import-json-wrap");
-      const hint = node("div", "Вставьте JSON заказа (скопированный кнопкой «В 1С» из истории заказов) или нажмите «Вставить из буфера».", "dg-inspector__empty");
-      const pasteBtn = node("button", "Вставить из буфера обмена", "dg-btn dg-btn--outline");
-      pasteBtn.type = "button";
-      pasteBtn.style.width = "fit-content";
-      const area = document.createElement("textarea");
-      area.className = "dg-import-json-area";
-      area.placeholder = '{"format":"aggregator.supplier-order", ...}';
-      area.value = jsonDraft;
-      area.oninput = () => { jsonDraft = area.value; primaryBtn.disabled = !jsonDraft.trim(); };
-      pasteBtn.onclick = async () => {
-        try {
-          const text = await navigator.clipboard.readText();
-          area.value = jsonDraft = text || "";
-          primaryBtn.disabled = !jsonDraft.trim();
-        } catch {
-          setBanner("Браузер не дал доступ к буферу — вставьте текст через Ctrl+V.", "error");
-        }
-      };
-      primaryBtn.disabled = !jsonDraft.trim();
-      wrap.append(hint, pasteBtn, area);
-      body.replaceChildren(wrap);
-      return;
+  const getTabSelectedCount = (tabId) => {
+    if (tabId === "all") return selectedEntries.size;
+    let n = 0;
+    for (const entry of selectedEntries.values()) {
+      if (entry.supplier === tabId) n += 1;
     }
+    return n;
+  };
 
-    if (!historyEntries.length) {
-      primaryBtn.disabled = true;
-      body.replaceChildren(node("div", "Заказы за выбранный период не найдены или не настроены привязки поставщиков к контрагентам 1С.", "dg-related-state"));
-      return;
-    }
-
-    const { tableEl, tbody } = createDataGridTable("supplier-orders-import-select", [
-      { key: "sel", label: "✓", width: 38, align: "center", resizable: false },
-      { key: "supplier", label: "Поставщик", width: 190 },
-      { key: "date", label: "Дата", width: 100 },
-      { key: "number", label: "Номер заказа", width: 145 },
-      { key: "items", label: "Позиции" },
-      { key: "sum", label: "Сумма", width: 112, align: "right" },
-      { key: "status", label: "В 1С", width: 104, align: "center" },
-    ]);
+  const renderTabsBar = () => {
     const frag = document.createDocumentFragment();
-    const updatePrimary = () => {
-      const count = historyEntries.filter((e) => e.selected && !e.imported).length;
-      primaryBtn.disabled = count === 0;
-      primaryBtn.textContent = count > 0 ? `Подобрать товары в 1С (${count}) →` : "Подобрать товары в 1С →";
+    const views = [...SUPPLIERS, ["all", "Все поставщики"]];
+    for (const [id, label] of views) {
+      const isMapped = id === "all" ? mappingsBySupplier.size > 0 : mappingsBySupplier.has(id);
+      const btn = node("button", undefined, `dg-tab${!isMapped ? " is-disabled" : ""}`);
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.dataset.importTab = id;
+      btn.setAttribute("aria-pressed", String(activeTab === id));
+      btn.setAttribute("aria-selected", String(activeTab === id));
+      btn.disabled = !isMapped;
+      if (!isMapped) {
+        btn.title = id === "all"
+          ? "Привяжите хотя бы одного поставщика к контрагенту 1С"
+          : "Привяжите этого поставщика к контрагенту 1С в настройках";
+      }
+      btn.append(node("span", label));
+      const selN = getTabSelectedCount(id);
+      if (selN > 0 && id !== "all") {
+        btn.append(node("span", String(selN), "dg-import-tab-count"));
+      }
+      btn.onclick = () => {
+        if (activeTab === id) return;
+        activeTab = id;
+        setBanner("");
+        syncStep1Controls();
+        void loadActiveTab(false);
+      };
+      frag.append(btn);
+    }
+
+    const spacer = node("div", undefined, "dg-import-tabs-spacer");
+    const jsonBtn = node("button", undefined, "dg-tab dg-import-json-tab");
+    jsonBtn.type = "button";
+    jsonBtn.setAttribute("role", "tab");
+    jsonBtn.dataset.importTab = "json";
+    jsonBtn.setAttribute("aria-pressed", String(activeTab === "json"));
+    jsonBtn.setAttribute("aria-selected", String(activeTab === "json"));
+    jsonBtn.append(svgIcon(ICONS.paste, "dg-tab__icon"), node("span", "JSON из буфера"));
+    jsonBtn.onclick = () => {
+      if (activeTab === "json") return;
+      activeTab = "json";
+      setBanner("");
+      syncStep1Controls();
+      renderJsonStep();
     };
-    for (const entry of historyEntries) {
-      const tr = node("tr", undefined, "dg-row");
+    frag.append(spacer, jsonBtn);
+    tabsBar.replaceChildren(frag);
+  };
+
+  const syncPresetHighlight = () => {
+    const f = tabFilters.get(activeTab);
+    if (!f) return;
+    const today = localDay(0);
+    let matched = "";
+    if (!f.from && !f.to) matched = "all";
+    else if (f.from === today && f.to === today) matched = "today";
+    else if (f.from === localDay(-6) && f.to === today) matched = "7";
+    else if (f.from === localDay(-13) && f.to === today) matched = "14";
+    else if (f.from === localDay(-29) && f.to === today) matched = "30";
+    for (const [id, btn] of presetBtns) {
+      const on = id === matched;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+  };
+
+  const syncStep1Controls = () => {
+    tabsBar.hidden = false;
+    filterToolbar.hidden = activeTab === "json";
+    backBtn.hidden = true;
+    titleEl.textContent = "Добавить заказы из агрегатора в 1С";
+    renderTabsBar();
+
+    if (activeTab !== "json") {
+      const f = tabFilters.get(activeTab) || defaultTabFilter(activeTab);
+      fromInput.value = f.from;
+      toInput.value = f.to;
+      searchCtrl.setValue(f.query);
+      for (const btn of statusBtns) {
+        const on = btn.dataset.value === statusFilter;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      }
+      syncPresetHighlight();
+    }
+    syncStep1Footer();
+  };
+
+  const syncStep1Footer = (shownCount = null) => {
+    if (step !== "select") return;
+    if (activeTab === "json") {
+      countLabel.textContent = "Режим вставки JSON из буфера";
+      selChip.hidden = true;
+      primaryBtn.disabled = !jsonDraft.trim();
+      primaryBtn.textContent = "Подобрать товары в 1С";
+      return;
+    }
+    if (shownCount !== null) {
+      countLabel.textContent = `Показано заказов: ${shownCount.toLocaleString("ru-RU")}`;
+    }
+    const selCount = selectedEntries.size;
+    if (selCount > 0) {
+      let totalSum = 0;
+      for (const e of selectedEntries.values()) totalSum += e.sum;
+      selChip.hidden = false;
+      selCountText.textContent = `Выбрано: ${selCount} · ${money.format(totalSum)} ₽`;
+      primaryBtn.disabled = false;
+      primaryBtn.textContent = `Подобрать товары в 1С (${selCount})`;
+    } else {
+      selChip.hidden = true;
+      primaryBtn.disabled = true;
+      primaryBtn.textContent = "Подобрать товары в 1С";
+    }
+    renderTabsBar();
+  };
+
+  const fetchSupplierHistory = async (supplierId, fromVal, toVal, force = false) => {
+    const mapping = mappingsBySupplier.get(supplierId);
+    if (!mapping) return;
+    const needsRange = supplierId === "armtek" || supplierId === "autopiter";
+    let start = fromVal;
+    let end = toVal;
+    if (needsRange) {
+      end = end || localDay(0);
+      start = start || localDay(-29);
+      const diffDays = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
+      if (diffDays < 0) {
+        supplierCache.set(supplierId, {
+          periodKey: `${start}|${end}`,
+          entries: [],
+          loading: false,
+          error: "Дата начала периода не может быть позже даты окончания.",
+          controller: null,
+        });
+        return;
+      }
+      if (diffDays > 92) {
+        supplierCache.set(supplierId, {
+          periodKey: `${start}|${end}`,
+          entries: [],
+          loading: false,
+          error: `Для ${SUPPLIER_LABELS[supplierId]} выберите период не более 93 дней.`,
+          controller: null,
+        });
+        return;
+      }
+    }
+    const periodKey = needsRange ? `${start}|${end}` : "all";
+    const existing = supplierCache.get(supplierId);
+    if (!force && existing && existing.periodKey === periodKey && (existing.loading || !existing.error)) {
+      return;
+    }
+    existing?.controller?.abort();
+    const ctrl = new AbortController();
+    const state = { periodKey, entries: null, loading: true, error: "", controller: ctrl };
+    supplierCache.set(supplierId, state);
+    if (step === "select" && (activeTab === supplierId || activeTab === "all")) {
+      renderSelectTable();
+    }
+
+    try {
+      const qs = new URLSearchParams();
+      if (needsRange) {
+        qs.set("from", start);
+        qs.set("to", end);
+      }
+      const res = await fetch(`/api/order-history/${supplierId}${qs.size ? `?${qs}` : ""}`, { signal: ctrl.signal });
+      const data = await res.json().catch(() => null);
+      if (ctrl.signal.aborted || supplierCache.get(supplierId) !== state) return;
+      if (!res.ok || !Array.isArray(data?.orders)) {
+        throw new Error(data?.message || `Не удалось загрузить историю ${SUPPLIER_LABELS[supplierId]}.`);
+      }
+
+      const validOrders = data.orders.filter((o) => Array.isArray(o.items) && o.items.length > 0);
+      const built = await Promise.all(validOrders.map(async (order) => {
+        const payload = await orderImportPayload(order, supplierId, mapping.id);
+        const searchEntry = prepareHistoryOrderEntry(order, supplierId, SUPPLIER_LABELS[supplierId] || supplierId, Boolean(data.limited));
+        const sumVal = order.items.reduce((acc, it) => acc + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+        return {
+          key: payload.id,
+          supplier: supplierId,
+          supplierLabel: SUPPLIER_LABELS[supplierId] || supplierId,
+          counterpartyId: mapping.id,
+          counterpartyName: mapping.name,
+          order,
+          payload,
+          searchEntry,
+          orderDay: searchEntry.orderDay || "",
+          dateKey: searchEntry.dateKey || "",
+          sum: amount(sumVal),
+          previewText: formatOrderItemsPreview(order),
+          previewTooltip: formatOrderItemsTooltip(order),
+          imported: false,
+        };
+      }));
+      if (ctrl.signal.aborted || supplierCache.get(supplierId) !== state) return;
+
+      const deduped = [];
+      const seenKeys = new Set();
+      for (const item of built) {
+        if (seenKeys.has(item.key)) continue;
+        seenKeys.add(item.key);
+        deduped.push(item);
+      }
+
+      if (deduped.length) {
+        const chk = await postJson(
+          "/api/order-history/imported-orders/check",
+          { ids: deduped.map((x) => x.key) },
+          ctrl.signal,
+        ).catch(() => null);
+        const importedSet = new Set(Array.isArray(chk?.importedIds) ? chk.importedIds : []);
+        for (const item of deduped) {
+          item.imported = importedSet.has(item.key);
+          if (item.imported && selectedEntries.has(item.key)) {
+            selectedEntries.delete(item.key);
+          }
+        }
+      }
+      if (ctrl.signal.aborted || supplierCache.get(supplierId) !== state) return;
+      state.entries = deduped;
+      state.loading = false;
+      state.error = "";
+    } catch (error) {
+      if (ctrl.signal.aborted || supplierCache.get(supplierId) !== state) return;
+      state.entries = [];
+      state.loading = false;
+      state.error = error?.message || `Ошибка загрузки ${SUPPLIER_LABELS[supplierId]}.`;
+    } finally {
+      if (supplierCache.get(supplierId) === state) {
+        state.controller = null;
+        if (step === "select" && (activeTab === supplierId || activeTab === "all")) {
+          renderSelectTable();
+        }
+      }
+    }
+  };
+
+  const loadActiveTab = async (force = false) => {
+    if (activeTab === "json") {
+      renderJsonStep();
+      return;
+    }
+    const f = tabFilters.get(activeTab) || defaultTabFilter(activeTab);
+    if (f.from && f.to && f.from > f.to) {
+      setBanner("Дата начала периода не должна быть позже даты окончания.", "error");
+      renderSelectTable();
+      return;
+    }
+    setBanner("");
+    const targets = activeTab === "all"
+      ? SUPPLIERS.map(([id]) => id).filter((id) => mappingsBySupplier.has(id))
+      : [activeTab];
+    refreshBtn.disabled = true;
+    await Promise.allSettled(targets.map((id) => fetchSupplierHistory(id, f.from, f.to, force)));
+    refreshBtn.disabled = false;
+    if (step === "select" && activeTab !== "json") renderSelectTable();
+  };
+
+  const renderJsonStep = () => {
+    const wrap = node("div", undefined, "dg-import-json-wrap");
+    const hint = node(
+      "div",
+      "Вставьте JSON заказа, скопированный кнопкой «В 1С» из истории заказов, или нажмите «Вставить из буфера обмена».",
+      "dg-import-json-hint",
+    );
+    const bar = node("div", undefined, "dg-import-json-bar");
+    const pasteBtn = node("button", undefined, "dg-btn dg-btn--outline");
+    pasteBtn.type = "button";
+    pasteBtn.append(svgIcon(ICONS.paste, "dg-btn__icon"), node("span", "Вставить из буфера обмена"));
+    const clearJsonBtn = node("button", "Очистить", "dg-btn dg-btn--ghost");
+    clearJsonBtn.type = "button";
+    clearJsonBtn.hidden = !jsonDraft;
+    bar.append(pasteBtn, clearJsonBtn);
+
+    const area = document.createElement("textarea");
+    area.className = "dg-import-json-area";
+    area.placeholder = '{"format":"aggregator.supplier-order", ...}';
+    area.value = jsonDraft;
+    area.oninput = () => {
+      jsonDraft = area.value;
+      clearJsonBtn.hidden = !jsonDraft;
+      syncStep1Footer();
+    };
+    pasteBtn.onclick = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        area.value = jsonDraft = text || "";
+        clearJsonBtn.hidden = !jsonDraft;
+        setBanner("");
+        syncStep1Footer();
+      } catch {
+        setBanner("Браузер не дал доступ к буферу — вставьте текст через Ctrl+V.", "error");
+      }
+    };
+    clearJsonBtn.onclick = () => {
+      area.value = jsonDraft = "";
+      clearJsonBtn.hidden = true;
+      setBanner("");
+      syncStep1Footer();
+      area.focus();
+    };
+    wrap.append(hint, bar, area);
+    body.replaceChildren(wrap);
+    syncStep1Footer();
+  };
+
+  const getFilteredEntriesForCurrentTab = () => {
+    const f = tabFilters.get(activeTab) || defaultTabFilter(activeTab);
+    const compiled = compileHistorySearchQuery(f.query);
+    const sources = activeTab === "all"
+      ? SUPPLIERS.map(([id]) => id).filter((id) => mappingsBySupplier.has(id))
+      : [activeTab];
+
+    const loadingNames = [];
+    const errorMsgs = [];
+    const matched = [];
+    let totalRaw = 0;
+
+    for (const sid of sources) {
+      const st = supplierCache.get(sid);
+      if (!st || st.loading) {
+        loadingNames.push(SUPPLIER_LABELS[sid] || sid);
+        continue;
+      }
+      if (st.error) errorMsgs.push(`${SUPPLIER_LABELS[sid]}: ${st.error}`);
+      const list = Array.isArray(st.entries) ? st.entries : [];
+      totalRaw += list.length;
+      for (const entry of list) {
+        if (statusFilter === "new" && entry.imported) continue;
+        if (f.from && entry.orderDay && entry.orderDay < f.from) continue;
+        if (f.to && entry.orderDay && entry.orderDay > f.to) continue;
+        if (compiled && !matchesHistorySearchQuery(entry.searchEntry, compiled)) continue;
+        matched.push(entry);
+      }
+    }
+
+    matched.sort((a, b) => {
+      const valOf = (e) => {
+        if (selectSortKey === "supplier") return `${e.supplierLabel} ${e.counterpartyName}`;
+        if (selectSortKey === "date") return e.dateKey;
+        if (selectSortKey === "number") return e.order.number || "";
+        if (selectSortKey === "sum") return e.sum;
+        if (selectSortKey === "status") return e.imported ? 1 : 0;
+        return e.dateKey;
+      };
+      return compareGridValues(valOf(a), valOf(b), selectSortDir);
+    });
+
+    return { matched, loadingNames, errorMsgs, totalRaw };
+  };
+
+  const renderSelectTable = () => {
+    if (step !== "select" || activeTab === "json") return;
+    if (!mappingsBySupplier.size) {
+      countLabel.textContent = "Показано заказов: 0";
+      body.replaceChildren(
+        node("div", "Настройте соответствие поставщиков и контрагентов 1С в настройках истории заказов.", "dg-related-state is-error"),
+      );
+      syncStep1Footer(0);
+      return;
+    }
+
+    const { matched, loadingNames, errorMsgs, totalRaw } = getFilteredEntriesForCurrentTab();
+    if (errorMsgs.length) setBanner(errorMsgs.join(" · "), "error");
+    else if (banner.dataset.tone === "error" && !(tabFilters.get(activeTab)?.from > tabFilters.get(activeTab)?.to)) setBanner("");
+
+    if (loadingNames.length && !matched.length) {
+      body.replaceChildren(node("div", `Загружаем историю заказов: ${loadingNames.join(", ")}…`, "dg-related-state"));
+      syncStep1Footer(0);
+      return;
+    }
+
+    if (!matched.length) {
+      const emptyMsg = totalRaw > 0
+        ? (statusFilter === "new"
+          ? "Новых заказов по выбранным фильтрам нет. Переключите на «Все» или измените период/поиск."
+          : "По выбранным фильтрам заказы не найдены.")
+        : "Заказов за выбранный период не найдено.";
+      body.replaceChildren(node("div", emptyMsg, "dg-related-state"));
+      syncStep1Footer(0);
+      return;
+    }
+
+    const showSupplierCol = activeTab === "all";
+    const columns = [
+      { key: "sel", label: "", width: 38, align: "center", resizable: false },
+      ...(showSupplierCol ? [{ key: "supplier", label: "Поставщик", width: 196, sortable: true }] : []),
+      { key: "date", label: "Дата", width: 98, sortable: true, defaultSortDir: "desc" },
+      { key: "number", label: "Номер заказа", width: 146, sortable: true },
+      { key: "items", label: "Позиции", minWidth: 280 },
+      { key: "sum", label: "Сумма", width: 118, align: "right", sortable: true },
+      { key: "status", label: "В 1С", width: 100, align: "center", sortable: true },
+    ];
+
+    const { tableEl, tbody } = createDataGridTable("supplier-orders-import-select-v2", columns, "", {
+      sortKey: selectSortKey,
+      sortDirection: selectSortDir,
+      onSort: (key, dir) => {
+        selectSortKey = key;
+        selectSortDir = dir;
+        renderSelectTable();
+      },
+    });
+
+    // Header checkbox selects/deselects ONLY currently visible unimported orders
+    const visibleNew = matched.filter((e) => !e.imported);
+    const allVisibleSelected = visibleNew.length > 0 && visibleNew.every((e) => selectedEntries.has(e.key));
+    const someVisibleSelected = visibleNew.some((e) => selectedEntries.has(e.key));
+    const headChkTh = tableEl.querySelector('thead th[data-dg-col="sel"]');
+    if (headChkTh) {
+      const headChk = document.createElement("input");
+      headChk.type = "checkbox";
+      headChk.className = "dg-checkbox";
+      headChk.checked = allVisibleSelected;
+      headChk.indeterminate = !allVisibleSelected && someVisibleSelected;
+      headChk.disabled = visibleNew.length === 0;
+      headChk.title = "Выбрать или снять все показанные новые заказы";
+      headChk.setAttribute("aria-label", "Выбрать все показанные новые заказы");
+      headChk.onchange = () => {
+        if (headChk.checked) {
+          for (const e of visibleNew) selectedEntries.set(e.key, e);
+        } else {
+          for (const e of visibleNew) selectedEntries.delete(e.key);
+        }
+        renderSelectTable();
+      };
+      headChkTh.replaceChildren(headChk);
+    }
+
+    const rowMap = new Map();
+    const frag = document.createDocumentFragment();
+    for (const entry of matched) {
+      const isSelected = !entry.imported && selectedEntries.has(entry.key);
+      const tr = node("tr", undefined, `dg-row${isSelected ? " is-selected" : ""}${entry.imported ? " is-imported" : ""}`);
+      tr.dataset.importKey = entry.key;
+
       const chkTd = node("td", undefined, "dg-align-center");
       const chk = document.createElement("input");
       chk.type = "checkbox";
-      chk.checked = entry.selected && !entry.imported;
+      chk.className = "dg-checkbox";
+      chk.checked = isSelected;
       chk.disabled = entry.imported;
-      chk.onchange = () => { entry.selected = chk.checked; updatePrimary(); };
+      chk.setAttribute("aria-label", `Выбрать заказ № ${entry.order.number}`);
       chkTd.append(chk);
 
-      const sumVal = entry.order.items.reduce((acc, it) => acc + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
-      const previewText = entry.order.items.slice(0, 2).map((it) => `${it.article} (${it.quantity} шт.)`).join(", ")
-        + (entry.order.items.length > 2 ? ` + ещё ${entry.order.items.length - 2}` : "");
+      const cells = [chkTd];
+      if (showSupplierCol) {
+        const supTd = node("td", `${entry.supplierLabel} · ${entry.counterpartyName}`, "dg-col-party");
+        supTd.title = `${entry.supplierLabel} · ${entry.counterpartyName}`;
+        cells.push(supTd);
+      }
+      const dateTd = node("td", formatShortDate(entry.order.date), "dg-col-date");
+      dateTd.title = entry.order.date || "";
+      const numTd = node("td", entry.order.number || "—", "dg-col-number");
+      numTd.title = entry.order.number || "";
+      const itemsTd = node("td", entry.previewText, "dg-import-items-cell");
+      itemsTd.title = entry.previewTooltip;
+      const sumTd = node("td", `${money.format(entry.sum)} ₽`, "dg-col-total dg-align-right");
       const statusTd = node("td", undefined, "dg-align-center");
       statusTd.append(node("span", entry.imported ? "Уже в 1С" : "Новый", `dg-import-badge ${entry.imported ? "is-done" : "is-new"}`));
 
-      tr.append(
-        chkTd,
-        node("td", `${SUPPLIER_LABELS[entry.supplier] || entry.supplier} · ${entry.counterpartyName}`),
-        node("td", formatShortDate(entry.order.date)),
-        node("td", entry.order.number || "—"),
-        node("td", previewText),
-        node("td", `${money.format(sumVal)} ₽`, "dg-align-right"),
-        statusTd,
-      );
-      tr.onclick = (e) => {
-        if (e.target.tagName === "INPUT" || entry.imported) return;
-        chk.checked = !chk.checked;
-        entry.selected = chk.checked;
-        updatePrimary();
-      };
+      cells.push(dateTd, numTd, itemsTd, sumTd, statusTd);
+      tr.append(...cells);
+      rowMap.set(entry.key, { entry, tr, chk });
       frag.append(tr);
     }
     tbody.append(frag);
-    body.replaceChildren(tableEl);
-    updatePrimary();
-  }
 
-  async function loadAggregatorHistory() {
-    pendingAbort?.abort();
-    const ctrl = pendingAbort = new AbortController();
-    loadHistBtn.disabled = true;
-    primaryBtn.disabled = true;
-    setBanner("Загружаем историю заказов поставщиков из агрегатора…", "loading");
-    body.replaceChildren(node("div", "Загрузка истории заказов…", "dg-related-state"));
-    try {
-      const cpRes = await fetch("/api/purchasing/supplier-orders/counterparties", { signal: ctrl.signal });
-      const cpJson = await cpRes.json().catch(() => null);
-      if (!cpRes.ok) throw new Error(cpJson?.message || "Не удалось получить привязки контрагентов.");
-      const mappings = Array.isArray(cpJson?.counterparties) ? cpJson.counterparties : [];
-      if (!mappings.length) {
-        historyEntries = [];
-        setBanner("Настройте соответствие поставщиков и контрагентов 1С в настройках истории заказов.", "error");
-        renderSelectStep();
-        return;
-      }
-
-      const from = histFromInput.value;
-      const to = histToInput.value;
-      const results = await Promise.allSettled(mappings.map(async (m) => {
-        const qs = new URLSearchParams();
-        if (m.supplier === "armtek" || m.supplier === "autopiter") {
-          if (from) qs.set("from", from);
-          if (to) qs.set("to", to);
-        }
-        const res = await fetch(`/api/order-history/${m.supplier}${qs.size ? `?${qs}` : ""}`, { signal: ctrl.signal });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !Array.isArray(data?.orders)) return [];
-        const filtered = data.orders.filter((o) => {
-          const day = (o.date || "").slice(0, 10);
-          if (from && day && day < from) return false;
-          if (to && day && day > to) return false;
-          return Array.isArray(o.items) && o.items.length > 0;
-        });
-        return Promise.all(filtered.map(async (order) => {
-          const payload = await orderImportPayload(order, m.supplier, m.id);
-          return {
-            key: payload.id,
-            supplier: m.supplier,
-            counterpartyId: m.id,
-            counterpartyName: m.name,
-            order,
-            payload,
-            imported: false,
-            selected: false,
-          };
-        }));
-      }));
-      if (ctrl.signal.aborted) return;
-
-      const flat = [];
-      const seenIds = new Set();
-      for (const r of results) {
-        if (r.status !== "fulfilled") continue;
-        for (const item of r.value) {
-          if (seenIds.has(item.key)) continue;
-          seenIds.add(item.key);
-          flat.push(item);
+    const toggleEntry = (key, nextChecked) => {
+      const rec = rowMap.get(key);
+      if (!rec || rec.entry.imported) return;
+      if (nextChecked) selectedEntries.set(key, rec.entry);
+      else selectedEntries.delete(key);
+      rec.chk.checked = nextChecked;
+      rec.tr.classList.toggle("is-selected", nextChecked);
+      if (headChkTh) {
+        const h = headChkTh.querySelector("input");
+        if (h) {
+          const allSel = visibleNew.length > 0 && visibleNew.every((e) => selectedEntries.has(e.key));
+          const someSel = visibleNew.some((e) => selectedEntries.has(e.key));
+          h.checked = allSel;
+          h.indeterminate = !allSel && someSel;
         }
       }
-      flat.sort((a, b) => (b.order.date || "").localeCompare(a.order.date || ""));
+      syncStep1Footer(matched.length);
+    };
 
-      if (flat.length) {
-        const chkRes = await postJson("/api/order-history/imported-orders/check", { ids: flat.map((x) => x.key) }, ctrl.signal).catch(() => null);
-        const importedSet = new Set(Array.isArray(chkRes?.importedIds) ? chkRes.importedIds : []);
-        for (const entry of flat) {
-          entry.imported = importedSet.has(entry.key);
-          entry.selected = !entry.imported;
-        }
-      }
-      historyEntries = flat;
-      setBanner("");
-      renderSelectStep();
-    } catch (error) {
-      if (!ctrl.signal.aborted) {
-        setBanner(error?.message || "Не удалось загрузить историю заказов.", "error");
-        body.replaceChildren(node("div", error?.message || "Ошибка загрузки.", "dg-related-state is-error"));
-      }
-    } finally {
-      if (pendingAbort === ctrl) pendingAbort = null;
-      loadHistBtn.disabled = false;
+    // Delegated listeners on tbody (0 per-row listeners)
+    tbody.addEventListener("change", (e) => {
+      const chk = e.target.closest("input[type='checkbox']");
+      if (!chk) return;
+      const tr = chk.closest("tr[data-import-key]");
+      if (tr) toggleEntry(tr.dataset.importKey, chk.checked);
+    });
+    tbody.addEventListener("click", (e) => {
+      if (e.target.closest("input")) return;
+      const tr = e.target.closest("tr[data-import-key]");
+      if (!tr) return;
+      const rec = rowMap.get(tr.dataset.importKey);
+      if (!rec || rec.entry.imported) return;
+      toggleEntry(rec.entry.key, !selectedEntries.has(rec.entry.key));
+    });
+
+    const wrap = document.createDocumentFragment();
+    if (loadingNames.length) {
+      wrap.append(node("div", `Дозагружаем: ${loadingNames.join(", ")}…`, "dg-modal-summary"));
     }
-  }
+    wrap.append(tableEl);
+    body.replaceChildren(wrap);
+    syncStep1Footer(matched.length);
+  };
+
+  // ============================================================================
+  // Step 2: 1C-Style "Импорт заказа поставщику" Review & Edit (Click-to-edit)
+  // ============================================================================
+  const syncPreviewFooter = () => {
+    if (step !== "preview") return;
+    const n = preparedOrders.length;
+    const grandTotal = preparedOrders.reduce((acc, ord) => acc + orderTotalSum(ord), 0);
+    countLabel.textContent = n > 1
+      ? `Заказов к переносу: ${n} · Всего: ${money.format(grandTotal)} ₽`
+      : `Итого по заказу: ${money.format(grandTotal)} ₽`;
+    selChip.hidden = true;
+    primaryBtn.disabled = n === 0;
+    primaryBtn.textContent = n > 1 ? `Создать и провести в 1С (${n})` : "Создать и провести в 1С";
+  };
+
+  const renderPreviewStep = () => {
+    step = "preview";
+    cleanupPreview();
+    tabsBar.hidden = true;
+    filterToolbar.hidden = true;
+    backBtn.hidden = false;
+
+    if (!preparedOrders.length) {
+      titleEl.textContent = "Импорт заказа поставщику";
+      body.replaceChildren(node("div", "Все выбранные заказы уже созданы в 1С.", "dg-related-state"));
+      syncPreviewFooter();
+      return;
+    }
+
+    if (previewOrderIndex < 0 || previewOrderIndex >= preparedOrders.length) {
+      previewOrderIndex = 0;
+    }
+    const ord = preparedOrders[previewOrderIndex];
+    ord.customerOrderId = ord.customerOrderId || "";
+    ord.customerOrderLabel = ord.customerOrderLabel || "";
+    ord.organizationId = ord.organizationId || "";
+    ord.organization = ord.organization || "";
+    ord.warehouseId = ord.warehouseId || "";
+    ord.warehouse = ord.warehouse || "";
+
+    const supName = SUPPLIER_LABELS[ord.supplier] || ord.counterpartyName || ord.supplier || "Поставщик";
+    const ordNum = ord.sourceOrderNumber || ord.number || "—";
+    titleEl.textContent = preparedOrders.length > 1
+      ? `Заказ ${previewOrderIndex + 1} из ${preparedOrders.length} · ${supName} · ${ordNum} — Импорт заказа поставщику`
+      : `Заказ · ${supName} · ${ordNum} — Импорт заказа поставщику`;
+
+    const shell = node("div", undefined, "dg-import-preview-shell");
+
+    // Multi-order switcher bar (when >1 order selected)
+    if (preparedOrders.length > 1) {
+      const navBar = node("div", undefined, "dg-import-order-nav");
+      const prevBtn = node("button", "◀ Предыдущий", "dg-btn dg-btn--outline");
+      prevBtn.type = "button";
+      prevBtn.disabled = previewOrderIndex <= 0;
+      prevBtn.onclick = () => { previewOrderIndex -= 1; previewRowSearch = ""; renderPreviewStep(); };
+
+      const pillsWrap = node("div", undefined, "dg-import-order-pills");
+      preparedOrders.forEach((o, idx) => {
+        const sName = SUPPLIER_LABELS[o.supplier] || o.supplier || "";
+        const pill = node("button", undefined, `dg-import-order-pill${idx === previewOrderIndex ? " is-active" : ""}`);
+        pill.type = "button";
+        const foundN = (o.items || []).filter((x) => x.found).length;
+        const totN = (o.items || []).length;
+        pill.append(
+          node("span", `${idx + 1}. ${sName} · ${o.sourceOrderNumber || o.number}`),
+          node("span", `${foundN}/${totN}`, "dg-import-order-pill__meta"),
+        );
+        pill.onclick = () => {
+          if (idx === previewOrderIndex) return;
+          previewOrderIndex = idx;
+          previewRowSearch = "";
+          renderPreviewStep();
+        };
+        pillsWrap.append(pill);
+      });
+
+      const nextBtn = node("button", "Следующий ▶", "dg-btn dg-btn--outline");
+      nextBtn.type = "button";
+      nextBtn.disabled = previewOrderIndex >= preparedOrders.length - 1;
+      nextBtn.onclick = () => { previewOrderIndex += 1; previewRowSearch = ""; renderPreviewStep(); };
+
+      navBar.append(prevBtn, pillsWrap, nextBtn);
+      shell.append(navBar);
+    }
+
+    // --- Semantic Header Groups ("Реквизиты заказа" + "Заказ покупателя и итог") ---
+    const headerWrap = node("div", undefined, "dg-doc-header dg-import-preview-header");
+    const groupsRow = node("div", undefined, "dg-doc-header-groups dg-import-header-groups");
+
+    const makeFieldRow = (labelText, controlEl, extraClass = "") => {
+      const f = node("div", undefined, `dg-field${extraClass ? ` ${extraClass}` : ""}`);
+      f.append(node("span", labelText, "dg-field__label"), controlEl);
+      return f;
+    };
+
+    const orgPicker = createImportLookupPicker({
+      field: "organizationId",
+      valueId: ord.organizationId,
+      valueName: ord.organization,
+      placeholder: "Организация по умолчанию в 1С",
+      ariaLabel: "Организация",
+      onPick: ({ id, name }) => {
+        ord.organizationId = id;
+        ord.organization = name;
+      },
+    });
+    const whPicker = createImportLookupPicker({
+      field: "warehouseId",
+      valueId: ord.warehouseId,
+      valueName: ord.warehouse,
+      placeholder: "Основной склад в 1С",
+      ariaLabel: "Склад",
+      onPick: ({ id, name }) => {
+        ord.warehouseId = id;
+        ord.warehouse = name;
+      },
+    });
+    const customerOrderPicker = createImportLookupPicker({
+      field: "supplierOrderId",
+      valueId: ord.customerOrderId,
+      valueName: ord.customerOrderLabel,
+      placeholder: "Введите госномер автомобиля, номер или покупателя",
+      ariaLabel: "Заказ покупателя",
+      clearable: true,
+      onPick: ({ id, name }) => {
+        ord.customerOrderId = id;
+        ord.customerOrderLabel = name;
+      },
+    });
+    previewCleanups.push(() => orgPicker.destroy(), () => whPicker.destroy(), () => customerOrderPicker.destroy());
+
+    const cpReadonly = node("div", ord.counterpartyName || supName, "dg-field__readonly");
+    cpReadonly.title = ord.counterpartyName || supName;
+
+    const reqGroup = createDocHeaderGroup({
+      title: "Реквизиты заказа",
+      fields: [
+        makeFieldRow("Организация", orgPicker.el),
+        makeFieldRow("Контрагент", cpReadonly),
+        makeFieldRow("Склад", whPicker.el, "dg-field--span2"),
+      ],
+    });
+
+    const summaryStatsEl = node("div", undefined, "dg-import-summary-metrics");
+    const updateOrderSummary = () => {
+      const items = ord.items || [];
+      const total = orderTotalSum(ord);
+      const foundCount = items.filter((it) => it.found).length;
+      const readyCount = items.filter((it) => (it.name || it.matchedName || it.title || "").trim().length > 0 && Number(it.quantity) > 0).length;
+      const sumMetric = node("div", undefined, "dg-import-metric");
+      sumMetric.append(node("span", "Итого", "dg-import-metric__label"), node("strong", `${money.format(total)} ₽`, "dg-import-metric__value"));
+      const matchMetric = node("div", undefined, "dg-import-metric");
+      matchMetric.append(
+        node("span", "Подбор в 1С", "dg-import-metric__label"),
+        node("span", `Готово ${readyCount} из ${items.length} · в 1С найдено ${foundCount}`, "dg-import-metric__sub"),
+      );
+      const nodes = [sumMetric, matchMetric];
+      if (ord.fixedReturnDays > 0) {
+        const retMetric = node("div", undefined, "dg-import-metric");
+        retMetric.append(
+          node("span", "Возврат поставщику", "dg-import-metric__label"),
+          node("span", `Фикс. ${ord.fixedReturnDays} дн.`, "dg-import-metric__sub"),
+        );
+        nodes.push(retMetric);
+      }
+      summaryStatsEl.replaceChildren(...nodes);
+      sectionTabs.tabs.get("goods")?.setLabel(`Товары (${items.length})`);
+      sectionTabs.tabs.get("goods")?.setSum(`${money.format(total)} ₽`);
+      syncPreviewFooter();
+    };
+
+    const linkGroup = createDocHeaderGroup({
+      title: "Заказ покупателя и итог",
+      fields: [
+        makeFieldRow("Заказ покупателя", customerOrderPicker.el, "dg-field--span2"),
+        makeFieldRow("Сводка", summaryStatsEl, "dg-field--span2"),
+      ],
+    });
+
+    groupsRow.append(reqGroup.el, linkGroup.el);
+    headerWrap.append(groupsRow);
+    shell.append(headerWrap);
+
+    // --- Tabular Section (.dg-doc-section: Tabs + Toolbar + Click-to-Edit Table) ---
+    const docSection = node("div", undefined, "dg-doc-section dg-import-doc-section");
+    const sectionTabs = createTableSectionTabs([
+      {
+        id: "goods",
+        label: `Товары (${(ord.items || []).length})`,
+        icon: BOX_ICON_PATHS,
+        active: true,
+        sumText: `${money.format(orderTotalSum(ord))} ₽`,
+      },
+    ]);
+
+    const rowHint = node(
+      "span",
+      "Клик по ячейке для редактирования · по «Наименованию» можно подобрать карточку в 1С",
+      "dg-import-edit-hint",
+    );
+    const rowSearchCtrl = createToolbarSearch({
+      placeholder: "Поиск по строкам заказа…",
+      ariaLabel: "Поиск по строкам заказа",
+      onInput: (val) => {
+        previewRowSearch = val;
+        renderPreviewRows();
+      },
+      onClear: () => {
+        previewRowSearch = "";
+        renderPreviewRows();
+      },
+    });
+    rowSearchCtrl.setValue(previewRowSearch);
+
+    const tableToolbar = createTableToolbar({
+      left: [rowHint],
+      right: [rowSearchCtrl.el],
+    });
+
+    const { tableEl, tbody } = createDataGridTable("supplier-orders-import-preview-v2", [
+      { key: "match", label: "Статус", width: 92, align: "center" },
+      { key: "name", label: "Наименование", minWidth: 260 },
+      { key: "article", label: "Артикул", width: 132 },
+      { key: "brand", label: "Бренд", width: 100 },
+      { key: "price", label: "Цена", width: 96, align: "right" },
+      { key: "qty", label: "Кол-во", width: 72, align: "right" },
+      { key: "sum", label: "Сумма", width: 104, align: "right" },
+      { key: "deliv", label: "Поставка", width: 112 },
+      { key: "ret", label: "В-т, дн.", width: 76, align: "right" },
+    ], "dg-table--editor");
+
+    const tableScroll = node("div", undefined, "dg-scroll dg-doc-scroll dg-import-preview-scroll");
+    tableScroll.append(tableEl);
+    docSection.append(sectionTabs.el, tableToolbar.el, tableScroll);
+    shell.append(docSection);
+
+    // Inline click-to-edit helpers (strictly per docs/onec-documents-ui.md Section 4)
+    const openNameInlineEditor = (td, tr, item) => {
+      if (td.dataset.editing === "1") return;
+      td.dataset.editing = "1";
+      const wrap = node("div", undefined, "doc-picker dg-cell-picker");
+      const inp = document.createElement("input");
+      inp.type = "search";
+      inp.className = "dg-cell-input dg-cell-input--name";
+      inp.value = item.name || item.matchedName || item.title || "";
+      inp.placeholder = "Название нового товара или поиск в 1С…";
+      inp.autocomplete = "off";
+      const list = node("div", undefined, "doc-choices");
+      list.hidden = true;
+
+      let timer = null;
+      let pending = null;
+      let finished = false;
+
+      const finishEdit = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        pending?.abort();
+        delete td.dataset.editing;
+        renderSingleRow(tr, item);
+        updateOrderSummary();
+      };
+
+      const pickProduct = (prod) => {
+        item.productId = prod.id;
+        item.matchedName = prod.name;
+        item.name = prod.name;
+        item.found = true;
+        finishEdit();
+      };
+
+      const searchProducts = async () => {
+        clearTimeout(timer);
+        pending?.abort();
+        const q = inp.value.trim();
+        const ctrl = pending = new AbortController();
+        list.hidden = false;
+        list.replaceChildren(node("div", "Поиск номенклатуры в 1С…", "dg-picker-empty"));
+        positionFloatingDropdown(list, inp, { minWidth: 380, maxWidth: 600, preferredMaxHeight: 280 });
+        try {
+          const data = await postJson("/api/purchasing/documents", {
+            operation: "lookup",
+            field: "productId",
+            partyId: "",
+            query: q || item.article || "",
+            date: `${localDay(0)}T00:00:00`,
+            barcode: false,
+          }, ctrl.signal);
+          if (ctrl.signal.aborted || finished) return;
+          const items = Array.isArray(data?.items) ? data.items : [];
+          const ordered = [...items].sort((a, b) => ((typeof a?.stock === "number" && a.stock > 0) ? 0 : 1) - ((typeof b?.stock === "number" && b.stock > 0) ? 0 : 1));
+          const rendered = ordered.map((p) => {
+            const btn = node("button", undefined, "btn dg-picker-option");
+            btn.type = "button";
+            const main = node("span", undefined, "dg-picker-option__main");
+            main.append(node("span", p.name, "dg-picker-option__name"));
+            if (p.article) main.append(node("span", `Арт. ${p.article}`, "dg-picker-option__meta"));
+            btn.append(main);
+            if (typeof p.stock === "number") {
+              btn.append(node(
+                "span",
+                p.stock > 0 ? `Ост.: ${qtyFmt.format(p.stock)}` : "Нет",
+                p.stock > 0 ? "dg-picker-option__stock is-in" : "dg-picker-option__stock is-out",
+              ));
+            }
+            btn.onmousedown = (e) => e.preventDefault();
+            btn.onclick = () => pickProduct(p);
+            return btn;
+          });
+          if (!rendered.length) rendered.push(node("div", "Карточка в 1С не найдена — создастся с указанным названием", "dg-picker-empty"));
+          const createAction = createPickerCreateProductAction({
+            query: q,
+            trigger: inp,
+            onBeforeOpen: () => { list.hidden = true; },
+            onPick: (created) => pickProduct(created),
+          });
+          if (createAction) rendered.push(createAction);
+          list.replaceChildren(...rendered);
+          positionFloatingDropdown(list, inp, { minWidth: 380, maxWidth: 600, preferredMaxHeight: 280 });
+        } catch (err) {
+          if (!ctrl.signal.aborted && !finished) {
+            list.replaceChildren(node("div", err?.message || "Ошибка поиска", "dg-picker-empty"));
+          }
+        }
+      };
+
+      inp.oninput = () => {
+        item.name = inp.value;
+        if (item.found && inp.value.trim() !== (item.matchedName || "").trim()) {
+          item.productId = "";
+          item.found = false;
+        }
+        clearTimeout(timer);
+        timer = setTimeout(() => void searchProducts(), 240);
+      };
+      inp.onkeydown = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finishEdit();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          finishEdit();
+        }
+      };
+      list.onmousedown = (e) => e.preventDefault();
+      wrap.onfocusout = (e) => {
+        if (!wrap.contains(e.relatedTarget)) finishEdit();
+      };
+      wrap.append(inp, list);
+      td.replaceChildren(wrap);
+      inp.focus();
+      inp.select();
+      void searchProducts();
+    };
+
+    const openNumericInlineEditor = (td, tr, item, field) => {
+      if (td.dataset.editing === "1") return;
+      if (field === "ret" && ord.fixedReturnDays > 0) return;
+      td.dataset.editing = "1";
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.inputMode = field === "ret" ? "numeric" : "decimal";
+      inp.className = "dg-cell-input dg-align-right";
+      const curVal = field === "price" ? Number(item.price || 0)
+        : field === "qty" ? Number(item.quantity || 1)
+          : field === "sum" ? amount((Number(item.price) || 0) * (Number(item.quantity) || 0))
+            : Number(item.returnDays ?? 14);
+      inp.value = String(curVal);
+
+      let committed = false;
+      const commit = (apply) => {
+        if (committed) return;
+        committed = true;
+        delete td.dataset.editing;
+        if (apply) {
+          const parsed = parseLocaleNumber(inp.value);
+          if (Number.isFinite(parsed)) {
+            if (field === "price" && parsed >= 0) {
+              item.price = amount(parsed);
+            } else if (field === "qty" && parsed > 0) {
+              item.quantity = Math.round(parsed * 1000) / 1000;
+            } else if (field === "sum" && parsed >= 0) {
+              const q = Number(item.quantity) || 1;
+              item.price = q > 0 ? amount(parsed / q) : 0;
+            } else if (field === "ret" && parsed >= 0) {
+              item.returnDays = Math.min(9999, Math.max(0, Math.trunc(parsed)));
+            }
+          }
+        }
+        renderSingleRow(tr, item);
+        updateOrderSummary();
+      };
+
+      inp.onkeydown = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(true); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commit(false); }
+      };
+      inp.onblur = () => commit(true);
+      td.replaceChildren(inp);
+      inp.focus();
+      inp.select();
+    };
+
+    const openDateInlineEditor = (td, tr, item) => {
+      if (td.dataset.editing === "1") return;
+      td.dataset.editing = "1";
+      const inp = document.createElement("input");
+      inp.type = "date";
+      inp.className = "dg-cell-input dg-date-input";
+      inp.value = item.deliveryDate || localDay(0);
+      let committed = false;
+      const commit = (apply) => {
+        if (committed) return;
+        committed = true;
+        delete td.dataset.editing;
+        if (apply && inp.value) item.deliveryDate = inp.value;
+        renderSingleRow(tr, item);
+      };
+      inp.onkeydown = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(true); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commit(false); }
+      };
+      inp.onchange = () => commit(true);
+      inp.onblur = () => commit(true);
+      td.replaceChildren(inp);
+      inp.focus();
+    };
+
+    const renderSingleRow = (tr, item) => {
+      item.name = item.name || item.matchedName || item.title || "";
+      tr.className = `dg-row${item.found ? " dg-import-row--found" : ""}`;
+      const rowSum = amount((Number(item.price) || 0) * (Number(item.quantity) || 0));
+
+      const statusTd = node("td", undefined, "dg-align-center");
+      statusTd.dataset.editCol = "match";
+      statusTd.append(node("span", item.found ? "В 1С" : "Новый", `dg-import-badge ${item.found ? "is-found" : "is-new"}`));
+
+      const nameTd = node("td", item.name || "—", "dg-cell-editable");
+      nameTd.dataset.editCol = "name";
+      nameTd.title = item.found
+        ? `${item.name} (найдено в 1С — кликните для замены)`
+        : `${item.name} (создастся новый товар — кликните для изменения или подбора)`;
+
+      const artTd = node("td", item.article || "—", "dg-col-article");
+      artTd.title = item.article || "";
+
+      const brandTd = node("td", item.brand || "—");
+      brandTd.title = item.brand || "";
+
+      const priceTd = node("td", money.format(Number(item.price) || 0), "dg-align-right dg-cell-editable");
+      priceTd.dataset.editCol = "price";
+      priceTd.title = "Кликните для изменения цены";
+
+      const qtyTd = node("td", qtyFmt.format(Number(item.quantity) || 0), "dg-align-right dg-cell-editable");
+      qtyTd.dataset.editCol = "qty";
+      qtyTd.title = "Кликните для изменения количества";
+
+      const sumTd = node("td", money.format(rowSum), "dg-align-right dg-col-total dg-cell-editable");
+      sumTd.dataset.editCol = "sum";
+      sumTd.title = "Кликните для изменения суммы (пересчитает цену)";
+
+      const delivTd = node("td", formatShortDate(item.deliveryDate || localDay(0)), "dg-col-date dg-cell-editable");
+      delivTd.dataset.editCol = "deliv";
+      delivTd.title = "Кликните для изменения даты поступления";
+
+      const retVal = ord.fixedReturnDays > 0 ? ord.fixedReturnDays : (item.returnDays ?? 14);
+      const retTd = node("td", String(retVal), `dg-align-right${ord.fixedReturnDays > 0 ? "" : " dg-cell-editable"}`);
+      retTd.dataset.editCol = "ret";
+      retTd.title = ord.fixedReturnDays > 0
+        ? `Фиксированный срок возврата поставщика: ${ord.fixedReturnDays} дн.`
+        : "Кликните для изменения дней на возврат";
+
+      tr.replaceChildren(statusTd, nameTd, artTd, brandTd, priceTd, qtyTd, sumTd, delivTd, retTd);
+    };
+
+    const rowItemMap = new WeakMap();
+    const renderPreviewRows = () => {
+      const q = previewRowSearch.trim().toLocaleLowerCase("ru-RU");
+      const items = ord.items || [];
+      const filtered = q
+        ? items.filter((it) => `${it.name || it.matchedName || it.title || ""} ${it.article || ""} ${it.brand || ""}`.toLocaleLowerCase("ru-RU").includes(q))
+        : items;
+      const frag = document.createDocumentFragment();
+      for (const item of filtered) {
+        const tr = node("tr");
+        rowItemMap.set(tr, item);
+        renderSingleRow(tr, item);
+        frag.append(tr);
+      }
+      if (!filtered.length) {
+        const emptyTr = node("tr");
+        const td = node("td", "По запросу строки не найдены.", "dg-related-state");
+        td.colSpan = 9;
+        emptyTr.append(td);
+        frag.append(emptyTr);
+      }
+      tbody.replaceChildren(frag);
+    };
+
+    // Delegated click-to-edit on tbody
+    tbody.addEventListener("click", (e) => {
+      const td = e.target.closest("td[data-edit-col]");
+      if (!td || td.dataset.editing === "1") return;
+      const tr = td.closest("tr");
+      const item = tr && rowItemMap.get(tr);
+      if (!item) return;
+      const col = td.dataset.editCol;
+      if (col === "name") openNameInlineEditor(td, tr, item);
+      else if (col === "price" || col === "qty" || col === "sum" || col === "ret") openNumericInlineEditor(td, tr, item, col);
+      else if (col === "deliv") openDateInlineEditor(td, tr, item);
+    });
+
+    body.replaceChildren(shell);
+    renderPreviewRows();
+    updateOrderSummary();
+  };
 
   function parseJsonOrders(rawText) {
     let parsed;
@@ -460,155 +1626,18 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
     throw new Error("Вставленный текст не содержит маркер заказа агрегатора.");
   }
 
-  function renderPreviewStep() {
-    step = "preview";
-    toolbar.hidden = true;
-    backBtn.hidden = false;
-    primaryBtn.textContent = `Создать и провести в 1С (${preparedOrders.length})`;
-    primaryBtn.disabled = preparedOrders.length === 0;
-
-    if (!preparedOrders.length) {
-      body.replaceChildren(node("div", "Все выбранные заказы уже созданы в 1С.", "dg-related-state"));
-      return;
-    }
-
-    const frag = document.createDocumentFragment();
-    for (const ord of preparedOrders) {
-      ord.customerOrderId = ord.customerOrderId || "";
-      ord.customerOrderLabel = ord.customerOrderLabel || "";
-      const card = node("section", undefined, "dg-import-order-card");
-      const cardHead = node("div", undefined, "dg-import-order-card__head");
-      const titleWrap = node("div");
-      titleWrap.append(
-        node("strong", `${ord.counterpartyName || ord.supplier} · № ${ord.sourceOrderNumber || ord.number}`),
-        ...(ord.fixedReturnDays > 0 ? [node("span", ` (возврат фикс.: ${ord.fixedReturnDays} дн.)`, "dg-inspector__empty")] : []),
-      );
-
-      // Customer Order / Work Order picker for linking & blue price auto-transfer
-      const orderPickWrap = node("div", undefined, "doc-picker");
-      orderPickWrap.style.minWidth = "270px";
-      const orderInput = document.createElement("input");
-      orderInput.type = "search";
-      orderInput.placeholder = "Привязать к З-Н / заказу покупателя (необязательно)";
-      orderInput.value = ord.customerOrderLabel;
-      const orderList = node("div", undefined, "doc-choices");
-      orderList.hidden = true;
-      let pickTimer = null;
-      const searchOrders = async () => {
-        orderList.hidden = false;
-        orderList.textContent = "Поиск…";
-        try {
-          const data = await postJson("/api/purchasing/documents", {
-            operation: "lookup",
-            field: "supplierOrderId",
-            partyId: "",
-            query: orderInput.value.trim(),
-            date: `${localDay(0)}T00:00:00`,
-            barcode: false,
-          });
-          const items = Array.isArray(data?.items) ? data.items : [];
-          orderList.replaceChildren(...items.map((it) => {
-            const btn = node("button", it.name, "btn");
-            btn.type = "button";
-            btn.onmousedown = (e) => e.preventDefault();
-            btn.onclick = () => {
-              ord.customerOrderId = it.id;
-              ord.customerOrderLabel = it.name;
-              orderInput.value = it.name;
-              orderList.hidden = true;
-            };
-            return btn;
-          }));
-          if (!items.length) orderList.textContent = "Незавершённые заказы не найдены";
-        } catch (err) {
-          orderList.textContent = err?.message || "Ошибка поиска";
-        }
-      };
-      orderInput.onfocus = () => void searchOrders();
-      orderInput.oninput = () => {
-        ord.customerOrderId = "";
-        ord.customerOrderLabel = "";
-        clearTimeout(pickTimer);
-        pickTimer = setTimeout(() => void searchOrders(), 250);
-      };
-      orderPickWrap.onfocusout = (e) => { if (!orderPickWrap.contains(e.relatedTarget)) orderList.hidden = true; };
-      orderPickWrap.append(orderInput, orderList);
-
-      cardHead.append(titleWrap, orderPickWrap);
-
-      const { tableEl, tbody } = createDataGridTable("supplier-orders-import-preview", [
-        { key: "match", label: "Номенклатура 1С", width: 112 },
-        { key: "name", label: "Наименование" },
-        { key: "article", label: "Артикул", width: 116 },
-        { key: "brand", label: "Бренд", width: 92 },
-        { key: "qty", label: "Кол-во", width: 66, align: "right" },
-        { key: "price", label: "Цена", width: 88, align: "right" },
-        { key: "ret", label: "В-т", width: 58, align: "right" },
-        { key: "deliv", label: "Поступление", width: 114 },
-      ]);
-      for (const item of ord.items || []) {
-        item.name = item.matchedName || item.title || "";
-        const tr = node("tr");
-        const badgeTd = node("td");
-        badgeTd.append(node("span", item.found ? "Найден в 1С" : "Создастся", `dg-import-badge ${item.found ? "is-found" : "is-new"}`));
-
-        const nameTd = node("td");
-        const nameInp = document.createElement("input");
-        nameInp.type = "text";
-        nameInp.value = item.name;
-        nameInp.style.width = "100%";
-        nameInp.disabled = Boolean(item.found);
-        nameInp.oninput = () => { item.name = nameInp.value; };
-        nameTd.append(nameInp);
-
-        const retTd = node("td", undefined, "dg-align-right");
-        const retInp = document.createElement("input");
-        retInp.type = "number";
-        retInp.min = "0";
-        retInp.max = "9999";
-        retInp.value = String(item.returnDays ?? 14);
-        retInp.disabled = ord.fixedReturnDays > 0;
-        retInp.style.width = "50px";
-        retInp.oninput = () => { item.returnDays = Math.max(0, Math.trunc(Number(retInp.value) || 0)); };
-        retTd.append(retInp);
-
-        const dateTd = node("td");
-        const dateInp = document.createElement("input");
-        dateInp.type = "date";
-        dateInp.value = item.deliveryDate || localDay(0);
-        dateInp.oninput = () => { item.deliveryDate = dateInp.value; };
-        dateTd.append(dateInp);
-
-        tr.append(
-          badgeTd,
-          nameTd,
-          node("td", item.article || "—"),
-          node("td", item.brand || "—"),
-          node("td", qtyFmt.format(item.quantity), "dg-align-right"),
-          node("td", money.format(item.price || 0), "dg-align-right"),
-          retTd,
-          dateTd,
-        );
-        tbody.append(tr);
-      }
-      card.append(cardHead, tableEl);
-      frag.append(card);
-    }
-    body.replaceChildren(frag);
-  }
-
   async function runPrepare() {
     let ordersToSend;
     try {
-      ordersToSend = mode === "json"
+      ordersToSend = activeTab === "json"
         ? parseJsonOrders(jsonDraft.trim())
-        : historyEntries.filter((e) => e.selected && !e.imported).map((e) => e.payload);
+        : [...selectedEntries.values()].filter((e) => !e.imported).map((e) => e.payload);
     } catch (err) {
       setBanner(err.message, "error");
       return;
     }
     if (!ordersToSend.length) {
-      setBanner("Выберите хотя бы один заказ для переноса.", "error");
+      setBanner("Выберите хотя бы один заказ для переноса в 1С.", "error");
       return;
     }
     pendingAbort?.abort();
@@ -635,14 +1664,30 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
         })),
       }, ctrl.signal);
       if (ctrl.signal.aborted) return;
-      preparedOrders = Array.isArray(res.orders) ? res.orders : [];
+      const defOrgId = res.organizationId || "";
+      const defOrg = res.organization || "";
+      const defWhId = res.warehouseId || "";
+      const defWh = res.warehouse || "";
+      preparedOrders = (Array.isArray(res.orders) ? res.orders : []).map((ord) => ({
+        ...ord,
+        organizationId: ord.organizationId || defOrgId,
+        organization: ord.organization || defOrg,
+        warehouseId: ord.warehouseId || defWhId,
+        warehouse: ord.warehouse || defWh,
+        items: (ord.items || []).map((it) => ({
+          ...it,
+          name: it.matchedName || it.title || "",
+        })),
+      }));
+      previewOrderIndex = 0;
+      previewRowSearch = "";
       const skipped = Array.isArray(res.alreadyCreatedIds) ? res.alreadyCreatedIds.length : 0;
       setBanner(skipped > 0 ? `Пропущено уже созданных в 1С заказов: ${skipped}.` : "", skipped > 0 ? "success" : "");
       renderPreviewStep();
     } catch (error) {
       if (!ctrl.signal.aborted) {
         setBanner(error?.message || "Не удалось подготовить импорт в 1С.", "error");
-        primaryBtn.disabled = false;
+        syncStep1Footer();
       }
     } finally {
       if (pendingAbort === ctrl) pendingAbort = null;
@@ -664,6 +1709,8 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
           supplier: ord.supplier || "",
           counterpartyId: ord.counterpartyId,
           customerOrderId: ord.customerOrderId || "",
+          ...(ord.organizationId ? { organizationId: ord.organizationId } : {}),
+          ...(ord.warehouseId ? { warehouseId: ord.warehouseId } : {}),
           items: (ord.items || []).map((it) => ({
             article: it.article,
             brand: it.brand || "",
@@ -678,10 +1725,8 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
         })),
       }, ctrl.signal);
       if (ctrl.signal.aborted) return;
-      const createdCount = Array.isArray(res.created) ? res.created.length : 0;
       onImported?.({ created: res.created || [], alreadyExistedCount: res.alreadyExistedCount || 0 });
       finish();
-      if (createdCount === 0 && res.alreadyExistedCount > 0) return;
     } catch (error) {
       if (!ctrl.signal.aborted) {
         setBanner(error?.message || "Не удалось создать заказы в 1С.", "error");
@@ -692,17 +1737,100 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
     }
   }
 
-  tabHistory.onclick = () => { if (mode !== "history") { mode = "history"; renderSelectStep(); } };
-  tabJson.onclick = () => { if (mode !== "json") { mode = "json"; renderSelectStep(); } };
-  loadHistBtn.onclick = () => void loadAggregatorHistory();
-  backBtn.onclick = () => { setBanner(""); renderSelectStep(); };
+  // --- Wire Step 1 & Footer Controls ---
+  for (const btn of statusBtns) {
+    btn.onclick = () => {
+      const val = btn.dataset.value || "new";
+      if (statusFilter === val) return;
+      statusFilter = val;
+      for (const b of statusBtns) {
+        const on = b.dataset.value === statusFilter;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", String(on));
+      }
+      if (step === "select" && activeTab !== "json") renderSelectTable();
+    };
+  }
+
+  for (const def of presetDefs) {
+    presetBtns.get(def.id).onclick = () => {
+      const f = tabFilters.get(activeTab);
+      if (!f) return;
+      const needsRange = activeTab === "armtek" || activeTab === "autopiter";
+      if (def.days === null) {
+        f.from = needsRange ? localDay(-89) : "";
+        f.to = needsRange ? localDay(0) : "";
+      } else {
+        f.from = localDay(-def.days);
+        f.to = localDay(0);
+      }
+      fromInput.value = f.from;
+      toInput.value = f.to;
+      syncPresetHighlight();
+      void loadActiveTab(false);
+    };
+  }
+
+  const onPeriodInputChange = () => {
+    const f = tabFilters.get(activeTab);
+    if (!f) return;
+    f.from = fromInput.value;
+    f.to = toInput.value;
+    syncPresetHighlight();
+    void loadActiveTab(false);
+  };
+  fromInput.onchange = onPeriodInputChange;
+  toInput.onchange = onPeriodInputChange;
+
+  selClearBtn.onclick = () => {
+    selectedEntries.clear();
+    if (step === "select" && activeTab !== "json") renderSelectTable();
+  };
+
+  backBtn.onclick = () => {
+    step = "select";
+    cleanupPreview();
+    setBanner("");
+    syncStep1Controls();
+    if (activeTab === "json") renderJsonStep();
+    else renderSelectTable();
+  };
+
   primaryBtn.onclick = () => {
     if (step === "select") void runPrepare();
     else void runCommit();
   };
 
-  dialog.append(head, toolbar, banner, body, actions);
+  // --- Mount & Bootstrap Counterparties + First Active Supplier ---
+  dialog.append(head, tabsBar, filterToolbar, banner, body, footer);
   document.body.append(dialog);
   dialog.showModal();
-  void loadAggregatorHistory();
+
+  const init = async () => {
+    initAbort = new AbortController();
+    body.replaceChildren(node("div", "Загружаем список привязанных поставщиков…", "dg-related-state"));
+    try {
+      const res = await fetch("/api/purchasing/supplier-orders/counterparties", { signal: initAbort.signal });
+      const data = await res.json().catch(() => null);
+      if (initAbort.signal.aborted) return;
+      if (!res.ok) throw new Error(data?.message || "Не удалось получить привязки контрагентов.");
+      const list = Array.isArray(data?.counterparties) ? data.counterparties : [];
+      mappingsBySupplier = new Map(list.map((m) => [m.supplier, m]));
+      const firstMapped = SUPPLIERS.find(([id]) => mappingsBySupplier.has(id))?.[0];
+      activeTab = firstMapped || "json";
+      syncStep1Controls();
+      if (activeTab === "json") {
+        setBanner("Настройте привязку поставщиков к контрагентам 1С в настройках или вставьте JSON вручную.", "error");
+        renderJsonStep();
+      } else {
+        await loadActiveTab(false);
+      }
+    } catch (error) {
+      if (!initAbort.signal.aborted) {
+        setBanner(error?.message || "Не удалось загрузить привязки поставщиков.", "error");
+        body.replaceChildren(node("div", error?.message || "Ошибка загрузки.", "dg-related-state is-error"));
+      }
+    }
+  };
+  void init();
 }

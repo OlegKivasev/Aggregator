@@ -7,6 +7,7 @@ import {
   parseAddProductToSupplierOrderInput,
   parseRemoveSupplierOrderLineInput,
   parseSaveSupplierOrderInput,
+  parseSupplierOrderBatchSetStateInput,
   parseSupplierOrderImportCommitInput,
   parseSupplierOrderImportPrepareInput,
   parseSupplierOrdersRequest,
@@ -42,6 +43,7 @@ const orderSaveRoute = "/api/purchasing/supplier-orders/save";
 const orderReconcileRoute = "/api/purchasing/supplier-orders/reconcile";
 const orderImportPrepareRoute = "/api/purchasing/supplier-orders/import/prepare";
 const orderImportCommitRoute = "/api/purchasing/supplier-orders/import/commit";
+const orderBatchStateRoute = "/api/purchasing/supplier-orders/batch-state";
 const orderPrepareReceiptRoute = /^\/api\/purchasing\/supplier-orders\/([^/]+)\/prepare-receipt$/;
 
 export interface SupplierOrdersExtras {
@@ -315,6 +317,45 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
       if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
         serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
       } else { reportError(); serveJson(response, 500, { message: "Не удалось импортировать заказы из агрегатора." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  // --- Batch Set State for Supplier Orders ("ПКМ -> Установить состояние") ---
+  if (url.pathname === orderBatchStateRoute) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    const started = performance.now();
+    try {
+      const body = await readJsonBody(request, 64 * 1024);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      const actor = resolveActor(readActor);
+      const input = parseSupplierOrderBatchSetStateInput(body);
+      const result = await service.loadSupplierOrders({
+        view: "batchSetState",
+        ids: input.ids,
+        completionVariant: input.completionVariant,
+        userId: actor.userId,
+        userName: actor.userName,
+        actionId: randomUUID(),
+      }, controller.signal);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      if (result.view !== "batchSetState") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует смене состояния заказов.");
+      response.setHeader("Server-Timing", `supplier-orders;dur=${(performance.now() - started).toFixed(1)};desc="batchSetState"`);
+      serveJson(response, 200, { updated: result.updated, errors: result.errors });
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
+        serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
+      } else { reportError(); serveJson(response, 500, { message: "Не удалось изменить состояние заказов поставщикам." }); }
     } finally { response.removeListener("close", abort); }
     return;
   }

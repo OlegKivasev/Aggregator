@@ -72,7 +72,14 @@ export interface SupplierOrderImportCommitOrder {
   supplier: string;
   counterpartyId: string;
   customerOrderId: string;
+  organizationId?: string;
+  warehouseId?: string;
   items: SupplierOrderImportCommitItem[];
+}
+export type SupplierOrderBatchCompletionVariant = "success" | "cancelled" | "active";
+export interface SupplierOrderBatchSetStateInput {
+  ids: string[];
+  completionVariant: SupplierOrderBatchCompletionVariant;
 }
 
 interface SupplierOrdersCursor { date: string; id: string }
@@ -94,6 +101,7 @@ export type SupplierOrdersRequest =
   | { view: "reconcileData"; from: string; to: string; counterpartyIds: string[] }
   | { view: "importPrepare"; orders: SupplierOrderImportPrepareOrder[] }
   | { view: "importCommit"; orders: SupplierOrderImportCommitOrder[]; userId: string | null; userName: string; actionId: string }
+  | { view: "batchSetState"; ids: string[]; completionVariant: SupplierOrderBatchCompletionVariant; userId: string | null; userName: string; actionId: string }
   | { view: "counterparties"; query: string; id: string | null }
   | { view: "users" }
   | { view: "addProduct"; orderId: string; productId: string; quantity: number; price?: number | null; returnDays?: number | null; expectedDate?: string | null; returnOrder?: boolean; userId: string | null; userName: string; actionId: string }
@@ -116,6 +124,7 @@ interface Summary extends SupplierOrdersCursor {
   state?: string;
   expectedDate?: string;
   completed?: boolean;
+  cancelled?: boolean;
   receiptStatus?: ReceiptStatus;
 }
 interface Product {
@@ -199,8 +208,21 @@ export type SupplierOrdersResult =
     documentCount: number;
     counterparties: { id: string; name: string; items: { article: string; brand: string; title: string; quantity: number; brandAliases: string }[] }[];
   }
-  | { view: "importPrepare"; orders: Record<string, unknown>[]; alreadyCreatedIds: string[] }
+  | {
+    view: "importPrepare";
+    orders: Record<string, unknown>[];
+    alreadyCreatedIds: string[];
+    organizationId?: string;
+    organization?: string;
+    warehouseId?: string;
+    warehouse?: string;
+  }
   | { view: "importCommit"; created: { id: string; number: string }[]; alreadyExistedCount: number; importedIds: string[] }
+  | {
+    view: "batchSetState";
+    updated: { id: string; number: string; state: string; completed: boolean; cancelled: boolean; posted: boolean }[];
+    errors: { id: string; number: string; message: string }[];
+  }
   | { view: "counterparties"; counterparties: SupplierCounterparty[] }
   | { view: "users"; users: OneCUser[] }
   | { view: "addProduct"; orderId: string; productId: string; added: boolean; posted: boolean; orderNumber: string; quantity: number; warning: string; error: string; order?: SupplierOrderDetails | null }
@@ -420,7 +442,8 @@ export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, resu
   if (read.view !== result.view) throw invalid();
   if (read.view === "users" || read.view === "searchProducts" || read.view === "newOrder"
     || read.view === "prepareReceipt" || read.view === "reconcileData"
-    || read.view === "importPrepare" || read.view === "importCommit" || read.view === "saveOrder") return;
+    || read.view === "importPrepare" || read.view === "importCommit" || read.view === "saveOrder"
+    || read.view === "batchSetState") return;
   if (read.view === "addProduct" && result.view === "addProduct") {
     if (read.orderId !== result.orderId || read.productId !== result.productId) throw invalid();
     return;
@@ -467,12 +490,13 @@ function number(value: unknown): number {
 }
 const optionalNumber = (value: unknown) => value === null ? null : number(value);
 
-const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency", "market", "posted", "deletionMark", "state", "expectedDate", "completed", "receiptStatus"];
+const summaryFields = ["id", "number", "date", "supplier", "buyer", "amount", "currency", "market", "posted", "deletionMark", "state", "expectedDate", "completed", "cancelled", "receiptStatus"];
 function summary(item: Record<string, unknown>): Summary {
   if (item.market !== undefined && typeof item.market !== "boolean") throw invalid();
   if (item.posted !== undefined && typeof item.posted !== "boolean") throw invalid();
   if (item.deletionMark !== undefined && typeof item.deletionMark !== "boolean") throw invalid();
   if (item.completed !== undefined && typeof item.completed !== "boolean") throw invalid();
+  if (item.cancelled !== undefined && typeof item.cancelled !== "boolean") throw invalid();
   let receiptStatus: ReceiptStatus | undefined;
   if (item.receiptStatus !== undefined) {
     if (typeof item.receiptStatus !== "string" || !receiptStatuses.includes(item.receiptStatus as ReceiptStatus)) throw invalid();
@@ -497,6 +521,7 @@ function summary(item: Record<string, unknown>): Summary {
     ...(typeof item.posted === "boolean" ? { posted: item.posted } : {}),
     ...(typeof item.deletionMark === "boolean" ? { deletionMark: item.deletionMark } : {}),
     ...(typeof item.completed === "boolean" ? { completed: item.completed } : {}),
+    ...(typeof item.cancelled === "boolean" ? { cancelled: item.cancelled } : {}),
     ...(receiptStatus === undefined ? {} : { receiptStatus }),
     ...(state === undefined ? {} : { state }),
     ...(expectedDate === undefined ? {} : { expectedDate }),
@@ -619,7 +644,7 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
   const d = objectFields(value, ["orders"]);
   if (!Array.isArray(d.orders) || d.orders.length === 0 || d.orders.length > 100) throw invalid();
   const orders: SupplierOrderImportCommitOrder[] = d.orders.map((entry) => {
-    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "items"]);
+    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "organizationId", "warehouseId", "items"]);
     if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > 500) throw invalid();
     const items: SupplierOrderImportCommitItem[] = o.items.map((it) => {
       const x = objectFields(it, ["article", "brand", "title", "name", "productId", "quantity", "price", "deliveryDate", "returnDays"]);
@@ -640,6 +665,8 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
         returnDays: Math.max(0, Math.min(9999, Math.trunc(returnDays))),
       };
     });
+    const organizationId = optUuid(o.organizationId);
+    const warehouseId = optUuid(o.warehouseId);
     return {
       id: parseUuid(o.id),
       number: text(o.number ?? "", 100),
@@ -647,10 +674,25 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
       supplier: text(o.supplier ?? "", 60),
       counterpartyId: parseUuid(o.counterpartyId),
       customerOrderId: optUuid(o.customerOrderId),
+      ...(organizationId ? { organizationId } : {}),
+      ...(warehouseId ? { warehouseId } : {}),
       items,
     };
   });
   return { orders };
+}
+
+export function parseSupplierOrderBatchSetStateInput(value: unknown): SupplierOrderBatchSetStateInput {
+  const d = objectFields(value, ["ids", "completionVariant"]);
+  if (!Array.isArray(d.ids) || d.ids.length === 0 || d.ids.length > 50) {
+    throw new NomenclatureError(400, "invalid_supplier_orders", "Выберите от 1 до 50 заказов поставщикам.");
+  }
+  const ids = [...new Set(d.ids.map((id) => parseUuid(id)))];
+  const variant = typeof d.completionVariant === "string" ? d.completionVariant.trim().toLowerCase() : "";
+  if (variant !== "success" && variant !== "cancelled" && variant !== "active") {
+    throw new NomenclatureError(400, "invalid_supplier_orders", "Укажите корректное состояние заказа поставщику.");
+  }
+  return { ids, completionVariant: variant };
 }
 const productFields = ["name", "article", "quantity"];
 function product(item: Record<string, unknown>): Product {
@@ -747,7 +789,7 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
     "view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
     "users", "orderId", "productId", "added", "ok", "posted", "orderNumber", "quantity", "warning", "error", "items",
     "date", "organizationId", "organization", "warehouseId", "warehouse", "stateId", "state", "states", "vatRates",
-    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds",
+    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds", "updated", "errors",
   ]);
   if (data.view === "newOrder") {
     return {
@@ -806,6 +848,10 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
       view: "importPrepare",
       orders: data.orders as Record<string, unknown>[],
       alreadyCreatedIds: data.alreadyCreatedIds.map((id) => parseUuid(id)),
+      ...(data.organizationId === undefined ? {} : { organizationId: optUuid(data.organizationId) }),
+      ...(data.organization === undefined ? {} : { organization: text(data.organization ?? "", 300) }),
+      ...(data.warehouseId === undefined ? {} : { warehouseId: optUuid(data.warehouseId) }),
+      ...(data.warehouse === undefined ? {} : { warehouse: text(data.warehouse ?? "", 300) }),
     };
   }
   if (data.view === "importCommit") {
@@ -820,6 +866,30 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
       alreadyExistedCount: number(data.alreadyExistedCount ?? 0),
       importedIds: data.importedIds.map((id) => parseUuid(id)),
     };
+  }
+  if (data.view === "batchSetState") {
+    if (!Array.isArray(data.updated) || !Array.isArray(data.errors)) throw invalid();
+    const updated = data.updated.map((entry) => {
+      const u = objectFields(entry, ["id", "number", "state", "completed", "cancelled", "posted"]);
+      if (typeof u.completed !== "boolean" || typeof u.cancelled !== "boolean" || typeof u.posted !== "boolean") throw invalid();
+      return {
+        id: parseUuid(u.id),
+        number: text(u.number ?? "", 60),
+        state: text(u.state ?? "", 120),
+        completed: u.completed,
+        cancelled: u.cancelled,
+        posted: u.posted,
+      };
+    });
+    const errors = data.errors.map((entry) => {
+      const e = objectFields(entry, ["id", "number", "message"]);
+      return {
+        id: parseUuid(e.id),
+        number: text(e.number ?? "", 60),
+        message: text(e.message ?? "", 600),
+      };
+    });
+    return { view: "batchSetState", updated, errors };
   }
   if (data.view === "searchProducts") {
     objectFields(value, ["view", "items"]);
