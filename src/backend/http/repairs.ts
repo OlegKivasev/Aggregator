@@ -48,6 +48,12 @@ const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || 
 const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(user?.oneCUser && (user.isAdmin || user.canChangeRepairStatus === true));
 const canEditPermanentOrders = (user?: AuthenticatedUser) => !user || user.isAdmin;
 const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || user.canAddOrderDrafts === true;
+const isRestrictedRepairUser = (user?: AuthenticatedUser) => Boolean(user && !user.isAdmin && !user.showAllOpenRepairs);
+const isOwnedByRepairUser = (user: AuthenticatedUser | undefined, responsibleFio: string | undefined) => {
+  if (!isRestrictedRepairUser(user)) return true;
+  const expected = normalizeRepairOwner(user!.fio);
+  return Boolean(expected) && normalizeRepairOwner(responsibleFio ?? "") === expected;
+};
 
 export async function serveRepairs(
   request: IncomingMessage,
@@ -223,9 +229,19 @@ export async function serveRepairs(
         if (response.destroyed) return true;
         const current = currentRepairsPermissionUser();
         if (result.view !== "openOrders") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить заказы покупателя.");
+        const allowedStatuses = positionRepairStatuses(current);
+        const statusSet = allowedStatuses && allowedStatuses.length > 0 ? new Set(allowedStatuses) : undefined;
+        const visibleItems = isRestrictedRepairUser(current)
+          ? result.items.filter((item) => isOwnedByRepairUser(current, item.responsibleFio)
+            && (!statusSet || statusSet.has(item.status)))
+          : statusSet && current && !current.isAdmin
+            ? result.items.filter((item) => statusSet.has(item.status))
+            : result.items;
         response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="list"`);
         serveJson(response, 200, {
           ...result,
+          items: visibleItems,
+          ...(result.totalCount !== undefined ? { totalCount: visibleItems.length } : {}),
           canEditPermanent: canEditPermanentOrders(current),
           canEditDrafts: canEditOrderDrafts(current),
           hasOneCUser: !current || Boolean(current.oneCUser),
@@ -253,6 +269,14 @@ export async function serveRepairs(
         if (!result.found || !result.details || !result.card) {
           serveJson(response, 404, { message: "Заказ не найден в 1С." });
         } else {
+          const allowedStatuses = positionRepairStatuses(current);
+          const statusSet = allowedStatuses && allowedStatuses.length > 0 ? new Set(allowedStatuses) : undefined;
+          const cardOwner = typeof result.card.responsibleFio === "string" ? result.card.responsibleFio : undefined;
+          const cardStatus = typeof result.card.status === "string" ? result.card.status : undefined;
+          if (!isOwnedByRepairUser(current, cardOwner)
+            || (current && !current.isAdmin && statusSet && cardStatus && !statusSet.has(cardStatus))) {
+            throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
+          }
           const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility);
           const cardStatus = typeof result.card.status === "string" ? result.card.status : "";
           const isArchived = result.documentType === "workOrder" && Boolean(cardStatus) && !isOpenRepair(cardStatus);
@@ -369,6 +393,17 @@ export async function serveRepairs(
       const stop = () => abort.abort();
       response.once("close", stop);
       try {
+        if (current && !current.isAdmin && !repository.hasDocument(documentId) && isRestrictedRepairUser(current)) {
+          const checkOrder = await nomenclature.loadOrderEdit({ action: "getOrder", documentId }, abort.signal);
+          if (response.destroyed) return true;
+          const checkOwner = checkOrder.view === "getOrder" && checkOrder.card && typeof checkOrder.card.responsibleFio === "string"
+            ? checkOrder.card.responsibleFio
+            : undefined;
+          if (checkOrder.view !== "getOrder" || !checkOrder.found || !checkOrder.card
+            || !isOwnedByRepairUser(current, checkOwner)) {
+            throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
+          }
+        }
         const result = await nomenclature.loadOrderEdit({
           action: "saveDrafts",
           actionId: randomUUID(),
@@ -541,9 +576,14 @@ export async function serveRepairs(
         if (response.destroyed) return true;
         const current = currentRepairsPermissionUser();
         if (result.view !== "archiveOrders") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить архив заказов.");
+        const visibleArchiveItems = isRestrictedRepairUser(current)
+          ? result.items.filter((item) => isOwnedByRepairUser(current, item.responsibleFio))
+          : result.items;
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="list"`);
         serveJson(response, 200, {
           ...result,
+          items: visibleArchiveItems,
+          totalCount: isRestrictedRepairUser(current) ? visibleArchiveItems.length : result.totalCount,
           canOpenCustomers: canReadCustomers(current),
           canOpenProductCards: canReadProductCards(current),
         });
@@ -566,9 +606,12 @@ export async function serveRepairs(
         const current = currentRepairsPermissionUser();
         if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ архива.");
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="document"`);
-        if (!result.found) {
+        if (!result.found || !result.document) {
           serveJson(response, 404, { message: "Завершённый заказ не найден в 1С." });
         } else {
+          if (!isOwnedByRepairUser(current, result.document.responsibleFio)) {
+            throw new RepairRefreshError(403, "Нет доступа к выбранному заказу из архива.");
+          }
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility),
             canChangeStatus: canChangeRepairStatus(current),
@@ -597,6 +640,19 @@ export async function serveRepairs(
       const stop = () => abort.abort();
       response.once("close", stop);
       try {
+        const preHistoryUser = currentRepairsPermissionUser();
+        if (isRestrictedRepairUser(preHistoryUser)) {
+          const ownerDoc = await nomenclature.loadCustomers({
+            view: "document",
+            documentId: archiveDocumentId,
+            documentType: "order",
+            requireCompleted: true,
+          }, abort.signal);
+          if (response.destroyed) return true;
+          if (ownerDoc.view !== "document" || !ownerDoc.found || !ownerDoc.document || !isOwnedByRepairUser(preHistoryUser, ownerDoc.document.responsibleFio)) {
+            throw new RepairRefreshError(403, "Нет доступа к истории выбранного заказа.");
+          }
+        }
         const result = await nomenclature.loadCustomers({
           view: "history",
           scope: rawScope,

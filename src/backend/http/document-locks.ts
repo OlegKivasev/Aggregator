@@ -9,6 +9,25 @@ const DOC_TYPE_RE = /^[a-zA-Z0-9_-]{2,40}$/;
 const DOC_ID_RE = /^[a-zA-Z0-9:_-]{2,120}$/;
 const TAB_ID_RE = /^[a-zA-Z0-9:_-]{4,100}$/;
 
+function canLockDocumentType(user: AuthenticatedUser | null | undefined, documentType: string): boolean {
+  if (!user) return true;
+  if (user.isAdmin) return true;
+  const type = documentType.toLowerCase();
+  if (type === "workorder" || type === "customerorder" || type === "order") {
+    return user.permissions.includes("repairs") || user.permissions.includes("sales");
+  }
+  if (type === "supplierorder" || type === "receipt" || type === "priceset") {
+    return user.permissions.includes("purchasing") || user.permissions.includes("nomenclature");
+  }
+  if (type === "nomenclature" || type === "product") {
+    return user.permissions.includes("nomenclature");
+  }
+  if (type === "inventory") {
+    return false;
+  }
+  return false;
+}
+
 function parseField(raw: unknown, re: RegExp, name: string): string {
   if (typeof raw !== "string") throw new RequestBodyError(400, `Некорректное поле ${name}.`);
   const val = raw.trim();
@@ -66,6 +85,7 @@ export async function serveDocumentLocks(
 
     let sessionUserId = "anonymous";
     let sessionUserName = "Сотрудник";
+    let browserUser: AuthenticatedUser | null | undefined;
 
     if (isOneCRoute) {
       const token = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(request.headers.authorization ?? "")?.[1];
@@ -77,17 +97,21 @@ export async function serveDocumentLocks(
       sessionUserId = "1c";
       sessionUserName = "Пользователь 1С";
     } else {
-      const user = readUser ? readUser() : undefined;
-      if (readUser && !user) {
+      browserUser = readUser ? readUser() : undefined;
+      if (readUser && !browserUser) {
         serveJson(response, 401, { message: "Требуется авторизация." });
         return true;
       }
-      sessionUserId = user?.id ?? "anonymous";
-      sessionUserName = (user?.fio || user?.oneCUser?.name || "Сотрудник").trim();
+      sessionUserId = browserUser?.id ?? "anonymous";
+      sessionUserName = (browserUser?.fio || browserUser?.oneCUser?.name || "Сотрудник").trim();
     }
 
     if (action === "/status" && request.method === "GET") {
       const documentType = parseField(url.searchParams.get("documentType"), DOC_TYPE_RE, "documentType");
+      if (!isOneCRoute && !canLockDocumentType(browserUser, documentType)) {
+        serveJson(response, 403, { message: "Недостаточно прав для блокировки этого типа документов." });
+        return true;
+      }
       const documentId = parseField(url.searchParams.get("documentId"), DOC_ID_RE, "documentId");
       const rawTab = url.searchParams.get("tabId");
       const tabId = rawTab ? parseField(rawTab, TAB_ID_RE, "tabId") : undefined;
@@ -102,6 +126,10 @@ export async function serveDocumentLocks(
 
     const body = await readLockPayload(request);
     const documentType = parseField(body.documentType, DOC_TYPE_RE, "documentType");
+    if (!isOneCRoute && !canLockDocumentType(browserUser, documentType)) {
+      serveJson(response, 403, { message: "Недостаточно прав для блокировки этого типа документов." });
+      return true;
+    }
     const documentId = parseField(body.documentId, DOC_ID_RE, "documentId");
     const tabId = parseField(body.tabId, TAB_ID_RE, "tabId");
 
@@ -133,7 +161,12 @@ export async function serveDocumentLocks(
     }
 
     if (action === "/release") {
-      const released = manager.release({ documentType, documentId, tabId });
+      const released = manager.release({
+        documentType,
+        documentId,
+        tabId,
+        ...(isOneCRoute ? {} : { userId: sessionUserId }),
+      });
       serveJson(response, 200, { released });
       return true;
     }

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -6,6 +6,19 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readJsonBody, RequestBodyError } from "../http/request-body.ts";
 import { serveJson } from "../http/responses.ts";
 import { parsePositionId, storedRepairSettings, UserPositionStore, type RepairPositionSettings, type RepairVisibility } from "./user-position-store.ts";
+
+const scryptParams = { N: 16_384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
+const dummySalt = randomBytes(16);
+const dummyHash = scryptSync("dummy-timing-equalizer-password", dummySalt, 64, scryptParams);
+
+function scryptAsync(password: string, salt: Buffer, keylen: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, keylen, scryptParams, (error, derivedKey) => {
+      if (error) reject(error);
+      else resolve(derivedKey);
+    });
+  });
+}
 
 export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers"] as const;
 export type UserPermission = typeof userPermissions[number];
@@ -40,6 +53,33 @@ const sessionCookie = "aggregator_session";
 const sessionLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const maxFioLength = 256;
 const maxPasswordLength = 4096;
+const loginWindowMs = 15 * 60 * 1000;
+const maxFailedLoginsPerAccount = 5;
+const maxFailedLoginsPerIp = 20;
+const maxRateLimitEntries = 5_000;
+
+interface RateLimitBucket {
+  count: number;
+  resetAt: number;
+}
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+function clientIp(request: IncomingMessage): string {
+  const remote = request.socket?.remoteAddress ?? "unknown";
+  if (isLoopbackAddress(remote)) {
+    const forwarded = request.headers["x-forwarded-for"];
+    const raw = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
+    if (typeof raw === "string" && raw.trim()) {
+      const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
+      const last = parts.at(-1);
+      if (last && last.length <= 64 && /^[0-9a-fA-F:.]+$/.test(last)) return last;
+    }
+  }
+  return remote;
+}
 
 function normalizeFio(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -75,16 +115,19 @@ function validatePassword(value: unknown, required: boolean): string | undefined
 }
 
 function hashPassword(password: string, salt = randomBytes(16)): { hash: string; salt: string } {
-  const hash = scryptSync(password, salt, 64, { N: 16_384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 });
+  const hash = scryptSync(password, salt, 64, scryptParams);
   return { hash: hash.toString("base64"), salt: salt.toString("base64") };
 }
 
-function verifyPassword(password: string, storedHash: string, storedSalt: string): boolean {
+async function verifyPasswordAsync(password: string, storedHash: string, storedSalt: string): Promise<boolean> {
   try {
     const expected = Buffer.from(storedHash, "base64");
     const salt = Buffer.from(storedSalt, "base64");
-    if (expected.length !== 64 || salt.length < 16) return false;
-    const actual = scryptSync(password, salt, expected.length, { N: 16_384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 });
+    if (expected.length !== 64 || salt.length < 16) {
+      await scryptAsync(password, dummySalt, 64);
+      return false;
+    }
+    const actual = await scryptAsync(password, salt, expected.length);
     return timingSafeEqual(actual, expected);
   } catch {
     return false;
@@ -180,6 +223,7 @@ export class UserAuthService {
   private readonly deleteSessionStatement: StatementSync;
   private readonly deleteExpiredSessionsStatement: StatementSync;
   private readonly deleteUserSessionsStatement: StatementSync;
+  private readonly loginFailures = new Map<string, RateLimitBucket>();
 
   constructor(path: string, adminFio: string, adminPassword: string | null) {
     this.enabled = adminPassword !== null;
@@ -294,6 +338,47 @@ export class UserAuthService {
     return user;
   }
 
+  private pruneLoginFailures(now: number): void {
+    if (this.loginFailures.size < maxRateLimitEntries) return;
+    for (const [key, bucket] of this.loginFailures) {
+      if (bucket.resetAt <= now) this.loginFailures.delete(key);
+    }
+    while (this.loginFailures.size >= maxRateLimitEntries) {
+      const oldest = this.loginFailures.keys().next().value;
+      if (!oldest) break;
+      this.loginFailures.delete(oldest);
+    }
+  }
+
+  private loginRetryAfterSeconds(ip: string, accountKey: string, now: number): number | null {
+    const accountBucket = this.loginFailures.get(`acc:${ip}:${accountKey}`);
+    const ipBucket = this.loginFailures.get(`ip:${ip}`);
+    let blockedUntil = 0;
+    if (accountBucket && accountBucket.resetAt > now && accountBucket.count >= maxFailedLoginsPerAccount) {
+      blockedUntil = Math.max(blockedUntil, accountBucket.resetAt);
+    }
+    if (ipBucket && ipBucket.resetAt > now && ipBucket.count >= maxFailedLoginsPerIp) {
+      blockedUntil = Math.max(blockedUntil, ipBucket.resetAt);
+    }
+    return blockedUntil > now ? Math.max(1, Math.ceil((blockedUntil - now) / 1000)) : null;
+  }
+
+  private recordLoginFailure(ip: string, accountKey: string, now: number): void {
+    this.pruneLoginFailures(now);
+    for (const key of [`acc:${ip}:${accountKey}`, `ip:${ip}`]) {
+      const current = this.loginFailures.get(key);
+      if (!current || current.resetAt <= now) {
+        this.loginFailures.set(key, { count: 1, resetAt: now + loginWindowMs });
+      } else {
+        current.count += 1;
+      }
+    }
+  }
+
+  private clearAccountLoginFailures(ip: string, accountKey: string): void {
+    this.loginFailures.delete(`acc:${ip}:${accountKey}`);
+  }
+
   async serve(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     const positionsRoute = url.pathname === "/api/users/positions";
     if (url.pathname.startsWith("/api/auth") || url.pathname === "/api/users" || url.pathname === "/api/users/order" || positionsRoute) {
@@ -313,12 +398,30 @@ export class UserAuthService {
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "fio and password are required");
         const fio = validateFio((payload as Record<string, unknown>).fio);
         const password = validatePassword((payload as Record<string, unknown>).password, true)!;
-        const row = this.findByFioStatement.get(fioKey(fio)) as Record<string, unknown> | undefined;
+        const ip = clientIp(request);
+        const accountKey = fioKey(fio);
+        const now = Date.now();
+        const retryAfter = this.loginRetryAfterSeconds(ip, accountKey, now);
+        if (retryAfter !== null) {
+          response.setHeader("Retry-After", String(retryAfter));
+          serveJson(response, 429, { message: "Слишком много неудачных попыток входа. Повторите позже." });
+          return true;
+        }
+        const row = this.findByFioStatement.get(accountKey) as Record<string, unknown> | undefined;
         const user = row ? storedUser(row) : null;
-        if (!this.enabled || !user || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
+        let verified = false;
+        if (this.enabled && user) {
+          verified = await verifyPasswordAsync(password, user.passwordHash, user.passwordSalt);
+        } else {
+          const dummy = await scryptAsync(password, dummySalt, 64);
+          timingSafeEqual(dummy, dummyHash);
+        }
+        if (!this.enabled || !user || !verified) {
+          this.recordLoginFailure(ip, accountKey, Date.now());
           serveJson(response, 401, { message: "Неверные ФИО или пароль." });
           return true;
         }
+        this.clearAccountLoginFailures(ip, accountKey);
         const token = randomBytes(32).toString("base64url");
         const expiresAt = Date.now() + sessionLifetimeMs;
         this.deleteExpiredSessionsStatement.run(Date.now());
@@ -472,6 +575,9 @@ export class UserAuthService {
         Number(input.positionId !== undefined), input.positionId ?? null,
         Number(input.oneCUser !== undefined), input.oneCUser?.id ?? null,
         Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null, id);
+    if (input.password) {
+      this.deleteUserSessionsStatement.run(id);
+    }
     return publicUser(storedUser(this.findByIdStatement.get(id)!));
   }
 

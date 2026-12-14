@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
-import { securityHeaders, serveJson } from "./responses.ts";
+import { responseSecurityHeaders, serveJson } from "./responses.ts";
 
 const contentTypes = new Map<string, string>([
   [".html", "text/html; charset=utf-8"],
@@ -25,7 +25,7 @@ export async function serveStatic(pathname: string, response: ServerResponse, pu
     const content = await readFile(filePath);
     const ext = extname(filePath);
     const contentType = contentTypes.get(ext) ?? "application/octet-stream";
-    const headers: Record<string, string> = { ...securityHeaders, "Content-Type": contentType };
+    const headers: Record<string, string> = { ...responseSecurityHeaders(), "Content-Type": contentType };
     if (ext === ".ttf" || ext === ".woff2") {
       headers["Cache-Control"] = "public, max-age=31536000, immutable";
     }

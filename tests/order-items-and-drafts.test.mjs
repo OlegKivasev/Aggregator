@@ -422,7 +422,7 @@ test("position canAddOrderDrafts, worker v34 gating, senior mechanic draft workf
         contractId: "",
         contractName: "",
         isLegalEntity: false,
-        responsibleFio: "Менеджер 1",
+        responsibleFio: "Старший Механик",
         contactName: "",
         contactPhone: "",
         total: 1200,

@@ -155,9 +155,10 @@ test("pricing users share saved markup rules and invalid or unauthorized writes 
       assert.equal((await request(Cookie)).status, status);
       assert.equal((await request(Cookie, rules)).status, status);
     }
-    assert.deepEqual(await (await request(employeeCookie, { ...rules, display: "retail" })).json(), { rules });
-    assert.equal((await request(employeeCookie, { ...rules, percent: 1001 })).status, 400);
-    const read = await request(adminCookie);
+    assert.equal((await request(employeeCookie, { ...rules, display: "retail" })).status, 403);
+    assert.deepEqual(await (await request(adminCookie, { ...rules, display: "retail" })).json(), { rules });
+    assert.equal((await request(adminCookie, { ...rules, percent: 1001 })).status, 400);
+    const read = await request(employeeCookie);
     assert.equal(read.headers.get("cache-control"), "no-store");
     assert.deepEqual(await read.json(), { rules });
   });
