@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-3";
+} from "./repair-order-view.js?v=dg-ro-4";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -33,7 +33,7 @@ import {
   exitDesktopPaymentDocHost,
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
-} from "./payment-documents-ui.js?v=pay-1";
+} from "./payment-documents-ui.js?v=pay-2";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
@@ -1974,6 +1974,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     activateDesktopPaymentDoc(paymentKey);
     if (pushHistory) pushNavHistory({ view: "payment", key: paymentKey });
     renderOpenTabs();
+    window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   async function closePaymentTab(paymentKey) {
@@ -2187,6 +2188,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         focusCardTab(entry.key, { pushHistory: false });
       } else if (entry.view === "order" && repairOrders.some((o) => o.key === entry.key)) {
         focusOrderTab(entry.key, { pushHistory: false });
+      } else if (entry.view === "payment" && paymentDocs.some((p) => p.key === entry.key)) {
+        focusPaymentTab(entry.key, { pushHistory: false });
       } else if (entry.view === "function" && entry.key && isFunctionAllowed(entry.key)) {
         focusFunctionTab(entry.key, { pushHistory: false });
       }
@@ -2959,19 +2962,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         splitState = null;
         clearSplitPaneAttributes();
       }
-      if (activeView === "function") saveCurrentScroll();
-      if (activeView === "order") {
-        returnOrderKeyAfterCard = activeOrderKey;
-        activeOrderKey = null;
-        orderHost.hidden = true;
-        suspendActiveDesktopRepairOrder();
-      } else {
-        returnOrderKeyAfterCard = null;
-      }
+      const prevView = activeView;
+      if (prevView === "function") saveCurrentScroll();
+      returnOrderKeyAfterCard = prevView === "order" ? activeOrderKey : null;
       activeView = "card";
       activeCardKey = nextActiveCard;
+      activeOrderKey = null;
+      activePaymentKey = null;
       homeView.hidden = true;
       hideAllFunctionSections();
+      orderHost.hidden = true;
+      paymentHost.hidden = true;
+      if (prevView === "order") suspendActiveDesktopRepairOrder();
+      if (prevView === "payment") suspendActiveDesktopPaymentDoc();
       productCardHost.hidden = false;
       pushNavHistory({ view: "card", key: nextActiveCard });
     } else if (activeView === "card") {
@@ -3027,21 +3030,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           return;
         }
       }
-      if (activeView === "function") saveCurrentScroll();
-      if (activeView === "card") {
-        activeCardKey = null;
-        productCardHost.hidden = true;
-        suspendActiveDesktopProductCard();
-      }
-      if (activeView === "payment") {
-        activePaymentKey = null;
-        paymentHost.hidden = true;
-        suspendActiveDesktopPaymentDoc();
-      }
+      const prevView = activeView;
+      if (prevView === "function") saveCurrentScroll();
       activeView = "order";
       activeOrderKey = nextActiveOrder;
+      activeCardKey = null;
+      activePaymentKey = null;
       homeView.hidden = true;
       hideAllFunctionSections();
+      productCardHost.hidden = true;
+      paymentHost.hidden = true;
+      if (prevView === "card") suspendActiveDesktopProductCard();
+      if (prevView === "payment") suspendActiveDesktopPaymentDoc();
       orderHost.hidden = false;
       if (isFunctionAllowed("repairs") && !openFunctions.includes("repairs")) {
         openFunctions.push("repairs");
@@ -3095,31 +3095,30 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         splitState = null;
         clearSplitPaneAttributes();
       }
-      if (activeView === "function") saveCurrentScroll();
-      if (activeView !== "payment") {
-        lastViewBeforePayment = activeView === "order" && activeOrderKey
+      const prevView = activeView;
+      if (prevView === "function") saveCurrentScroll();
+      if (prevView !== "payment") {
+        lastViewBeforePayment = prevView === "order" && activeOrderKey
           ? { view: "order", key: activeOrderKey }
-          : activeView === "function" && activeFunctionKey
+          : prevView === "function" && activeFunctionKey
             ? { view: "function", key: activeFunctionKey }
             : null;
       }
-      if (activeView === "card") {
-        activeCardKey = null;
-        productCardHost.hidden = true;
-        suspendActiveDesktopProductCard();
-      }
-      if (activeView === "order") {
-        activeOrderKey = null;
-        orderHost.hidden = true;
-        suspendActiveDesktopRepairOrder();
-      }
       activeView = "payment";
       activePaymentKey = nextActivePay;
+      activeCardKey = null;
+      activeOrderKey = null;
       homeView.hidden = true;
       hideAllFunctionSections();
+      productCardHost.hidden = true;
+      orderHost.hidden = true;
+      if (prevView === "card") suspendActiveDesktopProductCard();
+      if (prevView === "order") suspendActiveDesktopRepairOrder();
       paymentHost.hidden = false;
       pushNavHistory({ view: "payment", key: nextActivePay });
+      renderStaticSections();
       renderOpenTabs();
+      window.scrollTo({ top: 0, behavior: "instant" });
     } else if (activeView === "payment") {
       activePaymentKey = null;
       paymentHost.hidden = true;

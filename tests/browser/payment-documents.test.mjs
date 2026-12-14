@@ -437,10 +437,39 @@ test("PC work order creates Поступление в кассу and Посту�
     await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
 
     await orderForm.locator(".dg-ro-toolbar .dg-dropdown > button").click();
-    await orderForm.locator('[data-order-base-action="cashReceipt"]').click();
+    const cashMenuBtn = orderForm.locator('[data-order-base-action="cashReceipt"]');
+    await cashMenuBtn.waitFor({ state: "visible" });
+    const menuItemStyle = await cashMenuBtn.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        hasUiKitClass: el.classList.contains("dg-ctx-menu__item"),
+        borderTopStyle: cs.borderTopStyle,
+        backgroundColor: cs.backgroundColor,
+      };
+    });
+    assert.equal(menuItemStyle.hasUiKitClass, true, "Base dropdown items must use UI Kit .dg-ctx-menu__item");
+    assert.equal(menuItemStyle.borderTopStyle, "none", "Base dropdown items must not render native browser bevel borders");
+    assert.equal(menuItemStyle.backgroundColor, "rgba(0, 0, 0, 0)", "Base dropdown items must have transparent UI Kit background");
+    await cashMenuBtn.click();
 
     const cashTab = page.locator('#dw-payment-host .dg-payment-doc-tab[data-payment-kind="cashReceipt"]:not([hidden])');
     await cashTab.waitFor({ state: "visible" });
+    const switchState = await page.evaluate(() => {
+      const orderHost = document.getElementById("dw-order-host");
+      const paymentHost = document.getElementById("dw-payment-host");
+      const openOrderDialogs = document.querySelectorAll("dialog.repair-order[open]").length;
+      const payRect = paymentHost?.getBoundingClientRect();
+      return {
+        orderHostHidden: Boolean(orderHost?.hidden),
+        paymentHostHidden: Boolean(paymentHost?.hidden),
+        openOrderDialogs,
+        payTop: payRect ? Math.round(payRect.top) : -1,
+      };
+    });
+    assert.equal(switchState.orderHostHidden, true, "Opening payment from Work Order must hide #dw-order-host");
+    assert.equal(switchState.openOrderDialogs, 0, "Opening payment from Work Order must close open repair-order dialog");
+    assert.equal(switchState.paymentHostHidden, false, "#dw-payment-host must be visible");
+    assert.ok(switchState.payTop >= 0 && switchState.payTop < 100, `Payment form must appear right under topbar, got top=${switchState.payTop}`);
     assert.equal(await page.locator('#dw-open-tabs-list .dw-open-tab--payment').count(), 1, "Cash receipt must open in its own sidebar tab");
     assert.match(await cashTab.locator("[data-pay-account-balance]").textContent(), /21 862,86/);
     assert.match(await cashTab.locator("[data-pay-party-balance]").textContent(), /7 350,00/);
@@ -473,6 +502,14 @@ test("PC work order creates Поступление в кассу and Посту�
     // 3. Return to order via "← Назад", then create "Поступление на счёт" -> choose "Сбербанк"
     await cashTab.getByRole("button", { name: "← Назад" }).click();
     await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
+    const backState = await page.evaluate(() => ({
+      orderHostHidden: Boolean(document.getElementById("dw-order-host")?.hidden),
+      paymentHostHidden: Boolean(document.getElementById("dw-payment-host")?.hidden),
+      openOrderDialogs: document.querySelectorAll("dialog.repair-order[open]").length,
+    }));
+    assert.equal(backState.orderHostHidden, false, "Returning to Work Order must show #dw-order-host");
+    assert.equal(backState.paymentHostHidden, true, "Returning to Work Order must hide #dw-payment-host");
+    assert.equal(backState.openOrderDialogs, 1, "Returning to Work Order must reopen the repair-order dialog");
 
     await orderForm.locator(".dg-ro-toolbar .dg-dropdown > button").click();
     await orderForm.locator('[data-order-base-action="bankReceipt"]').click();
@@ -483,6 +520,14 @@ test("PC work order creates Поступление в кассу and Посту�
 
     const bankTab = page.locator('#dw-payment-host .dg-payment-doc-tab[data-payment-kind="bankReceipt"]:not([hidden])');
     await bankTab.waitFor({ state: "visible" });
+    const bankSwitchState = await page.evaluate(() => ({
+      orderHostHidden: Boolean(document.getElementById("dw-order-host")?.hidden),
+      openOrderDialogs: document.querySelectorAll("dialog.repair-order[open]").length,
+      payTop: Math.round(document.getElementById("dw-payment-host")?.getBoundingClientRect().top ?? -1),
+    }));
+    assert.equal(bankSwitchState.orderHostHidden, true, "Opening bank receipt from Work Order must hide #dw-order-host");
+    assert.equal(bankSwitchState.openOrderDialogs, 0, "Opening bank receipt from Work Order must close repair-order dialog");
+    assert.ok(bankSwitchState.payTop >= 0 && bankSwitchState.payTop < 100, `Bank receipt must appear under topbar, got top=${bankSwitchState.payTop}`);
     assert.equal(await page.locator('#dw-open-tabs-list .dw-open-tab--payment').count(), 2, "Both cash and bank receipts must coexist as separate sidebar tabs");
     assert.equal(await bankTab.locator('input[data-pay-field="comment"]').inputValue(), "Перевод на Сбербанк");
 

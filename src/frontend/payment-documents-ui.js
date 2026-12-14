@@ -115,7 +115,7 @@ export function askBankPaymentTarget() {
     closeX.setAttribute("aria-label", "Закрыть");
     head.append(closeX);
 
-    const body = node("p", "Выберите, куда поступят деньги.", "dg-confirm-dialog__text");
+    const body = node("div", "Выберите, куда поступят деньги.", "dg-confirm-dialog__body");
     const actions = node("div", undefined, "dg-confirm-dialog__actions dg-payment-target-actions");
 
     const finish = (choice) => {

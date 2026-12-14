@@ -1562,6 +1562,28 @@ html.desktop-workspace .dg-shell {
 .dg-dropdown__menu[hidden] {
   display: none;
 }
+.dg-dropdown__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dg-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.dg-dropdown__item:hover:not(:disabled),
+.dg-dropdown__item:focus-visible:not(:disabled) {
+  background: var(--dg-active-row);
+  color: var(--dg-ink);
+  outline: none;
+}
 .dg-related-btn {
   width: 30px;
   padding: 0;

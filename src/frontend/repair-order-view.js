@@ -1,5 +1,5 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-1";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-2";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-2";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
@@ -833,17 +833,30 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
     };
 
-    const cashItem = dgNode("button", "Поступление в кассу", "dg-dropdown__item");
-    cashItem.type = "button";
-    cashItem.setAttribute("role", "menuitem");
-    cashItem.dataset.orderBaseAction = "cashReceipt";
-    cashItem.onclick = () => { void runCreatePaymentBasedOn("cashReceipt"); };
+    const makeBaseMenuItem = (action, label, iconPaths) => {
+      const btn = dgNode("button", undefined, "dg-ctx-menu__item");
+      btn.type = "button";
+      btn.setAttribute("role", "menuitem");
+      btn.dataset.orderBaseAction = action;
+      btn.append(
+        svgIcon(iconPaths, "dg-ctx-menu__icon"),
+        dgNode("span", label, "dg-ctx-menu__label"),
+      );
+      btn.onclick = () => { void runCreatePaymentBasedOn(action); };
+      return btn;
+    };
 
-    const bankItem = dgNode("button", "Поступление на счёт", "dg-dropdown__item");
-    bankItem.type = "button";
-    bankItem.setAttribute("role", "menuitem");
-    bankItem.dataset.orderBaseAction = "bankReceipt";
-    bankItem.onclick = () => { void runCreatePaymentBasedOn("bankReceipt"); };
+    const cashItem = makeBaseMenuItem("cashReceipt", "Поступление в кассу", [
+      "M2 4.5h12v7H2Z",
+      "M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z",
+      "M4 6.5v3",
+      "M12 6.5v3",
+    ]);
+    const bankItem = makeBaseMenuItem("bankReceipt", "Поступление на счёт", [
+      "M2 4.5h12v7H2Z",
+      "M2 7h12",
+      "M4.5 9.5h3",
+    ]);
 
     baseMenu.append(cashItem, bankItem);
     baseBtn.onclick = (e) => {
