@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
+import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 
 function fail(message = "Некорректные данные документа."): never {
   throw new NomenclatureError(400, "invalid_document", message);
@@ -83,9 +84,35 @@ export function documentInput(body: unknown, purchasing: boolean) {
       date: date(d.date, true) };
   }
   if (!purchasing && (operation === "states" || operation === "setState")) {
-    const d = fields("documentId", "archive", "stateId", "version", "workOrder");
+    const d = fields("documentId", "archive", "stateId", "version", "workOrder", "completionVariant");
+    const completionVariant = d.completionVariant === undefined ? "" : str(d.completionVariant, 20);
+    if (completionVariant && completionVariant !== "success" && completionVariant !== "cancelled") fail();
     return { operation, documentId: parseUuid(d.documentId), archive: flag(d.archive), workOrder: flag(d.workOrder),
-      ...(operation === "setState" ? { stateId: parseUuid(d.stateId), version: str(d.version, 100, true) } : {}) };
+      ...(operation === "setState" ? {
+        stateId: parseUuid(d.stateId),
+        version: str(d.version, 100, true),
+        ...(completionVariant ? { completionVariant: completionVariant as "success" | "cancelled" } : {}),
+      } : {}) };
+  }
+  if (!purchasing && operation === "batchSetState") {
+    const d = fields("targets", "stateId", "stateName", "completionVariant");
+    const stateId = d.stateId ? optId(d.stateId) : "";
+    const stateName = d.stateName === undefined ? "" : str(d.stateName, 200);
+    const completionVariant = d.completionVariant === undefined ? "" : str(d.completionVariant, 20);
+    if (completionVariant && completionVariant !== "success" && completionVariant !== "cancelled") fail();
+    if (!stateId && !stateName && !completionVariant) fail("Укажите целевое состояние заказа.");
+    const targets = entries(d.targets, 50).map((entry) => {
+      const t = objectFields(entry, ["id", "workOrder", "archive"]);
+      return { id: parseUuid(t.id), workOrder: flag(t.workOrder), archive: flag(t.archive ?? false) };
+    });
+    if (!targets.length) fail("Выберите хотя бы один заказ.");
+    return {
+      operation,
+      targets,
+      stateId,
+      stateName,
+      completionVariant: completionVariant as "" | "success" | "cancelled",
+    };
   }
   if (purchasing && operation === "list") {
     const d = objectFields(body, ["operation", "query", "from", "to", "offset", "warehouse", "organization", "posted", "tail"]);
@@ -247,7 +274,7 @@ export type DocumentJob = { action: "documents"; actionId: string; userId: strin
 export function documentResult(value: unknown) {
   const data = objectFields(value, [
     "view", "operation", "documentId", "error", "items", "hasMore", "version", "document",
-    "state", "completed", "updated", "errors", "defaults", "customerOrderUpdated", "customerOrderAddedCount",
+    "state", "completed", "cancelled", "card", "updated", "errors", "defaults", "customerOrderUpdated", "customerOrderAddedCount",
     "needsModeChoice", "shopCount", "orderCount", "totalCount", "baseReceiptId", "baseReceiptTitle",
     "priceDocId", "priceDoc", "cells",
     "paymentDoc", "accountBalanceText", "accountBalance", "partyBalanceText", "partyBalance",
@@ -434,11 +461,40 @@ export function documentResult(value: unknown) {
     });
     return { ...base, updated, errors };
   }
+  if (operation === "batchSetState") {
+    const parseCardSafe = (raw: unknown): RepairCard | undefined => {
+      if (raw === undefined || raw === null) return undefined;
+      try { return parseRepairCard(raw); } catch (e) { if (e instanceof RepairValidationError) return undefined; throw e; }
+    };
+    const updated = entries(data.updated ?? [], 50).map((entry) => {
+      const x = objectFields(entry, ["id", "workOrder", "number", "state", "completed", "cancelled", "card"]);
+      const card = parseCardSafe(x.card);
+      return {
+        id: parseUuid(x.id),
+        workOrder: flag(x.workOrder),
+        number: str(x.number, 60),
+        state: str(x.state, 200),
+        completed: flag(x.completed),
+        cancelled: x.cancelled === undefined ? false : flag(x.cancelled),
+        ...(card ? { card } : {}),
+      };
+    });
+    const errors = entries(data.errors ?? [], 50).map((entry) => {
+      const x = objectFields(entry, ["id", "number", "message"]);
+      return { id: parseUuid(x.id), number: str(x.number, 60), message: str(x.message, 600, true) };
+    });
+    return { ...base, updated, errors };
+  }
   if (operation === "lookup" || operation === "states") {
     const items = entries(data.items, 200).map(entry => {
-      const x = objectFields(entry, ["id", "name", "vat", "current", "article", "contractId", "contract", "orderKind", "stock"]);
+      const x = objectFields(entry, ["id", "name", "vat", "current", "completed", "completionVariant", "article", "contractId", "contract", "orderKind", "stock"]);
+      const completionVariant = x.completionVariant === undefined ? undefined : str(x.completionVariant, 20);
+      if (completionVariant && completionVariant !== "success" && completionVariant !== "cancelled") fail();
       return { id: parseUuid(x.id), name: str(x.name, 500, true), ...(x.vat === undefined ? {} : { vat: flag(x.vat) }),
-        ...(x.current === undefined ? {} : { current: flag(x.current) }), ...(x.article === undefined ? {} : { article: str(x.article) }),
+        ...(x.current === undefined ? {} : { current: flag(x.current) }),
+        ...(x.completed === undefined ? {} : { completed: flag(x.completed) }),
+        ...(completionVariant === undefined ? {} : { completionVariant }),
+        ...(x.article === undefined ? {} : { article: str(x.article) }),
         ...(x.contractId === undefined ? {} : { contractId: optId(x.contractId), contract: str(x.contract, 300) }),
         ...(x.orderKind === undefined ? {} : { orderKind: str(x.orderKind, 30) }),
         ...(x.stock === undefined ? {} : { stock: num(x.stock, -1e9) }) };
@@ -466,7 +522,20 @@ export function documentResult(value: unknown) {
   }
   const documentId = parseUuid(data.documentId);
   if (operation === "create") return { ...base, documentId };
-  if (operation === "setState") return { ...base, documentId, state: str(data.state), completed: flag(data.completed) };
+  if (operation === "setState") {
+    let card: RepairCard | undefined;
+    if (data.card !== undefined && data.card !== null) {
+      try { card = parseRepairCard(data.card); } catch (e) { if (!(e instanceof RepairValidationError)) throw e; }
+    }
+    return {
+      ...base,
+      documentId,
+      state: str(data.state),
+      completed: flag(data.completed),
+      cancelled: data.cancelled === undefined ? false : flag(data.cancelled),
+      ...(card ? { card } : {}),
+    };
+  }
   if (operation !== "get" && operation !== "save") fail();
   const doc = objectFields(data.document, [...receiptFields, "number", "posted", "operationName", "party", "contract", "organization",
     "warehouse", "supplierOrder", "customerOrder", "total", "vat", "vatIncluded", "vatRates", "editable",

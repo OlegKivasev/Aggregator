@@ -1,8 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-4";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-3";
+import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-5";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-4";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -1851,6 +1851,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       }
     },
     getAuthUser: () => authUser,
+    getCanChangeStatus: () => Boolean(view.canChangeStatus || authUser?.isAdmin),
     getArchiveFilters: () => ({
       docType: archiveDocType,
       dateFrom: view.archiveDateFrom?.value || "",
@@ -1883,37 +1884,78 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         void loadArchive({ append: true });
       }
     },
-    onAfterBatchAction: (updated) => {
+    onAfterBatchAction: (updated, command) => {
       if (Array.isArray(updated) && updated.length) {
         const map = new Map(updated.map((u) => [u.id, u]));
-        if (Array.isArray(view.repairs)) {
-          view.repairs = view.repairs
-            .filter((c) => !map.get(c.documentId)?.deletionMark)
-            .map((c) => {
-              const u = map.get(c.documentId);
-              if (!u) return c;
-              const next = { ...c };
-              if (u.posted) delete next.unposted;
-              else next.unposted = true;
-              return next;
+        if (command === "setState") {
+          if (Array.isArray(view.repairs)) {
+            const nextRepairs = view.repairs
+              .filter((c) => !map.get(c.documentId)?.completed)
+              .map((c) => {
+                const u = map.get(c.documentId);
+                if (!u) return c;
+                return u.card ? u.card : { ...c, status: u.state || c.status };
+              });
+            const existingIds = new Set(nextRepairs.map((c) => c.documentId));
+            for (const u of updated) {
+              if (u.workOrder && !u.completed && u.card && !existingIds.has(u.id)) {
+                nextRepairs.unshift(u.card);
+              }
+            }
+            view.repairs = nextRepairs;
+            renderRows();
+          }
+          if (openOrdersItems.length) {
+            openOrdersItems = openOrdersItems
+              .filter((o) => !map.get(o.documentId)?.completed)
+              .map((o) => {
+                const u = map.get(o.documentId);
+                return u ? { ...o, status: u.state || o.status } : o;
+              });
+            pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
+          }
+          if (archiveItems.length) {
+            archiveItems = archiveItems
+              .filter((a) => {
+                const u = map.get(a.documentId);
+                return !u || u.completed;
+              })
+              .map((a) => {
+                const u = map.get(a.documentId);
+                return u ? { ...a, cancelled: Boolean(u.cancelled) } : a;
+              });
+            pcJournal?.updateArchiveData({ items: archiveItems });
+          }
+        } else {
+          if (Array.isArray(view.repairs)) {
+            view.repairs = view.repairs
+              .filter((c) => !map.get(c.documentId)?.deletionMark)
+              .map((c) => {
+                const u = map.get(c.documentId);
+                if (!u) return c;
+                const next = { ...c };
+                if (u.posted) delete next.unposted;
+                else next.unposted = true;
+                return next;
+              });
+            renderRows();
+          }
+          if (openOrdersItems.length) {
+            openOrdersItems = openOrdersItems
+              .filter((o) => !map.get(o.documentId)?.deletionMark)
+              .map((o) => {
+                const u = map.get(o.documentId);
+                return u ? { ...o, unposted: !u.posted } : o;
+              });
+            pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
+          }
+          if (archiveItems.length) {
+            archiveItems = archiveItems.map((a) => {
+              const u = map.get(a.documentId);
+              return u ? { ...a, cancelled: Boolean(u.deletionMark || !u.posted) } : a;
             });
-          renderRows();
-        }
-        if (openOrdersItems.length) {
-          openOrdersItems = openOrdersItems
-            .filter((o) => !map.get(o.documentId)?.deletionMark)
-            .map((o) => {
-              const u = map.get(o.documentId);
-              return u ? { ...o, unposted: !u.posted } : o;
-            });
-          pcJournal?.updateActiveData({ workOrders: Array.isArray(view.repairs) ? view.repairs : [], customerOrders: openOrdersItems });
-        }
-        if (archiveItems.length) {
-          archiveItems = archiveItems.map((a) => {
-            const u = map.get(a.documentId);
-            return u ? { ...a, cancelled: Boolean(u.deletionMark || !u.posted) } : a;
-          });
-          pcJournal?.updateArchiveData({ items: archiveItems });
+            pcJournal?.updateArchiveData({ items: archiveItems });
+          }
         }
       }
       if (view.mode === "archive") {

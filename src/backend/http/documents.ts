@@ -21,7 +21,7 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
     const job = documentInput(await readJsonBody(request, 512 * 1024), purchasing);
     const check = () => {
       const user = readUser?.();
-      const status = job.operation === "states" || job.operation === "setState";
+      const status = job.operation === "states" || job.operation === "setState" || job.operation === "batchSetState";
       if (readUser && (!user || user.id !== initial?.id || user.oneCUser?.id !== initial?.oneCUser?.id
         || !user.isAdmin && !(purchasing ? user.permissions.includes("purchasing")
           : status && user.permissions.includes("repairs") && user.canChangeRepairStatus))) {
@@ -38,6 +38,22 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
         statuses: user.repairSettings || user.positionId ? new Set(user.repairSettings?.statuses ?? []) : undefined }).has(job.documentId)) {
       throw new RequestBodyError(404, "Заказ-наряд недоступен.");
     }
+    if (job.operation === "batchSetState" && "targets" in job && Array.isArray(job.targets) && user && !user.isAdmin) {
+      const access = {
+        allOpen: !!user.showAllOpenRepairs,
+        responsibleFio: user.showAllOpenRepairs ? undefined : normalizeRepairOwner(user.fio),
+        statuses: user.repairSettings || user.positionId ? new Set(user.repairSettings?.statuses ?? []) : undefined,
+      };
+      const activeWoIds = job.targets
+        .filter((t): t is { id: string; workOrder: boolean; archive: boolean } => "workOrder" in t && t.workOrder && !t.archive)
+        .map((t) => t.id);
+      if (activeWoIds.length) {
+        const readable = repository.readableIds(activeWoIds, access);
+        if (activeWoIds.some((id) => !readable.has(id))) {
+          throw new RequestBodyError(404, "Один или несколько заказ-нарядов недоступны.");
+        }
+      }
+    }
     const result = await service.loadOrderEdit({ ...job, action: "documents", actionId: randomUUID(),
       userId: user?.oneCUser?.id ?? "", userName: user?.oneCUser?.name ?? "" }, controller.signal);
     if (response.destroyed) return;
@@ -45,9 +61,20 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
     if (result.view !== "documents") throw new RequestBodyError(503, "Получен другой документ.");
     if (!purchasing && result.operation === "relatedAction" && !("error" in result) && "updated" in result && Array.isArray(result.updated)) {
       for (const item of result.updated) {
-        if (item.kind === "workOrder" && item.deletionMark) {
+        if ("kind" in item && item.kind === "workOrder" && "deletionMark" in item && item.deletionMark) {
           repository.remove(item.id);
         }
+      }
+    }
+    if (!purchasing && result.operation === "setState" && !("error" in result) && "completed" in result && "workOrder" in job && job.workOrder) {
+      if (result.completed) repository.remove(result.documentId);
+      else if ("card" in result && result.card) repository.save(result.card);
+    }
+    if (!purchasing && result.operation === "batchSetState" && !("error" in result) && "updated" in result && Array.isArray(result.updated)) {
+      for (const item of result.updated) {
+        if (!("workOrder" in item) || !item.workOrder) continue;
+        if (item.completed) repository.remove(item.id);
+        else if (item.card) repository.save(item.card);
       }
     }
     if ("error" in result && result.error) serveJson(response, 409, { message: result.error });

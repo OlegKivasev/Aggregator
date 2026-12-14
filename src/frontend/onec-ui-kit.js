@@ -430,7 +430,25 @@ export function createContextMenu() {
   el.setAttribute("role", "menu");
   el.hidden = true;
 
+  let activeSubEl = null;
+  let activeSubBtn = null;
+  let subRequestSeq = 0;
+
+  const closeSub = () => {
+    subRequestSeq += 1;
+    if (activeSubEl) {
+      activeSubEl.remove();
+      activeSubEl = null;
+    }
+    if (activeSubBtn) {
+      activeSubBtn.classList.remove("is-sub-open");
+      activeSubBtn.setAttribute("aria-expanded", "false");
+      activeSubBtn = null;
+    }
+  };
+
   const close = () => {
+    closeSub();
     if (el.hidden) return;
     el.hidden = true;
     el.replaceChildren();
@@ -443,27 +461,122 @@ export function createContextMenu() {
     }
   });
 
-  const open = (event, items) => {
-    const frag = document.createDocumentFragment();
-    for (const entry of items) {
-      if (entry.divider) {
-        frag.append(node("div", undefined, "dg-ctx-menu__divider"));
-        continue;
+  const buildMenuItem = (entry, isSub = false) => {
+    if (entry.divider) {
+      return node("div", undefined, "dg-ctx-menu__divider");
+    }
+    const hasSub = !isSub && (Array.isArray(entry.children) || typeof entry.loadChildren === "function");
+    const cls = [
+      "dg-ctx-menu__item",
+      entry.danger ? "is-danger" : "",
+      entry.active ? "is-current" : "",
+      hasSub ? "dg-ctx-menu__item--sub" : "",
+    ].filter(Boolean).join(" ");
+    const btn = node("button", undefined, cls);
+    btn.type = "button";
+    btn.setAttribute("role", "menuitem");
+    btn.disabled = Boolean(entry.disabled);
+    if (entry.dataAttr && typeof entry.dataAttr === "object") {
+      for (const [k, v] of Object.entries(entry.dataAttr)) {
+        if (v !== undefined && v !== null) btn.dataset[k] = String(v);
       }
-      const btn = node("button", undefined, `dg-ctx-menu__item${entry.danger ? " is-danger" : ""}`);
-      btn.type = "button";
-      btn.setAttribute("role", "menuitem");
-      btn.disabled = Boolean(entry.disabled);
-      btn.append(
-        svgIcon(entry.icon, "dg-ctx-menu__icon"),
-        node("span", entry.label, "dg-ctx-menu__label"),
-        ...(entry.kbd ? [node("span", entry.kbd, "dg-ctx-menu__kbd")] : []),
-      );
+    }
+    if (entry.icon) {
+      btn.append(svgIcon(entry.icon, "dg-ctx-menu__icon"));
+    } else if (isSub) {
+      const marker = node("span", entry.active ? "●" : "", "dg-ctx-menu__dot");
+      marker.setAttribute("aria-hidden", "true");
+      btn.append(marker);
+    }
+    btn.append(node("span", entry.label, "dg-ctx-menu__label"));
+    if (entry.kbd) btn.append(node("span", entry.kbd, "dg-ctx-menu__kbd"));
+    if (hasSub) {
+      btn.setAttribute("aria-haspopup", "menu");
+      btn.setAttribute("aria-expanded", "false");
+      const arrow = node("span", "▸", "dg-ctx-menu__arrow");
+      arrow.setAttribute("aria-hidden", "true");
+      btn.append(arrow);
+
+      const openSubmenu = () => {
+        if (btn.disabled) return;
+        if (activeSubBtn === btn && activeSubEl) return;
+        closeSub();
+        activeSubBtn = btn;
+        btn.classList.add("is-sub-open");
+        btn.setAttribute("aria-expanded", "true");
+
+        const sub = node("div", undefined, "dg-ctx-menu dg-ctx-submenu");
+        sub.setAttribute("role", "menu");
+        if (entry.submenuName) sub.dataset.ctxSubmenu = entry.submenuName;
+        activeSubEl = sub;
+        el.append(sub);
+
+        const positionSub = () => {
+          if (!sub.isConnected) return;
+          const br = btn.getBoundingClientRect();
+          const sr = sub.getBoundingClientRect();
+          let left = br.right - 2;
+          if (left + sr.width + 8 > window.innerWidth) {
+            left = Math.max(8, br.left - sr.width + 2);
+          }
+          const top = Math.max(8, Math.min(br.top - 5, window.innerHeight - sr.height - 8));
+          sub.style.left = `${left}px`;
+          sub.style.top = `${top}px`;
+        };
+
+        const fillSub = (subItems) => {
+          const sf = document.createDocumentFragment();
+          for (const child of subItems) sf.append(buildMenuItem(child, true));
+          sub.replaceChildren(sf);
+          requestAnimationFrame(positionSub);
+        };
+
+        if (Array.isArray(entry.children)) {
+          fillSub(entry.children);
+        } else if (typeof entry.loadChildren === "function") {
+          const mySeq = ++subRequestSeq;
+          sub.replaceChildren(node("div", "Загрузка…", "dg-ctx-submenu__loading"));
+          requestAnimationFrame(positionSub);
+          Promise.resolve(entry.loadChildren())
+            .then((loaded) => {
+              if (mySeq !== subRequestSeq || !sub.isConnected) return;
+              if (!Array.isArray(loaded) || !loaded.length) {
+                sub.replaceChildren(node("div", "Нет доступных вариантов", "dg-ctx-submenu__loading"));
+                requestAnimationFrame(positionSub);
+                return;
+              }
+              fillSub(loaded);
+            })
+            .catch(() => {
+              if (mySeq !== subRequestSeq || !sub.isConnected) return;
+              sub.replaceChildren(node("div", "Не удалось загрузить", "dg-ctx-submenu__loading"));
+              requestAnimationFrame(positionSub);
+            });
+        }
+      };
+
+      btn.addEventListener("pointerenter", openSubmenu);
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openSubmenu();
+      });
+    } else {
+      if (!isSub) {
+        btn.addEventListener("pointerenter", () => closeSub());
+      }
       btn.onclick = () => {
         close();
         entry.run?.();
       };
-      frag.append(btn);
+    }
+    return btn;
+  };
+
+  const open = (event, items) => {
+    closeSub();
+    const frag = document.createDocumentFragment();
+    for (const entry of items) {
+      frag.append(buildMenuItem(entry, false));
     }
     el.replaceChildren(frag);
     el.hidden = false;

@@ -681,10 +681,41 @@ html.desktop-workspace .dg-shell {
   font-weight: 500;
   color: var(--dg-ink-muted);
 }
-.dg-ctx-menu__sep {
+.dg-ctx-menu__sep,
+.dg-ctx-menu__divider {
   height: 1px;
   margin: 4px 6px;
   background: var(--dg-cell-rule);
+}
+.dg-ctx-menu__item.is-sub-open {
+  background: var(--dg-active-row);
+  color: var(--dg-ink);
+}
+.dg-ctx-menu__item.is-current {
+  font-weight: 700;
+}
+.dg-ctx-menu__dot {
+  width: 12px;
+  flex: 0 0 12px;
+  text-align: center;
+  font-size: 9px;
+  color: var(--dg-primary);
+}
+.dg-ctx-menu__arrow {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--dg-ink-muted);
+}
+.dg-ctx-submenu {
+  position: fixed;
+  z-index: 96;
+  min-width: 236px;
+}
+.dg-ctx-submenu__loading {
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--dg-ink-muted);
 }
 
 .dg-footer__sel {

@@ -2,7 +2,6 @@ import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/cont
 import { documentResult, type DocumentJob } from "./documents.ts";
 import { inventoryResult, type InventoryJob } from "../inventory/inventory-contract.ts";
 import { rmkResult, type RmkJob } from "../sales/rmk-contract.ts";
-import { parseRepairStatusTarget } from "./repair-status-contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 import { parseRepairDetails, repairDetailsForUser, repairProductForUser, type RepairDetails } from "./repair-details.ts";
 import type { RepairVisibility } from "../auth/user-position-store.ts";
@@ -209,7 +208,7 @@ function parseHeaderChanges(input: unknown) {
     ...(raw.warehouseId !== undefined ? { warehouseId: parseUuid(raw.warehouseId) } : {}),
     ...(raw.responsibleId !== undefined ? { responsibleId: parseUuid(raw.responsibleId) } : {}),
     ...(raw.kindId !== undefined ? { kindId: parseUuid(raw.kindId) } : {}),
-    ...(raw.status !== undefined ? { status: parseRepairStatusTarget({ status: raw.status }) } : {}),
+    ...(raw.status !== undefined ? { status: cleanText(raw.status, 200, false) } : {}),
     ...(raw.mileage !== undefined ? { mileage: intCount(raw.mileage, 9_999_999_999) } : {}),
     ...(raw.keySlot !== undefined ? { keySlot: intCount(raw.keySlot, 999_999) } : {}),
     ...(raw.cashPayment !== undefined ? { cashPayment: raw.cashPayment } : {}),

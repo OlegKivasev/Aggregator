@@ -27,7 +27,7 @@ import {
   createToolbarSearch,
   createCollapsibleFilterRail,
   createTableActionButton,
-} from "./onec-ui-kit.js?v=dg-kit-11";
+} from "./onec-ui-kit.js?v=dg-kit-12";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-2";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
@@ -241,6 +241,7 @@ export function createRepairsPcJournal({
   getSearchValue,
   setSearchValue,
   getAuthUser,
+  getCanChangeStatus,
   getArchiveFilters,
   onArchiveFiltersChange,
   onCreateWorkOrder,
@@ -760,6 +761,161 @@ export function createRepairsPcJournal({
     }
   };
 
+  const isWorkOrderOf = (it) => (getMode?.() === "archive"
+    ? it.documentType === "workOrder"
+    : it._docKind !== "customerOrder");
+
+  const statesCache = new Map(); // cacheKey -> { ts, items }
+  const FALLBACK_ACTIVE_STATES = ["В работе", "Готов к проверке", "Готов к отправке", "Обратить внимание"];
+
+  const buildStatusSubmenuItems = (rawItems, primaryItem, targets) => {
+    const isArch = getMode?.() === "archive";
+    const single = targets.length === 1;
+    const curNorm = single ? (primaryItem.status || "").trim().toLocaleLowerCase("ru-RU") : "";
+    const activeItems = [];
+    let terminalSuccess = null;
+    let terminalCancelled = null;
+    for (const st of rawItems) {
+      if (st.completed || /^заверш[её]н/iu.test(st.name || "") || /^отмен[её]н/iu.test(st.name || "")) {
+        if (st.completionVariant === "cancelled" || /^отмен[её]н/iu.test(st.name || "")) terminalCancelled = st;
+        else terminalSuccess = st;
+      } else {
+        activeItems.push(st);
+      }
+    }
+    const menuItems = activeItems.map((st, idx) => {
+      const numbered = /^\d+\.\s/.test(st.name) ? st.name : `${idx + 1}. ${st.name}`;
+      const isCurrent = single && !isArch && (Boolean(st.current) || st.name.trim().toLocaleLowerCase("ru-RU") === curNorm);
+      return {
+        label: numbered,
+        active: isCurrent,
+        disabled: batchBusy,
+        dataAttr: { ctxStatusName: st.name },
+        run: () => {
+          void runBatchSetState({
+            items: targets,
+            stateId: st.id || "",
+            stateName: st.name,
+            completionVariant: "",
+            label: st.name,
+          });
+        },
+      };
+    });
+    if (menuItems.length) menuItems.push({ divider: true });
+    menuItems.push(
+      {
+        label: "Завершен успешно",
+        kbd: "Alt+Y",
+        active: single && isArch && !primaryItem.cancelled,
+        disabled: batchBusy,
+        dataAttr: { ctxStatusAction: "success" },
+        run: () => {
+          void runBatchSetState({
+            items: targets,
+            stateId: terminalSuccess?.id || "",
+            stateName: "Завершен успешно",
+            completionVariant: "success",
+            label: "Завершен успешно",
+          });
+        },
+      },
+      {
+        label: "Отменен",
+        kbd: "Alt+N",
+        danger: true,
+        active: single && isArch && Boolean(primaryItem.cancelled),
+        disabled: batchBusy,
+        dataAttr: { ctxStatusAction: "cancelled" },
+        run: () => {
+          void runBatchSetState({
+            items: targets,
+            stateId: terminalCancelled?.id || terminalSuccess?.id || "",
+            stateName: "Отменен",
+            completionVariant: "cancelled",
+            label: "Отменен",
+          });
+        },
+      },
+    );
+    return menuItems;
+  };
+
+  const loadStatesForSubmenu = async (primaryItem, targets) => {
+    const isArch = getMode?.() === "archive";
+    const workOrder = isWorkOrderOf(primaryItem);
+    const cacheKey = `${workOrder ? "wo" : "co"}:${primaryItem.documentId}:${isArch ? "a" : "o"}`;
+    const cached = statesCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 30_000) {
+      return buildStatusSubmenuItems(cached.items, primaryItem, targets);
+    }
+    try {
+      const res = await fetch("/api/repairs/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "states",
+          documentId: primaryItem.documentId,
+          workOrder,
+          archive: isArch,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && Array.isArray(data?.items) && data.items.length) {
+        statesCache.set(cacheKey, { ts: Date.now(), items: data.items });
+        return buildStatusSubmenuItems(data.items, primaryItem, targets);
+      }
+    } catch {
+      // Fall back to standard active + completion states
+    }
+    const fallback = FALLBACK_ACTIVE_STATES.map((name) => ({ id: "", name, current: false, completed: false }));
+    return buildStatusSubmenuItems(fallback, primaryItem, targets);
+  };
+
+  const runBatchSetState = async ({ items, stateId = "", stateName = "", completionVariant = "", label = "" }) => {
+    if (batchBusy || !items.length) return;
+    const isArch = getMode?.() === "archive";
+    const displayLabel = label || stateName || (completionVariant === "cancelled" ? "Отменен" : "Завершен успешно");
+    batchBusy = true;
+    setFeedback(`Устанавливаем состояние «${displayLabel}» (${items.length})…`, "loading");
+    try {
+      const res = await fetch("/api/repairs/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "batchSetState",
+          targets: items.map((it) => ({
+            id: it.documentId,
+            workOrder: isWorkOrderOf(it),
+            archive: isArch,
+          })),
+          ...(stateId ? { stateId } : {}),
+          ...(stateName ? { stateName } : {}),
+          ...(completionVariant ? { completionVariant } : {}),
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.message || "Не удалось изменить состояние в 1С.");
+      statesCache.clear();
+      const okCount = Array.isArray(data?.updated) ? data.updated.length : 0;
+      const errs = Array.isArray(data?.errors) ? data.errors : [];
+      if (errs.length) {
+        const msg = errs.map((e) => `${e.number ? `№ ${e.number}: ` : ""}${e.message}`).join("; ");
+        setFeedback(`Состояние «${displayLabel}»: обновлено ${okCount}. Ошибки: ${msg}`, "error");
+      } else {
+        setFeedback(`Состояние «${displayLabel}»: установлено (${okCount}).`, "success");
+      }
+      onAfterBatchAction?.(data?.updated || [], "setState");
+      document.dispatchEvent(new Event("orders-updated"));
+    } catch (err) {
+      setFeedback(err?.message || "Не удалось изменить состояние в 1С.", "error");
+    } finally {
+      batchBusy = false;
+    }
+  };
+
   const openRowContextMenu = (event, item) => {
     event.preventDefault();
     if (!selectedIds.has(item.documentId)) {
@@ -768,32 +924,61 @@ export function createRepairsPcJournal({
     const rows = currentRowList();
     const targets = rows.filter((r) => selectedIds.has(r.documentId));
     const single = targets.length === 1;
-    const isAdmin = Boolean(getAuthUser?.()?.isAdmin);
+    const isArch = getMode?.() === "archive";
+    const user = getAuthUser?.();
+    const isAdmin = Boolean(user?.isAdmin);
+    const canSetStatus = isAdmin || Boolean(getCanChangeStatus?.());
     const suffix = targets.length > 1 ? ` (${targets.length})` : "";
     const items = [
       { label: "Открыть", icon: ICONS.openDoc, kbd: "Enter", disabled: !single, run: () => openItemById(item.documentId) },
       { label: "Изменить", icon: ICONS.pencil, kbd: "F2", disabled: !single, run: () => openItemById(item.documentId) },
     ];
-    if (isAdmin) {
+    if (canSetStatus) {
       items.push(
         { divider: true },
         {
-          label: "Создать на основании → Поступление в кассу",
-          icon: ICONS.plus,
-          disabled: !single || batchBusy,
-          run: () => { void startCashReceiptFromOrder(item.documentId); },
+          label: `Установить состояние${suffix}`,
+          icon: ICONS.checkCircle,
+          disabled: batchBusy,
+          submenuName: "set-status",
+          dataAttr: { ctxMenuAction: "setStatus" },
+          loadChildren: () => loadStatesForSubmenu(item, targets),
         },
-        {
-          label: "Создать на основании → Поступление на счёт",
-          icon: ICONS.plus,
-          disabled: !single || batchBusy,
-          run: () => { void startBankReceiptFromOrder(item.documentId); },
-        },
+      );
+    }
+    if (isAdmin) {
+      items.push(
         { divider: true },
         { label: `Провести${suffix}`, icon: ICONS.check, disabled: batchBusy, run: () => void runBatchDocAction("post", targets) },
         { label: `Отмена проведения${suffix}`, icon: ICONS.close, disabled: batchBusy, run: () => void runBatchDocAction("unpost", targets) },
         { label: `Пометить на удаление${suffix}`, icon: ICONS.trash, kbd: "Del", danger: true, disabled: batchBusy, run: () => void runBatchDocAction("toggleDeletionMark", targets) },
       );
+      if (!isArch) {
+        items.push(
+          { divider: true },
+          {
+            label: "Создать на основании",
+            icon: ICONS.plus,
+            disabled: !single || batchBusy,
+            submenuName: "create-based-on",
+            dataAttr: { ctxMenuAction: "createBasedOn" },
+            children: [
+              {
+                label: "Поступление в кассу",
+                icon: ["M2 4.5h12v7H2Z", "M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z", "M4 6.5v3", "M12 6.5v3"],
+                dataAttr: { ctxBaseAction: "cashReceipt" },
+                run: () => { void startCashReceiptFromOrder(item.documentId); },
+              },
+              {
+                label: "Поступление на счёт",
+                icon: ["M2 4.5h12v7H2Z", "M2 7h12", "M4.5 9.5h3"],
+                dataAttr: { ctxBaseAction: "bankReceipt" },
+                run: () => { void startBankReceiptFromOrder(item.documentId); },
+              },
+            ],
+          },
+        );
+      }
     }
     ctxCtrl.open(event, items);
   };
@@ -1331,6 +1516,21 @@ export function createRepairsPcJournal({
       e.preventDefault();
       const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
       if (targets.length) void runBatchDocAction("toggleDeletionMark", targets);
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && selectedIds.size > 0
+      && (getAuthUser?.()?.isAdmin || getCanChangeStatus?.())) {
+      if (e.code === "KeyY") {
+        e.preventDefault();
+        const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
+        if (targets.length) {
+          void runBatchSetState({ items: targets, completionVariant: "success", label: "Завершен успешно" });
+        }
+      } else if (e.code === "KeyN") {
+        e.preventDefault();
+        const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
+        if (targets.length) {
+          void runBatchSetState({ items: targets, completionVariant: "cancelled", label: "Отменен" });
+        }
+      }
     }
   });
 

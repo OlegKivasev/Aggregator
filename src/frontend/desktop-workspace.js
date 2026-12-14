@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-4";
+} from "./repair-order-view.js?v=dg-ro-5";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,

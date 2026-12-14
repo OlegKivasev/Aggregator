@@ -38,9 +38,9 @@ import { serveJson } from "./responses.ts";
 const positionRepairStatuses = (user?: AuthenticatedUser) => user?.repairSettings?.statuses ?? (user?.positionId ? [] : undefined);
 
 const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuses(user)) => ({
-  allOpen: user?.showAllOpenRepairs === true,
+  allOpen: user?.isAdmin === true || user?.showAllOpenRepairs === true,
   responsibleFio: user && !user.isAdmin && !user.showAllOpenRepairs ? normalizeRepairOwner(user.fio) : undefined,
-  statuses: statuses === undefined ? undefined : new Set(statuses),
+  statuses: user?.isAdmin ? undefined : (statuses === undefined ? undefined : new Set(statuses)),
 });
 
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
@@ -437,6 +437,8 @@ export async function serveRepairs(
         } else {
           if (result.card && !("documentType" in result.card) && typeof result.card.documentId === "string") {
             repository.save(result.card as Parameters<typeof repository.save>[0]);
+          } else if (body.header?.status && /^(?:заверш[её]н|отмен[её]н)/iu.test(body.header.status)) {
+            repository.remove(documentId);
           }
           const projected = projectDetailsAndDrafts(result.details, result.drafts, refreshedUser?.repairVisibility);
           serveJson(response, 200, {

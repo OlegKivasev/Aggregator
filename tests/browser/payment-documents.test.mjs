@@ -102,6 +102,76 @@ test("backend validates paymentPrepare, paymentBalance, paymentSave and relatedD
     },
   });
   assert.equal(parsed.paymentDoc.sum, 20600);
+
+  const batchIn = documentInput({
+    operation: "batchSetState",
+    targets: [{ id: ORDER_ID, workOrder: true, archive: false }],
+    completionVariant: "cancelled",
+  }, false);
+  assert.equal(batchIn.operation, "batchSetState");
+  assert.equal(batchIn.completionVariant, "cancelled");
+
+  const batchOut = documentResult({
+    view: "documents",
+    operation: "batchSetState",
+    updated: [{ id: ORDER_ID, workOrder: true, number: "2414", state: "Отменен", completed: true, cancelled: true }],
+    errors: [],
+  });
+  assert.equal(batchOut.updated[0].cancelled, true);
+});
+
+test("admin without position sees all non-completed repair statuses in GET /api/repairs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "aggregator-admin-open-statuses-"));
+  const prevDb = process.env.GARAGE_DB_PATH;
+  const prevSecret = process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = "test-open-statuses-secret-1234567890";
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", "admin-pass-1");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  try {
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const postCard = (card) => fetch(`${origin}/api/integration/1c/repairs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-open-statuses-secret-1234567890" },
+      body: JSON.stringify(card),
+    });
+    const base = { date: "2026-12-14T10:00:00", vehicleName: "Lada Vesta" };
+    for (const [id, num, status, extra] of [
+      ["11111111-1111-4111-8111-111111111101", "101", "В работе", {}],
+      ["11111111-1111-4111-8111-111111111102", "102", "Готов к проверке", {}],
+      ["11111111-1111-4111-8111-111111111103", "103", "Готов к отправке", {}],
+      ["11111111-1111-4111-8111-111111111104", "104", "Обратить внимание", { unposted: true }],
+      ["11111111-1111-4111-8111-111111111105", "105", "Завершен", {}],
+    ]) {
+      assert.equal((await postCard({ ...base, documentId: id, number: num, status, ...extra })).status, 200);
+    }
+    const loginRes = await fetch(`${origin}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Администратор", password: "admin-pass-1" }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = loginRes.headers.get("set-cookie").split(";")[0];
+    const listRes = await fetch(`${origin}/api/repairs`, { headers: { Cookie: cookie } });
+    assert.equal(listRes.status, 200);
+    const body = await listRes.json();
+    assert.equal(body.allOpen, true, "Admin must receive allOpen: true");
+    assert.deepEqual(
+      body.repairs.map((r) => r.status).sort(),
+      ["В работе", "Готов к отправке", "Готов к проверке", "Обратить внимание"].sort(),
+      "Admin must see every non-completed status and exclude Завершен",
+    );
+  } finally {
+    server.close();
+    if (prevDb === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = prevDb;
+    if (prevSecret === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = prevSecret;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("PC work order creates Поступление в кассу and Поступление на счёт (with Счёт/Озон/Сбербанк choice) in separate tabs and opens existing payments from Связанные документы", async () => {
@@ -116,6 +186,8 @@ test("PC work order creates Поступление в кассу and Посту�
   });
 
   const savedPayloads = [];
+  const stateCalls = [];
+  let currentOrderStatus = "В работе";
   let browser;
   try {
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -162,7 +234,7 @@ test("PC work order creates Поступление в кассу and Посту�
               number: "НФНФ-002414",
               date: "2026-11-29T09:26:41",
               vehicleName: "Volkswagen Passat | P937MA163",
-              status: "В работе",
+              status: currentOrderStatus,
               responsibleFio: "Белякин Сергей Александрович",
               contactPhone: "89272171181",
               goodsReadiness: { totalPositions: 1, availablePositions: 1 },
@@ -187,7 +259,7 @@ test("PC work order creates Поступление в кассу and Посту�
                 number: "НФНФ-002414",
                 date: "2026-11-29T09:26:41",
                 vehicleName: "Volkswagen Passat | P937MA163",
-                status: "В работе",
+                status: currentOrderStatus,
                 responsibleFio: "Белякин Сергей Александрович",
                 contactPhone: "89272171181",
                 goodsReadiness: { totalPositions: 1, availablePositions: 1 },
@@ -250,6 +322,60 @@ test("PC work order creates Поступление в кассу and Посту�
 
       if (url.pathname === "/api/repairs/documents" && route.request().method() === "POST") {
         const body = route.request().postDataJSON();
+        if (body.operation === "states") {
+          stateCalls.push(body);
+          return route.fulfill({
+            contentType: "application/json",
+            body: JSON.stringify({
+              view: "documents",
+              operation: "states",
+              documentId: body.documentId,
+              version: "st-v1",
+              items: [
+                { id: "10000000-0000-4000-8000-000000000001", name: "В работе", current: currentOrderStatus === "В работе", completed: false, completionVariant: "" },
+                { id: "10000000-0000-4000-8000-000000000002", name: "Готов к проверке", current: currentOrderStatus === "Готов к проверке", completed: false, completionVariant: "" },
+                { id: "10000000-0000-4000-8000-000000000003", name: "Готов к отправке", current: currentOrderStatus === "Готов к отправке", completed: false, completionVariant: "" },
+                { id: "10000000-0000-4000-8000-000000000004", name: "Обратить внимание", current: currentOrderStatus === "Обратить внимание", completed: false, completionVariant: "" },
+                { id: "10000000-0000-4000-8000-000000000099", name: "Завершен успешно", current: false, completed: true, completionVariant: "success" },
+                { id: "10000000-0000-4000-8000-000000000099", name: "Отменен", current: false, completed: true, completionVariant: "cancelled" },
+              ],
+            }),
+          });
+        }
+        if (body.operation === "batchSetState") {
+          stateCalls.push(body);
+          if (!body.completionVariant && body.stateName) currentOrderStatus = body.stateName;
+          return route.fulfill({
+            contentType: "application/json",
+            body: JSON.stringify({
+              view: "documents",
+              operation: "batchSetState",
+              updated: body.targets.map((t) => ({
+                id: t.id,
+                workOrder: t.workOrder,
+                number: "НФНФ-002414",
+                state: body.completionVariant === "cancelled" ? "Отменен" : body.completionVariant === "success" ? "Завершен успешно" : (body.stateName || "Обратить внимание"),
+                completed: Boolean(body.completionVariant),
+                cancelled: body.completionVariant === "cancelled",
+              })),
+              errors: [],
+            }),
+          });
+        }
+        if (body.operation === "setState") {
+          stateCalls.push(body);
+          return route.fulfill({
+            contentType: "application/json",
+            body: JSON.stringify({
+              view: "documents",
+              operation: "setState",
+              documentId: body.documentId,
+              state: body.completionVariant === "cancelled" ? "Отменен" : "Завершен успешно",
+              completed: Boolean(body.completionVariant),
+              cancelled: body.completionVariant === "cancelled",
+            }),
+          });
+        }
         if (body.operation === "paymentPrepare") {
           const isCash = body.kind === "cashReceipt";
           const isExisting = Boolean(body.documentId);
@@ -423,13 +549,27 @@ test("PC work order creates Поступление в кассу and Посту�
     await page.locator('.dw-flyout__item', { hasText: "Заказ-наряды" }).first().click();
     await page.locator("#repairs-pc-mount tbody tr.dg-row").first().waitFor({ state: "visible" });
 
-    // 1. Check RMB menu in PC З-Н list has both "Создать на основании" payment actions
+    // 1. Check RMB menu in PC З-Н list has 1C-style "Установить состояние ▸" & "Создать на основании ▸" submenus
     await page.locator("#repairs-pc-mount tbody tr.dg-row").first().click({ button: "right" });
     await page.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
-    const ctxText = await page.locator(".dg-ctx-menu:not([hidden])").textContent();
-    assert.match(ctxText, /Поступление в кассу/);
-    assert.match(ctxText, /Поступление на счёт/);
-    await page.keyboard.press("Escape");
+    await page.locator('.dg-ctx-menu [data-ctx-menu-action="createBasedOn"]').click();
+    const baseSub = page.locator('.dg-ctx-submenu[data-ctx-submenu="create-based-on"]');
+    await baseSub.waitFor({ state: "visible" });
+    const baseSubText = await baseSub.textContent();
+    assert.match(baseSubText, /Поступление в кассу/);
+    assert.match(baseSubText, /Поступление на счёт/);
+
+    await page.locator('.dg-ctx-menu [data-ctx-menu-action="setStatus"]').click();
+    const statusSub = page.locator('.dg-ctx-submenu[data-ctx-submenu="set-status"]');
+    await statusSub.locator('[data-ctx-status-action="success"]').waitFor({ state: "visible" });
+    const statusSubText = await statusSub.textContent();
+    assert.match(statusSubText, /1\. В работе/);
+    assert.match(statusSubText, /4\. Обратить внимание/);
+    assert.match(statusSubText, /Завершен успешно/);
+    assert.match(statusSubText, /Отменен/);
+    await statusSub.locator('[data-ctx-status-name="Обратить внимание"]').click();
+    await page.locator("#repairs-pc-mount tbody tr.dg-row", { hasText: "Обратить внимание" }).first().waitFor({ state: "visible" });
+    assert.equal(stateCalls.some((c) => c.operation === "batchSetState" && c.stateName === "Обратить внимание"), true);
 
     // 2. Open Work Order -> click "Создать на основании" -> "Поступление в кассу"
     await page.locator("#repairs-pc-mount tbody tr.dg-row").first().dblclick();
@@ -541,6 +681,21 @@ test("PC work order creates Поступление в кассу and Посту�
     await relCashRow.waitFor({ state: "visible" });
     await relCashRow.dblclick();
     await cashTab.waitFor({ state: "visible" });
+
+    // 5. Return to Work Order -> complete it via "Завершен успешно" right from header "Состояние" select!
+    await cashTab.getByRole("button", { name: "← Назад" }).click();
+    await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
+    const statusSelect = orderForm.locator('select[data-ro-field="status"]');
+    assert.match(await statusSelect.textContent(), /Обратить внимание/);
+    assert.match(await statusSelect.textContent(), /Завершен успешно/);
+    assert.match(await statusSelect.textContent(), /Отменен/);
+    await statusSelect.selectOption("__complete_success__");
+    await orderForm.waitFor({ state: "hidden" });
+    assert.equal(
+      stateCalls.some((c) => c.operation === "setState" && c.completionVariant === "success"),
+      true,
+      "Selecting Завершен успешно in Work Order header must call setState with completionVariant=success",
+    );
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
   } finally {

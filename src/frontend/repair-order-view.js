@@ -1,7 +1,7 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-2";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-2";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-3";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
@@ -989,7 +989,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           data,
           editable: Boolean(view.canEditHeader && !view.editor?.isSaving()),
           isWorkOrder: view.documentType === "workOrder",
-          canOneCStatus: Boolean(view.statusSource === "oneC" && view.canChangeStatus),
+          canOneCStatus: Boolean((view.statusSource === "oneC" && view.canChangeStatus) || (view.canEditHeader && view.hasOneCUser)),
           isEditorBusy: () => Boolean(view.editor?.isDirty() || view.editor?.isSaving()),
           onOneCStatusChanged: () => forceClose(),
           onPatch: (draft) => setHeaderDraft(view, draft),
@@ -2231,6 +2231,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.canChangeStatus = canChangeStatus;
     view.statusSource = options.statusSource;
     view.canEditHeader = documentType === "workOrder" && options.canEditHeader === true && canEditPermanent;
+    view.hasOneCUser = hasOneCUser;
     view.headerDraft = null;
     view.canOpenCustomers = canOpenCustomers;
     view.searchQuery = { goods: "", work: "" };
