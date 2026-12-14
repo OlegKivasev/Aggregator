@@ -44,7 +44,9 @@ import {
   createTableToolbar,
   createDocumentLockBanner,
   applyDocumentLockState,
-} from "./onec-ui-kit.js?v=dg-kit-9";
+  positionFloatingDropdown,
+  createPickerCreateProductAction,
+} from "./onec-ui-kit.js?v=dg-kit-11";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -108,12 +110,16 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
     }
     const ctrl = pending = new AbortController();
     list.textContent = "Поиск…";
+    if (key === "productId") {
+      positionFloatingDropdown(list, el, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
+    }
     try {
+      const typedQuery = el.value.trim();
       const { items } = await docsApi({
         operation: "lookup",
         field: key === "customerOrderId" ? "supplierOrderId" : key,
         partyId: model.partyId || "",
-        query: !onSelect && model[key] ? "" : el.value.trim(),
+        query: !onSelect && model[key] ? "" : typedQuery,
         date: model.date || localDate(),
         barcode: scan,
       }, ctrl.signal);
@@ -122,7 +128,7 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
       const ordered = key === "productId"
         ? [...items].sort((a, b) => ((typeof a?.stock === "number" && a.stock > 0) ? 0 : 1) - ((typeof b?.stock === "number" && b.stock > 0) ? 0 : 1))
         : items;
-      list.replaceChildren(...ordered.map((item) => {
+      const rendered = ordered.map((item) => {
         if (key === "productId" && typeof item.stock === "number") {
           const btn = node("button", undefined, "btn dg-picker-option");
           btn.type = "button";
@@ -142,8 +148,21 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
         btn.type = "button";
         btn.onclick = () => choose(item);
         return btn;
-      }));
-      if (!items.length) list.textContent = "Ничего не найдено";
+      });
+      if (!rendered.length) rendered.push(node("div", "Ничего не найдено", "dg-picker-empty"));
+      if (key === "productId") {
+        const createAction = createPickerCreateProductAction({
+          query: typedQuery,
+          trigger: el,
+          onBeforeOpen: () => { list.hidden = true; },
+          onPick: (created) => choose(created),
+        });
+        if (createAction) rendered.push(createAction);
+      }
+      list.replaceChildren(...rendered);
+      if (key === "productId") {
+        positionFloatingDropdown(list, el, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
+      }
     } catch (error) {
       if (!ctrl.signal.aborted) list.textContent = error.message;
     }
@@ -175,7 +194,7 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
     if (event.key === "Enter" || (barcode && event.key === "Tab" && el.value.trim())) {
       event.preventDefault();
       if (barcode && el.value.trim()) void search(true);
-      else list.querySelector("button")?.click();
+      else list.querySelector("button:not(.dg-picker-create-btn)")?.click();
     }
   };
   list.hidden = true;

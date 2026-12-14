@@ -2783,6 +2783,45 @@ html.desktop-workspace .dg-mobile-scan-btn {
   font-size: 11.5px;
   color: var(--dg-ink-muted);
 }
+.dg-picker-empty {
+  padding: 7px 10px;
+  font-size: 12.5px;
+  color: var(--dg-ink-muted);
+}
+.dg-picker-create-footer {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--dg-cell-rule);
+}
+.dg-picker-create-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dg-primary);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.dg-picker-create-btn:hover,
+.dg-picker-create-btn:focus-visible {
+  background: var(--dg-primary-tint);
+  color: var(--dg-primary-hover);
+  outline: 0;
+}
+.dg-picker-create-btn__title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.dg-picker-create-btn__hint {
+  font-size: 11px;
+  color: var(--dg-ink-muted);
+}
 .dg-picker-option__stock {
   flex: 0 0 auto;
   padding: 2px 7px;

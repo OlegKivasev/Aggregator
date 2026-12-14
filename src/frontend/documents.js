@@ -13,7 +13,8 @@ import {
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
-} from "./onec-ui-kit.js?v=dg-kit-9";
+  positionFloatingDropdown, createPickerCreateProductAction,
+} from "./onec-ui-kit.js?v=dg-kit-11";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
@@ -135,9 +136,13 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     const controller = new AbortController();
     pending = controller;
     list.textContent = "Поиск…";
+    if (key === "productId") {
+      positionFloatingDropdown(list, el, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
+    }
     try {
+      const typedQuery = el.value.trim();
       const { items } = await api(purchasing, { operation: "lookup", field: key, partyId: model.partyId || "",
-        query: model[key] ? "" : el.value.trim(), date: model.date || localDate(), barcode: scan }, controller.signal);
+        query: model[key] ? "" : typedQuery, date: model.date || localDate(), barcode: scan }, controller.signal);
       if (controller.signal.aborted || !wrap.isConnected) return;
       if (scan && items.length === 1) { choose(items[0]); return; }
       const ordered = key === "productId"
@@ -147,7 +152,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
           return aIn - bIn;
         })
         : items;
-      list.replaceChildren(...ordered.map(item => {
+      const rendered = ordered.map(item => {
         if (key === "productId" && typeof item.stock === "number") {
           const btn = node("button", undefined, "btn dg-picker-option");
           btn.type = "button";
@@ -164,8 +169,21 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
           return btn;
         }
         return button([item.name, item.article].filter(Boolean).join(" · "), () => choose(item));
-      }));
-      if (!items.length) list.textContent = "Ничего не найдено";
+      });
+      if (!rendered.length) rendered.push(node("div", "Ничего не найдено", "dg-picker-empty"));
+      if (key === "productId") {
+        const createAction = createPickerCreateProductAction({
+          query: typedQuery,
+          trigger: el,
+          onBeforeOpen: () => { list.hidden = true; },
+          onPick: (created) => choose(created),
+        });
+        if (createAction) rendered.push(createAction);
+      }
+      list.replaceChildren(...rendered);
+      if (key === "productId") {
+        positionFloatingDropdown(list, el, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
+      }
     } catch (error) { if (!controller.signal.aborted) list.textContent = error.message; }
   };
   const el = input("search", model[name] || "", value => {
@@ -189,7 +207,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     if (event.key === "Enter" || (barcode && event.key === "Tab" && el.value.trim())) {
       event.preventDefault();
       if (barcode && el.value.trim()) void search(true);
-      else list.querySelector("button")?.click();
+      else list.querySelector("button:not(.dg-picker-create-btn)")?.click();
     }
   };
   list.hidden = true;

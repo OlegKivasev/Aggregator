@@ -5,6 +5,8 @@
 // Visual tokens & styles live in /documents.css (--dg-*, .dg-*).
 // ============================================================================
 
+import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
+
 export const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 export const pctFmt = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
@@ -1654,4 +1656,69 @@ export function positionFloatingDropdown(dropdownEl, anchorEl, {
     dropdownEl.style.bottom = "auto";
     dropdownEl.style.top = `${Math.round(rect.bottom + gap)}px`;
   }
+}
+
+/**
+ * Unified UI Kit footer action for EVERY nomenclature/product picker dropdown:
+ * lets users with nomenclature permission create a new product in 1C right from the dropdown
+ * (prefilled with the typed query) and automatically selects it back into the picker/row.
+ */
+export function createPickerCreateProductAction({
+  query = "",
+  trigger = null,
+  apiBase = "/api/nomenclature",
+  onBeforeOpen = null,
+  onPick = null,
+} = {}) {
+  const user = window.aggregatorAuthState?.user;
+  if (user && !user.isAdmin && !user.permissions?.includes("nomenclature")) {
+    return null;
+  }
+  const trimmed = String(query || "").trim();
+  const wrap = node("div", undefined, "dg-picker-create-footer");
+  const btn = node("button", undefined, "dg-picker-create-btn");
+  btn.type = "button";
+  btn.dataset.dgPickerCreateProduct = "true";
+  btn.append(
+    node(
+      "span",
+      trimmed ? `+ Создать товар «${trimmed}» в 1С` : "+ Создать новый товар в 1С",
+      "dg-picker-create-btn__title",
+    ),
+    node(
+      "span",
+      "Откроет карточку создания номенклатуры и подставит в эту строку",
+      "dg-picker-create-btn__hint",
+    ),
+  );
+  const openDialog = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onBeforeOpen?.();
+    const toPicked = (p) => ({
+      id: p.id,
+      name: p.name,
+      article: p.article || "",
+      brand: p.brand || "",
+      price: 0,
+      stock: 0,
+      unitId: p.unitId || "",
+      unitName: p.unitName || "",
+    });
+    openCreateNomenclatureDialog({
+      initialName: trimmed,
+      apiBase,
+      trigger,
+      onCreated: (created) => {
+        if (created?.id) onPick?.(toPicked(created));
+      },
+      onOpenExisting: (existing) => {
+        if (existing?.id) onPick?.(toPicked(existing));
+      },
+    });
+  };
+  btn.addEventListener("mousedown", (e) => e.preventDefault());
+  btn.addEventListener("click", openDialog);
+  wrap.append(btn);
+  return wrap;
 }

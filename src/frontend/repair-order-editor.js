@@ -1,5 +1,5 @@
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
-import { playScanErrorSound, positionFloatingDropdown } from "./onec-ui-kit.js?v=dg-kit-11";
+import { playScanErrorSound, positionFloatingDropdown, createPickerCreateProductAction } from "./onec-ui-kit.js?v=dg-kit-11";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -981,6 +981,14 @@ export function createOrderEditorController({
         if (!res.ok || !Array.isArray(payload?.items)) throw new Error(payload?.message || "Ошибка поиска");
         if (!payload.items.length) {
           list.replaceChildren(el("div", "Ничего не найдено в базе 1С.", "order-composer__status"));
+          if (draft.itemType === "goods") {
+            const createAction = createPickerCreateProductAction({
+              query: q,
+              trigger: input,
+              onPick: (created) => linkDraftToProduct(draft, created, true),
+            });
+            if (createAction) list.append(createAction);
+          }
           return;
         }
         const sorted = sortCatalogItemsInStockFirst(payload.items, draft.itemType);
@@ -1003,6 +1011,14 @@ export function createOrderEditorController({
           btn.append(main, right);
           btn.addEventListener("click", () => linkDraftToProduct(draft, item, true));
           frag.append(btn);
+        }
+        if (draft.itemType === "goods") {
+          const createAction = createPickerCreateProductAction({
+            query: q,
+            trigger: input,
+            onPick: (created) => linkDraftToProduct(draft, created, true),
+          });
+          if (createAction) frag.append(createAction);
         }
         list.replaceChildren(frag);
       } catch (err) {

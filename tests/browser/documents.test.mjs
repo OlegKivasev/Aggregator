@@ -14,7 +14,10 @@ test("Приходные накладные, создание заказов и 
     application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
     publicDir: resolve("src/frontend"),
   });
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.TEST_BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH } : {}),
+  });
   try {
     await new Promise(done => server.listen(0, "127.0.0.1", done));
     const origin = "http://127.0.0.1:" + server.address().port;
@@ -135,10 +138,12 @@ test("Приходные накладные, создание заказов и 
               : job.field === "supplierOrderId"
                 ? [{ id: znId, name: "Заказ-наряд 00НФ-000064 · С412МО797 · Клиент", orderKind: "customerOrder" }]
                 : job.field === "productId" && !job.barcode
-                  ? [
-                    { id: id2, name: "Фильтр пустой", article: "ZERO-1", stock: 0 },
-                    { id, name: "Фильтр", article: "W712", stock: 4 },
-                  ]
+                  ? (job.query && /скоба/i.test(job.query)
+                    ? []
+                    : [
+                      { id: id2, name: "Фильтр пустой", article: "ZERO-1", stock: 0 },
+                      { id, name: "Фильтр", article: "W712", stock: 4 },
+                    ])
                   : [{ id, name: "Фильтр", article: "W712", stock: 4 }],
           },
           save: {
@@ -272,6 +277,11 @@ test("Приходные накладные, создание заказов и 
     await firstRow.locator(".dg-picker-option").first().waitFor();
     assert.match(await firstRow.locator(".dg-picker-option").first().textContent(), /Фильтр.*W712.*Ост\.: 4/);
     assert.match(await firstRow.locator(".dg-picker-option").nth(1).textContent(), /Фильтр пустой.*Нет/);
+    assert.equal(await firstRow.locator('[data-dg-picker-create-product="true"]').isVisible(), true);
+    // Searching a missing product shows "Ничего не найдено" + unified "+ Создать товар «…» в 1С" button!
+    await firstRow.locator('td[data-dg-edit-cell="name"] input').fill("Скоба под саморез");
+    await firstRow.locator(".dg-picker-empty").waitFor();
+    assert.match(await firstRow.locator('[data-dg-picker-create-product="true"]').textContent(), /\+ Создать товар «Скоба под саморез» в 1С/);
     await page.keyboard.press("Escape");
     assert.equal(await firstRow.locator('td[data-dg-edit-cell="name"] input').count(), 0);
     // Clicking open-card icon opens Product Card as a workspace tab; closing it and returning to receipt tab works cleanly
@@ -517,10 +527,13 @@ test("Приходные накладные, создание заказов и 
     assert.equal(patch.addItems[0].temporaryName, "Временный фильтр");
     assert.equal(patch.addItems[0].noWriteOff, true);
     assert.equal(patch.updateItems[0].noAccounting, true);
-    await order.getByText("Изменить статус").click();
-    await popup.locator("select").selectOption(id);
-    await popup.getByText("Применить").click();
-    await popup.waitFor({ state: "hidden" });
+    // Status on PC is changed directly from the unified header "Состояние" field (no separate "Изменить статус" button)
+    assert.equal(await order.locator(".dg-ro-toolbar").getByText("Изменить статус").count(), 0);
+    const statusSel = order.locator('.dg-ro-header [data-ro-field="status"]');
+    await statusSel.focus();
+    await statusSel.locator(`option[value="${id}"]`).waitFor({ state: "attached" });
+    await statusSel.selectOption(id);
+    await order.waitFor({ state: "hidden" });
     assert.equal(calls.at(-1).operation, "setState");
     assert.equal(calls.at(-1).version, "state-v");
     assert.deepEqual(errors, []);

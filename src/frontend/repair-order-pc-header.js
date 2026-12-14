@@ -9,6 +9,7 @@ import {
   svgIcon,
   ICONS,
   copyText,
+  dgConfirmDialog,
   createVatModeDropdown,
   createDocHeaderGroup,
 } from "./onec-ui-kit.js?v=dg-kit-11";
@@ -31,6 +32,9 @@ export function buildPcOrderHeader({
   data,
   editable,
   isWorkOrder,
+  canOneCStatus = false,
+  isEditorBusy = () => false,
+  onOneCStatusChanged = null,
   onPatch,
   onOpenHistory,
   onOpenCertificates,
@@ -363,12 +367,99 @@ export function buildPcOrderHeader({
   statusSel.setAttribute("aria-label", "Статус заказ-наряда");
   statusSel.dataset.roField = "status";
   const curStatus = card.status || "";
-  const allStatuses = STATUS_TARGETS.includes(curStatus) ? STATUS_TARGETS : (curStatus ? [curStatus, ...STATUS_TARGETS] : STATUS_TARGETS);
-  for (const s of allStatuses) statusSel.append(new Option(s, s));
-  statusSel.value = curStatus;
-  statusSel.disabled = !canEdit;
-  if (canEdit) {
-    statusSel.addEventListener("change", () => patchField("status", statusSel.value));
+  const useOneCStateSelect = !canEdit && Boolean(canOneCStatus);
+  if (useOneCStateSelect) {
+    statusSel.append(new Option(curStatus || "Выберите состояние", ""));
+    statusSel.value = "";
+    statusSel.disabled = false;
+    let oneCStatesLoaded = false;
+    let oneCStatesLoading = false;
+    let oneCStateVersion = "";
+    let oneCCurrentId = "";
+    const loadOneCStates = async () => {
+      if (oneCStatesLoaded || oneCStatesLoading || destroyed) return;
+      oneCStatesLoading = true;
+      try {
+        const res = await fetch("/api/repairs/documents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            operation: "states",
+            documentId: card.documentId,
+            workOrder: Boolean(isWorkOrder),
+            archive: false,
+          }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !Array.isArray(body?.items) || destroyed) return;
+        oneCStateVersion = body.version || "";
+        statusSel.replaceChildren();
+        for (const item of body.items) {
+          const opt = new Option(item.name, item.id, Boolean(item.current), Boolean(item.current));
+          if (item.current) oneCCurrentId = item.id;
+          statusSel.append(opt);
+        }
+        if (oneCCurrentId) statusSel.value = oneCCurrentId;
+        oneCStatesLoaded = true;
+      } catch { /* ignore aborted/error */ }
+      finally { oneCStatesLoading = false; }
+    };
+    statusSel.addEventListener("pointerdown", () => { void loadOneCStates(); });
+    statusSel.addEventListener("focus", () => { void loadOneCStates(); });
+    statusSel.addEventListener("change", async () => {
+      const nextId = statusSel.value;
+      if (!nextId || nextId === oneCCurrentId) return;
+      if (isEditorBusy()) {
+        statusSel.value = oneCCurrentId;
+        await dgConfirmDialog({
+          title: "Есть несохранённые правки",
+          text: "Сначала сохраните или отмените правки заказа.",
+          confirmLabel: "Понятно",
+          alertOnly: true,
+        });
+        return;
+      }
+      statusSel.disabled = true;
+      try {
+        const res = await fetch("/api/repairs/documents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            operation: "setState",
+            documentId: card.documentId,
+            workOrder: Boolean(isWorkOrder),
+            archive: false,
+            stateId: nextId,
+            version: oneCStateVersion,
+          }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(body?.message || "Не удалось изменить статус в 1С.");
+        oneCCurrentId = nextId;
+        document.dispatchEvent(new Event("orders-updated"));
+        onOneCStatusChanged?.(body);
+      } catch (err) {
+        statusSel.value = oneCCurrentId;
+        await dgConfirmDialog({
+          title: "Ошибка смены статуса",
+          text: err?.message || "Не удалось изменить статус в 1С.",
+          confirmLabel: "Понятно",
+          alertOnly: true,
+        });
+      } finally {
+        if (!destroyed) statusSel.disabled = false;
+      }
+    });
+  } else {
+    const allStatuses = STATUS_TARGETS.includes(curStatus) ? STATUS_TARGETS : (curStatus ? [curStatus, ...STATUS_TARGETS] : STATUS_TARGETS);
+    for (const s of allStatuses) statusSel.append(new Option(s, s));
+    statusSel.value = curStatus;
+    statusSel.disabled = !canEdit;
+    if (canEdit) {
+      statusSel.addEventListener("change", () => patchField("status", statusSel.value));
+    }
   }
 
   const isLegal = Boolean(card.counterpartyName || data.isLegalEntity);

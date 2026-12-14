@@ -13,7 +13,8 @@ import {
   createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
-} from "./onec-ui-kit.js?v=dg-kit-9";
+  positionFloatingDropdown, createPickerCreateProductAction,
+} from "./onec-ui-kit.js?v=dg-kit-11";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -236,7 +237,19 @@ function createRefPicker({ field, placeholder, valueId, valueName, warehouseIdGe
           list.append(btn);
         }
       }
+      if (field === "productId") {
+        const createAction = createPickerCreateProductAction({
+          query: q,
+          trigger: input,
+          onBeforeOpen: () => { list.hidden = true; },
+          onPick: (created) => choose(created),
+        });
+        if (createAction) list.append(createAction);
+      }
       list.hidden = false;
+      if (field === "productId") {
+        positionFloatingDropdown(list, input, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
+      }
     } catch { /* ignore aborted */ }
   };
 
