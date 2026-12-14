@@ -203,16 +203,20 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
     const whId = randomUUID();
     const locationKey = `${orgId}|${whId}|`;
 
-    // User without nomenclature gets 403
+    // User without nomenclature AND non-admin nomenclature user get 403 (split/merge are admin-only)
     const forbidden = await fetch(`${origin}/api/nomenclature/products/${sourceId}/split-context`, {
       headers: { Cookie: noPermCookie },
     });
     assert.equal(forbidden.status, 403);
+    const nonAdminForbidden = await fetch(`${origin}/api/nomenclature/products/${sourceId}/split-context`, {
+      headers: { Cookie: userCookie },
+    });
+    assert.equal(nonAdminForbidden.status, 403);
 
-    // Worker v22 is rejected with 503 stock_unsupported
+    // Worker v22 is rejected with 503 stock_unsupported (for admin)
     await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=22`, { headers: workerHeaders });
     const unsupported = await fetch(`${origin}/api/nomenclature/products/${sourceId}/split-context`, {
-      headers: { Cookie: userCookie },
+      headers: { Cookie: adminCookie },
     });
     assert.equal(unsupported.status, 503);
     assert.equal((await unsupported.json()).code, "stock_unsupported");
@@ -233,9 +237,9 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
       return browserPromise;
     };
 
-    // 1. split-context works for non-admin user with nomenclature permission
+    // 1. split-context works for admin
     const ctxRes = await runWithV23(
-      () => fetch(`${origin}/api/nomenclature/products/${sourceId}/split-context`, { headers: { Cookie: userCookie } }),
+      () => fetch(`${origin}/api/nomenclature/products/${sourceId}/split-context`, { headers: { Cookie: adminCookie } }),
       (job) => {
         assert.deepEqual(job.options.productEdit, { action: "splitContext", productId: sourceId });
         return {
@@ -282,10 +286,10 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
     assert.equal(ctxData.product.baseName, "Фильтр масляный");
     assert.equal(ctxData.locations[0].zeroCost, true);
 
-    // 2. check-barcode returns existing match
+    // 2. check-barcode returns existing match (admin only)
     const bcRes = await runWithV23(
       () => fetch(`${origin}/api/nomenclature/split/check-barcode?sourceId=${sourceId}&barcode=4047024123456`, {
-        headers: { Cookie: userCookie },
+        headers: { Cookie: adminCookie },
       }),
       (job) => {
         assert.deepEqual(job.options.productEdit, { action: "checkSplitBarcode", sourceId, barcode: "4047024123456" });
@@ -338,7 +342,7 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
             transferBarcodeFromSource: false,
             costPrice: 520,
           }],
-        }, { Cookie: userCookie }),
+        }, { Cookie: adminCookie }),
       }),
       (job) => {
         assert.equal(job.options.productEdit.action, "splitProduct");
@@ -386,7 +390,7 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
               costPrice: 410,
             },
           ],
-        }, { Cookie: userCookie }),
+        }, { Cookie: adminCookie }),
       }),
       () => ({
         productEdit: {
@@ -460,13 +464,18 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
       ...json({ targetId: sourceId, sourceIds: [dupA] }, { Cookie: noPermCookie }),
     });
     assert.equal(mergeForbidden.status, 403);
+    const mergeNonAdminForbidden = await fetch(`${origin}/api/nomenclature/merge`, {
+      method: "POST",
+      ...json({ targetId: sourceId, sourceIds: [dupA] }, { Cookie: userCookie }),
+    });
+    assert.equal(mergeNonAdminForbidden.status, 403);
 
     const runWithV24 = runWithV25;
 
     const mergeCtxRes = await runWithV24(
       () => fetch(`${origin}/api/nomenclature/merge/context`, {
         method: "POST",
-        ...json({ productIds: [sourceId, dupA] }, { Cookie: userCookie }),
+        ...json({ productIds: [sourceId, dupA] }, { Cookie: adminCookie }),
       }),
       (job) => {
         assert.deepEqual(job.options.productEdit, { action: "mergeContext", productIds: [sourceId, dupA] });
@@ -534,7 +543,7 @@ test("HTTP split routes enforce permissions, worker v23, 60s TTL, duplicate conf
           transferReplacements: true,
           markForDeletion: false,
           zeroCostPrices: { [dupA]: 420 },
-        }, { Cookie: userCookie }),
+        }, { Cookie: adminCookie }),
       }),
       (job) => {
         assert.equal(job.options.productEdit.action, "mergeProducts");

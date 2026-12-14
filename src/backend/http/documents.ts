@@ -32,11 +32,42 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
       return user;
     };
     const user = check();
-    if ("archive" in job && !job.archive && job.workOrder && user && !user.isAdmin &&
-      !repository.readableIds([job.documentId], { allOpen: !!user.showAllOpenRepairs,
-        responsibleFio: user.showAllOpenRepairs ? undefined : normalizeRepairOwner(user.fio),
-        statuses: user.repairSettings || user.positionId ? new Set(user.repairSettings?.statuses ?? []) : undefined }).has(job.documentId)) {
-      throw new RequestBodyError(404, "Заказ-наряд недоступен.");
+    const verifyExternalOrderOwner = async (documentId: string, archive: boolean): Promise<void> => {
+      if (!user || user.isAdmin || user.showAllOpenRepairs) return;
+      const expectedOwner = normalizeRepairOwner(user.fio);
+      if (archive) {
+        const doc = await service.loadCustomers({
+          view: "document",
+          documentId,
+          documentType: "order",
+          requireCompleted: true,
+        }, controller.signal);
+        if (doc.view !== "document" || !doc.found || !doc.document
+          || normalizeRepairOwner(doc.document.responsibleFio) !== expectedOwner) {
+          throw new RequestBodyError(403, "Нет доступа к выбранному заказу.");
+        }
+      } else {
+        const doc = await service.loadOrderEdit({ action: "getOrder", documentId }, controller.signal);
+        const ownerFio = doc.view === "getOrder" && doc.card && typeof doc.card.responsibleFio === "string"
+          ? doc.card.responsibleFio
+          : "";
+        if (doc.view !== "getOrder" || !doc.found || !doc.card
+          || normalizeRepairOwner(ownerFio) !== expectedOwner) {
+          throw new RequestBodyError(403, "Нет доступа к выбранному заказу.");
+        }
+      }
+    };
+    if ("archive" in job && user && !user.isAdmin) {
+      if (!job.archive && job.workOrder) {
+        if (!repository.readableIds([job.documentId], { allOpen: !!user.showAllOpenRepairs,
+          responsibleFio: user.showAllOpenRepairs ? undefined : normalizeRepairOwner(user.fio),
+          statuses: user.repairSettings || user.positionId ? new Set(user.repairSettings?.statuses ?? []) : undefined }).has(job.documentId)) {
+          throw new RequestBodyError(404, "Заказ-наряд недоступен.");
+        }
+      } else {
+        await verifyExternalOrderOwner(job.documentId, job.archive);
+        if (response.destroyed) return;
+      }
     }
     if (job.operation === "batchSetState" && "targets" in job && Array.isArray(job.targets) && user && !user.isAdmin) {
       const access = {
@@ -51,6 +82,14 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
         const readable = repository.readableIds(activeWoIds, access);
         if (activeWoIds.some((id) => !readable.has(id))) {
           throw new RequestBodyError(404, "Один или несколько заказ-нарядов недоступны.");
+        }
+      }
+      const otherTargets = job.targets
+        .filter((t): t is { id: string; workOrder: boolean; archive: boolean } => "workOrder" in t && (!t.workOrder || t.archive));
+      if (otherTargets.length && !user.showAllOpenRepairs) {
+        for (const target of otherTargets) {
+          await verifyExternalOrderOwner(target.id, target.archive);
+          if (response.destroyed) return;
         }
       }
     }

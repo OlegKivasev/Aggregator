@@ -29,6 +29,9 @@ export async function serveSalesRmk(
       if (readUser && (!user || user.id !== initial?.id || user.oneCUser?.id !== initial?.oneCUser?.id || (!user.isAdmin && !user.permissions.includes("sales")))) {
         throw new RequestBodyError(403, "Доступ к кассе РМК разрешён только пользователям с правом «Продажи».");
       }
+      if (user && (job.operation === "submitCheck" || job.operation === "openShift" || job.operation === "closeShift") && !user.oneCUser) {
+        throw new RequestBodyError(403, "Назначьте пользователя 1С в настройках для работы с кассой.");
+      }
       return user;
     };
     const user = check();

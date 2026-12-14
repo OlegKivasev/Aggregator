@@ -236,10 +236,13 @@ export function documentInput(body: unknown, purchasing: boolean) {
     const d = fields("command", "targets");
     const command = str(d.command, 30, true);
     if (command !== "post" && command !== "unpost" && command !== "toggleDeletionMark") fail();
+    const allowedKinds = purchasing
+      ? ["receipt", "priceSetting", "supplierOrder"]
+      : ["receipt", "priceSetting", "supplierOrder", "workOrder", "customerOrder", "cashReceipt", "bankReceipt"];
     const targets = entries(d.targets, 50).map((entry) => {
       const t = objectFields(entry, ["id", "kind"]);
       const kind = str(t.kind, 30, true);
-      if (!["receipt", "priceSetting", "supplierOrder", "workOrder", "customerOrder", "cashReceipt", "bankReceipt"].includes(kind)) fail();
+      if (!allowedKinds.includes(kind)) fail("Недопустимый тип документа для этого раздела.");
       return { id: parseUuid(t.id), kind };
     });
     if (!targets.length) fail("Выберите хотя бы один документ.");

@@ -234,11 +234,11 @@ export async function validateStpartsStoredSession(signal: AbortSignal): Promise
       Accept: "text/html",
       Cookie: cookieHeader,
     },
-    redirect: "follow",
+    redirect: "manual",
     signal: AbortSignal.any([signal, timeoutSignal]),
   });
 
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
     return false;
   }
 

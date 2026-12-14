@@ -327,3 +327,269 @@ test("protected JSON state files encrypt with AES-256-GCM and stay backward-comp
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("purchasing relatedAction blocks non-purchasing document kinds (cashReceipt, bankReceipt, workOrder, customerOrder)", async () => {
+  await withServer(async ({ baseUrl }) => {
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+    const post = (path, data, headers = {}) => fetch(`${baseUrl}${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(data),
+    });
+
+    const created = await post("/api/users", {
+      fio: "Закупщик Тест",
+      password: "user-pass-123",
+      permissions: ["purchasing"],
+      oneCUser: { id: randomUUID(), name: "Закупщик 1С" },
+    }, { Cookie: adminCookie });
+    assert.equal(created.status, 201);
+    const purchCookie = (await login(baseUrl, "Закупщик Тест", "user-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+
+    for (const forbiddenKind of ["cashReceipt", "bankReceipt", "workOrder", "customerOrder"]) {
+      const res = await post("/api/purchasing/documents", {
+        operation: "relatedAction",
+        command: "toggleDeletionMark",
+        targets: [{ id: randomUUID(), kind: forbiddenKind }],
+      }, { Cookie: purchCookie });
+      assert.equal(res.status, 400, `Expected 400 for purchasing relatedAction kind=${forbiddenKind}`);
+    }
+  });
+});
+
+test("restricted mechanic cannot bypass ownership checks on /api/repairs/documents via archive=true or workOrder=false", async () => {
+  await withServer(async ({ baseUrl }) => {
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+    const post = (path, data, headers = {}) => fetch(`${baseUrl}${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(data),
+    });
+
+    const posRes = await post("/api/users/positions", {
+      name: "Механик-статусы",
+      hideArticle: true,
+      hideBrand: true,
+      allOpenRepairs: false,
+      canChangeRepairStatus: true,
+    }, { Cookie: adminCookie });
+    assert.equal(posRes.status, 201);
+    const positionId = (await posRes.json()).position.id;
+
+    assert.equal((await post("/api/users", {
+      fio: "Петров Сергей",
+      password: "user-pass-123",
+      permissions: ["repairs"],
+      positionId,
+      oneCUser: { id: randomUUID(), name: "Петров Сергей" },
+    }, { Cookie: adminCookie })).status, 201);
+    const mechCookie = (await login(baseUrl, "Петров Сергей", "user-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+
+    const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: adminCookie })).json()).token;
+    const stockHeaders = { Authorization: `Bearer ${token}` };
+    await fetch(`${baseUrl}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=41`, { headers: stockHeaders });
+
+    const foreignOrderId = randomUUID();
+    const stateId = randomUUID();
+    const customerId = randomUUID();
+
+    // 1. setState with archive: true -> checks 1C archive document owner -> 403
+    const archStateReq = post("/api/repairs/documents", {
+      operation: "setState",
+      documentId: foreignOrderId,
+      workOrder: true,
+      archive: true,
+      stateId,
+      version: "1",
+    }, { Cookie: mechCookie });
+    const archJob = (await (await fetch(`${baseUrl}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=41`, { headers: stockHeaders })).json()).request;
+    await post("/api/integration/1c/nomenclature/stock-results", {
+      requestId: archJob.id, leaseId: archJob.leaseId, status: "completed", products: [], hasMore: false,
+      customers: {
+        view: "document", found: true,
+        document: {
+          documentId: foreignOrderId, documentType: "order", number: "НФ-99", date: "2026-10-02T10:00:00",
+          status: "Завершен", cancelled: false, unposted: false, isLegalEntity: false,
+          customerId, customerName: "Чужой клиент", contractId: "", contractName: "",
+          mileage: 0, vin: "", keySlot: 0, cashPayment: true, responsibleFio: "Чужой Механик",
+          contactName: "", contactPhone: "", comment: "", goods: [], works: [],
+          goodsTotal: 0, worksTotal: 5000, total: 5000, paidAmount: 5000, amountDue: 0, paymentStatus: "paid",
+        },
+      },
+    }, stockHeaders);
+    assert.equal((await archStateReq).status, 403);
+
+    const makeForeignOrderEdit = () => ({
+      view: "getOrder",
+      found: true,
+      documentType: "order",
+      card: {
+        documentId: foreignOrderId,
+        documentType: "order",
+        number: "ЗК-99",
+        date: "2026-10-02T10:00:00",
+        vehicleName: "",
+        status: "В работе",
+        counterpartyName: "Чужой клиент",
+        responsibleFio: "Чужой Механик",
+      },
+      details: {
+        customer: "Чужой клиент",
+        contract: "",
+        mileage: 0,
+        vin: "",
+        keySlot: 0,
+        cashPayment: true,
+        goods: [],
+        work: [],
+        total: 5000,
+        cashTotal: 5000,
+        discountAmount: 0,
+        discountPercent: 0,
+      },
+      drafts: [],
+    });
+
+    // 2. setState with workOrder: false -> checks 1C getOrder owner -> 403
+    const orderStateReq = post("/api/repairs/documents", {
+      operation: "setState",
+      documentId: foreignOrderId,
+      workOrder: false,
+      archive: false,
+      stateId,
+      version: "1",
+    }, { Cookie: mechCookie });
+    const getOrderJob = (await (await fetch(`${baseUrl}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=41`, { headers: stockHeaders })).json()).request;
+    const getOrderComplete = await post("/api/integration/1c/nomenclature/stock-results", {
+      requestId: getOrderJob.id, leaseId: getOrderJob.leaseId, status: "completed", products: [], hasMore: false,
+      orderEdit: makeForeignOrderEdit(),
+    }, stockHeaders);
+    assert.equal(getOrderComplete.status, 200);
+    assert.equal((await orderStateReq).status, 403);
+
+    // 3. batchSetState with workOrder: false -> checks 1C getOrder owner -> 403
+    const batchReq = post("/api/repairs/documents", {
+      operation: "batchSetState",
+      targets: [{ id: foreignOrderId, workOrder: false, archive: false }],
+      stateId,
+      stateName: "В работе",
+    }, { Cookie: mechCookie });
+    const batchJob = (await (await fetch(`${baseUrl}/api/integration/1c/nomenclature/requests?waitSeconds=5&stock=41`, { headers: stockHeaders })).json()).request;
+    const batchComplete = await post("/api/integration/1c/nomenclature/stock-results", {
+      requestId: batchJob.id, leaseId: batchJob.leaseId, status: "completed", products: [], hasMore: false,
+      orderEdit: makeForeignOrderEdit(),
+    }, stockHeaders);
+    assert.equal(batchComplete.status, 200);
+    assert.equal((await batchReq).status, 403);
+  });
+});
+
+test("destructive nomenclature and warehouse routes require admin privileges", async () => {
+  await withServer(async ({ baseUrl }) => {
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+    const created = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Номенклатура Обычный", password: "user-pass-123", permissions: ["nomenclature"] }),
+    });
+    assert.equal(created.status, 201);
+    const nomCookie = (await login(baseUrl, "Номенклатура Обычный", "user-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+    const id = randomUUID();
+
+    const adminOnlyCalls = [
+      ["PUT", "/api/nomenclature/category-rules", { rules: [] }],
+      ["POST", "/api/nomenclature/category-rules/reset", {}],
+      ["POST", "/api/nomenclature/oil-specs/bulk-preview", { text: "" }],
+      ["POST", "/api/nomenclature/oil-specs/bulk-apply", { items: [] }],
+      ["POST", "/api/nomenclature/products/bulk-edit", { productIds: [id] }],
+      ["POST", "/api/nomenclature/merge/context", { productIds: [id] }],
+      ["POST", "/api/nomenclature/merge", { targetId: id, sourceIds: [randomUUID()] }],
+      ["GET", `/api/nomenclature/split/check-barcode?sourceId=${id}&barcode=123456`, undefined],
+      ["GET", `/api/nomenclature/products/${id}/split-context`, undefined],
+      ["POST", `/api/nomenclature/products/${id}/split`, {}],
+      ["GET", `/api/nomenclature/products/${id}/receipt-context`, undefined],
+      ["POST", `/api/nomenclature/products/${id}/receipt`, {}],
+      ["GET", `/api/nomenclature/products/${id}/write-off-context`, undefined],
+      ["POST", `/api/nomenclature/products/${id}/write-off`, {}],
+      ["GET", `/api/nomenclature/products/${id}/service-expense-context`, undefined],
+      ["POST", `/api/nomenclature/products/${id}/service-expense`, {}],
+    ];
+
+    for (const [method, path, body] of adminOnlyCalls) {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: { Cookie: nomCookie, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      assert.equal(res.status, 403, `Expected 403 for non-admin on ${method} ${path}`);
+    }
+  });
+});
+
+test("RMK cash register mutations require bound oneCUser", async () => {
+  await withServer(async ({ baseUrl }) => {
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+    const created = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Кассир Без 1С", password: "user-pass-123", permissions: ["sales"] }),
+    });
+    assert.equal(created.status, 201);
+    const salesCookie = (await login(baseUrl, "Кассир Без 1С", "user-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+
+    for (const payload of [
+      { operation: "openShift" },
+      { operation: "closeShift" },
+      {
+        operation: "submitCheck",
+        mode: "sale",
+        cashMode: true,
+        cashAmount: 100,
+        cashReceived: 100,
+        cardAmount: 0,
+        items: [{ productId: randomUUID(), qty: 1, price: 100, sum: 100 }],
+      },
+    ]) {
+      const res = await fetch(`${baseUrl}/api/sales/rmk`, {
+        method: "POST",
+        headers: { Cookie: salesCookie, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(res.status, 403, `Expected 403 for RMK ${payload.operation} without oneCUser`);
+    }
+  });
+});
+
+test("repair history document grant fails closed when ONEC_REPAIRS_INTEGRATION_SECRET is unset", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agg-grant-failclosed-"));
+  const prevDb = process.env.GARAGE_DB_PATH;
+  const prevSecret = process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", "admin-pass-123");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+    const created = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Механик Грант", password: "user-pass-123", permissions: ["repairs"] }),
+    });
+    assert.equal(created.status, 201);
+    const mechCookie = (await login(baseUrl, "Механик Грант", "user-pass-123")).headers.get("set-cookie").split(";", 1)[0];
+
+    const res = await fetch(
+      `${baseUrl}/api/repairs/vehicles/${randomUUID()}/history/document/${randomUUID()}?docKind=order&grant=forged-grant`,
+      { headers: { Cookie: mechCookie } },
+    );
+    assert.equal(res.status, 404);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    if (prevDb === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = prevDb;
+    if (prevSecret === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = prevSecret;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

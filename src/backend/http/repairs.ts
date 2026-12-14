@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
 import { repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
@@ -35,6 +35,7 @@ import {
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
+const ephemeralGrantSecret = randomBytes(32);
 const positionRepairStatuses = (user?: AuthenticatedUser) => user?.repairSettings?.statuses ?? (user?.positionId ? [] : undefined);
 
 const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuses(user)) => ({
@@ -182,18 +183,17 @@ export async function serveRepairs(
   const requireProductAccess = (current?: AuthenticatedUser) => {
     if (!canReadProductCards(current)) throw new RepairRefreshError(403, "Для карточки товара нужен доступ к разделу «Номенклатура».");
   };
-  const productGrant = (refreshId: string, id: string) => createHmac("sha256", secret!)
+  const grantKey = secret ?? ephemeralGrantSecret;
+  const productGrant = (refreshId: string, id: string) => createHmac("sha256", grantKey)
     .update(JSON.stringify(["repair-product", refreshId, ownerId, id])).digest("base64url");
   const hasProductGrant = (refreshId: string, id: string, grant: string | null) =>
-    secret && grant !== null && /^[A-Za-z0-9_-]{43}$/.test(grant) &&
+    grant !== null && /^[A-Za-z0-9_-]{43}$/.test(grant) &&
     timingSafeEqual(Buffer.from(grant), Buffer.from(productGrant(refreshId, id)));
-  const historyDocGrant = (contextId: string, docId: string, docKind: "order" | "receipt") => secret
-    ? createHmac("sha256", secret).update(JSON.stringify(["repair-history-doc", contextId, ownerId, docId, docKind])).digest("base64url")
-    : undefined;
+  const historyDocGrant = (contextId: string, docId: string, docKind: "order" | "receipt") =>
+    createHmac("sha256", grantKey).update(JSON.stringify(["repair-history-doc", contextId, ownerId, docId, docKind])).digest("base64url");
   const hasHistoryDocGrant = (contextId: string, docId: string, docKind: "order" | "receipt", grant: string | null) => {
-    if (!secret) return true;
     const expected = historyDocGrant(contextId, docId, docKind);
-    return Boolean(expected && grant !== null && /^[A-Za-z0-9_-]{43}$/.test(grant)
+    return Boolean(grant !== null && /^[A-Za-z0-9_-]{43}$/.test(grant)
       && timingSafeEqual(Buffer.from(grant), Buffer.from(expected)));
   };
   const currentRepairsPermissionUser = () => {
