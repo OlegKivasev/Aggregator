@@ -6,7 +6,7 @@ import { catalogueUrl, productCardButton, openProductCard } from "./product-card
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
 import { createContextMenu, ICONS, copyText } from "./onec-ui-kit.js?v=dg-kit-11";
-import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-1";
+import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });

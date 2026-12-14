@@ -2,6 +2,7 @@ import { openSearchStream } from "./search-stream.js";
 import { compactStockText, pricingStockKey } from "./pricing-stock-key.js";
 import { createCartToast } from "./cart-toast.js";
 import { copyText, svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-11";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 
 const STOCK_BATCH_SIZE = 64;
 const MAX_LINK_ITEMS = 50;
@@ -272,6 +273,13 @@ function createDialogController() {
     sourceBrandEl.classList.toggle("is-empty", !brand);
     sourceArticleEl.textContent = article || "Без артикула";
     sourceNameEl.textContent = name || "—";
+    if (canQuickEditNomenclature() && sourceProduct?.id) {
+      sourceMain.dataset.quickEditable = "1";
+      sourceMain.title = "F2 — быстро переименовать товар";
+    } else {
+      delete sourceMain.dataset.quickEditable;
+      sourceMain.removeAttribute("title");
+    }
   };
 
   const renderBrandChips = () => {
@@ -369,10 +377,12 @@ function createDialogController() {
   const renderList = () => {
     const rows = sortMatches();
     const frag = document.createDocumentFragment();
+    const quickEditable = canQuickEditNomenclature();
     for (const item of rows) {
       const li = el("li", undefined, `stock-analogs__row${item.alreadyLinked ? " is-linked" : ""}${selectedIds.has(item.id) ? " is-selected" : ""}`);
       li.dataset.productId = item.id;
       li.dataset.stockKind = item.kind;
+      if (quickEditable) li.title = "F2 — быстро переименовать товар";
 
       const checkWrap = el("label", undefined, "stock-analogs__row-main");
       if (!item.alreadyLinked && canLinkCurrent) {
@@ -924,6 +934,65 @@ function createDialogController() {
 
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog && !linking) dialog.close();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "F2" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!dialog.open || linking || !canQuickEditNomenclature()) return;
+    if (document.querySelector(".nomenclature-quick-edit-dialog[open], .dg-confirm-dialog[open]")) return;
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]')) return;
+
+    const hoveredRow = dialog.querySelector("li.stock-analogs__row[data-product-id]:hover");
+    const hoveredSource = !hoveredRow && sourceProduct?.id && dialog.querySelector(".stock-analogs__source-main:hover");
+    const focusedRow = !hoveredRow && !hoveredSource
+      ? activeEl?.closest?.("li.stock-analogs__row[data-product-id]")
+      : null;
+
+    const targetRow = hoveredRow || focusedRow;
+    if (targetRow) {
+      const item = matchesById.get(targetRow.dataset.productId);
+      if (!item) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openQuickEditProductDialog(
+        { id: item.id, name: item.name, article: item.article, brand: item.brand },
+        {
+          onUpdated(updated) {
+            const current = matchesById.get(item.id);
+            if (!current || !updated) return;
+            matchesById.set(item.id, {
+              ...current,
+              name: typeof updated.name === "string" ? updated.name : current.name,
+              article: typeof updated.article === "string" ? updated.article : current.article,
+              brand: typeof updated.brand === "string" ? updated.brand : current.brand,
+            });
+            renderList();
+          },
+        },
+      );
+      return;
+    }
+
+    if (hoveredSource) {
+      event.preventDefault();
+      event.stopPropagation();
+      openQuickEditProductDialog(
+        { id: sourceProduct.id, name: sourceProduct.name, article: sourceProduct.article, brand: sourceProduct.brand },
+        {
+          onUpdated(updated) {
+            if (!sourceProduct || !updated || sourceProduct.id !== updated.id) return;
+            sourceProduct = {
+              ...sourceProduct,
+              name: typeof updated.name === "string" ? updated.name : sourceProduct.name,
+              article: typeof updated.article === "string" ? updated.article : sourceProduct.article,
+              brand: typeof updated.brand === "string" ? updated.brand : sourceProduct.brand,
+            };
+            paintSourceHeader();
+          },
+        },
+      );
+    }
   });
 
   dialog.addEventListener("cancel", (event) => {

@@ -116,6 +116,30 @@ test("browser checks stock analogs from nomenclature ПКМ and product card, co
           items.push({ id: analogLinked.id, name: analogLinked.name, article: analogLinked.article, brand: analogLinked.brand, kind: "original", quantity: 1, alreadyLinked: linkedToSource.has(analogLinked.id) });
         }
         body.replacements = { action: "stockMatches", items };
+      } else if (job.options?.productEdit?.action === "categories") {
+        body.productEdit = { action: "categories", items: [] };
+      } else if (job.options?.productEdit?.action === "update") {
+        const req = job.options.productEdit;
+        const target = byId.get(req.productId);
+        if (target) {
+          target.name = req.name;
+          target.article = req.article;
+        }
+        body.productEdit = {
+          action: "update",
+          productId: req.productId,
+          ok: true,
+          name: req.name,
+          article: req.article,
+          brand: target?.brand || "",
+          brandId: null,
+          category: "",
+          categoryId: null,
+          renamedReplacementsCount: 0,
+          replacements: [],
+          stock: target?.ownStock || 0,
+          stockDetails: { original: target?.ownStock || 0, replacements: [] },
+        };
       } else if (job.options?.replacements?.action === "link") {
         linkRequests.push(job.options.replacements);
         for (const id of job.options.replacements.productIds) {
@@ -238,6 +262,26 @@ test("browser checks stock analogs from nomenclature ПКМ and product card, co
     if (process.env.SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, "stock-analogs-desktop.png") });
     }
+
+    // 3b. Hover over analog #1 and press F2 -> quick rename dialog opens on top and updates row in place.
+    const firstAnalogRow = dialog.locator(`#stock-analogs-list li[data-product-id="${analogNew1.id}"]`);
+    await firstAnalogRow.hover();
+    await page.keyboard.press("F2");
+    const quickEditDialog = page.locator("#nomenclature-quick-edit-dialog");
+    await quickEditDialog.waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.querySelector("#nqe-status")?.textContent === "");
+    await quickEditDialog.locator("#nqe-name").fill("Фильтр масляный OP616/3 (обновлён) | FILTRON");
+    await quickEditDialog.locator("#nqe-submit").click();
+    await quickEditDialog.waitFor({ state: "hidden" });
+    assert.equal(await firstAnalogRow.locator(".stock-analogs__row-name").textContent(), "Фильтр масляный OP616/3 (обновлён) | FILTRON");
+    assert.equal(stockAnalogBatches.length, 1, "Renaming via F2 must update row in place with 0 extra analog stock requests");
+
+    // Verify F2 on hovered source item opens quick rename dialog too.
+    await dialog.locator(".stock-analogs__source-main").hover();
+    await page.keyboard.press("F2");
+    await quickEditDialog.waitFor({ state: "visible" });
+    await quickEditDialog.locator("#nqe-cancel").click();
+    await quickEditDialog.waitFor({ state: "hidden" });
 
     // 4. Select both new analogs and link with chain=true.
     await dialog.locator("#stock-analogs-select-all").check();

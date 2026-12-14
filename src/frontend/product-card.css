@@ -2248,6 +2248,13 @@
 .stock-analogs__source-main {
   display: grid;
   gap: 3px;
+  border-radius: 6px;
+  transition: background-color 110ms ease;
+}
+.stock-analogs__source-main[data-quick-editable="1"]:hover {
+  background: #edf2f7;
+  margin: -4px -6px;
+  padding: 4px 6px;
 }
 .stock-analogs__source-meta {
   display: flex;
@@ -2429,6 +2436,11 @@
   border-left: 3px solid #228451;
   border-radius: 8px;
   background: #ffffff;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+.stock-analogs__row:hover {
+  background: #f5f9ff;
+  border-color: #b9cde4;
 }
 .stock-analogs__row[data-stock-kind="replacement"] {
   border-left-color: #b97e12;
