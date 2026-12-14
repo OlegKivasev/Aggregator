@@ -1,7 +1,10 @@
 export class SupplierAuthError extends Error {
-  constructor(message = "Supplier authorization error", options?: ErrorOptions) {
+  readonly publicMessage: string | null;
+
+  constructor(message = "Supplier authorization error", options?: ErrorOptions & { publicMessage?: string }) {
     super(message, options);
     this.name = "SupplierAuthError";
+    this.publicMessage = options?.publicMessage ?? null;
   }
 }
 

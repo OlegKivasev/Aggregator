@@ -11,7 +11,7 @@ import { attachPurchaseReference } from "../src/backend/purchasing/purchase-offe
 import { SqliteCartRepository } from "../src/backend/purchasing/sqlite-cart-repository.ts";
 import { SupplierSessionManager } from "../src/backend/session/session-manager.ts";
 import { clearArmtekApiAccountState } from "../src/backend/suppliers/armtek/armtek-api-account-state.ts";
-import { ArmtekApiAdapter, requestArmtekEnvelope } from "../src/backend/suppliers/armtek/armtek-api-adapter.ts";
+import { ArmtekApiAdapter, requestArmtekEnvelope, verifyArmtekCredentials } from "../src/backend/suppliers/armtek/armtek-api-adapter.ts";
 import { SupplierAuthError, SupplierIntegrationError } from "../src/backend/suppliers/errors.ts";
 
 function makeArmtekSession(login = "armtek-stability-test", password = "secret") {
@@ -268,4 +268,78 @@ test("CartApplicationService.clearSupplierRefreshIssues clears stale auth errors
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("verifyArmtekCredentials retries transient 502s and produces safe actionable public messages", async (t) => {
+  clearArmtekApiAccountState();
+  const credentials = { login: "verify-armtek-retry", password: "secret" };
+
+  // 1. Retries transient 502 on getUserVkorgList and getUserInfo and succeeds
+  let vkorgAttempts = 0;
+  let userInfoAttempts = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    if (method === "getUserVkorgList") {
+      vkorgAttempts++;
+      if (vkorgAttempts <= 2) return new Response("<html>Bad Gateway</html>", { status: 502, headers: { "Content-Type": "text/html" } });
+      return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    }
+    userInfoAttempts++;
+    if (userInfoAttempts === 1) return new Response("<html>Bad Gateway</html>", { status: 502, headers: { "Content-Type": "text/html" } });
+    return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "1001" }] } } });
+  });
+
+  const verified = await verifyArmtekCredentials(credentials, new AbortController().signal, { retryDelaysMs: [0, 0, 0] });
+  assert.equal(verified, "Armtek account verified");
+  assert.equal(vkorgAttempts, 3);
+  assert.equal(userInfoAttempts, 2);
+
+  // 2. HTTP 401 with password-change notice -> SupplierAuthError with safe Russian publicMessage (no retry)
+  clearArmtekApiAccountState();
+  let pwChangeAttempts = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    pwChangeAttempts++;
+    return Response.json({ STATUS: 401, MESSAGES: [{ TEXT: "Ошибка авторизации. Необходимо сменить пароль в ЭТП" }] }, { status: 401 });
+  });
+  await assert.rejects(
+    verifyArmtekCredentials(credentials, new AbortController().signal, { retryDelaysMs: [0, 0] }),
+    (error) => error instanceof SupplierAuthError && /сменить пароль/i.test(error.publicMessage ?? ""),
+  );
+  assert.equal(pwChangeAttempts, 1);
+
+  // 3. Plain HTTP 401 -> SupplierAuthError with safe Russian publicMessage
+  t.mock.method(globalThis, "fetch", async () => new Response("Unauthorized secret-internal", { status: 401 }));
+  await assert.rejects(
+    verifyArmtekCredentials(credentials, new AbortController().signal, { retryDelaysMs: [0, 0] }),
+    (error) => error instanceof SupplierAuthError
+      && /отклонил логин или пароль/i.test(error.publicMessage ?? "")
+      && !/secret-internal/.test(error.publicMessage ?? ""),
+  );
+
+  // 4. HTTP 403 -> SupplierIntegrationError with safe 403 publicMessage (no retry)
+  let forbiddenAttempts = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    forbiddenAttempts++;
+    return new Response("<html>WAF private token</html>", { status: 403, headers: { "Content-Type": "text/html" } });
+  });
+  await assert.rejects(
+    verifyArmtekCredentials(credentials, new AbortController().signal, { retryDelaysMs: [0, 0] }),
+    (error) => error instanceof SupplierIntegrationError
+      && error.diagnosticCode === "armtek_http_403"
+      && /403/.test(error.publicMessage ?? "")
+      && !/private token/.test(error.publicMessage ?? ""),
+  );
+  assert.equal(forbiddenAttempts, 1);
+
+  // 5. Exhausted 502 -> SupplierIntegrationError with safe temporary-unavailability publicMessage
+  t.mock.method(globalThis, "fetch", async () => new Response("<html>Bad Gateway secret</html>", { status: 502, headers: { "Content-Type": "text/html" } }));
+  await assert.rejects(
+    verifyArmtekCredentials(credentials, new AbortController().signal, { retryDelaysMs: [0, 0] }),
+    (error) => error instanceof SupplierIntegrationError
+      && error.diagnosticCode === "armtek_http_502"
+      && /временно недоступен/i.test(error.publicMessage ?? "")
+      && !/secret/.test(error.publicMessage ?? ""),
+  );
+
+  clearArmtekApiAccountState();
 });

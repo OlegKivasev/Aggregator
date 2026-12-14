@@ -204,7 +204,7 @@ function serveAuthorizationError(
       : category === "integration"
         ? 502
         : 500;
-  const message = error instanceof SupplierIntegrationError && error.publicMessage
+  const message = (error instanceof SupplierIntegrationError || error instanceof SupplierAuthError) && error.publicMessage
     ? error.publicMessage
     : "Supplier authorization failed";
   serveJson(response, statusCode, { message });

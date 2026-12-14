@@ -119,7 +119,7 @@ export class SupplierSessionService {
     return this.sessionManager.getAllSessions();
   }
 
-  private rejectAuthorization(supplier: SupplierId, details: string): never {
+  private rejectAuthorization(supplier: SupplierId, details: string, publicMessage?: string): never {
     const current = this.sessionManager.getSession(supplier);
     if (current.authorized) {
       this.sessionManager.markChecked(supplier, details);
@@ -129,7 +129,7 @@ export class SupplierSessionService {
         authLost: Boolean(current.authLost),
       });
     }
-    throw new SupplierAuthError(details);
+    throw new SupplierAuthError(details, publicMessage ? { publicMessage } : undefined);
   }
 
   private async runAuthorization<T>(
@@ -192,7 +192,17 @@ export class SupplierSessionService {
 
   async authorizeArmtek(credentials: ArmtekCredentials, signal: AbortSignal) {
     return this.runAuthorization(signal, "armtek", "Armtek", async (authorizationSignal, establishSession) => {
-      const details = await this.operations.verifyArmtekCredentials(credentials, authorizationSignal);
+      let details: string;
+      try {
+        details = await this.operations.verifyArmtekCredentials(credentials, authorizationSignal);
+      } catch (error) {
+        authorizationSignal.throwIfAborted();
+        if (error instanceof SupplierAuthError) {
+          const message = error.publicMessage ?? "Armtek отклонил логин или пароль";
+          return this.rejectAuthorization("armtek", message, message);
+        }
+        throw error;
+      }
       authorizationSignal.throwIfAborted();
       establishSession();
       this.rememberCredentials("armtek", credentials);

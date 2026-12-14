@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { armtekApiBaseUrl, armtekRequestTimeoutMs, armtekSearchTimeoutMs, getArmtekApiConfig, supplierMaxResponseBytes, type ArmtekApiConfig } from "../../config.ts";
 import { createBoundedAbortSignal } from "../../abort.ts";
 import type { SupplierSessionManager } from "../../session/session-manager.ts";
@@ -208,10 +209,23 @@ function parseDeliveryText(value: string | null): string | null {
 }
 
 const armtekAuthRejectionMessagePattern = /(?:ошибка\s+авториз|неверн\S*\s+(?:логин|парол)|необходимо\s+сменить\s+парол|unauthorized|invalid\s+(?:login|password|credentials)|auth(?:entication|orization)\s+failed)/iu;
+const armtekPasswordChangeMessagePattern = /сменить\s+парол|change\s+password|expired\s+password/iu;
 
 function isArmtekAuthRejectionMessage(response: ArmtekResponse<unknown>): boolean {
   const message = response.MESSAGES?.map((entry) => entry.TEXT?.trim()).filter(Boolean).join("; ") ?? "";
   return Boolean(message && armtekAuthRejectionMessagePattern.test(message));
+}
+
+function buildArmtekAuthError(payload?: ArmtekResponse<unknown>): SupplierAuthError {
+  const message = payload?.MESSAGES?.map((entry) => entry.TEXT?.trim()).filter(Boolean).join("; ") ?? "";
+  if (message && armtekPasswordChangeMessagePattern.test(message)) {
+    return new SupplierAuthError("Armtek requires password change", {
+      publicMessage: "Armtek требует сменить пароль на портале etp.armtek.ru.",
+    });
+  }
+  return new SupplierAuthError("Armtek rejected login or password", {
+    publicMessage: "Armtek отклонил логин или пароль (код 401). Проверьте данные доступа или вход на etp.armtek.ru.",
+  });
 }
 
 function getArmtekMessage(response: ArmtekResponse<unknown>): string {
@@ -321,7 +335,17 @@ export async function requestArmtekEnvelope<T>(
     }
 
     if (response.status === 401) {
-      throw new SupplierAuthError("Armtek rejected login or password");
+      if (isJsonContentType(response.headers.get("content-type"))) {
+        let authPayload: ArmtekResponse<T> | undefined;
+        try {
+          authPayload = await readBoundedJsonResponse(response, getArmtekResponseMaxBytes(path), "Armtek API") as ArmtekResponse<T>;
+        } catch {
+          // Fall back to the generic safe 401 auth error when the error body cannot be parsed.
+        }
+        throw buildArmtekAuthError(authPayload);
+      }
+      await response.body?.cancel().catch(() => undefined);
+      throw buildArmtekAuthError();
     }
 
     const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
@@ -350,7 +374,7 @@ export async function requestArmtekEnvelope<T>(
     }
 
     if (payload.STATUS === 401 || ((response.status === 403 || payload.STATUS === 403) && isArmtekAuthRejectionMessage(payload))) {
-      throw new SupplierAuthError("Armtek rejected login or password");
+      throw buildArmtekAuthError(payload);
     }
     if (!response.ok || (payload.STATUS && payload.STATUS >= 400)) {
       const error = new SupplierIntegrationError(getArmtekMessage(payload), {
@@ -391,17 +415,19 @@ export async function requestArmtek<T>(
 export async function resolveArmtekConfig(
   credentials: ArmtekCredentials,
   signal?: AbortSignal,
+  options?: { runStep?: <T>(operation: () => Promise<T>) => Promise<T> },
 ): Promise<ArmtekResolvedConfig> {
+  const runStep = options?.runStep ?? (<T>(operation: () => Promise<T>) => operation());
   const accountStateGeneration = getArmtekApiAccountStateGeneration();
   const savedConfig = getArmtekApiAccountState(credentials.login);
   const config = defaultedConfig(credentials);
   let vkorg = config.vkorg;
 
   if (!vkorg) {
-    const vkorgResponse = await requestArmtek<{ ARRAY?: ArmtekVkorgItem | ArmtekVkorgItem[] } | ArmtekVkorgItem[]>("ws_user/getUserVkorgList", credentials, {
+    const vkorgResponse = await runStep(() => requestArmtek<{ ARRAY?: ArmtekVkorgItem | ArmtekVkorgItem[] } | ArmtekVkorgItem[]>("ws_user/getUserVkorgList", credentials, {
       method: "GET",
       signal,
-    });
+    }));
     vkorg = armtekVkorgItems(vkorgResponse).find((item) => item.VKORG)?.VKORG;
   }
 
@@ -413,11 +439,11 @@ export async function resolveArmtekConfig(
 
   if (!kunnrRg) {
     const params = new URLSearchParams({ VKORG: vkorg, STRUCTURE: "1" });
-    const userInfo = await requestArmtek<{ STRUCTURE?: ArmtekUserStructure | ArmtekUserStructure[] }>("ws_user/getUserInfo", credentials, {
+    const userInfo = await runStep(() => requestArmtek<{ STRUCTURE?: ArmtekUserStructure | ArmtekUserStructure[] }>("ws_user/getUserInfo", credentials, {
       method: "POST",
       params,
       signal,
-    });
+    }));
     const customers = toArray(userInfo.STRUCTURE).flatMap((structure) => toArray(structure.RG_TAB));
     kunnrRg = customers.find((customer) => customer.DEFAULT === "1" && customer.KUNNR)?.KUNNR;
     kunnrRg ||= customers.find((customer) => customer.KUNNR)?.KUNNR;
@@ -633,10 +659,80 @@ async function resolveArmtekSearchError(
   return error;
 }
 
-export async function verifyArmtekCredentials(credentials: ArmtekCredentials, signal?: AbortSignal): Promise<string> {
+const defaultArmtekVerifyRetryDelaysMs = [150, 300, 500, 800];
+const nonRetryableArmtekVerifyCodes = new Set([
+  "armtek_http_403",
+  "armtek_status_403",
+  "armtek_vkorg_missing",
+  "armtek_kunnr_missing",
+  "armtek_response_too_large",
+]);
+
+function armtekVerifyPublicMessage(code: string | null): string {
+  if (code === "armtek_http_403" || code === "armtek_status_403") {
+    return "Armtek отклонил запрос (код 403): возможно, превышен лимит запросов или ограничен доступ по IP.";
+  }
+  if (code === "armtek_http_429" || code === "armtek_status_429") {
+    return "Armtek временно ограничил частоту запросов (код 429). Повторите попытку через минуту.";
+  }
+  if (code === "armtek_vkorg_missing" || code === "armtek_kunnr_missing") {
+    return "Armtek не вернул структуру клиента (VKORG/KUNNR_RG). Проверьте права API-учётной записи.";
+  }
+  if (code && /^armtek_(?:http|status)_5\d\d$/.test(code)) {
+    const status = code.slice(-3);
+    return `Сервер Armtek временно недоступен (код ${status}). Повторите попытку через минуту.`;
+  }
+  return "Сервер Armtek временно недоступен. Повторите попытку через минуту.";
+}
+
+export async function verifyArmtekCredentials(
+  credentials: ArmtekCredentials,
+  signal?: AbortSignal,
+  options?: { retryDelaysMs?: readonly number[] },
+): Promise<string> {
   invalidateArmtekApiAccountStateWrites();
-  await resolveArmtekConfig(credentials, signal);
-  return "Armtek account verified";
+  const retryDelaysMs = options?.retryDelaysMs ?? defaultArmtekVerifyRetryDelaysMs;
+  const runStep = async <T>(operation: () => Promise<T>): Promise<T> => {
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      try {
+        return await operation();
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason;
+        if (error instanceof SupplierIntegrationError) {
+          const canRetry = attempt < retryDelaysMs.length && !nonRetryableArmtekVerifyCodes.has(error.diagnosticCode ?? "");
+          if (canRetry) {
+            const retryAfterMs = getArmtekRetryAfterMs(error);
+            const waitMs = retryAfterMs !== undefined ? Math.max(retryDelaysMs[attempt], retryAfterMs) : retryDelaysMs[attempt];
+            if (waitMs > 0) {
+              try {
+                await delay(waitMs, undefined, { signal });
+              } catch (delayError) {
+                if (signal?.aborted) throw signal.reason;
+                throw delayError;
+              }
+            }
+            continue;
+          }
+        }
+        throw error;
+      }
+    }
+  };
+  try {
+    await resolveArmtekConfig(credentials, signal, { runStep });
+    return "Armtek account verified";
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof SupplierIntegrationError) {
+      throw new SupplierIntegrationError(error.message, {
+        cause: error,
+        diagnosticCode: error.diagnosticCode ?? undefined,
+        publicMessage: armtekVerifyPublicMessage(error.diagnosticCode),
+      });
+    }
+    throw error;
+  }
 }
 
 export class ArmtekApiAdapter implements SupplierAdapter {
