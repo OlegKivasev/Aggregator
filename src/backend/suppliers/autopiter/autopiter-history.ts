@@ -100,6 +100,23 @@ function removeExcessReturnRows(items: OrderHistoryItem[], invoiceQuantity: numb
   return retained;
 }
 
+const INT64_MIN = -9223372036854775808n;
+const INT64_MAX = 9223372036854775807n;
+
+function parseAutopiterPositionId(rawPositionId: string | null): string | null {
+  if (rawPositionId === null) return null;
+  if (!/^-?\d{1,19}$/.test(rawPositionId)) {
+    return invalid("invalid_position_id", "некорректный идентификатор позиции (Id)");
+  }
+  const value = BigInt(rawPositionId);
+  if (value < INT64_MIN || value > INT64_MAX) {
+    return invalid("invalid_position_id", "некорректный идентификатор позиции (Id)");
+  }
+  // Autopiter may return 0 or a temporary negative Id while an order position is being processed.
+  if (value <= 0n) return null;
+  return value.toString();
+}
+
 export function parseAutopiterInvoiceItems(invoice: AutopiterInvoice, rows: XmlElement[]): OrderHistoryOrder {
   const positions = new Map<string, { row: XmlElement; item: OrderHistoryItem; fingerprints?: Set<string> }>();
   const items: OrderHistoryItem[] = [];
@@ -117,12 +134,8 @@ export function parseAutopiterInvoiceItems(invoice: AutopiterInvoice, rows: XmlE
     const returned = statusId === 128 || statusId === 1859;
     const cancelled = statusId === 9 ? quantity - received : 0;
     const delivered = returned ? 0 : received;
-    const rawPositionId = text(row, "Id", 100);
-    const positionId = rawPositionId === "0" ? null : rawPositionId;
     // Id is present in WSDL, though omitted from the prose documentation. DetailUid identifies an offer, not a historical position.
-    if (positionId && (!/^[1-9]\d{0,9}$/.test(positionId) || Number(positionId) > 2147483647)) {
-      return invalid("invalid_position_id", "некорректный идентификатор позиции (Id)");
-    }
+    const positionId = parseAutopiterPositionId(text(row, "Id", 100));
     const rawPrice = text(row, "Price");
     const price = rawPrice === null ? null : historyNumber(rawPrice);
     if (rawPrice !== null && price === null) return invalid("invalid_price", "в позиции указана некорректная цена (Price)");

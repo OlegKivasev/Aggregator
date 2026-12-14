@@ -74,12 +74,15 @@ test("Autopiter maps confirmed received and cancelled quantities, and never labe
   assert.equal(parsed({ status: "149" }).items[0].fulfillment, "unknown");
   assert.equal(parsed({ Price: "" }).items[0].price, null);
   assert.equal(parsed({ Id: "0" }).items[0].positionId, undefined);
+  assert.equal(parsed({ Id: "-1" }).items[0].positionId, undefined);
+  assert.equal(parsed({ Id: "-987654" }).items[0].positionId, undefined);
+  assert.equal(parsed({ Id: "2147483648" }).items[0].positionId, "2147483648");
   assert.equal(received.expectedDate, "2026-11-14 00:00:00");
 });
 
 test("Autopiter rejects malformed historical quantities and positions without turning errors into empty history", () => {
   for (const fields of [{ Number: "<Unexpected/>" }, { Number: "A".repeat(201) }, { OrderCount: "0" }, { OrderCount: "1.5" }, { GetCount: "6" }, { GetCount: "-1" },
-    { GetCount: "" }, { status: "invalid" }, { Price: "not-a-price" }, { Id: "-1" }]) {
+    { GetCount: "" }, { status: "invalid" }, { Price: "not-a-price" }, { Id: "not-an-id" }, { Id: "9223372036854775808" }]) {
     assert.throws(() => parsed(fields), SupplierIntegrationError);
   }
   assert.throws(() => parseAutopiterInvoiceItems(invoice, []), SupplierIntegrationError);
