@@ -430,7 +430,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing }
     const now = Date.now();
     const present = new Set(cart.items.map((item) => item.id));
     refreshedUntilById = new Map([...previous].filter(([id, expires]) => present.has(id) && !requested.has(id) && expires > now));
-    for (const item of cart.items) if (requested.has(item.id) && !cart.pendingIds.includes(item.id)) {
+    for (const item of cart.items) if (requested.has(item.id) && !cart.pendingIds.includes(item.id) && !item.unavailable) {
       refreshedUntilById.set(item.id, now + 110_000);
     }
     refreshedRevision = cart.revision;

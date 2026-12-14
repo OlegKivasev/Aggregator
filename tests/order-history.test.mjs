@@ -44,6 +44,15 @@ test("PartKOM history rejects malformed supplier positions", () => {
   assert.throws(() => parsePartKomOrderHistory([{ orderNumber: "O1", detailNum: "A1", quantity: 1.5 }]), /incomplete/);
 });
 
+test("PartKOM history accepts numeric detailNum articles", () => {
+  const history = parsePartKomOrderHistory([
+    { orderNumber: 12345, orderDate: "2026-12-14 10:00:00", detailNum: 64193, maker: "OSRAM", description: "Лампа", quantity: 2, price: 136.39 },
+  ]);
+  assert.equal(history.orders.length, 1);
+  assert.equal(history.orders[0].number, "12345");
+  assert.equal(history.orders[0].items[0].article, "64193");
+});
+
 test("PartKOM history uses issued, cancelled and stock quantities before stale descriptive status", () => {
   const row = { orderNumber: "FIXTURE-1", detailNum: "A1", quantity: 2, price: 100,
     stateTxt: "Заказ передан в службу доставки. Сопроводительные документы подготовлены." };

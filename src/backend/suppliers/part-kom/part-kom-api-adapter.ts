@@ -198,8 +198,14 @@ export function parsePartKomApiResponse(response: SiteHttpResponse): unknown {
   return payload;
 }
 
+function parsePartKomOfferArticle(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return String(value);
+  return "";
+}
+
 function normalizePartKomOffer(offer: PartKomOffer, isAnalog: boolean, receivedAt: number): NormalizedSearchResult | null {
-  const article = typeof offer.number === "string" ? offer.number.trim() : "";
+  const article = parsePartKomOfferArticle(offer.number);
   const brand = typeof offer.maker === "string" ? offer.maker.trim() : "";
   const title = typeof offer.description === "string" ? offer.description.trim() : "";
   const price = parsePositiveNumber(offer.price);
@@ -246,7 +252,7 @@ export function parsePartKomApiResults(payload: unknown, requestedArticle: strin
       continue;
     }
     const offer = value as PartKomOffer;
-    const article = typeof offer.number === "string" ? offer.number.trim() : "";
+    const article = parsePartKomOfferArticle(offer.number);
     if (!article || normalizeArticle(article) !== target) {
       continue;
     }
