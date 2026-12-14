@@ -6,6 +6,7 @@ import { catalogueUrl, productCardButton, openProductCard } from "./product-card
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
 import { createContextMenu, ICONS, copyText } from "./onec-ui-kit.js?v=dg-kit-11";
+import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-1";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
@@ -52,6 +53,10 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   const addOrder = createNomenclatureAddOrder({
     onMakeInterchangeable,
     onMergeProducts,
+    canCheckStockAnalogs,
+    onCheckStockAnalogs: (product) => openStockAnalogsDialog(product, {
+      onOpenProduct: (item) => void openProductCard(item, catalogueUrl(item)),
+    }),
     onAdded(product, payload) {
       if (!product || !payload?.posted || !Number.isFinite(payload.quantity) || payload.quantity <= 0) return;
       const current = productsById.get(product.id);
@@ -221,6 +226,13 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           icon: ICONS.plus,
           run: () => addOrder.openDialog?.(product),
         },
+        ...(canCheckStockAnalogs() && product.article?.trim() ? [{
+          label: "Проверить аналоги на складе",
+          icon: ICONS.search,
+          run: () => openStockAnalogsDialog(product, {
+            onOpenProduct: (item) => void openProductCard(item, catalogueUrl(item)),
+          }),
+        }] : []),
         { divider: true },
         {
           label: "Скопировать наименование",

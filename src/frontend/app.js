@@ -237,7 +237,6 @@ const stockLabel = (kind, quantity = null) => {
     ? ` · ${stockQuantityFormatter.format(quantity)} шт.`
     : "";
   if (kind === "original") return `На складе${qtySuffix}`;
-  if (kind === "oem") return `Совпадение по OEM${qtySuffix}`;
   return `Есть замена на складе${qtySuffix}`;
 };
 const paintSearchedArticleStock = (kind, quantity = null) => {

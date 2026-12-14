@@ -1,15 +1,18 @@
 import { NomenclatureError, objectFields, parseBarcode, parseUuid } from "./contract.ts";
+import { parsePricingStockItems, type PricingStockItem, type PricingStockKind } from "./pricing-stock-contract.ts";
 import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 
 export const replacementSearchMaxResults = 30;
 export const replacementLinkMaxItems = 50;
+export const stockAnalogsMaxResults = 500;
 
 export type ReplacementsRequest =
   | { action: "search"; query: string; excludeId?: string }
   | { action: "add"; productId: string; targetId: string; chain: boolean; actionId: string }
   | { action: "add"; productId: string; barcode: string; chain: boolean; actionId: string }
   | { action: "remove"; productId: string; targetId: string; removeFromAll?: boolean; actionId: string }
-  | { action: "link"; productIds: string[]; chain: boolean; actionId: string };
+  | { action: "link"; productIds: string[]; chain: boolean; actionId: string }
+  | { action: "stockMatches"; sourceProductId?: string; items: PricingStockItem[] };
 
 export interface ReplacementItem {
   id: string;
@@ -26,8 +29,19 @@ export interface ReplacementSearchCandidate {
   brand: string;
 }
 
+export interface StockAnalogMatch {
+  id: string;
+  name: string;
+  article: string;
+  brand: string;
+  kind: PricingStockKind;
+  quantity: number;
+  alreadyLinked: boolean;
+}
+
 export type ReplacementsResult =
   | { action: "search"; items: ReplacementSearchCandidate[] }
+  | { action: "stockMatches"; items: StockAnalogMatch[] }
   | {
     action: "add";
     productId: string;
@@ -151,6 +165,27 @@ export function parseLinkReplacementsInput(body: unknown): { productIds: string[
   return { productIds, chain };
 }
 
+export function parseStockAnalogsInput(body: unknown): { sourceProductId?: string; items: PricingStockItem[] } {
+  const fields = objectFields(body, ["sourceProductId", "items"]);
+  const items = parsePricingStockItems({ items: fields.items });
+  const sourceProductId = fields.sourceProductId === undefined || fields.sourceProductId === null || fields.sourceProductId === ""
+    ? undefined
+    : parseUuid(fields.sourceProductId);
+  return sourceProductId ? { sourceProductId, items } : { items };
+}
+
+function parseStockAnalogRow(value: unknown): StockAnalogMatch {
+  const row = objectFields(value, ["id", "name", "article", "brand", "kind", "quantity", "alreadyLinked"]);
+  const id = parseUuid(row.id);
+  const name = text(row.name, 500, false);
+  const article = text(row.article, 100, true);
+  const brand = text(row.brand, 150, true);
+  if (row.kind !== "original" && row.kind !== "replacement") return invalid();
+  const quantity = nonNegativeNumber(row.quantity);
+  if (quantity <= 0 || typeof row.alreadyLinked !== "boolean") return invalid();
+  return { id, name, article, brand, kind: row.kind, quantity, alreadyLinked: row.alreadyLinked };
+}
+
 function parseReplacementRow(value: unknown, allowAutomatic: boolean): ReplacementItem {
   const row = objectFields(value, allowAutomatic ? ["id", "name", "article", "brand", "automatic"] : ["id", "name", "article", "brand"]);
   const id = parseUuid(row.id);
@@ -190,6 +225,23 @@ export function parseReplacementsResult(value: unknown): ReplacementsResult {
       return parsed;
     });
     return { action: "search", items };
+  }
+  if (action === "stockMatches") {
+    if (fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined
+      || fields.candidates !== undefined || fields.addedProduct !== undefined
+      || fields.linkedCount !== undefined || fields.replacements !== undefined
+      || fields.stock !== undefined || fields.stockDetails !== undefined
+      || !Array.isArray(fields.items) || fields.items.length > stockAnalogsMaxResults) {
+      return invalid();
+    }
+    const seen = new Set<string>();
+    const items = fields.items.map((item) => {
+      const parsed = parseStockAnalogRow(item);
+      if (seen.has(parsed.id)) return invalid();
+      seen.add(parsed.id);
+      return parsed;
+    });
+    return { action: "stockMatches", items };
   }
   if (action === "add" || action === "remove") {
     if (fields.items !== undefined || typeof fields.ok !== "boolean") return invalid();
@@ -296,5 +348,9 @@ export function validateReplacementsResponse(request: ReplacementsRequest, resul
   if (request.action === "search" && result.action === "search" && request.excludeId
     && result.items.some((item) => item.id === request.excludeId)) {
     throw new NomenclatureError(400, "invalid_replacements", "В результатах поиска присутствует исходный товар.");
+  }
+  if (request.action === "stockMatches" && result.action === "stockMatches" && request.sourceProductId
+    && result.items.some((item) => item.id === request.sourceProductId)) {
+    throw new NomenclatureError(400, "invalid_replacements", "В результатах проверки аналогов присутствует исходный товар.");
   }
 }

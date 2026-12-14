@@ -148,7 +148,8 @@ export class NomenclatureService {
       }
       // After a restart, let the first authenticated poll identify the worker.
       if (version !== null && version < required) {
-        const list = options?.productEdit?.action === "writeOffProduct" && Array.isArray(options.productEdit.orderRemovals) && options.productEdit.orderRemovals.length > 0 ? "удаление списанного товара из заказов"
+        const list = options?.replacements?.action === "stockMatches" ? "проверку аналогов на складе"
+          : options?.productEdit?.action === "writeOffProduct" && Array.isArray(options.productEdit.orderRemovals) && options.productEdit.orderRemovals.length > 0 ? "удаление списанного товара из заказов"
           : options?.searchMode === "oil" && /[<>]/.test(query) ? "поиск по допускам масла «и выше» (<)"
           : options?.orderEdit ? "редактирование заказов и черновиков"
           : options?.productEdit?.action === "bulkOilSpecsPreview"

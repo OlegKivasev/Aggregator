@@ -31,9 +31,10 @@ export function openAddToSupplierOrderDialog(product, options = {}) {
   sharedAddOrderOpener?.(product, options);
 }
 
-export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onMergeProducts } = {}) {
+export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onMergeProducts, canCheckStockAnalogs, onCheckStockAnalogs } = {}) {
   const menu = document.getElementById("nomenclature-context-menu");
   const menuButton = document.getElementById("nomenclature-context-add-order");
+  const checkAnalogsMenuButton = document.getElementById("nomenclature-context-check-analogs");
   const linkMenuButton = document.getElementById("nomenclature-context-make-interchangeable");
   const mergeMenuButton = document.getElementById("nomenclature-context-merge-products");
   const dialog = document.getElementById("nomenclature-add-order-dialog");
@@ -78,6 +79,10 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
     event.preventDefault();
     menuProduct = product;
     menuSelectedProducts = Array.isArray(selectedProducts) ? selectedProducts : [];
+    if (checkAnalogsMenuButton) {
+      const allowed = typeof canCheckStockAnalogs === "function" ? canCheckStockAnalogs() : true;
+      checkAnalogsMenuButton.hidden = !(allowed && typeof onCheckStockAnalogs === "function" && product.article?.trim());
+    }
     if (linkMenuButton) {
       const canLink = menuSelectedProducts.length >= 2 && typeof onMakeInterchangeable === "function";
       linkMenuButton.hidden = !canLink;
@@ -268,6 +273,12 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
     const product = menuProduct;
     closeMenu();
     if (product) openDialog(product);
+  });
+
+  checkAnalogsMenuButton?.addEventListener("click", () => {
+    const product = menuProduct;
+    closeMenu();
+    if (product && product.article?.trim()) onCheckStockAnalogs?.(product);
   });
 
   linkMenuButton?.addEventListener("click", () => {

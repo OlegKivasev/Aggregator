@@ -14,6 +14,7 @@ import {
   parseLinkReplacementsInput,
   parseRemoveReplacementIds,
   parseReplacementSearchRequest,
+  parseStockAnalogsInput,
 } from "../nomenclature/replacements-contract.ts";
 import {
   parseBrandSearchRequest,
@@ -164,7 +165,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[012])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[0-3])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -176,7 +177,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[012])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[0-3])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -279,6 +280,36 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (!result.ok) throw new NomenclatureError(409, "category_rules_reset_failed", result.error || "Не удалось заполнить заготовки правил категорий в 1С.");
         response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="reset-category-rules"`);
         serveJson(response, 200, { ok: true, rules: result.rules ?? [], missingCount: result.missingCount ?? 0 });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/replacements/stock-analogs") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      const input = parseStockAnalogsInput(await jsonBody(64 * 1024));
+      ensureNomenclatureAccess();
+      if (readCurrentUser) {
+        const current = readCurrentUser();
+        if (!current || current.id !== owner || (!current.isAdmin && !current.permissions.includes("markup"))) {
+          throw new NomenclatureError(403, "forbidden", "Нет доступа к проценке.");
+        }
+      }
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadReplacements({
+          action: "stockMatches",
+          ...(input.sourceProductId ? { sourceProductId: input.sourceProductId } : {}),
+          items: input.items,
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "stockMatches") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует проверке аналогов на складе.");
+        response.setHeader("Server-Timing", `stock-analogs;dur=${(performance.now() - started).toFixed(1)}`);
+        serveJson(response, 200, { items: result.items });
       } finally { response.removeListener("close", abort); }
       return true;
     }

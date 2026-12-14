@@ -265,12 +265,12 @@ test("pricing resolves one bounded batch through the worker and returns only mat
     }, headers) });
     assert.equal((await send([{ index: 2, kind: "original" }])).status, 400);
     assert.equal((await send([{ index: 0, kind: "invalid" }])).status, 400);
+    // Legacy 1C workers may still emit "oem"; backend must drop it and return only "original" / "replacement".
     assert.equal((await send([{ index: 0, kind: "oem" }, { index: 1, kind: "replacement" }])).status, 200);
     const response = await waiting;
     assert.match(response.headers.get("server-timing"), /^pricing-stock;dur=/);
     assert.deepEqual(await response.json(), {
       available: [
-        { article: "L309-14-248", brand: "MAZDA", kind: "oem" },
         { article: "Z-2", brand: "BETA", kind: "replacement" },
       ],
     });

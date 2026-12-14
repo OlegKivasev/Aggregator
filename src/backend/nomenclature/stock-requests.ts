@@ -58,6 +58,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const headerEdit = options?.orderEdit?.action === "headerOptions"
     || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
   const edit = options?.orderEdit;
+  if (options?.replacements?.action === "stockMatches") return 43;
   if (purchase?.view === "batchSetState") return 42;
   if (edit?.action === "rmk") return 41;
   if (edit?.action === "inventory") return 40;

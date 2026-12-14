@@ -3,7 +3,7 @@ import { NomenclatureError, objectFields } from "./contract.ts";
 
 const batchSize = 64;
 
-export type PricingStockKind = "original" | "replacement" | "oem";
+export type PricingStockKind = "original" | "replacement";
 export interface PricingStockItem { article: string; brand: string }
 export interface PricingStockMatch { index: number; kind: PricingStockKind; quantity?: number }
 
@@ -30,12 +30,16 @@ export function parsePricingStockItems(value: unknown): PricingStockItem[] {
 export function parsePricingStockMatches(value: unknown): PricingStockMatch[] {
   if (!Array.isArray(value) || value.length > batchSize) throw invalid();
   const indices = new Set<number>();
-  return value.map((item): PricingStockMatch => {
+  const matches: PricingStockMatch[] = [];
+  for (const item of value) {
     const { index, kind, quantity } = objectFields(item, ["index", "kind", "quantity"]);
     if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= batchSize
-      || indices.has(index) || kind !== "original" && kind !== "replacement" && kind !== "oem") throw invalid();
+      || indices.has(index) || (kind !== "original" && kind !== "replacement" && kind !== "oem")) throw invalid();
     if (quantity !== undefined && (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity < 0)) throw invalid();
     indices.add(index);
-    return quantity === undefined ? { index, kind } : { index, kind, quantity };
-  }).sort((left, right) => left.index - right.index);
+    // Drop legacy OEM-only matches from older 1C workers; pricing stock highlights only direct stock and replacements.
+    if (kind === "oem") continue;
+    matches.push(quantity === undefined ? { index, kind } : { index, kind, quantity });
+  }
+  return matches.sort((left, right) => left.index - right.index);
 }

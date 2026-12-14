@@ -17,6 +17,7 @@ import { renderProductServiceExpenseView } from "./product-service-expense-ui.js
 import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
+import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-1";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { getCartQuantityForNomenclature } from "./cart-ui.js?v=history-search-1";
@@ -116,6 +117,7 @@ const ICONS = {
   serviceExpense: ["M3 8h9", "M9 4.5 12.5 8 9 11.5", "M3 4v8"],
   addOrder: ["M3 3h2l1.2 6.5h6.6L14 5H5.5", "M7 13a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z", "M12 13a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z"],
   pricing: ["M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10Z", "m13.5 13.5-3-3"],
+  analogs: ["M3 5.5h7.5", "M8 3 10.5 5.5 8 8", "M13 10.5H5.5", "M8 8 5.5 10.5 8 13"],
   photo: ["M2.5 5.5h2l1-1.8h5l1 1.8h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z", "M8 11.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z"],
   split: ["M2.5 8h4l4.5-4.5", "M11 3.5H8.5", "M11 3.5V6", "M6.5 8l4.5 4.5", "M11 12.5H8.5", "M11 12.5V10"],
   merge: ["M2.5 4 6.5 8h7", "M2.5 12 6.5 8", "M10.8 5.3 13.5 8l-2.7 2.7"],
@@ -2178,8 +2180,9 @@ function createView() {
     syncHeaderUtility(page);
 
     const canQuickPriceAllowed = canQuickPrice && canUseMiniPricing();
+    const canStockAnalogsAllowed = Boolean(card.article?.trim()) && canCheckStockAnalogs();
     const hasAnyTool = page.canReceipt || page.canWriteOff || page.canServiceExpense
-      || page.canAddToOrder || canQuickPriceAllowed || page.canSplit || page.canMerge;
+      || page.canAddToOrder || canQuickPriceAllowed || canStockAnalogsAllowed || page.canSplit || page.canMerge;
     if (hasAnyTool) {
       const toolbar = element("div", undefined, "product-card-toolbar");
       toolbar.setAttribute("role", "toolbar");
@@ -2203,6 +2206,29 @@ function createView() {
         );
         pricingTrigger.title = "Быстро проценить товар по артикулу у поставщиков";
         primaryTools.push(pricingTrigger);
+      }
+      if (canStockAnalogsAllowed) {
+        const analogsTrigger = iconButton(
+          "Аналоги на складе",
+          ICONS.analogs,
+          () => openStockAnalogsDialog(
+            { id: productId, name: card.name || "", article: card.article || "", brand: card.brand || "" },
+            {
+              trigger: analogsTrigger,
+              canLink: canUseNomenclatureActions && card.canEditReplacements !== false,
+              onLinked: () => {
+                page.dirtyList = true;
+                void load(page);
+              },
+              onOpenProduct: (item) => {
+                void openProductCard({ id: item.id, name: item.name, article: item.article }, analogsTrigger);
+              },
+            },
+          ),
+          "product-card-action product-card-tool product-card-tool--primary product-card-stock-analogs-trigger",
+        );
+        analogsTrigger.title = "Проверить аналоги товара в проценке и найти их на складе 1С";
+        primaryTools.push(analogsTrigger);
       }
       if (page.canAddToOrder) {
         const addOrderTrigger = iconButton(
