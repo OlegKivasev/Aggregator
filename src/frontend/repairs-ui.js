@@ -2402,6 +2402,10 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       const existing = openOrdersItems.find((entry) => entry.documentId === item.documentId) || item;
       orderView.openCustomerOrder(existing, view.refreshButton);
     },
+    openArchiveOrder(item) {
+      if (!item?.documentId) return;
+      openArchiveOrder(item.documentId, item, null);
+    },
   };
 
   return { setActive, start: resume, openRepairById, openArchiveById };

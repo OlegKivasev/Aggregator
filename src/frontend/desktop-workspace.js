@@ -838,7 +838,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   const paletteInput = el("input", "dw-palette__input");
   paletteInput.id = "dw-palette-input";
   paletteInput.type = "search";
-  paletteInput.placeholder = "Ответственный, контрагент, З-Н, заказ, покупатель или форма…";
+  paletteInput.placeholder = "Ответственный, контрагент, З-Н, З-П, архив, покупатель или форма…";
   paletteInput.autocomplete = "off";
   paletteInputWrap.append(paletteInput, el("kbd", "dw-kbd", "Esc"));
 
@@ -2452,8 +2452,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   let paletteCustomersLoading = false;
   let paletteCustomersTimer = null;
   let paletteCustomersAbort = null;
+  let paletteArchiveItems = [];
+  let paletteArchiveQuery = "";
+  let paletteArchiveLoading = false;
+  let paletteArchiveTimer = null;
+  let paletteArchiveAbort = null;
+  let paletteArchiveTotalCount = null;
 
   const paletteMoneyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
+  const formatPaletteShortDate = (iso) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+    return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
+  };
   const normalizePaletteSearch = (value) => String(value ?? "").normalize("NFC").toLocaleLowerCase("ru-RU").replace(/\s+/g, " ").trim();
   const paletteTokens = (query) => normalizePaletteSearch(query).split(" ").filter(Boolean);
   const matchesAllTokens = (haystack, tokens) => {
@@ -2559,6 +2569,81 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
       }
     }, 180);
+  }
+
+  function resetPaletteArchiveSearch() {
+    window.clearTimeout(paletteArchiveTimer);
+    paletteArchiveTimer = null;
+    paletteArchiveAbort?.abort();
+    paletteArchiveAbort = null;
+    paletteArchiveLoading = false;
+    paletteArchiveItems = [];
+    paletteArchiveQuery = "";
+    paletteArchiveTotalCount = null;
+  }
+
+  function schedulePaletteArchiveSearch(rawQuery) {
+    window.clearTimeout(paletteArchiveTimer);
+    paletteArchiveTimer = null;
+    const trimmed = rawQuery.trim();
+    if (!isFunctionAllowed("repairs") || trimmed.length < 2) {
+      resetPaletteArchiveSearch();
+      return;
+    }
+    if (trimmed === paletteArchiveQuery && !paletteArchiveLoading) return;
+    paletteArchiveTimer = window.setTimeout(async () => {
+      paletteArchiveTimer = null;
+      paletteArchiveAbort?.abort();
+      const abort = new AbortController();
+      paletteArchiveAbort = abort;
+      paletteArchiveLoading = true;
+      paletteArchiveQuery = trimmed;
+      if (!paletteBackdrop.hidden) renderPalette();
+      try {
+        const params = new URLSearchParams({
+          docType: "all",
+          clientType: "all",
+          offset: "0",
+          limit: "12",
+          query: trimmed,
+        });
+        const signal = typeof AbortSignal.any === "function" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)])
+          : abort.signal;
+        const res = await fetch(`/api/repairs/archive?${params.toString()}`, { cache: "no-store", signal });
+        if (abort.signal.aborted) return;
+        if (!res.ok) {
+          paletteArchiveItems = [];
+          paletteArchiveTotalCount = null;
+          return;
+        }
+        const payload = await res.json().catch(() => null);
+        if (abort.signal.aborted) return;
+        paletteArchiveItems = Array.isArray(payload?.items) ? payload.items : [];
+        paletteArchiveTotalCount = typeof payload?.totalCount === "number" ? payload.totalCount : null;
+      } catch {
+        if (!abort.signal.aborted) {
+          paletteArchiveItems = [];
+          paletteArchiveTotalCount = null;
+        }
+      } finally {
+        if (paletteArchiveAbort === abort) {
+          paletteArchiveAbort = null;
+          paletteArchiveLoading = false;
+          if (!paletteBackdrop.hidden) renderPalette();
+        }
+      }
+    }, 260);
+  }
+
+  function openArchiveOrderFromPalette(item) {
+    if (!item?.documentId) return;
+    const bridge = window.__aggregatorRepairsBridge;
+    if (bridge?.openArchiveOrder) {
+      bridge.openArchiveOrder(item);
+    } else {
+      focusFunctionTab("repairs");
+    }
   }
 
   function openWorkOrderFromPalette(card) {
@@ -2794,6 +2879,59 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       });
     }
 
+    // 5. Archived Work Orders (З-Н) and Customer Orders (З-П) — strictly after all other results
+    if (q && isFunctionAllowed("repairs") && paletteArchiveQuery === query.trim() && paletteArchiveItems.length) {
+      const activeWorkIds = new Set(paletteWorkOrders.map((c) => c?.documentId).filter(Boolean));
+      const activeOrderIds = new Set(paletteCustomerOrders.map((o) => o?.documentId).filter(Boolean));
+      const archiveMatches = [];
+      for (const arch of paletteArchiveItems) {
+        if (!arch?.documentId) continue;
+        const isWorkOrder = arch.documentType === "workOrder";
+        if (isWorkOrder && (seenWorkIds.has(arch.documentId) || activeWorkIds.has(arch.documentId))) continue;
+        if (!isWorkOrder && (seenOrderIds.has(arch.documentId) || activeOrderIds.has(arch.documentId))) continue;
+        const prefix = isWorkOrder ? "З-Н" : "З-П";
+        let clientLabel = arch.customerName || "";
+        if (clientLabel) {
+          if (arch.vehicleName && arch.vehicleName !== clientLabel) {
+            clientLabel = `${clientLabel} · ${arch.vehicleName}`;
+          } else if (arch.isLegalEntity && arch.contractName && arch.contractName !== clientLabel) {
+            clientLabel = `${clientLabel} · ${arch.contractName}`;
+          }
+        } else {
+          clientLabel = arch.vehicleName || arch.contractName || "Без контрагента";
+        }
+        const shortDate = formatPaletteShortDate(arch.date);
+        const statusLabel = arch.cancelled ? "Отменён" : (arch.status || "Завершён");
+        const meta = [
+          shortDate,
+          statusLabel,
+          arch.responsibleFio ? `Отв.: ${arch.responsibleFio}` : "",
+          typeof arch.total === "number" ? `${paletteMoneyFmt.format(arch.total)} ₽` : "",
+        ].filter(Boolean).join(" · ");
+        archiveMatches.push({
+          id: `archive:${arch.documentType}:${arch.documentId}`,
+          groupKind: "archive",
+          isArchive: true,
+          isCancelled: arch.cancelled === true,
+          docTypeLabel: isWorkOrder ? "З-Н" : "З-П",
+          title: `${prefix} ${arch.number} — ${clientLabel}`,
+          subtitle: meta || (isWorkOrder ? "Архивный заказ-наряд" : "Архивный заказ покупателя"),
+          icon: "archive",
+          badge: arch.cancelled ? "Отменён" : "Архив",
+          run: () => openArchiveOrderFromPalette(arch),
+        });
+      }
+      if (archiveMatches.length) {
+        const archiveGroupTitle = typeof paletteArchiveTotalCount === "number" && paletteArchiveTotalCount > archiveMatches.length
+          ? `Архив З-Н и З-П (${archiveMatches.length} из ${paletteArchiveTotalCount})`
+          : `Архив З-Н и З-П (${archiveMatches.length})`;
+        for (const match of archiveMatches) {
+          match.group = archiveGroupTitle;
+          items.push(match);
+        }
+      }
+    }
+
     return items;
   }
 
@@ -2801,10 +2939,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     paletteItems = buildPaletteItems(paletteInput.value);
     if (paletteSelectedIndex >= paletteItems.length) paletteSelectedIndex = 0;
 
+    const trimmed = paletteInput.value.trim();
+    const archivePending = isFunctionAllowed("repairs") && trimmed.length >= 2 && (paletteArchiveLoading || Boolean(paletteArchiveTimer));
+
     if (!paletteItems.length) {
       const loadingMsg = (paletteOrdersLoading || paletteCustomersLoading)
         ? "Ищем заказы и покупателей…"
-        : "Ничего не найдено";
+        : archivePending
+          ? "Ищем в архиве З-Н и З-П…"
+          : "Ничего не найдено";
       paletteList.replaceChildren(el("p", "dw-palette__empty", loadingMsg));
       return;
     }
@@ -2814,11 +2957,28 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     paletteItems.forEach((item, index) => {
       if (item.group && item.group !== lastGroup) {
         lastGroup = item.group;
-        fragment.append(el("div", "dw-palette__group", item.group));
+        const groupEl = el("div", `dw-palette__group${item.groupKind === "archive" ? " dw-palette__group--archive" : ""}`);
+        if (item.groupKind === "archive") {
+          groupEl.append(
+            createIcon("archive", "dw-palette__group-icon"),
+            el("span", "dw-palette__group-label", item.group),
+            el("span", "dw-palette__group-note", "завершённые и отменённые"),
+          );
+        } else {
+          groupEl.textContent = item.group;
+        }
+        fragment.append(groupEl);
       }
-      const btn = el("button", `dw-palette__item${index === paletteSelectedIndex ? " is-selected" : ""}`);
+      const itemClasses = [
+        "dw-palette__item",
+        index === paletteSelectedIndex ? "is-selected" : "",
+        item.isArchive ? "dw-palette__item--archive" : "",
+        item.isCancelled ? "dw-palette__item--archive-cancelled" : "",
+      ].filter(Boolean).join(" ");
+      const btn = el("button", itemClasses);
       btn.type = "button";
       btn.dataset.dwPaletteIndex = String(index);
+      if (item.isArchive) btn.dataset.dwPaletteArchive = "true";
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", String(index === paletteSelectedIndex));
       const copy = el("span", "dw-palette__copy");
@@ -2827,11 +2987,28 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         el("span", "dw-palette__subtitle", item.subtitle),
       );
       btn.append(createIcon(item.icon, "dw-palette__icon"), copy);
-      if (item.badge) btn.append(el("span", "dw-palette__badge", item.badge));
+      if (item.isArchive) {
+        const badges = el("span", "dw-palette__badges");
+        if (item.docTypeLabel) {
+          badges.append(el("span", `dw-palette__badge dw-palette__badge--doctype${item.docTypeLabel === "З-Н" ? " is-wo" : " is-co"}`, item.docTypeLabel));
+        }
+        if (item.badge) {
+          badges.append(el("span", `dw-palette__badge dw-palette__badge--archive${item.isCancelled ? " is-cancelled" : ""}`, item.badge));
+        }
+        btn.append(badges);
+      } else if (item.badge) {
+        btn.append(el("span", "dw-palette__badge", item.badge));
+      }
       fragment.append(btn);
     });
-    if (paletteInput.value.trim().length >= 2 && (paletteOrdersLoading || paletteCustomersLoading)) {
-      fragment.append(el("p", "dw-palette__status", "Загрузка заказов и покупателей…"));
+    if (trimmed.length >= 2 && (paletteOrdersLoading || paletteCustomersLoading || archivePending)) {
+      const statusParts = [];
+      if (paletteOrdersLoading || paletteCustomersLoading) statusParts.push("заказы и покупателей");
+      if (archivePending) statusParts.push("архив З-Н и З-П");
+      const statusCls = archivePending && !paletteOrdersLoading && !paletteCustomersLoading
+        ? "dw-palette__status dw-palette__status--archive"
+        : "dw-palette__status";
+      fragment.append(el("p", statusCls, `Загрузка: ${statusParts.join(", ")}…`));
     }
     paletteList.replaceChildren(fragment);
     paletteList.querySelector(".dw-palette__item.is-selected")?.scrollIntoView({ block: "nearest" });
@@ -2846,6 +3023,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     paletteSelectedIndex = 0;
     paletteCustomers = [];
     paletteCustomersQuery = "";
+    resetPaletteArchiveSearch();
     renderPalette();
     paletteBackdrop.hidden = false;
     void ensurePaletteOrdersLoaded();
@@ -2860,6 +3038,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     paletteCustomersAbort?.abort();
     paletteCustomersAbort = null;
     paletteCustomersLoading = false;
+    resetPaletteArchiveSearch();
   }
 
   // --- Right-click Context Menu for Open Tabs ---
@@ -3430,6 +3609,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   paletteInput.addEventListener("input", () => {
     paletteSelectedIndex = 0;
     schedulePaletteCustomerSearch(paletteInput.value);
+    schedulePaletteArchiveSearch(paletteInput.value);
     renderPalette();
   });
   paletteInput.addEventListener("keydown", (event) => {
@@ -3534,6 +3714,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   // Auth ready: hydrate user-scoped tabs & favorites
   const hydrateUserState = () => {
+    resetPaletteArchiveSearch();
     const saved = loadUserWorkspaceState();
     const allowedKeys = Object.keys(FUNCTION_META).filter(isFunctionAllowed);
     favorites = new Set((saved?.favorites ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id])));

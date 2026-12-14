@@ -1615,8 +1615,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace .dw-palette-backdrop[hidden] { display: none; }
 
   html.desktop-workspace .dw-palette {
-    width: min(560px, calc(100vw - 32px));
-    max-height: min(68vh, 520px);
+    width: min(620px, calc(100vw - 32px));
+    max-height: min(72vh, 560px);
     display: flex;
     flex-direction: column;
     border: 1px solid var(--dw-border-strong);
@@ -3153,9 +3153,139 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     border-top: 0;
     padding-top: 4px;
   }
+  html.desktop-workspace .dw-palette__group--archive {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding: 7px 10px;
+    border-top: 2px dashed #d6c299;
+    border-bottom: 1px solid #eadfc7;
+    border-radius: 6px 6px 0 0;
+    background: #f7f2e7;
+    color: #7c5412;
+  }
+  html.desktop-workspace .dw-palette__group--archive:first-child {
+    margin-top: 0;
+    border-top: 1px solid #eadfc7;
+    padding-top: 7px;
+  }
+  html.desktop-workspace .dw-palette__group-icon {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 13px;
+    color: #a16207;
+  }
+  html.desktop-workspace .dw-palette__group-note {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #9a773c;
+  }
+  html.desktop-workspace .dw-palette__item--archive {
+    background: #faf7f0;
+    border: 1px solid #ebe3d0;
+    border-left: 3px solid #c49134;
+    color: #4b5563;
+  }
+  html.desktop-workspace .dw-palette__item--archive .dw-palette__icon {
+    color: #a16207;
+  }
+  html.desktop-workspace .dw-palette__item--archive .dw-palette__title {
+    color: #464e5a;
+  }
+  html.desktop-workspace .dw-palette__item--archive .dw-palette__subtitle {
+    color: #6b7280;
+  }
+  html.desktop-workspace .dw-palette__item--archive.is-selected,
+  html.desktop-workspace .dw-palette__item--archive:hover {
+    background: #fef3c7;
+    border-color: #e4be6a;
+    border-left-color: #b45309;
+    color: #5c3708;
+  }
+  html.desktop-workspace .dw-palette__item--archive.is-selected .dw-palette__icon,
+  html.desktop-workspace .dw-palette__item--archive:hover .dw-palette__icon {
+    color: #b45309;
+  }
+  html.desktop-workspace .dw-palette__item--archive.is-selected .dw-palette__title,
+  html.desktop-workspace .dw-palette__item--archive:hover .dw-palette__title {
+    color: #5c3708;
+  }
+  html.desktop-workspace .dw-palette__item--archive.is-selected .dw-palette__subtitle,
+  html.desktop-workspace .dw-palette__item--archive:hover .dw-palette__subtitle {
+    color: #7c5412;
+  }
+  html.desktop-workspace .dw-palette__item--archive-cancelled {
+    background: #fdf6f6;
+    border-color: #f2d5d5;
+    border-left-color: #dc2626;
+  }
+  html.desktop-workspace .dw-palette__item--archive-cancelled .dw-palette__icon {
+    color: #b91c1c;
+  }
+  html.desktop-workspace .dw-palette__item--archive-cancelled.is-selected,
+  html.desktop-workspace .dw-palette__item--archive-cancelled:hover {
+    background: #fee2e2;
+    border-color: #f1b3b3;
+    border-left-color: #b91c1c;
+    color: #7f1d1d;
+  }
+  html.desktop-workspace .dw-palette__item--archive-cancelled.is-selected .dw-palette__icon,
+  html.desktop-workspace .dw-palette__item--archive-cancelled:hover .dw-palette__icon {
+    color: #b91c1c;
+  }
+  html.desktop-workspace .dw-palette__item--archive-cancelled.is-selected .dw-palette__title,
+  html.desktop-workspace .dw-palette__item--archive-cancelled:hover .dw-palette__title {
+    color: #7f1d1d;
+  }
+  html.desktop-workspace .dw-palette__item--archive-cancelled.is-selected .dw-palette__subtitle,
+  html.desktop-workspace .dw-palette__item--archive-cancelled:hover .dw-palette__subtitle {
+    color: #991b1b;
+  }
+  html.desktop-workspace .dw-palette__badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+  html.desktop-workspace .dw-palette__badge--doctype {
+    font-size: 10.5px;
+    font-weight: 800;
+  }
+  html.desktop-workspace .dw-palette__badge--doctype.is-wo {
+    background: #e5eef9;
+    color: #2c4a70;
+  }
+  html.desktop-workspace .dw-palette__badge--doctype.is-co {
+    background: #ece8f8;
+    color: #4a3c78;
+  }
+  html.desktop-workspace .dw-palette__badge--archive {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #ecc66f;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    font-size: 10px;
+    font-weight: 800;
+  }
+  html.desktop-workspace .dw-palette__badge--archive.is-cancelled {
+    background: #fee2e2;
+    color: #991b1b;
+    border-color: #f2b4b4;
+  }
   html.desktop-workspace .dw-palette__status {
     margin: 4px 12px 6px;
     font-size: 11.5px;
     color: #5b6d82;
+  }
+  html.desktop-workspace .dw-palette__status--archive {
+    margin: 6px 4px 4px;
+    padding: 6px 10px;
+    border-top: 1px dashed #dfcfa9;
+    border-radius: 6px;
+    background: #fbf8f1;
+    color: #8a621c;
   }
 }

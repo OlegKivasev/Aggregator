@@ -271,3 +271,25 @@ test("frontend module versions match between repairs-ui and desktop-workspace an
   assert.match(orderView, /openArchivedWorkOrder\(item, trigger\)/);
   assert.match(orderView, /documentType: isOrder \? "customerOrder" : "workOrder"/);
 });
+
+test("Ctrl+K palette searches archived work orders and customer orders, places them after all other groups, and styles them distinctly", async () => {
+  const [repairsUi, desktopWs, desktopCss] = await Promise.all([
+    readFile(resolve("src/frontend/repairs-ui.js"), "utf8"),
+    readFile(resolve("src/frontend/desktop-workspace.js"), "utf8"),
+    readFile(resolve("src/frontend/desktop-workspace.css"), "utf8"),
+  ]);
+  assert.match(repairsUi, /openArchiveOrder\(item\)\s*\{[\s\S]*?openArchiveOrder\(item\.documentId,\s*item,\s*null\)/);
+  assert.match(desktopWs, /fetch\(`\/api\/repairs\/archive\?\$\{params\.toString\(\)\}`/);
+  assert.match(desktopWs, /schedulePaletteArchiveSearch\(paletteInput\.value\)/);
+  assert.match(desktopWs, /bridge\?\.openArchiveOrder/);
+
+  const formsIdx = desktopWs.indexOf('group: "Формы и разделы"');
+  const archiveIdx = desktopWs.indexOf("Архив З-Н и З-П");
+  assert.ok(formsIdx > 0, "Формы и разделы group should exist in buildPaletteItems");
+  assert.ok(archiveIdx > formsIdx, "Archived З-Н and З-П group must be appended strictly after all other groups");
+
+  assert.match(desktopCss, /\.dw-palette__group--archive\b/);
+  assert.match(desktopCss, /\.dw-palette__item--archive\b/);
+  assert.match(desktopCss, /\.dw-palette__item--archive-cancelled\b/);
+  assert.match(desktopCss, /\.dw-palette__badge--archive\b/);
+});
