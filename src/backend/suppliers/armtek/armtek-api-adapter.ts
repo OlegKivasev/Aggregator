@@ -207,6 +207,13 @@ function parseDeliveryText(value: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+const armtekAuthRejectionMessagePattern = /(?:ошибка\s+авториз|неверн\S*\s+(?:логин|парол)|необходимо\s+сменить\s+парол|unauthorized|invalid\s+(?:login|password|credentials)|auth(?:entication|orization)\s+failed)/iu;
+
+function isArmtekAuthRejectionMessage(response: ArmtekResponse<unknown>): boolean {
+  const message = response.MESSAGES?.map((entry) => entry.TEXT?.trim()).filter(Boolean).join("; ") ?? "";
+  return Boolean(message && armtekAuthRejectionMessagePattern.test(message));
+}
+
 function getArmtekMessage(response: ArmtekResponse<unknown>): string {
   return (
     response.MESSAGES?.map((message) => message.TEXT?.trim()).filter(Boolean).join("; ") ||
@@ -313,7 +320,7 @@ export async function requestArmtekEnvelope<T>(
       throw new SupplierIntegrationError("Armtek API request failed", { cause: error, diagnosticCode: "armtek_network_error" });
     }
 
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401) {
       throw new SupplierAuthError("Armtek rejected login or password");
     }
 
@@ -342,7 +349,7 @@ export async function requestArmtekEnvelope<T>(
       throw error;
     }
 
-    if (payload.STATUS === 401 || payload.STATUS === 403) {
+    if (payload.STATUS === 401 || ((response.status === 403 || payload.STATUS === 403) && isArmtekAuthRejectionMessage(payload))) {
       throw new SupplierAuthError("Armtek rejected login or password");
     }
     if (!response.ok || (payload.STATUS && payload.STATUS >= 400)) {
@@ -502,7 +509,7 @@ export async function getOptionalArmtekStoreNames(
     return await load();
   } catch (error) {
     signal.throwIfAborted();
-    if (error instanceof SupplierIntegrationError || error instanceof SupplierTimeoutError) {
+    if (error instanceof SupplierIntegrationError || error instanceof SupplierTimeoutError || error instanceof SupplierAuthError) {
       return new Map();
     }
     throw error;
@@ -585,15 +592,45 @@ function armtekResultKey(result: NormalizedSearchResult): string {
   ]);
 }
 
-function rethrowArmtekStageError(error: unknown, publicMessage: string, diagnosticCode: string): never {
+async function confirmArmtekAuthRejection(credentials: ArmtekCredentials, signal: AbortSignal): Promise<boolean> {
+  try {
+    await requestArmtek<{ ARRAY?: ArmtekVkorgItem | ArmtekVkorgItem[] } | ArmtekVkorgItem[]>(
+      "ws_user/getUserVkorgList",
+      credentials,
+      { method: "GET", signal },
+    );
+    return false;
+  } catch (error) {
+    signal.throwIfAborted();
+    return error instanceof SupplierAuthError;
+  }
+}
+
+async function resolveArmtekSearchError(
+  error: unknown,
+  credentials: ArmtekCredentials,
+  signal: AbortSignal,
+  publicMessage: string,
+  diagnosticCode: string,
+): Promise<unknown> {
+  if (error instanceof SupplierAuthError) {
+    if (await confirmArmtekAuthRejection(credentials, signal)) {
+      return error;
+    }
+    return new SupplierIntegrationError(publicMessage, {
+      cause: error,
+      publicMessage,
+      diagnosticCode: "armtek_transient_auth_error",
+    });
+  }
   if (error instanceof SupplierIntegrationError) {
-    throw new SupplierIntegrationError(publicMessage, {
+    return new SupplierIntegrationError(publicMessage, {
       cause: error,
       publicMessage,
       diagnosticCode,
     });
   }
-  throw error;
+  return error;
 }
 
 export async function verifyArmtekCredentials(credentials: ArmtekCredentials, signal?: AbortSignal): Promise<string> {
@@ -612,6 +649,10 @@ export class ArmtekApiAdapter implements SupplierAdapter {
 
     if (!credentials) {
       return sessionManager.markUnauthorized("armtek", "ARMTEK_LOGIN/ARMTEK_PASSWORD or Armtek credentials are not configured");
+    }
+
+    if (!sessionManager.getArmtekCredentials()) {
+      sessionManager.setArmtekCredentials(credentials);
     }
 
     return sessionManager.markAuthorized("armtek", "Armtek API credentials are available");
@@ -656,7 +697,7 @@ export class ArmtekApiAdapter implements SupplierAdapter {
         signal: searchContext.signal,
       });
     } catch (error) {
-      rethrowArmtekStageError(error, "Armtek search request failed", "armtek_search_request");
+      throw await resolveArmtekSearchError(error, credentials, searchContext.signal, "Armtek search request failed", "armtek_search_request");
     }
     const normalizedTarget = normalizeArticle(article);
     const items = armtekSearchItems(searchResponse);
@@ -699,7 +740,7 @@ export class ArmtekApiAdapter implements SupplierAdapter {
         signal: searchContext.signal,
       });
     } catch (error) {
-      rethrowArmtekStageError(error, "Armtek analog search request failed", "armtek_analog_search_request");
+      throw await resolveArmtekSearchError(error, credentials, searchContext.signal, "Armtek analog search request failed", "armtek_analog_search_request");
     }
 
     const analogItems = armtekSearchItems(analogResponse).filter(isArmtekAnalog);
@@ -744,7 +785,7 @@ export class ArmtekApiAdapter implements SupplierAdapter {
         signal: searchContext.signal,
       });
     } catch (error) {
-      rethrowArmtekStageError(error, "Armtek brand search request failed", "armtek_brand_search_request");
+      throw await resolveArmtekSearchError(error, credentials, searchContext.signal, "Armtek brand search request failed", "armtek_brand_search_request");
     }
     const target = normalizeArticle(article);
     onBrands([...new Set(armtekSearchItems(response)

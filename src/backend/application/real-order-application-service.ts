@@ -346,8 +346,8 @@ export class RealOrderApplicationService implements RealOrderGateway {
       for (let checked = 0; checked < groups.length; checked++) {
         const group = groups[cursor];
         cursor = (cursor + 1) % groups.length;
-        // Autopiter already sends up to four price requests inside one search and owns session recovery.
-        const limit = group.supplier === "autopiter" ? 1 : 2;
+        // Autopiter owns session recovery across parallel price calls; Armtek enforces strict per-login concurrency limits.
+        const limit = group.supplier === "autopiter" || group.supplier === "armtek" ? 1 : 2;
         if (group.next >= group.jobs.length || group.active >= limit) continue;
         group.active++;
         return { group, job: group.jobs[group.next++] };

@@ -436,6 +436,17 @@ export class CartApplicationService {
     } finally { this.testing = false; }
   }
 
+  clearSupplierRefreshIssues(supplier: string): void {
+    if (!this.refreshIssues.size) return;
+    let lines: PurchaseLine[];
+    try { lines = this.load().lines; } catch { return; }
+    for (const line of lines) {
+      if (line.reference.supplier === supplier) {
+        this.refreshIssues.delete(line.id);
+      }
+    }
+  }
+
   close(): void {
     this.controller.abort(new Error("Cart closed"));
     this.offers.clear();

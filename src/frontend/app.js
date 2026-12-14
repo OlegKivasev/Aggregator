@@ -1566,6 +1566,7 @@ const settingsUi = bootstrapSettingsUi({
 
 const openSettings = (sectionId) => {
   settingsUi.open(typeof sectionId === "string" ? sectionId : undefined);
+  loadSessions().catch(() => undefined);
   rosskoOrderSettings.refresh();
   supplierCounterpartiesSettings.refresh();
 };
@@ -3387,6 +3388,9 @@ const cartUi = bootstrapCart({
   openPricing: (article) => {
     garageUi?.exitToSearch();
     startSearchForArticle(article);
+  },
+  onAuthIssue: () => {
+    void loadSessions().catch(() => undefined);
   },
 });
 garageUi = bootstrapGarage({ addToCart: cartUi.addOffers, onViewChanged: cartUi.renderPrices, getMarkupPercent: (offerId) => {

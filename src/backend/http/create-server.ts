@@ -245,6 +245,7 @@ async function serveAuthorization<TCredentials>(
   operation: string,
   reportError: (event: OperationalErrorEvent) => void,
   parsePayload: (payload: unknown) => TCredentials,
+  onAuthorized?: (session: SupplierSessionState) => void,
 ): Promise<void> {
   const controller = new AbortController();
   const abortAuthorization = () => {
@@ -257,6 +258,9 @@ async function serveAuthorization<TCredentials>(
   try {
     const credentials = parsePayload(await readJsonBody(request));
     const session = await authorize(credentials, controller.signal);
+    if (session.authorized) {
+      onAuthorized?.(session);
+    }
     if (!controller.signal.aborted) {
       serveJson(response, 200, { session });
     }
@@ -516,7 +520,10 @@ export function createAggregatorServer({
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          if (error instanceof SupplierAuthError) serveJson(response, 401, { message: `Авторизация ${name} недоступна.` });
+          if (error instanceof SupplierAuthError) {
+            reportError({ operation: `${supplier}-order-history`, category: "authorization" });
+            serveJson(response, 401, { message: `Авторизация ${name} недоступна.` });
+          }
           else if (error instanceof SupplierTimeoutError) {
             reportError({ operation: `${supplier}-order-history`, category: "timeout", diagnosticCode: `${supplier}_timeout` });
             serveJson(response, 504, { message: `${name} не ответил вовремя.` });
@@ -941,7 +948,7 @@ export function createAggregatorServer({
     }
 
     if (request.method === "POST" && url.pathname === "/api/suppliers/rossko/authorize") {
-      await serveAuthorization(request, response, application.authorizeRossko.bind(application), "authorize-rossko", reportError, parseRosskoApiCredentials);
+      await serveAuthorization(request, response, application.authorizeRossko.bind(application), "authorize-rossko", reportError, parseRosskoApiCredentials, () => cart.clearSupplierRefreshIssues("rossko"));
       return;
     }
 
@@ -951,7 +958,7 @@ export function createAggregatorServer({
     }
 
     if (request.method === "POST" && url.pathname === "/api/suppliers/armtek/authorize") {
-      await serveAuthorization(request, response, application.authorizeArmtek.bind(application), "authorize-armtek", reportError, parseCredentials);
+      await serveAuthorization(request, response, application.authorizeArmtek.bind(application), "authorize-armtek", reportError, parseCredentials, () => cart.clearSupplierRefreshIssues("armtek"));
       return;
     }
 
@@ -961,7 +968,7 @@ export function createAggregatorServer({
     }
 
     if (request.method === "POST" && url.pathname === "/api/suppliers/part-kom/authorize") {
-      await serveAuthorization(request, response, application.authorizePartKom.bind(application), "authorize-part-kom", reportError, parseCredentials);
+      await serveAuthorization(request, response, application.authorizePartKom.bind(application), "authorize-part-kom", reportError, parseCredentials, () => cart.clearSupplierRefreshIssues("part-kom"));
       return;
     }
 
@@ -981,7 +988,7 @@ export function createAggregatorServer({
     }
 
     if (request.method === "POST" && url.pathname === "/api/suppliers/autopiter/authorize") {
-      await serveAuthorization(request, response, application.authorizeAutopiter.bind(application), "authorize-autopiter", reportError, parseCredentials);
+      await serveAuthorization(request, response, application.authorizeAutopiter.bind(application), "authorize-autopiter", reportError, parseCredentials, () => cart.clearSupplierRefreshIssues("autopiter"));
       return;
     }
 
@@ -991,7 +998,7 @@ export function createAggregatorServer({
     }
 
     if (request.method === "POST" && url.pathname === "/api/suppliers/forum-auto/authorize") {
-      await serveAuthorization(request, response, application.authorizeForumAuto.bind(application), "authorize-forum-auto", reportError, parseCredentials);
+      await serveAuthorization(request, response, application.authorizeForumAuto.bind(application), "authorize-forum-auto", reportError, parseCredentials, () => cart.clearSupplierRefreshIssues("forum-auto"));
       return;
     }
 
