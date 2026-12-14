@@ -781,24 +781,147 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await form.locator('[data-order-pc-save="post"]').isVisible(), true);
     // Verify semantic grouping of PC header (3 main groups) & non-cramped table frame height + unclipped picker dropdown
     assert.equal(await form.locator(".dg-ro-header__groups > .dg-doc-header-group").count(), 3, "PC header must be grouped into 3 semantic blocks");
+    // Expand «Доп. реквизиты» and assert 100% width alignment, zero overlapping labels/controls, and zero card overflow
+    await form.locator(".dg-doc-extra > summary").click();
+    await form.locator(".dg-ro-extra-groups").waitFor({ state: "visible" });
+    const extraGeom = await form.evaluate((dlg) => {
+      const mainGroups = dlg.querySelector(".dg-ro-header__groups");
+      const extraGroups = dlg.querySelector(".dg-ro-extra-groups");
+      const mainW = Math.round(mainGroups.getBoundingClientRect().width);
+      const extraW = Math.round(extraGroups.getBoundingClientRect().width);
+      const cards = [...extraGroups.querySelectorAll(".dg-doc-header-group")];
+      const titleOverflows = [];
+      const controlOverflows = [];
+      const overlaps = [];
+      const minInputWidth = { value: Infinity, label: "" };
+      for (const card of cards) {
+        const cr = card.getBoundingClientRect();
+        const title = card.querySelector(".dg-doc-header-group__title");
+        if (title) {
+          const tr = title.getBoundingClientRect();
+          if (tr.right > cr.right + 1 || title.scrollWidth > title.clientWidth + 1) {
+            titleOverflows.push(title.textContent.trim());
+          }
+        }
+        const fields = [...card.querySelectorAll(".dg-field")];
+        const fieldRects = fields.map((f) => ({
+          label: f.querySelector(".dg-field__label")?.textContent?.trim() || "",
+          rect: f.getBoundingClientRect(),
+          labelRect: f.querySelector(".dg-field__label")?.getBoundingClientRect() || null,
+        }));
+        for (const f of fields) {
+          const fr = f.getBoundingClientRect();
+          const lbl = f.querySelector(".dg-field__label");
+          if (lbl && lbl.scrollWidth > lbl.clientWidth + 1) {
+            controlOverflows.push(`label:${lbl.textContent.trim()}`);
+          }
+          for (const ctrl of f.querySelectorAll("input, button, select")) {
+            const br = ctrl.getBoundingClientRect();
+            if (br.width <= 0) continue;
+            if (br.right > fr.right + 2 || br.right > cr.right + 2) {
+              controlOverflows.push(`${lbl?.textContent?.trim() || ctrl.tagName}:${Math.round(br.right)}>${Math.round(fr.right)}`);
+            }
+            if (ctrl.tagName === "INPUT" && br.width < minInputWidth.value) {
+              minInputWidth.value = Math.round(br.width);
+              minInputWidth.label = lbl?.textContent?.trim() || "";
+            }
+          }
+        }
+        for (let i = 0; i < fieldRects.length; i++) {
+          for (let j = i + 1; j < fieldRects.length; j++) {
+            const a = fieldRects[i].rect;
+            const b = fieldRects[j].rect;
+            const xOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const yOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (xOverlap > 1 && yOverlap > 1) {
+              overlaps.push(`${fieldRects[i].label}↔${fieldRects[j].label}`);
+            }
+          }
+        }
+      }
+      const vatRect = dlg.querySelector(".dg-doc-extra-bar .dg-vat-dropdown")?.getBoundingClientRect();
+      const extraTop = extraGroups.getBoundingClientRect().top;
+      return {
+        mainW,
+        extraW,
+        cardCount: cards.length,
+        titleOverflows,
+        controlOverflows,
+        overlaps,
+        minInputWidth,
+        vatAboveExtra: vatRect ? vatRect.bottom <= extraTop + 4 : true,
+      };
+    });
+    assert.ok(Math.abs(extraGeom.extraW - extraGeom.mainW) <= 2, `Expanded Доп. реквизиты (${extraGeom.extraW}px) must span full header width (${extraGeom.mainW}px)`);
+    assert.equal(extraGeom.cardCount, 3);
+    assert.deepEqual(extraGeom.titleOverflows, [], "Card titles in Доп. реквизиты must not overflow their cards");
+    assert.deepEqual(extraGeom.controlOverflows, [], "Labels and controls in Доп. реквизиты must not overflow their fields");
+    assert.deepEqual(extraGeom.overlaps, [], "Fields in Доп. реквизиты must never overlap each other");
+    assert.ok(extraGeom.minInputWidth.value >= 140, `Inputs in Доп. реквизиты must not be crushed, smallest was ${extraGeom.minInputWidth.label}=${extraGeom.minInputWidth.value}px`);
+    assert.equal(extraGeom.vatAboveExtra, true, "VAT link must remain pinned to the top summary row when Доп. реквизиты is expanded");
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "08c-desktop-work-order-extra-open-1440.png") });
+    }
+    await form.locator(".dg-doc-extra > summary").click();
     const tableFrameH = await form.locator("#repair-order-goods .repair-order-table-host.dg-doc-scroll").evaluate((el) => Math.round(el.getBoundingClientRect().height));
     assert.ok(tableFrameH >= 280, `Table frame must stretch when few items exist, got ${tableFrameH}px`);
     await form.locator('#repair-order-goods [data-order-add-row="goods"]').click();
     const inlineInput = form.locator('#repair-order-goods input[data-order-row-search="goods"]').first();
+    assert.equal(await form.locator('#repair-order-goods [data-order-row-create]').count(), 0, "PC inline picker must not render mobile orange '+' button inside cell");
     await inlineInput.fill("ант");
     const inlineDrop = form.locator("#repair-order-goods .order-inline-search-dropdown:not([hidden])").first();
     await inlineDrop.locator(".order-composer__option").nth(2).waitFor({ state: "visible" });
+    assert.equal(await inlineDrop.locator('[data-dg-picker-create-product="true"]').isVisible(), true, "PC picker dropdown must render unified UI Kit create-product button");
     const dropGeom = await inlineDrop.evaluate((el) => {
       const r = el.getBoundingClientRect();
-      return { position: getComputedStyle(el).position, height: r.height, bottom: r.bottom, vh: window.innerHeight };
+      const inp = el.closest(".order-inline-search-wrap")?.querySelector("input");
+      const ir = inp?.getBoundingClientRect();
+      return {
+        position: getComputedStyle(el).position,
+        height: r.height,
+        width: r.width,
+        bottom: r.bottom,
+        vh: window.innerHeight,
+        inputWidth: ir?.width || 0,
+        textAlign: inp ? getComputedStyle(inp).textAlign : "",
+      };
     });
     assert.equal(dropGeom.position, "fixed", "Inline picker dropdown must use fixed positioning to avoid scroll clipping");
+    assert.equal(dropGeom.textAlign, "left", "Nomenclature picker input must be left-aligned");
+    assert.ok(dropGeom.width >= dropGeom.inputWidth - 2, `Picker dropdown (${dropGeom.width}px) must not be narrower than input (${dropGeom.inputWidth}px)`);
     assert.ok(dropGeom.height >= 120 && dropGeom.bottom <= dropGeom.vh, `Picker dropdown must be unclipped, got height=${dropGeom.height}, bottom=${dropGeom.bottom}/${dropGeom.vh}`);
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "08a-desktop-work-order-picker-open-1440.png") });
     }
     await page.keyboard.press("Escape");
     await form.locator('#repair-order-goods [data-order-row-remove="true"]').first().click();
+    // Clicking an existing row's Наименование cell opens clean UI Kit picker: left-aligned, no orange '+', runs search on focus
+    const firstNameCell = form.locator('#repair-order-goods tbody tr.order-committed-row th[data-dg-edit-cell="name"]').first();
+    await firstNameCell.click();
+    const editNameInput = firstNameCell.locator("input.dg-cell-input--name");
+    await editNameInput.waitFor({ state: "visible" });
+    const editNameDrop = firstNameCell.locator(".order-inline-search-dropdown:not([hidden])");
+    await editNameDrop.waitFor({ state: "visible" });
+    await editNameDrop.locator('[data-dg-picker-create-product="true"]').waitFor({ state: "visible" });
+    const editNameGeom = await editNameInput.evaluate((inp) => {
+      const ir = inp.getBoundingClientRect();
+      const dr = inp.closest(".order-inline-search-wrap")?.querySelector(".order-inline-search-dropdown")?.getBoundingClientRect();
+      return {
+        textAlign: getComputedStyle(inp).textAlign,
+        hasOrangeCreate: Boolean(inp.closest("th")?.querySelector("[data-order-row-create]")),
+        inputW: Math.round(ir.width),
+        dropW: dr ? Math.round(dr.width) : 0,
+      };
+    });
+    assert.equal(editNameGeom.textAlign, "left", "Click-to-edit nomenclature input must be left-aligned");
+    assert.equal(editNameGeom.hasOrangeCreate, false, "Click-to-edit nomenclature cell must not render orange '+' button");
+    assert.ok(editNameGeom.dropW >= editNameGeom.inputW - 2, `Click-to-edit dropdown (${editNameGeom.dropW}px) must match input width (${editNameGeom.inputW}px)`);
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, "08b-desktop-work-order-name-edit-1440.png") });
+    }
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    assert.equal(await firstNameCell.locator("input.dg-cell-input--name").count(), 0, "Escape closes nomenclature click-to-edit cleanly");
     // Verify № column in goods table & default "без НДС" VAT dropdown
     assert.equal(await form.locator("#repair-order-goods thead th").first().textContent(), "№");
     assert.match(await form.locator(".dg-vat-toggle-link").textContent(), /без НДС/i);

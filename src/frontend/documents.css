@@ -260,11 +260,23 @@ html.desktop-workspace .dg-shell {
   font: inherit !important;
   font-size: 12.5px !important;
 }
-/* Hide native browser blue clear "x" wherever our custom UI Kit clear button exists */
+/* Hide native browser blue clear "x" in PC UI Kit search fields and inline pickers */
 .dg-search__input::-webkit-search-cancel-button,
 .dg-search__input::-webkit-search-decoration,
 .dg-search__input::-webkit-search-results-button,
 .dg-search__input::-webkit-search-results-decoration,
+.doc-picker input[type="search"]::-webkit-search-cancel-button,
+.doc-picker input[type="search"]::-webkit-search-decoration,
+.doc-picker input[type="search"]::-webkit-search-results-button,
+.doc-picker input[type="search"]::-webkit-search-results-decoration,
+.dg-cell-input[type="search"]::-webkit-search-cancel-button,
+.dg-cell-input[type="search"]::-webkit-search-decoration,
+.dg-cell-input[type="search"]::-webkit-search-results-button,
+.dg-cell-input[type="search"]::-webkit-search-results-decoration,
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type="search"]::-webkit-search-cancel-button,
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type="search"]::-webkit-search-decoration,
+dialog.repair-order.repair-order--workspace-tab .order-draft-link-picker input[type="search"]::-webkit-search-cancel-button,
+dialog.repair-order.repair-order--workspace-tab .order-draft-link-picker input[type="search"]::-webkit-search-decoration,
 input[type="search"]:has(~ .dg-search__clear)::-webkit-search-cancel-button,
 input[type="search"]:has(~ .customers-search__clear)::-webkit-search-cancel-button,
 input[type="search"]:has(~ .sales-certs-search__clear)::-webkit-search-cancel-button {
@@ -273,7 +285,13 @@ input[type="search"]:has(~ .sales-certs-search__clear)::-webkit-search-cancel-bu
   display: none;
 }
 .dg-search__input::-ms-clear,
-.dg-search__input::-ms-reveal {
+.dg-search__input::-ms-reveal,
+.doc-picker input[type="search"]::-ms-clear,
+.doc-picker input[type="search"]::-ms-reveal,
+.dg-cell-input[type="search"]::-ms-clear,
+.dg-cell-input[type="search"]::-ms-reveal,
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type="search"]::-ms-clear,
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type="search"]::-ms-reveal {
   display: none;
   width: 0;
   height: 0;
@@ -1360,6 +1378,7 @@ input[type="search"]:has(~ .sales-certs-search__clear)::-webkit-search-cancel-bu
   padding: 10px 14px;
   background: #f8fafc;
   border-bottom: 1px solid var(--dg-rule);
+  container-type: inline-size;
 }
 .dg-doc-header .dg-doc-header-grid {
   display: grid;
@@ -1384,6 +1403,7 @@ input[type="search"]:has(~ .sales-certs-search__clear)::-webkit-search-cancel-bu
   font-size: 13px !important;
 }
 .dg-doc-extra-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1391,6 +1411,61 @@ input[type="search"]:has(~ .sales-certs-search__clear)::-webkit-search-cancel-bu
   padding-top: 6px;
   border-top: 1px dashed #d5dfe9;
   flex-wrap: wrap;
+}
+.dg-doc-extra-bar:has(> .dg-doc-extra) {
+  align-items: flex-start;
+}
+.dg-doc-extra {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+.dg-doc-extra__summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dg-ink);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.dg-doc-extra__summary::-webkit-details-marker {
+  display: none;
+}
+.dg-doc-extra__summary::before {
+  content: "▸";
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--dg-ink-muted);
+}
+.dg-doc-extra[open] > .dg-doc-extra__summary::before {
+  content: "▾";
+}
+.dg-doc-extra__title {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.dg-doc-extra__meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dg-ink-muted);
+  font-weight: 400;
+}
+.dg-doc-extra:has(~ .dg-vat-dropdown) > .dg-doc-extra__summary {
+  padding-right: 124px;
+}
+.dg-doc-extra-bar:has(> .dg-doc-extra) > .dg-vat-dropdown {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 5;
 }
 .dg-doc-extra-toggle {
   display: inline-flex;
@@ -2635,18 +2710,18 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-cell-input--inline[type="number"] {
   -moz-appearance: textfield;
 }
-.dg-table--editor td.dg-cell-editing .doc-picker {
+.dg-table--editor :is(td, th).dg-cell-editing .doc-picker {
   width: 100%;
 }
-.dg-table--editor td.dg-cell-editing .doc-picker input.dg-cell-input--name {
+.dg-table--editor :is(td, th).dg-cell-editing .doc-picker input.dg-cell-input--name {
   height: 32px;
   padding: 2px 8px !important;
   border: 0 !important;
   border-radius: 0 !important;
-  background: #ffffff !important;
+  background: transparent !important;
   outline: none !important;
   box-shadow: none !important;
-  text-align: left;
+  text-align: left !important;
   font: inherit !important;
   font-size: 13px !important;
 }
@@ -2729,6 +2804,10 @@ html.desktop-workspace .dg-mobile-scan-btn {
   font: inherit !important;
   font-size: 13px !important;
   font-variant-numeric: tabular-nums;
+}
+.dg-cell-input--name {
+  text-align: left !important;
+  font-variant-numeric: normal;
 }
 .dg-cell-input:hover:not(:disabled) {
   border-color: #9bb0c7 !important;
@@ -2974,6 +3053,14 @@ html.desktop-workspace .dg-mobile-scan-btn {
   background: var(--dg-primary-tint);
   color: var(--dg-primary-hover);
   outline: 0;
+}
+.dg-picker-create-btn--secondary {
+  color: var(--dg-ink);
+}
+.dg-picker-create-btn--secondary:hover,
+.dg-picker-create-btn--secondary:focus-visible {
+  background: var(--dg-hover);
+  color: var(--dg-ink);
 }
 .dg-picker-create-btn__title {
   font-size: 12.5px;
@@ -4704,7 +4791,8 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
   grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
   gap: 8px;
   align-items: stretch;
-  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
 }
 .dg-doc-header-group {
   display: flex;
@@ -4721,30 +4809,36 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   min-height: 18px;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--dg-cell-rule);
 }
 .dg-doc-header-group__title {
   margin: 0;
+  min-width: 0;
   font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--dg-ink-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dg-doc-header-group__right {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 0 0 auto;
 }
 .dg-doc-header-group__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px 8px;
   align-items: end;
+  min-width: 0;
 }
 .dg-field--span2 {
   grid-column: 1 / -1;
@@ -4759,21 +4853,26 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
 .dg-ro-header__groups {
   grid-template-columns: minmax(290px, 1.25fr) minmax(240px, 0.95fr) minmax(290px, 1.2fr);
 }
-@container (max-width: 960px) {
+.dg-ro-extra-groups {
+  margin-top: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@container (max-width: 1060px) {
   .dg-ro-header__groups,
   .dg-ro-extra-groups {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@container (max-width: 620px) {
+@container (max-width: 640px) {
   .dg-ro-header__groups,
   .dg-ro-extra-groups {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.dg-ro-extra-groups {
-  margin-top: 8px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+@container (max-width: 380px) {
+  .dg-doc-header-group__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .dg-ro-field--sm {
   min-width: 0;
@@ -4787,11 +4886,16 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
   gap: 2px;
   min-width: 0;
 }
+.dg-doc-header-group .dg-field__label,
 .dg-ro-header .dg-field__label {
+  display: block;
+  max-width: 100%;
   font-size: 11px;
   font-weight: 600;
   color: var(--dg-ink-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dg-ro-header .dg-input,
 .dg-ro-header .dg-select {
@@ -4831,8 +4935,9 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
 .dg-ro-picker__row {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
+  max-width: 100%;
 }
 .dg-ro-inline-btn {
   display: inline-flex;
@@ -4899,14 +5004,19 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
   font-weight: 400;
 }
 .dg-ro-cert-text {
+  min-width: 0;
   font-size: 12.5px;
   color: var(--dg-ink-secondary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dg-btn--xs {
+  flex: 0 0 auto;
   height: 24px !important;
   padding: 0 8px !important;
   font-size: 11.5px !important;
+  white-space: nowrap;
 }
 
 dialog.repair-order.repair-order--workspace-tab .repair-order-scroll {
@@ -5006,15 +5116,150 @@ dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbo
 }
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-search-cell {
   width: 100%;
-  gap: 2px;
+  gap: 0;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-type-switch {
+  margin: 3px 6px 0;
+  border-radius: 4px;
+  border-color: var(--dg-rule);
+  background: var(--dg-chrome);
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-type-btn {
+  min-height: 20px;
+  padding: 0 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dg-ink-secondary);
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-type-btn[aria-pressed="true"] {
+  background: var(--dg-primary);
+  color: #ffffff;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-search-row {
+  gap: 0;
+  width: 100%;
 }
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-search-input {
-  height: 30px;
+  width: 100%;
+  height: 30px !important;
+  min-height: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  background: #ffffff !important;
+  outline: none !important;
+  background: transparent !important;
   padding: 2px 8px !important;
+  text-align: left !important;
+  font: inherit !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: var(--dg-ink) !important;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-search-input:focus {
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown,
+dialog.repair-order.repair-order--workspace-tab .order-performer-combo__dropdown {
+  background: #ffffff !important;
+  border: 1px solid #b8c6d8 !important;
+  border-radius: 6px !important;
+  padding: 4px !important;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18) !important;
+  font-family: inherit !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__status,
+dialog.repair-order.repair-order--workspace-tab .order-performer-combo__dropdown .order-composer__status {
+  padding: 7px 10px !important;
+  font-size: 12.5px !important;
+  color: var(--dg-ink-muted) !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__status--error {
+  color: #b91c1c !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__option {
+  padding: 6px 10px !important;
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  color: var(--dg-ink) !important;
+  font: inherit !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__option:hover,
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__option.is-active {
+  background: var(--dg-primary-tint) !important;
+  color: var(--dg-primary-hover) !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__option-main {
+  gap: 1px;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__option-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__option-meta {
+  font-size: 11.5px;
+  color: var(--dg-ink-muted);
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__price {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--dg-ink);
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__footer-actions {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--dg-cell-rule) !important;
+  background: #ffffff !important;
+  box-shadow: none !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__footer-actions > .dg-picker-create-footer {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__custom-btn {
+  padding: 6px 10px !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  color: var(--dg-primary) !important;
+  font: inherit !important;
+  gap: 1px;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__custom-btn:hover,
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__custom-btn:focus-visible {
+  background: var(--dg-primary-tint) !important;
+  color: var(--dg-primary-hover) !important;
+  outline: 0;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__custom-title {
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  color: inherit !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__custom-hint {
+  font-size: 11px !important;
+  color: var(--dg-ink-muted) !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__custom-btn--missing {
+  color: var(--order-missing-ink) !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown .order-composer__custom-btn--missing:hover {
+  background: var(--order-missing-bg) !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-performer-combo__dropdown .order-performer-combo__option {
+  padding: 6px 10px !important;
+  border-radius: 4px !important;
+  font: inherit !important;
+  font-size: 12.5px !important;
+}
+dialog.repair-order.repair-order--workspace-tab .order-performer-combo__dropdown .order-performer-combo__option:hover,
+dialog.repair-order.repair-order--workspace-tab .order-performer-combo__dropdown .order-performer-combo__option.is-active {
+  background: var(--dg-primary-tint) !important;
+  color: var(--dg-primary-hover) !important;
 }
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-discount-inputs {
   padding: 2px 4px;

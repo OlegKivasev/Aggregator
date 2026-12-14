@@ -1,5 +1,5 @@
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
-import { playScanErrorSound, positionFloatingDropdown, createPickerCreateProductAction } from "./onec-ui-kit.js?v=dg-kit-11";
+import { playScanErrorSound, positionFloatingDropdown, createPickerCreateProductAction } from "./onec-ui-kit.js?v=dg-kit-14";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1082,8 +1082,9 @@ export function createOrderEditorController({
       container.append(typeSwitch);
     }
 
+    const isPc = pcClickToEdit();
     const searchWrap = el("div", undefined, "order-inline-search-wrap");
-    const input = el("input", undefined, "order-inline-search-input");
+    const input = el("input", undefined, isPc ? "order-inline-search-input dg-cell-input dg-cell-input--name" : "order-inline-search-input");
     input.type = "search";
     input.autocomplete = "off";
     input.value = row.query;
@@ -1095,7 +1096,9 @@ export function createOrderEditorController({
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-expanded", "false");
 
-    const dropdown = el("div", undefined, "order-composer__dropdown order-inline-search-dropdown");
+    const dropdown = el("div", undefined, isPc
+      ? "doc-choices order-composer__dropdown order-inline-search-dropdown"
+      : "order-composer__dropdown order-inline-search-dropdown");
     dropdown.setAttribute("role", "listbox");
     dropdown.hidden = true;
 
@@ -1104,6 +1107,7 @@ export function createOrderEditorController({
     let errorMsg = "";
     let open = false;
     let activeIndex = -1;
+    let searchedQuery = null;
 
     const handlePickCatalog = (item) => {
       open = false;
@@ -1119,7 +1123,8 @@ export function createOrderEditorController({
 
     const renderDropdown = () => {
       const q = row.query.trim();
-      const shouldShow = open && (loading || errorMsg || results.length > 0 || q.length >= 2);
+      const allowEmptyAdminMenu = isPc && isAdmin;
+      const shouldShow = open && (loading || errorMsg || results.length > 0 || q.length >= 2 || allowEmptyAdminMenu);
       dropdown.hidden = !shouldShow;
       input.setAttribute("aria-expanded", String(shouldShow));
       if (!shouldShow) {
@@ -1131,6 +1136,8 @@ export function createOrderEditorController({
         frag.append(el("div", "Поиск в 1С…", "order-composer__status"));
       } else if (errorMsg) {
         frag.append(el("div", errorMsg, "order-composer__status order-composer__status--error"));
+      } else if (q.length < 2) {
+        frag.append(el("div", "Введите от 2 символов для поиска в каталоге 1С…", "order-composer__status"));
       } else if (results.length === 0 && q.length >= 2) {
         frag.append(el("div", "В каталоге 1С ничего не найдено.", "order-composer__status"));
       } else {
@@ -1165,9 +1172,9 @@ export function createOrderEditorController({
         });
       }
 
-      if (q.length >= 2 && !loading) {
+      if (!loading && (q.length >= 2 || allowEmptyAdminMenu)) {
         const footerWrap = el("div", undefined, "order-composer__footer-actions");
-        if (isMechanic) {
+        if (isMechanic && q.length >= 2) {
           const customBtn = el("button", undefined, "order-composer__custom-btn order-composer__custom-btn--missing");
           customBtn.type = "button";
           customBtn.dataset.orderAddMissing = row.itemType;
@@ -1179,13 +1186,16 @@ export function createOrderEditorController({
           customBtn.addEventListener("click", () => handlePickMissing(row.query));
           footerWrap.append(customBtn);
         } else if (isAdmin) {
-          const createBtn = el("button", undefined, "order-composer__custom-btn");
-          createBtn.type = "button";
           if (row.itemType === "goods") {
-            if (!onPickCatalog && q.length <= 150) {
-              const temporary = el("button", "Создать временный товар «" + q + "»", "order-composer__custom-btn");
+            if (!onPickCatalog && q.length >= 2 && q.length <= 150) {
+              const temporary = el(
+                "button",
+                undefined,
+                isPc ? "dg-picker-create-btn dg-picker-create-btn--secondary" : "order-composer__custom-btn",
+              );
               temporary.type = "button";
               temporary.dataset.orderTemporary = "true";
+              temporary.append(el("span", `Создать временный товар «${q}»`, isPc ? "dg-picker-create-btn__title" : "order-composer__custom-title"));
               temporary.onmousedown = event => event.preventDefault();
               temporary.onclick = () => {
                 row.temporary = true;
@@ -1194,41 +1204,22 @@ export function createOrderEditorController({
               };
               footerWrap.append(temporary);
             }
-            createBtn.append(
-              el("span", `+ Создать товар «${q}» в 1С`, "order-composer__custom-title"),
-              el("span", "Откроет карточку создания номенклатуры и подставит в эту строку", "order-composer__custom-hint"),
-            );
-            createBtn.addEventListener("mousedown", (e) => e.preventDefault());
-            createBtn.addEventListener("click", () => {
-              open = false;
-              renderDropdown();
-              openCreateNomenclatureDialog({
-                initialName: row.query.trim(),
-                trigger: input,
-                onCreated(product) {
-                  handlePickCatalog({
-                    id: product.id,
-                    name: product.name,
-                    article: product.article || "",
-                    price: 0,
-                    stock: 0,
-                  });
-                },
-                onOpenExisting(existing) {
-                  handlePickCatalog({
-                    id: existing.id,
-                    name: existing.name,
-                    article: existing.article || "",
-                    price: 0,
-                    stock: 0,
-                  });
-                },
-              });
+            const createAction = createPickerCreateProductAction({
+              query: q,
+              trigger: input,
+              onBeforeOpen: () => {
+                open = false;
+                renderDropdown();
+              },
+              onPick: (created) => handlePickCatalog(created),
             });
+            if (createAction) footerWrap.append(createAction);
           } else {
+            const createBtn = el("button", undefined, isPc ? "dg-picker-create-btn" : "order-composer__custom-btn");
+            createBtn.type = "button";
             createBtn.append(
-              el("span", `+ Создать работу «${q}» в 1С`, "order-composer__custom-title"),
-              el("span", "Создать услугу/работу в 1С и подставить в эту строку", "order-composer__custom-hint"),
+              el("span", q ? `+ Создать работу «${q}» в 1С` : "+ Создать новую работу в 1С", isPc ? "dg-picker-create-btn__title" : "order-composer__custom-title"),
+              el("span", "Создать услугу/работу в 1С и подставить в эту строку", isPc ? "dg-picker-create-btn__hint" : "order-composer__custom-hint"),
             );
             createBtn.addEventListener("mousedown", (e) => e.preventDefault());
             createBtn.addEventListener("click", () => {
@@ -1236,18 +1227,19 @@ export function createOrderEditorController({
               openWorkCreateTarget = { kind: "newRow", localId: row.localId, initialName: row.query.trim() };
               notify();
             });
+            footerWrap.append(createBtn);
           }
-          footerWrap.append(createBtn);
         }
-        frag.append(footerWrap);
+        if (footerWrap.childElementCount > 0) frag.append(footerWrap);
       }
 
       dropdown.replaceChildren(frag);
-      positionFloatingDropdown(dropdown, input, { minWidth: 420, maxWidth: 620, preferredMaxHeight: 320 });
+      positionFloatingDropdown(dropdown, searchWrap, { minWidth: 420, maxWidth: 620, preferredMaxHeight: 320 });
     };
 
     const triggerSearch = async (queryText) => {
       cleanupRowSearch(row.localId);
+      searchedQuery = queryText;
       const abort = new AbortController();
       rowSearchControls.set(row.localId, { timer: null, abort });
       loading = true;
@@ -1301,11 +1293,12 @@ export function createOrderEditorController({
       notifySaveBar();
 
       cleanupRowSearch(row.localId);
+      searchedQuery = null;
       if (q.length < 2) {
         loading = false;
         results = [];
         errorMsg = "";
-        open = false;
+        open = isPc && isAdmin;
         renderDropdown();
         return;
       }
@@ -1319,7 +1312,15 @@ export function createOrderEditorController({
     });
 
     input.addEventListener("focus", () => {
-      if (row.query.trim().length >= 2) {
+      const q = row.query.trim();
+      if (q.length >= 2) {
+        if (searchedQuery !== q && !loading) {
+          void triggerSearch(q);
+        } else {
+          open = true;
+          renderDropdown();
+        }
+      } else if (isPc && isAdmin) {
         open = true;
         renderDropdown();
       }
@@ -1334,7 +1335,7 @@ export function createOrderEditorController({
 
     const syncDropdownPos = () => {
       if (open && !dropdown.hidden) {
-        positionFloatingDropdown(dropdown, input, { minWidth: 420, maxWidth: 620, preferredMaxHeight: 320 });
+        positionFloatingDropdown(dropdown, searchWrap, { minWidth: 420, maxWidth: 620, preferredMaxHeight: 320 });
       }
     };
     window.addEventListener("scroll", syncDropdownPos, { capture: true, passive: true, signal: uiSignal });
@@ -1399,7 +1400,7 @@ export function createOrderEditorController({
     inputRow.append(searchWrap);
 
     let missingIconBtn = null;
-    if (isAdmin && row.itemType === "work") {
+    if (!isPc && isAdmin && row.itemType === "work") {
       const quickWorkBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--create");
       quickWorkBtn.type = "button";
       quickWorkBtn.dataset.orderRowCreate = "work";
@@ -1412,7 +1413,7 @@ export function createOrderEditorController({
         notify();
       });
       inputRow.append(quickWorkBtn);
-    } else if (isAdmin && row.itemType === "goods") {
+    } else if (!isPc && isAdmin && row.itemType === "goods") {
       const quickGoodBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--create");
       quickGoodBtn.type = "button";
       quickGoodBtn.dataset.orderRowCreate = "goods";
@@ -1446,7 +1447,7 @@ export function createOrderEditorController({
         });
       });
       inputRow.append(quickGoodBtn);
-    } else if (isMechanic) {
+    } else if (!isPc && isMechanic) {
       missingIconBtn = el("button", "+", "order-inline-icon-btn order-inline-icon-btn--missing");
       missingIconBtn.type = "button";
       missingIconBtn.dataset.orderRowAddMissing = row.itemType;

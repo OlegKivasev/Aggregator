@@ -14,7 +14,7 @@ import {
   createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
-} from "./onec-ui-kit.js?v=dg-kit-11";
+} from "./onec-ui-kit.js?v=dg-kit-14";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";

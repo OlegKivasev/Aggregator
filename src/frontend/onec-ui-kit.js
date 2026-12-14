@@ -1944,7 +1944,9 @@ export function positionFloatingDropdown(dropdownEl, anchorEl, {
   const vh = window.innerHeight || document.documentElement.clientHeight || 800;
   const margin = 12;
   const availWidth = Math.max(220, vw - margin * 2);
-  const width = Math.min(maxWidth, availWidth, Math.max(minWidth, Math.round(rect.width)));
+  const anchorWidth = Math.round(rect.width);
+  const effectiveMaxWidth = Math.max(maxWidth, anchorWidth);
+  const width = Math.min(effectiveMaxWidth, availWidth, Math.max(minWidth, anchorWidth));
   const left = Math.max(margin, Math.min(rect.left, vw - width - margin));
   const spaceBelow = vh - rect.bottom - margin - gap;
   const spaceAbove = rect.top - margin - gap;

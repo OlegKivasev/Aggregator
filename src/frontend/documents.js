@@ -14,7 +14,7 @@ import {
   createTableActionButton, createClipboardButtons, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
-} from "./onec-ui-kit.js?v=dg-kit-11";
+} from "./onec-ui-kit.js?v=dg-kit-14";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
