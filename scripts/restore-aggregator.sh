@@ -11,7 +11,7 @@ Options:
   --archive PATH          Encrypted backup archive (.tar.zst.gpg) [required]
   --passphrase-file PATH  File with GPG passphrase (if omitted, GPG prompts interactively)
   --skip-packages         Do not install system packages (Node.js 26, pnpm, Caddy)
-  --skip-code             Do not clone/update /root/Aggregator or install npm/Playwright deps
+  --skip-code             Do not clone/update application directory or install npm/Playwright deps
   --skip-caddy            Do not install, overwrite, or start Caddy (useful when port 443 is occupied)
   -h, --help              Show this help
 EOF
@@ -106,7 +106,7 @@ eval "$(node -e '
 const fs = require("fs");
 const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 const esc = (s) => String(s || "").replace(/'\''/g, "'\''\\'\'''\''");
-console.log("APP_DIR='\''" + esc(m.paths?.appDir || "/root/Aggregator") + "'\''");
+console.log("APP_DIR='\''" + esc(m.paths?.appDir === "/root/Aggregator" || !m.paths?.appDir ? "/opt/autoservice-aggregator" : m.paths.appDir) + "'\''");
 console.log("STATE_DIR='\''" + esc(m.paths?.stateDir || "/var/lib/autoservice-aggregator") + "'\''");
 console.log("GARAGE_DB_PATH='\''" + esc(m.paths?.garageDbPath || "/var/lib/autoservice-garage/garage.sqlite") + "'\''");
 console.log("GIT_REMOTE='\''" + esc(m.git?.remote || "") + "'\''");
@@ -144,7 +144,12 @@ if (val !== "ok") {
 console.log("SQLite integrity_check: ok");
 ' "$DB_SNAP"
 
-echo "=== 5. Stopping existing service (if running) ==="
+echo "=== 5. Ensuring dedicated system user (aggregator) and stopping existing service ==="
+APP_USER="aggregator"
+PLAYWRIGHT_DST="/opt/playwright-browsers"
+if ! id -u "$APP_USER" >/dev/null 2>&1; then
+  useradd --system --home-dir "$APP_DIR" --no-create-home --shell /usr/sbin/nologin "$APP_USER"
+fi
 systemctl stop autoservice-aggregator 2>/dev/null || true
 
 if [ "$SKIP_CODE" -eq 0 ] && [ -n "$GIT_REMOTE" ]; then
@@ -163,34 +168,82 @@ if [ "$SKIP_CODE" -eq 0 ] && [ -n "$GIT_REMOTE" ]; then
   if [ -f "$TMP_DIR/code/git.patch" ]; then
     git -C "$APP_DIR" apply "$TMP_DIR/code/git.patch" || echo "WARN: could not apply git.patch cleanly"
   fi
-  (cd "$APP_DIR" && pnpm install --frozen-lockfile && npx playwright install --with-deps chromium)
+  mkdir -p "$PLAYWRIGHT_DST"
+  (cd "$APP_DIR" && pnpm install --frozen-lockfile && PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_DST" npx playwright install --with-deps chromium)
+  chown -R root:"$APP_USER" "$PLAYWRIGHT_DST"
+  chmod -R u=rwX,g=rX,o= "$PLAYWRIGHT_DST"
 fi
 
 echo "=== 7. Restoring database, STATE_DIR, secrets, systemd and Caddy ==="
+if [ -d "$APP_DIR" ]; then
+  chown -R root:"$APP_USER" "$APP_DIR"
+  chmod -R u=rwX,g=rX,o= "$APP_DIR"
+fi
+
 GARAGE_DIR="$(dirname "$GARAGE_DB_PATH")"
 mkdir -p "$GARAGE_DIR"
+chown -R "${APP_USER}:${APP_USER}" "$GARAGE_DIR"
 chmod 700 "$GARAGE_DIR"
 rm -f "${GARAGE_DB_PATH}-wal" "${GARAGE_DB_PATH}-shm"
 cp -a "$DB_SNAP" "$GARAGE_DB_PATH"
+chown "${APP_USER}:${APP_USER}" "$GARAGE_DB_PATH"
 chmod 600 "$GARAGE_DB_PATH"
 
 mkdir -p "$STATE_DIR"
-chmod 700 "$STATE_DIR"
 rm -rf "${STATE_DIR:?}/"*
 cp -a "$TMP_DIR/state/." "$STATE_DIR/"
-chmod 600 "$STATE_DIR"/* 2>/dev/null || true
+chown -R "${APP_USER}:${APP_USER}" "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+find "$STATE_DIR" -type f -exec chmod 600 {} +
+find "$STATE_DIR" -type d -exec chmod 700 {} +
 
 mkdir -p /etc/autoservice-aggregator
-chmod 700 /etc/autoservice-aggregator
+chown root:"$APP_USER" /etc/autoservice-aggregator
+chmod 750 /etc/autoservice-aggregator
 cp -a "$TMP_DIR/etc/autoservice-aggregator/credentials.env" /etc/autoservice-aggregator/credentials.env
-chmod 600 /etc/autoservice-aggregator/credentials.env
+chown root:"$APP_USER" /etc/autoservice-aggregator/credentials.env
+chmod 640 /etc/autoservice-aggregator/credentials.env
 
 if [ -f "$TMP_DIR/etc/systemd/system/autoservice-aggregator.service" ]; then
   cp -a "$TMP_DIR/etc/systemd/system/autoservice-aggregator.service" /etc/systemd/system/autoservice-aggregator.service
 fi
+mkdir -p /etc/systemd/system/autoservice-aggregator.service.d
+chmod 755 /etc/systemd/system/autoservice-aggregator.service.d
 if [ -d "$TMP_DIR/etc/systemd/system/autoservice-aggregator.service.d" ]; then
-  mkdir -p /etc/systemd/system/autoservice-aggregator.service.d
   cp -a "$TMP_DIR/etc/systemd/system/autoservice-aggregator.service.d/." /etc/systemd/system/autoservice-aggregator.service.d/
+fi
+if [ ! -f /etc/systemd/system/autoservice-aggregator.service.d/hardening.conf ]; then
+  if [ "$STATE_DIR" = "$GARAGE_DIR" ]; then
+    RW_PATHS="${STATE_DIR}"
+  else
+    RW_PATHS="${STATE_DIR} ${GARAGE_DIR}"
+  fi
+  cat > /etc/systemd/system/autoservice-aggregator.service.d/hardening.conf <<HARDEOF
+[Service]
+User=${APP_USER}
+Group=${APP_USER}
+WorkingDirectory=${APP_DIR}
+Environment=NODE_ENV=production
+Environment=HOME=/tmp
+Environment=XDG_CACHE_HOME=/tmp/.cache
+Environment=XDG_CONFIG_HOME=/tmp/.config
+Environment=PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_DST}
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=${RW_PATHS}
+HARDEOF
+  chmod 644 /etc/systemd/system/autoservice-aggregator.service.d/hardening.conf
 fi
 
 if [ "$SKIP_CADDY" -eq 0 ] && [ -f "$TMP_DIR/etc/caddy/Caddyfile" ]; then

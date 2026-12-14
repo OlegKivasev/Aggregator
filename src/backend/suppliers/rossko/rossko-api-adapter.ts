@@ -631,6 +631,7 @@ async function callRosskoApi(
     try {
       response = await fetch(`${rosskoApiOrigin}/service/${rosskoApiVersion}/${method}`, {
         method: "POST",
+        redirect: "error",
         signal: bounded.signal,
         headers: {
           "Content-Type": "text/xml; charset=utf-8",

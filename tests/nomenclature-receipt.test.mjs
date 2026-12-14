@@ -190,17 +190,21 @@ test("receipt HTTP routes enforce worker v28, nomenclature permissions, Server-T
     const orgId = randomUUID();
     const whId = randomUUID();
 
-    // User without nomenclature permission -> 403
+    // User without nomenclature permission AND non-admin nomenclature user -> 403 (warehouse receipt is admin-only)
     const forbiddenCtx = await fetch(`${origin}/api/nomenclature/products/${productId}/receipt-context`, {
       headers: { Cookie: limitedCookie },
     });
     assert.equal(forbiddenCtx.status, 403);
+    const nonAdminCtx = await fetch(`${origin}/api/nomenclature/products/${productId}/receipt-context`, {
+      headers: { Cookie: nomCookie },
+    });
+    assert.equal(nonAdminCtx.status, 403);
 
-    // Worker on v27 -> 503 stock_unsupported
+    // Worker on v27 -> 503 stock_unsupported (for admin)
     const pollV27 = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=27`, { headers: workerHeaders });
     assert.equal(pollV27.status, 200);
     const unsupportedCtx = await fetch(`${origin}/api/nomenclature/products/${productId}/receipt-context`, {
-      headers: { Cookie: nomCookie },
+      headers: { Cookie: adminCookie },
     });
     assert.equal(unsupportedCtx.status, 503);
     const unsupportedBody = await unsupportedCtx.json();
@@ -211,9 +215,9 @@ test("receipt HTTP routes enforce worker v28, nomenclature permissions, Server-T
     const pollV28 = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=28`, { headers: workerHeaders });
     assert.equal(pollV28.status, 200);
 
-    // Start receipt-context request from storekeeper
+    // Start receipt-context request from admin
     const ctxPromise = fetch(`${origin}/api/nomenclature/products/${productId}/receipt-context`, {
-      headers: { Cookie: nomCookie },
+      headers: { Cookie: adminCookie },
     });
     const claimCtx = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=2&stock=28`, { headers: workerHeaders });
     const { request: ctxJob } = await claimCtx.json();
@@ -259,7 +263,19 @@ test("receipt HTTP routes enforce worker v28, nomenclature permissions, Server-T
     assert.equal(ctxPayload.purchasePrice, 320);
     assert.equal(ctxPayload.defaultWarehouseId, whId);
 
-    // Start receipt POST from storekeeper
+    // Non-admin receipt POST -> 403
+    const nonAdminPost = await fetch(`${origin}/api/nomenclature/products/${productId}/receipt`, {
+      method: "POST",
+      ...json({
+        organizationId: orgId,
+        warehouseId: whId,
+        quantity: 4,
+        price: 350,
+      }, { Cookie: nomCookie }),
+    });
+    assert.equal(nonAdminPost.status, 403);
+
+    // Start receipt POST from admin
     const postPromise = fetch(`${origin}/api/nomenclature/products/${productId}/receipt`, {
       method: "POST",
       ...json({
@@ -269,7 +285,7 @@ test("receipt HTTP routes enforce worker v28, nomenclature permissions, Server-T
         price: 350,
         updatePurchasePrice: true,
         comment: "Излишек при пересчёте",
-      }, { Cookie: nomCookie }),
+      }, { Cookie: adminCookie }),
     });
     const claimPost = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=2&stock=28`, { headers: workerHeaders });
     const { request: postJob } = await claimPost.json();
