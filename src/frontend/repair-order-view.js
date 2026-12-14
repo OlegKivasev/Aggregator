@@ -6,7 +6,7 @@ import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-1";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-2";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -618,7 +618,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         ["Всего", money.format(amounts.totals[mode] ?? data.total ?? 0), "repair-order-total-item"],
       ]);
     };
-    previewPayment(amounts.selected);
+    const hasDraftCash = Boolean(view.headerDraft?.patch && "cashPayment" in view.headerDraft.patch);
+    const desiredMode = hasDraftCash
+      ? (view.headerDraft.patch.cashPayment ? "cash" : "card")
+      : amounts.selected;
+    const initialMode = !isLegal && amounts.totals[desiredMode] != null ? desiredMode : amounts.selected;
+    previewPayment(initialMode);
   };
   for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment));
 
@@ -1389,6 +1394,29 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         label: "Наименование",
         value: (row) => {
           const url = !row.temporary && row.productId && cardUrl?.({ id: row.productId });
+          if (pcMode && editor?.canEdit) {
+            const wrap = element("div", undefined, "repair-order-line-name-row dg-ro-name-edit-wrap");
+            wrap.append(element("span", row.name, "dg-ed-name-text"));
+            if (url) {
+              const cardBtn = productCardButton(row, url);
+              cardBtn.className = "dg-ed-open-card";
+              cardBtn.textContent = "";
+              cardBtn.title = "Открыть карточку товара";
+              cardBtn.setAttribute("aria-label", `Открыть карточку: ${row.name}`);
+              cardBtn.append(svgIcon(["M6 3.5h6.5V10", "M12.5 3.5 5 11", "M11 12.5H3.5V5"], "dg-icon"));
+              cardBtn.addEventListener("click", (e) => e.stopPropagation());
+              wrap.append(cardBtn);
+            }
+            if (!data.hideArticles && row.article) {
+              const actions = productRowActions(row, productPricing?.available() ? (article) => {
+                if (dialog.classList.contains("repair-order--workspace-tab")) suspendActiveForTabSwitch();
+                else forceClose();
+                productPricing.open(article);
+              } : undefined);
+              wrap.append(actions);
+            }
+            return wrap;
+          }
           const name = url ? productCardButton(row, url) : row.name;
           if (data.hideArticles || !row.article) return name;
           const actions = productRowActions(row, productPricing?.available() ? (article) => {
@@ -2174,6 +2202,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         goods: view.data?.goods ?? [],
         work: view.data?.work ?? [],
       }),
+      isPcClickToEdit: () => isPcTab(),
       getHeaderChanges: () => view.headerDraft?.patch,
       onResetHeader() {
         if (!view.headerDraft) return;

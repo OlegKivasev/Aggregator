@@ -800,6 +800,29 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     // Verify № column in goods table & default "без НДС" VAT dropdown
     assert.equal(await form.locator("#repair-order-goods thead th").first().textContent(), "№");
     assert.match(await form.locator(".dg-vat-toggle-link").textContent(), /без НДС/i);
+    // Verify PC UI Kit 1C click-to-edit (ZERO pencil edit buttons, click cell -> inline input, Enter commits, Esc reverts)
+    assert.equal(await form.locator("#repair-order-goods [data-order-committed-edit]").count(), 0, "PC table must not render pencil edit buttons");
+    const firstQtyCell = form.locator('#repair-order-goods tbody tr.order-committed-row td[data-dg-edit-cell="quantity"]').first();
+    const origQtyText = (await firstQtyCell.textContent()).trim();
+    await firstQtyCell.click();
+    const qtyInlineInput = firstQtyCell.locator("input.dg-cell-input--inline");
+    await qtyInlineInput.waitFor({ state: "visible" });
+    await qtyInlineInput.fill("3");
+    await qtyInlineInput.press("Enter");
+    assert.equal((await firstQtyCell.textContent()).trim(), "3");
+    assert.equal(await firstQtyCell.locator("input").count(), 0, "Committed cell returns to clean text after Enter");
+    const firstRevertBtn = form.locator("#repair-order-goods tbody tr.order-committed-row [data-order-committed-revert]").first();
+    assert.equal(await firstRevertBtn.isVisible(), true, "Revert button appears when row is edited");
+    const firstPriceCell = form.locator('#repair-order-goods tbody tr.order-committed-row td[data-dg-edit-cell="price"]').first();
+    const origPriceText = (await firstPriceCell.textContent()).trim();
+    await firstPriceCell.click();
+    const priceInlineInput = firstPriceCell.locator("input.dg-cell-input--inline");
+    await priceInlineInput.waitFor({ state: "visible" });
+    await priceInlineInput.fill("9999");
+    await priceInlineInput.press("Escape");
+    assert.equal((await firstPriceCell.textContent()).trim(), origPriceText, "Escape reverts cell value");
+    await firstRevertBtn.click();
+    assert.equal((await firstQtyCell.textContent()).trim(), origQtyText, "Revert restores original quantity");
 
     const orderGeom = await page.evaluate(() => {
       const dlg = document.querySelector("dialog.repair-order.repair-order--workspace-tab[open]");
@@ -899,6 +922,9 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await form.locator('.dg-ro-banner[data-tone="success"]').waitFor();
     assert.deepEqual(headerChanges, [{ status: "Готов к проверке", mileage: 152000, responsibleId: "employee" }]);
     assert.equal(await selector.inputValue(), "Готов к проверке");
+    // After saving/posting, PC header fields must stay editable (not stuck disabled while saving!)
+    assert.equal(await selector.isDisabled(), false, "Status select must remain enabled after posting");
+    assert.equal(await pcHeader.locator('[data-ro-field="mileage"]').evaluate((el) => el.readOnly), false, "Mileage input must remain editable after posting");
 
     // Switch to Работы tab via unified .dg-tabs
     await form.locator(".dg-ro-tabs-host .dg-tab", { hasText: "Работы" }).click();
@@ -942,6 +968,19 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await selector.inputValue(), "Готов к проверке", "Admin can change individual order status");
     assert.equal(await pcHeader.locator('[data-ro-field="mileage"]').inputValue(), "0");
     assert.doesNotMatch(await pcHeader.locator(".dg-doc-extra__summary").innerText(), /ИП Кивасёв/);
+    // Individual work order: "Оплата наличными" checkbox must be clickable and IMMEDIATELY update footer total (like 1C)
+    const cashChk = pcHeader.locator('label.dg-checkbox-field input[type="checkbox"]');
+    assert.equal(await cashChk.isDisabled(), false, "Cash payment checkbox must be enabled for individual client");
+    const totalEl = form.locator(".repair-order-footer .repair-order-total-item dd");
+    const totalBeforeCashToggle = (await totalEl.textContent()).trim();
+    const wasCashChecked = await cashChk.isChecked();
+    await cashChk.click();
+    assert.equal(await cashChk.isChecked(), !wasCashChecked);
+    const totalAfterCashToggle = (await totalEl.textContent()).trim();
+    assert.notEqual(totalAfterCashToggle, totalBeforeCashToggle, "Clicking Оплата наличными must immediately update footer total before posting");
+    // Toggle back to leave Order #2 clean
+    await cashChk.click();
+    assert.equal((await totalEl.textContent()).trim(), totalBeforeCashToggle);
     // Hover over Заказ-наряды tab -> grouped hover popover shows Список first, then both open orders!
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"]').hover();
     await page.locator("#dw-tab-group-popover:not([hidden])").waitFor({ state: "visible" });

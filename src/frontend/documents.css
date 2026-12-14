@@ -4834,6 +4834,48 @@ dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbo
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.order-committed-row--selected > th {
   background: var(--dg-selected-row) !important;
 }
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editable {
+  cursor: text;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing {
+  padding: 0 !important;
+  background: #ffffff !important;
+  overflow: visible !important;
+  box-shadow: inset 0 0 0 1.5px #d97706 !important;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-search-cell {
+  width: 100%;
+  gap: 2px;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-inline-search-input {
+  height: 30px;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #ffffff !important;
+  padding: 2px 8px !important;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-discount-inputs {
+  padding: 2px 4px;
+  gap: 4px;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-performer-combo {
+  width: 100%;
+}
+dialog.repair-order.repair-order--workspace-tab .dg-ro-name-edit-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+dialog.repair-order.repair-order--workspace-tab .dg-ro-name-edit-wrap .dg-ed-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+dialog.repair-order.repair-order--workspace-tab .order-committed-status-slot:empty {
+  display: none;
+}
 
 /* --- 3. PC Nomenclature List (1C UI Kit, Top Filters + Right Categories Rail) --- */
 html.desktop-workspace #nomenclature-function {
