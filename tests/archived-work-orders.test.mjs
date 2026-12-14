@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { isOpenRepair } from "../src/backend/repairs/repair-card.ts";
+import { parseArchiveOrdersParams } from "../src/backend/customers/customers-contract.ts";
 
 const secret = "isolated-archived-work-orders-secret";
 const json = (data, headers = {}) => ({
@@ -292,4 +293,13 @@ test("Ctrl+K palette searches archived work orders and customer orders, places t
   assert.match(desktopCss, /\.dw-palette__item--archive\b/);
   assert.match(desktopCss, /\.dw-palette__item--archive-cancelled\b/);
   assert.match(desktopCss, /\.dw-palette__badge--archive\b/);
+  assert.match(desktopWs, /compact:\s*"1"/);
+
+  const compactJob = parseArchiveOrdersParams(new URLSearchParams("docType=all&clientType=all&offset=0&limit=12&compact=1&query=067"));
+  assert.equal(compactJob.compact, true);
+  assert.equal(compactJob.query, "067");
+  assert.equal(compactJob.limit, 12);
+  const fullJob = parseArchiveOrdersParams(new URLSearchParams("docType=all&clientType=all&offset=0&limit=50&query=067"));
+  assert.equal(fullJob.compact, undefined);
+  assert.throws(() => parseArchiveOrdersParams(new URLSearchParams("compact=yes")), /compact/);
 });

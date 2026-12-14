@@ -40,6 +40,7 @@ export type CustomersRequest =
     dateTo?: string;
     offset?: number;
     limit?: number;
+    compact?: boolean;
   }
   | {
     view: "document";
@@ -400,7 +401,7 @@ export function parseClientTypeParam(raw: string | null): CustomerClientType {
 }
 
 export function parseArchiveOrdersParams(params: URLSearchParams): Extract<CustomersRequest, { view: "archiveOrders" }> {
-  const allowed = new Set(["query", "docType", "clientType", "dateFrom", "dateTo", "offset", "limit"]);
+  const allowed = new Set(["query", "docType", "clientType", "dateFrom", "dateTo", "offset", "limit", "compact"]);
   for (const key of params.keys()) {
     if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр запроса архива.");
   }
@@ -423,6 +424,10 @@ export function parseArchiveOrdersParams(params: URLSearchParams): Extract<Custo
   }
   const offset = parseOffsetParam(params.get("offset"), 5000);
   const limit = parseLimitParam(params.get("limit"), 50, 100);
+  const rawCompact = params.get("compact");
+  if (rawCompact !== null && rawCompact !== "0" && rawCompact !== "1") {
+    throw new NomenclatureError(400, "invalid_customers", "Некорректный параметр compact.");
+  }
   return {
     view: "archiveOrders",
     ...(query ? { query } : {}),
@@ -432,6 +437,7 @@ export function parseArchiveOrdersParams(params: URLSearchParams): Extract<Custo
     ...(dateTo ? { dateTo } : {}),
     offset,
     limit,
+    ...(rawCompact === "1" ? { compact: true } : {}),
   };
 }
 

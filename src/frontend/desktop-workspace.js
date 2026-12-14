@@ -2458,6 +2458,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   let paletteArchiveTimer = null;
   let paletteArchiveAbort = null;
   let paletteArchiveTotalCount = null;
+  const paletteArchiveCache = new Map();
+  const PALETTE_ARCHIVE_CACHE_TTL_MS = 30_000;
+  const PALETTE_ARCHIVE_CACHE_MAX = 40;
 
   const paletteMoneyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
   const formatPaletteShortDate = (iso) => {
@@ -2571,7 +2574,37 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }, 180);
   }
 
-  function resetPaletteArchiveSearch() {
+  function getCachedPaletteArchive(trimmed) {
+    const key = normalizePaletteSearch(trimmed);
+    const now = Date.now();
+    const exact = paletteArchiveCache.get(key);
+    if (exact && (now - exact.at) < PALETTE_ARCHIVE_CACHE_TTL_MS) {
+      return exact;
+    }
+    if (exact) paletteArchiveCache.delete(key);
+    // If a shorter prefix already returned 0 matches in 1C, any stricter single-word extension also has 0 matches.
+    if (!key.includes(" ")) {
+      for (let len = key.length - 1; len >= 2; len -= 1) {
+        const prefixEntry = paletteArchiveCache.get(key.slice(0, len));
+        if (prefixEntry && (now - prefixEntry.at) < PALETTE_ARCHIVE_CACHE_TTL_MS && prefixEntry.items.length === 0) {
+          return { items: [], totalCount: 0, at: prefixEntry.at };
+        }
+      }
+    }
+    return null;
+  }
+
+  function setCachedPaletteArchive(trimmed, items, totalCount) {
+    const key = normalizePaletteSearch(trimmed);
+    if (paletteArchiveCache.has(key)) paletteArchiveCache.delete(key);
+    paletteArchiveCache.set(key, { items, totalCount, at: Date.now() });
+    if (paletteArchiveCache.size > PALETTE_ARCHIVE_CACHE_MAX) {
+      const oldestKey = paletteArchiveCache.keys().next().value;
+      if (oldestKey !== undefined) paletteArchiveCache.delete(oldestKey);
+    }
+  }
+
+  function resetPaletteArchiveSearch({ clearCache = false } = {}) {
     window.clearTimeout(paletteArchiveTimer);
     paletteArchiveTimer = null;
     paletteArchiveAbort?.abort();
@@ -2580,6 +2613,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     paletteArchiveItems = [];
     paletteArchiveQuery = "";
     paletteArchiveTotalCount = null;
+    if (clearCache) paletteArchiveCache.clear();
   }
 
   function schedulePaletteArchiveSearch(rawQuery) {
@@ -2588,6 +2622,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const trimmed = rawQuery.trim();
     if (!isFunctionAllowed("repairs") || trimmed.length < 2) {
       resetPaletteArchiveSearch();
+      return;
+    }
+    const cached = getCachedPaletteArchive(trimmed);
+    if (cached) {
+      paletteArchiveAbort?.abort();
+      paletteArchiveAbort = null;
+      paletteArchiveLoading = false;
+      paletteArchiveQuery = trimmed;
+      paletteArchiveItems = cached.items;
+      paletteArchiveTotalCount = cached.totalCount;
       return;
     }
     if (trimmed === paletteArchiveQuery && !paletteArchiveLoading) return;
@@ -2605,6 +2649,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           clientType: "all",
           offset: "0",
           limit: "12",
+          compact: "1",
           query: trimmed,
         });
         const signal = typeof AbortSignal.any === "function" && typeof AbortSignal.timeout === "function"
@@ -2619,8 +2664,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
         const payload = await res.json().catch(() => null);
         if (abort.signal.aborted) return;
-        paletteArchiveItems = Array.isArray(payload?.items) ? payload.items : [];
-        paletteArchiveTotalCount = typeof payload?.totalCount === "number" ? payload.totalCount : null;
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+        const totalCount = typeof payload?.totalCount === "number" ? payload.totalCount : null;
+        paletteArchiveItems = items;
+        paletteArchiveTotalCount = totalCount;
+        setCachedPaletteArchive(trimmed, items, totalCount);
       } catch {
         if (!abort.signal.aborted) {
           paletteArchiveItems = [];
@@ -2633,7 +2681,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           if (!paletteBackdrop.hidden) renderPalette();
         }
       }
-    }, 260);
+    }, 300);
   }
 
   function openArchiveOrderFromPalette(item) {
@@ -3714,7 +3762,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   // Auth ready: hydrate user-scoped tabs & favorites
   const hydrateUserState = () => {
-    resetPaletteArchiveSearch();
+    resetPaletteArchiveSearch({ clearCache: true });
     const saved = loadUserWorkspaceState();
     const allowedKeys = Object.keys(FUNCTION_META).filter(isFunctionAllowed);
     favorites = new Set((saved?.favorites ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id])));
