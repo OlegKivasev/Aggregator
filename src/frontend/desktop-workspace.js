@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-2";
+} from "./repair-order-view.js?v=dg-ro-3";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -27,6 +27,13 @@ import {
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
 } from "./supplier-orders-ui.js?v=dg-supplier-8";
+import {
+  activateDesktopPaymentDoc,
+  closeDesktopPaymentDoc,
+  exitDesktopPaymentDocHost,
+  getDesktopPaymentDocs,
+  suspendActiveDesktopPaymentDoc,
+} from "./payment-documents-ui.js?v=pay-1";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
@@ -574,6 +581,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   let productCards = [];
   let activeOrderKey = null;
   let repairOrders = [];
+  let activePaymentKey = null;
+  let paymentDocs = [];
+  let lastViewBeforePayment = null;
   let receiptState = { tabs: [], activeKey: null };
   let inventoryState = { tabs: [], activeKey: null };
   let supplierOrderState = { tabs: [], activeKey: null };
@@ -730,6 +740,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   orderHost.id = "dw-order-host";
   orderHost.hidden = true;
 
+  const paymentHost = el("div", "dw-payment-host");
+  paymentHost.id = "dw-payment-host";
+  paymentHost.hidden = true;
+
   // 3b. Split View Controls (slim pane bar + draggable resizer + drag-drop zone overlay)
   const splitBar = el("div", "dw-split-bar");
   splitBar.id = "dw-split-bar";
@@ -759,7 +773,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     splitDropOverlay.append(target);
   }
 
-  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost, orderHost);
+  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost, orderHost, paymentHost);
   document.body.append(splitDropOverlay);
 
   // 4. Section Flyout Panel (1C-style — opens for the clicked static section: Продажи / Закупки / Склад / Работы / Подбор / Персонал)
@@ -1155,6 +1169,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       activeTitleEl.title = label;
       return;
     }
+    if (activeView === "payment" && activePaymentKey) {
+      const pay = paymentDocs.find((p) => p.key === activePaymentKey);
+      const label = pay ? `${pay.title}${pay.subtitle ? ` · ${pay.subtitle}` : ""}` : "Платёжный документ";
+      activeTitleEl.textContent = label;
+      activeTitleEl.title = label;
+      return;
+    }
     if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
       const rec = receiptState.tabs.find((t) => t.key === receiptState.activeKey);
       if (rec) {
@@ -1199,7 +1220,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function renderStaticSections() {
     const allowed = getAllowedSections();
     const isSingle = functionLayout.classList.contains("function-layout--single");
-    sidebar.hidden = isSingle && productCards.length === 0 && repairOrders.length === 0;
+    sidebar.hidden = isSingle && productCards.length === 0 && repairOrders.length === 0 && paymentDocs.length === 0;
 
     const fragment = document.createDocumentFragment();
     for (const sec of allowed) {
@@ -1706,6 +1727,37 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       }
     }
 
+    // Standalone open payment document tabs («Поступление в кассу», «Поступление на счёт»)
+    for (const pay of paymentDocs) {
+      const isAct = activeView === "payment" && activePaymentKey === pay.key;
+      const row = el("div", `dw-open-tab dw-open-tab--payment${isAct ? " is-active" : ""}${pay.hasDraft ? " has-draft" : ""}`);
+      row.dataset.dwTabKind = "payment";
+      row.dataset.dwPaymentKey = pay.key;
+      row.setAttribute("role", "tab");
+      row.setAttribute("aria-selected", String(isAct));
+
+      const mainBtn = el("button", "dw-open-tab__main");
+      mainBtn.type = "button";
+      mainBtn.title = pay.subtitle ? `${pay.title} — ${pay.subtitle}` : pay.title;
+      mainBtn.dataset.dwTooltip = mainBtn.title;
+      mainBtn.append(createIcon("document", "dw-open-tab__icon"));
+      const textCol = el("span", "dw-open-tab__text");
+      textCol.append(el("span", "dw-open-tab__title", pay.title));
+      if (pay.subtitle) {
+        textCol.append(el("span", `dw-open-tab__sub${pay.hasDraft ? " is-draft" : ""}`, pay.subtitle));
+      }
+      mainBtn.append(textCol);
+
+      const closeBtn = el("button", "dw-open-tab__close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", `Закрыть «${pay.title}»`);
+      closeBtn.title = "Закрыть вкладку (СКМ)";
+      closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+
+      row.append(mainBtn, closeBtn);
+      fragment.append(row);
+    }
+
     openTabsList.replaceChildren(fragment);
     syncTopbarTitle();
   }
@@ -1720,15 +1772,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
     const wasCard = activeView === "card";
     const wasOrder = activeView === "order";
-    if (!wasCard && !wasOrder) saveCurrentScroll();
+    const wasPayment = activeView === "payment";
+    if (!wasCard && !wasOrder && !wasPayment) saveCurrentScroll();
 
     activeView = "home";
     activeCardKey = null;
     activeOrderKey = null;
+    activePaymentKey = null;
     if (wasCard) suspendActiveDesktopProductCard();
     if (wasOrder) suspendActiveDesktopRepairOrder();
+    if (wasPayment) suspendActiveDesktopPaymentDoc();
     productCardHost.hidden = true;
     orderHost.hidden = true;
+    paymentHost.hidden = true;
     hideAllFunctionSections();
     homeView.hidden = false;
     renderHomeView();
@@ -1785,16 +1841,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
     const wasCard = activeView === "card";
     const wasOrder = activeView === "order";
-    if (!wasCard && !wasOrder) saveCurrentScroll();
+    const wasPayment = activeView === "payment";
+    if (!wasCard && !wasOrder && !wasPayment) saveCurrentScroll();
 
     homeView.hidden = true;
     productCardHost.hidden = true;
     orderHost.hidden = true;
+    paymentHost.hidden = true;
     activeView = "function";
     activeCardKey = null;
     activeOrderKey = null;
+    activePaymentKey = null;
     if (wasCard) suspendActiveDesktopProductCard();
     if (wasOrder) suspendActiveDesktopRepairOrder();
+    if (wasPayment) suspendActiveDesktopPaymentDoc();
     activeFunctionKey = functionKey;
     lastFunctionKey = functionKey;
 
@@ -1832,14 +1892,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       }
     }
     const wasOrder = activeView === "order";
+    const wasPayment = activeView === "payment";
     if (activeView === "function") saveCurrentScroll();
     homeView.hidden = true;
     orderHost.hidden = true;
+    paymentHost.hidden = true;
     hideAllFunctionSections();
     activeView = "card";
     activeCardKey = cardKey;
     activeOrderKey = null;
+    activePaymentKey = null;
     if (wasOrder) suspendActiveDesktopRepairOrder();
+    if (wasPayment) suspendActiveDesktopPaymentDoc();
     productCardHost.hidden = false;
     activateDesktopProductCard(cardKey);
     if (pushHistory) pushNavHistory({ view: "card", key: cardKey });
@@ -1861,18 +1925,60 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       }
     }
     const wasCard = activeView === "card";
+    const wasPayment = activeView === "payment";
     if (activeView === "function") saveCurrentScroll();
     homeView.hidden = true;
     productCardHost.hidden = true;
+    paymentHost.hidden = true;
     hideAllFunctionSections();
     activeView = "order";
     activeOrderKey = orderKey;
     activeCardKey = null;
+    activePaymentKey = null;
     if (wasCard) suspendActiveDesktopProductCard();
+    if (wasPayment) suspendActiveDesktopPaymentDoc();
     orderHost.hidden = false;
     activateDesktopRepairOrder(orderKey);
     if (pushHistory) pushNavHistory({ view: "order", key: orderKey });
     renderOpenTabs();
+  }
+
+  function focusPaymentTab(paymentKey, { pushHistory = true } = {}) {
+    if (!activeMode || !paymentKey) return;
+    hideGroupPopover();
+    if (splitState) {
+      splitState = null;
+      clearSplitPaneAttributes();
+    }
+    const wasCard = activeView === "card";
+    const wasOrder = activeView === "order";
+    if (activeView === "function") saveCurrentScroll();
+    if (activeView !== "payment") {
+      lastViewBeforePayment = activeView === "order" && activeOrderKey
+        ? { view: "order", key: activeOrderKey }
+        : activeView === "function" && activeFunctionKey
+          ? { view: "function", key: activeFunctionKey }
+          : null;
+    }
+    homeView.hidden = true;
+    productCardHost.hidden = true;
+    orderHost.hidden = true;
+    hideAllFunctionSections();
+    activeView = "payment";
+    activePaymentKey = paymentKey;
+    activeCardKey = null;
+    activeOrderKey = null;
+    if (wasCard) suspendActiveDesktopProductCard();
+    if (wasOrder) suspendActiveDesktopRepairOrder();
+    paymentHost.hidden = false;
+    activateDesktopPaymentDoc(paymentKey);
+    if (pushHistory) pushNavHistory({ view: "payment", key: paymentKey });
+    renderOpenTabs();
+  }
+
+  async function closePaymentTab(paymentKey) {
+    if (!paymentKey) return;
+    await closeDesktopPaymentDoc(paymentKey);
   }
 
   function openFormItem(item) {
@@ -2927,6 +3033,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         productCardHost.hidden = true;
         suspendActiveDesktopProductCard();
       }
+      if (activeView === "payment") {
+        activePaymentKey = null;
+        paymentHost.hidden = true;
+        suspendActiveDesktopPaymentDoc();
+      }
       activeView = "order";
       activeOrderKey = nextActiveOrder;
       homeView.hidden = true;
@@ -2971,6 +3082,88 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   document.addEventListener("aggregator-repair-order-change", handleRepairOrderChange);
 
+  const handlePaymentDocsChange = (event) => {
+    const snap = event?.detail || getDesktopPaymentDocs();
+    paymentDocs = Array.isArray(snap.docs) ? snap.docs : [];
+    const nextActivePay = snap.activeKey || null;
+
+    if (!activeMode) return;
+
+    if (nextActivePay) {
+      hideGroupPopover();
+      if (splitState) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      }
+      if (activeView === "function") saveCurrentScroll();
+      if (activeView !== "payment") {
+        lastViewBeforePayment = activeView === "order" && activeOrderKey
+          ? { view: "order", key: activeOrderKey }
+          : activeView === "function" && activeFunctionKey
+            ? { view: "function", key: activeFunctionKey }
+            : null;
+      }
+      if (activeView === "card") {
+        activeCardKey = null;
+        productCardHost.hidden = true;
+        suspendActiveDesktopProductCard();
+      }
+      if (activeView === "order") {
+        activeOrderKey = null;
+        orderHost.hidden = true;
+        suspendActiveDesktopRepairOrder();
+      }
+      activeView = "payment";
+      activePaymentKey = nextActivePay;
+      homeView.hidden = true;
+      hideAllFunctionSections();
+      paymentHost.hidden = false;
+      pushNavHistory({ view: "payment", key: nextActivePay });
+      renderOpenTabs();
+    } else if (activeView === "payment") {
+      activePaymentKey = null;
+      paymentHost.hidden = true;
+      if (paymentDocs.length) {
+        focusPaymentTab(paymentDocs[paymentDocs.length - 1].key, { pushHistory: false });
+        return;
+      }
+      if (lastViewBeforePayment?.view === "order" && repairOrders.some((o) => o.key === lastViewBeforePayment.key)) {
+        focusOrderTab(lastViewBeforePayment.key, { pushHistory: false });
+        return;
+      }
+      if (lastViewBeforePayment?.view === "function" && openFunctions.includes(lastViewBeforePayment.key)) {
+        focusFunctionTab(lastViewBeforePayment.key, { pushHistory: false });
+        return;
+      }
+      if (repairOrders.length) {
+        focusOrderTab(repairOrders[repairOrders.length - 1].key, { pushHistory: false });
+        return;
+      }
+      if (isFunctionAllowed("repairs")) {
+        focusFunctionTab("repairs", { pushHistory: false });
+        return;
+      }
+      showHomeView({ pushHistory: false });
+    } else {
+      renderOpenTabs();
+    }
+  };
+  window.addEventListener("dw-payment-docs-changed", handlePaymentDocsChange);
+
+  document.addEventListener("dw-open-order", (event) => {
+    const { documentId, kind } = event?.detail || {};
+    if (!documentId) return;
+    if (repairOrders.some((o) => o.key === documentId)) {
+      focusOrderTab(documentId);
+      return;
+    }
+    if (kind === "customerOrder") {
+      window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId, number: "", date: "", customerName: "" });
+    } else {
+      window.__aggregatorRepairsBridge?.openWorkOrder({ documentId, number: "", date: "", vehicleName: "" });
+    }
+  });
+
   // --- Event Listeners ---
 
   sectionsNav.addEventListener("click", (event) => {
@@ -3011,6 +3204,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
     if (activeView === "card" && activeCardKey) closeCardTab(activeCardKey);
     else if (activeView === "order" && activeOrderKey) closeOrderTab(activeOrderKey);
+    else if (activeView === "payment" && activePaymentKey) { void closePaymentTab(activePaymentKey); }
     else if (activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey) {
       void closeDesktopReceipt(receiptState.activeKey);
     } else if (activeView === "function" && activeFunctionKey === "inventory" && inventoryState.activeKey) {
@@ -3031,6 +3225,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (!cardKey) return;
       if (closeBtn) closeCardTab(cardKey);
       else focusCardTab(cardKey);
+      return;
+    }
+    if (row.dataset.dwTabKind === "payment") {
+      const payKey = row.dataset.dwPaymentKey;
+      if (!payKey) return;
+      if (closeBtn) { void closePaymentTab(payKey); }
+      else focusPaymentTab(payKey);
       return;
     }
 
@@ -3083,6 +3284,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (!row) return;
     event.preventDefault();
     if (row.dataset.dwTabKind === "card" && row.dataset.dwCardKey) closeCardTab(row.dataset.dwCardKey);
+    else if (row.dataset.dwTabKind === "payment" && row.dataset.dwPaymentKey) { void closePaymentTab(row.dataset.dwPaymentKey); }
     else if (row.dataset.dwTabKey) closeFunctionTab(row.dataset.dwTabKey);
   });
 
@@ -3437,8 +3639,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       closePalette();
       exitDesktopProductCardHost();
       exitDesktopRepairOrderHost();
+      exitDesktopPaymentDocHost();
       productCardHost.hidden = true;
       orderHost.hidden = true;
+      paymentHost.hidden = true;
       if (activeView !== "function") {
         homeView.hidden = true;
         activeView = "function";

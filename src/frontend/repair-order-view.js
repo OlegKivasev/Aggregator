@@ -1,4 +1,5 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-1";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-2";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
@@ -798,19 +799,53 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const statusText = (card.status || "").trim();
     const statusPill = statusText ? dgNode("span", statusText, `dg-status-pill is-${statusTone(statusText)}`) : null;
 
-    // "Создать на основании ▾" (button ready, menu placeholder per user requirement)
+    // "Создать на основании ▾" (Поступление в кассу / Поступление на счёт)
     const baseWrap = dgNode("div", undefined, "dg-dropdown");
     const baseBtn = createTableActionButton({
       label: "Создать на основании",
       trailingIcon: ICONS.chevronDown,
       variant: "outline",
-      title: "Создать документ на основании заказ-наряда",
+      title: view.documentType === "order" ? "Создать документ на основании заказа покупателя" : "Создать документ на основании заказ-наряда",
     });
     const baseMenu = dgNode("div", undefined, "dg-dropdown__menu");
     baseMenu.setAttribute("role", "menu");
     baseMenu.hidden = true;
-    const emptyBaseItem = dgNode("div", "Пункты появятся позже", "dg-dropdown__empty");
-    baseMenu.append(emptyBaseItem);
+
+    const runCreatePaymentBasedOn = async (payKind) => {
+      baseMenu.hidden = true;
+      if (ed?.isDirty?.()) {
+        await dgConfirmDialog({
+          title: "Есть несохранённые правки",
+          text: "Сначала проведите или отмените изменения в заказе, чтобы сумма платежа рассчиталась точно.",
+          confirmLabel: "Понятно",
+          alertOnly: true,
+        });
+        return;
+      }
+      const orderId = view.card.documentId;
+      const onReturnToSource = () => {
+        if (orderId) restoreOrder(orderId);
+      };
+      if (payKind === "cashReceipt") {
+        await startCashReceiptFromOrder(orderId, { onReturnToSource });
+      } else {
+        await startBankReceiptFromOrder(orderId, { onReturnToSource });
+      }
+    };
+
+    const cashItem = dgNode("button", "Поступление в кассу", "dg-dropdown__item");
+    cashItem.type = "button";
+    cashItem.setAttribute("role", "menuitem");
+    cashItem.dataset.orderBaseAction = "cashReceipt";
+    cashItem.onclick = () => { void runCreatePaymentBasedOn("cashReceipt"); };
+
+    const bankItem = dgNode("button", "Поступление на счёт", "dg-dropdown__item");
+    bankItem.type = "button";
+    bankItem.setAttribute("role", "menuitem");
+    bankItem.dataset.orderBaseAction = "bankReceipt";
+    bankItem.onclick = () => { void runCreatePaymentBasedOn("bankReceipt"); };
+
+    baseMenu.append(cashItem, bankItem);
     baseBtn.onclick = (e) => {
       e.stopPropagation();
       baseMenu.hidden = !baseMenu.hidden;

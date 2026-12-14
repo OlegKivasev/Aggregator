@@ -67,9 +67,19 @@ export function documentInput(body: unknown, purchasing: boolean) {
   if (operation === "lookup") {
     const d = fields("field", "query", "partyId", "date", "barcode");
     const field = str(d.field, 30);
-    if (![...header.slice(1), ...(purchasing ? ["supplierOrderId", "supplierOrderStateId", "productId", "serviceId"] : ["responsibleId", "kindId"])].includes(field)) fail();
+    const allowedFields = [
+      ...header.slice(1),
+      ...(purchasing
+        ? ["supplierOrderId", "supplierOrderStateId", "productId", "serviceId"]
+        : ["responsibleId", "kindId", "cashboxId", "bankAccountId", "cashFlowItemId", "customerOrderId"]),
+    ];
+    if (!allowedFields.includes(field)) fail();
     return { operation, field, query: str(d.query, 100), purchasing, barcode: flag(d.barcode ?? false),
-      partyId: field === "contractId" ? parseUuid(d.partyId) : field === "supplierOrderId" ? optId(d.partyId) : "",
+      partyId: field === "contractId"
+        ? parseUuid(d.partyId)
+        : (field === "supplierOrderId" || field === "bankAccountId" || field === "customerOrderId")
+          ? optId(d.partyId ?? "")
+          : "",
       date: date(d.date, true) };
   }
   if (!purchasing && (operation === "states" || operation === "setState")) {
@@ -127,6 +137,74 @@ export function documentInput(body: unknown, purchasing: boolean) {
       rows,
     };
   }
+  if (!purchasing && operation === "paymentPrepare") {
+    const d = objectFields(body, ["operation", "kind", "baseDocumentId", "documentId", "paymentTarget"]);
+    const kind = str(d.kind, 20, true);
+    if (kind !== "cashReceipt" && kind !== "bankReceipt") fail();
+    const baseDocumentId = d.baseDocumentId ? optId(d.baseDocumentId) : "";
+    const documentId = d.documentId ? optId(d.documentId) : "";
+    if (!baseDocumentId && !documentId) fail("Укажите заказ-основание или платёжный документ.");
+    const paymentTarget = d.paymentTarget === undefined ? "" : str(d.paymentTarget, 30);
+    if (paymentTarget && !["Счет", "Озон", "Сбербанк"].includes(paymentTarget)) fail();
+    return { operation, kind: kind as "cashReceipt" | "bankReceipt", baseDocumentId, documentId, paymentTarget };
+  }
+  if (!purchasing && operation === "paymentBalance") {
+    const d = objectFields(body, ["operation", "kind", "accountId", "organizationId", "partyId"]);
+    const kind = str(d.kind, 20, true);
+    if (kind !== "cashReceipt" && kind !== "bankReceipt") fail();
+    return {
+      operation,
+      kind: kind as "cashReceipt" | "bankReceipt",
+      accountId: d.accountId ? optId(d.accountId) : "",
+      organizationId: d.organizationId ? optId(d.organizationId) : "",
+      partyId: d.partyId ? optId(d.partyId) : "",
+    };
+  }
+  if (!purchasing && operation === "paymentSave") {
+    const d = objectFields(body, [
+      "operation", "kind", "documentId", "version", "baseDocumentId", "post",
+      "date", "accountId", "partyId", "organizationId", "operationType", "cashFlowItemId",
+      "sum", "comment", "incomingNumber", "incomingDate", "paymentPurpose", "rows",
+    ]);
+    const kind = str(d.kind, 20, true);
+    if (kind !== "cashReceipt" && kind !== "bankReceipt") fail();
+    const documentId = d.documentId ? optId(d.documentId) : "";
+    const baseDocumentId = d.baseDocumentId ? optId(d.baseDocumentId) : "";
+    const rows = entries(d.rows, 200).map((entry) => {
+      const r = objectFields(entry, ["line", "sum", "advance", "contractId", "orderId", "cashFlowItemId"]);
+      const line = num(r.line ?? 0, 0, 10000);
+      if (!Number.isInteger(line)) fail();
+      return {
+        line,
+        sum: decimal(r.sum, 0.01, 1e12, 2),
+        advance: flag(r.advance ?? true),
+        contractId: r.contractId ? optId(r.contractId) : "",
+        orderId: r.orderId ? optId(r.orderId) : "",
+        cashFlowItemId: r.cashFlowItemId ? optId(r.cashFlowItemId) : "",
+      };
+    });
+    if (!rows.length) fail("Добавьте хотя бы одну строку в расшифровку платежа.");
+    return {
+      operation,
+      kind: kind as "cashReceipt" | "bankReceipt",
+      documentId,
+      version: str(d.version ?? "", 100, !!documentId),
+      baseDocumentId,
+      post: flag(d.post),
+      date: date(d.date, true),
+      accountId: parseUuid(d.accountId),
+      partyId: parseUuid(d.partyId),
+      organizationId: parseUuid(d.organizationId),
+      operationType: str(d.operationType ?? "ОтПокупателя", 60, true),
+      cashFlowItemId: d.cashFlowItemId ? optId(d.cashFlowItemId) : "",
+      sum: decimal(d.sum, 0.01, 1e12, 2),
+      comment: str(d.comment ?? "", 2000),
+      incomingNumber: str(d.incomingNumber ?? "", 60),
+      incomingDate: d.incomingDate ? date(d.incomingDate) : "",
+      paymentPurpose: str(d.paymentPurpose ?? "", 2000),
+      rows,
+    };
+  }
   if (operation === "relatedAction") {
     const d = fields("command", "targets");
     const command = str(d.command, 30, true);
@@ -134,7 +212,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
     const targets = entries(d.targets, 50).map((entry) => {
       const t = objectFields(entry, ["id", "kind"]);
       const kind = str(t.kind, 30, true);
-      if (!["receipt", "priceSetting", "supplierOrder", "workOrder", "customerOrder"].includes(kind)) fail();
+      if (!["receipt", "priceSetting", "supplierOrder", "workOrder", "customerOrder", "cashReceipt", "bankReceipt"].includes(kind)) fail();
       return { id: parseUuid(t.id), kind };
     });
     if (!targets.length) fail("Выберите хотя бы один документ.");
@@ -172,6 +250,7 @@ export function documentResult(value: unknown) {
     "state", "completed", "updated", "errors", "defaults", "customerOrderUpdated", "customerOrderAddedCount",
     "needsModeChoice", "shopCount", "orderCount", "totalCount", "baseReceiptId", "baseReceiptTitle",
     "priceDocId", "priceDoc", "cells",
+    "paymentDoc", "accountBalanceText", "accountBalance", "partyBalanceText", "partyBalance",
   ]);
   const operation = str(data.operation, 20, true);
   const base = { view: "documents" as const, operation };
@@ -252,6 +331,89 @@ export function documentResult(value: unknown) {
         baseReceiptTitle: str(pd.baseReceiptTitle ?? "", 500),
         purchasePriceTypeId: parseUuid(pd.purchasePriceTypeId),
         priceTypes,
+        rows,
+      },
+    };
+  }
+  if (operation === "paymentBalance") {
+    return {
+      ...base,
+      accountBalanceText: str(data.accountBalanceText ?? "", 200),
+      accountBalance: num(data.accountBalance ?? 0, -1e12, 1e12),
+      partyBalanceText: str(data.partyBalanceText ?? "", 200),
+      partyBalance: num(data.partyBalance ?? 0, -1e12, 1e12),
+    };
+  }
+  if (operation === "paymentPrepare" || operation === "paymentSave") {
+    const pd = objectFields(data.paymentDoc, [
+      "kind", "number", "date", "posted", "deletionMark", "editable",
+      "accountId", "account", "accountBalanceText", "accountBalance",
+      "partyId", "party", "partyBalanceText", "partyBalance",
+      "organizationId", "organization", "operationType", "operationLabel", "operations",
+      "cashFlowItemId", "cashFlowItem", "sum", "comment",
+      "incomingNumber", "incomingDate", "paymentPurpose",
+      "baseDocumentId", "baseDocumentKind", "baseDocumentTitle", "rows",
+    ]);
+    const kind = str(pd.kind, 20, true);
+    if (kind !== "cashReceipt" && kind !== "bankReceipt") fail();
+    const operations = entries(pd.operations ?? [], 30).map((entry) => {
+      const o = objectFields(entry, ["id", "name"]);
+      return { id: str(o.id, 60, true), name: str(o.name, 200, true) };
+    });
+    const rows = entries(pd.rows ?? [], 200).map((entry) => {
+      const r = objectFields(entry, [
+        "line", "method", "sum", "advance", "contractId", "contract",
+        "orderId", "orderTitle", "documentTitle", "invoiceTitle", "cashFlowItemId", "cashFlowItem",
+      ]);
+      return {
+        line: num(r.line, 1, 10000),
+        method: str(r.method ?? "вручную", 60),
+        sum: num(r.sum, -1e12, 1e12),
+        advance: flag(r.advance),
+        contractId: optId(r.contractId ?? ""),
+        contract: str(r.contract ?? "", 300),
+        orderId: optId(r.orderId ?? ""),
+        orderTitle: str(r.orderTitle ?? "", 300),
+        documentTitle: str(r.documentTitle ?? "", 300),
+        invoiceTitle: str(r.invoiceTitle ?? "", 300),
+        cashFlowItemId: optId(r.cashFlowItemId ?? ""),
+        cashFlowItem: str(r.cashFlowItem ?? "", 300),
+      };
+    });
+    return {
+      ...base,
+      documentId: optId(data.documentId ?? ""),
+      version: str(data.version ?? "", 100),
+      paymentDoc: {
+        kind: kind as "cashReceipt" | "bankReceipt",
+        number: str(pd.number ?? "", 60),
+        date: date(pd.date, true),
+        posted: flag(pd.posted),
+        deletionMark: flag(pd.deletionMark),
+        editable: flag(pd.editable),
+        accountId: optId(pd.accountId ?? ""),
+        account: str(pd.account ?? "", 400),
+        accountBalanceText: str(pd.accountBalanceText ?? "", 200),
+        accountBalance: num(pd.accountBalance ?? 0, -1e12, 1e12),
+        partyId: optId(pd.partyId ?? ""),
+        party: str(pd.party ?? "", 500),
+        partyBalanceText: str(pd.partyBalanceText ?? "", 200),
+        partyBalance: num(pd.partyBalance ?? 0, -1e12, 1e12),
+        organizationId: optId(pd.organizationId ?? ""),
+        organization: str(pd.organization ?? "", 300),
+        operationType: str(pd.operationType ?? "ОтПокупателя", 60),
+        operationLabel: str(pd.operationLabel ?? "", 200),
+        operations,
+        cashFlowItemId: optId(pd.cashFlowItemId ?? ""),
+        cashFlowItem: str(pd.cashFlowItem ?? "", 300),
+        sum: num(pd.sum ?? 0, -1e12, 1e12),
+        comment: str(pd.comment ?? "", 2000),
+        incomingNumber: str(pd.incomingNumber ?? "", 60),
+        incomingDate: pd.incomingDate ? date(pd.incomingDate) : "",
+        paymentPurpose: str(pd.paymentPurpose ?? "", 2000),
+        baseDocumentId: optId(pd.baseDocumentId ?? ""),
+        baseDocumentKind: str(pd.baseDocumentKind ?? "", 30),
+        baseDocumentTitle: str(pd.baseDocumentTitle ?? "", 500),
         rows,
       },
     };

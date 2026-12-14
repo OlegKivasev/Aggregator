@@ -28,6 +28,7 @@ import {
   createCollapsibleFilterRail,
   createTableActionButton,
 } from "./onec-ui-kit.js?v=dg-kit-11";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-1";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
 const ACTIVE_COL_PREFS_PREFIX = "autoservice.repairsActiveCols.v1";
@@ -775,6 +776,19 @@ export function createRepairsPcJournal({
     ];
     if (isAdmin) {
       items.push(
+        { divider: true },
+        {
+          label: "Создать на основании → Поступление в кассу",
+          icon: ICONS.plus,
+          disabled: !single || batchBusy,
+          run: () => { void startCashReceiptFromOrder(item.documentId); },
+        },
+        {
+          label: "Создать на основании → Поступление на счёт",
+          icon: ICONS.plus,
+          disabled: !single || batchBusy,
+          run: () => { void startBankReceiptFromOrder(item.documentId); },
+        },
         { divider: true },
         { label: `Провести${suffix}`, icon: ICONS.check, disabled: batchBusy, run: () => void runBatchDocAction("post", targets) },
         { label: `Отмена проведения${suffix}`, icon: ICONS.close, disabled: batchBusy, run: () => void runBatchDocAction("unpost", targets) },

@@ -35,6 +35,7 @@ html:not(.desktop-workspace) .dw-topbar-search,
 html:not(.desktop-workspace) .dw-home-view,
 html:not(.desktop-workspace) .dw-product-card-host,
 html:not(.desktop-workspace) .dw-order-host,
+html:not(.desktop-workspace) .dw-payment-host,
 html:not(.desktop-workspace) .dw-section-flyout,
 html:not(.desktop-workspace) .dw-flyout-backdrop,
 html:not(.desktop-workspace) .dw-favorites-popover,
@@ -2338,6 +2339,18 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
 
   html.desktop-workspace .dw-order-host {
     min-width: 0;
+  }
+
+  html.desktop-workspace .dw-payment-host[hidden] {
+    display: none !important;
+  }
+
+  html.desktop-workspace .dw-payment-host {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: calc(100dvh - var(--dw-topbar-h, 38px));
+    background: var(--dg-canvas, #ffffff);
   }
 
   html.desktop-workspace dialog.repair-order.repair-order--workspace-tab[open] {

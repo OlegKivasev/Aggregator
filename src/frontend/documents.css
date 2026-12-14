@@ -5258,3 +5258,89 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
   background: repeating-linear-gradient(to bottom, var(--dg-primary) 0 3px, transparent 3px 7px);
   transform: scaleY(1.08);
 }
+
+/* --- 4. PC Payment Documents («Поступление в кассу», «Поступление на счёт») --- */
+.dg-payment-doc-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--dg-canvas);
+}
+.dg-payment-doc-tab[hidden] {
+  display: none !important;
+}
+.dg-pay-balance-chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #155da2;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dg-pay-sum-input {
+  font-weight: 700 !important;
+  font-size: 13.5px !important;
+}
+.dg-pay-base-link {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: #155da2;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-pay-base-link:hover {
+  color: #0e457b;
+}
+.dg-pay-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.dg-pay-section .dg-doc-scroll {
+  flex: 1 1 auto;
+  min-height: min(300px, 40dvh);
+}
+.dg-pay-rows-sum {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dg-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.dg-pay-footer {
+  border-top: 1px solid var(--dg-rule);
+  background: var(--dg-chrome);
+}
+.dg-pay-footer-total {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dg-ink);
+  font-variant-numeric: tabular-nums;
+}
+.dg-payment-target-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -3520,6 +3520,8 @@ export function bootstrapReceipts(section) {
         window.__aggregatorRepairsBridge?.openWorkOrder({ documentId: it.id, number: "", date: it.date, vehicleName: it.party });
       } else if (it.kind === "customerOrder") {
         window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
+      } else if (it.kind === "cashReceipt" || it.kind === "bankReceipt") {
+        void import("./payment-documents-ui.js?v=pay-1").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
       }
     };
 
