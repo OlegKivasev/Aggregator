@@ -33,7 +33,7 @@ import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
 const ACTIVE_COL_PREFS_PREFIX = "autoservice.repairsActiveCols.v1";
-const ARCHIVE_COL_PREFS_PREFIX = "autoservice.repairsArchiveCols.v1";
+const ARCHIVE_COL_PREFS_PREFIX = "autoservice.repairsArchiveCols.v2";
 
 const ORDER_SIGNALS = new Map([
   ["готов к проверке", "review"],
@@ -58,6 +58,7 @@ const ACTIVE_DEFAULT_COLS = [
 
 const ARCHIVE_DEFAULT_COLS = [
   { key: "posted", label: "Статус", iconHeader: "doc", width: 30, align: "center", resizable: false, locked: true },
+  { key: "payment", label: "Оплата", iconHeader: "money", width: 34, align: "center", resizable: false, sortable: true, locked: true },
   { key: "date", label: "Дата", width: 88, sortable: true, defaultSortDir: "desc", locked: true },
   { key: "number", label: "Номер", width: 104, sortable: true, locked: true },
   { key: "docType", label: "Вид", width: 74, sortable: true },
@@ -65,6 +66,7 @@ const ARCHIVE_DEFAULT_COLS = [
   { key: "buyer", label: "Покупатель / Автомобиль", minWidth: 240, sortable: true, locked: true },
   { key: "contract", label: "Договор", width: 185, sortable: true },
   { key: "total", label: "Сумма", width: 108, align: "right", sortable: true },
+  { key: "paid", label: "Долг / Оплата", width: 102, align: "right", sortable: true },
 ];
 
 function userStorageSuffix() {
@@ -152,7 +154,9 @@ function paymentTooltipOf(item) {
       ? "Частично оплачен"
       : s === "payment_required"
         ? "Не оплачен"
-        : "Оплата не проверена";
+        : s === "cancelled"
+          ? "Отменён"
+          : "Оплата не проверена";
   if (s === "paid") return base;
   if (item.paymentOptions) {
     let tip = `${base} · Картой: ${money.format(item.paymentOptions.cardAmountDue)}`;
@@ -1028,6 +1032,10 @@ export function createRepairsPcJournal({
 
   const archiveSortValue = (item, key) => {
     switch (key) {
+      case "payment": {
+        const order = { paid: 4, partially_paid: 3, payment_required: 2, cancelled: 1, unknown: 0 };
+        return order[item.paymentStatus] ?? 0;
+      }
       case "date": return item.date || "";
       case "number": return item.number || "";
       case "docType": return item.documentType === "workOrder" ? "ЗН" : "Заказ";
@@ -1035,6 +1043,7 @@ export function createRepairsPcJournal({
       case "buyer": return (item.isLegalEntity ? item.customerName : item.customerName || item.vehicleName) || "";
       case "contract": return item.contractName || "";
       case "total": return typeof item.total === "number" ? item.total : -1;
+      case "paid": return item.amountDue ?? item.paidAmount ?? -1;
       default: return "";
     }
   };
@@ -1247,6 +1256,9 @@ export function createRepairsPcJournal({
         case "posted":
           td.append(postedStatusIcon(!item.cancelled, Boolean(item.cancelled)));
           break;
+        case "payment":
+          td.append(paymentStatusIcon(item.paymentStatus, paymentTooltipOf(item)));
+          break;
         case "date":
           td.classList.add("dg-num-cell");
           td.textContent = formatLedgerDate(item.date, todayIso);
@@ -1283,6 +1295,22 @@ export function createRepairsPcJournal({
         case "total":
           td.classList.add("dg-num-cell");
           td.textContent = typeof item.total === "number" ? money.format(item.total) : "—";
+          break;
+        case "paid":
+          td.classList.add("dg-num-cell");
+          if (item.cancelled || item.paymentStatus === "cancelled") {
+            td.textContent = "—";
+            td.title = "Заказ отменён";
+          } else if (item.paymentStatus === "paid") {
+            td.textContent = "Оплачен";
+            td.classList.add("dg-text-paid");
+            td.title = paymentTooltipOf(item);
+          } else if (item.amountDue != null) {
+            td.textContent = money.format(item.amountDue);
+            td.title = paymentTooltipOf(item);
+          } else {
+            td.textContent = "—";
+          }
           break;
       }
       tr.append(td);

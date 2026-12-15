@@ -9,6 +9,7 @@ import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
 import { latestDeliveryDay } from "./order-date-formatting.js";
 import { confirmAutopiterCartAdd } from "./autopiter-return-memo.js?v=edit-scan-2";
 import { matchProductWarnings, renderWarningBadgeHtml } from "./product-warnings.js";
+import { canonicalArticleKey, compactArticleKey } from "./article-variants.js";
 
 const maximumQuantity = (result) => Number.isFinite(result.quantity) ? Math.min(1_000_000, Math.floor(result.quantity)) : 0;
 const cartIcon = '<img src="/shopping-cart.png" alt="" aria-hidden="true">';
@@ -78,9 +79,30 @@ const sharedCartState = globalThis.__aggregatorCartState ??= {
 };
 const { cartQuantities, cartNomenclatureItems } = sharedCartState;
 
-const compactKey = (value) => [...String(value ?? "").normalize("NFC").toLocaleLowerCase("ru-RU")]
-  .filter((character) => /[\p{L}\p{N}]/u.test(character))
-  .join("");
+const matchNomenclatureCartEntries = (article, name = "", brand = "", excludeEntries = null) => {
+  const articleKey = canonicalArticleKey(article);
+  if (!articleKey) return [];
+  const entries = cartNomenclatureItems.get(articleKey);
+  if (!entries?.length) return [];
+  const available = excludeEntries ? entries.filter((entry) => !excludeEntries.has(entry)) : entries;
+  if (!available.length) return [];
+  const rawName = String(name ?? "");
+  const explicitBrand = compactArticleKey(brand);
+  let brandPart = explicitBrand;
+  if (!brandPart) {
+    const pipeIndex = rawName.lastIndexOf("|");
+    if (pipeIndex >= 0) brandPart = compactArticleKey(rawName.slice(pipeIndex + 1));
+  }
+  if (brandPart) {
+    return available.filter((entry) => !entry.brandKey
+      || entry.brandKey === brandPart
+      || brandPart.includes(entry.brandKey)
+      || entry.brandKey.includes(brandPart));
+  }
+  const nameKey = compactArticleKey(rawName);
+  const brandMatched = available.filter((entry) => entry.brandKey && nameKey.includes(entry.brandKey));
+  return brandMatched.length > 0 ? brandMatched : available;
+};
 
 export const cartOfferKey = (result) => {
   if (!result || typeof result !== "object") return "";
@@ -91,33 +113,61 @@ export const cartOfferKey = (result) => {
 
 export const getCartOfferQuantity = (result) => cartQuantities.get(cartOfferKey(result)) ?? 0;
 
-export const getCartQuantityForNomenclature = (article, name = "") => {
-  const articleKey = compactKey(article);
-  if (!articleKey) return 0;
-  const entries = cartNomenclatureItems.get(articleKey);
-  if (!entries?.length) return 0;
-  const rawName = String(name ?? "");
-  const pipeIndex = rawName.lastIndexOf("|");
-  if (pipeIndex >= 0) {
-    const brandPart = compactKey(rawName.slice(pipeIndex + 1));
-    if (brandPart) {
-      let matched = 0;
-      for (const entry of entries) {
-        if (!entry.brandKey || entry.brandKey === brandPart || brandPart.includes(entry.brandKey) || entry.brandKey.includes(brandPart)) {
-          matched += entry.quantity;
-        }
-      }
-      return matched;
+export const getCartQuantityForNomenclature = (article, name = "", brand = "") => {
+  const matched = matchNomenclatureCartEntries(article, name, brand);
+  let total = 0;
+  for (const entry of matched) total += entry.quantity;
+  return total;
+};
+
+export const getCartStatusForNomenclature = (product) => {
+  if (!product || typeof product !== "object") {
+    return { directQty: 0, replacementQty: 0, replacementMatches: [] };
+  }
+  const directEntries = matchNomenclatureCartEntries(product.article, product.name, product.brand);
+  const seenEntries = new Set(directEntries);
+  let directQty = 0;
+  for (const entry of directEntries) directQty += entry.quantity;
+
+  const replacementList = [];
+  const seenReplacementKeys = new Set();
+  const pushReplacement = (item) => {
+    if (!item || typeof item !== "object" || !item.article) return;
+    const key = item.id
+      ? `id:${item.id}`
+      : `art:${canonicalArticleKey(item.article)}|${compactArticleKey(item.brand || item.name)}`;
+    if (seenReplacementKeys.has(key)) return;
+    seenReplacementKeys.add(key);
+    replacementList.push(item);
+  };
+  if (Array.isArray(product.replacements)) {
+    for (const item of product.replacements) pushReplacement(item);
+  }
+  if (Array.isArray(product.stockDetails?.replacements)) {
+    for (const item of product.stockDetails.replacements) pushReplacement(item);
+  }
+
+  let replacementQty = 0;
+  const replacementMatches = [];
+  for (const rep of replacementList) {
+    const matched = matchNomenclatureCartEntries(rep.article, rep.name, rep.brand, seenEntries);
+    if (!matched.length) continue;
+    let qty = 0;
+    for (const entry of matched) {
+      seenEntries.add(entry);
+      qty += entry.quantity;
+    }
+    if (qty > 0) {
+      replacementQty += qty;
+      replacementMatches.push({
+        name: String(rep.name || ""),
+        article: String(rep.article || ""),
+        brand: String(rep.brand || ""),
+        quantity: qty,
+      });
     }
   }
-  const nameKey = compactKey(rawName);
-  let brandMatched = 0;
-  let total = 0;
-  for (const entry of entries) {
-    total += entry.quantity;
-    if (entry.brandKey && nameKey.includes(entry.brandKey)) brandMatched += entry.quantity;
-  }
-  return brandMatched > 0 ? brandMatched : total;
+  return { directQty, replacementQty, replacementMatches };
 };
 
 export const syncCartOfferIndicators = (root = document) => {
@@ -142,10 +192,15 @@ const rebuildCartQuantities = (items) => {
     const key = cartOfferKey(item.result);
     if (key) cartQuantities.set(key, (cartQuantities.get(key) ?? 0) + item.quantity);
     if (!item.unavailable) {
-      const articleKey = compactKey(item.result?.article);
+      const articleKey = canonicalArticleKey(item.result?.article);
       if (articleKey) {
         const list = cartNomenclatureItems.get(articleKey) ?? [];
-        list.push({ brandKey: compactKey(item.result?.brand), quantity: item.quantity });
+        list.push({
+          brandKey: compactArticleKey(item.result?.brand),
+          article: String(item.result?.article ?? ""),
+          brand: String(item.result?.brand ?? ""),
+          quantity: item.quantity,
+        });
         cartNomenclatureItems.set(articleKey, list);
       }
     }

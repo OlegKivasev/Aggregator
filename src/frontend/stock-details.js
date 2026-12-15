@@ -130,14 +130,27 @@ export function stockQuantity(product, total, popover, cardUrl, { mobileTags = f
     }
     button.append(replacementText);
     button.title = original > 0
-      ? `Замена: ${replacementText} (всего с оригиналом: ${totalText})`
-      : `Замена: ${replacementText} (оригинала нет)`;
+      ? `Замена: ${replacementText} (всего с оригиналом: ${totalText}) — наведите или нажмите для просмотра`
+      : `Замена: ${replacementText} (оригинала нет) — наведите или нажмите для просмотра`;
     button.setAttribute("aria-label",
       `Остаток замен ${replacementText}${original > 0 ? `, оригинал ${originalText}, всего ${totalText}` : ", оригинала нет"}. ${product.name}`);
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
-    button.setAttribute("aria-controls", popover.id);
-    button.addEventListener("click", (event) => popover.openStock(button, product, total, event, cardUrl));
+    if (popover?.id) button.setAttribute("aria-controls", popover.id);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      popover?.openStock?.(button, product, total, event, cardUrl);
+    });
+    button.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "mouse") {
+        popover?.scheduleHoverStock?.(button, product, total, cardUrl);
+      }
+    });
+    button.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "mouse") {
+        popover?.scheduleHoverClose?.();
+      }
+    });
     replacementCell.append(button);
   } else {
     replacementCell.classList.add("stock-split-empty");

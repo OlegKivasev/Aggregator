@@ -1,4 +1,5 @@
 import { historyItemRows } from "./order-history-presentation.js";
+import { allCompactArticleKeys } from "./article-variants.js";
 
 const expectedDatePattern = /^(\d{4}-\d{2}-\d{2})(?:[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$/;
 const calendarDayPattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,20 +71,18 @@ export function prepareHistoryOrderEntry(order, supplier, name, limited) {
   pushIdentifier(order.documentNumber);
 
   for (const item of order.items) {
-    const compactArticle = typeof item.article === "string" ? compactHistorySearchText(item.article) : "";
+    const articleKeys = typeof item.article === "string" ? allCompactArticleKeys(item.article) : [];
     const compactBrand = typeof item.brand === "string" ? compactHistorySearchText(item.brand) : "";
     if (typeof item.article === "string" && item.article) rawParts.push(item.article);
     if (typeof item.brand === "string" && item.brand) rawParts.push(item.brand);
-    if (compactArticle) {
+    for (const compactArticle of articleKeys) {
       compactIdentifiers.push(compactArticle);
       compactTerms.push(compactArticle);
+      if (compactBrand) compactIdentifiers.push(`${compactBrand}${compactArticle}`);
     }
     if (compactBrand) {
       compactIdentifiers.push(compactBrand);
       compactTerms.push(compactBrand);
-    }
-    if (compactBrand && compactArticle) {
-      compactIdentifiers.push(`${compactBrand}${compactArticle}`);
     }
     if (typeof item.title === "string" && item.title) {
       rawParts.push(item.title);

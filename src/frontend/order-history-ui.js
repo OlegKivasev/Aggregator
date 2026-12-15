@@ -263,7 +263,8 @@ export function bootstrapOrderHistory() {
       <div class="history-bulk-bar" id="history-bulk-bar" hidden>
         <span class="history-bulk-bar__count" id="history-bulk-count">Выбрано заказов: 0</span>
         <div class="history-bulk-bar__actions">
-          <button type="button" class="btn btn-primary" id="history-bulk-copy" disabled>Скопировать</button>
+          <button type="button" class="btn btn-primary" id="history-bulk-import-direct" disabled>В заказ поставщику</button>
+          <button type="button" class="btn btn-light" id="history-bulk-copy" disabled>Скопировать</button>
           <button type="button" class="btn btn-light" id="history-bulk-clear" hidden>Снять выбор</button>
           <button type="button" class="btn btn-light" id="history-bulk-cancel">Отмена</button>
         </div>
@@ -281,6 +282,7 @@ export function bootstrapOrderHistory() {
   const bulkToggle = dialog.querySelector("#history-bulk-import");
   const bulkBar = dialog.querySelector("#history-bulk-bar");
   const bulkCount = dialog.querySelector("#history-bulk-count");
+  const bulkDirectImport = dialog.querySelector("#history-bulk-import-direct");
   const bulkCopy = dialog.querySelector("#history-bulk-copy");
   const bulkClear = dialog.querySelector("#history-bulk-clear");
   const bulkCancel = dialog.querySelector("#history-bulk-cancel");
@@ -293,6 +295,9 @@ export function bootstrapOrderHistory() {
     bulkBar.hidden = !bulkMode;
     const count = selectedBulkOrders.size;
     bulkCount.textContent = `Выбрано заказов: ${count}`;
+    bulkDirectImport.hidden = !copyControls.canDirectImport();
+    bulkDirectImport.disabled = count === 0;
+    bulkDirectImport.textContent = count > 0 ? `В заказ поставщику (${count})` : "В заказ поставщику";
     bulkCopy.disabled = count === 0;
     bulkCopy.textContent = count > 0 ? `Скопировать (${count})` : "Скопировать";
     bulkClear.hidden = count === 0;
@@ -706,6 +711,15 @@ export function bootstrapOrderHistory() {
     selectedBulkOrders.clear();
     updateBulkBar();
     render();
+  });
+  bulkDirectImport.addEventListener("click", async () => {
+    if (!selectedBulkOrders.size || bulkDirectImport.disabled) return;
+    bulkDirectImport.disabled = true;
+    try {
+      await copyControls.importOrders([...selectedBulkOrders.values()]);
+    } finally {
+      updateBulkBar();
+    }
   });
   bulkCopy.addEventListener("click", async () => {
     if (!selectedBulkOrders.size || bulkCopy.disabled) return;

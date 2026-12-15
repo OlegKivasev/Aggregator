@@ -217,7 +217,7 @@ export function receiptStatusIcon(status) {
   return wrap;
 }
 
-/** 1C payment status circle indicator (paid / partially_paid / payment_required / unknown). */
+/** 1C payment status circle indicator (paid / partially_paid / payment_required / cancelled / unknown). */
 export function paymentStatusIcon(status, customTitle = "") {
   const s = status || "unknown";
   const mapped = s === "paid" ? "full" : s === "partially_paid" ? "partial" : s === "payment_required" ? "none" : "empty";
@@ -225,6 +225,7 @@ export function paymentStatusIcon(status, customTitle = "") {
     paid: "Оплачен",
     partially_paid: "Частично оплачен",
     payment_required: "Не оплачен",
+    cancelled: "Отменён",
     unknown: "Оплата не проверена",
   };
   const title = customTitle || titles[s] || titles.unknown;
@@ -2033,4 +2034,357 @@ export function createPickerCreateProductAction({
   btn.addEventListener("click", openDialog);
   wrap.append(btn);
   return wrap;
+}
+
+const stockDetailsLazyCache = new Map();
+const stockDetailsInflight = new Map();
+const STOCK_DETAILS_CACHE_TTL = 60_000;
+
+async function fetchStockDetailsByProductId(productId) {
+  if (!productId) return null;
+  const cached = stockDetailsLazyCache.get(productId);
+  if (cached && Date.now() - cached.ts < STOCK_DETAILS_CACHE_TTL) return cached.details;
+  if (stockDetailsInflight.has(productId)) return stockDetailsInflight.get(productId);
+  const promise = (async () => {
+    try {
+      const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}`, { cache: "no-store" });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const details = data?.stockDetails
+        ?? (Array.isArray(data?.replacements)
+          ? {
+            original: Number(data.stock) || 0,
+            replacements: data.replacements.map((r) => ({
+              id: r.id,
+              name: r.name,
+              article: r.article || "",
+              quantity: Number(r.quantity) || 0,
+            })),
+          }
+          : null);
+      if (details) stockDetailsLazyCache.set(productId, { ts: Date.now(), details });
+      return details;
+    } catch {
+      return null;
+    } finally {
+      stockDetailsInflight.delete(productId);
+    }
+  })();
+  stockDetailsInflight.set(productId, promise);
+  return promise;
+}
+
+/**
+ * Unified UI Kit interactive popover for stock replacements ("Остаток -> Замены") in any table.
+ * Opens on hover (180 ms debounce) or click (pins until outside click / Esc) and lets the user
+ * click any replacement nomenclature to open its Product Card.
+ */
+export function createStockReplacementsPopover({
+  id = "dg-stock-repl-popover",
+  resolveCardUrl = null,
+  onOpenProduct = null,
+  loadDetails = null,
+} = {}) {
+  const panel = node("section", undefined, "dg-stock-repl-popover");
+  panel.id = id;
+  panel.hidden = true;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-labelledby", `${id}-title`);
+
+  const header = node("header", undefined, "dg-stock-repl-popover__head");
+  const headText = node("div", undefined, "dg-stock-repl-popover__titles");
+  const titleEl = node("h3", "Остаток с учётом замен", "dg-stock-repl-popover__title");
+  titleEl.id = `${id}-title`;
+  titleEl.tabIndex = -1;
+  const subEl = node("p", "", "dg-stock-repl-popover__sub");
+  headText.append(titleEl, subEl);
+  const closeBtn = node("button", "×", "dg-stock-repl-popover__close");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Закрыть расшифровку замен");
+  header.append(headText, closeBtn);
+
+  const body = node("div", undefined, "dg-stock-repl-popover__body");
+  panel.append(header, body);
+  document.body.append(panel);
+
+  let anchor = null;
+  let pinned = false;
+  let hoverOpenTimer = null;
+  let hoverCloseTimer = null;
+  let loadSeq = 0;
+  let frame = null;
+
+  const clearTimers = () => {
+    if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = null; }
+    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+  };
+
+  const close = (restoreFocus = false) => {
+    clearTimers();
+    loadSeq += 1;
+    pinned = false;
+    if (!anchor) return;
+    const prev = anchor;
+    prev.setAttribute("aria-expanded", "false");
+    anchor = null;
+    panel.hidden = true;
+    body.replaceChildren();
+    if (restoreFocus && prev.isConnected) prev.focus({ preventScroll: true });
+  };
+
+  const reposition = () => {
+    if (!anchor || frame !== null) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      if (!anchor || panel.hidden) return;
+      const rect = anchor.getBoundingClientRect();
+      if (!anchor.isConnected || rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        close(false);
+        return;
+      }
+      const { width, height } = panel.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const below = rect.bottom + 8;
+      const above = rect.top - height - 8;
+      const top = below + height <= vh - 8 ? below : (above >= 8 ? above : Math.max(8, vh - height - 8));
+      const left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, vw - width - 8));
+      panel.style.left = `${Math.round(left)}px`;
+      panel.style.top = `${Math.round(top)}px`;
+    });
+  };
+
+  const defaultOpenProduct = async (line, trigger, cardUrlResolver) => {
+    const productId = line?.id || line?.productId;
+    if (!productId) return;
+    const mod = await import("./product-card.js?v=dw-2");
+    const url = typeof cardUrlResolver === "function"
+      ? cardUrlResolver({ ...line, id: productId })
+      : (typeof resolveCardUrl === "function"
+        ? resolveCardUrl({ ...line, id: productId })
+        : mod.catalogueUrl({ id: productId }));
+    if (!url) return;
+    await mod.openProductCard({ id: productId, name: line.name || "", article: line.article || "" }, trigger, url);
+  };
+
+  const renderDetails = (product, details, cardUrlResolver) => {
+    const groups = [];
+    const orig = Number(details?.original) || 0;
+    if (orig > 0) {
+      groups.push(["Оригинал", [{
+        id: product?.id || product?.productId || "",
+        name: product?.name || "Товар",
+        article: product?.article || "",
+        quantity: orig,
+      }]]);
+    }
+    const repls = Array.isArray(details?.replacements)
+      ? details.replacements.filter((line) => Number(line?.quantity) > 0)
+      : [];
+    if (repls.length) {
+      groups.push(["Замены (аналоги)", repls]);
+    } else if (Array.isArray(details?.replacements) && details.replacements.length) {
+      groups.push(["Связанные замены", details.replacements]);
+    }
+    if (!groups.length) {
+      body.replaceChildren(node("p", "Нет данных о заменах на складе.", "dg-stock-repl-popover__empty"));
+      reposition();
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const [headingText, lines] of groups) {
+      const sec = node("section", undefined, "dg-stock-repl-popover__group");
+      sec.append(node("p", headingText, "dg-stock-repl-popover__group-title"));
+      const list = node("ul", undefined, "dg-stock-repl-popover__list");
+      for (const line of lines) {
+        const li = node("li", undefined, "dg-stock-repl-popover__item");
+        const left = node("div", undefined, "dg-stock-repl-popover__item-main");
+        const lineId = line?.id || line?.productId || "";
+        const canOpen = Boolean(lineId) && (
+          typeof onOpenProduct === "function"
+          || typeof cardUrlResolver !== "function"
+          || Boolean(cardUrlResolver({ ...line, id: lineId }))
+        );
+        if (canOpen) {
+          const linkBtn = node("button", line.name || line.article || "Номенклатура", "dg-stock-repl-popover__link");
+          linkBtn.type = "button";
+          linkBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            const returnAnchor = anchor;
+            close(false);
+            if (typeof onOpenProduct === "function") {
+              onOpenProduct({ ...line, id: lineId }, returnAnchor || linkBtn);
+            } else {
+              void defaultOpenProduct({ ...line, id: lineId }, returnAnchor || linkBtn, cardUrlResolver);
+            }
+          };
+          left.append(linkBtn);
+        } else {
+          left.append(node("span", line.name || line.article || "Номенклатура", "dg-stock-repl-popover__name"));
+        }
+        if (line.article) {
+          left.append(node("small", line.article, "dg-stock-repl-popover__art"));
+        }
+        const qtySpan = node("span", qtyFmt.format(Number(line.quantity) || 0), "dg-stock-repl-popover__qty");
+        li.append(left, qtySpan);
+        list.append(li);
+      }
+      sec.append(list);
+      frag.append(sec);
+    }
+    body.replaceChildren(frag);
+    reposition();
+  };
+
+  const openInternal = async (button, product, total, cardUrlResolver, pin) => {
+    clearTimers();
+    if (button === anchor && !panel.hidden) {
+      if (pin && !pinned) {
+        pinned = true;
+        return;
+      }
+      if (pin) {
+        close(true);
+        return;
+      }
+      return;
+    }
+    close(false);
+    anchor = button;
+    pinned = pin;
+    const seq = ++loadSeq;
+    const tot = Number.isFinite(Number(total)) ? Number(total) : (
+      (Number(product?.stockDetails?.original) || 0)
+      + (Array.isArray(product?.stockDetails?.replacements)
+        ? product.stockDetails.replacements.reduce((s, r) => s + (Number(r.quantity) > 0 ? Number(r.quantity) : 0), 0)
+        : 0)
+    );
+    subEl.textContent = `Всего ${qtyFmt.format(tot)}`;
+    panel.hidden = false;
+    anchor.setAttribute("aria-expanded", "true");
+    if (pin) titleEl.focus({ preventScroll: true });
+
+    const preloaded = product?.stockDetails;
+    if (preloaded && Array.isArray(preloaded.replacements) && (preloaded.replacements.length > 0 || (Number(product?.stockRepl) || 0) <= 0)) {
+      renderDetails(product, preloaded, cardUrlResolver);
+      return;
+    }
+    const productId = product?.id || product?.productId || "";
+    if (!productId) {
+      renderDetails(product, preloaded || { original: 0, replacements: [] }, cardUrlResolver);
+      return;
+    }
+    body.replaceChildren(node("p", "Загружаем список замен…", "dg-stock-repl-popover__empty"));
+    reposition();
+    const loader = typeof loadDetails === "function" ? loadDetails : fetchStockDetailsByProductId;
+    const loaded = await loader(productId);
+    if (seq !== loadSeq || anchor !== button || panel.hidden) return;
+    if (loaded && product && typeof product === "object") product.stockDetails = loaded;
+    renderDetails(product, loaded || preloaded || { original: 0, replacements: [] }, cardUrlResolver);
+  };
+
+  panel.addEventListener("pointerenter", () => {
+    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+  });
+  panel.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse" && !pinned && anchor) {
+      if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = setTimeout(() => {
+        hoverCloseTimer = null;
+        if (!pinned) close(false);
+      }, 220);
+    }
+  });
+  closeBtn.addEventListener("click", (e) => { e.stopPropagation(); close(true); });
+
+  const onDocClick = (event) => {
+    if (!anchor || panel.hidden) return;
+    if (panel.contains(event.target) || anchor.contains(event.target)) return;
+    close(false);
+  };
+  const onDocKeyDown = (event) => {
+    if (anchor && !panel.hidden && event.key === "Escape") {
+      event.preventDefault();
+      close(true);
+    }
+  };
+  document.addEventListener("click", onDocClick);
+  document.addEventListener("keydown", onDocKeyDown);
+  window.addEventListener("scroll", reposition, { capture: true, passive: true });
+  window.addEventListener("resize", reposition);
+
+  return {
+    id,
+    el: panel,
+    open(button, product, cardUrlResolver) {
+      void openInternal(button, product, product?.quantity ?? product?.stock, cardUrlResolver, true);
+    },
+    openStock(button, product, total, _event, cardUrlResolver) {
+      void openInternal(button, product, total, cardUrlResolver, true);
+    },
+    scheduleHoverStock(button, product, total, cardUrlResolver) {
+      if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+      if (anchor === button && !panel.hidden) return;
+      if (hoverOpenTimer) clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = setTimeout(() => {
+        hoverOpenTimer = null;
+        if (!button.isConnected) return;
+        void openInternal(button, product, total, cardUrlResolver, false);
+      }, 180);
+    },
+    scheduleHoverClose() {
+      if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = null; }
+      if (pinned || !anchor) return;
+      if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = setTimeout(() => {
+        hoverCloseTimer = null;
+        if (!pinned) close(false);
+      }, 220);
+    },
+    close,
+    destroy() {
+      close(false);
+      document.removeEventListener("click", onDocClick);
+      document.removeEventListener("keydown", onDocKeyDown);
+      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("resize", reposition);
+      panel.remove();
+    },
+  };
+}
+
+/**
+ * Unified interactive trigger button for a replacement stock number ("З") inside any table cell.
+ */
+export function createStockReplacementTrigger({
+  product,
+  total,
+  replacement,
+  popover,
+  cardUrl = null,
+  className = "dg-stock-repl-trigger",
+} = {}) {
+  const replText = qtyFmt.format(Number(replacement) || 0);
+  const btn = node("button", replText, className);
+  btn.type = "button";
+  btn.title = `Свободный остаток замен: ${replText} — наведите или нажмите для просмотра`;
+  btn.setAttribute("aria-label", `Остаток замен ${replText}. ${product?.name || ""}`);
+  btn.setAttribute("aria-haspopup", "dialog");
+  btn.setAttribute("aria-expanded", "false");
+  if (popover?.id) btn.setAttribute("aria-controls", popover.id);
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    popover?.openStock?.(btn, product, total, event, cardUrl);
+  });
+  btn.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "mouse") {
+      popover?.scheduleHoverStock?.(btn, product, total, cardUrl);
+    }
+  });
+  btn.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse") {
+      popover?.scheduleHoverClose?.();
+    }
+  });
+  return btn;
 }

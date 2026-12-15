@@ -598,7 +598,13 @@ button.cart-item-article.is-copied .cart-item-article__icon--done { display: blo
 .cart-status:empty { display: none; }
 .cart-footer { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; border-top: 1px solid var(--line); background: var(--surface); }
 .cart-footer__summary { display: grid; grid-template-columns: max-content minmax(0, 260px); gap: 4px 32px; }
-.cart-copy-order-wrap { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 4px; }
+.cart-copy-order-wrap { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; flex-direction: column; align-items: flex-end; gap: 4px; }
+.cart-copy-order-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+.cart-modal .btn.cart-import-order { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 7px; font-size: 13px; font-weight: 700; white-space: nowrap; max-width: 100%; }
+.cart-modal .btn.cart-import-order[hidden],
+.cart-modal .btn.cart-import-order-all[hidden] { display: none; }
+.cart-modal .btn.cart-import-order.cart-copy-order-unavailable,
+.cart-modal .btn.cart-import-order-all.cart-copy-order-unavailable { opacity: .55; }
 .cart-modal .btn.cart-copy-order { display: grid; flex: 0 0 auto; place-items: center; width: 40px; min-height: 40px; padding: 0; border-radius: 7px; }
 .cart-copy-order img { display: block; object-fit: contain; }
 .cart-modal .cart-copy-order-unavailable { cursor: help; border-style: dashed; }
@@ -608,9 +614,11 @@ button.cart-item-article.is-copied .cart-item-article__icon--done { display: blo
 .cart-copy-order-imported img { filter: grayscale(1); opacity: .45; }
 .cart-copy-order-note { font-size: 11px; line-height: 1.25; color: #64748b; text-align: right; }
 .cart-copy-order-note[hidden] { display: none; }
-.cart-order-receipt__bulk { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid #b5dac5; }
+.cart-order-receipt__bulk { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid #b5dac5; }
+.cart-order-receipt__bulk-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cart-order-receipt__bulk .cart-copy-order-note { text-align: left; }
-.cart-modal .btn.cart-copy-order-all { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; border-radius: 7px; font-weight: 700; }
+.cart-modal .btn.cart-copy-order-all,
+.cart-modal .btn.cart-import-order-all { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; border-radius: 7px; font-weight: 700; }
 .cart-footer span { display: block; color: var(--muted); font-size: 12px; }
 .cart-footer strong { display: block; margin: 0; font-size: 23px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .cart-order-confirm { width: min(1040px, calc(100vw - 24px)); border: 3px solid transparent; }
@@ -634,7 +642,7 @@ button.cart-item-article.is-copied .cart-item-article__icon--done { display: blo
 :is(.cart-partkom-receipt, .cart-forum-receipt, .cart-rossko-receipt, .cart-armtek-receipt, .cart-autopiter-receipt):first-child { padding-top: 0; border-top: 0; }
 :is(.cart-partkom-receipt, .cart-forum-receipt, .cart-rossko-receipt, .cart-armtek-receipt, .cart-autopiter-receipt):last-child { padding-bottom: 0; }
 :is(.cart-partkom-receipt, .cart-forum-receipt, .cart-rossko-receipt, .cart-armtek-receipt, .cart-autopiter-receipt) h4 { margin: 0 0 10px; overflow-wrap: anywhere; font-size: 15px; }
-.cart-supplier-receipt__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.cart-supplier-receipt__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .cart-supplier-receipt__heading h4 { min-width: 0; margin: 0; }
 :is(.cart-partkom-receipt, .cart-forum-receipt, .cart-rossko-receipt, .cart-armtek-receipt, .cart-autopiter-receipt) dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 7px 12px; margin: 0; font-size: 13px; }
 :is(.cart-partkom-receipt, .cart-forum-receipt, .cart-rossko-receipt, .cart-armtek-receipt, .cart-autopiter-receipt) dt { color: var(--muted); }
@@ -5449,6 +5457,18 @@ th[aria-sort="descending"] .analogs-sort span::after {
 .cart-in-cart-badge {
   display: block;
   margin-left: auto;
+}
+
+.nomenclature-cart-badge--replacement,
+.product-card-cart-badge--replacement {
+  color: #0369a1;
+  background: #e0f2fe;
+  border-color: rgba(2, 132, 199, 0.35);
+}
+
+.nomenclature-cart-badge--replacement::before,
+.product-card-cart-badge--replacement::before {
+  background: #0284c7;
 }
 
 .cart-in-cart-badge[hidden],

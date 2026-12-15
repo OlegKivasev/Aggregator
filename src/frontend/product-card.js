@@ -20,7 +20,7 @@ import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
-import { getCartQuantityForNomenclature } from "./cart-ui.js?v=history-search-1";
+import { getCartStatusForNomenclature } from "./cart-ui.js?v=history-search-1";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -395,11 +395,34 @@ function createView() {
   const syncCartBadge = (page) => {
     const article = page?.cardData?.article || page?.initialArticle || "";
     const name = page?.cardData?.name || page?.title || "";
-    const qty = article ? getCartQuantityForNomenclature(article, name) : 0;
-    const inCart = qty > 0;
-    cartStatusBadge.hidden = !inCart;
-    cartStatusBadge.textContent = inCart ? `В корзине: ${quantity.format(qty)} шт.` : "";
-    cartStatusBadge.title = inCart ? `Товар добавлен в корзину: ${quantity.format(qty)} шт.` : "";
+    const brand = page?.cardData?.brand || "";
+    const { directQty, replacementQty, replacementMatches } = article || page?.cardData?.replacements?.length
+      ? getCartStatusForNomenclature({
+        article,
+        name,
+        brand,
+        replacements: page?.cardData?.replacements,
+        stockDetails: page?.cardData?.stockDetails,
+      })
+      : { directQty: 0, replacementQty: 0, replacementMatches: [] };
+    const inCart = directQty > 0;
+    const replacementInCart = !inCart && replacementQty > 0;
+    cartStatusBadge.classList.toggle("product-card-cart-badge--replacement", replacementInCart);
+    cartStatusBadge.hidden = !inCart && !replacementInCart;
+    if (inCart) {
+      cartStatusBadge.textContent = `В корзине: ${quantity.format(directQty)} шт.`;
+      const extra = replacementQty > 0 ? ` • Замена в корзине: ${quantity.format(replacementQty)} шт.` : "";
+      cartStatusBadge.title = `Товар добавлен в корзину: ${quantity.format(directQty)} шт.${extra}`;
+    } else if (replacementInCart) {
+      cartStatusBadge.textContent = `Замена в корзине: ${quantity.format(replacementQty)} шт.`;
+      const details = replacementMatches
+        .map((m) => `${m.name || m.article}${m.name && m.article ? ` (${m.article})` : ""} — ${quantity.format(m.quantity)} шт.`)
+        .join("; ");
+      cartStatusBadge.title = details ? `В корзине взаимозаменяемый товар: ${details}` : `В корзине взаимозаменяемый товар: ${quantity.format(replacementQty)} шт.`;
+    } else {
+      cartStatusBadge.textContent = "";
+      cartStatusBadge.title = "";
+    }
   };
   document.addEventListener("aggregator-cart-changed", () => {
     if (current) syncCartBadge(current);

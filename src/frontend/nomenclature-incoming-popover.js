@@ -79,10 +79,20 @@ export function createIncomingPopover(container, id, renderButton, productUrl) {
   let endpoint;
   let cardUrl;
   let frame;
+  let pinned = false;
+  let hoverOpenTimer = null;
+  let hoverCloseTimer = null;
+
+  const clearHoverTimers = () => {
+    if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = null; }
+    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+  };
 
   const close = (restoreFocus = false) => {
+    clearHoverTimers();
     request?.abort();
     request = undefined;
+    pinned = false;
     if (!anchor) return;
     anchor.setAttribute("aria-expanded", "false");
     const previousAnchor = anchor;
@@ -153,24 +163,45 @@ export function createIncomingPopover(container, id, renderButton, productUrl) {
       if (request === current) { request = undefined; reposition(); }
     }
   };
-  const begin = (button, event) => {
-    if (button === anchor) { close(true); return false; }
+  const begin = (button, event, { pin = true } = {}) => {
+    clearHoverTimers();
+    if (button === anchor) {
+      if (pin && !pinned) {
+        pinned = true;
+        return false;
+      }
+      close(pin);
+      return false;
+    }
     close();
     anchor = button;
+    pinned = pin;
     const rect = button.getBoundingClientRect();
-    position = event.detail && rect.width && rect.height ? {
+    position = event?.detail && rect.width && rect.height ? {
       x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
       y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
     } : { x: 0.5, y: 1 };
     return true;
   };
-  const show = () => {
+  const show = ({ focusTitle = true } = {}) => {
     panel.hidden = false;
     content.scrollTop = 0;
     anchor.setAttribute("aria-expanded", "true");
-    title.focus({ preventScroll: true });
+    if (focusTitle) title.focus({ preventScroll: true });
     reposition();
   };
+  panel.addEventListener("pointerenter", () => {
+    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+  });
+  panel.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse" && !pinned && anchor) {
+      if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = setTimeout(() => {
+        hoverCloseTimer = null;
+        if (!pinned) close(false);
+      }, 220);
+    }
+  });
   closeButton.addEventListener("click", () => close(true));
   more.addEventListener("click", load);
   document.addEventListener("click", (event) => {
@@ -182,10 +213,21 @@ export function createIncomingPopover(container, id, renderButton, productUrl) {
   });
   window.addEventListener("scroll", reposition, { capture: true, passive: true });
   window.addEventListener("resize", reposition);
+  const openStockInternal = (button, product, total, event, link, pin) => {
+    if (!begin(button, event, { pin })) return;
+    title.textContent = "Остаток с учётом заказов";
+    subtitle.textContent = "Всего " + amount.format(total);
+    closeButton.setAttribute("aria-label", "Закрыть расшифровку остатка");
+    list.hidden = status.hidden = more.hidden = true;
+    stockGroups.hidden = false;
+    cardUrl = link;
+    renderStockGroups(stockGroups, product, product.stockDetails, renderProduct);
+    show({ focusTitle: pin });
+  };
   return {
     id,
     open(button, product, event, source = "/api/nomenclature/incoming", link = productUrl) {
-      if (!begin(button, event)) return;
+      if (!begin(button, event, { pin: true })) return;
       endpoint = source;
       cardUrl = link;
       const side = button.dataset.incomingSide;
@@ -196,19 +238,30 @@ export function createIncomingPopover(container, id, renderButton, productUrl) {
       list.replaceChildren();
       list.hidden = status.hidden = false;
       stockGroups.hidden = true;
-      show();
+      show({ focusTitle: true });
       void load();
     },
     openStock(button, product, total, event, link = productUrl) {
-      if (!begin(button, event)) return;
-      title.textContent = "Остаток с учётом заказов";
-      subtitle.textContent = "Всего " + amount.format(total);
-      closeButton.setAttribute("aria-label", "Закрыть расшифровку остатка");
-      list.hidden = status.hidden = more.hidden = true;
-      stockGroups.hidden = false;
-      cardUrl = link;
-      renderStockGroups(stockGroups, product, product.stockDetails, renderProduct);
-      show();
+      openStockInternal(button, product, total, event, link, true);
+    },
+    scheduleHoverStock(button, product, total, link = productUrl) {
+      if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+      if (anchor === button && !panel.hidden) return;
+      if (hoverOpenTimer) clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = setTimeout(() => {
+        hoverOpenTimer = null;
+        if (!button.isConnected) return;
+        openStockInternal(button, product, total, null, link, false);
+      }, 180);
+    },
+    scheduleHoverClose() {
+      if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = null; }
+      if (pinned || !anchor) return;
+      if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = setTimeout(() => {
+        hoverCloseTimer = null;
+        if (!pinned) close(false);
+      }, 220);
     },
     close,
     reposition,

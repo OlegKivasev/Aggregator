@@ -14,6 +14,7 @@ import {
   createTableActionButton, createClipboardButtons, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
+  createStockReplacementsPopover, createStockReplacementTrigger,
 } from "./onec-ui-kit.js?v=dg-kit-14";
 
 function button(label, action, primary = false) {
@@ -832,7 +833,11 @@ export function bootstrapReceipts(section) {
     addFact("Организация", item.organization);
     addFact("Сумма", `${money.format(item.total)} ₽`, "dg-inspector__sum");
     if (item.posted && !item.deletionMark) {
-      addFact("Цены", item.pricesSet === false ? "Не установлены" : "Установлены", item.pricesSet === false ? "dg-inspector__price-warn" : "dg-inspector__price-ok");
+      if (item.needsPrices === false) {
+        addFact("Цены", "Не требуются (под заказ)", "dg-inspector__price-ok");
+      } else {
+        addFact("Цены", item.pricesSet === false ? "Не установлены" : "Установлены", item.pricesSet === false ? "dg-inspector__price-warn" : "dg-inspector__price-ok");
+      }
     }
 
     const openBtn = node("button", "Открыть накладную", "dg-btn dg-btn--outline dg-inspector__open");
@@ -840,7 +845,7 @@ export function bootstrapReceipts(section) {
     openBtn.onclick = () => load(false, item.id);
 
     frag.append(head, dl, openBtn);
-    if (item.posted && !item.deletionMark && item.pricesSet === false) {
+    if (item.posted && !item.deletionMark && item.pricesSet === false && item.needsPrices !== false) {
       const setPricesBtn = node("button", "Установить цены", "dg-btn dg-btn--warn dg-inspector__open");
       setPricesBtn.type = "button";
       setPricesBtn.onclick = () => { void startPriceSettingFromReceipt(item.id); };
@@ -1846,8 +1851,16 @@ export function bootstrapReceipts(section) {
       priceAlertBtn,
     );
 
+    const receiptStockPopover = createStockReplacementsPopover({
+      id: `dg-receipt-stock-popover-${Math.random().toString(36).slice(2, 8)}`,
+    });
+
     const syncReceiptPriceBanner = () => {
-      const showWarn = Boolean(saved.documentId && model.posted && model.editable && model.pricesSet === false);
+      const goodsRows = model.rows.filter((r) => !r.service);
+      const hasShopGoods = model.needsPrices === false
+        ? false
+        : goodsRows.some((r) => !String(r.buyer || "").trim() && !r.buyerOrderId);
+      const showWarn = Boolean(saved.documentId && model.posted && model.editable && model.pricesSet === false && hasShopGoods);
       priceAlertBar.hidden = !showWarn;
       if (saved.documentId && model.priceDocId) {
         priceStatusChip.hidden = false;
@@ -3108,8 +3121,19 @@ export function bootstrapReceipts(section) {
           cRepl.className = "dg-ed-stock-z dg-align-right";
           const replVal = Number(row.stockRepl) || 0;
           if (replVal > 0) {
-            cRepl.textContent = qtyFmt.format(replVal);
-            cRepl.title = `Свободный остаток аналогов (замен): ${qtyFmt.format(replVal)}`;
+            cRepl.append(createStockReplacementTrigger({
+              product: {
+                id: row.productId,
+                name: row.name,
+                article: row.article,
+                stockRepl: replVal,
+                stockDetails: row.stockDetails || null,
+              },
+              total: origVal + replVal,
+              replacement: replVal,
+              popover: receiptStockPopover,
+              cardUrl: catalogueUrl,
+            }));
           }
         }
 
@@ -3427,7 +3451,7 @@ export function bootstrapReceipts(section) {
         };
       },
       activate: () => { armScanner(); attachEditorShortcuts(); },
-      deactivate: () => { disarmScanner(); detachEditorShortcuts(); },
+      deactivate: () => { disarmScanner(); detachEditorShortcuts(); receiptStockPopover.close(); },
       onPriceDocSaved: (pDoc) => {
         if (!pDoc) return;
         model.priceDocId = pDoc.priceDocId || model.priceDocId;
@@ -3439,6 +3463,7 @@ export function bootstrapReceipts(section) {
       destroy: () => {
         disarmScanner();
         detachEditorShortcuts();
+        receiptStockPopover.destroy();
         clearTimeout(lastScannedTimer);
         if (!lockHandedOff) lockSession?.release();
       },
@@ -3579,11 +3604,12 @@ export function bootstrapReceipts(section) {
           }
           const listItem = loadedItems.find(x => x.id === receiptId);
           if (listItem) {
-            listItem.pricesSet = hasPostedPrices;
+            const effectivePricesSet = listItem.needsPrices === false ? true : hasPostedPrices;
+            listItem.pricesSet = effectivePricesSet;
             const listRow = rowById.get(receiptId);
             if (listRow) {
               const existingBadge = listRow.querySelector(".dg-price-warn-badge");
-              if (hasPostedPrices) existingBadge?.remove();
+              if (effectivePricesSet) existingBadge?.remove();
               else if (!existingBadge && listItem.posted && !listItem.deletionMark) {
                 const partyTd = listRow.querySelector('[data-dg-cell="party"]');
                 if (partyTd) {

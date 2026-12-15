@@ -1,6 +1,6 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
-import { getCartQuantityForNomenclature } from "./cart-ui.js?v=history-search-1";
+import { getCartStatusForNomenclature } from "./cart-ui.js?v=history-search-1";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
@@ -295,12 +295,27 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   const updateRowCartBadge = (row, product) => {
     const badge = row.querySelector(".nomenclature-cart-badge");
     if (!badge || !product) return;
-    const qty = getCartQuantityForNomenclature(product.article, product.name);
-    const inCart = qty > 0;
+    const { directQty, replacementQty, replacementMatches } = getCartStatusForNomenclature(product);
+    const inCart = directQty > 0;
+    const replacementInCart = !inCart && replacementQty > 0;
     row.classList.toggle("is-in-cart", inCart);
-    badge.hidden = !inCart;
-    badge.textContent = inCart ? `В корзине: ${numberFormat.format(qty)} шт.` : "";
-    badge.title = inCart ? `Товар добавлен в корзину: ${numberFormat.format(qty)} шт.` : "";
+    row.classList.toggle("is-replacement-in-cart", replacementInCart);
+    badge.classList.toggle("nomenclature-cart-badge--replacement", replacementInCart);
+    badge.hidden = !inCart && !replacementInCart;
+    if (inCart) {
+      badge.textContent = `В корзине: ${numberFormat.format(directQty)} шт.`;
+      const extra = replacementQty > 0 ? ` • Замена в корзине: ${numberFormat.format(replacementQty)} шт.` : "";
+      badge.title = `Товар добавлен в корзину: ${numberFormat.format(directQty)} шт.${extra}`;
+    } else if (replacementInCart) {
+      badge.textContent = `Замена в корзине: ${numberFormat.format(replacementQty)} шт.`;
+      const details = replacementMatches
+        .map((m) => `${m.name || m.article}${m.name && m.article ? ` (${m.article})` : ""} — ${numberFormat.format(m.quantity)} шт.`)
+        .join("; ");
+      badge.title = details ? `В корзине взаимозаменяемый товар: ${details}` : `В корзине взаимозаменяемый товар: ${numberFormat.format(replacementQty)} шт.`;
+    } else {
+      badge.textContent = "";
+      badge.title = "";
+    }
   };
   document.addEventListener("aggregator-cart-changed", () => {
     for (const elements of rendered.values()) {

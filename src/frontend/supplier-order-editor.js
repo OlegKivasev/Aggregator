@@ -6,7 +6,7 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
-import { stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
@@ -804,6 +804,13 @@ export function createSupplierOrderTab({
     });
     goodsTableEl = built.tableEl;
     goodsTbody = built.tbody;
+    const stockTh = goodsTableEl.querySelector('th[data-dg-col="stock"]');
+    if (stockTh) {
+      const sortBtn = stockTh.querySelector(".dg-th-sort-btn");
+      if (sortBtn) {
+        sortBtn.replaceChildren(stockColumnHeader("Остаток"));
+      }
+    }
     editorScroll.replaceChildren(goodsTableEl);
     wireTableDelegation();
   }
@@ -1337,7 +1344,7 @@ export function createSupplierOrderTab({
         const stockTd = node("td", undefined, "dg-align-center");
         stockTd.dataset.edCol = "stock";
         stockTd.append(stockQuantity(
-          { name: row.name, article: row.article, stockDetails: row.stockDetails },
+          { id: row.productId, name: row.name, article: row.article, stockDetails: row.stockDetails },
           row.stock,
           stockPopover,
           undefined,

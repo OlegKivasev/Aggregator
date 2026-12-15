@@ -18,7 +18,8 @@ export const stockPageSize = 100;
 export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
-export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; stockColor?: string; oilSpecs?: OilSpecs }
+export interface StockReplacementRef { id?: string; name: string; article: string; brand?: string }
+export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; replacements?: StockReplacementRef[]; stockColor?: string; oilSpecs?: OilSpecs }
 export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; repairStatus?: RepairStatusChangeResult; customers?: CustomersResult; orderEdit?: OrderEditResult }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
@@ -65,7 +66,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
   }
   const identities = new Set<string>();
   const products = data.products.map((value): StockProduct => {
-    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails", "stockColor", "oilSpecs"]);
+    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails", "replacements", "stockColor", "oilSpecs"]);
     const id = parseUuid(item.id);
     if (identities.has(id) || typeof item.name !== "string" || !item.name.trim() || item.name.length > 500
       || typeof item.article !== "string" || item.article.length > 50
@@ -110,6 +111,34 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     }
     const stockDetails = item.stockDetails === undefined ? undefined : parseStockDetails(item.stockDetails, item.quantity,
       () => { throw new NomenclatureError(400, "invalid_stock", "Некорректная расшифровка остатка."); });
+    let replacements: StockReplacementRef[] | undefined;
+    if (item.replacements !== undefined) {
+      if (!Array.isArray(item.replacements) || item.replacements.length > 200) {
+        throw new NomenclatureError(400, "invalid_stock", "Некорректный список взаимозаменяемых товаров.");
+      }
+      replacements = item.replacements.map((raw) => {
+        const entry = objectFields(raw, ["id", "name", "article", "brand"]);
+        const repId = entry.id === undefined ? undefined : parseUuid(entry.id);
+        if (typeof entry.name !== "string" || entry.name.length > 500
+          || typeof entry.article !== "string" || entry.article.length > 100
+          || /[\u0000-\u001f\u007f-\u009f]/.test(entry.name + entry.article)) {
+          throw new NomenclatureError(400, "invalid_stock", "Некорректный взаимозаменяемый товар.");
+        }
+        let repBrand: string | undefined;
+        if (entry.brand !== undefined) {
+          if (typeof entry.brand !== "string" || entry.brand.length > 150 || /[\u0000-\u001f\u007f-\u009f]/.test(entry.brand)) {
+            throw new NomenclatureError(400, "invalid_stock", "Некорректный бренд взаимозаменяемого товара.");
+          }
+          repBrand = entry.brand.trim();
+        }
+        return {
+          ...(repId === undefined ? {} : { id: repId }),
+          name: entry.name.trim(),
+          article: entry.article.trim(),
+          ...(repBrand === undefined ? {} : { brand: repBrand }),
+        };
+      });
+    }
     const stockColor = item.stockColor === undefined ? undefined
       : (typeof item.stockColor === "string" && (item.stockColor === "" || /^#[0-9a-fA-F]{6}$/.test(item.stockColor))
         ? item.stockColor
@@ -120,6 +149,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
       ...(salesCount === undefined ? {} : { salesCount }),
       ...(purchaseRecommendation === undefined ? {} : { purchaseRecommendation }),
       ...(stockDetails === undefined ? {} : { stockDetails }),
+      ...(replacements === undefined ? {} : { replacements }),
       ...(stockColor === undefined ? {} : { stockColor }),
       ...(oilSpecs === undefined ? {} : { oilSpecs }),
       ...(nameMatches === undefined ? {} : { nameMatches }),

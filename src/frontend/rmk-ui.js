@@ -1,9 +1,10 @@
 import {
+  createStockReplacementsPopover,
   dgConfirmDialog,
   money as moneyFormatter,
   playScanErrorSound,
   qtyFmt as qtyFormatter,
-} from "./onec-ui-kit.js";
+} from "./onec-ui-kit.js?v=dg-kit-14";
 const money = (v) => moneyFormatter.format(Number(v) || 0);
 const qtyFmt = (v) => qtyFormatter.format(Number(v) || 0);
 import {
@@ -252,37 +253,13 @@ export function bootstrapRmk(section) {
   const bodyEl = el("div", "rmk-body");
 
   // Единый поповер остатков/замен/аналогов (переиспользуется для каталога и глазика строки)
-  const stockPopoverEl = el("div", "rmk-stock-popover");
-  stockPopoverEl.id = "rmk-stock-popover";
-  stockPopoverEl.hidden = true;
-  document.body.append(stockPopoverEl);
-
-  const closeStockPopover = () => {
-    stockPopoverEl.hidden = true;
-  };
-
-  const stockPopoverApi = {
-    open(anchor, product) {
-      if (!product?.stockDetails) return;
-      renderStockGroups(stockPopoverEl, product, product.stockDetails, (line) => {
-        const btn = el("button", "rmk-check-item__link", line.name);
-        btn.type = "button";
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          closeStockPopover();
-          if (line.id) openProductCard({ id: line.id, name: line.name, article: line.article || "" }, btn);
-        };
-        return btn;
-      });
-      stockPopoverEl.hidden = false;
-      const rect = anchor.getBoundingClientRect();
-      const top = Math.min(window.innerHeight - 240, rect.bottom + 6);
-      const left = Math.min(window.innerWidth - 360, Math.max(8, rect.left - 80));
-      stockPopoverEl.style.top = `${Math.max(8, top)}px`;
-      stockPopoverEl.style.left = `${left}px`;
+  const stockPopoverApi = createStockReplacementsPopover({
+    id: "rmk-stock-popover",
+    onOpenProduct: (line, trigger) => {
+      if (line?.id) openProductCard({ id: line.id, name: line.name, article: line.article || "" }, trigger);
     },
-    close: closeStockPopover,
-  };
+  });
+  const closeStockPopover = () => stockPopoverApi.close();
 
   // Модальный хост для диалогов РМК
   const dialogEl = el("dialog", "rmk-dialog");
@@ -296,9 +273,6 @@ export function bootstrapRmk(section) {
   document.addEventListener("click", (e) => {
     if (!modeWrap.contains(e.target)) modeMenu.hidden = true;
     if (!moreWrap.contains(e.target)) moreMenu.hidden = true;
-    if (!stockPopoverEl.hidden && !stockPopoverEl.contains(e.target) && !e.target.closest?.(".rmk-eye-btn, .stock-split-replacement-button")) {
-      closeStockPopover();
-    }
   });
 
   // ==================== Рендер шапки и баннера ====================
@@ -631,7 +605,7 @@ export function bootstrapRmk(section) {
 
     catalogTbody = document.createElement("tbody");
     catalogTbody.addEventListener("click", (e) => {
-      if (e.target.closest(".stock-split-replacement-button")) return;
+      if (e.target.closest(".stock-details-trigger, .dg-stock-repl-trigger, .stock-split-replacement-button")) return;
       const tr = e.target.closest("tr[data-idx]");
       if (!tr) return;
       const idx = Number(tr.dataset.idx);

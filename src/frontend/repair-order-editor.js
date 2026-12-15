@@ -5145,6 +5145,17 @@ export function createOrderEditorController({
     cancelBtn.disabled = saving;
     cancelBtn.addEventListener("click", resetChanges);
 
+    const writeBtn = willPost
+      ? el("button", saving ? "Записываем…" : "Записать", "order-edit-btn order-edit-btn--ghost")
+      : null;
+    if (writeBtn) {
+      writeBtn.type = "button";
+      writeBtn.dataset.orderWriteBtn = "true";
+      writeBtn.title = "Записать документ в 1С без проведения";
+      writeBtn.disabled = saving || (isAdmin && !hasOneCUser);
+      writeBtn.addEventListener("click", () => void save({ post: false }));
+    }
+
     const submitLabel = willPost
       ? (saving ? "Проводим…" : "Провести")
       : (saving ? "Сохраняем…" : "Сохранить");
@@ -5154,7 +5165,7 @@ export function createOrderEditorController({
     saveBtn.disabled = saving || (isAdmin && !hasOneCUser);
     saveBtn.addEventListener("click", () => void save());
 
-    actions.append(cancelBtn, saveBtn);
+    actions.append(cancelBtn, ...(writeBtn ? [writeBtn] : []), saveBtn);
     row.append(info, actions);
     container.append(row);
   };

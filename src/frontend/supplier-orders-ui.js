@@ -1724,6 +1724,10 @@ export function bootstrapSupplierOrders(section, productPricing) {
     active = true;
     void openOrderTab(id);
   });
+  window.addEventListener("aggregator-supplier-orders-changed", () => {
+    orderPreviewCache.clear();
+    if (!section.hidden) void loadList();
+  });
 
   search.addEventListener("submit", (event) => {
     event.preventDefault();

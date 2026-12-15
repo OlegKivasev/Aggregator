@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
+import { parseStockDetails } from "../nomenclature/stock-details.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 
 function fail(message = "Некорректные данные документа."): never {
@@ -516,11 +517,12 @@ export function documentResult(value: unknown) {
       };
     })();
     return { ...base, hasMore: flag(data.hasMore), ...(defs ? { defaults: defs } : {}), items: entries(data.items, 50).map(entry => {
-      const x = objectFields(entry, ["id","date","number","incomingNumber","party","warehouse","organization","total","posted","deletionMark","pricesSet"]);
+      const x = objectFields(entry, ["id","date","number","incomingNumber","party","warehouse","organization","total","posted","deletionMark","pricesSet","needsPrices"]);
       return { id: parseUuid(x.id), date: date(x.date, true), number: str(x.number), incomingNumber: str(x.incomingNumber),
         party: str(x.party, 500), warehouse: str(x.warehouse), organization: str(x.organization), total: num(x.total,-1e12),
         posted: flag(x.posted), deletionMark: x.deletionMark === undefined ? false : flag(x.deletionMark),
-        pricesSet: x.pricesSet === undefined ? true : flag(x.pricesSet) };
+        pricesSet: x.pricesSet === undefined ? true : flag(x.pricesSet),
+        ...(x.needsPrices === undefined ? {} : { needsPrices: flag(x.needsPrices) }) };
     }) };
   }
   const documentId = parseUuid(data.documentId);
@@ -542,13 +544,17 @@ export function documentResult(value: unknown) {
   if (operation !== "get" && operation !== "save") fail();
   const doc = objectFields(data.document, [...receiptFields, "number", "posted", "operationName", "party", "contract", "organization",
     "warehouse", "supplierOrder", "customerOrder", "total", "vat", "vatIncluded", "vatRates", "editable",
-    "pricesSet", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted"]);
+    "pricesSet", "needsPrices", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted"]);
   const rows = entries(doc.rows, 1000).map(entry => {
     const x = objectFields(entry, [
       "name","article","line","productId","service","quantity","price","discount","sum","total","tax","rate",
-      "vatRateId","vatRateName","vatCalc","stockOrig","stockRepl","hadStockBefore",
+      "vatRateId","vatRateName","vatCalc","stockOrig","stockRepl","stockDetails","hadStockBefore",
       "buyer","buyerOrderId","buyerOrderKind","buyerOrderNumber","buyerOrderDate",
     ]);
+    const stockOrig = x.stockOrig === undefined ? undefined : num(x.stockOrig, 0, 1e12);
+    const stockRepl = x.stockRepl === undefined ? undefined : num(x.stockRepl, 0, 1e12);
+    const stockTotal = (stockOrig ?? 0) + (stockRepl ?? 0);
+    const stockDetails = x.stockDetails === undefined ? undefined : parseStockDetails(x.stockDetails, stockTotal, () => fail("Некорректная расшифровка остатка строки."));
     return {
       name: str(x.name,500), article: str(x.article), line: num(x.line,1), productId: optId(x.productId),
       service: flag(x.service), quantity: num(x.quantity,-1e9), price: num(x.price,-1e12), discount: num(x.discount,-1e6),
@@ -557,8 +563,9 @@ export function documentResult(value: unknown) {
       ...(x.vatRateId === undefined ? {} : { vatRateId: optId(x.vatRateId) }),
       ...(x.vatRateName === undefined ? {} : { vatRateName: str(x.vatRateName, 60) }),
       ...(x.vatCalc === undefined ? {} : { vatCalc: flag(x.vatCalc) }),
-      ...(x.stockOrig === undefined ? {} : { stockOrig: num(x.stockOrig, 0, 1e12) }),
-      ...(x.stockRepl === undefined ? {} : { stockRepl: num(x.stockRepl, 0, 1e12) }),
+      ...(stockOrig === undefined ? {} : { stockOrig }),
+      ...(stockRepl === undefined ? {} : { stockRepl }),
+      ...(stockDetails === undefined ? {} : { stockDetails }),
       ...(x.hadStockBefore === undefined ? {} : { hadStockBefore: flag(x.hadStockBefore) }),
       buyer: str(x.buyer,500),
       ...(x.buyerOrderId === undefined ? {} : { buyerOrderId: optId(x.buyerOrderId) }),
@@ -573,6 +580,7 @@ export function documentResult(value: unknown) {
   if (doc.priceDocId !== undefined) optId(doc.priceDocId);
   for (const key of ["posted","upd","vat","vatIncluded","editable"]) flag(doc[key]);
   if (doc.pricesSet !== undefined) flag(doc.pricesSet);
+  if (doc.needsPrices !== undefined) flag(doc.needsPrices);
   if (doc.priceDocPosted !== undefined) flag(doc.priceDocPosted);
   for (const key of ["number","incomingNumber","incomingDate","comment","operationName","party","contract","organization","warehouse","supplierOrder"]) str(doc[key],5000);
   if (doc.customerOrder !== undefined) str(doc.customerOrder, 500);

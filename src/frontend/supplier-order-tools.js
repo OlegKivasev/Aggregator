@@ -379,7 +379,8 @@ function createImportLookupPicker({
 // ============================================================================
 // 2. "Добавить из агрегатора" (1C АС_ИмпортЗаказаПоставщику on Unified UI Kit)
 // ============================================================================
-export function openImportFromAggregatorDialog({ onImported } = {}) {
+export function openImportFromAggregatorDialog({ onImported, initialOrders = null } = {}) {
+  const directMode = Array.isArray(initialOrders) && initialOrders.length > 0;
   const dialog = node("dialog", undefined, "dg-confirm-dialog dg-import-dialog");
 
   const head = node("header", undefined, "dg-confirm-dialog__head");
@@ -1116,7 +1117,7 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
     cleanupPreview();
     tabsBar.hidden = true;
     filterToolbar.hidden = true;
-    backBtn.hidden = false;
+    backBtn.hidden = directMode;
 
     if (!preparedOrders.length) {
       titleEl.textContent = "Импорт заказа поставщику";
@@ -1626,12 +1627,14 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
     throw new Error("Вставленный текст не содержит маркер заказа агрегатора.");
   }
 
-  async function runPrepare() {
+  async function runPrepare(explicitOrders = null) {
     let ordersToSend;
     try {
-      ordersToSend = activeTab === "json"
-        ? parseJsonOrders(jsonDraft.trim())
-        : [...selectedEntries.values()].filter((e) => !e.imported).map((e) => e.payload);
+      ordersToSend = Array.isArray(explicitOrders)
+        ? explicitOrders
+        : activeTab === "json"
+          ? parseJsonOrders(jsonDraft.trim())
+          : [...selectedEntries.values()].filter((e) => !e.imported).map((e) => e.payload);
     } catch (err) {
       setBanner(err.message, "error");
       return;
@@ -1686,8 +1689,21 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
       renderPreviewStep();
     } catch (error) {
       if (!ctrl.signal.aborted) {
-        setBanner(error?.message || "Не удалось подготовить импорт в 1С.", "error");
-        syncStep1Footer();
+        const errMsg = error?.message || "Не удалось подготовить импорт в 1С.";
+        setBanner(errMsg, "error");
+        if (directMode) {
+          const retryWrap = node("div", undefined, "dg-related-state is-error");
+          const retryText = node("div", errMsg);
+          const retryBtn = node("button", "Повторить", "dg-btn dg-btn--outline");
+          retryBtn.type = "button";
+          retryBtn.style.marginTop = "10px";
+          retryBtn.onclick = () => void runPrepare(initialOrders);
+          retryWrap.append(retryText, retryBtn);
+          body.replaceChildren(retryWrap);
+          primaryBtn.disabled = true;
+        } else {
+          syncStep1Footer();
+        }
       }
     } finally {
       if (pendingAbort === ctrl) pendingAbort = null;
@@ -1725,7 +1741,11 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
         })),
       }, ctrl.signal);
       if (ctrl.signal.aborted) return;
-      onImported?.({ created: res.created || [], alreadyExistedCount: res.alreadyExistedCount || 0 });
+      const detail = { created: res.created || [], alreadyExistedCount: res.alreadyExistedCount || 0 };
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("aggregator-supplier-orders-changed", { detail }));
+      }
+      onImported?.(detail);
       finish();
     } catch (error) {
       if (!ctrl.signal.aborted) {
@@ -1832,5 +1852,16 @@ export function openImportFromAggregatorDialog({ onImported } = {}) {
       }
     }
   };
-  void init();
+  if (directMode) {
+    titleEl.textContent = "Импорт заказа поставщику";
+    tabsBar.hidden = true;
+    filterToolbar.hidden = true;
+    backBtn.hidden = true;
+    primaryBtn.disabled = true;
+    primaryBtn.textContent = initialOrders.length > 1 ? `Создать и провести в 1С (${initialOrders.length})` : "Создать и провести в 1С";
+    body.replaceChildren(node("div", "Подбираем номенклатуру и готовим заказ поставщику в 1С…", "dg-related-state"));
+    void runPrepare(initialOrders);
+  } else {
+    void init();
+  }
 }

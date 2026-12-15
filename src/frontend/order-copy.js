@@ -148,6 +148,21 @@ async function copyPromiseText(textPromise) {
   }
 }
 
+function canDirectImportToSupplierOrder() {
+  const auth = typeof window !== "undefined" ? window.aggregatorAuthState : null;
+  if (!auth?.enabled) return true;
+  const user = auth.user;
+  return Boolean(user && (user.isAdmin || (Array.isArray(user.permissions) && user.permissions.includes("purchasing"))));
+}
+
+async function openDirectSupplierOrderImport(payloads, onDone) {
+  const { openImportFromAggregatorDialog } = await import("./supplier-order-tools.js?v=dg-so-direct-1");
+  openImportFromAggregatorDialog({
+    initialOrders: payloads,
+    onImported: onDone,
+  });
+}
+
 export function createOrderCopyControls(dialog) {
   const controls = new Map();
   const bulkControls = new Set();
@@ -159,8 +174,32 @@ export function createOrderCopyControls(dialog) {
   let pendingCheckScheduled = false;
   let pendingIdentityPromises = [];
 
+  const syncDirectButton = (btn, { isImported, reason, title, label } = {}) => {
+    if (!btn) return;
+    const allowed = canDirectImportToSupplierOrder();
+    btn.hidden = !allowed;
+    if (!allowed) return;
+    if (label !== undefined) btn.textContent = label;
+    if (isImported) {
+      btn.disabled = true;
+      btn.setAttribute("aria-disabled", "true");
+      btn.classList.add("cart-copy-order-imported");
+      btn.classList.remove("cart-copy-order-unavailable");
+      btn.title = alreadyImportedMessage;
+      btn.setAttribute("aria-description", alreadyImportedMessage);
+      return;
+    }
+    btn.classList.remove("cart-copy-order-imported");
+    btn.disabled = false;
+    btn.setAttribute("aria-disabled", String(Boolean(reason)));
+    btn.classList.toggle("cart-copy-order-unavailable", Boolean(reason));
+    btn.title = reason || title;
+    if (reason) btn.setAttribute("aria-description", reason);
+    else btn.removeAttribute("aria-description");
+  };
+
   const updateControl = (entry) => {
-    const { button, note, supplier, issue, orderId } = entry;
+    const { button, importButton, note, supplier, issue, orderId } = entry;
     const isImported = Boolean(orderId && importedIds.has(orderId));
     if (isImported) {
       button.disabled = true;
@@ -169,6 +208,7 @@ export function createOrderCopyControls(dialog) {
       button.classList.remove("cart-copy-order-unavailable");
       button.title = alreadyImportedMessage;
       button.setAttribute("aria-description", alreadyImportedMessage);
+      syncDirectButton(importButton, { isImported: true });
       note.hidden = false;
       return;
     }
@@ -181,10 +221,11 @@ export function createOrderCopyControls(dialog) {
     button.title = reason || "Скопировать заказ в 1С";
     if (reason) button.setAttribute("aria-description", reason);
     else button.removeAttribute("aria-description");
+    syncDirectButton(importButton, { isImported: false, reason, title: "Сформировать заказ поставщику в 1С" });
   };
 
   const updateBulkControl = (bulk) => {
-    const { button, note, items } = bulk;
+    const { button, importButton, note, items } = bulk;
     const total = items.length;
     const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId)));
     if (!remaining.length) {
@@ -195,6 +236,7 @@ export function createOrderCopyControls(dialog) {
       button.classList.remove("cart-copy-order-unavailable");
       button.title = alreadyImportedMessage;
       button.setAttribute("aria-description", alreadyImportedMessage);
+      syncDirectButton(importButton, { isImported: true, label: "В заказ поставщику" });
       note.hidden = false;
       return;
     }
@@ -203,6 +245,9 @@ export function createOrderCopyControls(dialog) {
     button.textContent = remaining.length === total
       ? `Скопировать все заказы в 1С (${total})`
       : `Скопировать оставшиеся заказы в 1С (${remaining.length} из ${total})`;
+    const importLabel = remaining.length === total
+      ? `В заказ поставщику (${total})`
+      : `В заказ поставщику (${remaining.length} из ${total})`;
     let reason = "";
     for (const item of remaining) {
       reason = item.issue || (!ids?.[item.supplier] ? streamIssue || missingCounterparty : "");
@@ -214,6 +259,7 @@ export function createOrderCopyControls(dialog) {
     button.title = reason || "Скопировать все заказы в 1С";
     if (reason) button.setAttribute("aria-description", reason);
     else button.removeAttribute("aria-description");
+    syncDirectButton(importButton, { isImported: false, reason, title: "Перейти к автозаполнению заказа поставщику в 1С", label: importLabel });
   };
 
   const updateAll = () => {
@@ -323,6 +369,8 @@ export function createOrderCopyControls(dialog) {
     add(order, supplier, { shownItemsOnly = false, issue = orderCopyIssue(order, supplier) } = {}) {
       const wrap = document.createElement("div");
       wrap.className = "cart-copy-order-wrap";
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "cart-copy-order-actions";
       const button = document.createElement("button");
       button.type = "button";
       button.className = "btn btn-light cart-copy-order";
@@ -332,13 +380,19 @@ export function createOrderCopyControls(dialog) {
       icon.alt = "";
       icon.width = icon.height = 22;
       button.append(icon);
+      const importButton = document.createElement("button");
+      importButton.type = "button";
+      importButton.className = "btn btn-primary cart-import-order";
+      importButton.textContent = "В заказ поставщику";
+      importButton.setAttribute("aria-label", `Сформировать заказ поставщику в 1С для заказа ${order.number}`);
+      actionsRow.append(button, importButton);
       const note = document.createElement("span");
       note.className = "cart-copy-order-note";
       note.textContent = alreadyImportedMessage;
       note.hidden = true;
-      wrap.append(button, note);
+      wrap.append(actionsRow, note);
 
-      const entry = { button, note, order, supplier, issue, orderId: null };
+      const entry = { button, importButton, note, order, supplier, issue, orderId: null };
       controls.set(button, entry);
       if (!issue) ensureWatching();
       registerIdentity(entry, supplier, order.number);
@@ -366,19 +420,58 @@ export function createOrderCopyControls(dialog) {
           else button.disabled = false;
         }
       });
+
+      importButton.addEventListener("click", async () => {
+        if (entry.orderId && importedIds.has(entry.orderId)) return;
+        const counterpartyId = ids?.[supplier];
+        if (issue || !counterpartyId || importButton.disabled) return;
+        const currentRevision = revision;
+        importButton.disabled = true;
+        try {
+          const payload = await orderImportPayload(order, supplier, counterpartyId);
+          await openDirectSupplierOrderImport([payload], ({ created = [], alreadyExistedCount = 0 } = {}) => {
+            if (payload.id) importedIds.add(String(payload.id).toLowerCase());
+            if (currentRevision === revision) {
+              updateAll();
+              if (dialog.open) {
+                notify ??= createCartToast(toastContainer);
+                notify(created.length
+                  ? `Заказ поставщику сформирован и проведён в 1С (${created.length}).`
+                  : alreadyExistedCount > 0
+                    ? "Заказ поставщику уже существует в 1С."
+                    : "Импорт завершён.");
+              }
+            }
+          });
+        } catch (err) {
+          if (currentRevision === revision && dialog.open) {
+            notify ??= createCartToast(toastContainer);
+            notify(err?.message || "Не удалось открыть форму заполнения заказа поставщику.", true);
+          }
+        } finally {
+          if (currentRevision === revision) updateControl(entry);
+          else importButton.disabled = false;
+        }
+      });
       return wrap;
     },
     addBulk(orderEntries) {
       const wrap = document.createElement("div");
       wrap.className = "cart-order-receipt__bulk";
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "cart-order-receipt__bulk-actions";
       const button = document.createElement("button");
       button.type = "button";
       button.className = "btn btn-light cart-copy-order-all";
+      const importButton = document.createElement("button");
+      importButton.type = "button";
+      importButton.className = "btn btn-primary cart-import-order-all";
+      actionsRow.append(button, importButton);
       const note = document.createElement("span");
       note.className = "cart-copy-order-note";
       note.textContent = alreadyImportedMessage;
       note.hidden = true;
-      wrap.append(button, note);
+      wrap.append(actionsRow, note);
 
       const items = orderEntries.map(({ order, supplier, options = {} }) => {
         const issue = options.issue ?? orderCopyIssue(order, supplier);
@@ -386,7 +479,7 @@ export function createOrderCopyControls(dialog) {
         registerIdentity(item, supplier, order.number);
         return item;
       });
-      const bulk = { button, note, items };
+      const bulk = { button, importButton, note, items };
       bulkControls.add(bulk);
       ensureWatching();
       updateBulkControl(bulk);
@@ -420,8 +513,92 @@ export function createOrderCopyControls(dialog) {
           else button.disabled = false;
         }
       });
+
+      importButton.addEventListener("click", async () => {
+        const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId)));
+        if (!remaining.length || importButton.disabled) return;
+        const ready = [];
+        for (const item of remaining) {
+          const counterpartyId = ids?.[item.supplier];
+          if (item.issue || !counterpartyId) return;
+          ready.push({ order: item.order, supplier: item.supplier, counterpartyId });
+        }
+        const currentRevision = revision;
+        importButton.disabled = true;
+        try {
+          const payloads = await Promise.all(ready.map(({ order, supplier, counterpartyId }) => orderImportPayload(order, supplier, counterpartyId)));
+          await openDirectSupplierOrderImport(payloads, ({ created = [], alreadyExistedCount = 0 } = {}) => {
+            for (const p of payloads) if (p.id) importedIds.add(String(p.id).toLowerCase());
+            if (currentRevision === revision) {
+              updateAll();
+              if (dialog.open) {
+                notify ??= createCartToast(toastContainer);
+                notify(created.length
+                  ? `Сформировано и проведено заказов поставщикам в 1С: ${created.length}.`
+                  : alreadyExistedCount > 0
+                    ? "Выбранные заказы уже существуют в 1С."
+                    : "Импорт завершён.");
+              }
+            }
+          });
+        } catch (err) {
+          if (currentRevision === revision && dialog.open) {
+            notify ??= createCartToast(toastContainer);
+            notify(err?.message || "Не удалось открыть форму заполнения заказов поставщикам.", true);
+          }
+        } finally {
+          if (currentRevision === revision) updateBulkControl(bulk);
+          else importButton.disabled = false;
+        }
+      });
       return wrap;
     },
+    async importOrders(orderEntries) {
+      if (!orderEntries.length || !canDirectImportToSupplierOrder()) return false;
+      ensureWatching();
+      const ready = [];
+      for (const { order, supplier } of orderEntries) {
+        const issue = orderCopyIssue(order, supplier);
+        if (issue) {
+          notify ??= createCartToast(toastContainer);
+          notify(`Заказ ${order.number}: ${issue}`, true);
+          return false;
+        }
+        const counterpartyId = ids?.[supplier];
+        if (!counterpartyId) {
+          notify ??= createCartToast(toastContainer);
+          notify(streamIssue || missingCounterparty, true);
+          return false;
+        }
+        ready.push({ order, supplier, counterpartyId });
+      }
+      const currentRevision = revision;
+      try {
+        const payloads = await Promise.all(ready.map(({ order, supplier, counterpartyId }) => orderImportPayload(order, supplier, counterpartyId)));
+        await openDirectSupplierOrderImport(payloads, ({ created = [], alreadyExistedCount = 0 } = {}) => {
+          for (const p of payloads) if (p.id) importedIds.add(String(p.id).toLowerCase());
+          if (currentRevision === revision) {
+            updateAll();
+            if (dialog.open) {
+              notify ??= createCartToast(toastContainer);
+              notify(created.length
+                ? `Сформировано и проведено заказов поставщикам в 1С: ${created.length}.`
+                : alreadyExistedCount > 0
+                  ? "Выбранные заказы уже существуют в 1С."
+                  : "Импорт завершён.");
+            }
+          }
+        });
+        return true;
+      } catch (err) {
+        if (currentRevision === revision && dialog.open) {
+          notify ??= createCartToast(toastContainer);
+          notify(err?.message || "Не удалось открыть форму заполнения заказа поставщику.", true);
+        }
+        return false;
+      }
+    },
+    canDirectImport: canDirectImportToSupplierOrder,
     async copyOrders(orderEntries) {
       if (!orderEntries.length) return false;
       ensureWatching();
