@@ -1649,7 +1649,7 @@ export function createCollapsibleFilterRail({
   };
 }
 
-// --- Unified Document Edit Lock (prevents concurrent edit conflicts across all documents) ---
+// --- Unified Document Presence Warning (informs about concurrent open sessions without blocking) ---
 const DOC_LOCK_HEARTBEAT_MS = 15_000;
 
 function generateLockTabId() {
@@ -1666,31 +1666,44 @@ function formatLockTime(iso) {
   return ` (с ${d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })})`;
 }
 
+function othersSignature(list) {
+  if (!Array.isArray(list) || !list.length) return "";
+  return list.map((item) => `${item?.userName || ""}|${item?.source || ""}|${item?.sameUser ? 1 : 0}|${item?.editing ? 1 : 0}|${item?.acquiredAt || ""}`).join(";");
+}
+
 /**
- * Acquires a cooperative exclusive edit lock for an existing document BEFORE entering edit mode.
- * Returns a lock session with `.owned`, `.lock`, `.retry()`, and `.release()`.
- * New unsaved documents (empty documentId) immediately return an owned no-op session.
+ * Registers non-blocking presence for an open document across Aggregator and 1C.
+ * Never blocks editing; tracks other open sessions (and their `editing` status) live via heartbeat.
+ * New unsaved documents (empty documentId) immediately return a no-op session.
  */
-export async function acquireDocumentLock({ documentType, documentId, onLockLost } = {}) {
+export async function acquireDocumentLock({ documentType, documentId, getEditing, onOthersChanged } = {}) {
   const type = String(documentType || "").trim();
   const id = String(documentId || "").trim();
   if (!type || !id) {
     return {
       owned: true,
       lock: null,
+      others: [],
+      hasOthers: false,
       tabId: "",
       isOwned: () => true,
       getLockInfo: () => null,
-      retry: async () => ({ owned: true, lock: null }),
+      getOthers: () => [],
+      setCallbacks: () => {},
+      retry: async () => ({ owned: true, lock: null, others: [], hasOthers: false }),
       release: () => {},
     };
   }
 
   const tabId = generateLockTabId();
-  let owned = false;
+  let registered = false;
   let lockInfo = null;
+  let others = [];
+  let lastOthersSig = "";
   let released = false;
   let heartbeatTimer = null;
+  let getEditingFn = typeof getEditing === "function" ? getEditing : null;
+  let onOthersChangedFn = typeof onOthersChanged === "function" ? onOthersChanged : null;
 
   const stopHeartbeat = () => {
     if (heartbeatTimer) {
@@ -1699,8 +1712,30 @@ export async function acquireDocumentLock({ documentType, documentId, onLockLost
     }
   };
 
+  const readEditingFlag = () => {
+    try {
+      return Boolean(getEditingFn?.());
+    } catch {
+      return false;
+    }
+  };
+
+  const applyOthers = (nextOthers, notify = true) => {
+    const normalized = Array.isArray(nextOthers) ? nextOthers : [];
+    const nextSig = othersSignature(normalized);
+    others = normalized;
+    if (nextSig !== lastOthersSig) {
+      lastOthersSig = nextSig;
+      if (notify) {
+        try {
+          onOthersChangedFn?.(others);
+        } catch { /* ignore listener errors */ }
+      }
+    }
+  };
+
   const sendBeaconRelease = () => {
-    if (!owned || released) return;
+    if (!registered || released) return;
     released = true;
     stopHeartbeat();
     const payload = JSON.stringify({ documentType: type, documentId: id, tabId });
@@ -1725,103 +1760,113 @@ export async function acquireDocumentLock({ documentType, documentId, onLockLost
     window.removeEventListener("beforeunload", sendBeaconRelease);
   };
 
+  const doRenew = async (notify = true) => {
+    if (released) return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
+    try {
+      const res = await fetch("/api/document-locks/renew", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          documentType: type,
+          documentId: id,
+          tabId,
+          reacquireIfFree: true,
+          editing: readEditingFlag(),
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
+      const data = await res.json().catch(() => null);
+      if (!data || released) return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
+      registered = true;
+      lockInfo = data.lock || lockInfo;
+      applyOthers(data.others, notify);
+      return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
+    } catch {
+      return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
+    }
+  };
+
   const startHeartbeat = () => {
     stopHeartbeat();
     window.addEventListener("pagehide", sendBeaconRelease);
     window.addEventListener("beforeunload", sendBeaconRelease);
-    heartbeatTimer = setInterval(async () => {
-      if (released || !owned) {
+    heartbeatTimer = setInterval(() => {
+      if (released) {
         stopHeartbeat();
         return;
       }
-      try {
-        const res = await fetch("/api/document-locks/renew", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ documentType: type, documentId: id, tabId, reacquireIfFree: true }),
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!res.ok) return;
-        const data = await res.json().catch(() => null);
-        if (typeof data?.owned !== "boolean") return;
-        if (released) return;
-        if (data?.owned) {
-          lockInfo = data.lock || lockInfo;
-        } else {
-          owned = false;
-          lockInfo = data?.lock || null;
-          stopHeartbeat();
-          detachUnload();
-          if (lockInfo) onLockLost?.(lockInfo);
-        }
-      } catch {
-        // Transient network hiccup — next heartbeat will re-check before TTL expires.
-      }
+      void doRenew(true);
     }, DOC_LOCK_HEARTBEAT_MS);
   };
 
   const doAcquire = async () => {
-    if (released) return { owned: false, lock: lockInfo };
+    if (released) return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
     try {
       const res = await fetch("/api/document-locks/acquire", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentType: type, documentId: id, tabId }),
+        body: JSON.stringify({
+          documentType: type,
+          documentId: id,
+          tabId,
+          editing: readEditingFlag(),
+        }),
         signal: AbortSignal.timeout(8_000),
       });
       if (!res.ok) {
-        owned = true;
-        lockInfo = null;
-        return { owned: true, lock: null };
+        return { owned: true, lock: null, others: [], hasOthers: false };
       }
       const data = await res.json().catch(() => null);
-      if (typeof data?.owned !== "boolean") {
-        owned = true;
-        lockInfo = null;
-        return { owned: true, lock: null };
+      if (!data) {
+        return { owned: true, lock: null, others: [], hasOthers: false };
       }
       if (released) {
-        if (data?.owned) {
-          void fetch("/api/document-locks/release", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ documentType: type, documentId: id, tabId }),
-            keepalive: true,
-          }).catch(() => {});
-        }
-        return { owned: false, lock: null };
+        void fetch("/api/document-locks/release", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ documentType: type, documentId: id, tabId }),
+          keepalive: true,
+        }).catch(() => {});
+        return { owned: true, lock: null, others: [], hasOthers: false };
       }
-      owned = Boolean(data?.owned);
-      lockInfo = data?.lock || null;
-      if (owned) startHeartbeat();
-      return { owned, lock: lockInfo };
+      registered = true;
+      lockInfo = data.lock || null;
+      applyOthers(data.others, false);
+      startHeartbeat();
+      return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
     } catch {
-      owned = true;
-      lockInfo = null;
-      return { owned: true, lock: null };
+      return { owned: true, lock: null, others: [], hasOthers: false };
     }
   };
 
   await doAcquire();
 
   const session = {
-    get owned() { return owned; },
-    get lock() { return lockInfo; },
+    get owned() { return true; },
+    get lock() { return others[0] || lockInfo; },
+    get others() { return others; },
+    get hasOthers() { return others.length > 0; },
     tabId,
-    isOwned: () => owned,
-    getLockInfo: () => lockInfo,
+    isOwned: () => true,
+    getLockInfo: () => others[0] || lockInfo,
+    getOthers: () => others,
+    setCallbacks: ({ getEditing: nextGetEditing, onOthersChanged: nextOnOthersChanged } = {}) => {
+      if (nextGetEditing !== undefined) getEditingFn = typeof nextGetEditing === "function" ? nextGetEditing : null;
+      if (nextOnOthersChanged !== undefined) onOthersChangedFn = typeof nextOnOthersChanged === "function" ? nextOnOthersChanged : null;
+    },
     retry: async () => {
-      if (released) return { owned: false, lock: lockInfo };
-      return doAcquire();
+      if (released) return { owned: true, lock: lockInfo, others, hasOthers: others.length > 0 };
+      return doRenew(true);
     },
     release: () => {
       if (released) return;
-      const wasOwned = owned;
+      const wasRegistered = registered;
       released = true;
-      owned = false;
+      registered = false;
       stopHeartbeat();
       detachUnload();
-      if (wasOwned) {
+      if (wasRegistered) {
         void fetch("/api/document-locks/release", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1835,30 +1880,63 @@ export async function acquireDocumentLock({ documentType, documentId, onLockLost
 }
 
 /**
- * Renders the standardized document edit-lock alert banner (`.dg-doc-lock-banner`).
- * Always displayed at the top of a document when another user or another tab holds the edit lock.
+ * Renders the standardized non-blocking concurrent-open warning banner (`.dg-doc-lock-banner`).
+ * Informs the user who else currently has the document open (in Aggregator or 1C) without locking the form.
  */
-export function createDocumentLockBanner({ lockInfo, documentLabel = "Документ", onRetry } = {}) {
-  const wrap = node("div", undefined, "dg-doc-lock-banner");
-  wrap.setAttribute("role", "alert");
+export function createDocumentLockBanner({ others, lockInfo, documentLabel = "Документ", onRetry } = {}) {
+  const list = Array.isArray(others) && others.length
+    ? others
+    : (lockInfo ? [lockInfo] : []);
+  const anyEditing = list.some((item) => Boolean(item?.editing));
+  const allSameUser = list.length > 0 && list.every((item) => Boolean(item?.sameUser));
+
+  const wrap = node("div", undefined, `dg-doc-lock-banner${anyEditing ? " is-editing" : ""}`);
+  wrap.setAttribute("role", "status");
 
   const iconWrap = node("span", undefined, "dg-doc-lock-banner__icon");
-  iconWrap.append(svgIcon(ICONS.lock, "dg-doc-lock-banner__svg"));
+  iconWrap.append(svgIcon(ICONS.warn, "dg-doc-lock-banner__svg"));
 
   const body = node("div", undefined, "dg-doc-lock-banner__body");
   const head = node("div", undefined, "dg-doc-lock-banner__head");
+  const titleText = anyEditing
+    ? "Документ открыт и редактируется"
+    : allSameUser
+      ? "Документ уже открыт в другом окне"
+      : "Документ открыт у другого сотрудника";
+  const pillText = anyEditing ? "Идёт редактирование" : "Внимание";
   head.append(
-    node("strong", "Редактирование заблокировано", "dg-doc-lock-banner__title"),
-    node("span", "Только чтение", "dg-doc-lock-banner__pill"),
+    node("strong", titleText, "dg-doc-lock-banner__title"),
+    node("span", pillText, "dg-doc-lock-banner__pill"),
   );
 
-  const timeSuffix = formatLockTime(lockInfo?.acquiredAt);
-  const from1C = lockInfo?.source === "1c";
-  const msgText = from1C
-    ? `${documentLabel} сейчас редактирует «${lockInfo?.userName || "пользователь"}» в 1С${timeSuffix}. Чтобы избежать конфликтов, документ открыт только для просмотра.`
-    : lockInfo?.sameUser
-      ? `Этот документ уже открыт для редактирования в другой вашей вкладке или на другом устройстве${timeSuffix}. Чтобы избежать конфликтов, копия открыта только для просмотра.`
-      : `${documentLabel} сейчас редактирует «${lockInfo?.userName || "другой сотрудник"}»${timeSuffix}. Чтобы избежать конфликтов, документ открыт только для просмотра.`;
+  let msgText = "";
+  if (list.length <= 1) {
+    const first = list[0] || {};
+    const timeSuffix = formatLockTime(first.acquiredAt);
+    const from1C = first.source === "1c";
+    const where = from1C ? " в 1С" : "";
+    if (first.sameUser) {
+      msgText = from1C
+        ? `${documentLabel} сейчас также открыт у вас в 1С${timeSuffix}. Будьте внимательны и убедитесь перед тем, как его редактировать.`
+        : `Этот документ уже открыт у вас в другой вкладке или на другом устройстве${timeSuffix}. Будьте внимательны и убедитесь перед тем, как его редактировать.`;
+    } else if (first.editing) {
+      msgText = `${documentLabel} сейчас открыт и редактируется у «${first.userName || "другого сотрудника"}»${where}${timeSuffix}. Будьте внимательны и убедитесь перед редактированием, чтобы не потерять изменения.`;
+    } else {
+      msgText = `${documentLabel} сейчас открыт у «${first.userName || "другого сотрудника"}»${where}${timeSuffix}. Будьте внимательны и убедитесь перед тем, как его редактировать.`;
+    }
+  } else {
+    const parts = list.map((item) => {
+      const name = item?.sameUser ? "вы (другое окно)" : `«${item?.userName || "сотрудник"}»`;
+      const meta = [
+        item?.source === "1c" ? "в 1С" : "в Агрегаторе",
+        item?.editing ? "редактирует" : "",
+        item?.acquiredAt ? formatLockTime(item.acquiredAt).replace(/^\s*\(|\)\s*$/g, "") : "",
+      ].filter(Boolean).join(", ");
+      return `${name} (${meta})`;
+    });
+    msgText = `${documentLabel} сейчас также открыт у: ${parts.join(", ")}. Будьте внимательны и убедитесь перед тем, как его редактировать.`;
+  }
+
   const desc = node("div", msgText, "dg-doc-lock-banner__text");
   body.append(head, desc);
 
@@ -1888,12 +1966,12 @@ export function createDocumentLockBanner({ lockInfo, documentLabel = "Докум
   return wrap;
 }
 
-/** Applies or removes the unified locked read-only visual state on any document container. */
-export function applyDocumentLockState(containerEl, locked) {
+/** Kept as compatibility helper; concurrent-open notice is non-blocking so containers stay editable. */
+export function applyDocumentLockState(containerEl, hasWarning = false) {
   if (!containerEl) return;
-  containerEl.classList.toggle("is-doc-locked", Boolean(locked));
-  if (locked) containerEl.dataset.docLocked = "true";
-  else delete containerEl.dataset.docLocked;
+  containerEl.classList.remove("is-doc-locked");
+  delete containerEl.dataset.docLocked;
+  containerEl.classList.toggle("has-doc-presence-warning", Boolean(hasWarning));
 }
 
 /**

@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 import { UserAuthService } from "../../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
 
-test("Browser E2E: UI Kit document edit lock blocks second concurrent user with banner and unlocks on retry", async () => {
+test("Browser E2E: UI Kit shows non-blocking amber warning banner for concurrent users and hides it on release", async () => {
   const dir = mkdtempSync(join(tmpdir(), "agg-doc-lock-e2e-"));
   const prevDb = process.env.GARAGE_DB_PATH;
   process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
@@ -87,73 +87,100 @@ test("Browser E2E: UI Kit document edit lock blocks second concurrent user with 
 
     const docId = randomUUID();
 
-    // User 1 acquires lock on receipt
+    // User 1 opens receipt
     const firstResult = await page1.evaluate(async (id) => {
-      const kit = await import("/onec-ui-kit.js?v=dg-kit-9");
-      const lock = await kit.acquireDocumentLock({ documentType: "receipt", documentId: id });
+      const kit = await import("/onec-ui-kit.js?v=dg-kit-15");
+      window.__user1Dirty = false;
+      const lock = await kit.acquireDocumentLock({
+        documentType: "receipt",
+        documentId: id,
+        getEditing: () => window.__user1Dirty,
+      });
       window.__testLock1 = lock;
-      return { owned: lock.owned, userName: lock.lock?.userName };
+      return { owned: lock.owned, hasOthers: lock.hasOthers, userName: lock.lock?.userName };
     }, docId);
     assert.equal(firstResult.owned, true);
+    assert.equal(firstResult.hasOthers, false);
     assert.equal(firstResult.userName, "Киреев Андрей");
 
-    // User 2 opens same receipt -> gets locked banner + read-only visual state
+    // User 2 opens same receipt -> NOT blocked (owned=true, no is-doc-locked), sees amber warning banner
     const secondResult = await page2.evaluate(async (id) => {
-      const kit = await import("/onec-ui-kit.js?v=dg-kit-9");
+      const kit = await import("/onec-ui-kit.js?v=dg-kit-15");
       const lock = await kit.acquireDocumentLock({ documentType: "receipt", documentId: id });
       window.__testLock2 = lock;
       const host = document.createElement("div");
       host.id = "lock-test-host";
       host.style.maxWidth = "860px";
       host.style.margin = "16px auto";
-      kit.applyDocumentLockState(host, !lock.owned);
-      const banner = kit.createDocumentLockBanner({
-        lockInfo: lock.lock,
-        documentLabel: "Приходная накладная",
-        onRetry: async () => {
-          const next = await lock.retry();
-          if (next.owned) {
-            kit.applyDocumentLockState(host, false);
-            banner.remove();
-            host.dataset.unlocked = "true";
-          }
-        },
-      });
-      host.append(banner);
+
+      const renderBanner = () => {
+        host.replaceChildren();
+        const others = lock.getOthers();
+        kit.applyDocumentLockState(host, others.length > 0);
+        if (!others.length) {
+          host.dataset.cleared = "true";
+          return;
+        }
+        host.append(kit.createDocumentLockBanner({
+          others,
+          documentLabel: "Приходная накладная",
+          onRetry: async () => {
+            await lock.retry();
+            renderBanner();
+          },
+        }));
+      };
+      renderBanner();
       document.body.prepend(host);
+      const banner = host.querySelector(".dg-doc-lock-banner");
       return {
         owned: lock.owned,
+        hasOthers: lock.hasOthers,
         hasLockedClass: host.classList.contains("is-doc-locked"),
-        bannerText: banner.textContent,
-        overflowX: banner.scrollWidth - banner.clientWidth,
+        bannerText: banner?.textContent || "",
+        overflowX: banner ? banner.scrollWidth - banner.clientWidth : 0,
       };
     }, docId);
 
-    assert.equal(secondResult.owned, false);
-    assert.equal(secondResult.hasLockedClass, true);
-    assert.match(secondResult.bannerText, /Редактирование заблокировано/);
-    assert.match(secondResult.bannerText, /Только чтение/);
+    assert.equal(secondResult.owned, true);
+    assert.equal(secondResult.hasOthers, true);
+    assert.equal(secondResult.hasLockedClass, false);
+    assert.match(secondResult.bannerText, /Документ открыт у другого сотрудника/);
+    assert.match(secondResult.bannerText, /Внимание/);
     assert.match(secondResult.bannerText, /Киреев Андрей/);
     assert.ok(secondResult.overflowX <= 1, `Banner horizontal overflow: ${secondResult.overflowX}px`);
 
-    // User 1 closes document -> lock released
+    // User 1 starts editing -> User 2 clicks "Проверить снова" -> sees "Идёт редактирование"
+    await page1.evaluate(async () => {
+      window.__user1Dirty = true;
+      await window.__testLock1.retry();
+    });
+    await page2.locator(".dg-doc-lock-banner__retry").click();
+    await page2.waitForFunction(() => document.querySelector(".dg-doc-lock-banner")?.classList.contains("is-editing"));
+    const editingText = await page2.locator(".dg-doc-lock-banner").textContent();
+    assert.match(editingText, /Документ открыт и редактируется/);
+    assert.match(editingText, /Идёт редактирование/);
+
+    // User 1 closes document -> presence released
     await page1.evaluate(() => {
       window.__testLock1.release();
     });
     await page1.waitForTimeout(80);
 
-    // User 2 clicks "Проверить снова" -> acquires lock, banner disappears, read-only removed
+    // User 2 clicks "Проверить снова" -> banner disappears cleanly
     await page2.locator(".dg-doc-lock-banner__retry").click();
-    await page2.waitForFunction(() => document.querySelector("#lock-test-host")?.dataset.unlocked === "true");
+    await page2.waitForFunction(() => document.querySelector("#lock-test-host")?.dataset.cleared === "true");
     const afterRetry = await page2.evaluate(() => {
       const host = document.querySelector("#lock-test-host");
       return {
         owned: window.__testLock2.isOwned(),
+        hasOthers: window.__testLock2.hasOthers,
         hasLockedClass: host.classList.contains("is-doc-locked"),
         bannerExists: Boolean(document.querySelector(".dg-doc-lock-banner")),
       };
     });
     assert.equal(afterRetry.owned, true);
+    assert.equal(afterRetry.hasOthers, false);
     assert.equal(afterRetry.hasLockedClass, false);
     assert.equal(afterRetry.bannerExists, false);
     assert.deepEqual(jsErrors, []);

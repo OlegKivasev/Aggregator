@@ -23,7 +23,7 @@ import {
   createDocumentLockBanner,
   applyDocumentLockState,
   positionFloatingDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-13";
+} from "./onec-ui-kit.js?v=dg-kit-15";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController
@@ -314,8 +314,8 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
   let extraOpen = false;
   let feedback = null; // null | { tone, text }
   let lockSession = null;
-  let lockedByOther = false;
   let activeCellEditor = null;
+  const lockBannerHost = node("div", undefined, "dg-doc-lock-host");
   const pickersToDestroy = [];
 
   const root = node("section", undefined, "dg-payment-doc-tab");
@@ -323,7 +323,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
   root.dataset.paymentKind = kind;
   root.hidden = true;
 
-  const isEditable = () => Boolean(model.editable && !model.deletionMark && !lockedByOther && !saving);
+  const isEditable = () => Boolean(model.editable && !model.deletionMark && !saving);
 
   const closeActiveCell = (commit = true) => {
     const cur = activeCellEditor;
@@ -393,24 +393,40 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     }
   };
 
+  const paintPresenceBanner = () => {
+    const others = lockSession?.getOthers?.() ?? [];
+    const hasOthers = others.length > 0;
+    applyDocumentLockState(root, hasOthers);
+    lockBannerHost.replaceChildren();
+    lockBannerHost.hidden = !hasOthers;
+    if (!hasOthers) return;
+    lockBannerHost.append(createDocumentLockBanner({
+      others,
+      documentLabel: computeTabTitle(model, documentId),
+      onRetry: async () => {
+        await lockSession?.retry();
+        paintPresenceBanner();
+      },
+    }));
+  };
+
   const acquireLockIfExisting = async () => {
     lockSession?.release();
     lockSession = null;
-    lockedByOther = false;
-    if (!documentId) return;
+    if (!documentId) {
+      paintPresenceBanner();
+      return;
+    }
     try {
       lockSession = await acquireDocumentLock({
         documentType: model.kind,
         documentId,
-        onLockLost: () => {
-          lockedByOther = true;
-          render();
-        },
+        getEditing: () => dirty,
+        onOthersChanged: () => paintPresenceBanner(),
       });
-      lockedByOther = lockSession?.owned === false;
-      render();
+      paintPresenceBanner();
     } catch {
-      lockedByOther = false;
+      paintPresenceBanner();
     }
   };
 
@@ -529,26 +545,9 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
 
     const frag = document.createDocumentFragment();
 
-    // 1. Document Lock Banner
-    if (lockedByOther && lockSession?.lock) {
-      const lockBanner = createDocumentLockBanner({
-        lockInfo: lockSession.lock,
-        documentLabel: title,
-        onRetry: async () => {
-          await acquireLockIfExisting();
-          if (!lockedByOther && documentId) {
-            try {
-              const fresh = await paymentApi({ operation: "paymentPrepare", kind: model.kind, documentId }, controller.signal);
-              version = fresh.version || version;
-              model = structuredClone(fresh.paymentDoc);
-              dirty = false;
-              render();
-            } catch { /* ignore */ }
-          }
-        },
-      });
-      frag.append(lockBanner);
-    }
+    // 1. Document Presence Warning Banner (non-blocking)
+    paintPresenceBanner();
+    frag.append(lockBannerHost);
 
     // 2. Top Command Bar (.dg-toolbar)
     const toolbar = node("div", undefined, "dg-toolbar dg-ro-toolbar");
@@ -1251,7 +1250,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     frag.append(footer);
 
     root.replaceChildren(frag);
-    applyDocumentLockState(root, lockedByOther);
+    applyDocumentLockState(root, Boolean(lockSession?.hasOthers));
   };
 
   render();

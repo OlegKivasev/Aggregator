@@ -15,7 +15,7 @@ import {
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-14";
+} from "./onec-ui-kit.js?v=dg-kit-15";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -3305,26 +3305,23 @@ export function bootstrapInventory(section) {
     function syncLockUI() {
       lockBannerEl?.remove();
       lockBannerEl = null;
-      applyDocumentLockState(root, lockedByOther);
-      saveBtn.disabled = lockedByOther || saving;
-      saveCloseBtn.disabled = lockedByOther || saving;
-      autosaveToggleBtn.disabled = lockedByOther;
-      headerBox.inert = lockedByOther;
-      tblBar.inert = lockedByOther;
-      batchBar.inert = lockedByOther;
-      if (lockedByOther) {
-        if (autosaveTimer) { clearInterval(autosaveTimer); autosaveTimer = null; }
+      const others = lockSession?.getOthers?.() ?? [];
+      const hasOthers = others.length > 0;
+      applyDocumentLockState(root, hasOthers);
+      saveBtn.disabled = saving;
+      saveCloseBtn.disabled = saving;
+      autosaveToggleBtn.disabled = false;
+      headerBox.inert = false;
+      tblBar.inert = false;
+      batchBar.inert = false;
+      if (hasOthers) {
         lockBannerEl = createDocumentLockBanner({
-          lockInfo: lockSession?.lock,
+          others,
           documentLabel: "Инвентаризация",
           onRetry: async () => {
             if (!lockSession) return;
-            const next = await lockSession.retry();
-            if (next.owned) {
-              lockedByOther = false;
-              await load(true);
-              showToast("Блокировка снята — можно редактировать.", "success", 3000);
-            }
+            await lockSession.retry();
+            syncLockUI();
           },
         });
         toolbar.after(lockBannerEl);
@@ -3349,7 +3346,11 @@ export function bootstrapInventory(section) {
         if (acquired) {
           lockSession?.release();
           lockSession = acquired;
-          lockedByOther = !acquired.owned;
+          lockedByOther = false;
+          lockSession.setCallbacks?.({
+            getEditing: () => dirty,
+            onOthersChanged: () => syncLockUI(),
+          });
         }
         doc = res.document;
         docId = res.documentId || doc.id || "";

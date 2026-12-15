@@ -22,6 +22,9 @@ function canLockDocumentType(user: AuthenticatedUser | null | undefined, documen
   if (type === "nomenclature" || type === "product") {
     return user.permissions.includes("nomenclature");
   }
+  if (type === "cashreceipt" || type === "bankreceipt") {
+    return user.permissions.includes("repairs") || user.permissions.includes("sales") || user.permissions.includes("purchasing");
+  }
   if (type === "inventory") {
     return false;
   }
@@ -140,8 +143,10 @@ export async function serveDocumentLocks(
       ? parseOptionalText(body.userName, 160, sessionUserName)
       : sessionUserName;
 
+    const editing = typeof body.editing === "boolean" ? body.editing : undefined;
+
     if (action === "/acquire") {
-      const result = manager.acquire({ documentType, documentId, tabId, userId, userName, source });
+      const result = manager.acquire({ documentType, documentId, tabId, userId, userName, source, editing });
       serveJson(response, 200, result);
       return true;
     }
@@ -154,7 +159,8 @@ export async function serveDocumentLocks(
         userId,
         userName,
         source,
-        reacquireIfFree: body.reacquireIfFree === true,
+        reacquireIfFree: body.reacquireIfFree !== false,
+        editing,
       });
       serveJson(response, 200, result);
       return true;

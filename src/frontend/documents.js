@@ -16,7 +16,7 @@ import {
   positionFloatingDropdown, createPickerCreateProductAction,
   createStockReplacementsPopover, createStockReplacementTrigger,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-14";
+} from "./onec-ui-kit.js?v=dg-kit-15";
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
@@ -1717,7 +1717,6 @@ export function bootstrapReceipts(section) {
     let tabDirty = false;
     let tabScanner = null;
     let lockHandedOff = false;
-    const lockedByOther = Boolean(lockSession && !lockSession.owned);
     const selectedRows = new Set();
     let selectedRowRef = null;
     let rowCtxActiveRow = null;
@@ -1750,9 +1749,6 @@ export function bootstrapReceipts(section) {
     };
     if (!Array.isArray(model.vatRates) || !model.vatRates.length) {
       model.vatRates = receiptDefaults?.vatRates || [];
-    }
-    if (lockedByOther) {
-      model.editable = false;
     }
     const findDefaultVatRate = () =>
       model.vatRates.find(v => !v.exempt && !v.calc && v.rate > 0)
@@ -3356,22 +3352,29 @@ export function bootstrapReceipts(section) {
     }
 
     fields.append(headerWrap, docSection, footer);
-    applyDocumentLockState(form, lockedByOther);
-    const lockBanner = lockedByOther
-      ? createDocumentLockBanner({
-          lockInfo: lockSession.lock,
-          documentLabel: "Приходная накладная",
-          onRetry: async () => {
-            const next = await lockSession.retry();
-            if (next.owned && saved.documentId) {
-              const fresh = await api(true, { operation: "get", documentId: saved.documentId });
-              lockHandedOff = true;
-              edit(fresh, "Блокировка снята — можно редактировать.", targetKey, lockSession);
-            }
-          },
-        })
-      : null;
-    form.append(commands, ...(lockBanner ? [lockBanner] : []), priceAlertBar, message, fields, rowCtxMenu);
+    const lockBannerHost = node("div", undefined, "dg-doc-lock-host");
+    const renderReceiptPresenceBanner = () => {
+      const others = lockSession?.getOthers?.() ?? [];
+      const hasOthers = others.length > 0;
+      applyDocumentLockState(form, hasOthers);
+      lockBannerHost.replaceChildren();
+      lockBannerHost.hidden = !hasOthers;
+      if (!hasOthers) return;
+      lockBannerHost.append(createDocumentLockBanner({
+        others,
+        documentLabel: "Приходная накладная",
+        onRetry: async () => {
+          await lockSession?.retry();
+          renderReceiptPresenceBanner();
+        },
+      }));
+    };
+    lockSession?.setCallbacks?.({
+      getEditing: () => tabDirty,
+      onOthersChanged: () => renderReceiptPresenceBanner(),
+    });
+    renderReceiptPresenceBanner();
+    form.append(commands, lockBannerHost, priceAlertBar, message, fields, rowCtxMenu);
     viewport.addEventListener("scroll", closeRowCtxMenu, { passive: true });
     form.oninput = form.onchange = event => {
       if (rowSearchCtrl.el.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
@@ -3982,15 +3985,14 @@ export function bootstrapReceipts(section) {
     }
 
     let lockHandedOff = false;
-    const lockedByOther = Boolean(lockSession && !lockSession.owned);
-    let tabDirty = !prepared.priceDocId && !lockedByOther;
+    let tabDirty = !prepared.priceDocId;
     const model = {
       priceDocId: prepared.priceDocId || "",
       version: prepared.version || "",
       number: pd.number || "",
       date: pd.date || localDate(),
       posted: Boolean(pd.posted),
-      editable: pd.editable !== false && !lockedByOther,
+      editable: pd.editable !== false,
       comment: pd.comment || "",
       baseReceiptId: pd.baseReceiptId || "",
       baseReceiptTitle: pd.baseReceiptTitle || "",
@@ -4561,22 +4563,29 @@ export function bootstrapReceipts(section) {
     }
 
     fields.append(headerWrap, docSection, footer);
-    applyDocumentLockState(form, lockedByOther);
-    const lockBanner = lockedByOther
-      ? createDocumentLockBanner({
-          lockInfo: lockSession.lock,
-          documentLabel: "Установка цен",
-          onRetry: async () => {
-            const next = await lockSession.retry();
-            if (next.owned && model.priceDocId) {
-              const fresh = await api(true, { operation: "pricePrepare", priceDocId: model.priceDocId, mode: "all" });
-              lockHandedOff = true;
-              openPriceSettingTab(fresh, "Блокировка снята — можно редактировать.", targetKey, lockSession);
-            }
-          },
-        })
-      : null;
-    form.append(commands, ...(lockBanner ? [lockBanner] : []), message, fields);
+    const priceLockBannerHost = node("div", undefined, "dg-doc-lock-host");
+    const renderPricePresenceBanner = () => {
+      const others = lockSession?.getOthers?.() ?? [];
+      const hasOthers = others.length > 0;
+      applyDocumentLockState(form, hasOthers);
+      priceLockBannerHost.replaceChildren();
+      priceLockBannerHost.hidden = !hasOthers;
+      if (!hasOthers) return;
+      priceLockBannerHost.append(createDocumentLockBanner({
+        others,
+        documentLabel: "Установка цен",
+        onRetry: async () => {
+          await lockSession?.retry();
+          renderPricePresenceBanner();
+        },
+      }));
+    };
+    lockSession?.setCallbacks?.({
+      getEditing: () => tabDirty,
+      onOthersChanged: () => renderPricePresenceBanner(),
+    });
+    renderPricePresenceBanner();
+    form.append(commands, priceLockBannerHost, message, fields);
     form.onsubmit = async (event) => {
       event.preventDefault();
       if (form.inert || !model.editable || !event.submitter) return;

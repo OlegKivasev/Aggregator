@@ -4790,7 +4790,15 @@ tr.is-deleted-row td {
   text-decoration: line-through;
 }
 
-/* --- Unified Document Edit Lock Banner & Read-Only State (UI Kit) --- */
+/* --- Unified Document Presence Warning Banner (non-blocking, UI Kit) --- */
+.dg-doc-lock-host {
+  flex: 0 0 auto;
+}
+
+.dg-doc-lock-host[hidden] {
+  display: none;
+}
+
 .dg-doc-lock-banner {
   flex: 0 0 auto;
   display: flex;
@@ -4798,12 +4806,18 @@ tr.is-deleted-row td {
   gap: 12px;
   margin: 8px 12px 4px;
   padding: 10px 14px;
-  border: 1px solid #fca5a5;
-  border-left: 4px solid #dc2626;
+  border: 1px solid #fcd34d;
+  border-left: 4px solid #d97706;
   border-radius: 8px;
-  background: linear-gradient(90deg, #fef2f2 0%, #fff7ed 100%);
-  color: #7f1d1d;
-  box-shadow: 0 2px 8px rgba(185, 28, 28, 0.08);
+  background: linear-gradient(90deg, #fffbeb 0%, #fefce8 100%);
+  color: #78350f;
+  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.08);
+}
+
+.dg-doc-lock-banner.is-editing {
+  border-color: #fbbf24;
+  border-left-color: #ea580c;
+  background: linear-gradient(90deg, #fff7ed 0%, #fffbeb 100%);
 }
 
 .dg-doc-lock-banner__icon {
@@ -4814,9 +4828,15 @@ tr.is-deleted-row td {
   width: 34px;
   height: 34px;
   border-radius: 8px;
-  background: #fee2e2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #b45309;
+}
+
+.dg-doc-lock-banner.is-editing .dg-doc-lock-banner__icon {
+  background: #ffedd5;
+  border-color: #fed7aa;
+  color: #c2410c;
 }
 
 .dg-doc-lock-banner__svg {
@@ -4842,7 +4862,11 @@ tr.is-deleted-row td {
 .dg-doc-lock-banner__title {
   font-size: 13.5px;
   font-weight: 700;
-  color: #991b1b;
+  color: #92400e;
+}
+
+.dg-doc-lock-banner.is-editing .dg-doc-lock-banner__title {
+  color: #9a3412;
 }
 
 .dg-doc-lock-banner__pill {
@@ -4851,9 +4875,9 @@ tr.is-deleted-row td {
   height: 20px;
   padding: 0 8px;
   border-radius: 999px;
-  border: 1px solid #f87171;
-  background: #fee2e2;
-  color: #991b1b;
+  border: 1px solid #f59e0b;
+  background: #fef3c7;
+  color: #92400e;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -4861,10 +4885,16 @@ tr.is-deleted-row td {
   white-space: nowrap;
 }
 
+.dg-doc-lock-banner.is-editing .dg-doc-lock-banner__pill {
+  border-color: #f97316;
+  background: #ffedd5;
+  color: #9a3412;
+}
+
 .dg-doc-lock-banner__text {
   font-size: 12.5px;
   line-height: 1.4;
-  color: #7c2d12;
+  color: #78350f;
 }
 
 .dg-doc-lock-banner__actions {
@@ -4875,28 +4905,15 @@ tr.is-deleted-row td {
 }
 
 .dg-doc-lock-banner__retry {
-  border-color: #f87171 !important;
+  border-color: #f59e0b !important;
   background: #ffffff !important;
-  color: #991b1b !important;
+  color: #92400e !important;
   font-weight: 600 !important;
 }
 
 .dg-doc-lock-banner__retry:hover:not(:disabled) {
-  background: #fef2f2 !important;
-  border-color: #dc2626 !important;
-}
-
-.is-doc-locked .dg-doc-toolbar,
-.is-doc-locked .dg-toolbar {
-  border-top: 2px solid #ef4444;
-}
-
-.is-doc-locked .dg-table--editor td {
-  cursor: default !important;
-}
-
-.is-doc-locked .dg-table--editor td:hover {
-  background: transparent;
+  background: #fffbeb !important;
+  border-color: #d97706 !important;
 }
 
 @media (max-width: 720px) {

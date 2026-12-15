@@ -30,7 +30,7 @@ import {
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
-} from "./onec-ui-kit.js?v=dg-kit-11";
+} from "./onec-ui-kit.js?v=dg-kit-15";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -782,7 +782,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const { card, data } = isDesktopRepair() ? projectedHeader(view) : view;
     const labels = formatOrderLabels(card, view.documentType);
     const ed = view.editor;
-    const locked = Boolean(view.lockSession && !view.lockSession.owned);
     const saving = Boolean(ed?.isSaving());
     const dirty = Boolean(ed?.isDirty());
     const posted = data?.header?.posted !== undefined ? Boolean(data.header.posted) : !card.unposted;
@@ -891,7 +890,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     // so no separate "Изменить статус" button is shown in the PC command toolbar.
     left.append(backBtn, postIcon, titleEl, ...(statusPill ? [statusPill] : []), baseWrap, relatedBtn);
 
-    if (ed?.isAdmin && !locked) {
+    if (ed?.isAdmin) {
       const postCloseBtn = createTableActionButton({
         label: saving ? "Проводим…" : "Провести и закрыть",
         variant: "primary",
@@ -2195,24 +2194,22 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const paintLockBanner = (view) => {
-    const locked = Boolean(view?.lockSession && !view.lockSession.owned);
-    applyDocumentLockState(dialog, locked);
-    if (!locked) {
+    const others = view?.lockSession?.getOthers?.() ?? [];
+    const hasOthers = others.length > 0;
+    applyDocumentLockState(dialog, hasOthers);
+    if (!hasOthers) {
       lockHost.hidden = true;
       lockHost.replaceChildren();
       return;
     }
     const label = view.documentType === "order" ? "Заказ покупателя" : "Заказ-наряд";
     const banner = createDocumentLockBanner({
-      lockInfo: view.lockSession.lock,
+      others,
       documentLabel: label,
       onRetry: async () => {
         if (!view.lockSession) return;
-        const next = await view.lockSession.retry();
-        if (next.owned && isViewAlive(view)) {
-          if (useDirectLoad(view)) await loadDirectOrder(view);
-          else await load(view);
-        }
+        await view.lockSession.retry();
+        if (current === view) paintLockBanner(view);
       },
     });
     lockHost.replaceChildren(banner);
@@ -2220,21 +2217,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const render = (view, card, data, options) => {
-    const lockedByOther = Boolean(view.lockSession && !view.lockSession.owned);
     const {
       requestId = null,
       documentType = "workOrder",
       canOpenProductCards = false,
-      canChangeStatus: rawCanChangeStatus = false,
+      canChangeStatus = false,
       canOpenCustomers = false,
-      canEditPermanent: rawCanEditPermanent = false,
-      canEditDrafts: rawCanEditDrafts = false,
+      canEditPermanent = false,
+      canEditDrafts = false,
       hasOneCUser = false,
       drafts = data.drafts ?? [],
     } = options;
-    const canChangeStatus = lockedByOther ? false : rawCanChangeStatus;
-    const canEditPermanent = lockedByOther ? false : rawCanEditPermanent;
-    const canEditDrafts = lockedByOther ? false : rawCanEditDrafts;
     view.editor?.destroy();
     view.card = card;
     view.data = data;
@@ -2357,6 +2350,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         return;
       }
       view.lockSession = lockSession;
+      lockSession.setCallbacks?.({
+        getEditing: () => Boolean(view.editor?.isDirty?.() || view.headerDraft),
+        onOthersChanged: () => { if (current === view) paintLockBanner(view); },
+      });
       if (current === view) paintLockBanner(view);
       if (response.status === 404) throw new Error("Заказ-наряд больше недоступен.");
       if (!response.ok) throw new Error((await response.json()).message);
@@ -2439,6 +2436,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         return;
       }
       view.lockSession = lockSession;
+      lockSession.setCallbacks?.({
+        getEditing: () => Boolean(view.editor?.isDirty?.() || view.headerDraft),
+        onOthersChanged: () => { if (current === view) paintLockBanner(view); },
+      });
       if (current === view) paintLockBanner(view);
       if (!response.ok) {
         throw new Error(typeof payload?.message === "string" ? payload.message

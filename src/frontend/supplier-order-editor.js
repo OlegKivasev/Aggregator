@@ -46,7 +46,7 @@ import {
   applyDocumentLockState,
   positionFloatingDropdown,
   createPickerCreateProductAction,
-} from "./onec-ui-kit.js?v=dg-kit-14";
+} from "./onec-ui-kit.js?v=dg-kit-15";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -255,7 +255,6 @@ export function createSupplierOrderTab({
     replacementCardProofs: p.replacementCardProofs || null,
   });
 
-  const lockedByOther = Boolean(lockSession && !lockSession.owned);
   const model = {
     id: initialOrder?.id || "",
     version: initialOrder?.version || "",
@@ -263,7 +262,7 @@ export function createSupplierOrderTab({
     date: initialOrder?.date || newTemplate?.date || localDate(),
     posted: Boolean(initialOrder?.posted),
     deletionMark: Boolean(initialOrder?.deletionMark),
-    editable: (initialOrder ? initialOrder.editable !== false : true) && !lockedByOther,
+    editable: initialOrder ? initialOrder.editable !== false : true,
     market: Boolean(initialOrder?.market),
     stateId: initialOrder?.stateId || newTemplate?.stateId || "",
     state: initialOrder?.state || newTemplate?.state || "В работе",
@@ -1595,20 +1594,29 @@ export function createSupplierOrderTab({
   }
 
   workBody.append(sectionTabs.el, panelToolbar, editorScroll);
-  applyDocumentLockState(form, lockedByOther);
-  const lockBanner = lockedByOther
-    ? createDocumentLockBanner({
-        lockInfo: lockSession.lock,
-        documentLabel: "Заказ поставщику",
-        onRetry: async () => {
-          const next = await lockSession.retry();
-          if (next.owned && model.id && onReloadWithLock) {
-            await onReloadWithLock(model.id, lockSession);
-          }
-        },
-      })
-    : null;
-  form.append(toolbar, ...(lockBanner ? [lockBanner] : []), feedback, headerCard, workBody, exportWrap, docFooter, rowCtx.el);
+  const lockBannerHost = node("div", undefined, "dg-doc-lock-host");
+  const renderPresenceBanner = () => {
+    const others = lockSession?.getOthers?.() ?? [];
+    const hasOthers = others.length > 0;
+    applyDocumentLockState(form, hasOthers);
+    lockBannerHost.replaceChildren();
+    lockBannerHost.hidden = !hasOthers;
+    if (!hasOthers) return;
+    lockBannerHost.append(createDocumentLockBanner({
+      others,
+      documentLabel: "Заказ поставщику",
+      onRetry: async () => {
+        await lockSession?.retry();
+        renderPresenceBanner();
+      },
+    }));
+  };
+  lockSession?.setCallbacks?.({
+    getEditing: () => tabDirty,
+    onOthersChanged: () => renderPresenceBanner(),
+  });
+  renderPresenceBanner();
+  form.append(toolbar, lockBannerHost, feedback, headerCard, workBody, exportWrap, docFooter, rowCtx.el);
 
   // --- 6. Save / Post to 1C ---
   async function saveOrder({ post = false, closeAfter = false } = {}) {
