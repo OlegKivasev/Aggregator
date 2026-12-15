@@ -5,7 +5,7 @@ import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-
 import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
-import { createContextMenu, ICONS, copyText } from "./onec-ui-kit.js?v=dg-kit-11";
+import { createContextMenu, ICONS, copyText, attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-11";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -433,6 +433,47 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     for (const chunk of chunks) chunk.height = chunk.products.length * 44;
     rebuildOffsets(); render(true);
   }).observe(rows.closest("table"));
+  const navigate = (dir) => {
+    const ids = [...productsById.keys()];
+    if (!ids.length) return;
+    const hasCur = Boolean(selectionAnchor && productsById.has(selectionAnchor));
+    const curIdx = hasCur ? ids.indexOf(selectionAnchor) : -1;
+    let nextIdx = 0;
+    if (dir === "top") nextIdx = 0;
+    else if (dir === "end") nextIdx = ids.length - 1;
+    else if (dir === "up") nextIdx = curIdx <= 0 ? 0 : curIdx - 1;
+    else if (dir === "down") nextIdx = curIdx < 0 ? 0 : Math.min(ids.length - 1, curIdx + 1);
+    const nextId = ids[nextIdx];
+    selected.clear();
+    selected.add(nextId);
+    selectionAnchor = nextId;
+    let targetRow = rows.querySelector(`tr[data-product-id="${CSS.escape(nextId)}"]`);
+    if (!targetRow) {
+      const chunkIdx = Math.floor(nextIdx / 100);
+      const origin = before.parentElement.getBoundingClientRect().top + window.scrollY;
+      const approxY = origin + (offsets[chunkIdx] || 0) + (nextIdx % 100) * 34;
+      window.scrollTo({ top: Math.max(0, approxY - 140), behavior: "instant" });
+      render(true);
+      targetRow = rows.querySelector(`tr[data-product-id="${CSS.escape(nextId)}"]`);
+    }
+    paintSelection();
+    if (targetRow) {
+      targetRow.scrollIntoView({ block: "nearest" });
+      targetRow.focus({ preventScroll: true });
+    }
+  };
+  attachPcListKeyboardNav({
+    isActive: () => rows.isConnected && !rows.closest("[hidden]") && rows.getClientRects().length > 0,
+    moveSelection: navigate,
+    openOnF2: false,
+    openSelected: () => {
+      const id = selectionAnchor && productsById.has(selectionAnchor) ? selectionAnchor : [...selected][0];
+      const product = id ? productsById.get(id) : null;
+      if (!product) return false;
+      void openProductCard(product, catalogueUrl(product));
+      return true;
+    },
+  });
   return {
     reset(price = false, query = "", salesCount = false, purchaseRecommendation = false, oilKeys = null) {
       incomingPopover.close(); showPrice = price; showSalesCount = salesCount; showPurchaseRecommendation = purchaseRecommendation;
@@ -466,26 +507,6 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       paintSelection();
     },
     sync() { render(); },
-    navigate(dir) {
-      const ids = [...productsById.keys()];
-      if (!ids.length) return;
-      const curId = selectionAnchor && productsById.has(selectionAnchor) ? selectionAnchor : ids[0];
-      const curIdx = ids.indexOf(curId);
-      let nextIdx = 0;
-      if (dir === "top") nextIdx = 0;
-      else if (dir === "end") nextIdx = ids.length - 1;
-      else if (dir === "up") nextIdx = Math.max(0, curIdx - 1);
-      else if (dir === "down") nextIdx = Math.min(ids.length - 1, curIdx + 1);
-      const nextId = ids[nextIdx];
-      selected.clear();
-      selected.add(nextId);
-      selectionAnchor = nextId;
-      const chunkIdx = Math.floor(nextIdx / 100);
-      const origin = before.parentElement.getBoundingClientRect().top + window.scrollY;
-      const approxY = origin + (offsets[chunkIdx] || 0) + (nextIdx % 100) * 34;
-      window.scrollTo({ top: Math.max(0, approxY - 140), behavior: "instant" });
-      render(true);
-      paintSelection();
-    },
+    navigate,
   };
 }

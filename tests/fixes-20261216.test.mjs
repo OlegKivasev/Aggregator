@@ -33,6 +33,11 @@ test("canonicalArticleKey and allCompactArticleKeys match full and incomplete VA
     assert.equal(k1, canonicalKey("11190-2902712-00"));
     assert.equal(canonicalKey("11196-2902712"), canonicalKey("11196-2902712-00"));
     assert.notEqual(canonicalKey("11196-2902712-00"), canonicalKey("11196-2902712-10"));
+    assert.equal(canonicalKey("'21700372407000"), canonicalKey("2170-3724070"));
+    assert.equal(canonicalKey("'21703724070"), canonicalKey("2170-3724070"));
+    assert.equal(canonicalKey("2170/3724070-00"), canonicalKey("2170-3724070"));
+    assert.equal(canonicalKey("№ 2170.3724070"), canonicalKey("2170-3724070"));
+    assert.equal(canonicalKey("W 914/2"), canonicalKey("W-914.2"));
     assert.deepEqual(new Set(allKeys("1119-2902712")), new Set([
       "11192902712",
       "111902902712",
@@ -86,6 +91,26 @@ test("cart-ui matches full/incomplete VAZ articles and detects interchangeable i
   assert.equal(replStatus.directQty, 0);
   assert.equal(replStatus.replacementQty, 3);
   assert.equal(replStatus.replacementMatches.length, 1);
+
+  // Exact screenshot regression: cart has Автоваз "'21700372407000", nomenclature has "Провод АКБ плюс 2170 | Slon" ("2170-3724070")
+  state.cartNomenclatureItems.clear();
+  state.cartNomenclatureItems.set(frontendCanonicalKey("'21700372407000"), [
+    { brandKey: "автоваз", article: "'21700372407000", brand: "Автоваз", quantity: 1 },
+  ]);
+  const sameArticleOtherBrand = getCartStatusForNomenclature({
+    article: "2170-3724070",
+    name: "Провод АКБ плюс 2170 | Slon",
+  });
+  assert.equal(sameArticleOtherBrand.directQty, 0);
+  assert.equal(sameArticleOtherBrand.replacementQty, 1);
+  assert.equal(sameArticleOtherBrand.replacementMatches[0].brand, "Автоваз");
+
+  const sameArticleSameBrand = getCartStatusForNomenclature({
+    article: "2170-3724070",
+    name: "Провод АКБ плюс 2170 | АвтоВАЗ",
+  });
+  assert.equal(sameArticleSameBrand.directQty, 1);
+  assert.equal(sameArticleSameBrand.replacementQty, 0);
 
   state.cartNomenclatureItems.clear();
 });

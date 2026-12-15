@@ -14,6 +14,7 @@ import {
   createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
+  attachPcListKeyboardNav,
 } from "./onec-ui-kit.js?v=dg-kit-14";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
@@ -949,19 +950,39 @@ export function bootstrapInventory(section) {
   }, { root: listTableWrap, rootMargin: "120px" });
   sentinelObserver.observe(listSentinel);
 
-  // Keyboard shortcuts in list view
+  // Keyboard shortcuts in list view (unified UI Kit PC navigation)
   listView.tabIndex = -1;
-  listView.addEventListener("keydown", (e) => {
-    if (e.target.closest("input, select, textarea")) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); moveListSelection(1); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); moveListSelection(-1); }
-    else if ((e.key === "Enter" || e.key === "F2") && selectedListIds.size === 1) {
-      e.preventDefault();
-      void openTab([...selectedListIds][0]);
-    } else if (e.key === "Delete" && selectedListIds.size > 0) {
-      e.preventDefault();
+  attachPcListKeyboardNav({
+    isActive: () => sectionActive && !activeTabKey && listView.isConnected && !listView.hidden && !listView.closest("[hidden]"),
+    moveSelection: (dir) => {
+      if (dir === "down") moveListSelection(1);
+      else if (dir === "up") moveListSelection(-1);
+      else if (dir === "top" && listItems.length) {
+        selectedListIds.clear();
+        selectedListIds.add(listItems[0].id);
+        lastSelectedListId = listItems[0].id;
+        syncListSelectionUI();
+        listTbody.querySelector(`tr[data-inv-id="${CSS.escape(listItems[0].id)}"]`)?.scrollIntoView({ block: "nearest" });
+      } else if (dir === "end" && listItems.length) {
+        const last = listItems[listItems.length - 1];
+        selectedListIds.clear();
+        selectedListIds.add(last.id);
+        lastSelectedListId = last.id;
+        syncListSelectionUI();
+        listTbody.querySelector(`tr[data-inv-id="${CSS.escape(last.id)}"]`)?.scrollIntoView({ block: "nearest" });
+      }
+    },
+    openSelected: () => {
+      const id = lastSelectedListId || [...selectedListIds][0];
+      if (!id) return false;
+      void openTab(id);
+      return true;
+    },
+    onDelete: () => {
+      if (!selectedListIds.size) return false;
       void runListBatchDeleteMark([...selectedListIds]);
-    }
+      return true;
+    },
   });
 
   // ===================== DOCUMENT TAB EDITOR =====================

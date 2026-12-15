@@ -149,6 +149,26 @@ export const getCartStatusForNomenclature = (product) => {
 
   let replacementQty = 0;
   const replacementMatches = [];
+
+  // Same canonical article in cart under a different brand (analog/interchangeable even if 1C has no card for that brand).
+  const ownArticleKey = canonicalArticleKey(product.article);
+  if (ownArticleKey) {
+    const sameArticleEntries = cartNomenclatureItems.get(ownArticleKey);
+    if (sameArticleEntries?.length) {
+      for (const entry of sameArticleEntries) {
+        if (seenEntries.has(entry)) continue;
+        seenEntries.add(entry);
+        replacementQty += entry.quantity;
+        replacementMatches.push({
+          name: entry.brand || "Аналог",
+          article: entry.article || String(product.article || ""),
+          brand: entry.brand || "",
+          quantity: entry.quantity,
+        });
+      }
+    }
+  }
+
   for (const rep of replacementList) {
     const matched = matchNomenclatureCartEntries(rep.article, rep.name, rep.brand, seenEntries);
     if (!matched.length) continue;

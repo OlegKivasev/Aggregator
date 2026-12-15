@@ -5,6 +5,7 @@ import {
   formatDocumentFullTitle,
   formatShortDocDate,
 } from "./customer-history-view.js?v=customers-4";
+import { attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-14";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -169,6 +170,41 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
   };
 
+  let selectedListCustomerId = "";
+  const syncCustomerSelection = () => {
+    for (const li of rowsBody.children) {
+      const btn = li.querySelector(".customers-list-item");
+      const active = li.dataset.customerId === selectedListCustomerId;
+      btn?.classList.toggle("is-selected", active);
+      btn?.setAttribute("aria-selected", String(active));
+    }
+  };
+  const isDesktopListMode = () => document.documentElement.classList.contains("desktop-workspace");
+  attachPcListKeyboardNav({
+    isActive: () => mode === "list" && section.isConnected && !section.hidden && !section.closest("[hidden]") && listItems.length > 0,
+    moveSelection: (dir) => {
+      if (!listItems.length) return;
+      const curIdx = listItems.findIndex((it) => it.id === selectedListCustomerId);
+      let nextIdx = 0;
+      if (dir === "top") nextIdx = 0;
+      else if (dir === "end") nextIdx = listItems.length - 1;
+      else if (dir === "up") nextIdx = curIdx <= 0 ? 0 : curIdx - 1;
+      else if (dir === "down") nextIdx = curIdx < 0 ? 0 : Math.min(listItems.length - 1, curIdx + 1);
+      selectedListCustomerId = listItems[nextIdx].id;
+      syncCustomerSelection();
+      const targetLi = rowsBody.querySelector(`li[data-customer-id="${CSS.escape(selectedListCustomerId)}"]`);
+      const targetBtn = targetLi?.querySelector(".customers-list-item");
+      targetLi?.scrollIntoView({ block: "nearest" });
+      targetBtn?.focus({ preventScroll: true });
+    },
+    openSelected: () => {
+      const found = listItems.find((it) => it.id === selectedListCustomerId);
+      if (!found) return false;
+      openCustomer(found.id, { fallbackName: found.name });
+      return true;
+    },
+  });
+
   const renderList = () => {
     if (listLoadingEl) listLoadingEl.hidden = true;
     if (moreLoadingEl) moreLoadingEl.hidden = true;
@@ -194,7 +230,17 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
       const rowBtn = el("button", undefined, "customers-list-item");
       rowBtn.type = "button";
-      rowBtn.addEventListener("click", () => openCustomer(item.id, { fallbackName: item.name }));
+      rowBtn.addEventListener("click", () => {
+        if (isDesktopListMode()) {
+          selectedListCustomerId = item.id;
+          syncCustomerSelection();
+          return;
+        }
+        openCustomer(item.id, { fallbackName: item.name });
+      });
+      rowBtn.addEventListener("dblclick", () => {
+        openCustomer(item.id, { fallbackName: item.name });
+      });
 
       const body = el("span", undefined, "customers-list-item__body");
       body.append(el("span", item.name || "—", "customers-list-item__name"));
@@ -215,6 +261,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
 
     rowsBody.replaceChildren(frag);
+    syncCustomerSelection();
     tableWrap.hidden = false;
     if (listLoadingEl) listLoadingEl.hidden = true;
     if (moreLoadingEl) moreLoadingEl.hidden = true;

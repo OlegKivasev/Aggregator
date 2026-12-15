@@ -30,6 +30,7 @@ import {
   createToolbarSearch,
   createCollapsibleFilterRail,
   acquireDocumentLock,
+  attachPcListKeyboardNav,
 } from "./onec-ui-kit.js?v=dg-kit-9";
 
 const endpoint = "/api/purchasing/supplier-orders";
@@ -1664,24 +1665,30 @@ export function bootstrapSupplierOrders(section, productPricing) {
     if (!order) return;
     openOrderContextMenu(event, order, event.target.closest("td"));
   });
-  rows.addEventListener("keydown", (event) => {
-    const tr = event.target.closest("tr[data-supplier-order-id]");
-    if (!tr) return;
-    const order = orderByRow.get(tr);
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      tr.nextElementSibling?.focus();
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      tr.previousElementSibling?.focus();
-    } else if (event.key === "Enter" || event.key === "F2") {
-      event.preventDefault();
-      if (order) void openOrderTab(order);
-    } else if (event.key === "Delete" && order) {
-      event.preventDefault();
-      const ids = selectedIds.has(order.id) ? [...selectedIds] : [order.id];
-      void runBatchOrderAction("toggleDeletionMark", ids);
-    }
+  attachPcListKeyboardNav({
+    isActive: () => active && !activeTabKey && journal.isConnected && !journal.hidden && !journal.closest("[hidden]"),
+    moveSelection: (dir) => {
+      if (dir === "down") stepNav(1);
+      else if (dir === "up") stepNav(-1);
+      else if (dir === "top") selectAndScrollRow(0, "start");
+      else if (dir === "end") {
+        if (!visibleOrders.length) return;
+        selectAndScrollRow(visibleOrders.length - 1, "end");
+        if (nextCursor) void loadList(true);
+      }
+    },
+    openSelected: () => {
+      const id = lastSelectedId || [...selectedIds][0];
+      const order = id ? visibleOrders.find((o) => o.id === id) : null;
+      if (!order) return false;
+      void openOrderTab(order);
+      return true;
+    },
+    onDelete: () => {
+      if (!selectedIds.size) return false;
+      void runBatchOrderAction("toggleDeletionMark", [...selectedIds]);
+      return true;
+    },
   });
 
   scroll.addEventListener("scroll", () => {

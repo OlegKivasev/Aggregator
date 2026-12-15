@@ -45,6 +45,7 @@
 | Выпадающий список подбора поверх таблицы без обрезки | `positionFloatingDropdown(dropdownEl, anchorEl, options)` | `position: fixed` (выход за `overflow` таблицы) |
 | Кнопка «+ Создать товар в 1С» в любом подборе номенклатуры | `createPickerCreateProductAction({ query, trigger, onBeforeOpen, onPick })` | `.dg-picker-create-footer`, `.dg-picker-create-btn` |
 | Интерактивная расшифровка замен в колонке «Остаток» | `createStockReplacementsPopover({ id, resolveCardUrl, onOpenProduct, loadDetails })`, `createStockReplacementTrigger({ product, total, replacement, popover, cardUrl })` | `.dg-stock-repl-trigger`, `.dg-stock-repl-popover`, `.dg-stock-repl-popover__link` |
+| Клавиатурная навигация ПК-списков (`↑`/`↓`/`Home`/`End`/`Enter`) | `attachPcListKeyboardNav({ isActive, moveSelection, openSelected, onDelete, openOnF2 })` | `.is-selected` |
 | Междокументный буфер строк | `SHARED_CLIPBOARD_KEY`, `readSharedClipboard()`, `writeSharedClipboard(payload)` | `.dg-clip-btn`, `.dg-clip-badge` |
 | Диалог настройки порядка и видимости колонок | `openColumnOrderDialog({ title, items, defaultItems, hiddenIds, onApply })` | `.dg-col-order-dialog` |
 | Копирование текста в буфер ОС | `copyText(text)` | `.dg-copy-article` |
@@ -72,9 +73,10 @@
 
 ## 2. Стандарт списков документов (журналы и «Связанные документы»)
 
-- **Выделение и открытие:**
+- **Выделение, клавиатурная навигация и открытие (обязательно через `attachPcListKeyboardNav` на ПК):**
   - Одиночный клик — **только выделяет строку** (`.is-selected`, жёлтая подсветка); `Ctrl+Click` / `Shift+Click` — множественное выделение.
-  - **Двойной клик** (или `Enter` / `F2`) — открывает документ в отдельной вкладке.
+  - **Стрелки `↑` / `↓` (а также `Home` / `End`)** на ПК листают выделение по строкам списка (с прокруткой в видимую область и синхронизацией инспектора), работая везде при активном списке, даже если фокус находится вне `tbody`, и безопасно игнорируя поля ввода, открытые модальные окна и ПКМ-меню.
+  - **Двойной клик** и **`Enter`** (а в журналах документов также `F2`, кроме «Номенклатуры», где `F2` — быстрое переименование) — открывают выделенный документ или карточку в отдельной вкладке.
 - **Дата/время (`formatLedgerDate`):** за **сегодня** — время `HH:MM`, за прошлые даты — `DD.MM.YYYY` (полная дата+время в `title`).
 - **Сортировка по каждому столбцу данных (обязательно через `createDataGridTable`):**
   - Каждый столбец данных в журналах и таблицах товаров (включая статусные иконочные столбцы: «Поступление товаров», «Проведение») должен иметь `sortKey` или `sortable: true` и обработчик `onSort` (серверная сортировка для журналов с пагинацией или клиентская через `compareGridValues` из `onec-ui-kit.js`).

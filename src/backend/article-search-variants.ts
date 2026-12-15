@@ -46,10 +46,16 @@ export function additionalArticleVariants(
   return variants;
 }
 
+function parseCompactVaz(compact: string): { model: string; fifthDigit: string; detail: string; suffix: string } | null {
+  const match = /^((?:11|21)\d{2})(\d?)(\d{7})(\d{2})?$/.exec(compact);
+  if (!match) return null;
+  return { model: match[1], fifthDigit: match[2], detail: match[3], suffix: match[4] ?? "" };
+}
+
 export function canonicalArticleKey(article: string): string {
   const compact = compactArticleKey(article);
   if (!compact) return "";
-  const parsed = parseVazArticle(article);
+  const parsed = parseCompactVaz(compact);
   if (!parsed) return compact;
   return `${parsed.model}${parsed.fifthDigit || "0"}${parsed.detail}${parsed.suffix || "00"}`;
 }
@@ -61,9 +67,23 @@ export function allCompactArticleKeys(
   const compact = compactArticleKey(article);
   if (!compact) return [];
   const keys = new Set<string>([compact]);
-  for (const variant of additionalArticleVariants(article, options)) {
-    const key = compactArticleKey(variant.article);
-    if (key) keys.add(key);
+  const parsed = parseCompactVaz(compact);
+  if (parsed) {
+    const { model, fifthDigit, detail, suffix } = parsed;
+    const preserveSuffix = Boolean(options?.preserveArticleSuffix);
+    const full = fifthDigit !== "";
+    const canToggleSuffix = !preserveSuffix && (!suffix || suffix === "00");
+    const altSuffix = suffix ? "" : "00";
+    if (full && fifthDigit !== "0") {
+      if (canToggleSuffix) keys.add(`${model}${fifthDigit}${detail}${altSuffix}`);
+    } else {
+      const altFifth = full ? "" : "0";
+      keys.add(`${model}${altFifth}${detail}${suffix}`);
+      if (canToggleSuffix) {
+        keys.add(`${model}${fifthDigit}${detail}${altSuffix}`);
+        keys.add(`${model}${altFifth}${detail}${altSuffix}`);
+      }
+    }
   }
   return [...keys];
 }

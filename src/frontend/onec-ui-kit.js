@@ -2388,3 +2388,64 @@ export function createStockReplacementTrigger({
   });
   return btn;
 }
+
+/**
+ * Unified PC list keyboard navigation (1C standard):
+ * - ArrowDown / ArrowUp / Home / End: move row selection (scrolling into view)
+ * - Enter (and optionally F2): open the currently selected document/card
+ * Works whenever the list is active on desktop, even if focus is outside tbody (e.g. after switching tabs),
+ * while safely ignoring text inputs, selects, open modals, and open context menus.
+ */
+export function attachPcListKeyboardNav({
+  isActive,
+  moveSelection,
+  openSelected,
+  onDelete = null,
+  openOnF2 = true,
+  allowInsideDialog = false,
+} = {}) {
+  const onKeyDown = (event) => {
+    if (event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const isDesktop = document.documentElement.classList.contains("desktop-workspace")
+      || (typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1201px)").matches);
+    if (!isDesktop) return;
+    if (typeof isActive === "function" && !isActive()) return;
+    if (!allowInsideDialog && document.querySelector("dialog[open]")) return;
+    if (document.querySelector(".dg-ctx-menu:not([hidden]), .dg-select-menu:not([hidden])")) return;
+
+    const target = event.target;
+    if (target instanceof Element) {
+      if (target.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.key === "Enter" && target.closest("button, a") && !target.closest("tbody tr, li[data-customer-id]")) {
+        return;
+      }
+    }
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveSelection?.("down", event);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveSelection?.("up", event);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      moveSelection?.("top", event);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      moveSelection?.("end", event);
+    } else if (event.key === "Enter" || (openOnF2 && event.key === "F2")) {
+      const handled = openSelected?.(event);
+      if (handled !== false) event.preventDefault();
+    } else if (event.key === "Delete" && typeof onDelete === "function") {
+      const handled = onDelete(event);
+      if (handled !== false) event.preventDefault();
+    }
+  };
+  document.addEventListener("keydown", onKeyDown);
+  return {
+    destroy() {
+      document.removeEventListener("keydown", onKeyDown);
+    },
+  };
+}

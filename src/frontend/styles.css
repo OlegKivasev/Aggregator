@@ -5471,6 +5471,11 @@ th[aria-sort="descending"] .analogs-sort span::after {
   background: #0284c7;
 }
 
+.customers-list-item.is-selected {
+  background: #fde68a;
+  border-color: #d97706;
+}
+
 .cart-in-cart-badge[hidden],
 .nomenclature-cart-badge[hidden],
 .product-card-cart-badge[hidden] {

@@ -554,6 +554,14 @@ test("E2E all 6 fixes: VAZ cart match, interchangeable cart badge, direct suppli
     assert.equal(await replBadge.evaluate((el) => el.classList.contains("nomenclature-cart-badge--replacement")), true);
     assert.match(await replBadge.textContent(), /Замена в корзине:\s*2\s*шт\./);
 
+    // PC keyboard navigation in Nomenclature: ArrowDown moves selection across rows, ArrowUp moves back
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.locator(`tr[data-product-id="${productDirectId}"]`).getAttribute("aria-selected"), "true");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.locator(`tr[data-product-id="${productWithReplId}"]`).getAttribute("aria-selected"), "true");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await page.locator(`tr[data-product-id="${productDirectId}"]`).getAttribute("aria-selected"), "true");
+
     // 3. Cart order -> direct "В заказ поставщику" button -> Step 2 preview -> commit
     await openSection("markup", "markup-function-tab");
     await page.click("#cart-toggle");
@@ -602,11 +610,15 @@ test("E2E all 6 fixes: VAZ cart match, interchangeable cart badge, direct suppli
     await page.waitForTimeout(400);
     assert.ok(productCardHits.includes(productReplTargetId), "Clicking replacement link should open Product Card");
 
-    // Open shop receipt -> price alert banner MUST be visible
+    // Open shop receipt via keyboard ArrowDown + Enter (testing unified PC list navigation!)
     await openSection("receipts", "receipts-function-tab");
     const backBtn = page.locator(".dg-doc-toolbar button:has-text('К списку')").first();
     if (await backBtn.isVisible()) await backBtn.click();
-    await page.dblclick(`tr[data-receipt-id="${receiptShopId}"]`);
+    await page.locator(`tr[data-receipt-id="${receiptClientOnlyId}"]`).click();
+    assert.equal(await page.locator(`tr[data-receipt-id="${receiptClientOnlyId}"]`).evaluate((el) => el.classList.contains("is-selected")), true);
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.locator(`tr[data-receipt-id="${receiptShopId}"]`).evaluate((el) => el.classList.contains("is-selected")), true);
+    await page.keyboard.press("Enter");
     await page.locator(".dg-price-alert:not([hidden])").waitFor({ state: "visible" });
 
     // 6A. Archive repair orders payment columns ("Оплата" icon + "Долг / Оплата")

@@ -15,6 +15,7 @@ import {
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
   createStockReplacementsPopover, createStockReplacementTrigger,
+  attachPcListKeyboardNav,
 } from "./onec-ui-kit.js?v=dg-kit-14";
 
 function button(label, action, primary = false) {
@@ -1442,24 +1443,30 @@ export function bootstrapReceipts(section) {
     const td = event.target.closest("td");
     openContextMenu(event, tr, item, td);
   });
-  tbody.addEventListener("keydown", (event) => {
-    const tr = event.target.closest("tr[data-receipt-id]");
-    if (!tr) return;
-    const item = itemByRow.get(tr);
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      tr.nextElementSibling?.focus();
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      tr.previousElementSibling?.focus();
-    } else if (event.key === "Enter" || event.key === "F2") {
-      event.preventDefault();
-      if (item) load(false, item.id);
-    } else if (event.key === "Delete" && item) {
-      event.preventDefault();
-      const ids = selectedIds.has(item.id) ? [...selectedIds] : [item.id];
-      void runBatchAction("toggleDeletionMark", ids);
-    }
+  attachPcListKeyboardNav({
+    isActive: () => journal.isConnected && !journal.hidden && !journal.closest("[hidden]") && !activeTabKey,
+    moveSelection: (dir) => {
+      if (dir === "down") stepNav(1);
+      else if (dir === "up") stepNav(-1);
+      else if (dir === "top") {
+        if (inTailMode) { inTailMode = false; void load(false, "", { selectEdge: "start" }); return; }
+        selectAndScrollRow(0, "start");
+      } else if (dir === "end") {
+        if (hasMore) { void load(false, "", { tail: true, selectEdge: "end" }); return; }
+        selectAndScrollRow(loadedItems.length - 1, "end");
+      }
+    },
+    openSelected: () => {
+      const id = lastSelectedId || [...selectedIds][0];
+      if (!id) return false;
+      load(false, id);
+      return true;
+    },
+    onDelete: () => {
+      if (!selectedIds.size) return false;
+      void runBatchAction("toggleDeletionMark", [...selectedIds]);
+      return true;
+    },
   });
 
   // --- Infinite Scroll (Auto-load next page like Nomenclature) ---

@@ -28,6 +28,7 @@ import {
   createCollapsibleFilterRail,
   createTableActionButton,
   createUiKitSelect,
+  attachPcListKeyboardNav,
 } from "./onec-ui-kit.js?v=dg-kit-13";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-3";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
@@ -1531,27 +1532,29 @@ export function createRepairsPcJournal({
     if (ctxCtrl.isOpen() && !ctxCtrl.el.contains(e.target)) ctxCtrl.close();
   }, true);
 
+  attachPcListKeyboardNav({
+    isActive: () => isPcVisible() && shell.isConnected && !shell.closest("[hidden]"),
+    moveSelection: (dir) => { moveSelection(dir); },
+    openSelected: () => {
+      const id = lastSelectedId || [...selectedIds][0];
+      if (!id) return false;
+      openItemById(id);
+      return true;
+    },
+    onDelete: () => {
+      if (!getAuthUser?.()?.isAdmin || selectedIds.size === 0) return false;
+      const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
+      if (!targets.length) return false;
+      void runBatchDocAction("toggleDeletionMark", targets);
+      return true;
+    },
+  });
+
   shell.addEventListener("keydown", (e) => {
     if (!isPcVisible() || shell.closest("[hidden]")) return;
     if (e.target.closest("input, select, textarea")) return;
     if (e.key === "Escape") {
       if (ctxCtrl.isOpen()) { e.preventDefault(); ctxCtrl.close(); }
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      moveSelection("down");
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      moveSelection("up");
-    } else if (e.key === "Enter" || e.key === "F2") {
-      const id = lastSelectedId || [...selectedIds][0];
-      if (id) {
-        e.preventDefault();
-        openItemById(id);
-      }
-    } else if (e.key === "Delete" && getAuthUser?.()?.isAdmin && selectedIds.size > 0) {
-      e.preventDefault();
-      const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
-      if (targets.length) void runBatchDocAction("toggleDeletionMark", targets);
     } else if (e.altKey && !e.ctrlKey && !e.metaKey && selectedIds.size > 0
       && (getAuthUser?.()?.isAdmin || getCanChangeStatus?.())) {
       if (e.code === "KeyY") {
