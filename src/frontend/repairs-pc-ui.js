@@ -825,9 +825,12 @@ export function createRepairsPcJournal({
         },
       };
     });
-    if (menuItems.length) menuItems.push({ divider: true });
-    menuItems.push(
-      {
+    const isAdminUser = Boolean(getAuthUser?.()?.isAdmin);
+    const showSuccess = isAdminUser || Boolean(terminalSuccess);
+    const showCancelled = isAdminUser || Boolean(terminalCancelled);
+    if (menuItems.length && (showSuccess || showCancelled)) menuItems.push({ divider: true });
+    if (showSuccess) {
+      menuItems.push({
         label: "Завершен успешно",
         kbd: "Alt+Y",
         active: single && isArch && !primaryItem.cancelled,
@@ -842,8 +845,10 @@ export function createRepairsPcJournal({
             label: "Завершен успешно",
           });
         },
-      },
-      {
+      });
+    }
+    if (showCancelled) {
+      menuItems.push({
         label: "Отменен",
         kbd: "Alt+N",
         danger: true,
@@ -859,8 +864,8 @@ export function createRepairsPcJournal({
             label: "Отменен",
           });
         },
-      },
-    );
+      });
+    }
     return menuItems;
   };
 

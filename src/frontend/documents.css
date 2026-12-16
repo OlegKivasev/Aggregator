@@ -3097,6 +3097,44 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .doc-popup .business-document > button {
   justify-self: end;
 }
+.doc-popup .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.doc-popup .btn-primary {
+  border: 1px solid var(--dg-primary);
+  background: var(--dg-primary);
+  color: #ffffff;
+}
+.doc-popup .btn-primary:hover:enabled {
+  border-color: var(--dg-primary-hover);
+  background: var(--dg-primary-hover);
+  color: #ffffff;
+}
+.doc-popup .btn-light {
+  border: 1px solid var(--dg-rule);
+  background: var(--dg-canvas);
+  color: var(--dg-ink);
+}
+.doc-popup .btn-light:hover:enabled {
+  background: var(--dg-chrome);
+}
+.doc-popup select {
+  min-height: 38px;
+  padding: 6px 10px;
+  border-color: var(--dg-rule);
+  border-radius: 7px;
+}
 .doc-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));

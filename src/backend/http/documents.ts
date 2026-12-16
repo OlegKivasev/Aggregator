@@ -6,8 +6,29 @@ import type { NomenclatureService } from "../nomenclature/nomenclature-service.t
 import { NomenclatureError } from "../nomenclature/contract.ts";
 import { documentInput } from "../repairs/documents.ts";
 import { normalizeRepairOwner } from "../repairs/repair-card.ts";
+import { defaultRepairStatusTargets } from "../repairs/repair-status-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
+
+function allowedStatusSetForUser(user: AuthenticatedUser | null | undefined): Set<string> | null {
+  if (!user || user.isAdmin) return null;
+  const targets = Array.isArray(user.repairSettings?.allowedStatusTargets)
+    ? user.repairSettings.allowedStatusTargets
+    : [...defaultRepairStatusTargets];
+  return new Set(targets.map((s) => s.trim().toLocaleLowerCase("ru-RU")).filter(Boolean));
+}
+
+function isStatusAllowedBySet(allowed: Set<string>, name: string, completionVariant = ""): boolean {
+  const norm = name.trim().toLocaleLowerCase("ru-RU");
+  if (norm && allowed.has(norm)) return true;
+  if (completionVariant === "success" || /^заверш[её]н/iu.test(norm)) {
+    return allowed.has("завершен") || allowed.has("завершён") || allowed.has("завершен успешно") || allowed.has("завершён успешно");
+  }
+  if (completionVariant === "cancelled" || /^отмен[её]н/iu.test(norm)) {
+    return allowed.has("отменен") || allowed.has("отменён") || allowed.has("завершен") || allowed.has("завершён");
+  }
+  return false;
+}
 
 export async function serveDocuments(request: IncomingMessage, response: ServerResponse, purchasing: boolean,
   service: NomenclatureService, repository: SqliteRepairRepository, readUser?: () => AuthenticatedUser | null | undefined) {
@@ -32,6 +53,48 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
       return user;
     };
     const user = check();
+    const allowedStatusSet = !purchasing ? allowedStatusSetForUser(user) : null;
+    if (!purchasing && allowedStatusSet && job.operation === "batchSetState" && "completionVariant" in job) {
+      const targetName = ("stateName" in job && typeof job.stateName === "string") ? job.stateName : "";
+      const variant = typeof job.completionVariant === "string" ? job.completionVariant : "";
+      if (!isStatusAllowedBySet(allowedStatusSet, targetName, variant)) {
+        throw new RequestBodyError(403, targetName
+          ? `Ваша должность не позволяет устанавливать статус «${targetName}».`
+          : "Ваша должность не позволяет устанавливать этот статус.");
+      }
+    }
+    if (!purchasing && allowedStatusSet && job.operation === "setState" && "stateId" in job && "documentId" in job && typeof job.documentId === "string") {
+      const targetName = ("stateName" in job && typeof job.stateName === "string") ? job.stateName : "";
+      const variant = ("completionVariant" in job && typeof job.completionVariant === "string") ? job.completionVariant : "";
+      if (variant && !isStatusAllowedBySet(allowedStatusSet, targetName, variant)) {
+        throw new RequestBodyError(403, "Ваша должность не позволяет завершать или отменять заказ-наряд.");
+      }
+      if (targetName && !isStatusAllowedBySet(allowedStatusSet, targetName, variant)) {
+        throw new RequestBodyError(403, `Ваша должность не позволяет устанавливать статус «${targetName}».`);
+      }
+      if (!targetName && !variant) {
+        // Verify stateId against 1C states directory so a restricted user cannot forge an arbitrary stateId.
+        const statesCheck = await service.loadOrderEdit({
+          operation: "states",
+          documentId: job.documentId,
+          archive: "archive" in job ? Boolean(job.archive) : false,
+          workOrder: "workOrder" in job ? Boolean(job.workOrder) : false,
+          action: "documents",
+          actionId: randomUUID(),
+          userId: user?.oneCUser?.id ?? "",
+          userName: user?.oneCUser?.name ?? "",
+        }, controller.signal);
+        if (response.destroyed) return;
+        const matched = statesCheck.view === "documents" && "items" in statesCheck && Array.isArray(statesCheck.items)
+          ? statesCheck.items.find((item) => item && typeof item === "object" && "id" in item && item.id === job.stateId)
+          : undefined;
+        const matchedName = matched && "name" in matched && typeof matched.name === "string" ? matched.name : "";
+        const matchedVariant = matched && "completionVariant" in matched && typeof matched.completionVariant === "string" ? matched.completionVariant : "";
+        if (!matched || !isStatusAllowedBySet(allowedStatusSet, matchedName, matchedVariant)) {
+          throw new RequestBodyError(403, "Ваша должность не позволяет устанавливать этот статус.");
+        }
+      }
+    }
     const verifyExternalOrderOwner = async (documentId: string, archive: boolean): Promise<void> => {
       if (!user || user.isAdmin || user.showAllOpenRepairs) return;
       const expectedOwner = normalizeRepairOwner(user.fio);
@@ -115,6 +178,16 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
         if (item.completed) repository.remove(item.id);
         else if (item.card) repository.save(item.card);
       }
+    }
+    if (!purchasing && allowedStatusSet && result.operation === "states" && !("error" in result) && "items" in result && Array.isArray(result.items)) {
+      const filteredItems = result.items.filter((item) => {
+        if (!item || typeof item !== "object") return false;
+        const name = "name" in item && typeof item.name === "string" ? item.name : "";
+        const variant = "completionVariant" in item && typeof item.completionVariant === "string" ? item.completionVariant : "";
+        return isStatusAllowedBySet(allowedStatusSet, name, variant);
+      });
+      serveJson(response, 200, { ...result, items: filteredItems });
+      return;
     }
     if ("error" in result && result.error) serveJson(response, 409, { message: result.error });
     else serveJson(response, 200, result);

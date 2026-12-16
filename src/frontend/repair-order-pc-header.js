@@ -419,7 +419,7 @@ export function buildPcOrderHeader({
   let statusCtrl = null;
   const useOneCStateSelect = !canEdit && canCompleteViaOneC;
 
-  const applyOneCState = async ({ stateId, completionVariant = "", revertTo }) => {
+  const applyOneCState = async ({ stateId, stateName = "", completionVariant = "", revertTo }) => {
     if (isEditorBusy()) {
       statusCtrl?.setValue(revertTo);
       await dgConfirmDialog({
@@ -452,6 +452,7 @@ export function buildPcOrderHeader({
           workOrder: Boolean(isWorkOrder),
           archive: isArchived,
           stateId: targetStateId,
+          ...(stateName ? { stateName } : {}),
           version: oneCStateVersion,
           ...(completionVariant ? { completionVariant } : {}),
         }),
@@ -526,7 +527,14 @@ export function buildPcOrderHeader({
         const completionVariant = variantSuffix === "cancelled"
           ? "cancelled"
           : (stateId === oneCCompletedStateId ? "success" : "");
-        const ok = await applyOneCState({ stateId, completionVariant, revertTo: oneCCurrentVal });
+        const matchedItem = oneCItems.find((item) => item.id === stateId
+          && (!completionVariant || item.completionVariant === completionVariant));
+        const ok = await applyOneCState({
+          stateId,
+          stateName: matchedItem?.name || "",
+          completionVariant,
+          revertTo: oneCCurrentVal,
+        });
         if (ok) oneCCurrentVal = raw;
       },
     });

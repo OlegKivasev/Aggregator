@@ -94,7 +94,14 @@ export function stateButton(documentId, workOrder, archive, onSuccess, isBusy = 
         body.inert = true;
         message.textContent = "Сохраняем в 1С…";
         try {
-          const result = await api(false, { operation: "setState", ...scope, stateId: select.value, version });
+          const selected = items.find(x => x.id === select.value);
+          const result = await api(false, {
+            operation: "setState",
+            ...scope,
+            stateId: select.value,
+            stateName: selected?.name || undefined,
+            version,
+          });
           dialog.close();
           onSuccess(result);
           document.dispatchEvent(new Event("orders-updated"));

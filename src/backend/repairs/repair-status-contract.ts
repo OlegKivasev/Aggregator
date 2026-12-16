@@ -1,14 +1,15 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 
-export const allowedRepairStatusTargets = ["В работе", "Готов к проверке", "Готов к отправке"] as const;
-export type AllowedRepairStatusTarget = typeof allowedRepairStatusTargets[number];
+export const defaultRepairStatusTargets = ["В работе", "Готов к проверке", "Готов к отправке"] as const;
+export const allowedRepairStatusTargets = defaultRepairStatusTargets;
+export type AllowedRepairStatusTarget = string;
 
 export interface RepairStatusChangeRequest {
   action: "setStatus";
   actionId: string;
   documentId: string;
-  status: AllowedRepairStatusTarget;
+  status: string;
   userId: string;
   userName: string;
 }
@@ -35,16 +36,23 @@ function cleanText(value: unknown, field: string, maxLength: number, allowEmpty 
   return trimmed;
 }
 
-export function parseRepairStatusTarget(value: unknown): AllowedRepairStatusTarget {
+export function parseRepairStatusTarget(value: unknown, allowedTargets?: readonly string[] | null): string {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new NomenclatureError(400, "invalid_repair_status", "Укажите новый статус заказ-наряда.");
   }
   const data = objectFields(value, ["status"]);
   const raw = cleanText(data.status, "status", 200);
+  if (allowedTargets === null) {
+    return raw;
+  }
+  const effectiveTargets = allowedTargets ?? defaultRepairStatusTargets;
   const normalized = raw.toLocaleLowerCase("ru-RU");
-  const matched = allowedRepairStatusTargets.find((target) => target.toLocaleLowerCase("ru-RU") === normalized);
+  const matched = effectiveTargets.find((target) => target.toLocaleLowerCase("ru-RU") === normalized);
   if (!matched) {
-    throw new NomenclatureError(400, "invalid_repair_status", "Допустимы только статусы «В работе», «Готов к проверке» и «Готов к отправке».");
+    const message = effectiveTargets.length > 0
+      ? `Статус «${raw}» не разрешён. Допустимые статусы: ${effectiveTargets.join(", ")}.`
+      : "Для вашей должности не выбрано ни одного статуса для установки.";
+    throw new NomenclatureError(400, "invalid_repair_status", message);
   }
   return matched;
 }

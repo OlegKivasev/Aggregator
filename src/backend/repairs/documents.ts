@@ -87,12 +87,14 @@ export function documentInput(body: unknown, purchasing: boolean) {
       date: date(d.date, true) };
   }
   if (!purchasing && (operation === "states" || operation === "setState")) {
-    const d = fields("documentId", "archive", "stateId", "version", "workOrder", "completionVariant");
+    const d = fields("documentId", "archive", "stateId", "stateName", "version", "workOrder", "completionVariant");
     const completionVariant = d.completionVariant === undefined ? "" : str(d.completionVariant, 20);
     if (completionVariant && completionVariant !== "success" && completionVariant !== "cancelled") fail();
+    const stateName = d.stateName === undefined ? "" : str(d.stateName, 200);
     return { operation, documentId: parseUuid(d.documentId), archive: flag(d.archive), workOrder: flag(d.workOrder),
       ...(operation === "setState" ? {
         stateId: parseUuid(d.stateId),
+        ...(stateName ? { stateName } : {}),
         version: str(d.version, 100, true),
         ...(completionVariant ? { completionVariant: completionVariant as "success" | "cancelled" } : {}),
       } : {}) };

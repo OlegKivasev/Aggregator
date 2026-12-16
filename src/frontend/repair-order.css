@@ -12,12 +12,15 @@
 }
 
 .repair-order :is(button, a):focus-visible, .repair-order-link:focus-visible {
-  outline: 2px solid #456177;
+  outline: 2px solid var(--dg-focus, var(--accent, #165b49));
   outline-offset: 2px;
 }
 
 .repair-order-heading h2:focus { outline: none; }
-.repair-order ::selection, .repair-order-link ::selection { color: #16222e; background: #dce7ee; }
+.repair-order ::selection, .repair-order-link ::selection {
+  color: var(--dg-ink, #16232e);
+  background: var(--dg-primary-tint, color-mix(in srgb, var(--accent, #165b49) 16%, #ffffff));
+}
 
 .repairs-readiness-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
 .repairs-readiness-facts .repairs-readiness-detail { margin: 0; }
@@ -36,11 +39,19 @@
 html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidden; }
 
 .repair-order {
-  --order-line: #dde4eb;
-  --order-surface: #f5f7f9;
-  --order-ink: #16222e;
-  --order-muted: #5a6a7a;
-  --order-brand: #c83e11;
+  --order-canvas: var(--dg-canvas, #ffffff);
+  --order-line: var(--dg-cell-rule, #dde5ee);
+  --order-rule: var(--dg-rule, #c1ccda);
+  --order-surface: var(--dg-chrome, #f1f4f8);
+  --order-surface-strong: var(--dg-chrome-strong, #e6ecf3);
+  --order-ink: var(--dg-ink, #16232e);
+  --order-muted: var(--dg-ink-muted, #5b6d82);
+  --order-brand: var(--dg-primary, var(--accent, #165b49));
+  --order-brand-hover: var(--dg-primary-hover, var(--accent-dark, #0e4436));
+  --order-brand-tint: var(--dg-primary-tint, color-mix(in srgb, var(--order-brand) 12%, #ffffff));
+  --order-brand-tint-soft: color-mix(in srgb, var(--order-brand) 6%, #ffffff);
+  --order-brand-border: var(--dg-primary-border, color-mix(in srgb, var(--order-brand) 42%, #ffffff));
+  --order-brand-ring: color-mix(in srgb, var(--order-brand) 18%, transparent);
   --order-danger: #b12620;
   --order-danger-surface: #fff4f2;
   --order-awaiting: #bb8909;
@@ -54,13 +65,13 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   --order-staged-add-border: #9bd0b0;
   --order-staged-add-ink: #155c32;
   color: var(--order-ink);
-  background: #fff;
+  background: var(--order-canvas);
   width: min(1360px, calc(100% - 48px));
   max-width: none;
   height: min(880px, calc(100% - 48px));
   max-height: none;
   padding: 0;
-  border: 1px solid var(--order-line);
+  border: 1px solid var(--order-rule);
   border-radius: 12px;
   box-shadow: 0 24px 60px -20px rgb(16 30 44 / 28%);
   overflow: hidden;
@@ -75,8 +86,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .repair-order-heading {
   flex: 0 0 auto;
   padding: 14px 24px 16px;
-  border-bottom: 1px solid var(--order-line);
-  background: #fff;
+  border-bottom: 1px solid var(--order-rule);
+  background: var(--order-canvas);
 }
 
 .repair-order-heading-actions {
@@ -184,17 +195,56 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 
 /* Integrated segmented status switcher */
 .repair-order-status-bar {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 
 .repair-order-status-bar__actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+  max-width: 100%;
   padding: 3px;
-  border: 1px solid var(--order-line);
+  border: 1px solid var(--order-rule);
   border-radius: 9px;
   background: var(--order-surface);
+}
+
+.repair-order-status-bar__actions:has(> .repair-header-edit) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  gap: 8px;
+}
+
+.repair-order .repair-header-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid var(--order-brand-border);
+  border-radius: 8px;
+  background: var(--order-brand-tint);
+  color: var(--order-brand-hover);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+
+.repair-order .repair-header-edit:hover:enabled {
+  border-color: var(--order-brand);
+  background: var(--order-brand);
+  color: #fff;
+}
+
+.repair-order .repair-header-edit:disabled {
+  opacity: .55;
+  cursor: not-allowed;
 }
 
 .repair-order-status-btn {
@@ -213,21 +263,21 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .repair-order-status-btn:hover:enabled {
-  background: rgb(255 255 255 / 72%);
+  background: var(--order-canvas);
   color: var(--order-ink);
 }
 
 .repair-order-status-btn[aria-pressed="true"] {
-  background: var(--order-ink);
-  border-color: var(--order-ink);
+  background: var(--order-brand);
+  border-color: var(--order-brand);
   color: #fff;
   cursor: default;
 }
 
 .repair-order-status-btn[data-pending="true"] {
   border-color: var(--order-brand);
-  background: #fff4ef;
-  color: var(--order-brand);
+  background: var(--order-brand-tint);
+  color: var(--order-brand-hover);
 }
 
 .repair-order-status-btn:disabled:not([aria-pressed="true"]) { opacity: .55; cursor: wait; }
@@ -240,9 +290,9 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   justify-content: space-between;
   gap: 8px 14px;
   padding: 9px 14px;
-  border: 1px solid #ecc0ae;
+  border: 1px solid var(--order-brand-border);
   border-radius: 8px;
-  background: #fff7f3;
+  background: var(--order-brand-tint-soft);
 }
 
 .repair-order-status-confirm__text {
@@ -274,13 +324,13 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .repair-order-status-confirm__yes:hover:enabled {
-  border-color: #a9320c;
-  background: #a9320c;
+  border-color: var(--order-brand-hover);
+  background: var(--order-brand-hover);
 }
 
 .repair-order-status-confirm__no {
-  border: 1px solid #c3cdd7;
-  background: #fff;
+  border: 1px solid var(--order-rule);
+  background: var(--order-canvas);
   color: var(--order-ink);
 }
 
@@ -458,13 +508,13 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .repair-order-performer-chip:hover {
-  border-color: #9db0c2;
-  background: #f9fbfc;
+  border-color: var(--order-brand-border);
+  background: var(--order-brand-tint-soft);
 }
 
 .repair-order-performer-chip[aria-pressed="true"] {
-  border-color: var(--order-ink);
-  background: var(--order-ink);
+  border-color: var(--order-brand);
+  background: var(--order-brand);
   color: #fff;
 }
 
@@ -491,7 +541,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 
 /* Ledger table */
 .repair-order-table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 13px; }
-.repair-order-table thead { background: var(--order-surface); }
+.repair-order-table thead { background: var(--order-surface-strong); }
 .repair-order-table thead th {
   padding: 9px 10px;
   color: var(--order-muted);
@@ -500,8 +550,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   letter-spacing: normal;
   text-transform: none;
   white-space: normal;
-  border-top: 1px solid var(--order-line);
-  border-bottom: 1px solid var(--order-line);
+  border-top: 1px solid var(--order-rule);
+  border-bottom: 1px solid var(--order-rule);
 }
 .repair-order-table th, .repair-order-table td {
   padding: 10px;
@@ -586,15 +636,18 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .repair-order-payment button {
   min-height: 40px;
   padding: 0 14px;
-  border: 1px solid #b5c0cb;
+  border: 1px solid var(--order-rule);
   border-radius: 7px;
-  background: #fff;
+  background: var(--order-canvas);
   color: var(--order-ink);
   font-size: 13.5px;
   font-weight: 700;
 }
 .repair-order-payment button[aria-pressed="true"] { background: var(--order-brand); border-color: var(--order-brand); color: #fff; }
-.repair-order-payment button[aria-pressed="false"]:hover:not(:disabled) { background: #fff0e8; }
+.repair-order-payment button[aria-pressed="false"]:hover:not(:disabled) {
+  background: var(--order-brand-tint-soft);
+  border-color: var(--order-brand-border);
+}
 .repair-order-payment button:disabled { opacity: .52; }
 .repair-order-payment-note { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11px; color: var(--order-muted); }
 
@@ -699,9 +752,9 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   width: 100%;
   min-height: 36px;
   padding: 6px 12px;
-  border: 1px solid #c5d0dc;
+  border: 1px solid var(--order-rule);
   border-radius: 8px;
-  background: #fff;
+  background: var(--order-canvas);
   color: var(--order-ink);
   font-size: 13.5px;
   font-weight: 500;
@@ -710,8 +763,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 
 .order-table-search__input:focus {
   outline: none;
-  border-color: #456177;
-  box-shadow: 0 0 0 3px rgb(69 97 119 / 12%);
+  border-color: var(--order-brand);
+  box-shadow: 0 0 0 3px var(--order-brand-ring);
 }
 
 .order-panel-toolbar__add {
@@ -750,8 +803,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 
 /* Inline editable rows & draft rows directly inside .repair-order-table */
 .repair-order-table tbody tr.order-inline-row.is-editing {
-  background: #f4f8fc;
-  box-shadow: inset 3px 0 0 #456177;
+  background: var(--order-brand-tint-soft);
+  box-shadow: inset 3px 0 0 var(--order-brand);
 }
 
 .repair-order-table tbody tr.order-table-row--draft {
@@ -819,7 +872,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .order-inline-type-btn[aria-pressed="true"] {
-  background: var(--order-ink);
+  background: var(--order-brand);
   color: #fff;
 }
 
@@ -868,12 +921,13 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .order-inline-icon-btn--create {
-  border-color: var(--order-brand);
-  background: #fff4ef;
-  color: var(--order-brand);
+  border-color: var(--order-brand-border);
+  background: var(--order-brand-tint);
+  color: var(--order-brand-hover);
 }
 
 .order-inline-icon-btn--create:hover:enabled {
+  border-color: var(--order-brand);
   background: var(--order-brand);
   color: #fff;
 }
@@ -1040,7 +1094,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .repair-order-table tbody tr.order-committed-row.is-editing {
-  background: #f8fbff;
+  background: var(--order-brand-tint-soft);
   box-shadow: inset 3px 0 0 var(--order-brand);
 }
 
@@ -1154,9 +1208,9 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   gap: 10px 14px;
   margin-bottom: 10px;
   padding: 10px 14px;
-  border: 1px solid #e7c5b6;
+  border: 1px solid var(--order-brand-border);
   border-radius: 9px;
-  background: #fff8f5;
+  background: var(--order-brand-tint-soft);
 }
 
 .order-paste-prompt__info {
@@ -1347,7 +1401,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .order-inline-search-input:focus {
   outline: none;
   border-color: var(--order-brand);
-  box-shadow: 0 0 0 3px rgb(200 62 17 / 12%);
+  box-shadow: 0 0 0 3px var(--order-brand-ring);
 }
 
 .order-inline-search-dropdown {
@@ -1451,7 +1505,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .order-composer__input:focus {
   outline: none;
   border-color: var(--order-brand);
-  box-shadow: 0 0 0 3px rgb(200 62 17 / 12%);
+  box-shadow: 0 0 0 3px var(--order-brand-ring);
 }
 
 .order-composer__dropdown {
@@ -1860,12 +1914,19 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .order-edit-select {
   height: 32px;
   padding: 0 8px;
-  border: 1px solid #c5d0dc;
+  border: 1px solid var(--order-rule);
   border-radius: 6px;
-  background: #fff;
+  background: var(--order-canvas);
   color: var(--order-ink);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+
+.order-edit-input:focus,
+.order-edit-select:focus {
+  outline: none;
+  border-color: var(--order-brand);
+  box-shadow: 0 0 0 2px var(--order-brand-ring);
 }
 
 .order-edit-input--qty { width: 76px; }
@@ -1893,7 +1954,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   background: var(--order-brand);
   color: #fff;
 }
-.order-edit-btn--primary:hover:enabled { background: #a9320c; border-color: #a9320c; }
+.order-edit-btn--primary:hover:enabled { background: var(--order-brand-hover); border-color: var(--order-brand-hover); }
 
 .order-edit-btn--confirm {
   border-color: #1f7a45;
@@ -1903,8 +1964,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .order-edit-btn--confirm:hover:enabled { background: #166534; border-color: #166534; }
 
 .order-edit-btn--secondary {
-  border-color: #c3cdd7;
-  background: #fff;
+  border-color: var(--order-rule);
+  background: var(--order-canvas);
   color: var(--order-ink);
 }
 .order-edit-btn--secondary:hover:enabled { background: var(--order-surface); }
@@ -1958,9 +2019,9 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   gap: 6px;
   padding: 9px 24px;
   border: 0;
-  border-bottom: 1px solid #e7c5b6;
+  border-bottom: 1px solid var(--order-brand-border);
   border-radius: 0;
-  background: #fff8f5;
+  background: var(--order-brand-tint-soft);
 }
 
 .order-save-bar[hidden] {
@@ -2013,7 +2074,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   transition: background-color .14s ease, border-color .14s ease;
 }
 
-.order-save-bar__submit:hover:enabled { background: #a9320c; border-color: #a9320c; }
+.order-save-bar__submit:hover:enabled { background: var(--order-brand-hover); border-color: var(--order-brand-hover); }
 .order-save-bar__submit:disabled { opacity: .55; cursor: not-allowed; }
 
 .order-save-bar__feedback {
@@ -2038,6 +2099,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   .repair-order-line-name { min-width: 110px; }
   .repair-order-table .repair-order-numeric,
   .repair-order-table .repair-order-line-total { white-space: normal; }
+  .repair-order-table .repair-order-price,
+  .repair-order-table .repair-order-line-total { white-space: nowrap; }
   .repair-order-table :is(th, td).repair-order-stock { min-width: 56px; padding-inline: 4px; }
   .repair-order-added-at { white-space: normal; }
   .order-edit-input--qty { width: 62px; }
@@ -2058,6 +2121,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   .repair-order-header-main { flex-direction: column; align-items: stretch; gap: 10px; }
   .repair-order-status-bar { width: 100%; }
   .repair-order-status-bar__actions { width: 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+  .repair-order .repair-header-edit { flex: 1 1 auto; min-height: 40px; }
   .repair-order-status-btn { flex: 1 1 auto; min-height: 40px; padding: 6px 10px; font-size: 12.5px; }
   .repair-order-status-confirm { padding: 10px; }
   .repair-order-status-confirm__buttons { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2072,12 +2136,10 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   .repair-order-tabs { overflow-x: auto; }
   .repair-order-tabs button { flex: 1 1 auto; flex-wrap: wrap; justify-content: center; gap: 4px 6px; padding: 6px 8px; font-size: 13px; }
   .repair-order-tab-label { white-space: nowrap; }
-  .repair-order-tabs [aria-selected="true"] { border-bottom-color: #456177; }
   .repair-order-performers { padding: 8px 10px; }
   .repair-order-performer-chip { min-height: 36px; }
   .repair-order-payment { width: 100%; }
   .repair-order-payment button { min-height: 44px; }
-  .repair-order-payment button[aria-pressed="true"] { background: #324b61; border-color: #324b61; }
   .repair-order-table, .repair-order-table tbody { display: block; }
   .repair-order-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .repair-order-table tbody tr {
@@ -2098,8 +2160,9 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
     gap: 6px 8px;
     padding: 10px;
     margin-bottom: 8px;
-    border: 1px solid var(--order-line);
+    border: 1px solid var(--order-rule);
     border-radius: 9px;
+    background: var(--order-canvas);
   }
   #repair-order-goods .repair-order-line-name { order: -2; }
   #repair-order-goods .repair-order-article { order: -1; grid-column: 1 / -1; color: #526174; font-size: 12px; }
@@ -2122,6 +2185,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   #repair-order-goods .repair-order-stock .stock-details-replacement { min-width: 44px; min-height: 44px; padding-inline: 6px; }
   #repair-order-goods .repair-order-line-total { order: 4; }
   #repair-order-goods .repair-order-discount-col { order: 5; grid-column: 1 / -1; text-align: left; }
+  #repair-order-goods .doc-flag { order: 5; grid-column: span 2; text-align: left; }
   #repair-order-goods .repair-order-extra { order: 5; grid-column: span 2; text-align: left; }
   #repair-order-goods .repair-order-supply:not(.repair-order-desktop-only) {
     order: 6;
@@ -2305,7 +2369,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 .ro-col-resizer:hover::after,
 .ro-col-resizer.is-active::after {
-  background: var(--order-brand, #ff4b13);
+  background: var(--order-brand);
 }
 .repair-order-table.is-col-resizing {
   user-select: none;

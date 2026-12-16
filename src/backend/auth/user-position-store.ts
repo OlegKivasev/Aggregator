@@ -12,6 +12,7 @@ export interface RepairPositionSettings {
   statuses: string[];
   showStatus: boolean;
   showAssignee: boolean;
+  allowedStatusTargets?: string[];
 }
 
 export interface PricingPositionSettings {
@@ -66,12 +67,17 @@ function positionPayload(value: unknown): Record<string, unknown> {
 }
 
 function parseRepairSettings(value: unknown): RepairPositionSettings {
-  const { statuses, showStatus, showAssignee } = positionPayload(value);
+  const { statuses, showStatus, showAssignee, allowedStatusTargets } = positionPayload(value);
   if (typeof showStatus !== "boolean" || typeof showAssignee !== "boolean") {
     throw new RequestBodyError(400, "Укажите видимость статуса и исполнителя заказ-наряда.");
   }
   try {
-    return { statuses: parseRepairStatuses(statuses), showStatus, showAssignee };
+    return {
+      statuses: parseRepairStatuses(statuses),
+      showStatus,
+      showAssignee,
+      ...(allowedStatusTargets !== undefined ? { allowedStatusTargets: parseRepairStatuses(allowedStatusTargets) } : {}),
+    };
   } catch {
     throw new RequestBodyError(400, "Проверьте выбранные статусы заказ-нарядов.");
   }

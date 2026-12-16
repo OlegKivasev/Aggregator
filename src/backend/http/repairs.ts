@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isOpenRepair, normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
 import { repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
-import { parseRepairStatusTarget } from "../repairs/repair-status-contract.ts";
+import { defaultRepairStatusTargets, parseRepairStatusTarget } from "../repairs/repair-status-contract.ts";
 import {
   catalogItemForUser,
   orderDraftForUser,
@@ -47,6 +47,20 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
 const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("customers");
 const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(user?.oneCUser && (user.isAdmin || user.canChangeRepairStatus === true));
+const resolveAllowedStatusTargets = (user: AuthenticatedUser | undefined): string[] | null => {
+  if (!canChangeRepairStatus(user)) return [];
+  if (user?.isAdmin) return null;
+  const configured = user?.repairSettings?.allowedStatusTargets;
+  if (Array.isArray(configured)) return [...configured];
+  return [...defaultRepairStatusTargets];
+};
+const responseStatusTargets = (user: AuthenticatedUser | undefined, repository: SqliteRepairRepository): string[] | undefined => {
+  if (!canChangeRepairStatus(user)) return undefined;
+  const resolved = resolveAllowedStatusTargets(user);
+  if (resolved !== null) return resolved;
+  const directory = repository.statuses().filter((status) => !/^(?:заверш[её]н|отмен[её]н)/iu.test(status.trim()));
+  return directory.length > 0 ? directory : [...defaultRepairStatusTargets];
+};
 const canEditPermanentOrders = (user?: AuthenticatedUser) => !user || user.isAdmin;
 const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || user.canAddOrderDrafts === true;
 const isRestrictedRepairUser = (user?: AuthenticatedUser) => Boolean(user && !user.isAdmin && !user.showAllOpenRepairs);
@@ -279,10 +293,12 @@ export async function serveRepairs(
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
           }
           const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility);
+          const statusTargets = responseStatusTargets(current, repository);
           serveJson(response, 200, {
             documentType: result.documentType,
             ...(isArchived ? { isArchived: true } : {}),
-            canChangeStatus: canChangeRepairStatus(current),
+            canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length),
+            ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
             statusSource: "oneC",
             canEditHeader: !!current?.isAdmin,
             card: result.card,
@@ -612,9 +628,11 @@ export async function serveRepairs(
           if (!isOwnedByRepairUser(current, result.document.responsibleFio)) {
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказу из архива.");
           }
+          const statusTargets = responseStatusTargets(current, repository);
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility),
-            canChangeStatus: canChangeRepairStatus(current),
+            canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length),
+            ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
             canOpenCustomers: canReadCustomers(current),
             canOpenProductCards: canReadProductCards(current),
           });
@@ -854,7 +872,7 @@ export async function serveRepairs(
         throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
       }
       const documentId = parseUuid(statusRoute[1]);
-      const targetStatus = parseRepairStatusTarget(await readJsonBody(request, 8 * 1024));
+      const rawStatusBody = await readJsonBody(request, 8 * 1024);
       if (response.destroyed) return true;
       const current = readCurrentUser ? readCurrentUser() : user;
       if (!current) {
@@ -869,6 +887,8 @@ export async function serveRepairs(
       if (!current.oneCUser) {
         throw new RepairRefreshError(403, "Для смены статуса заказ-наряда пользователю должен быть назначен пользователь 1С.");
       }
+      const allowedTargets = resolveAllowedStatusTargets(current);
+      const targetStatus = parseRepairStatusTarget(rawStatusBody, allowedTargets);
       const currentAccess = repairAccess(current);
       if (!repository.readableIds([documentId], currentAccess).has(documentId)) {
         throw new RepairRefreshError(404, "Заказ-наряд больше недоступен.");
@@ -980,6 +1000,7 @@ export async function serveRepairs(
           const refresh = await repository.refreshes.getWhenReady(id, ownerId, access, abort.signal, resultWaitSeconds * 1000);
           if (!response.destroyed) {
             const current = currentOrderUser();
+            const refreshStatusTargets = responseStatusTargets(current, repository);
             serveJson(response, 200, { refresh: refresh.details
               ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
@@ -987,7 +1008,9 @@ export async function serveRepairs(
                 canEditPermanent: canEditPermanentOrders(current),
                 canEditDrafts: canEditOrderDrafts(current),
                 hasOneCUser: !current || Boolean(current.oneCUser),
-                ...(canChangeRepairStatus(current) ? { canChangeStatus: true, statusSource: "oneC" } : {}) }
+                ...(canChangeRepairStatus(current) && refreshStatusTargets?.length
+                  ? { canChangeStatus: true, allowedStatusTargets: refreshStatusTargets, statusSource: "oneC" }
+                  : {}) }
               : refresh });
           }
         } finally { response.removeListener("close", stop); }
@@ -1022,8 +1045,9 @@ export async function serveRepairs(
       const settings = user?.repairSettings;
       const repairView = settings ? { showStatus: settings.showStatus, showAssignee: settings.showAssignee }
         : statuses !== undefined && !access.allOpen ? { showStatus: false, showAssignee: false } : undefined;
+      const listStatusTargets = responseStatusTargets(user, repository);
       serveJson(response, 200, { repairs, ...(unverified.length ? { unverified } : {}), ...(access.allOpen ? { allOpen: true } : {}),
-        ...(canChangeRepairStatus(user) ? { canChangeStatus: true } : {}),
+        ...(canChangeRepairStatus(user) && listStatusTargets?.length ? { canChangeStatus: true, allowedStatusTargets: listStatusTargets } : {}),
         ...(canEditPermanentOrders(user) ? { canEditPermanent: true } : {}),
         ...(canEditOrderDrafts(user) ? { canEditDrafts: true } : {}),
         ...(!user || user.oneCUser ? { hasOneCUser: true } : {}),

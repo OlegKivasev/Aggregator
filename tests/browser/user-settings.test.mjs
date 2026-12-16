@@ -119,7 +119,7 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     const allOpen = positions.getByRole("checkbox", { name: "Показывать наряды всех ответственных" });
     const showStatus = positions.getByRole("checkbox", { name: "Показывать статус" });
     const showAssignee = positions.getByRole("checkbox", { name: "Показывать исполнителя" });
-    const draftStatus = positions.getByRole("checkbox", { name: "Отложен до согласования" });
+    const draftStatus = positions.locator("#user-position-statuses").getByRole("checkbox", { name: "Отложен до согласования" });
     assert.equal(await allOpen.isChecked(), false);
     await allOpen.check();
     await showAssignee.check();

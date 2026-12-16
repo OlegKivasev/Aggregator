@@ -326,3 +326,205 @@ test("SQLite migration enables can_change_repair_status for existing all_open_re
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("position allowedStatusTargets controls allowed 1C statuses on /api/repairs/:id/status and /api/repairs/documents", async () => {
+  await withServer(async ({ request, login, sendCard }) => {
+    const admin = await login("Администратор");
+    const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}, admin) })).json()).token;
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+    const claimStock = async (version, waitSeconds = 0) => {
+      const response = await request(`/api/integration/1c/nomenclature/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: workerHeaders });
+      assert.equal(response.status, 200);
+      return (await response.json()).request;
+    };
+    const completeStock = (job, extra = {}, status = "completed") => request("/api/integration/1c/nomenclature/stock-results", {
+      method: "POST",
+      ...json({ requestId: job.id, leaseId: job.leaseId, status, products: [], hasMore: false, ...extra }, workerHeaders),
+    });
+
+    // Publish 1C statuses directory
+    const putStatuses = await request("/api/integration/1c/repairs/statuses", {
+      method: "PUT",
+      ...json({ statuses: ["В работе", "Готов к проверке", "Готов к отправке", "Обратить внимание", "Отложен до согласования", "Завершен"] }, {
+        Authorization: `Bearer ${secret}`,
+      }),
+    });
+    assert.equal(putStatuses.status, 200);
+
+    // Position with custom allowedStatusTargets
+    const customPosRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Мастер-приёмщик",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: true,
+        canChangeRepairStatus: true,
+        repairSettings: {
+          statuses: [],
+          showStatus: true,
+          showAssignee: true,
+          allowedStatusTargets: ["В работе", "Обратить внимание", "Отложен до согласования"],
+        },
+      }, admin),
+    });
+    assert.equal(customPosRes.status, 201);
+    const customPos = (await customPosRes.json()).position;
+    assert.deepEqual(customPos.repairSettings.allowedStatusTargets, ["В работе", "Обратить внимание", "Отложен до согласования"]);
+
+    // Position with canChangeRepairStatus=true but empty allowedStatusTargets
+    const emptyPosRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Наблюдатель",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: true,
+        canChangeRepairStatus: true,
+        repairSettings: { statuses: [], showStatus: true, showAssignee: false, allowedStatusTargets: [] },
+      }, admin),
+    });
+    assert.equal(emptyPosRes.status, 201);
+    const emptyPos = (await emptyPosRes.json()).position;
+
+    const masterOneCId = randomUUID();
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({
+        fio: "Мастер Иван",
+        password: "user-pass",
+        permissions: ["repairs"],
+        positionId: customPos.id,
+        oneCUser: { id: masterOneCId, name: "Мастер 1С" },
+      }, admin),
+    })).status, 201);
+
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({
+        fio: "Наблюдатель Олег",
+        password: "user-pass",
+        permissions: ["repairs"],
+        positionId: emptyPos.id,
+        oneCUser: { id: randomUUID(), name: "Наблюдатель 1С" },
+      }, admin),
+    })).status, 201);
+
+    const masterCookie = await login("Мастер Иван", "user-pass");
+    const emptyCookie = await login("Наблюдатель Олег", "user-pass");
+
+    const order = {
+      documentId: randomUUID(),
+      number: "ЗН-101",
+      date: "2026-12-10T10:00:00",
+      vehicleName: "Skoda Octavia | В777ОР163",
+      counterpartyName: "ООО «Логистика»",
+      status: "В работе",
+      responsibleFio: "Мастер Иван",
+      goodsReadiness: { totalPositions: 1, availablePositions: 1 },
+    };
+    assert.equal((await sendCard(order)).status, 200);
+
+    // Master receives exact configured allowedStatusTargets in /api/repairs
+    const masterList = await (await request("/api/repairs", { headers: masterCookie })).json();
+    assert.equal(masterList.canChangeStatus, true);
+    assert.deepEqual(masterList.allowedStatusTargets, ["В работе", "Обратить внимание", "Отложен до согласования"]);
+
+    // Position with empty allowedStatusTargets cannot change status
+    const emptyList = await (await request("/api/repairs", { headers: emptyCookie })).json();
+    assert.equal(emptyList.canChangeStatus, undefined);
+    assert.equal(emptyList.allowedStatusTargets, undefined);
+    const emptyTry = await request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "В работе" }, emptyCookie),
+    });
+    assert.equal(emptyTry.status, 400);
+
+    // Disallowed default status ("Готов к проверке") is rejected with 400 before touching 1C
+    await claimStock(30, 0);
+    const rejectedDefault = await request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Готов к проверке" }, masterCookie),
+    });
+    assert.equal(rejectedDefault.status, 400);
+
+    // Custom configured 1C status ("Обратить внимание") succeeds via 1C worker!
+    const pendingCustom = request(`/api/repairs/${order.documentId}/status`, {
+      method: "POST",
+      ...json({ status: "Обратить внимание" }, masterCookie),
+    });
+    const customJob = await claimStock(30, 5);
+    assert.equal(customJob.options.repairStatus.status, "Обратить внимание");
+    assert.equal((await completeStock(customJob, {
+      repairStatus: {
+        ok: true,
+        documentId: order.documentId,
+        status: "Обратить внимание",
+        previousStatus: "В работе",
+        changed: true,
+        card: { ...order, status: "Обратить внимание" },
+      },
+    })).status, 200);
+    const customResp = await pendingCustom;
+    assert.equal(customResp.status, 200);
+    assert.equal((await customResp.json()).repair.status, "Обратить внимание");
+
+    // /api/repairs/documents operation="states" filters items for non-admin by allowedStatusTargets
+    const stWork = randomUUID();
+    const stAttention = randomUUID();
+    const stReview = randomUUID();
+    const stDone = randomUUID();
+    await claimStock(41, 0);
+    const pendingStates = request("/api/repairs/documents", {
+      method: "POST",
+      ...json({ operation: "states", documentId: order.documentId, workOrder: true, archive: false }, masterCookie),
+    });
+    const statesJob = await claimStock(41, 5);
+    assert.equal(statesJob.options.orderEdit.operation, "states");
+    assert.equal((await completeStock(statesJob, {
+      orderEdit: {
+        view: "documents",
+        operation: "states",
+        documentId: order.documentId,
+        version: "v1",
+        items: [
+          { id: stWork, name: "В работе", current: false },
+          { id: stAttention, name: "Обратить внимание", current: true },
+          { id: stReview, name: "Готов к проверке", current: false },
+          { id: stDone, name: "Завершен", current: false, completionVariant: "success" },
+        ],
+      },
+    })).status, 200);
+    const statesResp = await pendingStates;
+    assert.equal(statesResp.status, 200);
+    const statesBody = await statesResp.json();
+    assert.deepEqual(statesBody.items.map((x) => x.name), ["В работе", "Обратить внимание"]);
+
+    // /api/repairs/documents setState & batchSetState reject disallowed statuses with 403 before hitting 1C
+    const forbiddenSetState = await request("/api/repairs/documents", {
+      method: "POST",
+      ...json({
+        operation: "setState",
+        documentId: order.documentId,
+        workOrder: true,
+        archive: false,
+        stateId: stReview,
+        stateName: "Готов к проверке",
+        version: "v1",
+      }, masterCookie),
+    });
+    assert.equal(forbiddenSetState.status, 403);
+
+    const forbiddenBatch = await request("/api/repairs/documents", {
+      method: "POST",
+      ...json({
+        operation: "batchSetState",
+        targets: [{ id: order.documentId, workOrder: true, archive: false }],
+        stateId: stDone,
+        stateName: "Завершен",
+        completionVariant: "success",
+      }, masterCookie),
+    });
+    assert.equal(forbiddenBatch.status, 403);
+  });
+});

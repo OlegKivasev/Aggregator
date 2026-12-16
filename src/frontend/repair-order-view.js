@@ -1,7 +1,7 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-3";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-5";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
@@ -38,7 +38,10 @@ const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB
 const tableMoney = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeZone: "UTC" });
 const missing = "—";
-const statusTargets = ["В работе", "Готов к проверке", "Готов к отправке"];
+const defaultStatusTargets = ["В работе", "Готов к проверке", "Готов к отправке"];
+function resolveStatusTargets(view) {
+  return Array.isArray(view?.allowedStatusTargets) ? view.allowedStatusTargets : defaultStatusTargets;
+}
 const isArchivedStatus = (status) => /^(?:заверш[её]н|отмен[её]н)/iu.test((status || "").trim());
 const useDirectLoad = (view) => Boolean(view?.directLoad || view?.documentType === "order");
 const urgentReturn = (row) => row.returnDays != null && row.returnDays <= 5;
@@ -1063,7 +1066,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const select = element("select", undefined, "repair-order-status-select");
       select.setAttribute("aria-label", "Статус заказ-наряда");
       const actual = card.status || missing;
-      const targets = statusTargets.includes(actual) ? statusTargets : [actual, ...statusTargets];
+      const allowedTargets = resolveStatusTargets(view);
+      const targets = allowedTargets.includes(actual) ? allowedTargets : [actual, ...allowedTargets];
       select.append(...targets.map((target) => new Option(target, target)));
       select.value = view.headerDraft?.patch.status || actual;
       select.dataset.tone = statusTone(select.value);
@@ -1084,7 +1088,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       statusActions.append(select, edit);
       return;
     }
-    statusBar.hidden = !canChangeStatus || !card.counterpartyName || !onStatusChange;
+    const allowedTargets = resolveStatusTargets(view);
+    statusBar.hidden = !canChangeStatus || !allowedTargets.length || !card.counterpartyName || !onStatusChange;
     statusConfirm.hidden = true;
     statusFeedback.textContent = "";
     delete statusFeedback.dataset.tone;
@@ -1097,7 +1102,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const paint = (currentCard) => {
       paintStatusBadge(currentCard);
       const normalized = (currentCard.status || "").trim().toLocaleLowerCase("ru-RU");
-      statusActions.replaceChildren(...statusTargets.map((target) => {
+      statusActions.replaceChildren(...allowedTargets.map((target) => {
         const isCurrent = normalized === target.toLocaleLowerCase("ru-RU");
         const isPending = pendingTarget === target;
         const button = element("button", target, "repair-order-status-btn");
@@ -2235,6 +2240,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       documentType = "workOrder",
       canOpenProductCards = false,
       canChangeStatus = false,
+      allowedStatusTargets = null,
       canOpenCustomers = false,
       canEditPermanent = false,
       canEditDrafts = false,
@@ -2249,6 +2255,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.documentType = documentType;
     view.canOpenProductCards = canOpenProductCards;
     view.canChangeStatus = canChangeStatus;
+    view.allowedStatusTargets = Array.isArray(allowedStatusTargets) ? allowedStatusTargets : null;
     view.statusSource = options.statusSource;
     view.canEditHeader = documentType === "workOrder" && options.canEditHeader === true && canEditPermanent;
     view.hasOneCUser = hasOneCUser;
@@ -2441,6 +2448,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         documentType: "workOrder",
         canOpenProductCards: refresh.canOpenProductCards === true,
         canChangeStatus: refresh.canChangeStatus === true,
+        allowedStatusTargets: Array.isArray(refresh.allowedStatusTargets) ? refresh.allowedStatusTargets : null,
         statusSource: refresh.statusSource,
         canEditHeader: refresh.canEditHeader === true,
         canOpenCustomers: refresh.canOpenCustomers === true,
@@ -2517,6 +2525,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         documentType: payload.documentType === "workOrder" ? "workOrder" : "order",
         canOpenProductCards: payload.canOpenProductCards === true,
         canChangeStatus: payload.canChangeStatus === true,
+        allowedStatusTargets: Array.isArray(payload.allowedStatusTargets) ? payload.allowedStatusTargets : null,
         statusSource: payload.statusSource,
         canEditHeader: payload.canEditHeader === true,
         canOpenCustomers: payload.canOpenCustomers === true,

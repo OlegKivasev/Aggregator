@@ -9,6 +9,7 @@ import {
 
 const positionsUrl = "/api/users/positions";
 const nameOrder = new Intl.Collator("ru-RU");
+const defaultRepairStatusTargets = ["В работе", "Готов к проверке", "Готов к отправке"];
 
 export function setupUserPositions(messageFor) {
   const dialog = document.querySelector("#user-positions-dialog");
@@ -51,6 +52,11 @@ export function setupUserPositions(messageFor) {
   const showAssignee = form.elements.namedItem("showAssignee");
   const statusChoices = form.querySelector("#user-position-statuses");
   const statusNote = form.querySelector("#user-position-status-note");
+  const allowedStatusBox = form.querySelector("#user-position-allowed-statuses-box");
+  const allowedStatusChoices = form.querySelector("#user-position-allowed-statuses");
+  const allowedStatusNote = form.querySelector("#user-position-allowed-status-note");
+  const allowedStatusAll = form.querySelector("#user-position-allowed-statuses-all");
+  const allowedStatusNone = form.querySelector("#user-position-allowed-statuses-none");
 
   let positions = [];
   let editing;
@@ -58,6 +64,7 @@ export function setupUserPositions(messageFor) {
   let activeSection = "pricing";
   let statuses = [];
   let selectedStatuses = new Set();
+  let selectedAllowedStatusTargets = new Set();
   let statusMessage = "";
   let statusRequest;
 
@@ -139,6 +146,51 @@ export function setupUserPositions(messageFor) {
     repairsBadge.dataset.tone = count > 0 ? "neutral" : "muted";
   }
 
+  function syncAllowedStatusControls() {
+    const enabled = canChangeRepairStatus.checked;
+    allowedStatusBox?.classList.toggle("is-disabled", !enabled);
+    if (allowedStatusAll) allowedStatusAll.disabled = !enabled || saving;
+    if (allowedStatusNone) allowedStatusNone.disabled = !enabled || saving;
+    if (allowedStatusChoices) {
+      for (const input of allowedStatusChoices.querySelectorAll("input[type=checkbox]")) {
+        input.disabled = !enabled || saving;
+      }
+    }
+    if (allowedStatusNote) {
+      if (!enabled) {
+        allowedStatusNote.textContent = "Включите «Менять статус заказ-наряда», чтобы выбрать доступные статусы из 1С.";
+      } else if (statusMessage) {
+        allowedStatusNote.textContent = statusMessage;
+      } else if (selectedAllowedStatusTargets.size === 0) {
+        allowedStatusNote.textContent = "Выберите хотя бы один статус из справочника 1С.";
+      } else {
+        allowedStatusNote.textContent = `Выбрано статусов для установки: ${selectedAllowedStatusTargets.size}.`;
+      }
+    }
+  }
+
+  function renderAllowedStatusTargets() {
+    if (!allowedStatusChoices) return;
+    const available = [...new Set([...statuses, ...selectedAllowedStatusTargets])].sort(nameOrder.compare);
+    allowedStatusChoices.replaceChildren(...available.map((status) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.dataset.allowedStatusTarget = status;
+      input.checked = selectedAllowedStatusTargets.has(status);
+      input.disabled = !canChangeRepairStatus.checked || saving;
+      input.addEventListener("change", () => {
+        if (input.checked) selectedAllowedStatusTargets.add(status);
+        else selectedAllowedStatusTargets.delete(status);
+        syncAllowedStatusControls();
+        syncRepairsBadge();
+      });
+      label.append(input, document.createTextNode(status));
+      return label;
+    }));
+    syncAllowedStatusControls();
+  }
+
   function selectSection(sectionId, focusTab = false) {
     activeSection = sectionId;
     for (const tab of sectionTabs) {
@@ -183,7 +235,13 @@ export function setupUserPositions(messageFor) {
     showStatus.checked = item?.repairSettings?.showStatus ?? showAllOpenRepairs.checked;
     showAssignee.checked = item?.repairSettings?.showAssignee ?? showAllOpenRepairs.checked;
     selectedStatuses = new Set(item?.repairSettings?.statuses);
+    selectedAllowedStatusTargets = Array.isArray(item?.repairSettings?.allowedStatusTargets)
+      ? new Set(item.repairSettings.allowedStatusTargets)
+      : item?.canChangeRepairStatus
+        ? new Set(defaultRepairStatusTargets)
+        : new Set();
     renderStatuses();
+    renderAllowedStatusTargets();
     syncRepairsBadge();
     selectSection("pricing");
     remove.hidden = !item;
@@ -225,7 +283,10 @@ export function setupUserPositions(messageFor) {
       if (statusRequest !== request || request.signal.aborted) return;
       statusMessage = "Не удалось загрузить статусы. Откройте «Должности» повторно.";
     }
-    if (!form.hidden) renderStatuses();
+    if (!form.hidden) {
+      renderStatuses();
+      renderAllowedStatusTargets();
+    }
   }
 
   function setPositions(items) {
@@ -252,9 +313,12 @@ export function setupUserPositions(messageFor) {
       pricingLine.className = `user-positions-chip user-positions-chip--pricing${pricingNormalized.canOrder ? " is-can-order" : !pricingNormalized.canUseCart ? " is-search-only" : ""}`;
       pricingLine.textContent = `Проценка: ${formatPricingSummary(pricingNormalized)}`;
 
+      const allowedStatusCount = Array.isArray(item.repairSettings?.allowedStatusTargets)
+        ? item.repairSettings.allowedStatusTargets.length
+        : null;
       const repairsText = [
         item.showAllOpenRepairs && "Все ответственные",
-        item.canChangeRepairStatus && "Смена статуса",
+        item.canChangeRepairStatus && (allowedStatusCount !== null ? `Смена статуса (${allowedStatusCount})` : "Смена статуса"),
         item.canAddOrderDrafts && "Черновики в заказах",
         item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "),
         item.hideArticle && "Артикул скрыт",
@@ -306,7 +370,10 @@ export function setupUserPositions(messageFor) {
     } finally {
       saving = false;
       buttons.forEach((button) => { button.disabled = false; });
-      if (!form.hidden) syncPricingControls();
+      if (!form.hidden) {
+        syncPricingControls();
+        syncAllowedStatusControls();
+      }
     }
   }
 
@@ -343,7 +410,34 @@ export function setupUserPositions(messageFor) {
     input?.addEventListener("change", syncPricingControls);
   }
 
-  for (const input of [showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, showStatus, showAssignee, hideArticle, hideBrand]) {
+  canChangeRepairStatus?.addEventListener("change", () => {
+    if (canChangeRepairStatus.checked && selectedAllowedStatusTargets.size === 0) {
+      const defaultsPresent = defaultRepairStatusTargets.filter((status) => !statuses.length || statuses.includes(status));
+      for (const status of defaultsPresent.length ? defaultsPresent : statuses) {
+        selectedAllowedStatusTargets.add(status);
+      }
+      renderAllowedStatusTargets();
+    } else {
+      syncAllowedStatusControls();
+    }
+    syncRepairsBadge();
+  });
+
+  allowedStatusAll?.addEventListener("click", () => {
+    if (!canChangeRepairStatus.checked || saving) return;
+    for (const status of [...statuses, ...selectedAllowedStatusTargets]) selectedAllowedStatusTargets.add(status);
+    renderAllowedStatusTargets();
+    syncRepairsBadge();
+  });
+
+  allowedStatusNone?.addEventListener("click", () => {
+    if (!canChangeRepairStatus.checked || saving) return;
+    selectedAllowedStatusTargets.clear();
+    renderAllowedStatusTargets();
+    syncRepairsBadge();
+  });
+
+  for (const input of [showAllOpenRepairs, canAddOrderDrafts, showStatus, showAssignee, hideArticle, hideBrand]) {
     input?.addEventListener("change", syncRepairsBadge);
   }
 
@@ -376,7 +470,12 @@ export function setupUserPositions(messageFor) {
       showAllOpenRepairs: showAllOpenRepairs.checked,
       canChangeRepairStatus: canChangeRepairStatus.checked,
       canAddOrderDrafts: canAddOrderDrafts.checked,
-      repairSettings: { statuses: [...selectedStatuses], showStatus: showStatus.checked, showAssignee: showAssignee.checked },
+      repairSettings: {
+        statuses: [...selectedStatuses],
+        showStatus: showStatus.checked,
+        showAssignee: showAssignee.checked,
+        allowedStatusTargets: canChangeRepairStatus.checked ? [...selectedAllowedStatusTargets] : [],
+      },
       pricingSettings: readPricingForm(),
     });
   });

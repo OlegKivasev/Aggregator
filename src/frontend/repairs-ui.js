@@ -1,8 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-7";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-5";
+import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-8";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-6";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
