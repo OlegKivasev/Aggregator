@@ -85,6 +85,21 @@ export type CustomersRequest =
     comment?: string;
   }
   | {
+    view: "saveContract";
+    customerId: string;
+    contractId?: string;
+    name: string;
+    organizationId?: string;
+    signed: boolean;
+    inactive: boolean;
+    plate?: string;
+    vin?: string;
+    vehicleBrandId?: string;
+    vehicleModelId?: string;
+    vehicleYear?: number;
+    comment?: string;
+  }
+  | {
     view: "vehicleOptions";
     kind: "brand" | "model";
     brandId?: string;
@@ -170,13 +185,18 @@ export interface CustomerContractItem {
   name: string;
   isMain: boolean;
   inactive: boolean;
+  signed?: boolean;
+  createdDate?: string | null;
+  organizationId?: string;
   organizationName?: string;
   debtAmount?: number;
   contractKind?: string;
   status?: string;
   plate: string;
   vin: string;
+  vehicleBrandId?: string;
   vehicleBrand: string;
+  vehicleModelId?: string;
   vehicleModel: string;
   vehicleYear: number | null;
   comment: string;
@@ -388,6 +408,14 @@ export interface CustomerSaveResult {
   contracts: CustomerContractItem[];
 }
 
+export interface CustomerSaveContractResult {
+  view: "saveContract";
+  found: boolean;
+  customer: CustomerCardInfo | null;
+  contracts: CustomerContractItem[];
+  contractId: string;
+}
+
 export interface VehicleOptionsResult {
   view: "vehicleOptions";
   items: VehicleOptionItem[];
@@ -407,6 +435,7 @@ export type CustomersResult =
   | CustomerDocumentResult
   | CustomerDeletionMarkResult
   | CustomerSaveResult
+  | CustomerSaveContractResult
   | VehicleOptionsResult
   | CustomerFormOptionsResult;
 
@@ -659,8 +688,10 @@ function parseCardInfo(value: unknown): CustomerCardInfo {
 
 function parseContractItem(value: unknown): CustomerContractItem {
   const item = objectFields(value, [
-    "id", "name", "isMain", "inactive", "organizationName", "debtAmount", "contractKind", "status",
-    "plate", "vin", "vehicleBrand", "vehicleModel", "vehicleYear", "comment", "documentsCount", "lastDocumentDate",
+    "id", "name", "isMain", "inactive", "signed", "createdDate", "organizationId", "organizationName",
+    "debtAmount", "contractKind", "status", "plate", "vin",
+    "vehicleBrandId", "vehicleBrand", "vehicleModelId", "vehicleModel", "vehicleYear",
+    "comment", "documentsCount", "lastDocumentDate",
   ]);
   const inactive = bool(item.inactive);
   return {
@@ -668,13 +699,18 @@ function parseContractItem(value: unknown): CustomerContractItem {
     name: text(item.name, 300),
     isMain: bool(item.isMain),
     inactive,
+    signed: item.signed === undefined ? false : bool(item.signed),
+    createdDate: item.createdDate === undefined ? null : optionalIsoDateTime(item.createdDate),
+    organizationId: item.organizationId === undefined ? "" : optionalUuid(item.organizationId),
     organizationName: item.organizationName === undefined ? "" : text(item.organizationName, 200),
     debtAmount: item.debtAmount === undefined ? 0 : num(item.debtAmount),
     contractKind: item.contractKind === undefined ? "С покупателем" : text(item.contractKind, 100),
     status: item.status === undefined ? (inactive ? "Недействителен" : "Бессрочный") : text(item.status, 100),
     plate: text(item.plate, 50),
     vin: text(item.vin, 100),
+    vehicleBrandId: item.vehicleBrandId === undefined ? "" : optionalUuid(item.vehicleBrandId),
     vehicleBrand: text(item.vehicleBrand, 150),
+    vehicleModelId: item.vehicleModelId === undefined ? "" : optionalUuid(item.vehicleModelId),
     vehicleModel: text(item.vehicleModel, 200),
     vehicleYear: optionalYear(item.vehicleYear),
     comment: text(item.comment, 500),
@@ -965,6 +1001,18 @@ export function parseCustomersResult(value: unknown): CustomersResult {
       found,
       customer: found ? parseCardInfo(data.customer) : null,
       contracts: found ? data.contracts.map(parseContractItem) : [],
+    };
+  }
+  if (view === "saveContract") {
+    const data = objectFields(value, ["view", "found", "customer", "contracts", "contractId"]);
+    const found = bool(data.found);
+    if (!Array.isArray(data.contracts) || data.contracts.length > 5000) invalid();
+    return {
+      view: "saveContract",
+      found,
+      customer: found ? parseCardInfo(data.customer) : null,
+      contracts: found ? data.contracts.map(parseContractItem) : [],
+      contractId: optionalUuid(data.contractId),
     };
   }
   if (view === "vehicleOptions") {

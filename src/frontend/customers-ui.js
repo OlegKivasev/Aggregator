@@ -7,7 +7,7 @@ import {
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
-import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-2";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-3";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -113,17 +113,42 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   let historyController = null;
   const historyCache = new Map(); // key: `${customerId}|${contractId}|${query}`
 
+  const openHistoryDocument = (row, trigger) => {
+    if (isDesktopListMode()) {
+      const bridge = window.__aggregatorRepairsBridge;
+      if (row.documentType === "workOrder" && typeof bridge?.openWorkOrder === "function") {
+        bridge.openWorkOrder({
+          documentId: row.documentId,
+          number: row.documentNumber || "",
+          date: row.date || "",
+          vehicleName: currentCustomerFallbackName || currentCard?.customer?.name || "",
+        });
+        return;
+      }
+      if (row.documentType === "order" && typeof bridge?.openCustomerOrder === "function") {
+        bridge.openCustomerOrder({
+          documentId: row.documentId,
+          number: row.documentNumber || "",
+          date: row.date || "",
+          customerName: currentCustomerFallbackName || currentCard?.customer?.name || "",
+        });
+        return;
+      }
+    }
+    const docType = row.documentType === "receipt" ? "receipt" : "order";
+    docDialog.open({
+      url: `/api/customers/documents/${encodeURIComponent(row.documentId)}?type=${docType}`,
+      title: formatDocumentFullTitle(row.documentType, row.documentNumber, row.date),
+      number: row.documentNumber,
+      trigger,
+    });
+  };
+
   const historyPanel = createCustomerHistoryPanel(historyHost, {
     productPricing,
     showHeader: false,
     onOpenDocument(row, trigger) {
-      const docType = row.documentType === "receipt" ? "receipt" : "order";
-      docDialog.open({
-        url: `/api/customers/documents/${encodeURIComponent(row.documentId)}?type=${docType}`,
-        title: formatDocumentFullTitle(row.documentType, row.documentNumber, row.date),
-        number: row.documentNumber,
-        trigger,
-      });
+      openHistoryDocument(row, trigger);
     },
     onSelectContract(contractId, contractName) {
       if (!currentCustomerId || !contractId || contractId === currentContractId) return;
@@ -624,6 +649,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       currentHistoryData = cached;
       renderHistoryHeader();
       historyPanel.setData(cached, { resetTab, resetSearch });
+      if (isDesktopListMode()) pcCard?.setHistory(cached, { contractId, contractName: currentContractFallbackName });
       return;
     }
 
@@ -909,13 +935,26 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       void loadHistory(currentCustomerId, currentContractId, query || "", { resetTab: false, resetSearch: false });
     },
     onOpenDocument: (row, trigger) => {
-      const docType = row.documentType === "receipt" ? "receipt" : "order";
-      docDialog.open({
-        url: `/api/customers/documents/${encodeURIComponent(row.documentId)}?type=${docType}`,
-        title: formatDocumentFullTitle(row.documentType, row.documentNumber, row.date),
-        number: row.documentNumber,
-        trigger,
+      openHistoryDocument(row, trigger);
+    },
+    onSaveContract: async ({ customerId, contractId, payload }) => {
+      const url = contractId
+        ? `/api/customers/${encodeURIComponent(customerId)}/contracts/${encodeURIComponent(contractId)}`
+        : `/api/customers/${encodeURIComponent(customerId)}/contracts`;
+      const method = contractId ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.customer) {
+        throw new Error(typeof data?.message === "string" ? data.message : "Не удалось сохранить договор.");
+      }
+      currentCard = { customer: data.customer, contracts: Array.isArray(data.contracts) ? data.contracts : [] };
+      renderCardHero(currentCard.customer);
+      renderContracts();
+      return { ...currentCard, contractId: data.contractId || contractId || "" };
     },
     onSaveCustomer: async ({ customerId, payload }) => {
       const url = customerId ? `/api/customers/${encodeURIComponent(customerId)}` : "/api/customers";

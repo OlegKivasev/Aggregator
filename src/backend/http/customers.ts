@@ -19,6 +19,8 @@ import { serveJson } from "./responses.ts";
 
 const customerCardRoute = /^\/api\/customers\/([^/]+)$/;
 const customerDeletionMarkRoute = /^\/api\/customers\/([^/]+)\/deletion-mark$/;
+const customerContractsRoute = /^\/api\/customers\/([^/]+)\/contracts$/;
+const customerContractItemRoute = /^\/api\/customers\/([^/]+)\/contracts\/([^/]+)$/;
 const customerHistoryRoute = /^\/api\/customers\/([^/]+)\/history$/;
 const customerDocumentRoute = /^\/api\/customers\/documents\/([^/]+)$/;
 
@@ -79,6 +81,45 @@ function parseSavePayload(raw: unknown, customerId?: string): Extract<CustomersR
   };
 }
 
+function parseSaveContractPayload(
+  raw: unknown,
+  customerId: string,
+  contractId?: string,
+): Extract<CustomersRequest, { view: "saveContract" }> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new NomenclatureError(400, "invalid_customers", "Некорректные данные договора.");
+  }
+  const b = raw as Record<string, unknown>;
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.normalize("NFC").trim().slice(0, max) : "");
+  const name = str(b.name, 300);
+  if (!name) {
+    throw new NomenclatureError(400, "invalid_customers", "Укажите наименование договора.");
+  }
+  const rawYear = b.vehicleYear;
+  const yearNum = rawYear === null || rawYear === undefined || rawYear === "" ? 0 : Number(rawYear);
+  if (!Number.isFinite(yearNum) || yearNum < 0 || yearNum > 2100) {
+    throw new NomenclatureError(400, "invalid_customers", "Некорректный год автомобиля.");
+  }
+  const rawOrgId = str(b.organizationId, 36);
+  const rawBrandId = str(b.vehicleBrandId, 36);
+  const rawModelId = str(b.vehicleModelId, 36);
+  return {
+    view: "saveContract",
+    customerId,
+    ...(contractId ? { contractId } : {}),
+    name,
+    organizationId: rawOrgId ? parseUuid(rawOrgId) : "",
+    signed: Boolean(b.signed),
+    inactive: Boolean(b.inactive),
+    plate: str(b.plate, 50),
+    vin: str(b.vin, 100),
+    vehicleBrandId: rawBrandId ? parseUuid(rawBrandId) : "",
+    vehicleModelId: rawModelId ? parseUuid(rawModelId) : "",
+    vehicleYear: Math.trunc(yearNum),
+    comment: str(b.comment, 500),
+  };
+}
+
 export async function serveCustomers(
   request: IncomingMessage,
   response: ServerResponse,
@@ -96,6 +137,8 @@ export async function serveCustomers(
     response.once("close", abort);
     try {
       const delMatch = request.method === "POST" ? customerDeletionMarkRoute.exec(url.pathname) : null;
+      const createContractMatch = request.method === "POST" ? customerContractsRoute.exec(url.pathname) : null;
+      const updateContractMatch = request.method === "PUT" ? customerContractItemRoute.exec(url.pathname) : null;
       const updateMatch = request.method === "PUT" ? customerCardRoute.exec(url.pathname) : null;
       let job: CustomersRequest;
       if (delMatch) {
@@ -106,6 +149,15 @@ export async function serveCustomers(
           : {};
         const mark = bodyObj.mark === undefined ? true : Boolean(bodyObj.mark);
         job = { view: "setDeletionMark", customerId, mark };
+      } else if (createContractMatch) {
+        const customerId = decodeId(createContractMatch[1], "покупателя");
+        const rawBody = await readJsonBody(request, 16_384);
+        job = parseSaveContractPayload(rawBody, customerId);
+      } else if (updateContractMatch) {
+        const customerId = decodeId(updateContractMatch[1], "покупателя");
+        const contractId = decodeId(updateContractMatch[2], "договора");
+        const rawBody = await readJsonBody(request, 16_384);
+        job = parseSaveContractPayload(rawBody, customerId, contractId);
       } else if (request.method === "POST" && url.pathname === "/api/customers") {
         const rawBody = await readJsonBody(request, 16_384);
         job = parseSavePayload(rawBody);

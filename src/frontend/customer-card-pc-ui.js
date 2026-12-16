@@ -170,6 +170,7 @@ export function createCustomerCardPcView({
   onLoadHistory,
   onOpenDocument,
   onSaveCustomer,
+  onSaveContract,
 }) {
   if (!mountEl) return null;
 
@@ -186,16 +187,24 @@ export function createCustomerCardPcView({
 
   const backBtn = node("button", "← К списку", "dg-btn dg-btn--outline");
   backBtn.type = "button";
-  backBtn.addEventListener("click", () => { void requestClose(); });
+  backBtn.addEventListener("click", () => {
+    if (contractMode) void requestCloseContract();
+    else void requestClose();
+  });
 
   const formTabsHost = node("div", undefined, "dg-cust-form-tabs-host");
-  navLeft.append(returnRepairBtn, backBtn, formTabsHost);
+  const contractTitlePill = node("span", "", "dg-cust-form-title-pill");
+  contractTitlePill.hidden = true;
+  navLeft.append(returnRepairBtn, backBtn, formTabsHost, contractTitlePill);
 
   const closeFormBtn = createFormCloseButton({
     id: "dg-cust-card-close",
     title: "Закрыть карточку покупателя",
     ariaLabel: "Закрыть карточку покупателя",
-    onClick: () => { void requestClose(); },
+    onClick: () => {
+      if (contractMode) void requestCloseContract();
+      else void requestClose();
+    },
   });
   topTabsWrap.append(navLeft, closeFormBtn);
 
@@ -206,11 +215,23 @@ export function createCustomerCardPcView({
 
   const saveAndCloseBtn = node("button", "Записать и закрыть", "dg-btn dg-btn--primary");
   saveAndCloseBtn.type = "button";
-  saveAndCloseBtn.addEventListener("click", () => { void handleSave(true); });
+  saveAndCloseBtn.addEventListener("click", () => {
+    if (contractMode) void handleSaveContract(true);
+    else void handleSave(true);
+  });
 
   const saveBtn = node("button", "Записать", "dg-btn dg-btn--outline");
   saveBtn.type = "button";
-  saveBtn.addEventListener("click", () => { void handleSave(false); });
+  saveBtn.addEventListener("click", () => {
+    if (contractMode) void handleSaveContract(false);
+    else void handleSave(false);
+  });
+
+  const createContractBtn = node("button", "Создать", "dg-btn dg-btn--primary");
+  createContractBtn.type = "button";
+  createContractBtn.id = "dg-cust-contract-create";
+  createContractBtn.hidden = true;
+  createContractBtn.addEventListener("click", () => openContractForm(null));
 
   const contractScopeBar = node("div", undefined, "dg-cust-scope-chip");
   contractScopeBar.hidden = true;
@@ -228,26 +249,26 @@ export function createCustomerCardPcView({
   backToContractsBtn.addEventListener("click", () => switchTab("contracts"));
   contractScopeBar.append(backToContractsBtn, contractScopeLabel, contractScopeClear);
 
-  cmdLeft.append(saveAndCloseBtn, saveBtn, contractScopeBar);
+  cmdLeft.append(saveAndCloseBtn, saveBtn, createContractBtn, contractScopeBar);
 
   const tableSearchCtrl = createToolbarSearch({
     id: "dg-cust-sub-search",
     placeholder: "Поиск…",
     ariaLabel: "Поиск по таблице",
     onInput: (val) => {
-      if (activeTab === "contracts") {
+      if (!contractMode && activeTab === "contracts") {
         contractsSearchVal = val.trim();
         renderContractsTable();
-      } else if (activeTab === "history") {
+      } else if ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history")) {
         historySearchVal = val.trim();
         renderHistoryTable();
       }
     },
     onClear: () => {
-      if (activeTab === "contracts") {
+      if (!contractMode && activeTab === "contracts") {
         contractsSearchVal = "";
         renderContractsTable();
-      } else if (activeTab === "history") {
+      } else if ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history")) {
         historySearchVal = "";
         renderHistoryTable();
         onLoadHistory?.({ contractId: activeContractId, query: "" });
@@ -255,7 +276,7 @@ export function createCustomerCardPcView({
     },
   });
   tableSearchCtrl.input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && activeTab === "history") {
+    if (e.key === "Enter" && ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history"))) {
       e.preventDefault();
       onLoadHistory?.({ contractId: activeContractId, query: tableSearchCtrl.input.value.trim() });
     }
@@ -265,14 +286,17 @@ export function createCustomerCardPcView({
   const moreBtn = createMoreMenuButton({
     id: "dg-cust-card-more",
     onRefresh: () => {
-      if (activeTab === "history") onRefreshHistory?.(activeContractId, historySearchVal);
-      else onRefreshCard?.();
+      if ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history")) {
+        onRefreshHistory?.(activeContractId, historySearchVal);
+      } else {
+        onRefreshCard?.();
+      }
     },
     items: () => {
-      if (activeTab === "contracts") {
+      if (!contractMode && activeTab === "contracts") {
         return [{ label: "Изменить форму", icon: ICONS.columns, onClick: () => openContractsColDialog() }];
       }
-      if (activeTab === "history") {
+      if ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history")) {
         return [{ label: "Изменить форму", icon: ICONS.columns, onClick: () => openHistoryColDialog() }];
       }
       return [];
@@ -294,6 +318,8 @@ export function createCustomerCardPcView({
   const mainPane = node("div", undefined, "dg-cust-pane dg-cust-pane--main");
   const contractsPane = node("div", undefined, "dg-cust-pane dg-cust-pane--table");
   contractsPane.hidden = true;
+  const contractPane = node("div", undefined, "dg-cust-pane dg-cust-pane--main dg-contract-pane");
+  contractPane.hidden = true;
   const historyPane = node("div", undefined, "dg-cust-pane dg-cust-pane--table");
   historyPane.hidden = true;
 
@@ -433,6 +459,13 @@ export function createCustomerCardPcView({
     }
     priorityOrgSelect.setOptions(orgOpts);
     priorityOrgSelect.setValue(draft.priorityOrganizationId || "");
+
+    const cOrgOpts = [{ value: "", label: "— Не указана —" }, ...orgOptions.map((o) => ({ value: o.id, label: o.name }))];
+    if (contractDraft.organizationId && !orgOptions.some((o) => o.id === contractDraft.organizationId) && contractDraft.organizationName) {
+      cOrgOpts.push({ value: contractDraft.organizationId, label: contractDraft.organizationName });
+    }
+    cOrgSelect.setOptions(cOrgOpts);
+    cOrgSelect.setValue(contractDraft.organizationId || "");
   };
 
   const makeInput = (key, { placeholder = "", type = "text", maxLength = 300, upper = false, onInputExtra = null } = {}) => {
@@ -536,15 +569,34 @@ export function createCustomerCardPcView({
     acMenu.replaceChildren();
     acTarget = null;
   };
-  const openVehicleAc = (kind, anchorEl, immediate = false) => {
+  const openVehicleAc = (kind, anchorEl, immediate = false, hooks = null) => {
     clearTimeout(acTimer);
     acTarget = { kind, anchorEl };
+    const getBrandId = hooks?.getBrandId || (() => draft.vehicleBrandId);
+    const onPick = hooks?.onPick || ((opt) => {
+      if (kind === "brand") {
+        draft.vehicleBrandId = opt.id;
+        draft.vehicleBrand = opt.name;
+        brandInput.value = opt.name;
+        draft.vehicleModelId = "";
+        draft.vehicleModel = "";
+        modelInput.value = "";
+      } else {
+        draft.vehicleModelId = opt.id;
+        draft.vehicleModel = opt.name;
+        modelInput.value = opt.name;
+      }
+      markDirty();
+      autoFillIndividualNames();
+      syncRequiredMarks();
+    });
     const run = async () => {
       acAbort?.abort();
       const ctrl = new AbortController();
       acAbort = ctrl;
       const params = new URLSearchParams({ kind, query: anchorEl.value.trim() });
-      if (kind === "model" && draft.vehicleBrandId) params.set("brandId", draft.vehicleBrandId);
+      const bId = getBrandId();
+      if (kind === "model" && bId) params.set("brandId", bId);
       try {
         const res = await fetch(`/api/customers/vehicle-options?${params.toString()}`, {
           cache: "no-store",
@@ -563,21 +615,7 @@ export function createCustomerCardPcView({
           b.type = "button";
           b.addEventListener("mousedown", (ev) => {
             ev.preventDefault();
-            if (kind === "brand") {
-              draft.vehicleBrandId = opt.id;
-              draft.vehicleBrand = opt.name;
-              brandInput.value = opt.name;
-              draft.vehicleModelId = "";
-              draft.vehicleModel = "";
-              modelInput.value = "";
-            } else {
-              draft.vehicleModelId = opt.id;
-              draft.vehicleModel = opt.name;
-              modelInput.value = opt.name;
-            }
-            markDirty();
-            autoFillIndividualNames();
-            syncRequiredMarks();
+            onPick(opt);
             closeAc();
           });
           frag.append(b);
@@ -707,6 +745,184 @@ export function createCustomerCardPcView({
   contractsFooter.append(contractsFooterLeft, contractsFooterRight);
   contractsPane.append(contractsScroll, contractsFooter);
 
+  // --- 3b-2. Contract Form Pane ("Договор" — 1C 2-Column Sheet) ---
+  const cFormScroll = node("div", undefined, "dg-cust-form-scroll");
+  const cSheet = node("div", undefined, "dg-cust-sheet");
+  const cColLeft = node("div", undefined, "dg-cust-col dg-cust-col--left");
+  const cColRight = node("div", undefined, "dg-cust-col dg-cust-col--right");
+
+  const makeContractInput = (key, { placeholder = "", type = "text", maxLength = 300, upper = false, onInputExtra = null } = {}) => {
+    const inp = document.createElement("input");
+    inp.type = type;
+    inp.className = "dg-cust-input";
+    inp.placeholder = placeholder;
+    inp.maxLength = maxLength;
+    inp.autocomplete = "off";
+    inp.addEventListener("input", () => {
+      if (upper) {
+        const pos = inp.selectionStart;
+        inp.value = inp.value.toUpperCase();
+        if (pos !== null) inp.setSelectionRange(pos, pos);
+      }
+      contractDraft[key] = inp.value;
+      markContractDirty();
+      onInputExtra?.(inp.value);
+      syncContractRequiredMarks();
+    });
+    return inp;
+  };
+
+  const autoFillContractName = () => {
+    const brand = (contractDraft.vehicleBrand || "").trim();
+    const model = (contractDraft.vehicleModel || "").trim();
+    const plate = (contractDraft.plate || "").trim();
+    if (!brand || !model) return;
+    const autoName = [brand, model].filter(Boolean).join(" ") + (plate ? ` | ${plate}` : "");
+    contractDraft.name = autoName;
+    cNameInput.value = autoName;
+    syncContractRequiredMarks();
+  };
+
+  const cCustomerWrap = node("div");
+  const cCustomerVal = node("div", "—", "dg-cust-readonly-val");
+  const cCustomerRoleCap = node("div", "Покупатель", "dg-cust-subcaption");
+  cCustomerWrap.append(cCustomerVal, cCustomerRoleCap);
+
+  const cBrandInput = makeContractInput("vehicleBrand", { placeholder: "Выберите или введите марку", maxLength: 150 });
+  const cModelInput = makeContractInput("vehicleModel", { placeholder: "Выберите или введите модель", maxLength: 200 });
+  const cYearInput = makeContractInput("vehicleYear", { placeholder: "0", type: "number", maxLength: 4 });
+  cYearInput.min = "0";
+  cYearInput.max = "2100";
+  cYearInput.classList.add("dg-cust-input--year");
+  const cPlateInput = makeContractInput("plate", {
+    placeholder: "Например, Р191АО797",
+    maxLength: 50,
+    upper: true,
+    onInputExtra: () => autoFillContractName(),
+  });
+  const cVinInput = makeContractInput("vin", { placeholder: "17-значный VIN", maxLength: 100, upper: true });
+
+  const cModelYearWrap = node("div", undefined, "dg-cust-model-year");
+  cModelYearWrap.append(cModelInput, node("span", "Год:", "dg-cust-inline-lbl"), cYearInput);
+
+  const contractVehicleAcHooks = (kind) => ({
+    getBrandId: () => contractDraft.vehicleBrandId,
+    onPick: (opt) => {
+      if (kind === "brand") {
+        contractDraft.vehicleBrandId = opt.id;
+        contractDraft.vehicleBrand = opt.name;
+        cBrandInput.value = opt.name;
+        contractDraft.vehicleModelId = "";
+        contractDraft.vehicleModel = "";
+        cModelInput.value = "";
+      } else {
+        contractDraft.vehicleModelId = opt.id;
+        contractDraft.vehicleModel = opt.name;
+        cModelInput.value = opt.name;
+      }
+      markContractDirty();
+      autoFillContractName();
+    },
+  });
+  cBrandInput.addEventListener("input", () => {
+    contractDraft.vehicleBrandId = "";
+    openVehicleAc("brand", cBrandInput, false, contractVehicleAcHooks("brand"));
+  });
+  cBrandInput.addEventListener("focus", () => openVehicleAc("brand", cBrandInput, true, contractVehicleAcHooks("brand")));
+  cBrandInput.addEventListener("blur", () => setTimeout(closeAc, 160));
+  cModelInput.addEventListener("input", () => {
+    contractDraft.vehicleModelId = "";
+    if (contractDraft.vehicleBrandId) openVehicleAc("model", cModelInput, false, contractVehicleAcHooks("model"));
+  });
+  cModelInput.addEventListener("focus", () => {
+    if (contractDraft.vehicleBrandId) openVehicleAc("model", cModelInput, true, contractVehicleAcHooks("model"));
+  });
+  cModelInput.addEventListener("blur", () => setTimeout(closeAc, 160));
+
+  const cNameInput = makeContractInput("name", { placeholder: "Наименование договора", maxLength: 300 });
+  const cOrgSelect = createUiKitSelect({
+    ariaLabel: "Организация договора",
+    options: [{ value: "", label: "— Не указана —" }],
+    value: "",
+    onBeforeOpen: () => { void ensureFormOptions(); },
+    onChange: (val) => {
+      contractDraft.organizationId = val;
+      const found = orgOptions.find((o) => o.id === val);
+      contractDraft.organizationName = found?.name || "";
+      markContractDirty();
+    },
+  });
+
+  const cSignedLbl = node("label", undefined, "dg-cust-inline-check");
+  const cSignedChk = document.createElement("input");
+  cSignedChk.type = "checkbox";
+  cSignedChk.id = "dg-contract-signed-chk";
+  cSignedChk.addEventListener("change", () => {
+    contractDraft.signed = cSignedChk.checked;
+    markContractDirty();
+  });
+  cSignedLbl.append(cSignedChk);
+
+  const cCommentArea = document.createElement("textarea");
+  cCommentArea.className = "dg-cust-input dg-cust-textarea";
+  cCommentArea.rows = 4;
+  cCommentArea.maxLength = 500;
+  cCommentArea.placeholder = "Комментарий к договору";
+  cCommentArea.addEventListener("input", () => {
+    contractDraft.comment = cCommentArea.value;
+    markContractDirty();
+  });
+  const cResponsibleVal = node("div", "—", "dg-cust-readonly-val");
+  const cCreatedVal = node("div", "—", "dg-cust-readonly-val dg-num");
+
+  const cSecMain = makeSection("Основные");
+  cSecMain.body.append(makeRow("Контрагент", cCustomerWrap));
+
+  const cSecVehicle = makeSection("Автомобиль");
+  cSecVehicle.body.append(
+    makeRow("Марка", cBrandInput),
+    makeRow("Модель", cModelYearWrap),
+    makeRow("Гос. номер", cPlateInput),
+    makeRow("VIN", cVinInput),
+  );
+  cColLeft.append(cSecMain.sec, cSecVehicle.sec);
+
+  const cSecView = makeSection("Представление");
+  cSecView.body.append(
+    makeRow("Наименование", cNameInput),
+    makeRow("Организация", cOrgSelect.el),
+    makeRow("Договор подписан", cSignedLbl),
+  );
+
+  const cSecComment = makeSection("Комментарий");
+  cSecComment.body.append(
+    makeRow("", cCommentArea, "dg-cust-row--nolabel"),
+    makeRow("Ответственный", cResponsibleVal),
+    makeRow("Дата создания", cCreatedVal),
+  );
+  cColRight.append(cSecView.sec, cSecComment.sec);
+
+  cSheet.append(cColLeft, cColRight);
+  cFormScroll.append(cSheet);
+
+  const cFooter = node("footer", undefined, "dg-footer");
+  const cFooterLeft = node("div", undefined, "dg-footer__left");
+  const cDirtyMeta = node("span", "", "dg-footer__meta");
+  cFooterLeft.append(cDirtyMeta);
+  const cFooterRight = node("div", undefined, "dg-footer__right");
+  const cInactiveLabel = node("label", undefined, "dg-cust-inline-check dg-cust-inactive-check");
+  const cInactiveChk = document.createElement("input");
+  cInactiveChk.type = "checkbox";
+  cInactiveChk.id = "dg-contract-inactive-chk";
+  cInactiveChk.addEventListener("change", () => {
+    contractDraft.inactive = cInactiveChk.checked;
+    markContractDirty();
+  });
+  cInactiveLabel.append(cInactiveChk, node("span", "Недействителен"));
+  cFooterRight.append(cInactiveLabel);
+  cFooter.append(cFooterLeft, cFooterRight);
+  contractPane.append(cFormScroll, cFooter);
+
   // --- 3c. "Товары и работы" Tab Content ---
   const historySection = node("div", undefined, "dg-doc-section dg-cust-history-section");
   const historySubTabsHost = node("div", undefined, "dg-cust-history-subtabs");
@@ -732,11 +948,17 @@ export function createCustomerCardPcView({
   historyFooter.append(historyFooterLeft, historyFooterRight);
   historyPane.append(historySection, historyFooter);
 
-  shell.append(topTabsWrap, cmdToolbar, lockBannerHost, banner, mainPane, contractsPane, historyPane);
+  shell.append(topTabsWrap, cmdToolbar, lockBannerHost, banner, mainPane, contractsPane, contractPane, historyPane);
   mountEl.replaceChildren(shell);
 
   // --- 4. Internal State ---
   let activeTab = "main";
+  let contractMode = false;
+  let contractSubTab = "main"; // "main" | "history"
+  let isNewContract = false;
+  let editingContractId = "";
+  let contractDirty = false;
+  let contractDraft = {};
   let historySubTab = "goods";
   let isNewCustomer = false;
   let dirty = false;
@@ -805,6 +1027,55 @@ export function createCustomerCardPcView({
     dirtyMeta.textContent = "Есть несохранённые изменения";
   };
 
+  const markContractDirty = () => {
+    contractDirty = true;
+    cDirtyMeta.textContent = "Есть несохранённые изменения";
+  };
+
+  const syncContractRequiredMarks = () => {
+    cNameInput.classList.toggle("dg-required-empty", !String(contractDraft.name || "").trim());
+  };
+
+  const resetContractDraft = (c) => {
+    contractDraft = {
+      id: c?.id || "",
+      name: c?.name || "",
+      organizationId: c?.organizationId || (!c ? (currentCustomer?.priorityOrganizationId || "") : ""),
+      organizationName: c?.organizationName || (!c ? (currentCustomer?.priorityOrganizationName || "") : ""),
+      signed: Boolean(c?.signed),
+      inactive: Boolean(c?.inactive),
+      plate: c?.plate || "",
+      vin: c?.vin || "",
+      vehicleBrandId: c?.vehicleBrandId || "",
+      vehicleBrand: c?.vehicleBrand || "",
+      vehicleModelId: c?.vehicleModelId || "",
+      vehicleModel: c?.vehicleModel || "",
+      vehicleYear: c?.vehicleYear ? String(c.vehicleYear) : "",
+      comment: c?.comment || "",
+      createdDate: c?.createdDate || null,
+    };
+    contractDirty = false;
+    cDirtyMeta.textContent = isNewContract ? "Новый договор" : "";
+  };
+
+  const paintContractForm = () => {
+    cCustomerVal.textContent = currentCustomer?.name || "—";
+    cBrandInput.value = contractDraft.vehicleBrand;
+    cModelInput.value = contractDraft.vehicleModel;
+    cYearInput.value = contractDraft.vehicleYear;
+    cPlateInput.value = contractDraft.plate;
+    cVinInput.value = contractDraft.vin;
+    cNameInput.value = contractDraft.name;
+    cSignedChk.checked = Boolean(contractDraft.signed);
+    cCommentArea.value = contractDraft.comment;
+    cResponsibleVal.textContent = currentCustomer?.responsibleName || "—";
+    cCreatedVal.textContent = contractDraft.createdDate ? formatShortDate(contractDraft.createdDate) : "—";
+    cInactiveChk.checked = Boolean(contractDraft.inactive);
+    syncSelectOptions();
+    syncContractRequiredMarks();
+    void ensureFormOptions();
+  };
+
   const setBanner = (msg, tone = "info") => {
     banner.textContent = msg || "";
     banner.dataset.tone = tone;
@@ -834,12 +1105,48 @@ export function createCustomerCardPcView({
   };
 
   const syncScopeChip = () => {
-    const show = activeTab === "history" && Boolean(activeContractId);
+    const show = !contractMode && activeTab === "history" && Boolean(activeContractId);
     contractScopeBar.hidden = !show;
     contractScopeLabel.textContent = activeContractName ? `Договор: ${activeContractName}` : "По договору";
   };
 
   const renderFormTabs = () => {
+    if (contractMode) {
+      backBtn.textContent = "← К договорам";
+      closeFormBtn.title = "Закрыть договор";
+      closeFormBtn.setAttribute("aria-label", "Закрыть договор");
+      const titleText = isNewContract
+        ? "Новый договор"
+        : `${contractDraft.name || "Договор"} (Договор)`;
+      contractTitlePill.textContent = titleText;
+      contractTitlePill.hidden = false;
+      const tabs = createTableSectionTabs([
+        {
+          id: "contract-main",
+          label: "Основное",
+          active: contractSubTab === "main",
+          onClick: () => switchContractSubTab("main"),
+        },
+        {
+          id: "contract-history",
+          label: "Товары и работы",
+          active: contractSubTab === "history",
+          disabled: isNewContract,
+          onClick: () => {
+            if (isNewContract) return;
+            switchContractSubTab("history");
+            onLoadHistory?.({ contractId: editingContractId, query: historySearchVal });
+          },
+        },
+      ]);
+      formTabsHost.replaceChildren(tabs.el || tabs);
+      return;
+    }
+
+    backBtn.textContent = "← К списку";
+    closeFormBtn.title = "Закрыть карточку покупателя";
+    closeFormBtn.setAttribute("aria-label", "Закрыть карточку покупателя");
+    contractTitlePill.hidden = true;
     const tabs = createTableSectionTabs([
       {
         id: "main",
@@ -874,14 +1181,73 @@ export function createCustomerCardPcView({
     formTabsHost.replaceChildren(tabs.el || tabs);
   };
 
+  const switchContractSubTab = (nextSubTab) => {
+    contractSubTab = nextSubTab;
+    mainPane.hidden = true;
+    contractsPane.hidden = true;
+    contractPane.hidden = contractSubTab !== "main";
+    historyPane.hidden = contractSubTab !== "history";
+
+    saveAndCloseBtn.hidden = contractSubTab !== "main";
+    saveBtn.hidden = contractSubTab !== "main";
+    createContractBtn.hidden = true;
+    tableSearchCtrl.el.hidden = contractSubTab !== "history";
+    if (contractSubTab === "history") {
+      activeContractId = editingContractId;
+      activeContractName = contractDraft.name || "";
+      tableSearchCtrl.input.placeholder = "Поиск по товарам, артикулу, работам, документу…";
+      tableSearchCtrl.setValue(historySearchVal);
+      renderHistoryTable();
+    }
+    syncScopeChip();
+    renderFormTabs();
+  };
+
+  const openContractForm = (contract) => {
+    contractMode = true;
+    isNewContract = !contract?.id;
+    editingContractId = contract?.id || "";
+    activeContractId = editingContractId;
+    activeContractName = contract?.name || "";
+    setBanner("");
+    resetContractDraft(contract || null);
+    paintContractForm();
+    switchContractSubTab("main");
+    if (isNewContract) requestAnimationFrame(() => cBrandInput.focus());
+  };
+
+  const requestCloseContract = async () => {
+    if (contractDirty) {
+      const ok = await dgConfirmDialog({
+        title: "Несохранённые изменения",
+        text: "В договоре есть несохранённые изменения. Закрыть без сохранения?",
+        confirmLabel: "Закрыть без сохранения",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    contractMode = false;
+    contractDirty = false;
+    isNewContract = false;
+    editingContractId = "";
+    activeContractId = "";
+    activeContractName = "";
+    setBanner("");
+    switchTab("contracts");
+  };
+
   const switchTab = (nextTab) => {
+    contractMode = false;
     activeTab = nextTab;
     mainPane.hidden = activeTab !== "main";
     contractsPane.hidden = activeTab !== "contracts";
+    contractPane.hidden = true;
     historyPane.hidden = activeTab !== "history";
 
     saveAndCloseBtn.hidden = activeTab !== "main";
     saveBtn.hidden = activeTab !== "main";
+    createContractBtn.hidden = activeTab !== "contracts" || isNewCustomer;
     tableSearchCtrl.el.hidden = activeTab === "main";
     if (activeTab === "contracts") {
       tableSearchCtrl.input.placeholder = "Поиск по договорам…";
@@ -1074,7 +1440,7 @@ export function createCustomerCardPcView({
       const tr = e.target.closest("tr[data-contract-id]");
       if (!tr) return;
       const found = contractsVisible.find((c) => c.id === tr.dataset.contractId);
-      if (found) openContractHistory(found);
+      if (found) openContractForm(found);
     });
     contractsTableHost.replaceChildren(grid.tableEl);
 
@@ -1376,6 +1742,67 @@ export function createCustomerCardPcView({
     }
   };
 
+  const handleSaveContract = async (closeAfter = false) => {
+    if (saving || !currentCustomer?.id) return;
+    const name = String(contractDraft.name || "").trim();
+    if (!name) {
+      setBanner("Заполните наименование договора.", "error");
+      cNameInput.focus();
+      return;
+    }
+    saving = true;
+    saveBtn.disabled = true;
+    saveAndCloseBtn.disabled = true;
+    setBanner("Сохранение договора в 1С…", "info");
+    try {
+      const saved = await onSaveContract?.({
+        customerId: currentCustomer.id,
+        contractId: isNewContract ? "" : editingContractId,
+        payload: {
+          name,
+          organizationId: contractDraft.organizationId || "",
+          signed: Boolean(contractDraft.signed),
+          inactive: Boolean(contractDraft.inactive),
+          plate: String(contractDraft.plate || "").trim().toUpperCase(),
+          vin: String(contractDraft.vin || "").trim().toUpperCase(),
+          vehicleBrandId: contractDraft.vehicleBrandId || "",
+          vehicleModelId: contractDraft.vehicleModelId || "",
+          vehicleYear: contractDraft.vehicleYear ? Number(contractDraft.vehicleYear) : 0,
+          comment: String(contractDraft.comment || "").trim(),
+        },
+      });
+      if (saved?.customer) {
+        currentCustomer = saved.customer;
+        currentContracts = Array.isArray(saved.contracts) ? saved.contracts : currentContracts;
+      }
+      const savedContractId = saved?.contractId || editingContractId;
+      const refreshed = currentContracts.find((c) => c.id === savedContractId) || null;
+      isNewContract = false;
+      editingContractId = savedContractId;
+      activeContractId = savedContractId;
+      contractsSelectedId = savedContractId;
+      if (refreshed) {
+        resetContractDraft(refreshed);
+        paintContractForm();
+      } else {
+        contractDirty = false;
+        cDirtyMeta.textContent = "Сохранено";
+      }
+      setBanner("", "info");
+      renderFormTabs();
+      if (closeAfter) {
+        contractMode = false;
+        switchTab("contracts");
+      }
+    } catch (err) {
+      setBanner(err?.message || "Не удалось сохранить договор.", "error");
+    } finally {
+      saving = false;
+      saveBtn.disabled = false;
+      saveAndCloseBtn.disabled = false;
+    }
+  };
+
   const requestClose = async () => {
     if (dirty) {
       const ok = await dgConfirmDialog({
@@ -1393,26 +1820,24 @@ export function createCustomerCardPcView({
 
   // --- 8. Keyboard Navigation for Sub-Tables ---
   attachPcListKeyboardNav({
-    isActive: () => (activeTab === "contracts" || activeTab === "history")
+    isActive: () => ((!contractMode && (activeTab === "contracts" || activeTab === "history"))
+      || (contractMode && contractSubTab === "history"))
       && shell.isConnected && !shell.closest("[hidden]"),
     moveSelection: (dir) => {
-      if (activeTab === "contracts") moveContractsSel(dir);
-      else if (activeTab === "history") moveHistorySel(dir);
+      if (!contractMode && activeTab === "contracts") moveContractsSel(dir);
+      else moveHistorySel(dir);
     },
     openSelected: () => {
-      if (activeTab === "contracts") {
+      if (!contractMode && activeTab === "contracts") {
         const found = contractsVisible.find((c) => c.id === contractsSelectedId);
         if (!found) return false;
-        openContractHistory(found);
+        openContractForm(found);
         return true;
       }
-      if (activeTab === "history") {
-        const row = historyVisible[historySelectedIdx];
-        if (!row) return false;
-        onOpenDocument?.(row, historyRowEls[historySelectedIdx]);
-        return true;
-      }
-      return false;
+      const row = historyVisible[historySelectedIdx];
+      if (!row) return false;
+      onOpenDocument?.(row, historyRowEls[historySelectedIdx]);
+      return true;
     },
   });
 
@@ -1421,6 +1846,10 @@ export function createCustomerCardPcView({
   return {
     openNew() {
       releaseLock();
+      contractMode = false;
+      contractDirty = false;
+      isNewContract = false;
+      editingContractId = "";
       isNewCustomer = true;
       currentCustomer = null;
       currentContracts = [];
@@ -1436,6 +1865,13 @@ export function createCustomerCardPcView({
       requestAnimationFrame(() => brandInput.focus());
     },
     setCard({ customer, contracts, returnLabel = "" }) {
+      const switchedCustomer = Boolean(customer?.id && currentCustomer?.id && customer.id !== currentCustomer.id);
+      if (switchedCustomer) {
+        contractMode = false;
+        contractDirty = false;
+        isNewContract = false;
+        editingContractId = "";
+      }
       isNewCustomer = false;
       currentCustomer = customer || null;
       currentContracts = Array.isArray(contracts) ? contracts : [];
@@ -1444,15 +1880,25 @@ export function createCustomerCardPcView({
       setBanner("");
       resetDraftFromCustomer(currentCustomer);
       paintMainForm();
+      if (contractMode && editingContractId && !contractDirty) {
+        const refreshed = currentContracts.find((c) => c.id === editingContractId);
+        if (refreshed) {
+          resetContractDraft(refreshed);
+          paintContractForm();
+        }
+      }
       renderFormTabs();
-      if (activeTab === "contracts") renderContractsTable();
+      if (!contractMode && activeTab === "contracts") renderContractsTable();
       if (currentCustomer?.id) attachLock(currentCustomer.id);
     },
     setHistory(historyData, { contractId = "", contractName = "" } = {}) {
       currentHistory = historyData || null;
       activeContractId = contractId || "";
       activeContractName = contractName || "";
-      if (activeTab !== "history") {
+      if (contractMode) {
+        if (contractSubTab !== "history") switchContractSubTab("history");
+        else renderHistoryTable();
+      } else if (activeTab !== "history") {
         switchTab("history");
       } else {
         syncScopeChip();

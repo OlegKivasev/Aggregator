@@ -63,6 +63,40 @@ test("ПК UI Kit форма списка покупателей: Наимено
 
     await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=31`, { headers: stockHeaders });
 
+    const mainContractId = randomUUID();
+    const orgId = randomUUID();
+    const contractsByCustomer = new Map();
+    const getCustomerContracts = (customer) => {
+      if (!contractsByCustomer.has(customer.id)) {
+        contractsByCustomer.set(customer.id, [
+          {
+            id: mainContractId,
+            name: "Chevrolet Niva | Р191АО797",
+            isMain: true,
+            inactive: false,
+            signed: false,
+            createdDate: "2026-08-22T10:00:00",
+            organizationId: orgId,
+            organizationName: "ИП КИВАСЕВ",
+            debtAmount: 0,
+            contractKind: "С покупателем",
+            status: "Бессрочный",
+            plate: "Р191АО797",
+            vin: customer.vin || "",
+            vehicleBrandId: "",
+            vehicleBrand: "Chevrolet",
+            vehicleModelId: "",
+            vehicleModel: "Niva",
+            vehicleYear: 2020,
+            comment: "",
+            documentsCount: 1,
+            lastDocumentDate: "2026-08-22T10:59:39",
+          },
+        ]);
+      }
+      return contractsByCustomer.get(customer.id);
+    };
+
     const workerLoop = (async () => {
       while (!stopWorker) {
         try {
@@ -139,26 +173,76 @@ test("ПК UI Kit форма списка покупателей: Наимено
                 lastEventDate: null,
                 contacts: [],
               },
-              contracts: [
-                {
-                  id: randomUUID(),
-                  name: "Основной договор",
-                  isMain: true,
-                  inactive: false,
-                  organizationName: "ИП КИВАСЕВ",
-                  debtAmount: 0,
-                  contractKind: "С покупателем",
-                  status: "Бессрочный",
-                  plate: found.plate || "",
-                  vin: found.vin || "",
-                  vehicleBrand: "",
-                  vehicleModel: "",
-                  vehicleYear: null,
-                  comment: "",
-                  documentsCount: 1,
-                  lastDocumentDate: "2026-08-22T10:59:39",
-                },
-              ],
+              contracts: getCustomerContracts(found),
+            };
+          } else if (req.view === "saveContract") {
+            const found = allCustomers.find((it) => it.id === req.customerId) || allCustomers[0];
+            const list = getCustomerContracts(found);
+            const targetId = req.contractId || randomUUID();
+            const existing = list.find((c) => c.id === targetId);
+            const updated = {
+              id: targetId,
+              name: req.name,
+              isMain: existing ? existing.isMain : false,
+              inactive: Boolean(req.inactive),
+              signed: Boolean(req.signed),
+              createdDate: existing?.createdDate || "2026-12-16T12:00:00",
+              organizationId: req.organizationId || "",
+              organizationName: req.organizationId === orgId ? "ИП КИВАСЕВ" : "",
+              debtAmount: existing?.debtAmount || 0,
+              contractKind: "С покупателем",
+              status: req.inactive ? "Недействителен" : "Бессрочный",
+              plate: req.plate || "",
+              vin: req.vin || "",
+              vehicleBrandId: req.vehicleBrandId || "",
+              vehicleBrand: existing?.vehicleBrand || "",
+              vehicleModelId: req.vehicleModelId || "",
+              vehicleModel: existing?.vehicleModel || "",
+              vehicleYear: req.vehicleYear || null,
+              comment: req.comment || "",
+              documentsCount: existing?.documentsCount || 0,
+              lastDocumentDate: existing?.lastDocumentDate || null,
+            };
+            if (existing) Object.assign(existing, updated);
+            else list.push(updated);
+            reply = {
+              view: "saveContract",
+              found: true,
+              contractId: targetId,
+              customer: {
+                id: found.id,
+                name: found.name,
+                fullName: found.name,
+                clientKind: found.isLegalEntity ? "legal" : "individual",
+                isLegalEntity: found.isLegalEntity,
+                isBuyer: true,
+                isSupplier: false,
+                isOther: false,
+                inactive: found.inactive,
+                contactName: found.contactName,
+                phone: found.phone,
+                phoneNote: "",
+                inn: found.inn,
+                kpp: "",
+                opf: "",
+                orgName: "",
+                plate: found.plate,
+                vin: found.vin,
+                vehicleBrandId: "",
+                vehicleBrand: "ГАЗ",
+                vehicleModelId: "",
+                vehicleModel: "Газель Бизнес",
+                vehicleYear: found.vehicleYear,
+                comment: "Заметка клиента",
+                responsibleName: "Спепышева Елена Сергеевна",
+                createdDate: "2026-08-22T10:00:00",
+                debtAmount: 0,
+                salesAmount: 1250,
+                lastSaleDate: "2026-08-22T10:59:39",
+                lastEventDate: null,
+                contacts: [],
+              },
+              contracts: list,
             };
           } else if (req.view === "saveCustomer") {
             const existing = req.customerId ? allCustomers.find((it) => it.id === req.customerId) : null;
@@ -223,7 +307,7 @@ test("ПК UI Kit форма списка покупателей: Наимено
             reply = {
               view: "formOptions",
               opfOptions: [{ id: randomUUID(), name: "ООО" }, { id: randomUUID(), name: "АО" }],
-              organizationOptions: [{ id: randomUUID(), name: "ИП КИВАСЕВ" }],
+              organizationOptions: [{ id: orgId, name: "ИП КИВАСЕВ" }],
             };
           } else if (req.view === "setDeletionMark") {
             reply = { view: "setDeletionMark", customerId: req.customerId, deletionMark: req.mark };
@@ -392,31 +476,66 @@ test("ПК UI Kit форма списка покупателей: Наимено
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-main-pc.png"), fullPage: false });
     }
-    // Switch to Договоры tab -> verify 1C columns and double-click opens Товары и работы for that contract
+    // Switch to Договоры tab -> verify 1C columns and double-click opens Contract Form ("Основное" | "Товары и работы")
     await cardMount.locator(".dg-cust-form-tabs-host").getByRole("button", { name: /Договоры/ }).click();
-    await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("Основной договор").waitFor();
+    await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("Chevrolet Niva | Р191АО797").waitFor();
     await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("ИП КИВАСЕВ").waitFor();
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-contracts-pc.png"), fullPage: false });
     }
     await cardMount.locator(".dg-cust-pane--table tbody tr").first().dblclick();
+    const contractPane = cardMount.locator(".dg-contract-pane");
+    await contractPane.waitFor({ state: "visible" });
+    await cardMount.locator(".dg-cust-form-title-pill", { hasText: "Chevrolet Niva | Р191АО797 (Договор)" }).waitFor();
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-contract-form-pc.png"), fullPage: false });
+    }
+    // Check "Договор подписан" and save via "Записать"
+    await contractPane.locator("#dg-contract-signed-chk").check();
+    await cardMount.getByRole("button", { name: "Записать", exact: true }).click();
+    await contractPane.locator("#dg-contract-signed-chk:checked").waitFor();
+
+    // Switch to "Товары и работы" tab INSIDE the contract form
+    await cardMount.locator(".dg-cust-form-tabs-host").getByRole("button", { name: "Товары и работы" }).click();
     await cardMount.locator(".dg-cust-history-section tbody").getByText("Фильтр топливный сепаратора GAZ Cummins ISF 2.8").waitFor();
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-history-pc.png"), fullPage: false });
     }
-    // Close card via mandatory top-right × button
+
+    // Clicking "Заказ покупателя 1725" in PC mode must open a NEW desktop tab via __aggregatorRepairsBridge, NOT a modal overlay
+    await page.evaluate(() => {
+      window.__openedDocs = [];
+      const orig = window.__aggregatorRepairsBridge || {};
+      window.__aggregatorRepairsBridge = {
+        ...orig,
+        openCustomerOrder: (arg) => { window.__openedDocs.push({ type: "order", ...arg }); },
+        openWorkOrder: (arg) => { window.__openedDocs.push({ type: "workOrder", ...arg }); },
+      };
+    });
+    await cardMount.locator(".dg-cust-history-section tbody button.dg-link-btn").first().click();
+    const openedDocs = await page.evaluate(() => window.__openedDocs);
+    assert.equal(openedDocs.length, 1, "Document link must open via desktop tab bridge");
+    assert.equal(openedDocs[0].type, "order");
+    assert.equal(openedDocs[0].number, "0001725");
+    assert.equal(await page.locator("dialog[open]").count(), 0, "Must NOT open modal dialog overlay for З-П / З-Н on PC");
+
+    // Close contract form via top-right × -> returns to "Договоры" tab
     const closeCardBtn = cardMount.locator("#dg-cust-card-close.dg-form-close-btn");
     await closeCardBtn.waitFor({ state: "visible" });
+    await closeCardBtn.click();
+    await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("Chevrolet Niva | Р191АО797").waitFor();
+    // Close customer card via top-right × -> returns to customers list
     await closeCardBtn.click();
     await mount.locator(".dg-customers-journal").waitFor();
 
     // Create new buyer via "Создать" -> fill name & VIN -> "Записать и закрыть"
     await mount.getByRole("button", { name: "Создать" }).click();
     await cardMount.waitFor({ state: "visible" });
-    await cardMount.locator('input[placeholder="Выберите или введите марку"]').fill("Lada");
-    await cardMount.locator('input[placeholder="Выберите или введите модель"]').fill("Vesta");
-    await cardMount.locator('input[placeholder="Например, Р891СР163"]').fill("Е555КХ163");
-    await cardMount.locator('input[placeholder="17-значный VIN"]').fill("XTAGFL110K1234567");
+    const mainPaneLoc = cardMount.locator(".dg-cust-pane--main:not(.dg-contract-pane)");
+    await mainPaneLoc.locator('input[placeholder="Выберите или введите марку"]').fill("Lada");
+    await mainPaneLoc.locator('input[placeholder="Выберите или введите модель"]').fill("Vesta");
+    await mainPaneLoc.locator('input[placeholder="Например, Р891СР163"]').fill("Е555КХ163");
+    await mainPaneLoc.locator('input[placeholder="17-значный VIN"]').fill("XTAGFL110K1234567");
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-indiv-pc.png"), fullPage: false });
     }
