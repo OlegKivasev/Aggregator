@@ -7,7 +7,7 @@ import {
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
-import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-1";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-2";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);

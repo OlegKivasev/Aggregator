@@ -1,6 +1,6 @@
 // ============================================================================
 // Desktop PC 1C UI Kit Form for "Контрагент: Покупатель".
-// Tabs: "Основное" (editable 1C form) | "Товары и работы" | "Договоры".
+// Tabs: "Основное" (1C-faithful 2-column editable form) | "Товары и работы" | "Договоры".
 // Built strictly on unified onec-ui-kit.js + documents.css (.dg-*).
 // Mobile & tablet keep the compact layout in customers-ui.js untouched.
 // ============================================================================
@@ -22,7 +22,6 @@ import {
   createToolbarSearch,
   createTableSectionTabs,
   createUiKitSelect,
-  createDocHeaderGroup,
   positionFloatingDropdown,
   attachPcListKeyboardNav,
   acquireDocumentLock,
@@ -34,6 +33,44 @@ import { formatDocumentFullTitle } from "./customer-history-view.js?v=customers-
 const CONTRACTS_COL_PREFS = "autoservice.customerContractsCols.v1";
 const GOODS_COL_PREFS = "autoservice.customerGoodsCols.v1";
 const WORKS_COL_PREFS = "autoservice.customerWorksCols.v1";
+
+const OPF_FULL_FORMS = {
+  АНО: "Автономная некоммерческая организация",
+  АО: "Акционерное общество",
+  АССОЦИАЦИЯ: "Ассоциация",
+  ГАУ: "Государственное автономное учреждение",
+  ГАУЗ: "Государственное автономное учреждение здравоохранения",
+  ГБОУ: "Государственное бюджетное общеобразовательное учреждение",
+  ГБУ: "Государственное бюджетное учреждение",
+  ГБУЗ: "Государственное бюджетное учреждение здравоохранения",
+  ГКУ: "Государственное казённое учреждение",
+  ГСК: "Гаражно-строительный кооператив",
+  ГУП: "Государственное унитарное предприятие",
+  ЖСК: "Жилищно-строительный кооператив",
+  ЗАО: "Закрытое акционерное общество",
+  ИП: "Индивидуальный предприниматель",
+  КФХ: "Крестьянское (фермерское) хозяйство",
+  МАУ: "Муниципальное автономное учреждение",
+  МБДОУ: "Муниципальное бюджетное дошкольное образовательное учреждение",
+  МБОУ: "Муниципальное бюджетное общеобразовательное учреждение",
+  МБУ: "Муниципальное бюджетное учреждение",
+  МКУ: "Муниципальное казённое учреждение",
+  МУП: "Муниципальное унитарное предприятие",
+  НКО: "Некоммерческая организация",
+  ОАО: "Открытое акционерное общество",
+  ООО: "Общество с ограниченной ответственностью",
+  ПАО: "Публичное акционерное общество",
+  ПК: "Производственный кооператив",
+  ПО: "Потребительское общество",
+  "ПОЛНОЕ ТОВАРИЩЕСТВО": "Полное товарищество",
+  РАЙПО: "Районное потребительское общество",
+  СОЮЗ: "Союз",
+  СПК: "Сельскохозяйственный производственный кооператив",
+  ТСЖ: "Товарищество собственников жилья",
+  ТСН: "Товарищество собственников недвижимости",
+  ФОНД: "Фонд",
+  ЧУ: "Частное учреждение",
+};
 
 const CONTRACTS_COLS = [
   { key: "isMain", label: "✓", width: 38, align: "center", resizable: false, sortable: true },
@@ -119,6 +156,11 @@ function formatDocLinkText(row) {
   return num ? `Заказ покупателя ${num}` : "Заказ покупателя";
 }
 
+function fullOpfName(abbr) {
+  const key = String(abbr || "").trim().toUpperCase();
+  return OPF_FULL_FORMS[key] || String(abbr || "").trim();
+}
+
 export function createCustomerCardPcView({
   mountEl,
   onBackToList,
@@ -133,7 +175,7 @@ export function createCustomerCardPcView({
 
   const shell = node("div", undefined, "dg-shell dg-customer-card-form");
 
-  // --- 1. Top Form Navigation & Command Bar ---
+  // --- 1. Top Form Navigation & Close Bar ---
   const topTabsWrap = node("div", undefined, "dg-cust-form-tabs-bar");
   const navLeft = node("div", undefined, "dg-cust-form-tabs-bar__left");
 
@@ -157,6 +199,7 @@ export function createCustomerCardPcView({
   });
   topTabsWrap.append(navLeft, closeFormBtn);
 
+  // --- 2. Command Toolbar ---
   const cmdToolbar = node("header", undefined, "dg-toolbar dg-cust-cmd-toolbar");
   const cmdLeft = node("div", undefined, "dg-toolbar__left");
   const cmdRight = node("div", undefined, "dg-toolbar__right");
@@ -182,9 +225,7 @@ export function createCustomerCardPcView({
   });
   const backToContractsBtn = node("button", "← К договорам", "dg-btn dg-btn--outline dg-btn--sm");
   backToContractsBtn.type = "button";
-  backToContractsBtn.addEventListener("click", () => {
-    switchTab("contracts");
-  });
+  backToContractsBtn.addEventListener("click", () => switchTab("contracts"));
   contractScopeBar.append(backToContractsBtn, contractScopeLabel, contractScopeClear);
 
   cmdLeft.append(saveAndCloseBtn, saveBtn, contractScopeBar);
@@ -249,14 +290,14 @@ export function createCustomerCardPcView({
   banner.setAttribute("aria-live", "polite");
   banner.hidden = true;
 
-  // --- 2. Tab Panels ---
+  // --- 3. Tab Panels ---
   const mainPane = node("div", undefined, "dg-cust-pane dg-cust-pane--main");
   const contractsPane = node("div", undefined, "dg-cust-pane dg-cust-pane--table");
   contractsPane.hidden = true;
   const historyPane = node("div", undefined, "dg-cust-pane dg-cust-pane--table");
   historyPane.hidden = true;
 
-  // --- 2a. "Основное" Tab Content ---
+  // --- 3a. "Основное" Tab Content (Clean 1C 2-Column Sheet) ---
   const summaryBar = node("div", undefined, "dg-cust-summary-bar");
   const makeSummaryItem = (label) => {
     const box = node("div", undefined, "dg-cust-summary-item");
@@ -272,9 +313,51 @@ export function createCustomerCardPcView({
   summaryBar.append(sumDebt.box, sumSales.box, sumLastSale.box, sumLastEvent.box);
 
   const formScroll = node("div", undefined, "dg-cust-form-scroll");
-  const formGroups = node("div", undefined, "dg-doc-header-groups dg-cust-form-groups");
+  const sheet = node("div", undefined, "dg-cust-sheet");
+  const colLeft = node("div", undefined, "dg-cust-col dg-cust-col--left");
+  const colRight = node("div", undefined, "dg-cust-col dg-cust-col--right");
 
-  // Controls for "Основное"
+  const makeSection = (title) => {
+    const sec = node("section", undefined, "dg-cust-sec");
+    sec.append(node("h3", title, "dg-cust-sec__title"));
+    const body = node("div", undefined, "dg-cust-sec__body");
+    sec.append(body);
+    return { sec, body };
+  };
+
+  const makeRow = (labelText, controlEl, extraClass = "") => {
+    const row = node("div", undefined, `dg-cust-row${extraClass ? ` ${extraClass}` : ""}`);
+    const lbl = node("label", labelText ? `${labelText}:` : "", "dg-cust-row__label");
+    const ctrl = node("div", undefined, "dg-cust-row__ctrl");
+    ctrl.append(controlEl);
+    row.append(lbl, ctrl);
+    return row;
+  };
+
+  // Lazy-loaded form options (OPF & Organizations)
+  let formOptionsLoaded = false;
+  let formOptionsLoading = null;
+  let opfOptions = [];
+  let orgOptions = [];
+
+  const ensureFormOptions = async () => {
+    if (formOptionsLoaded) return;
+    if (formOptionsLoading) return formOptionsLoading;
+    formOptionsLoading = fetch("/api/customers/form-options", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        formOptionsLoaded = true;
+        opfOptions = Array.isArray(data.opfOptions) ? data.opfOptions : [];
+        orgOptions = Array.isArray(data.organizationOptions) ? data.organizationOptions : [];
+        syncSelectOptions();
+      })
+      .catch(() => {})
+      .finally(() => { formOptionsLoading = null; });
+    return formOptionsLoading;
+  };
+
+  // Controls
   const kindSelect = createUiKitSelect({
     ariaLabel: "Вид контрагента",
     options: [
@@ -287,6 +370,7 @@ export function createCustomerCardPcView({
       draft.clientKind = val;
       markDirty();
       syncKindVisibility();
+      if (val === "legal") void ensureFormOptions();
     },
   });
 
@@ -304,44 +388,141 @@ export function createCustomerCardPcView({
   const chkBuyer = makeCheck("Покупатель", "isBuyer");
   const chkSupplier = makeCheck("Поставщик", "isSupplier");
   const chkOther = makeCheck("Прочие", "isOther");
-  const rolesWrap = node("div", undefined, "dg-cust-roles-row");
-  rolesWrap.append(chkBuyer.lbl, chkSupplier.lbl, chkOther.lbl);
+  const kindAndRolesRow = node("div", undefined, "dg-cust-kind-roles");
+  kindAndRolesRow.append(kindSelect.el, chkBuyer.lbl, chkSupplier.lbl, chkOther.lbl);
 
-  const makeInput = (key, { placeholder = "", type = "text", maxLength = 300, required = false } = {}) => {
+  const opfSelect = createUiKitSelect({
+    ariaLabel: "ОПФ",
+    options: [{ value: "", label: "— Выберите ОПФ —" }],
+    value: "",
+    onBeforeOpen: () => { void ensureFormOptions(); },
+    onChange: (val) => {
+      draft.opfId = val;
+      const found = opfOptions.find((o) => o.id === val);
+      draft.opf = found?.name || "";
+      markDirty();
+      autoFillLegalNames();
+      syncRequiredMarks();
+    },
+  });
+
+  const priorityOrgSelect = createUiKitSelect({
+    ariaLabel: "Приоритетная организация",
+    options: [{ value: "", label: "— Не указана —" }],
+    value: "",
+    onBeforeOpen: () => { void ensureFormOptions(); },
+    onChange: (val) => {
+      draft.priorityOrganizationId = val;
+      const found = orgOptions.find((o) => o.id === val);
+      draft.priorityOrganizationName = found?.name || "";
+      markDirty();
+    },
+  });
+
+  const syncSelectOptions = () => {
+    const opfOpts = [{ value: "", label: "— Выберите ОПФ —" }, ...opfOptions.map((o) => ({ value: o.id, label: o.name }))];
+    if (draft.opfId && !opfOptions.some((o) => o.id === draft.opfId) && draft.opf) {
+      opfOpts.push({ value: draft.opfId, label: draft.opf });
+    }
+    opfSelect.setOptions(opfOpts);
+    opfSelect.setValue(draft.opfId || "");
+
+    const orgOpts = [{ value: "", label: "— Не указана —" }, ...orgOptions.map((o) => ({ value: o.id, label: o.name }))];
+    if (draft.priorityOrganizationId && !orgOptions.some((o) => o.id === draft.priorityOrganizationId) && draft.priorityOrganizationName) {
+      orgOpts.push({ value: draft.priorityOrganizationId, label: draft.priorityOrganizationName });
+    }
+    priorityOrgSelect.setOptions(orgOpts);
+    priorityOrgSelect.setValue(draft.priorityOrganizationId || "");
+  };
+
+  const makeInput = (key, { placeholder = "", type = "text", maxLength = 300, upper = false, onInputExtra = null } = {}) => {
     const inp = document.createElement("input");
     inp.type = type;
-    inp.className = "dg-input";
+    inp.className = "dg-cust-input";
     inp.placeholder = placeholder;
     inp.maxLength = maxLength;
     inp.autocomplete = "off";
     inp.addEventListener("input", () => {
+      if (upper) {
+        const pos = inp.selectionStart;
+        inp.value = inp.value.toUpperCase();
+        if (pos !== null) inp.setSelectionRange(pos, pos);
+      }
       draft[key] = inp.value;
       markDirty();
-      if (required) inp.classList.toggle("dg-required-empty", !inp.value.trim());
+      onInputExtra?.(inp.value);
+      syncRequiredMarks();
     });
     return inp;
   };
 
-  const fullNameInput = makeInput("fullName", { placeholder: "Полное наименование контрагента", maxLength: 500, required: true });
-  const nameInput = makeInput("name", { placeholder: "Наименование в программе", maxLength: 300, required: true });
-  const orgNameInput = makeInput("orgName", { placeholder: "Название организации", maxLength: 300 });
-  const innInput = makeInput("inn", { placeholder: "ИНН", maxLength: 32 });
-  const kppInput = makeInput("kpp", { placeholder: "КПП", maxLength: 32 });
+  const autoFillLegalNames = () => {
+    if (draft.clientKind !== "legal") return;
+    const opfText = (draft.opf || "").trim();
+    const orgText = (draft.orgName || "").trim();
+    if (!opfText || !orgText) return;
+    draft.fullName = `${fullOpfName(opfText)} «${orgText}»`;
+    draft.name = `«${orgText}» ${opfText}`;
+    fullNameArea.value = draft.fullName;
+    nameInput.value = draft.name;
+  };
 
-  // Vehicle fields with lazy autocomplete for Brand and Model
-  const brandInput = makeInput("vehicleBrand", { placeholder: "Марка автомобиля", maxLength: 150 });
-  const modelInput = makeInput("vehicleModel", { placeholder: "Модель автомобиля", maxLength: 200 });
-  const yearInput = makeInput("vehicleYear", { placeholder: "Год", type: "number", maxLength: 4 });
-  yearInput.min = "0";
-  yearInput.max = "2100";
-  const plateInput = makeInput("plate", { placeholder: "Гос. номер", maxLength: 50 });
-  const vinInput = makeInput("vin", { placeholder: "VIN автомобиля", maxLength: 100 });
-  vinInput.addEventListener("input", () => {
-    vinInput.classList.toggle("dg-required-empty", !vinInput.value.trim());
+  const autoFillIndividualNames = () => {
+    if (draft.clientKind !== "individual") return;
+    const brand = (draft.vehicleBrand || "").trim();
+    const model = (draft.vehicleModel || "").trim();
+    const plate = (draft.plate || "").trim();
+    if (!brand || !model) return;
+    const autoName = [brand, model].filter(Boolean).join(" ") + (plate ? ` | ${plate}` : "");
+    draft.fullName = autoName;
+    draft.name = autoName;
+    fullNameArea.value = autoName;
+    nameInput.value = autoName;
+  };
+
+  const orgNameInput = makeInput("orgName", {
+    placeholder: "Название организации без кавычек",
+    maxLength: 300,
+    onInputExtra: () => autoFillLegalNames(),
   });
 
-  // Shared floating autocomplete dropdown for Brand / Model
-  const acMenu = node("div", undefined, "doc-choices dg-cust-ac-menu");
+  const fullNameArea = document.createElement("textarea");
+  fullNameArea.className = "dg-cust-input dg-cust-input--fullname";
+  fullNameArea.rows = 2;
+  fullNameArea.maxLength = 500;
+  fullNameArea.placeholder = "Юридическое название контрагента (для печатных форм)";
+  fullNameArea.addEventListener("input", () => {
+    draft.fullName = fullNameArea.value;
+    markDirty();
+    syncRequiredMarks();
+  });
+
+  const nameInput = makeInput("name", { placeholder: "Наименование в программе", maxLength: 300 });
+  const innInput = makeInput("inn", { placeholder: "ИНН", maxLength: 32 });
+  const kppInput = makeInput("kpp", { placeholder: "КПП", maxLength: 32 });
+  const innKppRow = node("div", undefined, "dg-cust-inline-pair");
+  innKppRow.append(innInput, kppInput);
+
+  // Vehicle fields (ONLY for Физическое лицо, matching 1C!)
+  const brandInput = makeInput("vehicleBrand", { placeholder: "Выберите или введите марку", maxLength: 150 });
+  const modelInput = makeInput("vehicleModel", { placeholder: "Выберите или введите модель", maxLength: 200 });
+  const yearInput = makeInput("vehicleYear", { placeholder: "0", type: "number", maxLength: 4 });
+  yearInput.min = "0";
+  yearInput.max = "2100";
+  yearInput.classList.add("dg-cust-input--year");
+  const plateInput = makeInput("plate", {
+    placeholder: "Например, Р891СР163",
+    maxLength: 50,
+    upper: true,
+    onInputExtra: () => autoFillIndividualNames(),
+  });
+  const vinInput = makeInput("vin", { placeholder: "17-значный VIN", maxLength: 100, upper: true });
+
+  const modelYearWrap = node("div", undefined, "dg-cust-model-year");
+  modelYearWrap.append(modelInput, node("span", "Год:", "dg-cust-inline-lbl"), yearInput);
+
+  // Shared floating autocomplete dropdown for Brand & Model (from АС_Автомобили)
+  const acMenu = node("div", undefined, "dg-dropdown__menu dg-cust-ac-menu");
   acMenu.hidden = true;
   document.body.append(acMenu);
   let acTimer = null;
@@ -355,10 +536,10 @@ export function createCustomerCardPcView({
     acMenu.replaceChildren();
     acTarget = null;
   };
-  const openVehicleAc = (kind, anchorEl) => {
+  const openVehicleAc = (kind, anchorEl, immediate = false) => {
     clearTimeout(acTimer);
     acTarget = { kind, anchorEl };
-    acTimer = setTimeout(async () => {
+    const run = async () => {
       acAbort?.abort();
       const ctrl = new AbortController();
       acAbort = ctrl;
@@ -378,7 +559,7 @@ export function createCustomerCardPcView({
         }
         const frag = document.createDocumentFragment();
         for (const opt of items) {
-          const b = node("button", opt.name, "doc-choice");
+          const b = node("button", opt.name, "dg-dropdown__item");
           b.type = "button";
           b.addEventListener("mousedown", (ev) => {
             ev.preventDefault();
@@ -387,12 +568,16 @@ export function createCustomerCardPcView({
               draft.vehicleBrand = opt.name;
               brandInput.value = opt.name;
               draft.vehicleModelId = "";
+              draft.vehicleModel = "";
+              modelInput.value = "";
             } else {
               draft.vehicleModelId = opt.id;
               draft.vehicleModel = opt.name;
               modelInput.value = opt.name;
             }
             markDirty();
+            autoFillIndividualNames();
+            syncRequiredMarks();
             closeAc();
           });
           frag.append(b);
@@ -400,34 +585,36 @@ export function createCustomerCardPcView({
         acMenu.replaceChildren(frag);
         acMenu.hidden = false;
         positionFloatingDropdown(acMenu, anchorEl, { minWidth: anchorEl.getBoundingClientRect().width });
-      } catch {
-        /* ignore abort */
-      }
-    }, 150);
+      } catch { /* ignore abort */ }
+    };
+    if (immediate) void run();
+    else acTimer = setTimeout(run, 140);
   };
   brandInput.addEventListener("input", () => {
     draft.vehicleBrandId = "";
     openVehicleAc("brand", brandInput);
   });
-  brandInput.addEventListener("focus", () => openVehicleAc("brand", brandInput));
+  brandInput.addEventListener("focus", () => openVehicleAc("brand", brandInput, true));
   brandInput.addEventListener("blur", () => setTimeout(closeAc, 160));
   modelInput.addEventListener("input", () => {
     draft.vehicleModelId = "";
-    openVehicleAc("model", modelInput);
+    if (draft.vehicleBrandId) openVehicleAc("model", modelInput);
   });
   modelInput.addEventListener("focus", () => {
-    if (draft.vehicleBrandId) openVehicleAc("model", modelInput);
+    if (draft.vehicleBrandId) openVehicleAc("model", modelInput, true);
   });
   modelInput.addEventListener("blur", () => setTimeout(closeAc, 160));
 
   // Phone & Contacts
   const phoneInput = makeInput("phone", { placeholder: "+7 (___) ___-__-__", maxLength: 100 });
   const phoneNoteInput = makeInput("phoneNote", { placeholder: "Примечание", maxLength: 200 });
+  const phoneRowWrap = node("div", undefined, "dg-cust-inline-pair");
+  phoneRowWrap.append(phoneInput, phoneNoteInput);
   const contactsListEl = node("div", undefined, "dg-cust-contacts-list");
 
-  // Details (Right card)
+  // Details (Right column)
   const commentArea = document.createElement("textarea");
-  commentArea.className = "dg-input dg-cust-textarea";
+  commentArea.className = "dg-cust-input dg-cust-textarea";
   commentArea.rows = 4;
   commentArea.maxLength = 1000;
   commentArea.placeholder = "Любая дополнительная информация";
@@ -438,63 +625,46 @@ export function createCustomerCardPcView({
   const responsibleVal = node("div", "—", "dg-cust-readonly-val");
   const createdVal = node("div", "—", "dg-cust-readonly-val dg-num");
 
-  const legalOnlyFields = [];
-  const makeFieldEl = (label, control, { span2 = false, legalOnly = false } = {}) => {
-    const f = node("div", undefined, span2 ? "dg-field dg-field--span2" : "dg-field");
-    f.append(node("label", label, "dg-field__label"), control);
-    if (legalOnly) legalOnlyFields.push(f);
-    return f;
-  };
+  // Assemble Left Column
+  const secAbout = makeSection("О контрагенте");
+  const rowOpf = makeRow("ОПФ", opfSelect.el);
+  const rowOrgName = makeRow("Название", orgNameInput);
+  const rowFullName = makeRow("", fullNameArea, "dg-cust-row--nolabel");
+  const rowInProgram = makeRow("В программе", nameInput);
+  const rowLegalData = makeRow("Юр. данные", innKppRow);
+  secAbout.body.append(kindAndRolesRow, rowOpf, rowOrgName, rowFullName, rowInProgram, rowLegalData);
 
-  const groupAbout = createDocHeaderGroup({
-    title: "О контрагенте",
-    fields: [
-      makeFieldEl("Вид", kindSelect.el),
-      makeFieldEl("Роли", rolesWrap),
-      makeFieldEl("Наименование", fullNameInput, { span2: true }),
-      makeFieldEl("В программе", nameInput, { span2: true }),
-      makeFieldEl("Организация", orgNameInput, { span2: true, legalOnly: true }),
-      makeFieldEl("ИНН", innInput, { legalOnly: true }),
-      makeFieldEl("КПП", kppInput, { legalOnly: true }),
-    ],
-  });
-
-  const groupVehicle = createDocHeaderGroup({
-    title: "Автомобиль",
-    fields: [
-      makeFieldEl("Марка", brandInput),
-      makeFieldEl("Модель", modelInput),
-      makeFieldEl("Год", yearInput),
-      makeFieldEl("Гос. номер", plateInput),
-      makeFieldEl("VIN", vinInput, { span2: true }),
-    ],
-  });
-
-  const groupContacts = createDocHeaderGroup({
-    title: "Адреса, телефоны и контакты",
-    fields: [
-      makeFieldEl("Телефон", phoneInput),
-      makeFieldEl("Примечание", phoneNoteInput),
-      makeFieldEl("Контакты", contactsListEl, { span2: true }),
-    ],
-  });
-
-  const groupDetails = createDocHeaderGroup({
-    title: "Детали",
-    fields: [
-      makeFieldEl("Заметки", commentArea, { span2: true }),
-      makeFieldEl("Ответственный", responsibleVal),
-      makeFieldEl("Дата создания", createdVal),
-    ],
-  });
-
-  formGroups.append(
-    groupAbout.el || groupAbout,
-    groupDetails.el || groupDetails,
-    groupVehicle.el || groupVehicle,
-    groupContacts.el || groupContacts,
+  const secVehicle = makeSection("Автомобиль");
+  secVehicle.body.append(
+    makeRow("Марка", brandInput),
+    makeRow("Модель", modelYearWrap),
+    makeRow("Гос. номер", plateInput),
+    makeRow("VIN", vinInput),
   );
-  formScroll.append(formGroups);
+
+  const secAddresses = makeSection("Адреса, телефоны");
+  secAddresses.body.append(makeRow("Телефон", phoneRowWrap));
+
+  const secContacts = makeSection("Контакты");
+  secContacts.body.append(contactsListEl);
+
+  colLeft.append(secAbout.sec, secVehicle.sec, secAddresses.sec, secContacts.sec);
+
+  // Assemble Right Column
+  const secSales = makeSection("Продажи");
+  secSales.body.append(makeRow("Приоритетная организация", priorityOrgSelect.el, "dg-cust-row--wide-label"));
+
+  const secDetails = makeSection("Детали");
+  secDetails.body.append(
+    makeRow("Заметки", commentArea),
+    makeRow("Ответственный", responsibleVal),
+    makeRow("Дата создания", createdVal),
+  );
+
+  colRight.append(secSales.sec, secDetails.sec);
+
+  sheet.append(colLeft, colRight);
+  formScroll.append(sheet);
 
   const mainFooter = node("footer", undefined, "dg-footer");
   const mainFooterLeft = node("div", undefined, "dg-footer__left");
@@ -515,7 +685,7 @@ export function createCustomerCardPcView({
 
   mainPane.append(summaryBar, formScroll, mainFooter);
 
-  // --- 2b. "Договоры" Tab Content ---
+  // --- 3b. "Договоры" Tab Content ---
   const contractsScroll = node("div", undefined, "dg-table-wrap dg-cust-sub-scroll");
   contractsScroll.tabIndex = -1;
   const contractsTableHost = node("div", undefined, "dg-cust-sub-table-host");
@@ -537,7 +707,7 @@ export function createCustomerCardPcView({
   contractsFooter.append(contractsFooterLeft, contractsFooterRight);
   contractsPane.append(contractsScroll, contractsFooter);
 
-  // --- 2c. "Товары и работы" Tab Content ---
+  // --- 3c. "Товары и работы" Tab Content ---
   const historySection = node("div", undefined, "dg-doc-section dg-cust-history-section");
   const historySubTabsHost = node("div", undefined, "dg-cust-history-subtabs");
   const historyScroll = node("div", undefined, "dg-scroll dg-doc-scroll dg-cust-sub-scroll");
@@ -565,9 +735,9 @@ export function createCustomerCardPcView({
   shell.append(topTabsWrap, cmdToolbar, lockBannerHost, banner, mainPane, contractsPane, historyPane);
   mountEl.replaceChildren(shell);
 
-  // --- 3. Internal State ---
-  let activeTab = "main"; // "main" | "history" | "contracts"
-  let historySubTab = "goods"; // "works" | "goods"
+  // --- 4. Internal State ---
+  let activeTab = "main";
+  let historySubTab = "goods";
   let isNewCustomer = false;
   let dirty = false;
   let saving = false;
@@ -608,7 +778,11 @@ export function createCustomerCardPcView({
       inactive: Boolean(c?.inactive),
       name: c?.name || "",
       fullName: c?.fullName || c?.name || "",
+      opfId: c?.opfId || "",
+      opf: c?.opf || "",
       orgName: c?.orgName || "",
+      priorityOrganizationId: c?.priorityOrganizationId || "",
+      priorityOrganizationName: c?.priorityOrganizationName || "",
       inn: c?.inn || "",
       kpp: c?.kpp || "",
       plate: c?.plate || "",
@@ -637,9 +811,26 @@ export function createCustomerCardPcView({
     banner.hidden = !msg;
   };
 
+  const syncRequiredMarks = () => {
+    const isLegal = draft.clientKind === "legal";
+    const isIndiv = draft.clientKind === "individual";
+    opfSelect.trigger.classList.toggle("dg-required-empty", isLegal && !draft.opfId);
+    orgNameInput.classList.toggle("dg-required-empty", isLegal && !draft.orgName.trim());
+    nameInput.classList.toggle("dg-required-empty", !draft.name.trim());
+    brandInput.classList.toggle("dg-required-empty", isIndiv && !draft.vehicleBrand.trim());
+    modelInput.classList.toggle("dg-required-empty", isIndiv && !draft.vehicleModel.trim());
+    vinInput.classList.toggle("dg-required-empty", isIndiv && !draft.vin.trim());
+  };
+
   const syncKindVisibility = () => {
-    const showLegal = draft.clientKind === "legal" || draft.clientKind === "entrepreneur";
-    for (const f of legalOnlyFields) f.hidden = !showLegal;
+    const isLegal = draft.clientKind === "legal";
+    const isIndiv = draft.clientKind === "individual";
+    rowOpf.hidden = !isLegal;
+    rowOrgName.hidden = !isLegal;
+    rowLegalData.hidden = isIndiv;
+    secSales.sec.hidden = !isLegal;
+    secVehicle.sec.hidden = !isIndiv;
+    syncRequiredMarks();
   };
 
   const syncScopeChip = () => {
@@ -711,9 +902,9 @@ export function createCustomerCardPcView({
     chkBuyer.chk.checked = Boolean(draft.isBuyer);
     chkSupplier.chk.checked = Boolean(draft.isSupplier);
     chkOther.chk.checked = Boolean(draft.isOther);
-    fullNameInput.value = draft.fullName;
-    nameInput.value = draft.name;
     orgNameInput.value = draft.orgName;
+    fullNameArea.value = draft.fullName;
+    nameInput.value = draft.name;
     innInput.value = draft.inn;
     kppInput.value = draft.kpp;
     brandInput.value = draft.vehicleBrand;
@@ -726,9 +917,8 @@ export function createCustomerCardPcView({
     commentArea.value = draft.comment;
     inactiveChk.checked = Boolean(draft.inactive);
 
-    fullNameInput.classList.toggle("dg-required-empty", !draft.fullName.trim());
-    nameInput.classList.toggle("dg-required-empty", !draft.name.trim());
-    vinInput.classList.toggle("dg-required-empty", !draft.vin.trim() && draft.clientKind === "individual");
+    syncSelectOptions();
+    if (draft.clientKind === "legal") void ensureFormOptions();
 
     responsibleVal.textContent = c?.responsibleName || "—";
     createdVal.textContent = c?.createdDate ? formatShortDate(c.createdDate) : "—";
@@ -759,7 +949,7 @@ export function createCustomerCardPcView({
     syncKindVisibility();
   };
 
-  // --- 4. Contracts Table ("Договоры") ---
+  // --- 5. Contracts Table ("Договоры") ---
   const getVisibleCols = (allCols, prefs) => {
     const hidden = new Set(prefs.hidden || []);
     const byKey = new Map(allCols.map((c) => [c.key, c]));
@@ -894,7 +1084,7 @@ export function createCustomerCardPcView({
     contractsCountMeta.textContent = `Всего: ${contractsVisible.length}`;
   };
 
-  // --- 5. History Table ("Товары и работы") ---
+  // --- 6. History Table ("Товары и работы") ---
   const openHistoryColDialog = () => {
     const isGoods = historySubTab === "goods";
     const allCols = isGoods ? GOODS_COLS : WORKS_COLS;
@@ -1063,7 +1253,7 @@ export function createCustomerCardPcView({
     historySumMeta.textContent = rows.length ? `Сумма: ${money.format(totalSum)} ₽` : "";
   };
 
-  // --- 6. Save & Close & Lock ---
+  // --- 7. Save, Close & Lock ---
   let lockSeq = 0;
   const releaseLock = () => {
     lockSeq += 1;
@@ -1110,6 +1300,19 @@ export function createCustomerCardPcView({
 
   const handleSave = async (closeAfter = false) => {
     if (saving) return;
+    if (draft.clientKind === "legal") {
+      autoFillLegalNames();
+      if (!draft.opfId) {
+        setBanner("Выберите «ОПФ» для юридического лица.", "error");
+        opfSelect.trigger.focus();
+        return;
+      }
+      if (!draft.orgName.trim()) {
+        setBanner("Заполните поле «Название» для юридического лица.", "error");
+        orgNameInput.focus();
+        return;
+      }
+    }
     const name = draft.name.trim() || draft.fullName.trim();
     if (!name) {
       setBanner("Заполните наименование покупателя.", "error");
@@ -1131,11 +1334,13 @@ export function createCustomerCardPcView({
           inactive: Boolean(draft.inactive),
           name,
           fullName: draft.fullName.trim() || name,
+          opfId: draft.opfId || "",
           orgName: draft.orgName.trim(),
+          priorityOrganizationId: draft.priorityOrganizationId || "",
           inn: draft.inn.trim(),
           kpp: draft.kpp.trim(),
-          plate: draft.plate.trim(),
-          vin: draft.vin.trim(),
+          plate: draft.plate.trim().toUpperCase(),
+          vin: draft.vin.trim().toUpperCase(),
           vehicleBrandId: draft.vehicleBrandId || "",
           vehicleBrand: draft.vehicleBrand.trim(),
           vehicleModelId: draft.vehicleModelId || "",
@@ -1186,7 +1391,7 @@ export function createCustomerCardPcView({
     onBackToList?.();
   };
 
-  // --- 7. Keyboard Navigation for Sub-Tables ---
+  // --- 8. Keyboard Navigation for Sub-Tables ---
   attachPcListKeyboardNav({
     isActive: () => (activeTab === "contracts" || activeTab === "history")
       && shell.isConnected && !shell.closest("[hidden]"),
@@ -1228,7 +1433,7 @@ export function createCustomerCardPcView({
       resetDraftFromCustomer(null);
       paintMainForm();
       switchTab("main");
-      requestAnimationFrame(() => fullNameInput.focus());
+      requestAnimationFrame(() => brandInput.focus());
     },
     setCard({ customer, contracts, returnLabel = "" }) {
       isNewCustomer = false;

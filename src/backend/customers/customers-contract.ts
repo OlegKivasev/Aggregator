@@ -69,7 +69,9 @@ export type CustomersRequest =
     inactive: boolean;
     name: string;
     fullName: string;
+    opfId?: string;
     orgName?: string;
+    priorityOrganizationId?: string;
     inn?: string;
     kpp?: string;
     plate?: string;
@@ -87,6 +89,9 @@ export type CustomersRequest =
     kind: "brand" | "model";
     brandId?: string;
     query?: string;
+  }
+  | {
+    view: "formOptions";
   };
 
 export interface MatchedContractSummary {
@@ -138,8 +143,11 @@ export interface CustomerCardInfo {
   phoneNote?: string;
   inn: string;
   kpp: string;
+  opfId?: string;
   opf?: string;
   orgName?: string;
+  priorityOrganizationId?: string;
+  priorityOrganizationName?: string;
   plate: string;
   vin: string;
   vehicleBrandId?: string;
@@ -385,6 +393,12 @@ export interface VehicleOptionsResult {
   items: VehicleOptionItem[];
 }
 
+export interface CustomerFormOptionsResult {
+  view: "formOptions";
+  opfOptions: VehicleOptionItem[];
+  organizationOptions: VehicleOptionItem[];
+}
+
 export type CustomersResult =
   | CustomersListResult
   | CustomersCardResult
@@ -393,7 +407,8 @@ export type CustomersResult =
   | CustomerDocumentResult
   | CustomerDeletionMarkResult
   | CustomerSaveResult
-  | VehicleOptionsResult;
+  | VehicleOptionsResult
+  | CustomerFormOptionsResult;
 
 function invalid(message = "Некорректные данные покупателей из 1С."): never {
   throw new NomenclatureError(400, "invalid_customers", message);
@@ -593,7 +608,8 @@ function parseContactItem(value: unknown): CustomerContactItem {
 function parseCardInfo(value: unknown): CustomerCardInfo {
   const item = objectFields(value, [
     "id", "name", "fullName", "clientKind", "isLegalEntity", "isBuyer", "isSupplier", "isOther",
-    "inactive", "contactName", "phone", "phoneNote", "inn", "kpp", "opf", "orgName",
+    "inactive", "contactName", "phone", "phoneNote", "inn", "kpp", "opfId", "opf", "orgName",
+    "priorityOrganizationId", "priorityOrganizationName",
     "plate", "vin", "vehicleBrandId", "vehicleBrand", "vehicleModelId", "vehicleModel", "vehicleYear",
     "comment", "responsibleName", "createdDate", "debtAmount", "salesAmount", "lastSaleDate", "lastEventDate", "contacts",
   ]);
@@ -618,8 +634,11 @@ function parseCardInfo(value: unknown): CustomerCardInfo {
     phoneNote: item.phoneNote === undefined ? "" : text(item.phoneNote, 200),
     inn: text(item.inn, 32),
     kpp: text(item.kpp, 32),
+    opfId: item.opfId === undefined ? "" : optionalUuid(item.opfId),
     opf: item.opf === undefined ? "" : text(item.opf, 50),
     orgName: item.orgName === undefined ? "" : text(item.orgName, 300),
+    priorityOrganizationId: item.priorityOrganizationId === undefined ? "" : optionalUuid(item.priorityOrganizationId),
+    priorityOrganizationName: item.priorityOrganizationName === undefined ? "" : text(item.priorityOrganizationName, 200),
     plate: text(item.plate, 50),
     vin: text(item.vin, 100),
     vehicleBrandId: item.vehicleBrandId === undefined ? "" : optionalUuid(item.vehicleBrandId),
@@ -957,6 +976,20 @@ export function parseCustomersResult(value: unknown): CustomersResult {
         const obj = objectFields(entry, ["id", "name"]);
         return { id: parseUuid(obj.id), name: text(obj.name, 200) };
       }),
+    };
+  }
+  if (view === "formOptions") {
+    const data = objectFields(value, ["view", "opfOptions", "organizationOptions"]);
+    if (!Array.isArray(data.opfOptions) || data.opfOptions.length > 200) invalid();
+    if (!Array.isArray(data.organizationOptions) || data.organizationOptions.length > 200) invalid();
+    const parseOpt = (entry: unknown) => {
+      const obj = objectFields(entry, ["id", "name"]);
+      return { id: parseUuid(obj.id), name: text(obj.name, 200) };
+    };
+    return {
+      view: "formOptions",
+      opfOptions: data.opfOptions.map(parseOpt),
+      organizationOptions: data.organizationOptions.map(parseOpt),
     };
   }
   invalid();

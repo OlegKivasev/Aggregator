@@ -50,6 +50,8 @@ function parseSavePayload(raw: unknown, customerId?: string): Extract<CustomersR
   }
   const rawBrandId = str(b.vehicleBrandId, 36);
   const rawModelId = str(b.vehicleModelId, 36);
+  const rawOpfId = str(b.opfId, 36);
+  const rawPriorityOrgId = str(b.priorityOrganizationId, 36);
   return {
     view: "saveCustomer",
     ...(customerId ? { customerId } : {}),
@@ -60,7 +62,9 @@ function parseSavePayload(raw: unknown, customerId?: string): Extract<CustomersR
     inactive: Boolean(b.inactive),
     name: name || fullName.slice(0, 100),
     fullName,
+    opfId: rawOpfId ? parseUuid(rawOpfId) : "",
     orgName: str(b.orgName, 300),
+    priorityOrganizationId: rawPriorityOrgId ? parseUuid(rawPriorityOrgId) : "",
     inn: str(b.inn, 32),
     kpp: str(b.kpp, 32),
     plate: str(b.plate, 50),
@@ -173,6 +177,9 @@ export async function serveCustomers(
         offset,
         limit,
       };
+    } else if (pathname === "/api/customers/form-options") {
+      if (url.search) throw new NomenclatureError(400, "invalid_customers", "Параметры URL не поддерживаются.");
+      job = { view: "formOptions" };
     } else if (pathname === "/api/customers/vehicle-options") {
       const allowed = new Set(["kind", "brandId", "query"]);
       for (const key of searchParams.keys()) {

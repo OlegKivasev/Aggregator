@@ -219,6 +219,12 @@ test("ПК UI Kit форма списка покупателей: Наимено
             };
           } else if (req.view === "vehicleOptions") {
             reply = { view: "vehicleOptions", items: [{ id: randomUUID(), name: "ГАЗ" }] };
+          } else if (req.view === "formOptions") {
+            reply = {
+              view: "formOptions",
+              opfOptions: [{ id: randomUUID(), name: "ООО" }, { id: randomUUID(), name: "АО" }],
+              organizationOptions: [{ id: randomUUID(), name: "ИП КИВАСЕВ" }],
+            };
           } else if (req.view === "setDeletionMark") {
             reply = { view: "setDeletionMark", customerId: req.customerId, deletionMark: req.mark };
           } else {
@@ -407,9 +413,13 @@ test("ПК UI Kit форма списка покупателей: Наимено
     // Create new buyer via "Создать" -> fill name & VIN -> "Записать и закрыть"
     await mount.getByRole("button", { name: "Создать" }).click();
     await cardMount.waitFor({ state: "visible" });
-    await cardMount.locator('input[placeholder="Полное наименование контрагента"]').fill("Lada Vesta | Е555КХ163");
-    await cardMount.locator('input[placeholder="Наименование в программе"]').fill("Lada Vesta | Е555КХ163");
-    await cardMount.locator('input[placeholder="VIN автомобиля"]').fill("XTAGFL110K1234567");
+    await cardMount.locator('input[placeholder="Выберите или введите марку"]').fill("Lada");
+    await cardMount.locator('input[placeholder="Выберите или введите модель"]').fill("Vesta");
+    await cardMount.locator('input[placeholder="Например, Р891СР163"]').fill("Е555КХ163");
+    await cardMount.locator('input[placeholder="17-значный VIN"]').fill("XTAGFL110K1234567");
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-indiv-pc.png"), fullPage: false });
+    }
     await cardMount.getByRole("button", { name: "Записать и закрыть" }).click();
     await mount.locator(".dg-customers-journal").waitFor();
     await mount.locator("tbody").getByText("Lada Vesta | Е555КХ163").waitFor();
