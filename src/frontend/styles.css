@@ -9600,7 +9600,8 @@ body.pricing-no-garage #garage-sidebar {
   cursor: not-allowed;
 }
 
-#user-position-allowed-statuses-box > .pos-toggle__desc {
+#user-position-allowed-statuses-box > .pos-toggle__desc,
+#user-position-draft-fields-box > .pos-toggle__desc {
   margin-left: 0;
 }
 

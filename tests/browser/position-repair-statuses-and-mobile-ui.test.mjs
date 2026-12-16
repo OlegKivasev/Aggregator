@@ -28,6 +28,7 @@ test("position allowedStatusTargets and tablet/mobile work-order UI Kit colors",
   let stopWorker = false;
   let workerLoop;
   const recordedStatusChanges = [];
+  const recordedDraftSaves = [];
 
   try {
     await new Promise((resolvePromise, reject) => {
@@ -250,6 +251,45 @@ test("position allowedStatusTargets and tablet/mobile work-order UI Kit colors",
                   },
                 }),
               });
+            } else if (oe?.action === "saveDrafts") {
+              recordedDraftSaves.push(oe);
+              const savedDrafts = (oe.add || []).map((entry) => ({
+                id: randomUUID(),
+                itemType: entry.itemType || "goods",
+                draftAction: entry.draftAction || "add",
+                existsInBase: Boolean(entry.productId),
+                ...(entry.productId ? { productId: entry.productId } : {}),
+                name: entry.name || "Позиция",
+                ...(entry.article ? { article: entry.article } : {}),
+                quantity: Number(entry.quantity) || 1,
+                price: Number(entry.price) || 0,
+                ...(entry.noWriteOff ? { noWriteOff: true } : {}),
+                ...(entry.noAccounting ? { noAccounting: true } : {}),
+                ...(entry.targetRowId ? { targetRowId: entry.targetRowId } : {}),
+                ...(entry.targetLineNumber ? { targetLineNumber: entry.targetLineNumber } : {}),
+                authorName: oe.authorName || "Мастер 1С",
+                addedAt: "2026-12-16T10:20:00",
+              }));
+              await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+                method: "POST",
+                headers: workerHeaders,
+                body: JSON.stringify({
+                  requestId: job.id,
+                  leaseId: job.leaseId,
+                  status: "completed",
+                  products: [],
+                  hasMore: false,
+                  orderEdit: {
+                    view: "saveDrafts",
+                    ok: true,
+                    documentId: docId,
+                    drafts: savedDrafts,
+                    draftsCount: savedDrafts.length,
+                    missingDraftsCount: 0,
+                    card: cardState,
+                  },
+                }),
+              });
             }
           } catch {
             if (stopWorker) break;
@@ -329,13 +369,27 @@ test("position allowedStatusTargets and tablet/mobile work-order UI Kit colors",
     }
     assert.match((await posDialog.locator("#user-position-allowed-status-note").textContent()) ?? "", /4/);
 
+    // Configure draft fields: enable drafts + total + noWriteOff + noAccounting
+    const draftFieldsBox = posDialog.locator("#user-position-draft-fields-box");
+    assert.equal(await draftFieldsBox.evaluate((el) => el.classList.contains("is-disabled")), true);
+    await posDialog.locator('input[name="canAddOrderDrafts"]').check();
+    assert.equal(await draftFieldsBox.evaluate((el) => el.classList.contains("is-disabled")), false);
+    assert.equal(await posDialog.locator('input[name="draftFieldTotal"]').isChecked(), false);
+    assert.equal(await posDialog.locator('input[name="draftFieldNoWriteOff"]').isChecked(), false);
+    assert.equal(await posDialog.locator('input[name="draftFieldNoAccounting"]').isChecked(), false);
+    await posDialog.locator('input[name="draftFieldTotal"]').check();
+    await posDialog.locator('input[name="draftFieldNoWriteOff"]').check();
+    await posDialog.locator('input[name="draftFieldNoAccounting"]').check();
+
     if (process.env.MOBILE_UI_SCREENSHOT_DIR) {
+      await draftFieldsBox.scrollIntoViewIfNeeded();
       await page.waitForTimeout(150);
-      await page.screenshot({ path: join(process.env.MOBILE_UI_SCREENSHOT_DIR, "positions-repairs-statuses.png") });
+      await page.screenshot({ path: join(process.env.MOBILE_UI_SCREENSHOT_DIR, "positions-draft-fields.png") });
     }
 
     await posDialog.getByRole("button", { name: "Сохранить" }).click();
     await posDialog.getByText("Смена статуса (4)").waitFor();
+    await posDialog.getByText("Черновики (сумма, не спис., не учит.)").waitFor();
     await posDialog.getByRole("button", { name: "Закрыть должности" }).click();
 
     const { positions } = await (await context.request.get(`${origin}/api/users/positions`)).json();
@@ -345,6 +399,14 @@ test("position allowedStatusTargets and tablet/mobile work-order UI Kit colors",
       [...masterPos.repairSettings.allowedStatusTargets].sort(),
       ["В работе", "Готов к проверке", "Обратить внимание", "Отложен до согласования"].sort(),
     );
+    assert.deepEqual(masterPos.repairSettings.draftFields, {
+      price: true,
+      quantity: true,
+      total: true,
+      noWriteOff: true,
+      noAccounting: true,
+      performer: true,
+    });
 
     // Create employee with this position & 1C user
     assert.equal((await context.request.post(`${origin}/api/users`, {
@@ -474,6 +536,64 @@ test("position allowedStatusTargets and tablet/mobile work-order UI Kit colors",
     if (process.env.MOBILE_UI_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.MOBILE_UI_SCREENSHOT_DIR, "work-order-mobile-works.png") });
     }
+    // 4b. Employee with configured draftFields edits goods row on OnePlus Pad Lite (960x600):
+    //     - stacked seller name on top + addedAt below
+    //     - editable «Сумма», enabled «Не списывать» & «Не учитывать» checkboxes
+    await page.setViewportSize({ width: 960, height: 600 });
+    await page.waitForTimeout(150);
+    await orderDialog.locator(".repair-order-tabs button", { hasText: "Товары" }).click();
+    await page.waitForTimeout(150);
+
+    const sellerStackCheck = await orderDialog.locator("td.repair-order-seller").first().evaluate((cell) => {
+      const nameEl = cell.querySelector(".repair-order-seller-name");
+      const addedEl = cell.querySelector(".repair-order-added-at");
+      const nameRect = nameEl?.getBoundingClientRect();
+      const addedRect = addedEl?.getBoundingClientRect();
+      return {
+        text: cell.innerText,
+        name: nameEl?.textContent?.trim() ?? "",
+        added: addedEl?.textContent?.trim() ?? "",
+        nameBottom: nameRect?.bottom ?? 0,
+        addedTop: addedRect?.top ?? 0,
+      };
+    });
+    assert.equal(sellerStackCheck.name, "Кладовщик А.");
+    assert.equal(sellerStackCheck.added, "16.12.2026 09:40");
+    assert.equal(sellerStackCheck.text.includes(" / "), false);
+    assert.ok(
+      sellerStackCheck.addedTop >= sellerStackCheck.nameBottom - 1,
+      `Expected addedAt stacked below seller name, got ${JSON.stringify(sellerStackCheck)}`,
+    );
+
+    const firstRow = orderDialog.locator("#repair-order-goods tbody tr").first();
+    await firstRow.locator("[data-order-committed-edit]").click();
+    const totalInput = firstRow.locator("[data-order-committed-total]");
+    await totalInput.waitFor({ state: "visible" });
+    const noWriteOffCb = firstRow.locator('input[type="checkbox"][aria-label="Не списывать"]');
+    const noAccountingCb = firstRow.locator('input[type="checkbox"][aria-label="Не учитывать"]');
+    assert.equal(await noWriteOffCb.isDisabled(), false, "noWriteOff checkbox must be enabled for this position");
+    assert.equal(await noAccountingCb.isDisabled(), false, "noAccounting checkbox must be enabled for this position");
+
+    // Edit Сумма -> Price updates live
+    await totalInput.fill("7500");
+    assert.equal(await firstRow.locator("[data-order-committed-price]").inputValue(), "7500");
+
+    // Toggle both flags & capture tablet screenshot
+    await noWriteOffCb.check();
+    await noAccountingCb.check();
+    if (process.env.MOBILE_UI_SCREENSHOT_DIR) {
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: join(process.env.MOBILE_UI_SCREENSHOT_DIR, "padlite-draft-fields-and-stacked-seller.png") });
+    }
+
+    // Save draft and verify payload sent to 1C contains noWriteOff=true & noAccounting=true
+    await orderDialog.locator(".order-save-bar__submit").click();
+    await orderDialog.locator(".order-save-bar__feedback--success").waitFor({ state: "visible" });
+    assert.equal(recordedDraftSaves.length, 1);
+    assert.equal(recordedDraftSaves[0].add[0].draftAction, "edit");
+    assert.equal(recordedDraftSaves[0].add[0].price, 7500);
+    assert.equal(recordedDraftSaves[0].add[0].noWriteOff, true);
+    assert.equal(recordedDraftSaves[0].add[0].noAccounting, true);
     await orderDialog.locator(".repair-order-close").click();
 
     // 5. Admin editable work order on OnePlus Pad Lite (960x600) & iPhone 13 (390x844):

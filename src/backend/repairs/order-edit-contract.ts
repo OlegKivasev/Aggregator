@@ -28,6 +28,8 @@ export interface OrderDraft {
   draftAction?: OrderDraftAction;
   targetRowId?: string;
   targetLineNumber?: number;
+  noWriteOff?: boolean;
+  noAccounting?: boolean;
 }
 
 export interface OpenCustomerOrderSummary {
@@ -82,6 +84,8 @@ export interface OrderDraftAddInput {
   draftAction?: OrderDraftAction;
   targetRowId?: string;
   targetLineNumber?: number;
+  noWriteOff?: boolean;
+  noAccounting?: boolean;
 }
 
 export interface OrderDraftUpdateInput {
@@ -97,6 +101,8 @@ export interface OrderDraftUpdateInput {
   draftAction?: OrderDraftAction;
   targetRowId?: string;
   targetLineNumber?: number;
+  noWriteOff?: boolean;
+  noAccounting?: boolean;
 }
 
 export interface AdminDirectItemInput {
@@ -141,6 +147,8 @@ export interface AdminApproveDraftInput {
   quantity?: number;
   price?: number;
   performerId?: string;
+  noWriteOff?: boolean;
+  noAccounting?: boolean;
 }
 
 export interface AdminLinkDraftInput {
@@ -445,9 +453,11 @@ export function parseOrderDraft(value: unknown): OrderDraft {
   const row = objectFields(value, [
     "id", "itemType", "existsInBase", "productId", "name", "enteredName", "article",
     "quantity", "price", "performerId", "performerName", "authorName", "addedAt", "comment",
-    "draftAction", "targetRowId", "targetLineNumber",
+    "draftAction", "targetRowId", "targetLineNumber", "noWriteOff", "noAccounting",
   ]);
   if (typeof row.existsInBase !== "boolean") invalid();
+  if (row.noWriteOff !== undefined && typeof row.noWriteOff !== "boolean") invalid();
+  if (row.noAccounting !== undefined && typeof row.noAccounting !== "boolean") invalid();
   const draftAction = parseDraftAction(row.draftAction);
   const targetRowId = optionalUuid(row.targetRowId);
   const targetLineNumber = row.targetLineNumber === undefined || row.targetLineNumber === null
@@ -471,6 +481,8 @@ export function parseOrderDraft(value: unknown): OrderDraft {
     ...(draftAction !== "add" ? { draftAction } : {}),
     ...(targetRowId ? { targetRowId } : {}),
     ...(targetLineNumber && targetLineNumber > 0 ? { targetLineNumber } : {}),
+    ...(row.noWriteOff === true ? { noWriteOff: true } : {}),
+    ...(row.noAccounting === true ? { noAccounting: true } : {}),
   };
 }
 
@@ -855,11 +867,12 @@ export function parseSaveDraftsBody(body: unknown): {
   const add: OrderDraftAddInput[] = addRaw.map((entry) => {
     const row = objectFields(entry, [
       "id", "itemType", "productId", "name", "article", "quantity", "price", "performerId", "comment",
-      "draftAction", "targetRowId", "targetLineNumber",
+      "draftAction", "targetRowId", "targetLineNumber", "noWriteOff", "noAccounting",
     ]);
     const id = optionalUuid(row.id);
     const productId = optionalUuid(row.productId);
     const performerId = optionalUuid(row.performerId);
+    const itemType = parseItemType(row.itemType);
     const name = cleanText(row.name, 250, false);
     const article = cleanText(row.article, 100, true);
     const comment = cleanText(row.comment, 300, true);
@@ -870,9 +883,11 @@ export function parseSaveDraftsBody(body: unknown): {
     const targetLineNumber = row.targetLineNumber === undefined || row.targetLineNumber === null
       ? undefined
       : intCount(row.targetLineNumber, 100_000);
+    if (row.noWriteOff !== undefined && (typeof row.noWriteOff !== "boolean" || itemType !== "goods")) invalid();
+    if (row.noAccounting !== undefined && (typeof row.noAccounting !== "boolean" || itemType !== "goods")) invalid();
     return {
       ...(id ? { id } : {}),
-      itemType: parseItemType(row.itemType),
+      itemType,
       ...(productId ? { productId } : {}),
       name,
       ...(article ? { article } : {}),
@@ -883,21 +898,26 @@ export function parseSaveDraftsBody(body: unknown): {
       ...(draftAction !== "add" ? { draftAction } : {}),
       ...(targetRowId ? { targetRowId } : {}),
       ...(targetLineNumber && targetLineNumber > 0 ? { targetLineNumber } : {}),
+      ...(row.noWriteOff !== undefined ? { noWriteOff: row.noWriteOff } : {}),
+      ...(row.noAccounting !== undefined ? { noAccounting: row.noAccounting } : {}),
     };
   });
   const update: OrderDraftUpdateInput[] = updateRaw.map((entry) => {
     const row = objectFields(entry, [
       "id", "itemType", "productId", "name", "article", "quantity", "price", "performerId", "comment",
-      "draftAction", "targetRowId", "targetLineNumber",
+      "draftAction", "targetRowId", "targetLineNumber", "noWriteOff", "noAccounting",
     ]);
     const id = parseUuid(row.id);
     const targetRowId = row.targetRowId === undefined ? undefined : optionalUuid(row.targetRowId);
     const targetLineNumber = row.targetLineNumber === undefined || row.targetLineNumber === null
       ? undefined
       : intCount(row.targetLineNumber, 100_000);
+    const itemType = row.itemType !== undefined ? parseItemType(row.itemType) : undefined;
+    if (row.noWriteOff !== undefined && (typeof row.noWriteOff !== "boolean" || itemType === "work")) invalid();
+    if (row.noAccounting !== undefined && (typeof row.noAccounting !== "boolean" || itemType === "work")) invalid();
     return {
       id,
-      ...(row.itemType !== undefined ? { itemType: parseItemType(row.itemType) } : {}),
+      ...(itemType !== undefined ? { itemType } : {}),
       ...(row.productId !== undefined ? { productId: optionalUuid(row.productId) } : {}),
       ...(row.name !== undefined ? { name: cleanText(row.name, 250, false) } : {}),
       ...(row.article !== undefined ? { article: cleanText(row.article, 100, true) } : {}),
@@ -908,6 +928,8 @@ export function parseSaveDraftsBody(body: unknown): {
       ...(row.draftAction !== undefined ? { draftAction: parseDraftAction(row.draftAction) } : {}),
       ...(targetRowId !== undefined ? { targetRowId } : {}),
       ...(targetLineNumber !== undefined ? { targetLineNumber } : {}),
+      ...(row.noWriteOff !== undefined ? { noWriteOff: row.noWriteOff } : {}),
+      ...(row.noAccounting !== undefined ? { noAccounting: row.noAccounting } : {}),
     };
   });
   const remove = removeRaw.map((id) => parseUuid(id));
@@ -1026,15 +1048,19 @@ export function parseAdminApplyBody(body: unknown): {
     };
   });
   const approveDrafts: AdminApproveDraftInput[] = approveRaw.map((entry) => {
-    const row = objectFields(entry, ["draftId", "productId", "quantity", "price", "performerId"]);
+    const row = objectFields(entry, ["draftId", "productId", "quantity", "price", "performerId", "noWriteOff", "noAccounting"]);
     const productId = optionalUuid(row.productId);
     const performerId = optionalUuid(row.performerId);
+    if (row.noWriteOff !== undefined && typeof row.noWriteOff !== "boolean") invalid();
+    if (row.noAccounting !== undefined && typeof row.noAccounting !== "boolean") invalid();
     return {
       draftId: parseUuid(row.draftId),
       ...(productId ? { productId } : {}),
       ...(row.quantity !== undefined ? { quantity: num(row.quantity, 0.001, 1_000_000) } : {}),
       ...(row.price !== undefined ? { price: num(row.price, 0, 1_000_000_000) } : {}),
       ...(performerId ? { performerId } : {}),
+      ...(row.noWriteOff !== undefined ? { noWriteOff: row.noWriteOff } : {}),
+      ...(row.noAccounting !== undefined ? { noAccounting: row.noAccounting } : {}),
     };
   });
   const rejectDraftIds = rejectRaw.map((id) => parseUuid(id));

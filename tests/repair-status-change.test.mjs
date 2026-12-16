@@ -528,3 +528,182 @@ test("position allowedStatusTargets controls allowed 1C statuses on /api/repairs
     assert.equal(forbiddenBatch.status, 403);
   });
 });
+
+test("position draftFields restricts and forwards noWriteOff, noAccounting, and performerId on /api/repairs/:id/drafts", async () => {
+  await withServer(async ({ request, login, sendCard }) => {
+    const admin = await login("Администратор");
+    const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}, admin) })).json()).token;
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+    const claimStock = async (version, waitSeconds = 0) => {
+      const response = await request(`/api/integration/1c/nomenclature/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: workerHeaders });
+      assert.equal(response.status, 200);
+      return (await response.json()).request;
+    };
+    const completeStock = (job, extra = {}, status = "completed") => request("/api/integration/1c/nomenclature/stock-results", {
+      method: "POST",
+      ...json({ requestId: job.id, leaseId: job.leaseId, status, products: [], hasMore: false, ...extra }, workerHeaders),
+    });
+
+    // Position 1: default draft fields (no total, noWriteOff, noAccounting; performer disabled)
+    const restrictedPosRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Механик ограниченный",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: true,
+        canAddOrderDrafts: true,
+        repairSettings: {
+          statuses: [],
+          showStatus: true,
+          showAssignee: true,
+          draftFields: {
+            price: true,
+            quantity: true,
+            total: false,
+            noWriteOff: false,
+            noAccounting: false,
+            performer: false,
+          },
+        },
+      }, admin),
+    });
+    assert.equal(restrictedPosRes.status, 201);
+    const restrictedPos = (await restrictedPosRes.json()).position;
+    assert.deepEqual(restrictedPos.repairSettings.draftFields, {
+      price: true,
+      quantity: true,
+      total: false,
+      noWriteOff: false,
+      noAccounting: false,
+      performer: false,
+    });
+
+    // Position 2: extended draft fields (total + noWriteOff + noAccounting enabled)
+    const extendedPosRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Старший механик расширенный",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: true,
+        canAddOrderDrafts: true,
+        repairSettings: {
+          statuses: [],
+          showStatus: true,
+          showAssignee: true,
+          draftFields: {
+            price: true,
+            quantity: true,
+            total: true,
+            noWriteOff: true,
+            noAccounting: true,
+            performer: true,
+          },
+        },
+      }, admin),
+    });
+    assert.equal(extendedPosRes.status, 201);
+    const extendedPos = (await extendedPosRes.json()).position;
+
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({
+        fio: "Механик Базовый",
+        password: "user-pass",
+        permissions: ["repairs"],
+        positionId: restrictedPos.id,
+        oneCUser: { id: randomUUID(), name: "Механик 1" },
+      }, admin),
+    })).status, 201);
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({
+        fio: "Механик Расширенный",
+        password: "user-pass",
+        permissions: ["repairs"],
+        positionId: extendedPos.id,
+        oneCUser: { id: randomUUID(), name: "Механик 2" },
+      }, admin),
+    })).status, 201);
+
+    const basicCookie = await login("Механик Базовый", "user-pass");
+    const extendedCookie = await login("Механик Расширенный", "user-pass");
+
+    const order = {
+      documentId: randomUUID(),
+      number: "ЗН-205",
+      date: "2026-12-16T10:00:00",
+      vehicleName: "Kia Ceed | Е205АВ163",
+      status: "В работе",
+      responsibleFio: "Механик Базовый",
+      goodsReadiness: { totalPositions: 1, availablePositions: 1 },
+    };
+    assert.equal((await sendCard(order)).status, 200);
+
+    // /api/repairs returns configured draftFields
+    const basicList = await (await request("/api/repairs", { headers: basicCookie })).json();
+    assert.equal(basicList.canEditDrafts, true);
+    assert.deepEqual(basicList.draftFields, restrictedPos.repairSettings.draftFields);
+
+    const extList = await (await request("/api/repairs", { headers: extendedCookie })).json();
+    assert.equal(extList.canEditDrafts, true);
+    assert.deepEqual(extList.draftFields, extendedPos.repairSettings.draftFields);
+
+    // Restricted mechanic gets 403 before touching 1C when sending noWriteOff, noAccounting, or performerId
+    await claimStock(41, 0);
+    for (const badBody of [
+      { add: [{ itemType: "goods", name: "Болт", quantity: 1, price: 100, noWriteOff: true }], update: [], remove: [] },
+      { add: [{ itemType: "goods", name: "Болт", quantity: 1, price: 100, noAccounting: true }], update: [], remove: [] },
+      { add: [{ itemType: "work", name: "Замена", quantity: 1, price: 500, performerId: randomUUID() }], update: [], remove: [] },
+    ]) {
+      const res = await request(`/api/repairs/${order.documentId}/drafts`, {
+        method: "POST",
+        ...json(badBody, basicCookie),
+      });
+      assert.equal(res.status, 403);
+    }
+
+    // Extended mechanic can save draft with noWriteOff + noAccounting, forwarded to 1C worker
+    const pendingSave = request(`/api/repairs/${order.documentId}/drafts`, {
+      method: "POST",
+      ...json({
+        add: [{ itemType: "goods", name: "Смазка", quantity: 2, price: 350, noWriteOff: true, noAccounting: true }],
+        update: [],
+        remove: [],
+      }, extendedCookie),
+    });
+    const saveJob = await claimStock(41, 5);
+    assert.equal(saveJob.options.orderEdit.action, "saveDrafts");
+    assert.equal(saveJob.options.orderEdit.add[0].noWriteOff, true);
+    assert.equal(saveJob.options.orderEdit.add[0].noAccounting, true);
+    const createdDraftId = randomUUID();
+    assert.equal((await completeStock(saveJob, {
+      orderEdit: {
+        view: "saveDrafts",
+        ok: true,
+        documentId: order.documentId,
+        drafts: [{
+          id: createdDraftId,
+          itemType: "goods",
+          draftAction: "add",
+          existsInBase: false,
+          name: "Смазка",
+          quantity: 2,
+          price: 350,
+          noWriteOff: true,
+          noAccounting: true,
+          authorName: "Механик 2",
+          addedAt: "2026-12-16T10:15:00",
+        }],
+        draftsCount: 1,
+        missingDraftsCount: 1,
+      },
+    })).status, 200);
+    const saveRes = await pendingSave;
+    assert.equal(saveRes.status, 200);
+    const saveJson = await saveRes.json();
+    assert.equal(saveJson.drafts[0].noWriteOff, true);
+    assert.equal(saveJson.drafts[0].noAccounting, true);
+  });
+});

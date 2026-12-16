@@ -155,6 +155,7 @@ export function createOrderEditorController({
   hideArticles = false,
   canEditPermanent = false,
   canEditDrafts = false,
+  draftFields = null,
   hasOneCUser = false,
   initialDrafts = [],
   getBatterySerials = () => null,
@@ -168,6 +169,17 @@ export function createOrderEditorController({
   onSaved,
 }) {
   const isAdmin = canEditPermanent === true;
+  const isMechanic = !isAdmin && canEditDrafts === true;
+  const canEdit = isAdmin || isMechanic;
+  const mechFields = {
+    price: draftFields?.price !== false,
+    quantity: draftFields?.quantity !== false,
+    total: draftFields?.total === true,
+    noWriteOff: draftFields?.noWriteOff === true,
+    noAccounting: draftFields?.noAccounting === true,
+    performer: draftFields?.performer !== false,
+  };
+  const canEditField = (field) => isAdmin || (isMechanic && mechFields[field] === true);
   const grossTotal = (net, rate = taxSettings.vatRate) => taxSettings.vat && !taxSettings.vatIncluded
     ? Math.round((net + Math.round(net * rate) / 100) * 100) / 100 : net;
   const netPrice = (value, multiplier, rate = taxSettings.vatRate) =>
@@ -178,13 +190,11 @@ export function createOrderEditorController({
     input.type = "checkbox";
     input.setAttribute("aria-label", col.label);
     input.checked = Boolean(row[col.key]) || (col.key === "noWriteOff" && !!row.temporary);
-    input.disabled = !isAdmin || locked || (col.key === "noWriteOff" && !!row.temporary);
+    input.disabled = !canEditField(col.key) || locked || (col.key === "noWriteOff" && !!row.temporary);
     input.onclick = event => event.stopPropagation();
     input.onchange = () => { update(input.checked); notify(); };
     return input;
   }
-  const isMechanic = !isAdmin && canEditDrafts === true;
-  const canEdit = isAdmin || isMechanic;
   const pcClickToEdit = () => Boolean(isPcClickToEdit?.());
   const controller = new AbortController();
   let activeCellEditor = null; // { td, finish(commit?: boolean) }
@@ -300,6 +310,8 @@ export function createOrderEditorController({
         quantity: draft.quantity,
         price: draft.price,
         performerId: draft.performerId ?? "",
+        noWriteOff: Boolean(draft.noWriteOff),
+        noAccounting: Boolean(draft.noAccounting),
       };
       adminDraftDecisions.set(draft.id, entry);
     }
@@ -1943,9 +1955,11 @@ export function createOrderEditorController({
       }
 
       const isWorkRow = row.itemType === "work";
-      const canEditPrice = isAdmin || isMechanic;
-      const canEditTotal = isWorkRow && (isAdmin || isMechanic);
+      const canEditPrice = canEditField("price");
+      const canEditQty = canEditField("quantity");
+      const canEditTotal = isAdmin ? isWorkRow : canEditField("total");
       let priceInputRef = null;
+      let priceDisplaySpan = null;
       let totalInputRef = null;
       let paintPcPrice = null;
       let paintPcDiscount = null;
@@ -2058,7 +2072,7 @@ export function createOrderEditorController({
               const paintPerf = () => {
                 perfCell.textContent = row.performerName || "Ответственный";
               };
-              if (canEdit && performers.length > 0) {
+              if (canEditField("performer") && performers.length > 0) {
                 attachPcPerformerCellEditor(perfCell, {
                   tr,
                   panelItemType,
@@ -2075,13 +2089,13 @@ export function createOrderEditorController({
               tr.append(perfCell);
             }
           } else {
-            const perfContent = canEdit && performers.length > 0
+            const perfContent = canEditField("performer") && performers.length > 0
               ? buildPerformerCombobox(row.performerId, (val) => {
                   row.performerId = val;
                   notifySaveBar();
                 }, { panelItemType, fallbackName: row.performerName || "" })
               : (row.performerName || missingDash);
-            tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit }));
+            tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEditField("performer") }));
           }
         } else if (col.key === "price") {
           if (pcInline) {
@@ -2175,7 +2189,8 @@ export function createOrderEditorController({
             }
             tr.append(priceCell);
           } else {
-            const priceCell = buildCell(col, index, row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash);
+            priceDisplaySpan = el("span", row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash);
+            const priceCell = buildCell(col, index, priceDisplaySpan);
             if (row.priceFromSupplierOrder) {
               priceCell.classList.add("order-supplier-price-cell");
               priceCell.title = "Цена из заказа поставщика";
@@ -2184,8 +2199,8 @@ export function createOrderEditorController({
           }
         } else if (col.key === "quantity" || col.key === "multiplier") {
           if (pcInline) {
-            if (row.editingSearch) {
-              tr.append(buildCell(col, index, el("span", numberFmt.format(row.quantity), "dg-empty-cell")));
+            if (row.editingSearch || !canEditQty) {
+              tr.append(buildCell(col, index, el("span", numberFmt.format(row.quantity), row.editingSearch ? "dg-empty-cell" : "")));
             } else {
               const qtyCell = buildCell(col, index, numberFmt.format(row.quantity));
               const paintQty = () => { qtyCell.textContent = numberFmt.format(row.quantity); };
@@ -2227,7 +2242,7 @@ export function createOrderEditorController({
               });
               tr.append(qtyCell);
             }
-          } else {
+          } else if (canEditQty) {
             const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
             qtyInput.type = "number";
             qtyInput.min = "0.001";
@@ -2247,9 +2262,11 @@ export function createOrderEditorController({
               notifySaveBar();
             });
             tr.append(buildCell(col, index, qtyInput));
+          } else {
+            tr.append(buildCell(col, index, numberFmt.format(row.quantity)));
           }
         } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
-          tr.append(buildCell(col, index, isWorkRow || !isAdmin ? "" :
+          tr.append(buildCell(col, index, isWorkRow || !canEditField(col.key) ? "" :
             flagControl(col, row, row.editingSearch, value => row[col.key] = value)));
         } else if (col.key === "tax") {
           tr.append(buildCell(col, index, taxSpan));
@@ -2402,7 +2419,7 @@ export function createOrderEditorController({
               }
               tr.append(totalCell);
             }
-          } else if (canEditTotal) {
+          } else if (canEditTotal && !row.noAccounting) {
             const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
             totalInput.type = "number";
             totalInput.min = "0";
@@ -2418,6 +2435,7 @@ export function createOrderEditorController({
               row.price = netPrice(nextTotal, mult);
               taxSpan.textContent = taxAmount(nextTotal);
               if (priceInputRef) priceInputRef.value = String(row.price);
+              if (priceDisplaySpan) priceDisplaySpan.textContent = row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash;
               notifySaveBar();
             };
             totalInput.addEventListener("input", () => applyTotal(false));
@@ -2531,6 +2549,8 @@ export function createOrderEditorController({
       const isWorkDraft = draft.itemType === "work";
       const getDraftQty = () => (isAdmin ? dec.quantity : isMechanic ? (stagedDraftUpdates.get(draft.id)?.quantity ?? draft.quantity) : draft.quantity);
       const getDraftPrice = () => (isAdmin ? dec.price : isMechanic ? (stagedDraftUpdates.get(draft.id)?.price ?? draft.price) : draft.price);
+      const getDraftNoWriteOff = () => (isAdmin ? Boolean(dec.noWriteOff) : isMechanic ? Boolean(stagedDraftUpdates.get(draft.id)?.noWriteOff ?? draft.noWriteOff) : Boolean(draft.noWriteOff));
+      const getDraftNoAccounting = () => (isAdmin ? Boolean(dec.noAccounting) : isMechanic ? Boolean(stagedDraftUpdates.get(draft.id)?.noAccounting ?? draft.noAccounting) : Boolean(draft.noAccounting));
       const getDraftPerformerId = () => (isAdmin
         ? dec.performerId
         : isMechanic
@@ -2541,24 +2561,30 @@ export function createOrderEditorController({
           quantity: draft.quantity,
           price: draft.price,
           comment: draft.comment || "",
+          noWriteOff: Boolean(draft.noWriteOff),
+          noAccounting: Boolean(draft.noAccounting),
         };
         const next = { ...prev, ...patchFields };
         const sameQty = Math.abs(next.quantity - draft.quantity) < 0.0001;
         const samePrice = Math.abs(next.price - draft.price) < 0.005;
         const samePerformer = next.performerId === undefined || next.performerId === (draft.performerId || "");
         const sameIdentity = next.productId === undefined && next.name === undefined;
-        if (sameQty && samePrice && samePerformer && sameIdentity && (next.comment || "") === (draft.comment || "")) {
+        const sameNoWriteOff = Boolean(next.noWriteOff) === Boolean(draft.noWriteOff);
+        const sameNoAccounting = Boolean(next.noAccounting) === Boolean(draft.noAccounting);
+        if (sameQty && samePrice && samePerformer && sameIdentity && sameNoWriteOff && sameNoAccounting && (next.comment || "") === (draft.comment || "")) {
           stagedDraftUpdates.delete(draft.id);
         } else {
           stagedDraftUpdates.set(draft.id, next);
         }
       };
 
-      const canEditDraftPrice = isAdmin || isMechanic;
-      const canEditDraftTotal = isWorkDraft && (isAdmin || isMechanic);
+      const canEditDraftPrice = canEditField("price");
+      const canEditDraftQty = canEditField("quantity");
+      const canEditDraftTotal = isAdmin ? isWorkDraft : canEditField("total");
       let draftPriceInputRef = null;
+      let draftPriceSpanRef = null;
       let draftTotalInputRef = null;
-      const calcDraftTotal = () => Math.round(getDraftQty() * getDraftPrice() * 100) / 100;
+      const calcDraftTotal = () => (getDraftNoAccounting() ? 0 : Math.round(getDraftQty() * getDraftPrice() * 100) / 100);
       const sumSpan = el("span", tableMoneyFmt.format(calcDraftTotal()));
       const refreshDraftSum = () => {
         const total = calcDraftTotal();
@@ -2794,7 +2820,7 @@ export function createOrderEditorController({
           tr.append(buildCell(col, index, (!hideArticles && displayArticle) ? displayArticle : missingDash, { hideEmptyOnMobile: true }));
         } else if (col.key === "performer") {
           let perfContent = draft.performerName || missingDash;
-          if (canEdit && performers.length > 0) {
+          if (canEditField("performer") && performers.length > 0) {
             perfContent = buildPerformerCombobox(getDraftPerformerId(), (val) => {
               clearFeedback();
               if (isAdmin) dec.performerId = val;
@@ -2802,7 +2828,7 @@ export function createOrderEditorController({
               notifySaveBar();
             }, { panelItemType, disabled: isReject || isMarkedRemove, fallbackName: draft.performerName || "" });
           }
-          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEdit && !draft.performerName }));
+          tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEditField("performer") && !draft.performerName }));
         } else if (col.key === "price") {
           if (canEditDraftPrice) {
             const priceInput = el("input", undefined, "order-edit-input order-edit-input--price");
@@ -2827,10 +2853,11 @@ export function createOrderEditorController({
             priceInput.addEventListener("change", () => applyPrice(true));
             tr.append(buildCell(col, index, priceInput));
           } else {
-            tr.append(buildCell(col, index, draft.price > 0 ? tableMoneyFmt.format(draft.price) : missingDash));
+            draftPriceSpanRef = el("span", getDraftPrice() > 0 ? tableMoneyFmt.format(getDraftPrice()) : missingDash);
+            tr.append(buildCell(col, index, draftPriceSpanRef));
           }
         } else if (col.key === "quantity" || col.key === "multiplier") {
-          if (isMechanic) {
+          if (isMechanic && canEditDraftQty) {
             const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
             qtyInput.type = "number";
             qtyInput.min = "0.001";
@@ -2870,10 +2897,21 @@ export function createOrderEditorController({
             });
             tr.append(buildCell(col, index, qtyInput));
           } else {
-            tr.append(buildCell(col, index, numberFmt.format(draft.quantity)));
+            tr.append(buildCell(col, index, numberFmt.format(getDraftQty())));
+          }
+        } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
+          if (isWorkDraft) {
+            tr.append(buildCell(col, index, ""));
+          } else {
+            const draftFlags = { noWriteOff: getDraftNoWriteOff(), noAccounting: getDraftNoAccounting() };
+            tr.append(buildCell(col, index, flagControl(col, draftFlags, isReject || isMarkedRemove, (val) => {
+              clearFeedback();
+              if (isAdmin) dec[col.key] = val;
+              else setMechDraftPatch({ [col.key]: val });
+            })));
           }
         } else if (col.key === "total") {
-          if (canEditDraftTotal) {
+          if (canEditDraftTotal && !getDraftNoAccounting()) {
             const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
             totalInput.type = "number";
             totalInput.min = "0";
@@ -2891,6 +2929,7 @@ export function createOrderEditorController({
               if (isAdmin) dec.price = nextPrice;
               else setMechDraftPatch({ price: nextPrice });
               if (draftPriceInputRef) draftPriceInputRef.value = String(nextPrice);
+              if (draftPriceSpanRef) draftPriceSpanRef.textContent = nextPrice > 0 ? tableMoneyFmt.format(nextPrice) : missingDash;
               notifySaveBar();
             };
             totalInput.addEventListener("input", () => applyTotal(false));
@@ -2901,13 +2940,14 @@ export function createOrderEditorController({
           }
         } else if (col.key === "seller") {
           const added = formatAddedAt(draft.addedAt);
-          const sellerFrag = document.createDocumentFragment();
-          if (draft.authorName) {
-            sellerFrag.append(draft.authorName);
-            if (added) sellerFrag.append(el("span", " / ", "repair-order-added-sep"));
+          let sellerContent = missingDash;
+          if (draft.authorName || added) {
+            const stack = el("div", undefined, "repair-order-seller-stack");
+            if (draft.authorName) stack.append(el("span", draft.authorName, "repair-order-seller-name"));
+            if (added) stack.append(el("span", added, "repair-order-added-at"));
+            sellerContent = stack;
           }
-          if (added) sellerFrag.append(el("span", added, "repair-order-added-at"));
-          tr.append(buildCell(col, index, (draft.authorName || added) ? sellerFrag : missingDash, { hideEmptyOnMobile: true }));
+          tr.append(buildCell(col, index, sellerContent, { hideEmptyOnMobile: true }));
         } else if (col.key === "actions") {
           if (isMechanic) {
             const endActions = el("div", undefined, "order-inline-row__end-actions");
@@ -4099,6 +4139,7 @@ export function createOrderEditorController({
 
     const taxSpan = el("span", patch ? taxAmount(calcEffTotal(), row.rate) : tableMoneyFmt.format(row.tax || 0));
     let priceInputRef = null;
+    let priceDisplaySpan = null;
     let totalInputRef = null;
     let paintPcPrice = null;
     let paintPcDiscount = null;
@@ -4300,7 +4341,7 @@ export function createOrderEditorController({
             perfCell.textContent = curPatch ? (curPatch.performerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash);
           };
           paintPerf();
-          if (canEdit && !isDeleting && performers.length > 0) {
+          if (canEditField("performer") && !isDeleting && performers.length > 0) {
             attachPcPerformerCellEditor(perfCell, {
               tr,
               panelItemType,
@@ -4319,7 +4360,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(perfCell);
-        } else if (isEditing && performers.length > 0) {
+        } else if (isEditing && canEditField("performer") && performers.length > 0) {
           const combo = buildPerformerCombobox(effPerformerId, (val, labelName) => {
             clearFeedback();
             const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
@@ -4353,7 +4394,7 @@ export function createOrderEditorController({
             }
           };
           paintPcPrice();
-          if (canEdit && !isDeleting) {
+          if (canEditField("price") && !isDeleting) {
             attachPcNumericCellEditor(priceCell, {
               cellKey: "price",
               tr,
@@ -4395,7 +4436,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(priceCell);
-        } else if (isEditing) {
+        } else if (isEditing && canEditField("price")) {
           const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
           const priceInput = el(
             "input",
@@ -4435,9 +4476,9 @@ export function createOrderEditorController({
         } else {
           const priceText = tableMoneyFmt.format(effPrice);
           const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
-          const priceNode = isBlue ? el("span", priceText, "order-supplier-price") : priceText;
-          if (isBlue) priceNode.title = "Цена из заказа поставщика";
-          const priceCell = buildCell(col, index, priceNode);
+          priceDisplaySpan = el("span", priceText, isBlue ? "order-supplier-price" : undefined);
+          if (isBlue) priceDisplaySpan.title = "Цена из заказа поставщика";
+          const priceCell = buildCell(col, index, priceDisplaySpan);
           if (isBlue) {
             priceCell.classList.add("order-supplier-price-cell");
             priceCell.title = "Цена из заказа поставщика";
@@ -4448,7 +4489,7 @@ export function createOrderEditorController({
         if (pcInline) {
           const qtyCell = buildCell(col, index, numberFmt.format(effQty));
           const paintQty = () => { qtyCell.textContent = numberFmt.format(getEffQty()); };
-          if (canEdit && !isDeleting) {
+          if (canEditField("quantity") && !isDeleting) {
             attachPcNumericCellEditor(qtyCell, {
               cellKey: col.key,
               tr,
@@ -4490,7 +4531,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(qtyCell);
-        } else if (isEditing) {
+        } else if (isEditing && canEditField("quantity")) {
           const qtyInput = el("input", undefined, "order-edit-input order-edit-input--qty");
           qtyInput.type = "number";
           qtyInput.min = "0.001";
@@ -4632,7 +4673,7 @@ export function createOrderEditorController({
           };
           paintPcTotal();
           const rowNoAcc = Boolean(patch?.noAccounting ?? row.noAccounting);
-          if (canEdit && !isDeleting && !rowNoAcc) {
+          if (canEditField("total") && !isDeleting && !rowNoAcc) {
             attachPcNumericCellEditor(totalCell, {
               cellKey: "total",
               tr,
@@ -4697,7 +4738,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(totalCell);
-        } else if (isEditing && isWorkRow) {
+        } else if (isEditing && (isAdmin ? isWorkRow : canEditField("total")) && !Boolean(patch?.noAccounting ?? row.noAccounting)) {
           const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
           totalInput.type = "number";
           totalInput.min = "0";
@@ -4711,10 +4752,16 @@ export function createOrderEditorController({
             const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
             const nextTotal = parseNonNegativeMoney(totalInput.value, calcEffTotal());
             if (normalize) totalInput.value = String(nextTotal);
-            const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
-            p.price = netPrice(nextTotal, mult, row.rate);
+            if (isWorkRow) {
+              const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
+              p.price = netPrice(nextTotal, mult, row.rate);
+            } else {
+              const qty = p.quantity > 0 ? p.quantity : 1;
+              p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, row.rate);
+            }
             taxSpan.textContent = taxAmount(nextTotal, row.rate);
             if (priceInputRef) priceInputRef.value = String(p.price);
+            if (priceDisplaySpan) priceDisplaySpan.textContent = tableMoneyFmt.format(p.price);
             pruneUnchangedCommittedPatch(key);
             notifySaveBar();
           };
@@ -4884,21 +4931,29 @@ export function createOrderEditorController({
           ...(d.article ? { article: d.article } : {}),
           quantity: d.quantity,
           price: d.price,
-          ...(d.performerId ? { performerId: d.performerId } : {}),
+          ...(d.itemType === "goods" && canEditField("noWriteOff") && d.noWriteOff ? { noWriteOff: true } : {}),
+          ...(d.itemType === "goods" && canEditField("noAccounting") && d.noAccounting ? { noAccounting: true } : {}),
+          ...(canEditField("performer") && d.performerId ? { performerId: d.performerId } : {}),
           ...(d.comment?.trim() ? { comment: d.comment.trim() } : {}),
         }));
         const update = [...stagedDraftUpdates.entries()]
           .filter(([id]) => !stagedDraftRemovals.has(id))
-          .map(([id, patch]) => ({
-            id,
-            ...(patch.productId !== undefined ? { productId: patch.productId } : {}),
-            ...(patch.name !== undefined ? { name: patch.name } : {}),
-            ...(patch.article !== undefined ? { article: patch.article } : {}),
-            quantity: patch.quantity,
-            ...(patch.price !== undefined ? { price: patch.price } : {}),
-            ...(patch.performerId !== undefined ? { performerId: patch.performerId } : {}),
-            ...(patch.comment ? { comment: patch.comment } : {}),
-          }));
+          .map(([id, patch]) => {
+            const origDraft = serverDrafts.find((d) => d.id === id);
+            const isGoodsDraft = (origDraft?.itemType || "goods") === "goods";
+            return {
+              id,
+              ...(patch.productId !== undefined ? { productId: patch.productId } : {}),
+              ...(patch.name !== undefined ? { name: patch.name } : {}),
+              ...(patch.article !== undefined ? { article: patch.article } : {}),
+              quantity: patch.quantity,
+              ...(patch.price !== undefined ? { price: patch.price } : {}),
+              ...(isGoodsDraft && canEditField("noWriteOff") && patch.noWriteOff !== undefined ? { noWriteOff: Boolean(patch.noWriteOff) } : {}),
+              ...(isGoodsDraft && canEditField("noAccounting") && patch.noAccounting !== undefined ? { noAccounting: Boolean(patch.noAccounting) } : {}),
+              ...(canEditField("performer") && patch.performerId !== undefined ? { performerId: patch.performerId } : {}),
+              ...(patch.comment ? { comment: patch.comment } : {}),
+            };
+          });
         const remove = [...stagedDraftRemovals];
 
         // Convert mechanic's committed-row corrections & deletions into server draft records (edit / delete)
@@ -4907,6 +4962,10 @@ export function createOrderEditorController({
           const existingCorr = serverDrafts.find((d) => (d.draftAction === "edit" || d.draftAction === "delete")
             && ((patch.rowId && d.targetRowId === patch.rowId) || (!d.targetRowId && patch.lineNumber && d.targetLineNumber === patch.lineNumber))
             && matchPanel(d, patch.itemType));
+          const goodsFlags = patch.itemType === "goods" ? {
+            ...(canEditField("noWriteOff") ? { noWriteOff: Boolean(patch.noWriteOff) } : {}),
+            ...(canEditField("noAccounting") ? { noAccounting: Boolean(patch.noAccounting) } : {}),
+          } : {};
           if (existingCorr && !stagedDraftRemovals.has(existingCorr.id)) {
             update.push({
               id: existingCorr.id,
@@ -4916,7 +4975,8 @@ export function createOrderEditorController({
               ...(patch.article ? { article: patch.article } : {}),
               quantity: patch.quantity,
               price: patch.price,
-              ...(patch.itemType === "work" ? { performerId: patch.performerId || "" } : {}),
+              ...goodsFlags,
+              ...(patch.itemType === "work" && canEditField("performer") ? { performerId: patch.performerId || "" } : {}),
               ...(patch.rowId ? { targetRowId: patch.rowId } : {}),
               ...(patch.lineNumber ? { targetLineNumber: patch.lineNumber } : {}),
             });
@@ -4929,7 +4989,8 @@ export function createOrderEditorController({
               ...(patch.article ? { article: patch.article } : {}),
               quantity: patch.quantity,
               price: patch.price,
-              ...(patch.itemType === "work" && patch.performerId ? { performerId: patch.performerId } : {}),
+              ...goodsFlags,
+              ...(patch.itemType === "work" && canEditField("performer") && patch.performerId ? { performerId: patch.performerId } : {}),
               ...(patch.rowId ? { targetRowId: patch.rowId } : {}),
               ...(patch.lineNumber ? { targetLineNumber: patch.lineNumber } : {}),
             });
@@ -5053,6 +5114,12 @@ export function createOrderEditorController({
               quantity: dec.quantity,
               price: dec.price,
               ...(dec.performerId ? { performerId: dec.performerId } : {}),
+              ...(draft.itemType !== "work" && (Boolean(dec.noWriteOff) || Boolean(dec.noWriteOff) !== Boolean(draft.noWriteOff))
+                ? { noWriteOff: Boolean(dec.noWriteOff) }
+                : {}),
+              ...(draft.itemType !== "work" && (Boolean(dec.noAccounting) || Boolean(dec.noAccounting) !== Boolean(draft.noAccounting))
+                ? { noAccounting: Boolean(dec.noAccounting) }
+                : {}),
             });
           } else if (dec.mode === "reject") {
             rejectDraftIds.push(draft.id);

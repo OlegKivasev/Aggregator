@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-5";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-6";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -73,13 +73,10 @@ function sellerWithDate(row) {
   const added = formatAddedAt(row.addedAt);
   if (!seller && !added) return "";
   if (!added) return seller;
-  const fragment = document.createDocumentFragment();
-  if (seller) {
-    fragment.append(seller);
-    fragment.append(element("span", " / ", "repair-order-added-sep"));
-  }
-  fragment.append(element("span", added, "repair-order-added-at"));
-  return fragment;
+  const stack = element("div", undefined, "repair-order-seller-stack");
+  if (seller) stack.append(element("span", seller, "repair-order-seller-name"));
+  stack.append(element("span", added, "repair-order-added-at"));
+  return stack;
 }
 
 function summarizePerformers(workRows) {
@@ -2266,6 +2263,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       canOpenCustomers = false,
       canEditPermanent = false,
       canEditDrafts = false,
+      draftFields = null,
       hasOneCUser = false,
       drafts = data.drafts ?? [],
     } = options;
@@ -2327,6 +2325,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       hideArticles: data.hideArticles === true,
       canEditPermanent,
       canEditDrafts,
+      draftFields,
       hasOneCUser,
       initialDrafts: drafts,
       getBatterySerials: () => view.batteryBanner,
@@ -2476,6 +2475,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         canOpenCustomers: refresh.canOpenCustomers === true,
         canEditPermanent: refresh.canEditPermanent === true,
         canEditDrafts: refresh.canEditDrafts === true,
+        draftFields: refresh.draftFields ?? null,
         hasOneCUser: refresh.hasOneCUser === true,
         drafts: refresh.details.drafts ?? [],
       });
@@ -2553,6 +2553,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         canOpenCustomers: payload.canOpenCustomers === true,
         canEditPermanent: payload.canEditPermanent === true,
         canEditDrafts: payload.canEditDrafts === true,
+        draftFields: payload.draftFields ?? null,
         hasOneCUser: payload.hasOneCUser === true,
         drafts: payload.drafts ?? [],
       });

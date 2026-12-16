@@ -301,9 +301,23 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
     assert.match(footerText, /Работы.*2 500,00/);
     assert.match(footerText, /Всего.*3 460,00/);
 
-    // Verify seller / addedAt formatting in goods table.
-    const sellerCellText = await orderDialog.locator("#repair-order-goods tbody td.repair-order-seller").first().innerText();
-    assert.equal(sellerCellText.trim(), "Киреев Андрей Александрович / 10.12.2026 09:41");
+    // Verify stacked seller + addedAt formatting in goods table (seller on top, timestamp below).
+    const sellerCell = orderDialog.locator("#repair-order-goods tbody td.repair-order-seller").first();
+    assert.equal((await sellerCell.locator(".repair-order-seller-name").textContent()).trim(), "Киреев Андрей Александрович");
+    assert.equal((await sellerCell.locator(".repair-order-added-at").textContent()).trim(), "10.12.2026 09:41");
+    assert.equal((await sellerCell.innerText()).includes(" / "), false);
+    const sellerStackLayout = await sellerCell.evaluate((cell) => {
+      const nameRect = cell.querySelector(".repair-order-seller-name")?.getBoundingClientRect();
+      const addedRect = cell.querySelector(".repair-order-added-at")?.getBoundingClientRect();
+      return {
+        nameBottom: nameRect?.bottom ?? 0,
+        addedTop: addedRect?.top ?? 0,
+      };
+    });
+    assert.ok(
+      sellerStackLayout.addedTop >= sellerStackLayout.nameBottom - 1,
+      `Expected addedAt below seller name, got ${JSON.stringify(sellerStackLayout)}`,
+    );
 
     // Clicking a status button asks for confirmation and does NOT send a request until confirmed.
     await orderDialog.locator('.repair-order-status-btn[data-repair-status-target="Готов к проверке"]').click();

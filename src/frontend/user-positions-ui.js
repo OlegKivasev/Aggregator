@@ -48,6 +48,13 @@ export function setupUserPositions(messageFor) {
   const showAllOpenRepairs = form.elements.namedItem("showAllOpenRepairs");
   const canChangeRepairStatus = form.elements.namedItem("canChangeRepairStatus");
   const canAddOrderDrafts = form.elements.namedItem("canAddOrderDrafts");
+  const draftFieldsBox = form.querySelector("#user-position-draft-fields-box");
+  const draftFieldPrice = form.elements.namedItem("draftFieldPrice");
+  const draftFieldQuantity = form.elements.namedItem("draftFieldQuantity");
+  const draftFieldTotal = form.elements.namedItem("draftFieldTotal");
+  const draftFieldNoWriteOff = form.elements.namedItem("draftFieldNoWriteOff");
+  const draftFieldNoAccounting = form.elements.namedItem("draftFieldNoAccounting");
+  const draftFieldPerformer = form.elements.namedItem("draftFieldPerformer");
   const showStatus = form.elements.namedItem("showStatus");
   const showAssignee = form.elements.namedItem("showAssignee");
   const statusChoices = form.querySelector("#user-position-statuses");
@@ -95,6 +102,71 @@ export function setupUserPositions(messageFor) {
       canUseSearchHistory: pricingCanUseSearchHistory.checked,
       canUseGarage: pricingCanUseGarage.checked,
     };
+  }
+
+  const defaultDraftFields = {
+    price: true,
+    quantity: true,
+    total: false,
+    noWriteOff: false,
+    noAccounting: false,
+    performer: true,
+  };
+
+  function normalizeDraftFields(raw) {
+    return {
+      price: raw?.price !== false,
+      quantity: raw?.quantity !== false,
+      total: raw?.total === true,
+      noWriteOff: raw?.noWriteOff === true,
+      noAccounting: raw?.noAccounting === true,
+      performer: raw?.performer !== false,
+    };
+  }
+
+  function applyDraftFieldsForm(raw) {
+    const f = normalizeDraftFields(raw);
+    if (draftFieldPrice) draftFieldPrice.checked = f.price;
+    if (draftFieldQuantity) draftFieldQuantity.checked = f.quantity;
+    if (draftFieldTotal) draftFieldTotal.checked = f.total;
+    if (draftFieldNoWriteOff) draftFieldNoWriteOff.checked = f.noWriteOff;
+    if (draftFieldNoAccounting) draftFieldNoAccounting.checked = f.noAccounting;
+    if (draftFieldPerformer) draftFieldPerformer.checked = f.performer;
+    syncDraftFieldControls();
+  }
+
+  function readDraftFieldsForm() {
+    return {
+      price: Boolean(draftFieldPrice?.checked),
+      quantity: Boolean(draftFieldQuantity?.checked),
+      total: Boolean(draftFieldTotal?.checked),
+      noWriteOff: Boolean(draftFieldNoWriteOff?.checked),
+      noAccounting: Boolean(draftFieldNoAccounting?.checked),
+      performer: Boolean(draftFieldPerformer?.checked),
+    };
+  }
+
+  function syncDraftFieldControls() {
+    const enabled = Boolean(canAddOrderDrafts?.checked);
+    draftFieldsBox?.classList.toggle("is-disabled", !enabled);
+    for (const input of [draftFieldPrice, draftFieldQuantity, draftFieldTotal, draftFieldNoWriteOff, draftFieldNoAccounting, draftFieldPerformer]) {
+      if (input) input.disabled = !enabled || saving;
+    }
+  }
+
+  function formatDraftFieldsSummary(raw) {
+    const f = normalizeDraftFields(raw);
+    const extras = [
+      f.total && "сумма",
+      f.noWriteOff && "не спис.",
+      f.noAccounting && "не учит.",
+    ].filter(Boolean);
+    const locked = [
+      !f.price && "без цены",
+      !f.quantity && "без кол-ва",
+    ].filter(Boolean);
+    const tags = [...extras, ...locked];
+    return tags.length ? `Черновики (${tags.join(", ")})` : "Черновики в заказах";
   }
 
   function applyPricingForm(settings) {
@@ -232,6 +304,7 @@ export function setupUserPositions(messageFor) {
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
     canChangeRepairStatus.checked = item?.canChangeRepairStatus ?? false;
     canAddOrderDrafts.checked = item?.canAddOrderDrafts ?? false;
+    applyDraftFieldsForm(item?.repairSettings?.draftFields ?? defaultDraftFields);
     showStatus.checked = item?.repairSettings?.showStatus ?? showAllOpenRepairs.checked;
     showAssignee.checked = item?.repairSettings?.showAssignee ?? showAllOpenRepairs.checked;
     selectedStatuses = new Set(item?.repairSettings?.statuses);
@@ -319,7 +392,7 @@ export function setupUserPositions(messageFor) {
       const repairsText = [
         item.showAllOpenRepairs && "Все ответственные",
         item.canChangeRepairStatus && (allowedStatusCount !== null ? `Смена статуса (${allowedStatusCount})` : "Смена статуса"),
-        item.canAddOrderDrafts && "Черновики в заказах",
+        item.canAddOrderDrafts && formatDraftFieldsSummary(item.repairSettings?.draftFields),
         item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "),
         item.hideArticle && "Артикул скрыт",
         item.hideBrand && "Бренд скрыт",
@@ -437,7 +510,12 @@ export function setupUserPositions(messageFor) {
     syncRepairsBadge();
   });
 
-  for (const input of [showAllOpenRepairs, canAddOrderDrafts, showStatus, showAssignee, hideArticle, hideBrand]) {
+  canAddOrderDrafts?.addEventListener("change", () => {
+    syncDraftFieldControls();
+    syncRepairsBadge();
+  });
+
+  for (const input of [showAllOpenRepairs, showStatus, showAssignee, hideArticle, hideBrand]) {
     input?.addEventListener("change", syncRepairsBadge);
   }
 
@@ -475,6 +553,7 @@ export function setupUserPositions(messageFor) {
         showStatus: showStatus.checked,
         showAssignee: showAssignee.checked,
         allowedStatusTargets: canChangeRepairStatus.checked ? [...selectedAllowedStatusTargets] : [],
+        draftFields: canAddOrderDrafts.checked ? readDraftFieldsForm() : defaultDraftFields,
       },
       pricingSettings: readPricingForm(),
     });

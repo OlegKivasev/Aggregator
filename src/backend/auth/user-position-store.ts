@@ -8,11 +8,30 @@ export interface RepairVisibility {
   hideBrand: boolean;
 }
 
+export interface RepairDraftFieldSettings {
+  price: boolean;
+  quantity: boolean;
+  total: boolean;
+  noWriteOff: boolean;
+  noAccounting: boolean;
+  performer: boolean;
+}
+
+export const DEFAULT_REPAIR_DRAFT_FIELDS: RepairDraftFieldSettings = {
+  price: true,
+  quantity: true,
+  total: false,
+  noWriteOff: false,
+  noAccounting: false,
+  performer: true,
+};
+
 export interface RepairPositionSettings {
   statuses: string[];
   showStatus: boolean;
   showAssignee: boolean;
   allowedStatusTargets?: string[];
+  draftFields?: RepairDraftFieldSettings;
 }
 
 export interface PricingPositionSettings {
@@ -66,17 +85,39 @@ function positionPayload(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function parseDraftFields(value: unknown): RepairDraftFieldSettings {
+  const raw = positionPayload(value);
+  const readBool = (key: keyof RepairDraftFieldSettings): boolean => {
+    const entry = raw[key];
+    if (entry === undefined) return DEFAULT_REPAIR_DRAFT_FIELDS[key];
+    if (typeof entry !== "boolean") {
+      throw new RequestBodyError(400, "Укажите корректные редактируемые поля черновиков.");
+    }
+    return entry;
+  };
+  return {
+    price: readBool("price"),
+    quantity: readBool("quantity"),
+    total: readBool("total"),
+    noWriteOff: readBool("noWriteOff"),
+    noAccounting: readBool("noAccounting"),
+    performer: readBool("performer"),
+  };
+}
+
 function parseRepairSettings(value: unknown): RepairPositionSettings {
-  const { statuses, showStatus, showAssignee, allowedStatusTargets } = positionPayload(value);
+  const { statuses, showStatus, showAssignee, allowedStatusTargets, draftFields } = positionPayload(value);
   if (typeof showStatus !== "boolean" || typeof showAssignee !== "boolean") {
     throw new RequestBodyError(400, "Укажите видимость статуса и исполнителя заказ-наряда.");
   }
+  const parsedDraftFields = draftFields !== undefined ? parseDraftFields(draftFields) : undefined;
   try {
     return {
       statuses: parseRepairStatuses(statuses),
       showStatus,
       showAssignee,
       ...(allowedStatusTargets !== undefined ? { allowedStatusTargets: parseRepairStatuses(allowedStatusTargets) } : {}),
+      ...(parsedDraftFields !== undefined ? { draftFields: parsedDraftFields } : {}),
     };
   } catch {
     throw new RequestBodyError(400, "Проверьте выбранные статусы заказ-нарядов.");

@@ -17,6 +17,7 @@ import {
   projectDetailsAndDrafts,
 } from "../repairs/order-edit-contract.ts";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
+import { DEFAULT_REPAIR_DRAFT_FIELDS, type RepairDraftFieldSettings } from "../auth/user-position-store.ts";
 import type { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
 import { RepairRefreshError, refreshFailure } from "../repairs/repair-refresh-service.ts";
 import { parseIncomingRequest } from "../nomenclature/incoming-contract.ts";
@@ -63,6 +64,13 @@ const responseStatusTargets = (user: AuthenticatedUser | undefined, repository: 
 };
 const canEditPermanentOrders = (user?: AuthenticatedUser) => !user || user.isAdmin;
 const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || user.canAddOrderDrafts === true;
+const resolveDraftFields = (user?: AuthenticatedUser): RepairDraftFieldSettings | undefined => {
+  if (!canEditOrderDrafts(user)) return undefined;
+  if (!user || user.isAdmin) {
+    return { price: true, quantity: true, total: true, noWriteOff: true, noAccounting: true, performer: true };
+  }
+  return user.repairSettings?.draftFields ?? DEFAULT_REPAIR_DRAFT_FIELDS;
+};
 const isRestrictedRepairUser = (user?: AuthenticatedUser) => Boolean(user && !user.isAdmin && !user.showAllOpenRepairs);
 const isOwnedByRepairUser = (user: AuthenticatedUser | undefined, responsibleFio: string | undefined) => {
   if (!isRestrictedRepairUser(user)) return true;
@@ -258,6 +266,7 @@ export async function serveRepairs(
           ...(result.totalCount !== undefined ? { totalCount: visibleItems.length } : {}),
           canEditPermanent: canEditPermanentOrders(current),
           canEditDrafts: canEditOrderDrafts(current),
+          ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
           hasOneCUser: !current || Boolean(current.oneCUser),
           canOpenCustomers: canReadCustomers(current),
           canOpenProductCards: canReadProductCards(current),
@@ -306,6 +315,7 @@ export async function serveRepairs(
             drafts: projected.drafts,
             canEditPermanent: canEditPermanentOrders(current),
             canEditDrafts: canEditOrderDrafts(current),
+            ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
             hasOneCUser: !current || Boolean(current.oneCUser),
             canOpenCustomers: canReadCustomers(current),
             canOpenProductCards: canReadProductCards(current),
@@ -402,6 +412,20 @@ export async function serveRepairs(
         throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
       }
       const body = parseSaveDraftsBody(await readJsonBody(request, 64 * 1024));
+      if (current && !current.isAdmin) {
+        const allowedFields = resolveDraftFields(current) ?? DEFAULT_REPAIR_DRAFT_FIELDS;
+        for (const entry of [...body.add, ...body.update]) {
+          if (entry.noWriteOff !== undefined && !allowedFields.noWriteOff) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет изменять флаг «Не списывать» в черновиках.");
+          }
+          if (entry.noAccounting !== undefined && !allowedFields.noAccounting) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет изменять флаг «Не учитывать» в черновиках.");
+          }
+          if (entry.performerId && !allowedFields.performer) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет назначать исполнителя в черновиках.");
+          }
+        }
+      }
       if (response.destroyed) return true;
       const started = performance.now();
       const abort = new AbortController();
@@ -1007,6 +1031,7 @@ export async function serveRepairs(
                 ...(current?.isAdmin ? { canEditHeader: true } : {}),
                 canEditPermanent: canEditPermanentOrders(current),
                 canEditDrafts: canEditOrderDrafts(current),
+                ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
                 hasOneCUser: !current || Boolean(current.oneCUser),
                 ...(canChangeRepairStatus(current) && refreshStatusTargets?.length
                   ? { canChangeStatus: true, allowedStatusTargets: refreshStatusTargets, statusSource: "oneC" }
@@ -1049,7 +1074,7 @@ export async function serveRepairs(
       serveJson(response, 200, { repairs, ...(unverified.length ? { unverified } : {}), ...(access.allOpen ? { allOpen: true } : {}),
         ...(canChangeRepairStatus(user) && listStatusTargets?.length ? { canChangeStatus: true, allowedStatusTargets: listStatusTargets } : {}),
         ...(canEditPermanentOrders(user) ? { canEditPermanent: true } : {}),
-        ...(canEditOrderDrafts(user) ? { canEditDrafts: true } : {}),
+        ...(canEditOrderDrafts(user) ? { canEditDrafts: true, draftFields: resolveDraftFields(user) } : {}),
         ...(!user || user.oneCUser ? { hasOneCUser: true } : {}),
         ...(canReadCustomers(user) ? { canOpenCustomers: true } : {}),
         ...(repairView ? { repairView } : {}) });

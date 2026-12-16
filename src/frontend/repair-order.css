@@ -575,8 +575,10 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .repair-order-table thead .repair-order-numeric { white-space: normal; }
 .repair-order-line-total { font-weight: 750; }
 .repair-order-seller { font-size: 12.5px; color: #314252; }
+.repair-order-seller-stack { display: flex; flex-direction: column; gap: 1px; line-height: 1.25; }
+.repair-order-seller-name { color: inherit; }
 .repair-order-added-sep { color: #96a4b3; }
-.repair-order-added-at { color: var(--order-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.repair-order-added-at { color: var(--order-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .repair-order-table tbody tr.is-temporary {
   background: #ede6ff;
@@ -2114,7 +2116,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   .repair-order-table .repair-order-line-total { white-space: nowrap; }
   .repair-order-table .repair-order-quantity { min-width: 44px; }
   .repair-order-table .repair-order-discount-col { min-width: 56px; }
-  .repair-order-table .repair-order-seller { min-width: 90px; }
+  .repair-order-table .repair-order-seller { min-width: 80px; }
   .repair-order-table :is(th, td).repair-order-stock { min-width: 52px; padding-inline: 4px; }
   .repair-order .doc-flag { min-width: 40px; width: 42px; padding-inline: 2px; }
   .repair-order-table thead th.doc-flag { font-size: 10.5px; }
