@@ -7126,3 +7126,281 @@ html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap:
   margin: 4px 6px;
   background: var(--dg-rule, #e2e8f0);
 }
+
+/* ============================================================================
+   Desktop PC 1C UI Kit Customer Card Form (#customers-card-pc-mount)
+   ============================================================================ */
+
+html:not(.desktop-workspace) #customers-card-pc-mount,
+html:not(.desktop-workspace) .dg-customers-card-mount {
+  display: none !important;
+}
+
+html.desktop-workspace #customers-function.dg-customers-card-active {
+  height: calc(100dvh - var(--dw-topbar-h, 40px) - var(--dw-garland-offset, 0px)) !important;
+  min-height: 0 !important;
+  max-height: calc(100dvh - var(--dw-topbar-h, 40px) - var(--dw-garland-offset, 0px)) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden !important;
+  background: var(--dg-canvas);
+}
+
+html.desktop-workspace #customers-detail-view[hidden] {
+  display: none !important;
+}
+
+html.desktop-workspace #customers-detail-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+
+html.desktop-workspace #customers-detail-view > :not(#customers-card-pc-mount) {
+  display: none !important;
+}
+
+html.desktop-workspace #customers-card-pc-mount {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+
+.dg-customer-card-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.dg-cust-form-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px 0;
+  background: var(--dg-chrome, #f8fafc);
+  border-bottom: 1px solid var(--dg-rule, #e2e8f0);
+}
+
+.dg-cust-form-tabs-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dg-cust-form-tabs-host .dg-tabs {
+  border-bottom: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.dg-cust-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.dg-cust-pane[hidden] {
+  display: none !important;
+}
+
+.dg-cust-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 8px 16px;
+  background: var(--dg-chrome, #f8fafc);
+  border-bottom: 1px solid var(--dg-rule, #e2e8f0);
+  font-size: 12.5px;
+}
+
+.dg-cust-summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.dg-cust-summary-item__label {
+  color: var(--dg-ink-secondary, #475569);
+}
+
+.dg-cust-summary-item__value {
+  font-weight: 700;
+  color: var(--dg-ink, #0f172a);
+  font-variant-numeric: tabular-nums;
+}
+
+.dg-cust-form-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.dg-cust-form-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+@media (max-width: 1100px) {
+  .dg-cust-form-groups {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dg-cust-roles-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 30px;
+}
+
+.dg-cust-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--dg-ink, #0f172a);
+  cursor: pointer;
+  user-select: none;
+}
+
+.dg-cust-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 76px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.dg-cust-form-groups .dg-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--dg-rule, #cbd5e1);
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 13px;
+  background: var(--dg-surface, #ffffff);
+  color: var(--dg-ink, #0f172a);
+}
+
+.dg-cust-form-groups .dg-input:focus {
+  outline: none;
+  border-color: var(--dg-primary, #15803d);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dg-primary, #15803d) 18%, transparent);
+}
+
+.dg-cust-readonly-val {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border: 1px solid var(--dg-rule, #e2e8f0);
+  border-radius: 5px;
+  background: var(--dg-chrome, #f8fafc);
+  color: var(--dg-ink-secondary, #475569);
+  font-size: 13px;
+}
+
+.dg-cust-contacts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 30px;
+  justify-content: center;
+}
+
+.dg-cust-contact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--dg-rule, #e2e8f0);
+  border-radius: 5px;
+  background: var(--dg-surface, #ffffff);
+  font-size: 12.5px;
+}
+
+.dg-cust-contact-row__phone {
+  color: var(--dg-ink-secondary, #475569);
+}
+
+.dg-cust-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dg-cust-scope-chip__text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dg-ink, #0f172a);
+}
+
+.dg-cust-sub-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.dg-cust-sub-scroll:focus {
+  outline: none;
+}
+
+.dg-cust-history-section {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dg-link-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #0666d6;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.dg-link-btn:hover {
+  color: #04499b;
+}
+
+.dg-table tbody tr.dg-row--temporary:not(.is-selected) > td {
+  background: #ede6ff;
+  color: #4c2d78;
+}
+.dg-table tbody tr.dg-row--temporary:not(.is-selected):hover > td {
+  background: #e4d9ff;
+}
+
+.dg-cust-ac-menu {
+  position: fixed;
+  z-index: 1200;
+  max-height: 240px;
+  overflow: auto;
+}

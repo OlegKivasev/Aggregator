@@ -647,7 +647,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await page.locator('#dw-sections-nav [data-dw-section-id="sales"]').click();
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:customers"]').click();
     await page.locator("#customers-pc-mount tbody tr").first().dblclick();
-    await page.locator("#customers-card-hero:not([hidden])").waitFor({ state: "visible" });
+    await page.locator("#customers-card-pc-mount .dg-customer-card-form").waitFor({ state: "visible" });
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="customers"] .dw-open-tab__count').textContent(), "2");
     const custReqsBefore = customersRequests;
 

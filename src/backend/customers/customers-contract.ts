@@ -4,6 +4,7 @@ import type { RepairVisibility } from "../auth/user-position-store.ts";
 import { repairProductForUser } from "../repairs/repair-details.ts";
 
 export type CustomerClientType = "all" | "individual" | "legal";
+export type CustomerClientKind = "individual" | "legal" | "entrepreneur";
 export type CustomerListSortKey = "name" | "vin" | "plate" | "type" | "inn" | "year";
 export type CustomerSortDirection = "asc" | "desc";
 export type ArchiveDocType = "all" | "workOrder" | "order";
@@ -57,6 +58,35 @@ export type CustomersRequest =
     view: "setDeletionMark";
     customerId: string;
     mark: boolean;
+  }
+  | {
+    view: "saveCustomer";
+    customerId?: string;
+    clientKind: CustomerClientKind;
+    isBuyer: boolean;
+    isSupplier: boolean;
+    isOther: boolean;
+    inactive: boolean;
+    name: string;
+    fullName: string;
+    orgName?: string;
+    inn?: string;
+    kpp?: string;
+    plate?: string;
+    vin?: string;
+    vehicleBrandId?: string;
+    vehicleBrand?: string;
+    vehicleModelId?: string;
+    vehicleModel?: string;
+    vehicleYear?: number;
+    phone?: string;
+    comment?: string;
+  }
+  | {
+    view: "vehicleOptions";
+    kind: "brand" | "model";
+    brandId?: string;
+    query?: string;
   };
 
 export interface MatchedContractSummary {
@@ -81,22 +111,50 @@ export interface CustomerListItem {
   matchedContracts: MatchedContractSummary[];
 }
 
+export interface CustomerContactItem {
+  id: string;
+  name: string;
+  position: string;
+  phone: string;
+}
+
+export interface VehicleOptionItem {
+  id: string;
+  name: string;
+}
+
 export interface CustomerCardInfo {
   id: string;
   name: string;
   fullName: string;
+  clientKind?: CustomerClientKind;
   isLegalEntity: boolean;
+  isBuyer?: boolean;
+  isSupplier?: boolean;
+  isOther?: boolean;
   inactive: boolean;
   contactName: string;
   phone: string;
+  phoneNote?: string;
   inn: string;
   kpp: string;
+  opf?: string;
+  orgName?: string;
   plate: string;
   vin: string;
+  vehicleBrandId?: string;
   vehicleBrand: string;
+  vehicleModelId?: string;
   vehicleModel: string;
   vehicleYear: number | null;
   comment: string;
+  responsibleName?: string;
+  createdDate?: string | null;
+  debtAmount?: number;
+  salesAmount?: number;
+  lastSaleDate?: string | null;
+  lastEventDate?: string | null;
+  contacts?: CustomerContactItem[];
 }
 
 export interface CustomerContractItem {
@@ -104,6 +162,10 @@ export interface CustomerContractItem {
   name: string;
   isMain: boolean;
   inactive: boolean;
+  organizationName?: string;
+  debtAmount?: number;
+  contractKind?: string;
+  status?: string;
   plate: string;
   vin: string;
   vehicleBrand: string;
@@ -311,13 +373,27 @@ export interface CustomerDeletionMarkResult {
   deletionMark: boolean;
 }
 
+export interface CustomerSaveResult {
+  view: "saveCustomer";
+  found: boolean;
+  customer: CustomerCardInfo | null;
+  contracts: CustomerContractItem[];
+}
+
+export interface VehicleOptionsResult {
+  view: "vehicleOptions";
+  items: VehicleOptionItem[];
+}
+
 export type CustomersResult =
   | CustomersListResult
   | CustomersCardResult
   | CustomersHistoryResult
   | ArchiveOrdersResult
   | CustomerDocumentResult
-  | CustomerDeletionMarkResult;
+  | CustomerDeletionMarkResult
+  | CustomerSaveResult
+  | VehicleOptionsResult;
 
 function invalid(message = "Некорректные данные покупателей из 1С."): never {
   throw new NomenclatureError(400, "invalid_customers", message);
@@ -504,40 +580,79 @@ function parseListItem(value: unknown): CustomerListItem {
   };
 }
 
+function parseContactItem(value: unknown): CustomerContactItem {
+  const item = objectFields(value, ["id", "name", "position", "phone"]);
+  return {
+    id: optionalUuid(item.id),
+    name: text(item.name, 200),
+    position: text(item.position, 100),
+    phone: text(item.phone, 100),
+  };
+}
+
 function parseCardInfo(value: unknown): CustomerCardInfo {
   const item = objectFields(value, [
-    "id", "name", "fullName", "isLegalEntity", "inactive", "contactName", "phone",
-    "inn", "kpp", "plate", "vin", "vehicleBrand", "vehicleModel", "vehicleYear", "comment",
+    "id", "name", "fullName", "clientKind", "isLegalEntity", "isBuyer", "isSupplier", "isOther",
+    "inactive", "contactName", "phone", "phoneNote", "inn", "kpp", "opf", "orgName",
+    "plate", "vin", "vehicleBrandId", "vehicleBrand", "vehicleModelId", "vehicleModel", "vehicleYear",
+    "comment", "responsibleName", "createdDate", "debtAmount", "salesAmount", "lastSaleDate", "lastEventDate", "contacts",
   ]);
+  const isLegalEntity = bool(item.isLegalEntity);
+  const rawKind = item.clientKind;
+  const clientKind: CustomerClientKind = rawKind === "legal" || rawKind === "entrepreneur" || rawKind === "individual"
+    ? rawKind
+    : (isLegalEntity ? "legal" : "individual");
+  const contacts = Array.isArray(item.contacts) ? item.contacts.slice(0, 100).map(parseContactItem) : [];
   return {
     id: parseUuid(item.id),
     name: text(item.name, 300),
     fullName: text(item.fullName, 500),
-    isLegalEntity: bool(item.isLegalEntity),
+    clientKind,
+    isLegalEntity,
+    isBuyer: item.isBuyer === undefined ? true : bool(item.isBuyer),
+    isSupplier: item.isSupplier === undefined ? false : bool(item.isSupplier),
+    isOther: item.isOther === undefined ? false : bool(item.isOther),
     inactive: bool(item.inactive),
     contactName: text(item.contactName, 200),
     phone: text(item.phone, 100),
+    phoneNote: item.phoneNote === undefined ? "" : text(item.phoneNote, 200),
     inn: text(item.inn, 32),
     kpp: text(item.kpp, 32),
+    opf: item.opf === undefined ? "" : text(item.opf, 50),
+    orgName: item.orgName === undefined ? "" : text(item.orgName, 300),
     plate: text(item.plate, 50),
     vin: text(item.vin, 100),
+    vehicleBrandId: item.vehicleBrandId === undefined ? "" : optionalUuid(item.vehicleBrandId),
     vehicleBrand: text(item.vehicleBrand, 150),
+    vehicleModelId: item.vehicleModelId === undefined ? "" : optionalUuid(item.vehicleModelId),
     vehicleModel: text(item.vehicleModel, 200),
     vehicleYear: optionalYear(item.vehicleYear),
     comment: text(item.comment, 1000),
+    responsibleName: item.responsibleName === undefined ? "" : text(item.responsibleName, 200),
+    createdDate: item.createdDate === undefined ? null : optionalIsoDateTime(item.createdDate),
+    debtAmount: item.debtAmount === undefined ? 0 : num(item.debtAmount),
+    salesAmount: item.salesAmount === undefined ? 0 : num(item.salesAmount),
+    lastSaleDate: item.lastSaleDate === undefined ? null : optionalIsoDateTime(item.lastSaleDate),
+    lastEventDate: item.lastEventDate === undefined ? null : optionalIsoDateTime(item.lastEventDate),
+    contacts,
   };
 }
 
 function parseContractItem(value: unknown): CustomerContractItem {
   const item = objectFields(value, [
-    "id", "name", "isMain", "inactive", "plate", "vin",
-    "vehicleBrand", "vehicleModel", "vehicleYear", "comment", "documentsCount", "lastDocumentDate",
+    "id", "name", "isMain", "inactive", "organizationName", "debtAmount", "contractKind", "status",
+    "plate", "vin", "vehicleBrand", "vehicleModel", "vehicleYear", "comment", "documentsCount", "lastDocumentDate",
   ]);
+  const inactive = bool(item.inactive);
   return {
     id: parseUuid(item.id),
     name: text(item.name, 300),
     isMain: bool(item.isMain),
-    inactive: bool(item.inactive),
+    inactive,
+    organizationName: item.organizationName === undefined ? "" : text(item.organizationName, 200),
+    debtAmount: item.debtAmount === undefined ? 0 : num(item.debtAmount),
+    contractKind: item.contractKind === undefined ? "С покупателем" : text(item.contractKind, 100),
+    status: item.status === undefined ? (inactive ? "Недействителен" : "Бессрочный") : text(item.status, 100),
     plate: text(item.plate, 50),
     vin: text(item.vin, 100),
     vehicleBrand: text(item.vehicleBrand, 150),
@@ -820,6 +935,28 @@ export function parseCustomersResult(value: unknown): CustomersResult {
       view: "setDeletionMark",
       customerId: parseUuid(typeof data.customerId === "string" ? data.customerId : ""),
       deletionMark: bool(data.deletionMark),
+    };
+  }
+  if (view === "saveCustomer") {
+    const data = objectFields(value, ["view", "found", "customer", "contracts"]);
+    const found = bool(data.found);
+    if (!Array.isArray(data.contracts) || data.contracts.length > 5000) invalid();
+    return {
+      view: "saveCustomer",
+      found,
+      customer: found ? parseCardInfo(data.customer) : null,
+      contracts: found ? data.contracts.map(parseContractItem) : [],
+    };
+  }
+  if (view === "vehicleOptions") {
+    const data = objectFields(value, ["view", "items"]);
+    if (!Array.isArray(data.items) || data.items.length > 100) invalid();
+    return {
+      view: "vehicleOptions",
+      items: data.items.map((entry) => {
+        const obj = objectFields(entry, ["id", "name"]);
+        return { id: parseUuid(obj.id), name: text(obj.name, 200) };
+      }),
     };
   }
   invalid();

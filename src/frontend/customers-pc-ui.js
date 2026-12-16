@@ -13,6 +13,7 @@ import {
   openColumnOrderDialog,
   compareGridValues,
   createMoreMenuButton,
+  createTableActionButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
   createUiKitSelect,
@@ -103,6 +104,7 @@ export function createCustomersPcList({
   onLoadMore,
   onOpenCustomer,
   onOpenHistory,
+  onCreateCustomer,
   onDeleteCustomer,
 }) {
   if (!mountEl) return null;
@@ -135,7 +137,15 @@ export function createCustomersPcList({
   });
   typeGroup.append(...typeBtns);
 
-  tbLeft.append(typeGroup);
+  const createBtn = createTableActionButton({
+    label: "Создать",
+    icon: ICONS.plus,
+    variant: "primary",
+    title: "Создать нового покупателя в 1С",
+    onClick: () => onCreateCustomer?.(),
+  });
+
+  tbLeft.append(createBtn, typeGroup);
 
   const searchCtrl = createToolbarSearch({
     id: "dg-customers-search",

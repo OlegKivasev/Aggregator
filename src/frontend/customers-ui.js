@@ -6,7 +6,8 @@ import {
   formatShortDocDate,
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
-import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-2";
+import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-1";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -65,6 +66,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
   // Detail & History view elements
   const detailView = section.querySelector("#customers-detail-view");
+  const pcCardMount = section.querySelector("#customers-card-pc-mount");
   const returnRepairBtn = section.querySelector("#customers-return-repair-btn");
   const backBtn = section.querySelector("#customers-back-btn");
   const detailRefreshBtn = section.querySelector("#customers-detail-refresh-btn");
@@ -154,8 +156,10 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     else delete detailFeedback.dataset.tone;
   };
 
+  let pcCard = null;
   const syncMode = () => {
     section.classList.toggle("dg-customers-list-active", mode === "list");
+    section.classList.toggle("dg-customers-card-active", mode !== "list");
     listView.hidden = mode !== "list";
     detailView.hidden = mode === "list";
     cardSection.hidden = mode !== "detail";
@@ -172,10 +176,13 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
         ? (returnContext.documentType === "order" ? "к заказу" : "к заказ-наряду (архив)")
         : "к заказ-наряду";
       const shortNum = (returnContext.number || "").match(/[\d\s]+$/)?.[0].replace(/\s/g, "").replace(/^0+(?=\d)/, "") || returnContext.number || "";
-      returnRepairBtn.textContent = shortNum ? `← Вернуться ${labelPrefix} № ${shortNum}` : `← Вернуться ${labelPrefix}`;
+      const retLabel = shortNum ? `← Вернуться ${labelPrefix} № ${shortNum}` : `← Вернуться ${labelPrefix}`;
+      returnRepairBtn.textContent = retLabel;
       returnRepairBtn.hidden = false;
+      pcCard?.setReturnLabel(isDesktopListMode() ? retLabel : "");
     } else {
       returnRepairBtn.hidden = true;
+      pcCard?.setReturnLabel("");
     }
   };
 
@@ -644,9 +651,12 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       currentHistoryData = payload;
       renderHistoryHeader();
       historyPanel.setData(payload, { resetTab, resetSearch });
+      if (isDesktopListMode()) pcCard?.setHistory(payload, { contractId, contractName: currentContractFallbackName });
     } catch (error) {
       if (error?.name === "AbortError" || controller !== historyController || currentCustomerId !== customerId) return;
-      historyPanel.setError(error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить товары и работы."));
+      const errMsg = error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить товары и работы.");
+      historyPanel.setError(errMsg);
+      if (isDesktopListMode()) pcCard?.setBanner(errMsg, "error");
     }
   };
 
@@ -693,10 +703,19 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       setDetailFeedback("");
       renderCardHero(payload.customer);
       renderContracts();
+      if (isDesktopListMode()) {
+        pcCard?.setCard({
+          customer: payload.customer,
+          contracts: Array.isArray(payload.contracts) ? payload.contracts : [],
+          returnLabel: returnRepairBtn.hidden ? "" : returnRepairBtn.textContent,
+        });
+      }
       if (mode === "history") renderHistoryHeader();
     } catch (error) {
       if (error?.name === "AbortError" || controller !== cardController || currentCustomerId !== customerId) return;
-      setDetailFeedback(error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить карточку покупателя."), "error");
+      const errMsg = error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить карточку покупателя.");
+      setDetailFeedback(errMsg, "error");
+      if (isDesktopListMode()) pcCard?.setBanner(errMsg, "error");
     }
   };
 
@@ -827,6 +846,20 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       void loadList({ append: true });
     },
     onDeleteCustomer: (item) => { void handleDeleteCustomer(item); },
+    onCreateCustomer: () => {
+      cardController?.abort();
+      historyController?.abort();
+      currentCustomerId = "";
+      currentCustomerFallbackName = "Новый покупатель";
+      currentContractId = "";
+      currentContractFallbackName = "";
+      currentCard = null;
+      currentHistoryData = null;
+      returnContext = null;
+      mode = "detail";
+      syncMode();
+      pcCard?.openNew();
+    },
     onOpenCustomer: (item) => {
       if (!item?.id) return;
       openCustomer(item.id, { fallbackName: item.name || "" });
@@ -839,6 +872,91 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       currentContractFallbackName = "";
       returnContext = null;
       openHistoryView("", { contractName: "" });
+    },
+  });
+
+  pcCard = createCustomerCardPcView({
+    mountEl: pcCardMount,
+    onBackToList: () => {
+      cardController?.abort();
+      historyController?.abort();
+      mode = "list";
+      returnContext = null;
+      syncMode();
+      if (!listLoaded) void loadList();
+    },
+    onReturnToRepair: () => {
+      const ctx = returnContext;
+      if (!ctx) return;
+      returnContext = null;
+      syncMode();
+      onReturnToRepair?.(ctx);
+    },
+    onRefreshCard: () => {
+      if (currentCustomerId) void loadCard(currentCustomerId);
+    },
+    onRefreshHistory: (contractId, query) => {
+      if (!currentCustomerId) return;
+      for (const key of [...historyCache.keys()]) {
+        if (key.startsWith(`${currentCustomerId}|`)) historyCache.delete(key);
+      }
+      currentContractId = contractId || "";
+      void loadHistory(currentCustomerId, currentContractId, query || "", { resetTab: false, resetSearch: false, force: true });
+    },
+    onLoadHistory: ({ contractId = "", query = "" } = {}) => {
+      if (!currentCustomerId) return;
+      currentContractId = contractId || "";
+      void loadHistory(currentCustomerId, currentContractId, query || "", { resetTab: false, resetSearch: false });
+    },
+    onOpenDocument: (row, trigger) => {
+      const docType = row.documentType === "receipt" ? "receipt" : "order";
+      docDialog.open({
+        url: `/api/customers/documents/${encodeURIComponent(row.documentId)}?type=${docType}`,
+        title: formatDocumentFullTitle(row.documentType, row.documentNumber, row.date),
+        number: row.documentNumber,
+        trigger,
+      });
+    },
+    onSaveCustomer: async ({ customerId, payload }) => {
+      const url = customerId ? `/api/customers/${encodeURIComponent(customerId)}` : "/api/customers";
+      const method = customerId ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.customer) {
+        throw new Error(typeof data?.message === "string" ? data.message : "Не удалось сохранить покупателя.");
+      }
+      currentCustomerId = data.customer.id;
+      currentCustomerFallbackName = data.customer.name;
+      currentCard = { customer: data.customer, contracts: Array.isArray(data.contracts) ? data.contracts : [] };
+      renderCardHero(currentCard.customer);
+      renderContracts();
+      const existingIdx = listItems.findIndex((it) => it.id === data.customer.id);
+      const updatedSummary = {
+        id: data.customer.id,
+        name: data.customer.name,
+        isLegalEntity: data.customer.isLegalEntity,
+        inactive: data.customer.inactive,
+        contactName: data.customer.contactName || "",
+        phone: data.customer.phone || "",
+        plate: data.customer.plate || "",
+        vin: data.customer.vin || "",
+        vehicleYear: data.customer.vehicleYear ?? null,
+        inn: data.customer.inn || "",
+        contractsCount: currentCard.contracts.length,
+        matchedContracts: [],
+      };
+      if (existingIdx >= 0) {
+        listItems = listItems.map((it, idx) => (idx === existingIdx ? updatedSummary : it));
+      } else {
+        listItems = [updatedSummary, ...listItems];
+        if (typeof listTotalCount === "number") listTotalCount += 1;
+      }
+      renderList();
+      return currentCard;
     },
   });
 

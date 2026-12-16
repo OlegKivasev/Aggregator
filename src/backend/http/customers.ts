@@ -11,6 +11,7 @@ import {
   parseLimitParam,
   parseOffsetParam,
   parseSearchQueryParam,
+  type CustomerClientKind,
   type CustomersRequest,
 } from "../customers/customers-contract.ts";
 import { readJsonBody } from "./request-body.ts";
@@ -29,6 +30,51 @@ function decodeId(raw: string, label: string): string {
   }
 }
 
+function parseSavePayload(raw: unknown, customerId?: string): Extract<CustomersRequest, { view: "saveCustomer" }> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new NomenclatureError(400, "invalid_customers", "Некорректные данные покупателя.");
+  }
+  const b = raw as Record<string, unknown>;
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.normalize("NFC").trim().slice(0, max) : "");
+  const name = str(b.name, 300);
+  const fullName = str(b.fullName, 500) || name;
+  if (!name && !fullName) {
+    throw new NomenclatureError(400, "invalid_customers", "Укажите наименование покупателя.");
+  }
+  const rawKind = b.clientKind;
+  const clientKind: CustomerClientKind = rawKind === "legal" || rawKind === "entrepreneur" ? rawKind : "individual";
+  const rawYear = b.vehicleYear;
+  const yearNum = rawYear === null || rawYear === undefined || rawYear === "" ? 0 : Number(rawYear);
+  if (!Number.isFinite(yearNum) || yearNum < 0 || yearNum > 2100) {
+    throw new NomenclatureError(400, "invalid_customers", "Некорректный год автомобиля.");
+  }
+  const rawBrandId = str(b.vehicleBrandId, 36);
+  const rawModelId = str(b.vehicleModelId, 36);
+  return {
+    view: "saveCustomer",
+    ...(customerId ? { customerId } : {}),
+    clientKind,
+    isBuyer: b.isBuyer === undefined ? true : Boolean(b.isBuyer),
+    isSupplier: Boolean(b.isSupplier),
+    isOther: Boolean(b.isOther),
+    inactive: Boolean(b.inactive),
+    name: name || fullName.slice(0, 100),
+    fullName,
+    orgName: str(b.orgName, 300),
+    inn: str(b.inn, 32),
+    kpp: str(b.kpp, 32),
+    plate: str(b.plate, 50),
+    vin: str(b.vin, 100),
+    vehicleBrandId: rawBrandId ? parseUuid(rawBrandId) : "",
+    vehicleBrand: str(b.vehicleBrand, 150),
+    vehicleModelId: rawModelId ? parseUuid(rawModelId) : "",
+    vehicleModel: str(b.vehicleModel, 200),
+    vehicleYear: Math.trunc(yearNum),
+    phone: str(b.phone, 100),
+    comment: str(b.comment, 1000),
+  };
+}
+
 export async function serveCustomers(
   request: IncomingMessage,
   response: ServerResponse,
@@ -40,23 +86,34 @@ export async function serveCustomers(
   getVisibility: () => RepairVisibility | undefined = () => undefined,
 ): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
-  if (request.method === "POST") {
-    const match = customerDeletionMarkRoute.exec(url.pathname);
-    if (!match) {
-      serveJson(response, 404, { message: "Маршрут покупателей не найден." });
-      return;
-    }
+  if (request.method === "POST" || request.method === "PUT") {
     const controller = new AbortController();
     const abort = () => controller.abort();
     response.once("close", abort);
     try {
-      const customerId = decodeId(match[1], "покупателя");
-      const rawBody = await readJsonBody(request, 2048);
-      const bodyObj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
-        ? (rawBody as Record<string, unknown>)
-        : {};
-      const mark = bodyObj.mark === undefined ? true : Boolean(bodyObj.mark);
-      const result = await service.loadCustomers({ view: "setDeletionMark", customerId, mark }, controller.signal);
+      const delMatch = request.method === "POST" ? customerDeletionMarkRoute.exec(url.pathname) : null;
+      const updateMatch = request.method === "PUT" ? customerCardRoute.exec(url.pathname) : null;
+      let job: CustomersRequest;
+      if (delMatch) {
+        const customerId = decodeId(delMatch[1], "покупателя");
+        const rawBody = await readJsonBody(request, 2048);
+        const bodyObj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>)
+          : {};
+        const mark = bodyObj.mark === undefined ? true : Boolean(bodyObj.mark);
+        job = { view: "setDeletionMark", customerId, mark };
+      } else if (request.method === "POST" && url.pathname === "/api/customers") {
+        const rawBody = await readJsonBody(request, 16_384);
+        job = parseSavePayload(rawBody);
+      } else if (updateMatch) {
+        const customerId = decodeId(updateMatch[1], "покупателя");
+        const rawBody = await readJsonBody(request, 16_384);
+        job = parseSavePayload(rawBody, customerId);
+      } else {
+        serveJson(response, 404, { message: "Маршрут покупателей не найден." });
+        return;
+      }
+      const result = await service.loadCustomers(job, controller.signal);
       if (response.destroyed || !recheckAccess()) return;
       serveJson(response, 200, result);
     } catch (error) {
@@ -66,14 +123,14 @@ export async function serveCustomers(
         return;
       }
       reportError();
-      serveJson(response, 500, { message: "Внутренняя ошибка при изменении пометки удаления покупателя." });
+      serveJson(response, 500, { message: "Внутренняя ошибка при сохранении покупателя." });
     } finally {
       response.off("close", abort);
     }
     return;
   }
   if (request.method !== "GET") {
-    response.setHeader("Allow", "GET, POST");
+    response.setHeader("Allow", "GET, POST, PUT");
     serveJson(response, 405, { message: "Метод не поддерживается." });
     return;
   }
@@ -115,6 +172,24 @@ export async function serveCustomers(
         ...(rawTail === "1" ? { tail: true } : {}),
         offset,
         limit,
+      };
+    } else if (pathname === "/api/customers/vehicle-options") {
+      const allowed = new Set(["kind", "brandId", "query"]);
+      for (const key of searchParams.keys()) {
+        if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр подбора автомобиля.");
+      }
+      const rawKind = searchParams.get("kind") ?? "brand";
+      if (rawKind !== "brand" && rawKind !== "model") {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректный вид подбора автомобиля.");
+      }
+      const rawBrandId = searchParams.get("brandId")?.trim() ?? "";
+      const brandId = rawBrandId ? decodeId(rawBrandId, "марки") : "";
+      const query = parseSearchQueryParam(searchParams.get("query"));
+      job = {
+        view: "vehicleOptions",
+        kind: rawKind,
+        ...(brandId ? { brandId } : {}),
+        ...(query ? { query } : {}),
       };
     } else if (customerDocumentRoute.test(pathname)) {
       const allowed = new Set(["type"]);

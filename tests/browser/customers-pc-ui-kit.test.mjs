@@ -107,19 +107,167 @@ test("ПК UI Kit форма списка покупателей: Наимено
               view: "card",
               found: true,
               customer: {
-                ...found,
+                id: found.id,
+                name: found.name,
                 fullName: found.name,
+                clientKind: found.isLegalEntity ? "legal" : "individual",
+                isLegalEntity: found.isLegalEntity,
+                isBuyer: true,
+                isSupplier: false,
+                isOther: false,
+                inactive: found.inactive,
+                contactName: found.contactName,
+                phone: found.phone,
+                phoneNote: "",
+                inn: found.inn,
                 kpp: "",
-                vehicleBrand: "",
-                vehicleModel: "",
-                comment: "",
+                opf: "",
+                orgName: "",
+                plate: found.plate,
+                vin: found.vin,
+                vehicleBrandId: "",
+                vehicleBrand: "ГАЗ",
+                vehicleModelId: "",
+                vehicleModel: "Газель Бизнес",
+                vehicleYear: found.vehicleYear,
+                comment: "Заметка клиента",
+                responsibleName: "Спепышева Елена Сергеевна",
+                createdDate: "2026-08-22T10:00:00",
+                debtAmount: 0,
+                salesAmount: 1250,
+                lastSaleDate: "2026-08-22T10:59:39",
+                lastEventDate: null,
+                contacts: [],
+              },
+              contracts: [
+                {
+                  id: randomUUID(),
+                  name: "Основной договор",
+                  isMain: true,
+                  inactive: false,
+                  organizationName: "ИП КИВАСЕВ",
+                  debtAmount: 0,
+                  contractKind: "С покупателем",
+                  status: "Бессрочный",
+                  plate: found.plate || "",
+                  vin: found.vin || "",
+                  vehicleBrand: "",
+                  vehicleModel: "",
+                  vehicleYear: null,
+                  comment: "",
+                  documentsCount: 1,
+                  lastDocumentDate: "2026-08-22T10:59:39",
+                },
+              ],
+            };
+          } else if (req.view === "saveCustomer") {
+            const existing = req.customerId ? allCustomers.find((it) => it.id === req.customerId) : null;
+            const savedId = existing ? existing.id : randomUUID();
+            const savedItem = {
+              id: savedId,
+              name: req.name,
+              isLegalEntity: req.clientKind === "legal",
+              inactive: Boolean(req.inactive),
+              contactName: "",
+              phone: req.phone || "",
+              plate: req.plate || "",
+              vin: req.vin || "",
+              vehicleYear: req.vehicleYear || null,
+              inn: req.inn || "",
+              contractsCount: 1,
+              matchedContracts: [],
+            };
+            if (existing) Object.assign(existing, savedItem);
+            else allCustomers.unshift(savedItem);
+            reply = {
+              view: "saveCustomer",
+              found: true,
+              customer: {
+                id: savedItem.id,
+                name: savedItem.name,
+                fullName: req.fullName || req.name,
+                clientKind: req.clientKind,
+                isLegalEntity: savedItem.isLegalEntity,
+                isBuyer: req.isBuyer,
+                isSupplier: req.isSupplier,
+                isOther: req.isOther,
+                inactive: savedItem.inactive,
+                contactName: "",
+                phone: savedItem.phone,
+                phoneNote: "",
+                inn: savedItem.inn,
+                kpp: req.kpp || "",
+                opf: "",
+                orgName: req.orgName || "",
+                plate: savedItem.plate,
+                vin: savedItem.vin,
+                vehicleBrandId: req.vehicleBrandId || "",
+                vehicleBrand: req.vehicleBrand || "",
+                vehicleModelId: req.vehicleModelId || "",
+                vehicleModel: req.vehicleModel || "",
+                vehicleYear: savedItem.vehicleYear,
+                comment: req.comment || "",
+                responsibleName: "Администратор",
+                createdDate: "2026-12-16T12:00:00",
+                debtAmount: 0,
+                salesAmount: 0,
+                lastSaleDate: null,
+                lastEventDate: null,
+                contacts: [],
               },
               contracts: [],
             };
+          } else if (req.view === "vehicleOptions") {
+            reply = { view: "vehicleOptions", items: [{ id: randomUUID(), name: "ГАЗ" }] };
           } else if (req.view === "setDeletionMark") {
             reply = { view: "setDeletionMark", customerId: req.customerId, deletionMark: req.mark };
           } else {
-            reply = { view: "history", scope: "customer", customer: allCustomers[0], goods: [], works: [] };
+            const c = allCustomers[0];
+            reply = {
+              view: "history",
+              found: true,
+              scope: req.scope || "customer",
+              customer: {
+                id: c.id,
+                name: c.name,
+                isLegalEntity: c.isLegalEntity,
+                inactive: c.inactive,
+                contactName: c.contactName,
+                phone: c.phone,
+                plate: c.plate,
+                vin: c.vin,
+              },
+              contract: null,
+              query: req.query || "",
+              usedSynonyms: false,
+              goods: [
+                {
+                  date: "2026-08-22T10:59:39",
+                  name: "Фильтр топливный сепаратора GAZ Cummins ISF 2.8",
+                  article: "FS19925",
+                  productId: randomUUID(),
+                  isTemporary: false,
+                  quantity: 1,
+                  unitPrice: 1250,
+                  total: 1250,
+                  documentId: randomUUID(),
+                  documentType: "order",
+                  documentNumber: "0001725",
+                  documentStatus: "Завершен",
+                  mileage: 0,
+                  contractId: "",
+                  contractName: "Основной договор",
+                  lineNumber: 1,
+                },
+              ],
+              works: [],
+              goodsTotalCount: 1,
+              worksTotalCount: 0,
+              goodsTotalSum: 1250,
+              worksTotalSum: 0,
+              goodsHasMore: false,
+              worksHasMore: false,
+            };
           }
           await post("/api/integration/1c/nomenclature/stock-results", {
             requestId: job.id,
@@ -229,11 +377,41 @@ test("ПК UI Kit форма списка покупателей: Наимено
     // Focus search input, then click row -> focus must leave search so Enter/arrows still work
     await mount.locator("#dg-customers-search").focus();
     await mount.locator("tbody tr").first().click();
-    assert.equal(await page.locator("#customers-card-section").isVisible(), false, "Single click only selects row");
+    assert.equal(await page.locator("#customers-card-pc-mount").isVisible(), false, "Single click only selects row");
     await page.keyboard.press("Enter");
-    await page.locator("#customers-card-section").waitFor();
-    await page.locator("#customers-back-btn").click();
+    const cardMount = page.locator("#customers-card-pc-mount .dg-customer-card-form");
+    await cardMount.waitFor({ state: "visible" });
+    await cardMount.getByText("Продажи на").waitFor();
+    await cardMount.getByText(/1\s*250,00/).waitFor();
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-main-pc.png"), fullPage: false });
+    }
+    // Switch to Договоры tab -> verify 1C columns and double-click opens Товары и работы for that contract
+    await cardMount.locator(".dg-cust-form-tabs-host").getByRole("button", { name: /Договоры/ }).click();
+    await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("Основной договор").waitFor();
+    await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("ИП КИВАСЕВ").waitFor();
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-contracts-pc.png"), fullPage: false });
+    }
+    await cardMount.locator(".dg-cust-pane--table tbody tr").first().dblclick();
+    await cardMount.locator(".dg-cust-history-section tbody").getByText("Фильтр топливный сепаратора GAZ Cummins ISF 2.8").waitFor();
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-history-pc.png"), fullPage: false });
+    }
+    // Back to list
+    await cardMount.getByRole("button", { name: "← К списку" }).click();
     await mount.locator(".dg-customers-journal").waitFor();
+
+    // Create new buyer via "Создать" -> fill name & VIN -> "Записать и закрыть"
+    await mount.getByRole("button", { name: "Создать" }).click();
+    await cardMount.waitFor({ state: "visible" });
+    await cardMount.locator('input[placeholder="Полное наименование контрагента"]').fill("Lada Vesta | Е555КХ163");
+    await cardMount.locator('input[placeholder="Наименование в программе"]').fill("Lada Vesta | Е555КХ163");
+    await cardMount.locator('input[placeholder="VIN автомобиля"]').fill("XTAGFL110K1234567");
+    await cardMount.getByRole("button", { name: "Записать и закрыть" }).click();
+    await mount.locator(".dg-customers-journal").waitFor();
+    await mount.locator("tbody").getByText("Lada Vesta | Е555КХ163").waitFor();
+    await mount.locator("tbody").getByText("XTAGFL110K1234567").waitFor();
 
     // 4. Column settings via "Ещё" -> "Изменить форму" (NO standalone columns button in left toolbar)
     assert.equal(await mount.locator('button[aria-label="Порядок колонок"]').count(), 0, "No standalone columns button in left toolbar");
@@ -274,7 +452,7 @@ test("ПК UI Kit форма списка покупателей: Наимено
     await delDlg.waitFor();
     await delDlg.getByRole("button", { name: "Пометить на удаление" }).click();
     await delDlg.waitFor({ state: "detached" });
-    assert.equal(await mount.locator("tbody tr").count(), 1, "Deleted buyer removed from active list");
+    assert.equal(await mount.locator("tbody tr").count(), 2, "Deleted buyer removed from active list");
 
     // 6. Collapsible filter rail: show inactive
     await mount.locator(".dg-rail-toggle").click();
