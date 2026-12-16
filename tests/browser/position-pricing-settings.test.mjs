@@ -259,14 +259,14 @@ test("sectioned position settings configure pricing modes (search-only, full wit
     await page.locator("#article-input-history").waitFor({ state: "visible" });
     await page.keyboard.press("Escape");
 
-    // Add to cart & open cart modal: checkout is hidden, restriction notice visible
+    // Add to cart & open cart modal: checkout button is simply hidden without any notice text
     await page.locator("#results-body .cart-offer-button").first().click();
     await page.locator("#cart-toggle").waitFor({ state: "visible" });
     await page.locator("#cart-toggle").click();
     await page.locator("#cart-modal").waitFor({ state: "visible" });
     await page.locator("#cart-items tr[data-cart-item-id]").first().waitFor({ state: "visible" });
     assert.equal(await page.locator("#cart-checkout").isVisible(), false);
-    assert.equal(await page.locator("#cart-order-restricted").isVisible(), true);
+    assert.equal(await page.locator("#cart-modal").getByText(/Оформление заказов недоступно/).count(), 0);
     await page.locator("#cart-close").click();
 
     // Direct API call to /api/cart/order must return 403
@@ -285,7 +285,6 @@ test("sectioned position settings configure pricing modes (search-only, full wit
     await page.locator("#cart-modal").waitFor({ state: "visible" });
     await page.locator("#cart-items tr[data-cart-item-id]").first().waitFor({ state: "visible" });
     assert.equal(await page.locator("#cart-checkout").isVisible(), true);
-    assert.equal(await page.locator("#cart-order-restricted").isVisible(), false);
 
     await page.locator("#cart-select-all").check();
     await page.locator("#cart-checkout").click();

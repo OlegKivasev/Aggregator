@@ -331,7 +331,6 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
       <p class="cart-status" id="cart-status" role="status" aria-live="polite"></p></div>
     <footer class="cart-footer"><div class="cart-footer__summary"><span>К заказу</span><span>Дата поставки выбранных товаров</span>
       <div id="cart-total"></div><strong id="cart-delivery-date"></strong></div>
-      <span class="cart-order-restricted" id="cart-order-restricted" hidden>Оформление заказов недоступно для вашей должности</span>
       <button type="button" class="btn btn-primary" id="cart-checkout">Оформить заказы</button></footer>
     <div class="cart-refresh-overlay" id="cart-refresh-overlay" role="status" aria-live="polite" tabindex="-1" hidden>
       <div class="cart-refresh-overlay__message"><span class="cart-refresh-overlay__spinner" aria-hidden="true"></span>
@@ -382,7 +381,6 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
   const status = modal.querySelector("#cart-status");
   const refreshOverlay = modal.querySelector("#cart-refresh-overlay");
   const checkoutButton = modal.querySelector("#cart-checkout");
-  const orderRestrictedNote = modal.querySelector("#cart-order-restricted");
   const clearButton = modal.querySelector("#cart-clear");
   const clearCancel = clearDialog.querySelector("#cart-clear-cancel");
   const clearAccept = clearDialog.querySelector("#cart-clear-accept");
@@ -494,7 +492,6 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     checkoutButton.hidden = !access.canOrder;
     checkoutButton.disabled = !access.canOrder || locked || !selected.length;
     checkoutButton.textContent = checking ? "Оформляем…" : supplierView ? "Оформить заказ" : "Оформить заказы";
-    if (orderRestrictedNote) orderRestrictedNote.hidden = access.canOrder;
     if (!access.canOrder && orderDialog.open) orderDialog.close();
     clearButton.disabled = locked || !items.length || items.some((item) => pending.has(item.id));
     const clearLabel = `Очистить вкладку «${cartTabs.getName()}»`;

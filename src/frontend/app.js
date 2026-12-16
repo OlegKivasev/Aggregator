@@ -19,7 +19,7 @@ import { googleImageSearchUrl } from "./product-row-actions.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { getPricingAccess } from "./pricing-access.js";
-import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=positions-sections-1";
+import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=positions-sections-2";
 import { bootstrapOrderHistory } from "./order-history-ui.js?v=positions-sections-1";
 import { hasOfferDeliveryWarning } from "./order-notices.js";
 import { readArticleVariants, articleVariantNotice } from "./article-search-notice.js";
