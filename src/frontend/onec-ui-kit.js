@@ -1227,6 +1227,24 @@ export function openColumnOrderDialog({
   dialog.showModal();
 }
 
+/** Unified top-right close button ("×") mandatory on every open form/document. */
+export function createFormCloseButton({
+  id = "",
+  title = "Закрыть форму",
+  ariaLabel = "Закрыть форму",
+  className = "",
+  onClick,
+} = {}) {
+  const btn = node("button", undefined, `dg-btn dg-btn--ghost dg-btn--icon-only dg-form-close-btn${className ? ` ${className}` : ""}`);
+  btn.type = "button";
+  if (id) btn.id = id;
+  btn.title = title;
+  btn.setAttribute("aria-label", ariaLabel);
+  btn.append(svgIcon(ICONS.close, "dg-btn__icon"));
+  if (typeof onClick === "function") btn.addEventListener("click", onClick);
+  return btn;
+}
+
 /** Icon-only refresh button (kept for modal footers; toolbars use createMoreMenuButton). */
 export function createRefreshIconButton({
   id = "",

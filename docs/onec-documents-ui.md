@@ -34,6 +34,7 @@
 | Таблица с ресайзом и сортировкой колонок | `createDataGridTable(tableId, columns, extraClass, options)`, `compareGridValues`, `loadDgWidths`, `saveDgWidths` | `.dg-table`, `.dg-table--editor`, `.dg-table--grouped`, `.dg-col-resizer`, `.dg-th-sort-btn` |
 | Правая подвижная панель фильтров (без кнопки в тулбаре) | `createCollapsibleFilterRail({ storageKey, defaultWidth, minWidth, maxWidth, defaultOpen, ariaLabel })` | `.dg-rail-control`, `.dg-rail`, `.dg-rail__resize`, `.dg-rail-toggle` |
 | Правая группа тулбара (Поиск + меню «Ещё ▾» с «Обновить») | `createToolbarSearch({ id, placeholder, ariaLabel, onInput, onClear })`, `createMoreMenuButton({ id, onRefresh, items })` | `.dg-toolbar__right`, `.dg-search`, `.dg-more-menu`, `.dg-more-menu__btn`, `.dg-more-menu__list` |
+| Кнопка закрытия открытой формы/документа (`×` справа сверху) | `createFormCloseButton({ id, title, ariaLabel, onClick })` | `.dg-form-close-btn` |
 | Вкладки табличной части документа (над тулбаром таблицы) | `createTableSectionTabs([{ id, label, icon, active, sumText, onClick }])` | `.dg-doc-section`, `.dg-tabs`, `.dg-tab`, `.dg-tab__icon`, `.dg-tab__sum`, `.dg-scroll.dg-doc-scroll` |
 | Командная панель таблицы (кнопки действий слева, поиск справа) | `createTableToolbar({ left, right, className })`, `createTableActionButton({ label, icon, variant, iconOnly, ... })`, `createClipboardButtons({ onCopy, onPaste, ... })` | `.dg-panel-toolbar`, `.dg-panel-toolbar__left`, `.dg-panel-toolbar__right`, `.dg-btn-group`, `.dg-clip-btn` |
 | Выпадающий список (замена системного `<select>`) | `createUiKitSelect({ ariaLabel, options, value, disabled, onBeforeOpen, onChange })` | `.dg-uiselect`, `.dg-select-btn`, `.dg-select-menu`, `.dg-select-menu__group` |
@@ -107,7 +108,7 @@
 
 ## 3. Стандарт открытой формы документа
 
-- **Вкладки:** каждый открытый или новый документ открывается **отдельной вкладкой** в своей группе; `← К списку` возвращает к списку, оставляя вкладку открытой; `×` закрывает вкладку (с `dgConfirmDialog` при несохранённых правках).
+- **Вкладки и закрытие (`×` справа сверху — обязательное правило):** каждый открытый или новый документ, карточка справочника или форма открывается со стандартной кнопкой закрытия **`×` в правом верхнем углу** (`createFormCloseButton` из `onec-ui-kit.js`, с `dgConfirmDialog` при несохранённых правках); `← К списку` возвращает к списку.
 - **Верхняя панель команд (`.dg-toolbar`):** `← К списку`, заголовок, пилюля статуса, `Создать на основании ▾`, кнопка-дерево `Связанные документы`, кликабельный чип статуса подчинённого документа; справа — `Провести и закрыть` (`.dg-btn--primary`), `Записать` (скрыта у проведённого документа), `Провести`, `×`. **Отдельную кнопку «Изменить статус» в верхней панели команд на ПК не выводим** — статус меняется напрямую в поле «Состояние» шапки документа.
 - **Шапка (`.dg-doc-header`):**
   - **Обязательная смысловая группировка шапки (`createDocHeaderGroup` / `.dg-doc-header-groups`):** поля шапки **запрещено** выстраивать одной длинной плоской строкой. Реквизиты группируются в 2–3 компактные смысловые карточки/колонки одинаковой высоты (например, для заказ-наряда: «Клиент и договор», «Автомобиль», «Документ и статус») с адаптивным перестроением в 2 или 1 колонку для Split View и узких экранов.

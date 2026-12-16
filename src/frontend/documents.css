@@ -7127,6 +7127,16 @@ html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap:
   background: var(--dg-rule, #e2e8f0);
 }
 
+/* Unified top-right close button for every open form/document (.dg-form-close-btn) */
+.dg-form-close-btn {
+  flex: 0 0 auto;
+  color: var(--dg-ink-secondary, #475569);
+}
+.dg-form-close-btn:hover:not(:disabled) {
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+}
+
 /* ============================================================================
    Desktop PC 1C UI Kit Customer Card Form (#customers-card-pc-mount)
    ============================================================================ */

@@ -398,8 +398,10 @@ test("ПК UI Kit форма списка покупателей: Наимено
     if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
       await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customer-card-history-pc.png"), fullPage: false });
     }
-    // Back to list
-    await cardMount.getByRole("button", { name: "← К списку" }).click();
+    // Close card via mandatory top-right × button
+    const closeCardBtn = cardMount.locator("#dg-cust-card-close.dg-form-close-btn");
+    await closeCardBtn.waitFor({ state: "visible" });
+    await closeCardBtn.click();
     await mount.locator(".dg-customers-journal").waitFor();
 
     // Create new buyer via "Создать" -> fill name & VIN -> "Записать и закрыть"

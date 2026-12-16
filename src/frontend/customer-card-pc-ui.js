@@ -18,6 +18,7 @@ import {
   openColumnOrderDialog,
   compareGridValues,
   createMoreMenuButton,
+  createFormCloseButton,
   createToolbarSearch,
   createTableSectionTabs,
   createUiKitSelect,
@@ -147,7 +148,14 @@ export function createCustomerCardPcView({
 
   const formTabsHost = node("div", undefined, "dg-cust-form-tabs-host");
   navLeft.append(returnRepairBtn, backBtn, formTabsHost);
-  topTabsWrap.append(navLeft);
+
+  const closeFormBtn = createFormCloseButton({
+    id: "dg-cust-card-close",
+    title: "Закрыть карточку покупателя",
+    ariaLabel: "Закрыть карточку покупателя",
+    onClick: () => { void requestClose(); },
+  });
+  topTabsWrap.append(navLeft, closeFormBtn);
 
   const cmdToolbar = node("header", undefined, "dg-toolbar dg-cust-cmd-toolbar");
   const cmdLeft = node("div", undefined, "dg-toolbar__left");
