@@ -26,7 +26,7 @@ import {
   createContextMenu,
   createListNavCluster,
   createDataGridTable,
-  createRefreshIconButton,
+  createMoreMenuButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
   acquireDocumentLock,
@@ -195,10 +195,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
   const queryInput = searchCtrl.input;
   const searchClear = searchCtrl.clearBtn;
 
-  const refresh = createRefreshIconButton({
-    id: "supplier-orders-refresh",
-    title: "Обновить список из 1С",
-    ariaLabel: "Обновить список",
+  const refresh = createMoreMenuButton({
+    id: "supplier-orders-more",
+    onRefresh: () => {
+      orderPreviewCache.clear();
+      void loadList();
+    },
   });
 
   toolRight.append(search, refresh);
@@ -1349,7 +1351,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     listRead?.controller.abort();
     listRead = null;
     rows.removeAttribute("aria-busy");
-    refresh.disabled = false;
+    refresh.setRefreshDisabled(false);
     scrollLoader.hidden = true;
   }
 
@@ -1396,7 +1398,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     const controller = new AbortController();
     const request = { controller, key, append };
     listRead = request;
-    refresh.disabled = true;
+    refresh.setRefreshDisabled(true);
     rows.setAttribute("aria-busy", "true");
     if (append) {
       scrollLoader.hidden = false;
@@ -1446,7 +1448,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       if (listRead === request) {
         listRead = null;
         rows.removeAttribute("aria-busy");
-        refresh.disabled = false;
+        refresh.setRefreshDisabled(false);
         scrollLoader.hidden = true;
       }
     }
@@ -1490,10 +1492,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       },
     });
   });
-  refresh.addEventListener("click", () => {
-    orderPreviewCache.clear();
-    void loadList();
-  });
+  // Refresh handled inside createMoreMenuButton ("Ещё" -> "Обновить")
   selClearBtn.addEventListener("click", () => clearSelection());
 
   for (const preset of presetDefs) {

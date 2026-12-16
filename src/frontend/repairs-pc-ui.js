@@ -23,7 +23,7 @@ import {
   createDataGridTable,
   openColumnOrderDialog,
   compareGridValues,
-  createRefreshIconButton,
+  createMoreMenuButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
   createTableActionButton,
@@ -289,16 +289,7 @@ export function createRepairsPcJournal({
     onClick: () => onCreateWorkOrder?.(),
   });
 
-  const colsBtn = createTableActionButton({
-    icon: ICONS.columns,
-    variant: "outline",
-    iconOnly: true,
-    title: "Порядок и видимость колонок",
-    ariaLabel: "Порядок колонок",
-    onClick: () => openColumnsSettings(),
-  });
-
-  tbLeft.append(modeGroup, createBtn, colsBtn);
+  tbLeft.append(modeGroup, createBtn);
 
   const searchCtrl = createToolbarSearch({
     id: "dg-repairs-search",
@@ -308,14 +299,19 @@ export function createRepairsPcJournal({
     onClear: () => setSearchValue?.(""),
   });
 
-  const refreshBtn = createRefreshIconButton({
-    id: "dg-repairs-refresh",
-    title: "Обновить список из 1С",
-    ariaLabel: "Обновить список заказ-нарядов",
-    onClick: () => onRefresh?.(),
+  const moreBtn = createMoreMenuButton({
+    id: "dg-repairs-more",
+    onRefresh: () => onRefresh?.(),
+    items: [
+      {
+        label: "Изменить форму",
+        icon: ICONS.columns,
+        onClick: () => openColumnsSettings(),
+      },
+    ],
   });
 
-  tbRight.append(searchCtrl.el, refreshBtn);
+  tbRight.append(searchCtrl.el, moreBtn);
   toolbar.append(tbLeft, tbRight);
 
   // --- 2. Feedback / Status Banner ---
@@ -344,9 +340,9 @@ export function createRepairsPcJournal({
   });
   const countMeta = node("span", "", "dg-footer__meta");
   const selMeta = node("span", "", "dg-footer__sel");
-  footerLeft.append(navCluster.el, countMeta, selMeta);
+  footerLeft.append(countMeta, selMeta);
   const sumMeta = node("span", "", "dg-footer__sum");
-  footerRight.append(sumMeta);
+  footerRight.append(sumMeta, navCluster.el);
   footer.append(footerLeft, footerRight);
 
   main.append(scrollWrap, footer);
@@ -1602,8 +1598,7 @@ export function createRepairsPcJournal({
     },
     setBusy(busy) {
       latestBusy = Boolean(busy);
-      refreshBtn.disabled = latestBusy;
-      refreshBtn.classList.toggle("is-spinning", latestBusy);
+      moreBtn.setRefreshDisabled(latestBusy);
     },
     setFeedback,
     sync: render,

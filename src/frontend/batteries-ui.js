@@ -9,7 +9,7 @@ import {
   compareGridValues,
   createContextMenu,
   createDataGridTable,
-  createRefreshIconButton,
+  createMoreMenuButton,
   createTableSectionTabs,
   createTableToolbar,
   createToolbarSearch,
@@ -775,9 +775,9 @@ export function bootstrapBatteries(sectionEl, {
       },
     });
 
-    refreshBtn = createRefreshIconButton({
-      title: "Обновить список аккумуляторов из 1С",
-      onClick: () => void loadData(),
+    refreshBtn = createMoreMenuButton({
+      id: "dg-batteries-more",
+      onRefresh: () => void loadData(),
     });
 
     const toolbar = createTableToolbar({

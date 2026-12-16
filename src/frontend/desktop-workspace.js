@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-10";
+} from "./repair-order-view.js?v=dg-ro-11";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -1421,6 +1421,53 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
 
     if (functionKey === "customers") {
+      const bridge = window.__aggregatorCustomersBridge;
+      const state = bridge?.getOpenState?.();
+      if (state?.open) {
+        const isCustomersActive = activeView === "function" && activeFunctionKey === "customers";
+        items.push({
+          kind: "list",
+          title: "Список покупателей",
+          subtitle: "Все контрагенты",
+          icon: "customers",
+          isActive: false,
+          onSelect: () => {
+            focusFunctionTab("customers");
+            bridge.closeCustomer?.();
+          },
+        });
+        items.push({
+          kind: "sub",
+          title: state.customerTitle || dynamicContext.customers.tag || "Покупатель",
+          subtitle: state.customerSubtitle || "Карточка покупателя",
+          icon: "document",
+          isActive: isCustomersActive && !state.contractActive,
+          onSelect: () => {
+            focusFunctionTab("customers");
+            bridge.focusCustomer?.();
+          },
+          onClose: () => {
+            bridge.closeCustomer?.();
+          },
+        });
+        if (state.contractOpen) {
+          items.push({
+            kind: "sub",
+            title: state.contractTitle || "Договор",
+            subtitle: "Договор",
+            icon: "document",
+            isActive: isCustomersActive && Boolean(state.contractActive),
+            onSelect: () => {
+              focusFunctionTab("customers");
+              bridge.focusContract?.();
+            },
+            onClose: () => {
+              bridge.closeContract?.();
+            },
+          });
+        }
+        return items;
+      }
       const detailView = document.getElementById("customers-detail-view");
       const historyView = document.getElementById("customers-history-view");
       const customerTag = dynamicContext.customers.tag;
@@ -1443,6 +1490,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           icon: "document",
           isActive: activeView === "function" && activeFunctionKey === "customers",
           onSelect: () => focusFunctionTab("customers"),
+          onClose: () => {
+            document.getElementById("customers-back-btn")?.click();
+          },
         });
       }
       return items;
@@ -1455,6 +1505,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           const titleNode = tabBtn.querySelector(".search-tab__title, .search-tab__label") || tabBtn;
           const label = titleNode.textContent.replace(/×/g, "").trim() || "Поиск";
           const isCurrent = tabBtn.getAttribute("aria-selected") === "true" || tabBtn.classList.contains("active");
+          const closeEl = tabBtn.querySelector(".search-tab__close, [data-close], button");
           items.push({
             kind: "sub",
             title: label,
@@ -1465,6 +1516,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
               focusFunctionTab("markup");
               tabBtn.click();
             },
+            ...(closeEl ? { onClose: () => closeEl.click() } : {}),
           });
         }
       }
@@ -1477,6 +1529,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         for (const tabBtn of appTabs) {
           const label = tabBtn.textContent.replace(/×/g, "").trim() || "Подбор";
           const isCurrent = tabBtn.getAttribute("aria-selected") === "true" || tabBtn.classList.contains("active");
+          const closeEl = tabBtn.querySelector(".applicability-tab__close, .search-tab__close, [data-close], button");
           items.push({
             kind: "sub",
             title: label,
@@ -1487,6 +1540,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
               focusFunctionTab("applicability");
               tabBtn.click();
             },
+            ...(closeEl ? { onClose: () => closeEl.click() } : {}),
           });
         }
       }
@@ -3174,15 +3228,38 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function syncCustomersContext() {
-    const detailView = document.getElementById("customers-detail-view");
-    const heroName = document.querySelector("#customers-card-hero .customer-card-hero__name, #customers-card-hero h2, #customers-card-hero h3");
-    if (detailView && !detailView.hidden && heroName?.textContent?.trim()) {
-      dynamicContext.customers = { title: "Покупатели", tag: truncateLabel(heroName.textContent.trim(), 22) };
+    const state = window.__aggregatorCustomersBridge?.getOpenState?.();
+    if (state?.open) {
+      const label = state.contractActive && state.contractTitle
+        ? `${state.contractTitle} (Договор)`
+        : (state.customerTitle || "");
+      dynamicContext.customers = { title: "Покупатели", tag: label ? truncateLabel(label, 24) : null };
     } else {
-      dynamicContext.customers = { title: "Покупатели", tag: null };
+      const detailView = document.getElementById("customers-detail-view");
+      const heroName = document.querySelector("#customers-card-hero .customer-card-hero__name, #customers-card-hero h2, #customers-card-hero h3");
+      if (detailView && !detailView.hidden && heroName?.textContent?.trim()) {
+        dynamicContext.customers = { title: "Покупатели", tag: truncateLabel(heroName.textContent.trim(), 22) };
+      } else {
+        dynamicContext.customers = { title: "Покупатели", tag: null };
+      }
     }
-    if (activeMode) renderOpenTabs();
+    if (activeMode) {
+      renderOpenTabs();
+      syncTopbarTitle();
+      if (!groupPopover.hidden && hoveredGroupKey === "customers") {
+        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="customers"]');
+        if (row && getGroupItemsForFunction("customers").length > 1) showGroupPopover("customers", row);
+        else hideGroupPopover();
+      }
+    }
   }
+
+  window.addEventListener("aggregator:customers-tabs-changed", syncCustomersContext);
+  window.__aggregatorWorkspaceBridge = {
+    focusFunction(key) {
+      if (activeMode && key) focusFunctionTab(key);
+    },
+  };
 
   const nomenclatureSearchMenu = document.getElementById("nomenclature-search-menu");
   if (nomenclatureSearchMenu) {
@@ -3457,6 +3534,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       void closeDesktopReceipt(receiptState.activeKey);
     } else if (activeView === "function" && activeFunctionKey === "inventory" && inventoryState.activeKey) {
       void closeDesktopInventory(inventoryState.activeKey);
+    } else if (activeView === "function" && activeFunctionKey === "customers") {
+      const state = window.__aggregatorCustomersBridge?.getOpenState?.();
+      if (state?.contractActive) window.__aggregatorCustomersBridge.closeContract?.();
+      else if (state?.open) window.__aggregatorCustomersBridge.closeCustomer?.();
+      else closeFunctionTab("customers");
     } else if (activeView === "function" && activeFunctionKey) closeFunctionTab(activeFunctionKey);
   });
 

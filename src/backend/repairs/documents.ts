@@ -264,11 +264,35 @@ export function documentInput(body: unknown, purchasing: boolean) {
   }
   if (purchasing && operation === "save" || !purchasing && operation === "create") {
     const d = purchasing ? objectFields(body, ["operation", ...header, "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "vat", "vatIncluded", "rows", "batterySerials", "documentId", "version", "post"])
-      : fields(...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone");
+      : objectFields(body, ["operation", ...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone", "mileage", "comment", "goods", "works", "post"]);
     const common = { operation, date: date(d.date, true), partyId: parseUuid(d.partyId), contractId: parseUuid(d.contractId),
       organizationId: parseUuid(d.organizationId), warehouseId: parseUuid(d.warehouseId) };
-    if (!purchasing) return { ...common, workOrder: flag(d.workOrder), responsibleId: parseUuid(d.responsibleId),
-      kindId: optId(d.kindId), mechanic: str(d.mechanic, 100), phone: str(d.phone, 50) };
+    if (!purchasing) {
+      const parseOrderRows = (raw: unknown) => {
+        if (raw === undefined || raw === null) return [];
+        return entries(raw, 500).map((entry) => {
+          const r = objectFields(entry, ["productId", "quantity", "price"]);
+          return {
+            productId: parseUuid(r.productId),
+            quantity: num(r.quantity, 0.001, 1e6),
+            price: num(r.price, 0, 1e12),
+          };
+        });
+      };
+      return {
+        ...common,
+        workOrder: flag(d.workOrder),
+        responsibleId: parseUuid(d.responsibleId),
+        kindId: optId(d.kindId),
+        mechanic: str(d.mechanic, 100),
+        phone: str(d.phone, 50),
+        ...(d.mileage !== undefined && d.mileage !== null && d.mileage !== "" ? { mileage: num(d.mileage, 0, 1e8) } : {}),
+        ...(d.comment !== undefined ? { comment: str(d.comment, 1000) } : {}),
+        goods: parseOrderRows(d.goods),
+        works: parseOrderRows(d.works),
+        post: d.post === undefined ? false : flag(d.post),
+      };
+    }
     const documentId = optId(d.documentId);
     const receipt = receiptInput(d);
     if (!documentId && receipt.rows.some(row => row.line)) fail();

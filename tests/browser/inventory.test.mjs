@@ -349,26 +349,29 @@ test("E2E inventory: list, new tab, 1C filters, updateAccounting zeroed-row rule
     assert.deepEqual(periodButtons, ["Всё", "Сегодня", "Месяц"]);
     assert.match(await page.locator(".dg-inv-list .dg-filter-rail__heading").textContent(), /за всё время/);
 
-    // 1b. Verify UI Kit rules: NO "Фильтры" button in toolbar, search on right, icon-only refresh right of search, no clipped headers
+    // 1b. Verify UI Kit rules: NO "Фильтры" button in toolbar, search on right, "Ещё" menu right of search with "Обновить", no clipped headers
     assert.equal(await page.locator('.dg-inv-list .dg-toolbar button:has-text("Фильтры")').count(), 0, "Toolbar must NOT have a separate Фильтры button");
     const toolbarLayout = await page.evaluate(() => {
       const tb = document.querySelector(".dg-inv-list .dg-toolbar");
       const search = tb.querySelector(".dg-search");
-      const refresh = tb.querySelector('button[aria-label="Обновить список"]');
+      const more = tb.querySelector(".dg-more-menu__btn");
       const tbRect = tb.getBoundingClientRect();
       const sRect = search.getBoundingClientRect();
-      const rRect = refresh.getBoundingClientRect();
+      const rRect = more.getBoundingClientRect();
       return {
-        refreshText: refresh.textContent.trim(),
+        moreText: more.textContent.trim(),
         searchRightOfCenter: sRect.left > tbRect.left + tbRect.width * 0.4,
-        refreshRightOfSearch: rRect.left >= sRect.right - 1,
-        refreshInsideToolbar: rRect.right <= tbRect.right + 1,
+        moreRightOfSearch: rRect.left >= sRect.right - 1,
+        moreInsideToolbar: rRect.right <= tbRect.right + 1,
       };
     });
-    assert.equal(toolbarLayout.refreshText, "", "Refresh button must be icon-only without text");
+    assert.equal(toolbarLayout.moreText, "Ещё", "Toolbar must have 'Ещё' menu button");
     assert.equal(toolbarLayout.searchRightOfCenter, true, "Search must be on the right side");
-    assert.equal(toolbarLayout.refreshRightOfSearch, true, "Icon-only refresh must be right of search");
-    assert.equal(toolbarLayout.refreshInsideToolbar, true, "Refresh button must not clip past toolbar right edge");
+    assert.equal(toolbarLayout.moreRightOfSearch, true, "'Ещё' menu must be right of search");
+    assert.equal(toolbarLayout.moreInsideToolbar, true, "'Ещё' menu must not clip past toolbar right edge");
+    await page.locator(".dg-inv-list #dg-inv-list-more").click();
+    await page.locator(".dg-inv-list #dg-inv-list-more + .dg-more-menu__list:not([hidden])").getByRole("menuitem", { name: "Обновить" }).waitFor();
+    await page.keyboard.press("Escape");
 
     const listHeaderClip = await page.evaluate(() => {
       const clipped = [];

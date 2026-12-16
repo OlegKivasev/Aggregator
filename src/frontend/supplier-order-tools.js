@@ -17,7 +17,7 @@ import {
   createDataGridTable,
   compareGridValues,
   createToolbarSearch,
-  createRefreshIconButton,
+  createMoreMenuButton,
   createTableSectionTabs,
   createTableToolbar,
   createDocHeaderGroup,
@@ -460,12 +460,11 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       if (step === "select" && activeTab !== "json") renderSelectTable();
     },
   });
-  const refreshBtn = createRefreshIconButton({
-    title: "Обновить историю заказов поставщика",
-    ariaLabel: "Обновить историю",
-    onClick: () => void loadActiveTab(true),
+  const moreBtn = createMoreMenuButton({
+    refreshLabel: "Обновить историю",
+    onRefresh: () => void loadActiveTab(true),
   });
-  filterRight.append(searchCtrl.el, refreshBtn);
+  filterRight.append(searchCtrl.el, moreBtn);
   filterToolbar.append(filterLeft, filterRight);
 
   const banner = node("div", "", "dg-banner");
@@ -837,9 +836,9 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     const targets = activeTab === "all"
       ? SUPPLIERS.map(([id]) => id).filter((id) => mappingsBySupplier.has(id))
       : [activeTab];
-    refreshBtn.disabled = true;
+    moreBtn.setRefreshDisabled(true);
     await Promise.allSettled(targets.map((id) => fetchSupplierHistory(id, f.from, f.to, force)));
-    refreshBtn.disabled = false;
+    moreBtn.setRefreshDisabled(false);
     if (step === "select" && activeTab !== "json") renderSelectTable();
   };
 
