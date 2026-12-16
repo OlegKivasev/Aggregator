@@ -5,8 +5,8 @@ import {
   formatDocumentFullTitle,
   formatShortDocDate,
 } from "./customer-history-view.js?v=customers-4";
-import { attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-14";
-import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-1";
+import { attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-15";
+import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-2";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);

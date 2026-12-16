@@ -18,7 +18,7 @@ import {
   createCollapsibleFilterRail,
   createTableActionButton,
   createUiKitSelect,
-} from "./onec-ui-kit.js?v=dg-kit-14";
+} from "./onec-ui-kit.js?v=dg-kit-15";
 
 const COL_PREFS_PREFIX = "autoservice.customersCols.v1";
 
@@ -174,6 +174,7 @@ export function createCustomersPcList({
   const body = node("div", undefined, "dg-workspace");
   const main = node("div", undefined, "dg-table-pane");
   const scrollWrap = node("div", undefined, "dg-table-wrap dg-customers-scroll");
+  scrollWrap.tabIndex = -1;
   const tableHost = node("div", undefined, "dg-customers-table-host");
   const sentinel = node("div", undefined, "dg-sentinel");
   sentinel.hidden = true;
@@ -501,6 +502,7 @@ export function createCustomersPcList({
       if (!tr) return;
       selectedId = tr.dataset.customerId || "";
       syncSelectionVisuals();
+      scrollWrap.focus({ preventScroll: true });
     });
     tbody.addEventListener("dblclick", (event) => {
       const tr = event.target.closest("tr[data-customer-id]");
@@ -543,6 +545,9 @@ export function createCustomersPcList({
     currentGrid.tbody.replaceChildren(frag);
     if (selectedId && !rowElMap.has(selectedId)) {
       selectedId = "";
+    }
+    if (!selectedId && renderedRows.length > 0) {
+      selectedId = renderedRows[0].id;
     }
     syncSelectionVisuals();
     updateFooterAndBanner();

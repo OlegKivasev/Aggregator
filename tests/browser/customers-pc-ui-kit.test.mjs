@@ -137,7 +137,7 @@ test("ПК UI Kit форма списка покупателей: Наимено
     const mount = page.locator("#customers-pc-mount");
     await mount.locator(".dg-customers-journal").waitFor();
     try {
-      await mount.getByText("Toyota Camry | А123ВС163").waitFor({ timeout: 5000 });
+      await mount.locator("tbody").getByText("Toyota Camry | А123ВС163").waitFor({ timeout: 5000 });
     } catch (e) {
       console.error("MOUNT HTML:", await mount.innerHTML());
       throw e;
@@ -188,9 +188,16 @@ test("ПК UI Kit форма списка покупателей: Наимено
     const firstVinDesc = await mount.locator('tbody tr:first-child td[data-dg-col="vin"]').textContent();
     assert.equal(firstVinDesc?.trim(), "X96A21R22K0004567");
 
-    // 3. Single click selects row, keyboard ArrowDown + Enter opens card, Back returns to list
-    await mount.locator("tbody tr").first().click();
+    // 3. First row is pre-selected; ArrowDown moves selection, ArrowUp returns, Enter opens card, Back returns to list
     await mount.locator("tbody tr.is-selected").waitFor();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await mount.locator("tbody tr.is-selected").getAttribute("data-customer-id"), c1Id);
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await mount.locator("tbody tr.is-selected").getAttribute("data-customer-id"), c2Id);
+
+    // Focus search input, then click row -> focus must leave search so Enter/arrows still work
+    await mount.locator("#dg-customers-search").focus();
+    await mount.locator("tbody tr").first().click();
     assert.equal(await page.locator("#customers-card-section").isVisible(), false, "Single click only selects row");
     await page.keyboard.press("Enter");
     await page.locator("#customers-card-section").waitFor();
@@ -225,7 +232,7 @@ test("ПК UI Kit форма списка покупателей: Наимено
     // 6. Collapsible filter rail: show inactive
     await mount.locator(".dg-rail-toggle").click();
     await mount.locator("#dg-customers-filter-inactive").check();
-    await mount.getByText("ИП Сидоров (архив)").waitFor();
+    await mount.locator("tbody").getByText("ИП Сидоров (архив)").waitFor();
     await mount.getByText("Z8NFEAC11U0009988").waitFor();
 
     // 7. Toolbar "Ещё" menu (right of search, contains "Обновить" + "Настроить список…")
@@ -235,7 +242,7 @@ test("ПК UI Kit форма списка покупателей: Наимено
     const moreMenu = mount.locator("#dg-customers-more + .dg-more-menu__list:not([hidden])");
     await moreMenu.waitFor();
     await moreMenu.getByRole("menuitem", { name: "Обновить" }).click();
-    await mount.getByText("ИП Сидоров (архив)").waitFor();
+    await mount.locator("tbody").getByText("ИП Сидоров (архив)").waitFor();
 
     assert.deepEqual(pageErrors, []);
     stopWorker = true;

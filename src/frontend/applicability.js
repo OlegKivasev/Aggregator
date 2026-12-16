@@ -10,7 +10,7 @@ import { bootstrapNomenclature } from "./nomenclature-ui.js?v=dw-6";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-9";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
-import { bootstrapCustomers } from "./customers-ui.js?v=customers-4";
+import { bootstrapCustomers } from "./customers-ui.js?v=customers-5";
 import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=bat-5";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 

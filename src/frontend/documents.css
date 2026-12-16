@@ -7045,6 +7045,9 @@ html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap 
   min-height: 0;
   overflow: auto;
 }
+html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap:focus {
+  outline: none;
+}
 
 .dg-customers-name-cell {
   display: inline-flex;
