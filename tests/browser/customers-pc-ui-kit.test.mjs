@@ -116,6 +116,8 @@ test("ПК UI Kit форма списка покупателей: Наимено
               },
               contracts: [],
             };
+          } else if (req.view === "setDeletionMark") {
+            reply = { view: "setDeletionMark", customerId: req.customerId, deletionMark: req.mark };
           } else {
             reply = { view: "history", scope: "customer", customer: allCustomers[0], goods: [], works: [] };
           }
@@ -233,15 +235,18 @@ test("ПК UI Kit форма списка покупателей: Наимено
     await page.locator("#customers-back-btn").click();
     await mount.locator(".dg-customers-journal").waitFor();
 
-    // 4. Column settings: enable Госномер, then reset to default (only Наименование + VIN)
-    await mount.locator('button[aria-label="Порядок колонок"]').click();
+    // 4. Column settings via "Ещё" -> "Изменить форму" (NO standalone columns button in left toolbar)
+    assert.equal(await mount.locator('button[aria-label="Порядок колонок"]').count(), 0, "No standalone columns button in left toolbar");
+    await mount.locator("#dg-customers-more").click();
+    await mount.locator("#dg-customers-more + .dg-more-menu__list:not([hidden])").getByRole("menuitem", { name: "Изменить форму" }).click();
     const colDlg = page.locator("dialog.dg-col-order-dialog");
     await colDlg.waitFor();
     await colDlg.locator(".dg-col-order-item", { hasText: "Госномер" }).locator('input[type="checkbox"]').check();
     await colDlg.getByRole("button", { name: "ОК", exact: true }).click();
     await mount.locator('thead th[data-dg-col="plate"]').waitFor();
 
-    await mount.locator('button[aria-label="Порядок колонок"]').click();
+    await mount.locator("#dg-customers-more").click();
+    await mount.locator("#dg-customers-more + .dg-more-menu__list:not([hidden])").getByRole("menuitem", { name: "Изменить форму" }).click();
     await colDlg.waitFor();
     await colDlg.getByRole("button", { name: "По умолчанию" }).click();
     await colDlg.getByRole("button", { name: "ОК", exact: true }).click();
@@ -251,11 +256,13 @@ test("ПК UI Kit форма списка покупателей: Наимено
       ["name", "vin"],
     );
 
-    // 5. Right-click context menu
+    // 5. Right-click context menu: has "Пометить на удаление", NO "Скопировать" and NO "Обновить список"
     await mount.locator("tbody tr").first().click({ button: "right" });
     const ctxMenu = page.locator(".dg-ctx-menu:not([hidden])");
     await ctxMenu.waitFor();
-    await ctxMenu.getByText("Скопировать VIN").waitFor();
+    await ctxMenu.getByText("Пометить на удаление").waitFor();
+    assert.equal(await ctxMenu.getByText(/Скопировать/).count(), 0, "No Скопировать in customers context menu");
+    assert.equal(await ctxMenu.getByText("Обновить список").count(), 0, "No Обновить список in context menu");
     await page.keyboard.press("Escape");
 
     // 6. Collapsible filter rail: show inactive

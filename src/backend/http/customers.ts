@@ -13,9 +13,11 @@ import {
   parseSearchQueryParam,
   type CustomersRequest,
 } from "../customers/customers-contract.ts";
+import { readJsonBody } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
 const customerCardRoute = /^\/api\/customers\/([^/]+)$/;
+const customerDeletionMarkRoute = /^\/api\/customers\/([^/]+)\/deletion-mark$/;
 const customerHistoryRoute = /^\/api\/customers\/([^/]+)\/history$/;
 const customerDocumentRoute = /^\/api\/customers\/documents\/([^/]+)$/;
 
@@ -38,8 +40,40 @@ export async function serveCustomers(
   getVisibility: () => RepairVisibility | undefined = () => undefined,
 ): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
+  if (request.method === "POST") {
+    const match = customerDeletionMarkRoute.exec(url.pathname);
+    if (!match) {
+      serveJson(response, 404, { message: "Маршрут покупателей не найден." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const customerId = decodeId(match[1], "покупателя");
+      const rawBody = await readJsonBody(request, 2048);
+      const bodyObj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as Record<string, unknown>)
+        : {};
+      const mark = bodyObj.mark === undefined ? true : Boolean(bodyObj.mark);
+      const result = await service.loadCustomers({ view: "setDeletionMark", customerId, mark }, controller.signal);
+      if (response.destroyed || !recheckAccess()) return;
+      serveJson(response, 200, result);
+    } catch (error) {
+      if (response.destroyed || controller.signal.aborted) return;
+      if (error instanceof NomenclatureError) {
+        serveJson(response, error.statusCode, { message: error.message, code: error.code });
+        return;
+      }
+      reportError();
+      serveJson(response, 500, { message: "Внутренняя ошибка при изменении пометки удаления покупателя." });
+    } finally {
+      response.off("close", abort);
+    }
+    return;
+  }
   if (request.method !== "GET") {
-    response.setHeader("Allow", "GET");
+    response.setHeader("Allow", "GET, POST");
     serveJson(response, 405, { message: "Метод не поддерживается." });
     return;
   }

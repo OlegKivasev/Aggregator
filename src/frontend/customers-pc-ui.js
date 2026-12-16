@@ -7,7 +7,6 @@
 import {
   node,
   ICONS,
-  copyText,
   createContextMenu,
   createListNavCluster,
   createDataGridTable,
@@ -16,7 +15,6 @@ import {
   createMoreMenuButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
-  createTableActionButton,
   createUiKitSelect,
 } from "./onec-ui-kit.js?v=dg-kit-15";
 
@@ -101,9 +99,11 @@ export function createCustomersPcList({
   onServerSort,
   onJumpTop,
   onJumpTail,
+  onLoadPrev,
   onLoadMore,
   onOpenCustomer,
   onOpenHistory,
+  onDeleteCustomer,
 }) {
   if (!mountEl) return null;
 
@@ -135,16 +135,7 @@ export function createCustomersPcList({
   });
   typeGroup.append(...typeBtns);
 
-  const colsBtn = createTableActionButton({
-    icon: ICONS.columns,
-    variant: "outline",
-    iconOnly: true,
-    title: "Порядок и видимость колонок",
-    ariaLabel: "Порядок колонок",
-    onClick: () => openColumnsSettings(),
-  });
-
-  tbLeft.append(typeGroup, colsBtn);
+  tbLeft.append(typeGroup);
 
   const searchCtrl = createToolbarSearch({
     id: "dg-customers-search",
@@ -159,7 +150,7 @@ export function createCustomersPcList({
     onRefresh: () => onRefresh?.(),
     items: [
       {
-        label: "Настроить список…",
+        label: "Изменить форму",
         icon: ICONS.columns,
         onClick: () => openColumnsSettings(),
       },
@@ -180,10 +171,12 @@ export function createCustomersPcList({
   const main = node("div", undefined, "dg-table-pane");
   const scrollWrap = node("div", undefined, "dg-table-wrap dg-customers-scroll");
   scrollWrap.tabIndex = -1;
+  const topSentinel = node("div", undefined, "dg-sentinel dg-sentinel--top");
+  topSentinel.hidden = true;
   const tableHost = node("div", undefined, "dg-customers-table-host");
   const sentinel = node("div", undefined, "dg-sentinel");
   sentinel.hidden = true;
-  scrollWrap.append(tableHost, sentinel);
+  scrollWrap.append(topSentinel, tableHost, sentinel);
 
   // --- 4. Footer (.dg-footer) ---
   const footer = node("footer", undefined, "dg-footer");
@@ -339,6 +332,7 @@ export function createCustomersPcList({
       selectedItem = renderedRows.find((it) => it.id === selectedId) || null;
     }
     selMeta.textContent = selectedItem ? `Выбран: ${selectedItem.name}` : "";
+    selMeta.hidden = !selectedItem;
     navCluster.setDisabled(renderedRows.length === 0);
   };
 
@@ -374,7 +368,7 @@ export function createCustomersPcList({
       .map((c) => ({ id: c.key, name: c.label, locked: Boolean(c.locked) }));
     const defaultItems = DEFAULT_COLS.map((c) => ({ id: c.key, name: c.label, locked: Boolean(c.locked) }));
     openColumnOrderDialog({
-      title: "Настройка списка колонок",
+      title: "Изменить форму",
       items,
       defaultItems,
       hiddenIds: colPrefs.hidden,
@@ -455,7 +449,6 @@ export function createCustomersPcList({
   };
 
   const openContextFor = (event, item) => {
-    const vin = resolveItemVin(item);
     const items = [
       {
         label: "Открыть карточку",
@@ -469,28 +462,10 @@ export function createCustomersPcList({
       },
       { divider: true },
       {
-        label: "Скопировать наименование",
-        icon: ICONS.copy,
-        disabled: !item.name,
-        run: () => copyText(item.name),
-      },
-      {
-        label: "Скопировать VIN",
-        icon: ICONS.copy,
-        disabled: !vin,
-        run: () => copyText(vin),
-      },
-      {
-        label: "Скопировать телефон",
-        icon: ICONS.copy,
-        disabled: !item.phone,
-        run: () => copyText(item.phone),
-      },
-      { divider: true },
-      {
-        label: "Обновить список",
-        icon: ICONS.refresh,
-        run: () => onRefresh?.(),
+        label: "Пометить на удаление",
+        icon: ICONS.trash,
+        danger: true,
+        run: () => onDeleteCustomer?.(item),
       },
     ];
     ctxCtrl.open(event, items);
@@ -540,8 +515,10 @@ export function createCustomersPcList({
     renderRows();
   };
 
-  const renderRows = ({ selectEdge = "" } = {}) => {
+  const renderRows = ({ selectEdge = "", preserveScroll = false } = {}) => {
     if (!currentGrid) return;
+    const prevScrollHeight = scrollWrap.scrollHeight;
+    const prevScrollTop = scrollWrap.scrollTop;
     const cols = getVisibleColumns();
     renderedRows = getSortedItems();
     const frag = document.createDocumentFragment();
@@ -573,7 +550,9 @@ export function createCustomersPcList({
       }
     }
     syncSelectionVisuals();
-    if (selectEdge === "top") {
+    if (preserveScroll) {
+      scrollWrap.scrollTop = prevScrollTop + (scrollWrap.scrollHeight - prevScrollHeight);
+    } else if (selectEdge === "top") {
       scrollWrap.scrollTop = 0;
     } else if (selectEdge === "end" && selectedId) {
       rowElMap.get(selectedId)?.scrollIntoView({ block: "end" });
@@ -614,16 +593,20 @@ export function createCustomersPcList({
       countMeta.textContent = items.length ? `Показано: ${items.length}` : "";
     }
 
+    topSentinel.hidden = !(offset > 0 && items.length > 0);
     sentinel.hidden = !hasMore || !items.length;
   };
 
   let sentinelObserver = null;
   if (typeof IntersectionObserver === "function") {
     sentinelObserver = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        onLoadMore?.();
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        if (entry.target === topSentinel) onLoadPrev?.();
+        else if (entry.target === sentinel) onLoadMore?.();
       }
     }, { root: scrollWrap, rootMargin: "240px 0px" });
+    sentinelObserver.observe(topSentinel);
     sentinelObserver.observe(sentinel);
   }
 

@@ -7083,6 +7083,10 @@ html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap:
   color: var(--dg-ink-muted, #94a3b8);
 }
 
+.dg-footer__sel:empty {
+  display: none;
+}
+
 /* Unified 1C "Ещё ▾" toolbar menu (.dg-more-menu) */
 .dg-more-menu {
   flex: 0 0 auto;

@@ -5,7 +5,7 @@ import {
   formatDocumentFullTitle,
   formatShortDocDate,
 } from "./customer-history-view.js?v=customers-4";
-import { attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-15";
+import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-2";
 
 function el(tag, text, className) {
@@ -219,9 +219,19 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       openCustomer(found.id, { fallbackName: found.name });
       return true;
     },
+    onDelete: () => {
+      if (!isDesktopListMode() || !pcList) return false;
+      const targetId = pcList.getSelectedId();
+      const found = listItems.find((it) => it.id === targetId);
+      if (!found) return false;
+      void handleDeleteCustomer(found);
+      return true;
+    },
   });
 
-  const renderList = (selectEdge = "") => {
+  const renderList = (opts = {}) => {
+    const selectEdge = typeof opts === "string" ? opts : (opts.selectEdge || "");
+    const preserveScroll = typeof opts === "object" && Boolean(opts.preserveScroll);
     if (listLoadingEl) listLoadingEl.hidden = true;
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     if (typeof listTotalCount === "number") {
@@ -283,7 +293,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     moreBtn.hidden = !listHasMore;
     moreWrap.hidden = !listHasMore;
-    pcList?.render({ selectEdge });
+    pcList?.render({ selectEdge, preserveScroll });
     scheduleListAutoLoadCheck();
   };
 
@@ -325,9 +335,39 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     requestAnimationFrame(() => maybeAutoLoadList());
   };
 
-  const loadList = async ({ append = false, tail = false, selectEdge = "" } = {}) => {
+  const handleDeleteCustomer = async (item) => {
+    if (!item?.id) return;
+    const confirmed = await dgConfirmDialog({
+      title: "Пометить на удаление",
+      text: `Пометить покупателя «${item.name || "—"}» на удаление в 1С?`,
+      confirmLabel: "Пометить на удаление",
+      cancelLabel: "Отмена",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      const res = await fetch(`/api/customers/${encodeURIComponent(item.id)}/deletion-mark`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mark: true }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось пометить покупателя на удаление.");
+      }
+      listItems = listItems.filter((it) => it.id !== item.id);
+      if (typeof listTotalCount === "number" && listTotalCount > 0) listTotalCount -= 1;
+      setListFeedback(listItems.length ? "" : "Покупатели не найдены.");
+      renderList();
+    } catch (error) {
+      setListFeedback(error?.message || "Не удалось пометить покупателя на удаление.", "error");
+    }
+  };
+
+  const loadList = async ({ append = false, prepend = false, tail = false, selectEdge = "" } = {}) => {
     if (append && (listLoading || !listHasMore || searchDebounce || !listItems.length)) return;
-    if (!append) {
+    if (prepend && (listLoading || listOffset <= 0 || searchDebounce || !listItems.length)) return;
+    if (!append && !prepend) {
       clearTimeout(searchDebounce);
       searchDebounce = null;
     }
@@ -341,15 +381,17 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       moreWrap.hidden = false;
       if (moreLoadingEl) moreLoadingEl.hidden = false;
       moreBtn.hidden = true;
-    } else {
+    } else if (!prepend) {
       showListSearching();
     }
 
-    const offset = append ? listOffset + listItems.length : 0;
+    const nextPrependOffset = prepend ? Math.max(0, listOffset - 50) : 0;
+    const pageLimit = prepend ? (listOffset - nextPrependOffset) : 50;
+    const offset = append ? listOffset + listItems.length : (prepend ? nextPrependOffset : 0);
     const params = new URLSearchParams({
       clientType: listClientType,
       offset: String(offset),
-      limit: "50",
+      limit: String(pageLimit),
     });
     if (listQuery) params.set("query", listQuery);
     if (listIncludeInactive) params.set("includeInactive", "1");
@@ -370,14 +412,21 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       listLoaded = true;
       if (append) {
         listItems = [...listItems, ...payload.items];
+      } else if (prepend) {
+        const seenIds = new Set(listItems.map((it) => it.id));
+        const fresh = payload.items.filter((it) => !seenIds.has(it.id));
+        listItems = [...fresh, ...listItems];
+        listOffset = nextPrependOffset;
       } else {
         listItems = payload.items;
         listOffset = typeof payload.offset === "number" ? payload.offset : 0;
       }
-      listHasMore = !tail && payload.hasMore === true && payload.items.length > 0;
+      if (!prepend) {
+        listHasMore = !tail && payload.hasMore === true && payload.items.length > 0;
+      }
       if (typeof payload.totalCount === "number") listTotalCount = payload.totalCount;
       setListFeedback(listItems.length ? "" : (listQuery ? "По вашему запросу покупатели не найдены." : "Покупатели не найдены."));
-      renderList(selectEdge);
+      renderList({ selectEdge, preserveScroll: prepend });
     } catch (error) {
       if (error?.name === "AbortError" || controller !== listController) return;
       if (append) listAutoLoadPaused = true;
@@ -768,11 +817,16 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     },
     onJumpTop: () => { void loadList({ selectEdge: "top" }); },
     onJumpTail: () => { void loadList({ tail: true, selectEdge: "end" }); },
+    onLoadPrev: () => {
+      if (listOffset <= 0 || listLoading || searchDebounce || !listItems.length) return;
+      void loadList({ prepend: true });
+    },
     onLoadMore: () => {
       if (!listHasMore || listLoading || searchDebounce || !listItems.length) return;
       listAutoLoadPaused = false;
       void loadList({ append: true });
     },
+    onDeleteCustomer: (item) => { void handleDeleteCustomer(item); },
     onOpenCustomer: (item) => {
       if (!item?.id) return;
       openCustomer(item.id, { fallbackName: item.name || "" });

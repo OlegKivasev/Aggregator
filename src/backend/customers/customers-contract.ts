@@ -52,6 +52,11 @@ export type CustomersRequest =
     documentId: string;
     documentType: "order" | "receipt";
     requireCompleted?: boolean;
+  }
+  | {
+    view: "setDeletionMark";
+    customerId: string;
+    mark: boolean;
   };
 
 export interface MatchedContractSummary {
@@ -300,12 +305,19 @@ export interface CustomerDocumentResult {
   hideArticles?: true;
 }
 
+export interface CustomerDeletionMarkResult {
+  view: "setDeletionMark";
+  customerId: string;
+  deletionMark: boolean;
+}
+
 export type CustomersResult =
   | CustomersListResult
   | CustomersCardResult
   | CustomersHistoryResult
   | ArchiveOrdersResult
-  | CustomerDocumentResult;
+  | CustomerDocumentResult
+  | CustomerDeletionMarkResult;
 
 function invalid(message = "Некорректные данные покупателей из 1С."): never {
   throw new NomenclatureError(400, "invalid_customers", message);
@@ -800,6 +812,14 @@ export function parseCustomersResult(value: unknown): CustomersResult {
       view: "document",
       found,
       document: found ? parseDocumentDetails(data.document) : null,
+    };
+  }
+  if (view === "setDeletionMark") {
+    const data = objectFields(value, ["view", "customerId", "deletionMark"]);
+    return {
+      view: "setDeletionMark",
+      customerId: parseUuid(typeof data.customerId === "string" ? data.customerId : ""),
+      deletionMark: bool(data.deletionMark),
     };
   }
   invalid();

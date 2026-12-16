@@ -289,16 +289,7 @@ export function createRepairsPcJournal({
     onClick: () => onCreateWorkOrder?.(),
   });
 
-  const colsBtn = createTableActionButton({
-    icon: ICONS.columns,
-    variant: "outline",
-    iconOnly: true,
-    title: "Порядок и видимость колонок",
-    ariaLabel: "Порядок колонок",
-    onClick: () => openColumnsSettings(),
-  });
-
-  tbLeft.append(modeGroup, createBtn, colsBtn);
+  tbLeft.append(modeGroup, createBtn);
 
   const searchCtrl = createToolbarSearch({
     id: "dg-repairs-search",
@@ -313,7 +304,7 @@ export function createRepairsPcJournal({
     onRefresh: () => onRefresh?.(),
     items: [
       {
-        label: "Порядок колонок…",
+        label: "Изменить форму",
         icon: ICONS.columns,
         onClick: () => openColumnsSettings(),
       },
