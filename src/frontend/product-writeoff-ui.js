@@ -1,4 +1,4 @@
-import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 
 const quantityFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 

@@ -2,7 +2,7 @@ import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
-import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
@@ -2134,11 +2134,13 @@ export function bootstrapReceipts(section) {
       ed.finish(commit);
     };
 
+    let syncReceiptBatterySelection = () => {};
     const syncEditorRowSelection = () => {
       for (const [tr, rowObj] of editorRowMap) {
         tr.classList.toggle("is-selected", selectedRows.has(rowObj));
       }
       syncClipboardButtons();
+      syncReceiptBatterySelection();
     };
 
     const getOrderedSelectedRows = (fallbackRow = null) => {
@@ -2500,17 +2502,23 @@ export function bootstrapReceipts(section) {
       const targetTr = viewport.querySelector("tr.is-just-scanned") || viewport.querySelector("tbody tr:last-child");
       targetTr?.scrollIntoView({ block: "nearest" });
       if (fromScan) {
+        selectedRows.clear();
+        selectedRows.add(targetRow);
+        selectedRowRef = targetRow;
+        syncEditorRowSelection();
         // Keep focus OUT of numeric price/qty inputs so consecutive scans never type digits into Цена!
         closeActiveCellEditor(true);
         if (document.activeElement instanceof HTMLElement && form.contains(document.activeElement)) {
           document.activeElement.blur();
         }
-      } else if (!existing) {
+      } else {
         selectedRows.clear();
         selectedRows.add(targetRow);
         selectedRowRef = targetRow;
         syncEditorRowSelection();
-        targetTr?.querySelector('td[data-dg-edit-cell="price"]')?.click();
+        if (!existing) {
+          targetTr?.querySelector('td[data-dg-edit-cell="price"]')?.click();
+        }
       }
     }
 
@@ -3241,6 +3249,9 @@ export function bootstrapReceipts(section) {
           if (taxCell) taxCell.textContent = a.tax > 0 ? money.format(a.tax) : "";
           if (totalCell) totalCell.textContent = Number.isFinite(a.total) ? money.format(a.total) : "—";
           totals();
+          if (!row.service && row.productId) {
+            syncReceiptBatteryBanner();
+          }
         };
 
         if (showBuyer) {
@@ -3361,6 +3372,24 @@ export function bootstrapReceipts(section) {
       documentId: saved.documentId || "",
       readOnly: !model.editable,
       allowSaveWithoutSerials: true,
+      showOnlySelected: true,
+      onSelectProduct: (pid) => {
+        const match = model.rows.find((r) => !r.service && r.productId === pid);
+        if (!match) return;
+        if (service) {
+          service = false;
+          renderRows();
+        }
+        selectedRows.clear();
+        selectedRows.add(match);
+        selectedRowRef = match;
+        for (const [tr, rowObj] of editorRowMap) {
+          const isMatch = rowObj === match;
+          tr.classList.toggle("is-selected", isMatch);
+          if (isMatch) tr.scrollIntoView({ block: "nearest" });
+        }
+        syncClipboardButtons();
+      },
       onChange: () => {
         markDirty();
         message.textContent = "";
@@ -3372,7 +3401,15 @@ export function bootstrapReceipts(section) {
       const initialIds = model.rows.filter((r) => !r.service && r.productId).map((r) => r.productId);
       batteryBanner.applyContext(model.batterySerials, { resetDirty: true, checkedIds: initialIds });
     }
+    syncReceiptBatterySelection = () => {
+      const activeRow = selectedRowRef && selectedRows.has(selectedRowRef)
+        ? selectedRowRef
+        : [...selectedRows][0] || null;
+      const selectedPid = activeRow && !activeRow.service ? (activeRow.productId || "") : "";
+      batteryBanner.setSelectedProduct(selectedPid);
+    };
     const syncReceiptBatteryBanner = () => {
+      syncReceiptBatterySelection();
       const goodsItems = model.rows
         .filter((r) => !r.service && r.productId)
         .map((r) => ({ productId: r.productId, name: r.name || "", quantity: Number(r.quantity) || 0 }));
@@ -3439,6 +3476,7 @@ export function bootstrapReceipts(section) {
       if (action !== "Записать" && batteryBanner.hasBatteries()) {
         const batErr = batteryBanner.validateForPost();
         if (batErr) {
+          batteryBanner.revealFirstIncomplete();
           message.textContent = batErr;
           message.dataset.tone = "error";
           return;

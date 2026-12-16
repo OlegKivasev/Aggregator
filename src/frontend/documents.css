@@ -6340,12 +6340,91 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
   align-items: center;
   gap: 12px;
 }
+.dg-battery-banner__tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(217, 119, 6, 0.22);
+}
+.dg-battery-banner.is-ready .dg-battery-banner__tabs {
+  border-top-color: rgba(22, 163, 74, 0.22);
+}
+.dg-battery-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(217, 119, 6, 0.34);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #78350f;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.dg-battery-tab:hover {
+  background: #ffffff;
+  border-color: #d97706;
+}
+.dg-battery-tab.is-active {
+  background: #d97706;
+  border-color: #b45309;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(180, 83, 9, 0.25);
+}
+.dg-battery-tab.is-complete {
+  border-color: #86efac;
+  background: rgba(240, 253, 244, 0.92);
+  color: #166534;
+}
+.dg-battery-tab.is-complete:hover {
+  border-color: #22c55e;
+  background: #dcfce7;
+}
+.dg-battery-tab.is-complete.is-active {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(21, 128, 61, 0.25);
+}
+.dg-battery-tab__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+.dg-battery-tab__count {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.1);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dg-battery-tab.is-complete .dg-battery-tab__count {
+  background: rgba(22, 101, 52, 0.12);
+}
+.dg-battery-tab.is-active .dg-battery-tab__count {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
 .dg-battery-banner__slots {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   padding-top: 8px;
   border-top: 1px solid rgba(217, 119, 6, 0.22);
+}
+.dg-battery-banner__tabs + .dg-battery-banner__slots {
+  padding-top: 6px;
+  border-top-style: dashed;
 }
 .dg-battery-banner.is-ready .dg-battery-banner__slots {
   border-top-color: rgba(22, 163, 74, 0.22);
@@ -6357,12 +6436,12 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
   flex-wrap: wrap;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(217, 119, 6, 0.28);
 }
 .dg-battery-slot.is-filled {
   border-color: rgba(22, 163, 74, 0.35);
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.96);
 }
 .dg-battery-slot__product {
   display: flex;
@@ -6371,6 +6450,11 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
   min-width: 180px;
   max-width: 300px;
   flex: 0 1 240px;
+}
+.dg-battery-slot.is-compact-label .dg-battery-slot__product {
+  min-width: 30px;
+  max-width: none;
+  flex: 0 0 auto;
 }
 .dg-battery-slot__name {
   font-size: 12.5px;
@@ -6382,38 +6466,48 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
 }
 .dg-battery-slot__index {
   flex: 0 0 auto;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: #fef3c7;
   color: #92400e;
   font-size: 11px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dg-battery-slot.is-filled .dg-battery-slot__index {
+  background: #dcfce7;
+  color: #166534;
 }
 .dg-battery-slot__controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex: 1 1 320px;
   flex-wrap: wrap;
+  min-width: 0;
 }
+.dg-battery-slot__input-wrap,
 .dg-battery-slot__picker-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   flex: 1 1 220px;
-  min-width: 190px;
-  max-width: 320px;
+  min-width: 180px;
+  max-width: 340px;
 }
 .dg-battery-slot__input {
   width: 100%;
   height: 30px;
-  padding: 4px 26px 4px 9px;
+  padding: 4px 10px;
   border: 1px solid #cbd5e1;
   border-radius: 5px;
   background: #ffffff;
   color: #0f172a;
   font-size: 12.5px;
   font-family: inherit;
+}
+.dg-battery-slot__picker-input {
+  padding-right: 26px;
 }
 .dg-battery-slot__input:focus {
   outline: none;
@@ -6827,8 +6921,15 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
     flex: 1 1 100%;
     max-width: none;
   }
+  .dg-battery-slot.is-compact-label .dg-battery-slot__product {
+    flex: 0 0 auto;
+  }
+  .dg-battery-slot__input-wrap,
   .dg-battery-slot__picker-wrap {
     max-width: none;
+  }
+  .dg-battery-tab__name {
+    max-width: 220px;
   }
   .dg-battery-slot__noserial {
     margin-left: 0;

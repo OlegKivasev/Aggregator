@@ -13,7 +13,7 @@ import {
   stockColumnHeader,
   stockQuantity,
 } from "./stock-details.js?v=split-stock-1";
-import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { openProductCard } from "./product-card.js?v=dw-2";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js";
 import {
@@ -336,6 +336,15 @@ export function bootstrapRmk(section) {
   const batteryBanner = createBatterySerialsBanner({
     mode: "rmk",
     documentType: "rmk",
+    showOnlySelected: true,
+    onSelectProduct: (pid) => {
+      const match = state.items.find((it) => it.productId === pid);
+      if (match && state.selectedUid !== match.uid) {
+        state.selectedUid = match.uid;
+        state.checkDiscountOpen = false;
+        render();
+      }
+    },
   });
 
   // ==================== Операции со списком товаров чека ====================
@@ -716,6 +725,8 @@ export function bootstrapRmk(section) {
     // 0) Баннер серийных номеров АКБ (только для продажи)
     if (state.mode === "sale") {
       left.append(batteryBanner.element);
+      const selectedItemForBat = state.items.find((i) => i.uid === state.selectedUid) || null;
+      batteryBanner.setSelectedProduct(selectedItemForBat?.productId || "");
       void batteryBanner.syncItems(
         state.items.map((it) => ({
           productId: it.productId,
@@ -1344,6 +1355,7 @@ export function bootstrapRmk(section) {
     if (state.mode === "sale" && batteryBanner.hasBatteries()) {
       const batErr = batteryBanner.validateForPost();
       if (batErr) {
+        batteryBanner.revealFirstIncomplete?.();
         showBanner("error", batErr, 7000);
         return;
       }

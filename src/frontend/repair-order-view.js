@@ -5,7 +5,7 @@ import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-5";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
-import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
 import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-5";
@@ -1655,6 +1655,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         table.classList.add("dg-table", "dg-table--editor");
         attachPcTableRowMenu(table, "goods", filteredIndexed, data.goods, cardUrl);
       }
+      const goodsTbody = table.tBodies[0];
+      if (goodsTbody && view.batteryBanner) {
+        goodsTbody.addEventListener("click", (event) => {
+          const clickedTr = event.target.closest("tr[data-order-product-id], tr.order-committed-row, tr.order-inline-row");
+          if (!clickedTr) return;
+          const pid = clickedTr.dataset.orderProductId || "";
+          view.selectedBatteryProductId = pid;
+          view.batteryBanner?.setSelectedProduct(pid);
+        });
+      }
       tableHost.replaceChildren(table);
     };
 
@@ -2247,12 +2257,21 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.searchQuery = { goods: "", work: "" };
     view.statusText = "";
     view.retryVisible = false;
+    view.selectedBatteryProductId = "";
     view.batteryBanner = createBatterySerialsBanner({
       mode: "sale",
       documentType,
       documentId: card.documentId,
       readOnly: !canEditPermanent,
       allowSaveWithoutSerials: true,
+      showOnlySelected: true,
+      onSelectProduct: (pid) => {
+        view.selectedBatteryProductId = pid || "";
+        if (current === view && pid) {
+          const matchTr = details.querySelector(`tr[data-order-product-id="${CSS.escape(pid)}"]`);
+          matchTr?.scrollIntoView?.({ block: "nearest" });
+        }
+      },
       onChange: () => {
         view.editor?.notifyBatteryChanged?.();
       },
@@ -2312,6 +2331,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         if (isDesktopRepair()) {
           for (const control of statusActions.children) control.disabled = view.editor.isSaving();
         }
+        syncViewBatteryBanner();
         paintTabsAndSaveBar(view);
         notifyOrdersChange();
       },

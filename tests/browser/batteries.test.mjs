@@ -248,7 +248,7 @@ test("Аккумуляторы: реестр, кнопка из карточки
 
     // 4. Test standalone battery-serials-banner live search, manufacture date display & validation
     const bannerCheck = await page.evaluate(async (pid) => {
-      const mod = await import("/battery-serials-banner.js?v=bat-1");
+      const mod = await import("/battery-serials-banner.js?v=bat-2");
       const banner = mod.createBatterySerialsBanner({ mode: "sale", documentType: "workOrder" });
       document.body.append(banner.element);
       await banner.syncItems([{ productId: pid, name: "Аккумулятор Varta Blue Dynamic 60Ah", quantity: 1 }]);
@@ -286,6 +286,80 @@ test("Аккумуляторы: реестр, кнопка из карточки
     assert.equal(bannerCheck.afterErr, "", "Validation must pass after selecting serial");
     assert.equal(bannerCheck.payload.length, 1);
     assert.equal(bannerCheck.payload[0].serialId, serial1Id);
+
+    // 4b. Test showOnlySelected mode + live quantity 1 -> 2 update + single-line receipt layout
+    const selectedModeCheck = await page.evaluate(async (pid1) => {
+      const pid2 = "55555555-5555-4555-8555-555555555555";
+      const otherPid = "66666666-6666-4666-8666-666666666666";
+      const mod = await import("/battery-serials-banner.js?v=bat-2");
+      const banner = mod.createBatterySerialsBanner({
+        mode: "receipt",
+        documentType: "receipt",
+        showOnlySelected: true,
+      });
+      document.body.append(banner.element);
+      await banner.syncItems([
+        { productId: pid1, name: "Аккумулятор 75 прямая полярность | АКОМ", quantity: 1, isBattery: true },
+        { productId: pid2, name: "Аккумулятор 60 обратная | Varta", quantity: 1, isBattery: true },
+      ], { fetchMissing: false });
+
+      const tabsCount = banner.element.querySelectorAll(".dg-battery-tab").length;
+      const slotsWhenNoneSelected = banner.element.querySelectorAll(".dg-battery-slot").length;
+
+      banner.setSelectedProduct(pid1);
+      const slotsForPid1Qty1 = banner.element.querySelectorAll(".dg-battery-slot").length;
+      const titleQty1 = banner.element.querySelector(".dg-doc-lock-banner__title")?.textContent || "";
+
+      // Change quantity of pid1 from 1 to 2 -> must show 2 slots for pid1 immediately!
+      await banner.syncItems([
+        { productId: pid1, name: "Аккумулятор 75 прямая полярность | АКОМ", quantity: 2, isBattery: true },
+        { productId: pid2, name: "Аккумулятор 60 обратная | Varta", quantity: 1, isBattery: true },
+      ], { fetchMissing: false });
+      const slotsForPid1Qty2 = banner.element.querySelectorAll(".dg-battery-slot").length;
+      const titleQty2 = banner.element.querySelector(".dg-doc-lock-banner__title")?.textContent || "";
+
+      // Verify serial input & date input stay on a single horizontal line at 1440px
+      const firstSlot = banner.element.querySelector(".dg-battery-slot");
+      const serialRect = firstSlot?.querySelector(".dg-battery-slot__input")?.getBoundingClientRect();
+      const dateRect = firstSlot?.querySelector(".dg-battery-slot__date")?.getBoundingClientRect();
+      const sameRowDeltaY = serialRect && dateRect ? Math.abs(serialRect.top - dateRect.top) : 999;
+
+      // Select non-battery row -> input slots hide, tabs stay visible
+      banner.setSelectedProduct(otherPid);
+      const slotsWhenOtherSelected = banner.element.querySelectorAll(".dg-battery-slot").length;
+
+      // Select second battery -> only 1 slot for pid2
+      banner.setSelectedProduct(pid2);
+      const slotsForPid2 = banner.element.querySelectorAll(".dg-battery-slot").length;
+      const activeSlotPid = banner.element.querySelector(".dg-battery-slot")?.dataset.productId || "";
+
+      banner.destroy();
+      banner.element.remove();
+      return {
+        tabsCount,
+        slotsWhenNoneSelected,
+        slotsForPid1Qty1,
+        titleQty1,
+        slotsForPid1Qty2,
+        titleQty2,
+        sameRowDeltaY,
+        slotsWhenOtherSelected,
+        slotsForPid2,
+        activeSlotPid,
+        pid2,
+      };
+    }, batProductId);
+
+    assert.equal(selectedModeCheck.tabsCount, 2, "Should display 2 battery model tabs");
+    assert.equal(selectedModeCheck.slotsWhenNoneSelected, 0, "Should not dump slots when no battery is selected");
+    assert.equal(selectedModeCheck.slotsForPid1Qty1, 1, "Should display 1 slot for selected battery with qty=1");
+    assert.ok(selectedModeCheck.titleQty1.includes("0 из 2"), `Expected (0 из 2), got: ${selectedModeCheck.titleQty1}`);
+    assert.equal(selectedModeCheck.slotsForPid1Qty2, 2, "Should immediately display 2 slots when qty changes to 2");
+    assert.ok(selectedModeCheck.titleQty2.includes("0 из 3"), `Expected (0 из 3), got: ${selectedModeCheck.titleQty2}`);
+    assert.ok(selectedModeCheck.sameRowDeltaY < 10, `Serial & date inputs should be on the same horizontal row, deltaY=${selectedModeCheck.sameRowDeltaY}`);
+    assert.equal(selectedModeCheck.slotsWhenOtherSelected, 0, "Selecting a non-battery row should hide battery input slots");
+    assert.equal(selectedModeCheck.slotsForPid2, 1, "Selecting second battery should show only its 1 slot");
+    assert.equal(selectedModeCheck.activeSlotPid, selectedModeCheck.pid2, "Active slot must belong to selected battery");
 
     // 5. Verify mobile viewport (390x844) renders cleanly with no page errors
     await page.setViewportSize({ width: 390, height: 844 });

@@ -1,6 +1,6 @@
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { formatPrice } from "./result-formatting.js";
-import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 
 const SUPPLIER_LABELS = {
   rossko: "Rossko",

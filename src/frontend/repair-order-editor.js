@@ -585,6 +585,7 @@ export function createOrderEditorController({
     row.temporary = false;
     row.existsInBase = true;
     row.confirmedMissing = false;
+    getBatterySerials?.()?.setSelectedProduct?.(item.id || "");
     row.editingSearch = false;
     row.name = item.name;
     row.query = item.name;
@@ -1922,6 +1923,7 @@ export function createOrderEditorController({
       tr.setAttribute("role", "row");
       tr.dataset.inlineNewId = row.localId;
       tr.dataset.existsInBase = String(row.existsInBase);
+      if (row.productId) tr.dataset.orderProductId = row.productId;
 
       if (row.editingSearch) {
         tr.classList.add("is-editing");
@@ -4034,7 +4036,8 @@ export function createOrderEditorController({
     const tr = el("tr", undefined, "order-committed-row");
     tr.setAttribute("role", "row");
     tr.dataset.committedRowKey = key;
-    if (row.productId) tr.dataset.orderProductId = row.productId;
+    const effRowProductId = (patch?.changedProduct && patch?.productId) ? patch.productId : row.productId;
+    if (effRowProductId) tr.dataset.orderProductId = effRowProductId;
     if (row.name) tr.dataset.orderProductName = row.name;
     if (row.article) tr.dataset.orderProductArticle = row.article;
     if (row.returnDays != null && row.returnDays <= 5) tr.classList.add("repair-order-return-urgent");
@@ -4859,6 +4862,7 @@ export function createOrderEditorController({
     if (isAdmin && post !== false && batteryBanner?.hasBatteries?.()) {
       const batErr = batteryBanner.validateForPost();
       if (batErr) {
+        batteryBanner.revealFirstIncomplete?.();
         saveError = batErr;
         notifySaveBar();
         return false;
