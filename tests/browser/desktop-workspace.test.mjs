@@ -546,7 +546,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
         afterH,
         loadingHidden,
         barBelowTable: barRect.top >= tableRect.bottom - 2,
-        navOnLeft: navRect.left - barRect.left <= 24,
+        navOnRight: barRect.right - navRect.right <= 24,
       };
     });
     assert.deepEqual(nomGeom.clipped, [], `Clipped nomenclature headers: ${nomGeom.clipped.join(", ")}`);
@@ -554,7 +554,12 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(nomGeom.afterH, 0, "Bottom virtual-scroll spacer must take 0px height (no empty row)");
     assert.equal(nomGeom.loadingHidden, true, "Hidden loading row must not render an empty row");
     assert.equal(nomGeom.barBelowTable, true, "Nomenclature nav cluster bar must sit UNDER the table");
-    assert.equal(nomGeom.navOnLeft, true, "Nomenclature nav cluster must sit on the left side of the footer bar");
+    assert.equal(nomGeom.navOnRight, true, "Nomenclature nav cluster must sit on the right side of the footer bar");
+    assert.equal(await page.locator("#nomenclature-stock-refresh").isVisible(), false, "Standalone refresh icon must be hidden on PC");
+    assert.equal((await page.locator("#nomenclature-stock-more").textContent()).trim(), "Ещё", "Nomenclature toolbar must show 'Ещё' menu on PC");
+    await page.locator("#nomenclature-stock-more").click();
+    await page.locator("#nomenclature-stock-more + .dg-more-menu__list:not([hidden])").getByRole("menuitem", { name: "Обновить" }).waitFor();
+    await page.keyboard.press("Escape");
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "02a-desktop-nomenclature-1440.png") });
     }

@@ -1,6 +1,6 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
 import { createStockTable } from "./nomenclature-stock-table.js?v=dg-nom-2";
-import { createListNavCluster } from "./onec-ui-kit.js?v=dg-kit-11";
+import { createListNavCluster, createMoreMenuButton } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
@@ -127,7 +127,15 @@ export function bootstrapNomenclatureStock() {
       onEnd: () => renderer.navigate("end"),
     });
     navCluster.el.classList.add("dg-nom-nav-cluster");
-    stockBar.querySelector(".nomenclature-stock-bar-meta")?.prepend(navCluster.el);
+    stockBar.append(navCluster.el);
+  }
+  if (refresh) {
+    const moreBtn = createMoreMenuButton({
+      id: "nomenclature-stock-more",
+      className: "dg-nom-more-menu",
+      onRefresh: () => { navigationLoaded = false; query = normalize(input.value); restart(); },
+    });
+    refresh.insertAdjacentElement("afterend", moreBtn);
   }
   const exitSelectionMode = () => {
     if (!selectionMode) return;
