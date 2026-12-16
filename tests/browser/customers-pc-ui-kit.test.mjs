@@ -256,14 +256,25 @@ test("ПК UI Kit форма списка покупателей: Наимено
       ["name", "vin"],
     );
 
-    // 5. Right-click context menu: has "Пометить на удаление", NO "Скопировать" and NO "Обновить список"
+    // 5. Right-click context menu: has "Пометить на удаление" with Del shortcut, NO "Скопировать" and NO "Обновить список"
     await mount.locator("tbody tr").first().click({ button: "right" });
     const ctxMenu = page.locator(".dg-ctx-menu:not([hidden])");
     await ctxMenu.waitFor();
-    await ctxMenu.getByText("Пометить на удаление").waitFor();
+    const delItem = ctxMenu.locator(".dg-ctx-menu__item", { hasText: "Пометить на удаление" });
+    await delItem.waitFor();
+    assert.match(await delItem.textContent(), /Del/);
     assert.equal(await ctxMenu.getByText(/Скопировать/).count(), 0, "No Скопировать in customers context menu");
     assert.equal(await ctxMenu.getByText("Обновить список").count(), 0, "No Обновить список in context menu");
     await page.keyboard.press("Escape");
+
+    // 5b. Pressing Delete key opens deletion-mark confirmation dialog and removes buyer on confirm
+    await mount.locator("tbody tr").first().click();
+    await page.keyboard.press("Delete");
+    const delDlg = page.locator("dialog.dg-confirm-dialog");
+    await delDlg.waitFor();
+    await delDlg.getByRole("button", { name: "Пометить на удаление" }).click();
+    await delDlg.waitFor({ state: "detached" });
+    assert.equal(await mount.locator("tbody tr").count(), 1, "Deleted buyer removed from active list");
 
     // 6. Collapsible filter rail: show inactive
     await mount.locator(".dg-rail-toggle").click();

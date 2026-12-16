@@ -45,7 +45,7 @@
 | Выпадающий список подбора поверх таблицы без обрезки | `positionFloatingDropdown(dropdownEl, anchorEl, options)` | `position: fixed` (выход за `overflow` таблицы) |
 | Кнопка «+ Создать товар в 1С» в любом подборе номенклатуры | `createPickerCreateProductAction({ query, trigger, onBeforeOpen, onPick })` | `.dg-picker-create-footer`, `.dg-picker-create-btn` |
 | Интерактивная расшифровка замен в колонке «Остаток» | `createStockReplacementsPopover({ id, resolveCardUrl, onOpenProduct, loadDetails })`, `createStockReplacementTrigger({ product, total, replacement, popover, cardUrl })` | `.dg-stock-repl-trigger`, `.dg-stock-repl-popover`, `.dg-stock-repl-popover__link` |
-| Клавиатурная навигация ПК-списков (`↑`/`↓`/`Home`/`End`/`Enter`) | `attachPcListKeyboardNav({ isActive, moveSelection, openSelected, onDelete, openOnF2 })` | `.is-selected` |
+| Клавиатурная навигация ПК-списков (`↑`/`↓`/`Home`/`End`/`Enter`/`Del`) | `attachPcListKeyboardNav({ isActive, moveSelection, openSelected, onDelete, openOnF2 })` | `.is-selected` |
 | Междокументный буфер строк | `SHARED_CLIPBOARD_KEY`, `readSharedClipboard()`, `writeSharedClipboard(payload)` | `.dg-clip-btn`, `.dg-clip-badge` |
 | Диалог настройки порядка и видимости колонок | `openColumnOrderDialog({ title, items, defaultItems, hiddenIds, onApply })` | `.dg-col-order-dialog` |
 | Копирование текста в буфер ОС | `copyText(text)` | `.dg-copy-article` |

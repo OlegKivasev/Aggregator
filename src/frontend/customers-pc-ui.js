@@ -464,6 +464,7 @@ export function createCustomersPcList({
       {
         label: "Пометить на удаление",
         icon: ICONS.trash,
+        kbd: "Del",
         danger: true,
         run: () => onDeleteCustomer?.(item),
       },
@@ -517,8 +518,9 @@ export function createCustomersPcList({
 
   const renderRows = ({ selectEdge = "", preserveScroll = false } = {}) => {
     if (!currentGrid) return;
-    const prevScrollHeight = scrollWrap.scrollHeight;
-    const prevScrollTop = scrollWrap.scrollTop;
+    const anchorId = preserveScroll ? (renderedRows[0]?.id || "") : "";
+    const anchorElBefore = anchorId ? rowElMap.get(anchorId) : null;
+    const anchorOffsetBefore = anchorElBefore ? anchorElBefore.offsetTop - scrollWrap.scrollTop : 0;
     const cols = getVisibleColumns();
     renderedRows = getSortedItems();
     const frag = document.createDocumentFragment();
@@ -550,14 +552,17 @@ export function createCustomersPcList({
       }
     }
     syncSelectionVisuals();
-    if (preserveScroll) {
-      scrollWrap.scrollTop = prevScrollTop + (scrollWrap.scrollHeight - prevScrollHeight);
+    updateFooterAndBanner();
+    if (preserveScroll && anchorId) {
+      const anchorElAfter = rowElMap.get(anchorId);
+      if (anchorElAfter) {
+        scrollWrap.scrollTop = Math.max(0, anchorElAfter.offsetTop - anchorOffsetBefore);
+      }
     } else if (selectEdge === "top") {
       scrollWrap.scrollTop = 0;
     } else if (selectEdge === "end" && selectedId) {
       rowElMap.get(selectedId)?.scrollIntoView({ block: "end" });
     }
-    updateFooterAndBanner();
   };
 
   const updateFooterAndBanner = () => {
@@ -596,6 +601,21 @@ export function createCustomersPcList({
     topSentinel.hidden = !(offset > 0 && items.length > 0);
     sentinel.hidden = !hasMore || !items.length;
   };
+
+  let scrollCheckRaf = 0;
+  scrollWrap.addEventListener("scroll", () => {
+    if (scrollCheckRaf) return;
+    scrollCheckRaf = requestAnimationFrame(() => {
+      scrollCheckRaf = 0;
+      const offset = Number(getListOffset?.()) || 0;
+      if (offset > 0 && scrollWrap.scrollTop <= 240) {
+        onLoadPrev?.();
+      }
+      if (getHasMore?.() && scrollWrap.scrollTop + scrollWrap.clientHeight >= scrollWrap.scrollHeight - 240) {
+        onLoadMore?.();
+      }
+    });
+  }, { passive: true });
 
   let sentinelObserver = null;
   if (typeof IntersectionObserver === "function") {
