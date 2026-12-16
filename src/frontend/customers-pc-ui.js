@@ -35,6 +35,7 @@ const DEFAULT_COLS = [
 ];
 
 const DEFAULT_HIDDEN_COLS = ["plate", "phone", "type", "contact", "inn", "contracts", "year"];
+const SERVER_SORT_KEYS = new Set(["name", "vin", "plate", "type", "inn", "year"]);
 
 function userStorageSuffix() {
   return window.aggregatorAuthState?.user?.id || "default";
@@ -86,6 +87,7 @@ export function createCustomersPcList({
   mountEl,
   getItems,
   getTotalCount,
+  getListOffset,
   getHasMore,
   getLoading,
   getFeedback,
@@ -96,6 +98,9 @@ export function createCustomersPcList({
   getSearchValue,
   setSearchValue,
   onRefresh,
+  onServerSort,
+  onJumpTop,
+  onJumpTail,
   onLoadMore,
   onOpenCustomer,
   onOpenHistory,
@@ -320,7 +325,7 @@ export function createCustomersPcList({
 
   const getSortedItems = () => {
     const items = Array.isArray(getItems?.()) ? getItems() : [];
-    if (!sortKey) return items;
+    if (!sortKey || SERVER_SORT_KEYS.has(sortKey)) return items;
     return [...items].sort((a, b) => compareGridValues(sortValueFor(a, sortKey), sortValueFor(b, sortKey), sortDir));
   };
 
@@ -339,6 +344,14 @@ export function createCustomersPcList({
   };
 
   const moveSelection = (dir) => {
+    if (dir === "top" && (Number(getListOffset?.()) || 0) > 0) {
+      onJumpTop?.();
+      return true;
+    }
+    if (dir === "end" && getHasMore?.()) {
+      onJumpTail?.();
+      return true;
+    }
     if (!renderedRows.length) return false;
     const curIdx = renderedRows.findIndex((it) => it.id === selectedId);
     let nextIdx = 0;
@@ -493,7 +506,11 @@ export function createCustomersPcList({
         sortKey = nextKey;
         sortDir = nextDir;
         currentGrid.setSort(sortKey, sortDir);
-        renderRows();
+        if (SERVER_SORT_KEYS.has(sortKey)) {
+          onServerSort?.(sortKey, sortDir);
+        } else {
+          renderRows();
+        }
       },
     });
     const tbody = currentGrid.tbody;
@@ -524,7 +541,7 @@ export function createCustomersPcList({
     renderRows();
   };
 
-  const renderRows = () => {
+  const renderRows = ({ selectEdge = "" } = {}) => {
     if (!currentGrid) return;
     const cols = getVisibleColumns();
     renderedRows = getSortedItems();
@@ -543,13 +560,24 @@ export function createCustomersPcList({
     }
 
     currentGrid.tbody.replaceChildren(frag);
-    if (selectedId && !rowElMap.has(selectedId)) {
-      selectedId = "";
-    }
-    if (!selectedId && renderedRows.length > 0) {
+    if (selectEdge === "top" && renderedRows.length > 0) {
       selectedId = renderedRows[0].id;
+    } else if (selectEdge === "end" && renderedRows.length > 0) {
+      selectedId = renderedRows[renderedRows.length - 1].id;
+    } else {
+      if (selectedId && !rowElMap.has(selectedId)) {
+        selectedId = "";
+      }
+      if (!selectedId && renderedRows.length > 0) {
+        selectedId = renderedRows[0].id;
+      }
     }
     syncSelectionVisuals();
+    if (selectEdge === "top") {
+      scrollWrap.scrollTop = 0;
+    } else if (selectEdge === "end" && selectedId) {
+      rowElMap.get(selectedId)?.scrollIntoView({ block: "end" });
+    }
     updateFooterAndBanner();
   };
 
@@ -573,10 +601,15 @@ export function createCustomersPcList({
       banner.textContent = "";
     }
 
+    const offset = Number(getListOffset?.()) || 0;
     if (typeof total === "number") {
-      countMeta.textContent = items.length < total
-        ? `Показано ${items.length} из ${total}`
-        : `Всего: ${total}`;
+      if (offset > 0) {
+        countMeta.textContent = `Показаны ${offset + 1}–${offset + items.length} из ${total}`;
+      } else {
+        countMeta.textContent = items.length < total
+          ? `Показано ${items.length} из ${total}`
+          : `Всего: ${total}`;
+      }
     } else {
       countMeta.textContent = items.length ? `Показано: ${items.length}` : "";
     }
@@ -602,10 +635,10 @@ export function createCustomersPcList({
   syncRailControls();
 
   return {
-    render() {
+    render(opts = {}) {
       syncTypeButtons();
       syncRailControls();
-      renderRows();
+      renderRows(opts);
     },
     syncSearch(val) {
       searchCtrl.setValue(val || "");

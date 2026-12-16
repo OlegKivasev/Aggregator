@@ -86,6 +86,9 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   let listClientType = "all";
   let listQuery = "";
   let listIncludeInactive = false;
+  let listSortKey = "name";
+  let listSortDir = "asc";
+  let listOffset = 0;
   let listItems = [];
   let listHasMore = false;
   let listTotalCount = null;
@@ -218,7 +221,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     },
   });
 
-  const renderList = () => {
+  const renderList = (selectEdge = "") => {
     if (listLoadingEl) listLoadingEl.hidden = true;
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     if (typeof listTotalCount === "number") {
@@ -280,7 +283,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     moreBtn.hidden = !listHasMore;
     moreWrap.hidden = !listHasMore;
-    pcList?.render();
+    pcList?.render({ selectEdge });
     scheduleListAutoLoadCheck();
   };
 
@@ -322,7 +325,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     requestAnimationFrame(() => maybeAutoLoadList());
   };
 
-  const loadList = async ({ append = false } = {}) => {
+  const loadList = async ({ append = false, tail = false, selectEdge = "" } = {}) => {
     if (append && (listLoading || !listHasMore || searchDebounce || !listItems.length)) return;
     if (!append) {
       clearTimeout(searchDebounce);
@@ -342,7 +345,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       showListSearching();
     }
 
-    const offset = append ? listItems.length : 0;
+    const offset = append ? listOffset + listItems.length : 0;
     const params = new URLSearchParams({
       clientType: listClientType,
       offset: String(offset),
@@ -350,6 +353,9 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     });
     if (listQuery) params.set("query", listQuery);
     if (listIncludeInactive) params.set("includeInactive", "1");
+    if (listSortKey && listSortKey !== "name") params.set("sort", listSortKey);
+    if (listSortDir && listSortDir !== "asc") params.set("direction", listSortDir);
+    if (tail) params.set("tail", "1");
 
     try {
       const res = await fetch(`/api/customers?${params.toString()}`, {
@@ -362,11 +368,16 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось загрузить покупателей.");
       }
       listLoaded = true;
-      listItems = append ? [...listItems, ...payload.items] : payload.items;
-      listHasMore = payload.hasMore === true && payload.items.length > 0;
+      if (append) {
+        listItems = [...listItems, ...payload.items];
+      } else {
+        listItems = payload.items;
+        listOffset = typeof payload.offset === "number" ? payload.offset : 0;
+      }
+      listHasMore = !tail && payload.hasMore === true && payload.items.length > 0;
       if (typeof payload.totalCount === "number") listTotalCount = payload.totalCount;
       setListFeedback(listItems.length ? "" : (listQuery ? "По вашему запросу покупатели не найдены." : "Покупатели не найдены."));
-      renderList();
+      renderList(selectEdge);
     } catch (error) {
       if (error?.name === "AbortError" || controller !== listController) return;
       if (append) listAutoLoadPaused = true;
@@ -739,6 +750,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     mountEl: pcMount,
     getItems: () => listItems,
     getTotalCount: () => listTotalCount,
+    getListOffset: () => listOffset,
     getHasMore: () => listHasMore,
     getLoading: () => listLoading || Boolean(searchDebounce),
     getFeedback: () => lastListFeedback,
@@ -749,6 +761,13 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     getSearchValue: () => searchInput.value,
     setSearchValue: (val) => applySearchValue(val, { immediate: !val }),
     onRefresh: () => { void loadList(); },
+    onServerSort: (key, dir) => {
+      listSortKey = key || "name";
+      listSortDir = dir === "desc" ? "desc" : "asc";
+      void loadList({ selectEdge: "top" });
+    },
+    onJumpTop: () => { void loadList({ selectEdge: "top" }); },
+    onJumpTail: () => { void loadList({ tail: true, selectEdge: "end" }); },
     onLoadMore: () => {
       if (!listHasMore || listLoading || searchDebounce || !listItems.length) return;
       listAutoLoadPaused = false;

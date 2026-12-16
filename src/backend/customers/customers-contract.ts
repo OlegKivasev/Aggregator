@@ -4,6 +4,8 @@ import type { RepairVisibility } from "../auth/user-position-store.ts";
 import { repairProductForUser } from "../repairs/repair-details.ts";
 
 export type CustomerClientType = "all" | "individual" | "legal";
+export type CustomerListSortKey = "name" | "vin" | "plate" | "type" | "inn" | "year";
+export type CustomerSortDirection = "asc" | "desc";
 export type ArchiveDocType = "all" | "workOrder" | "order";
 export type HistoryDocumentType = "workOrder" | "order" | "receipt";
 
@@ -13,6 +15,9 @@ export type CustomersRequest =
     query?: string;
     clientType?: CustomerClientType;
     includeInactive?: boolean;
+    sort?: CustomerListSortKey;
+    direction?: CustomerSortDirection;
+    tail?: boolean;
     offset?: number;
     limit?: number;
   }
@@ -398,6 +403,20 @@ export function parseClientTypeParam(raw: string | null): CustomerClientType {
   if (!raw || raw === "all") return "all";
   if (raw === "individual" || raw === "legal") return raw;
   throw new NomenclatureError(400, "invalid_customers", "Некорректный фильтр типа клиента.");
+}
+
+const VALID_CUSTOMER_SORTS = new Set<CustomerListSortKey>(["name", "vin", "plate", "type", "inn", "year"]);
+
+export function parseCustomerSortParam(raw: string | null): CustomerListSortKey {
+  if (!raw || raw === "name") return "name";
+  if (VALID_CUSTOMER_SORTS.has(raw as CustomerListSortKey)) return raw as CustomerListSortKey;
+  throw new NomenclatureError(400, "invalid_customers", "Некорректное поле сортировки покупателей.");
+}
+
+export function parseCustomerDirectionParam(raw: string | null): CustomerSortDirection {
+  if (!raw || raw === "asc") return "asc";
+  if (raw === "desc") return "desc";
+  throw new NomenclatureError(400, "invalid_customers", "Некорректное направление сортировки покупателей.");
 }
 
 export function parseArchiveOrdersParams(params: URLSearchParams): Extract<CustomersRequest, { view: "archiveOrders" }> {

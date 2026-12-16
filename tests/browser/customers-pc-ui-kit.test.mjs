@@ -73,7 +73,7 @@ test("ПК UI Kit форма списка покупателей: Наимено
           const req = job.options.customers;
           let reply;
           if (req.view === "list") {
-            const filtered = allCustomers.filter((it) => {
+            let filtered = allCustomers.filter((it) => {
               if (!req.includeInactive && it.inactive) return false;
               if (req.clientType === "legal" && !it.isLegalEntity) return false;
               if (req.clientType === "individual" && it.isLegalEntity) return false;
@@ -83,7 +83,24 @@ test("ПК UI Kit форма списка покупателей: Наимено
               }
               return true;
             });
-            reply = { view: "list", items: filtered, hasMore: false, offset: 0, limit: 50, totalCount: filtered.length };
+            const sortKey = req.sort || "name";
+            const dir = req.direction === "desc" ? -1 : 1;
+            filtered = [...filtered].sort((a, b) => {
+              const va = sortKey === "vin" ? (a.vin || "") : (a.name || "");
+              const vb = sortKey === "vin" ? (b.vin || "") : (b.name || "");
+              return va.localeCompare(vb, "ru") * dir;
+            });
+            const limit = Number(req.limit || 50);
+            const offset = req.tail ? Math.max(0, filtered.length - limit) : Number(req.offset || 0);
+            const slice = filtered.slice(offset, offset + limit);
+            reply = {
+              view: "list",
+              items: slice,
+              hasMore: !req.tail && offset + slice.length < filtered.length,
+              offset,
+              limit,
+              totalCount: filtered.length,
+            };
           } else if (req.view === "card") {
             const found = allCustomers.find((it) => it.id === req.customerId) || allCustomers[0];
             reply = {
@@ -142,7 +159,7 @@ test("ПК UI Kit форма списка покупателей: Наимено
       console.error("MOUNT HTML:", await mount.innerHTML());
       throw e;
     }
-    await mount.getByText("ООО «Автопарк»").waitFor();
+    await mount.locator("tbody").getByText("ООО «Автопарк»").waitFor();
 
     // 1. Default columns: ONLY Наименование and VIN, no clipped headers, no overflow
     const layoutAudit = await page.evaluate(() => {
@@ -177,8 +194,8 @@ test("ПК UI Kit форма списка покупателей: Наимено
     assert.deepEqual(layoutAudit.headers.map((h) => h.text), ["Наименование", "VIN"]);
     assert.ok(layoutAudit.headers.every((h) => !h.clipped), `No column headers should be clipped: ${JSON.stringify(layoutAudit.headers)}`);
     assert.equal(layoutAudit.overflowX, false, "No horizontal page overflow");
-    assert.equal(layoutAudit.firstRowCells[0].text, "Toyota Camry | А123ВС163");
-    assert.equal(layoutAudit.firstRowCells[1].text, "JTNBF4HK003001234");
+    assert.equal(layoutAudit.firstRowCells[0].text, "ООО «Автопарк»");
+    assert.equal(layoutAudit.firstRowCells[1].text, "X96A21R22K0004567");
 
     // 2. Sorting by VIN
     await mount.locator('thead th[data-dg-col="vin"] button.dg-th-sort-btn').click();

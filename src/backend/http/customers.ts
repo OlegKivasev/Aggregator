@@ -6,6 +6,8 @@ import {
   customerDocumentForUser,
   customersHistoryForUser,
   parseClientTypeParam,
+  parseCustomerDirectionParam,
+  parseCustomerSortParam,
   parseLimitParam,
   parseOffsetParam,
   parseSearchQueryParam,
@@ -51,7 +53,7 @@ export async function serveCustomers(
     const { pathname, searchParams } = url;
 
     if (pathname === "/api/customers") {
-      const allowed = new Set(["query", "clientType", "includeInactive", "offset", "limit"]);
+      const allowed = new Set(["query", "clientType", "includeInactive", "sort", "direction", "tail", "offset", "limit"]);
       for (const key of searchParams.keys()) {
         if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр поиска покупателей.");
       }
@@ -61,6 +63,12 @@ export async function serveCustomers(
       if (rawInactive !== null && rawInactive !== "0" && rawInactive !== "1") {
         throw new NomenclatureError(400, "invalid_customers", "Некорректный параметр includeInactive.");
       }
+      const sort = parseCustomerSortParam(searchParams.get("sort"));
+      const direction = parseCustomerDirectionParam(searchParams.get("direction"));
+      const rawTail = searchParams.get("tail");
+      if (rawTail !== null && rawTail !== "0" && rawTail !== "1") {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректный параметр tail.");
+      }
       const offset = parseOffsetParam(searchParams.get("offset"), 5000);
       const limit = parseLimitParam(searchParams.get("limit"), 50, 100);
       job = {
@@ -68,6 +76,9 @@ export async function serveCustomers(
         ...(query ? { query } : {}),
         clientType,
         ...(rawInactive === "1" ? { includeInactive: true } : {}),
+        ...(sort !== "name" ? { sort } : {}),
+        ...(direction !== "asc" ? { direction } : {}),
+        ...(rawTail === "1" ? { tail: true } : {}),
         offset,
         limit,
       };
