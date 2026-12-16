@@ -11,7 +11,7 @@ import {
   postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues, createVatModeDropdown,
-  createRefreshIconButton, createMoreMenuButton, createToolbarSearch, createCollapsibleFilterRail,
+  createRefreshIconButton, createMoreMenuButton, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
@@ -112,7 +112,7 @@ export function stateButton(documentId, workOrder, archive, onSuccess, isBusy = 
 }
 
 // Справочник читается при обращении к полю. Текст сам по себе не является ссылкой 1С.
-function picker({ purchasing, model, key, required = false, onSelect, placeholder, barcode = false, onPicked }) {
+function picker({ purchasing, model, key, required = false, onSelect, placeholder, barcode = false, onPicked, onCreateCustomer }) {
   const wrap = node("div", undefined, "doc-picker");
   const list = node("div", undefined, "doc-choices");
   const name = key.slice(0, -2);
@@ -134,6 +134,27 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     onPicked?.(item, el);
     wrap.dispatchEvent(new Event("change", { bubbles: true }));
   }
+  wrap._setItem = (item, { silent = false } = {}) => {
+    clearTimeout(timer);
+    pending?.abort();
+    list.hidden = true;
+    if (!item || !item.id) {
+      model[key] = "";
+      model[name] = "";
+      el.value = "";
+      el.setCustomValidity("");
+      syncRequired();
+      if (!silent) wrap.dispatchEvent(new Event("change", { bubbles: true }));
+      return;
+    }
+    model[key] = item.id;
+    model[name] = item.name || "";
+    el.value = item.name || "";
+    el.setCustomValidity("");
+    syncRequired();
+    onPicked?.(item, el);
+    if (!silent) wrap.dispatchEvent(new Event("change", { bubbles: true }));
+  };
   const search = async (scan = false) => {
     clearTimeout(timer);
     pending?.abort();
@@ -190,6 +211,15 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
         });
         if (createAction) rendered.push(createAction);
       }
+      if (!purchasing && key === "partyId" && typeof onCreateCustomer === "function") {
+        const createBtn = node("button", "+ Создать нового покупателя", "btn dg-picker-create-btn");
+        createBtn.type = "button";
+        createBtn.onclick = () => {
+          list.hidden = true;
+          onCreateCustomer({ query: el.value.trim(), choose });
+        };
+        rendered.push(createBtn);
+      }
       list.replaceChildren(...rendered);
       if (key === "productId") {
         positionFloatingDropdown(list, el, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
@@ -230,7 +260,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
   return wrap;
 }
 
-function headerFields(purchasing, model) {
+function headerFields(purchasing, model, { onCreateCustomer } = {}) {
   const wrap = purchasing ? node("div", undefined, "dg-doc-header-wrap") : null;
   const grid = node("div", undefined, purchasing ? "doc-grid dg-doc-header-grid" : "doc-grid");
   const date = input("datetime-local", model.date, v => {
@@ -389,8 +419,12 @@ function headerFields(purchasing, model) {
     return wrap;
   }
 
+  let lastPickedCustomerItem = null;
   grid.append(field("Дата", date));
-  add("partyId", "Покупатель");
+  add("partyId", "Покупатель", true, {
+    onPicked: (item) => { lastPickedCustomerItem = item; },
+    onCreateCustomer,
+  });
   add("contractId", "Договор");
   add("organizationId", "Организация");
   add("warehouseId", "Склад");
@@ -402,24 +436,244 @@ function headerFields(purchasing, model) {
       field("Телефон механика", input("tel", "", v => model.phone = v)));
   }
   let party = model.partyId;
+  let contractAbort = null;
+  const autoFillCustomerContract = async (partyId, prefetchedContracts = null) => {
+    contractAbort?.abort();
+    pickerControls.contractId?._setItem(null, { silent: true });
+    if (!partyId) return;
+    if (Array.isArray(prefetchedContracts) && prefetchedContracts.length) {
+      const primary = prefetchedContracts.length === 1
+        ? prefetchedContracts[0]
+        : (prefetchedContracts.find((c) => c.isMain)
+          || prefetchedContracts.find((c) => /^основной договор$/i.test((c.name || "").trim()))
+          || prefetchedContracts[0]);
+      if (primary?.id) {
+        pickerControls.contractId?._setItem({ id: primary.id, name: primary.name || "Основной договор" }, { silent: true });
+        return;
+      }
+    }
+    if (lastPickedCustomerItem && lastPickedCustomerItem.id === partyId && lastPickedCustomerItem.contractId) {
+      pickerControls.contractId?._setItem({
+        id: lastPickedCustomerItem.contractId,
+        name: lastPickedCustomerItem.contract || "Основной договор",
+      }, { silent: true });
+      return;
+    }
+    const ctrl = contractAbort = new AbortController();
+    try {
+      const { items } = await api(false, {
+        operation: "lookup",
+        field: "contractId",
+        partyId,
+        query: "",
+        date: model.date || localDate(),
+        barcode: false,
+      }, ctrl.signal);
+      if (ctrl.signal.aborted || model.partyId !== partyId || model.contractId) return;
+      const primary = items.length === 1
+        ? items[0]
+        : (items.find((x) => x.isMain)
+          || items.find((x) => /^основной договор$/i.test((x.name || "").trim()))
+          || items[0]);
+      if (primary?.id) {
+        pickerControls.contractId?._setItem(primary, { silent: true });
+      }
+    } catch { /* user can pick contract manually */ }
+  };
   grid.addEventListener("change", () => {
     if (party === model.partyId) return;
     party = model.partyId;
-    for (const id of ["contractId", "supplierOrderId"]) {
-      if (!links[id]) continue;
-      model[id] = model[id.slice(0, -2)] = links[id].value = "";
-      links[id].setCustomValidity("");
+    if (links.supplierOrderId) {
+      model.supplierOrderId = model.supplierOrder = links.supplierOrderId.value = "";
+      links.supplierOrderId.setCustomValidity("");
     }
+    void autoFillCustomerContract(party);
   });
+  grid._applyDefaults = (defs) => {
+    if (!defs) return;
+    if (!model.organizationId && defs.organizationId) {
+      pickerControls.organizationId?._setItem({ id: defs.organizationId, name: defs.organization || "" }, { silent: true });
+    }
+    if (!model.warehouseId && defs.warehouseId) {
+      pickerControls.warehouseId?._setItem({ id: defs.warehouseId, name: defs.warehouse || "" }, { silent: true });
+    }
+  };
+  grid._setParty = (customer, contracts = null) => {
+    if (!customer?.id) return;
+    lastPickedCustomerItem = { id: customer.id, name: customer.name };
+    party = customer.id;
+    pickerControls.partyId?._setItem({ id: customer.id, name: customer.name }, { silent: true });
+    void autoFillCustomerContract(customer.id, contracts);
+  };
+  grid._focusParty = () => links.partyId?.focus();
   return grid;
 }
 
+let cachedOrderDefaults = null;
+let orderDefaultsPending = null;
+let draftOrderSeq = 0;
+
+async function loadOrderDefaults(date) {
+  if (cachedOrderDefaults) return cachedOrderDefaults;
+  if (orderDefaultsPending) return orderDefaultsPending;
+  const d = date || localDate();
+  orderDefaultsPending = Promise.allSettled([
+    api(false, { operation: "lookup", field: "organizationId", partyId: "", query: "", date: d, barcode: false }),
+    api(false, { operation: "lookup", field: "warehouseId", partyId: "", query: "", date: d, barcode: false }),
+  ]).then(([orgRes, whRes]) => {
+    const orgItems = orgRes.status === "fulfilled" && Array.isArray(orgRes.value?.items) ? orgRes.value.items : [];
+    const whItems = whRes.status === "fulfilled" && Array.isArray(whRes.value?.items) ? whRes.value.items : [];
+    const org = orgItems.find((x) => /ип\s+кивас[её]в/i.test((x.name || "").trim())) || orgItems[0] || null;
+    const wh = whItems.find((x) => /основн/i.test((x.name || "").trim())) || whItems[0] || null;
+    const resolved = {
+      organizationId: org?.id || "",
+      organization: org?.name || "",
+      warehouseId: wh?.id || "",
+      warehouse: wh?.name || "",
+    };
+    if (resolved.organizationId || resolved.warehouseId) cachedOrderDefaults = resolved;
+    return resolved;
+  }).finally(() => {
+    orderDefaultsPending = null;
+  });
+  return orderDefaultsPending;
+}
+
 export function createOrder(workOrder, onCreated) {
-  const model = { date: localDate(), workOrder, mechanic: "", phone: "", kindId: "" };
-  const { dialog, body, message } = popup(workOrder ? "Новый заказ-наряд" : "Новый заказ покупателя");
+  const model = {
+    date: localDate(),
+    workOrder,
+    mechanic: "",
+    phone: "",
+    kindId: "",
+    organizationId: cachedOrderDefaults?.organizationId || "",
+    organization: cachedOrderDefaults?.organization || "",
+    warehouseId: cachedOrderDefaults?.warehouseId || "",
+    warehouse: cachedOrderDefaults?.warehouse || "",
+  };
+  const titleText = workOrder ? "Новый заказ-наряд" : "Новый заказ покупателя";
+  const draftBridge = window.__aggregatorOrderDraftBridge;
+  const isDesktop = document.documentElement.classList.contains("desktop-workspace") && Boolean(draftBridge);
+
+  if (isDesktop) {
+    const draftKey = `draft-${workOrder ? "wo" : "co"}-${++draftOrderSeq}`;
+    const shell = node("div", undefined, "dg-shell dg-new-order-tab");
+    const form = node("form", undefined, "dg-new-order-form business-document");
+    form.noValidate = false;
+
+    const topBar = node("div", undefined, "dg-cust-form-tabs-bar");
+    const topLeft = node("div", undefined, "dg-cust-form-tabs-bar__left");
+    topLeft.append(node("h3", titleText, "dg-doc-title"));
+    const closeTab = () => {
+      draftBridge.closeDraftTab(draftKey);
+    };
+    const closeBtn = createFormCloseButton({
+      id: `dg-new-order-close-${draftOrderSeq}`,
+      title: `Закрыть «${titleText}»`,
+      ariaLabel: `Закрыть «${titleText}»`,
+      onClick: closeTab,
+    });
+    topBar.append(topLeft, closeBtn);
+
+    const toolbar = node("header", undefined, "dg-toolbar dg-cust-cmd-toolbar");
+    const tbLeft = node("div", undefined, "dg-toolbar__left");
+    const tbRight = node("div", undefined, "dg-toolbar__right");
+    const submitBtn = node("button", "Записать и открыть", "dg-btn dg-btn--primary");
+    submitBtn.type = "submit";
+    tbLeft.append(submitBtn);
+    tbRight.append(node("span", "После записи в 1С можно добавить позиции и провести заказ.", "dg-footer__meta"));
+    toolbar.append(tbLeft, tbRight);
+
+    const banner = node("div", "", "dg-banner");
+    banner.setAttribute("role", "status");
+    banner.hidden = true;
+    const setBanner = (msg, tone = "info") => {
+      banner.textContent = msg || "";
+      banner.dataset.tone = tone;
+      banner.hidden = !msg;
+    };
+
+    const fieldsEl = headerFields(false, model, {
+      onCreateCustomer: ({ query }) => {
+        const custBridge = window.__aggregatorCustomersBridge;
+        if (!custBridge?.openNewCustomerForPicker) return;
+        custBridge.openNewCustomerForPicker({
+          initialQuery: query,
+          onCreated: (customer, contracts) => {
+            draftBridge.activateOrder(draftKey);
+            fieldsEl._setParty(customer, contracts);
+            draftBridge.notifyOrdersChange?.();
+          },
+          onCancel: () => {
+            draftBridge.activateOrder(draftKey);
+          },
+        });
+      },
+    });
+    const scrollWrap = node("div", undefined, "dg-cust-form-scroll");
+    const cardWrap = node("div", undefined, "dg-new-order-card");
+    cardWrap.append(fieldsEl);
+    scrollWrap.append(cardWrap);
+
+    form.append(topBar, toolbar, banner, scrollWrap);
+    shell.append(form);
+
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (form.inert) return;
+      setBanner("Записываем в 1С…", "info");
+      form.inert = true;
+      submitBtn.disabled = true;
+      const { date, partyId, organizationId, contractId, warehouseId, responsibleId, kindId, mechanic, phone } = model;
+      try {
+        const result = await api(false, {
+          operation: "create",
+          date,
+          partyId,
+          organizationId,
+          contractId,
+          warehouseId,
+          responsibleId,
+          kindId,
+          mechanic,
+          phone,
+          workOrder,
+        });
+        draftBridge.closeDraftTab(draftKey);
+        onCreated(result.documentId);
+      } catch (error) {
+        form.inert = false;
+        submitBtn.disabled = false;
+        setBanner(error?.message || "Не удалось создать заказ в 1С.", "error");
+      }
+    };
+
+    draftBridge.openDraftTab({
+      key: draftKey,
+      title: titleText,
+      fullTitle: titleText,
+      subtitle: "Создание",
+      documentType: workOrder ? "workOrder" : "order",
+      el: shell,
+      isDirty: () => Boolean(model.partyId || model.responsibleId || model.mechanic),
+      onClose: closeTab,
+    });
+
+    void loadOrderDefaults(model.date).then((defs) => {
+      if (shell.isConnected) fieldsEl._applyDefaults(defs);
+    });
+    requestAnimationFrame(() => fieldsEl._focusParty?.());
+    return;
+  }
+
+  const { dialog, body, message } = popup(titleText);
   const submit = button("Записать и открыть", null, true);
   submit.type = "submit";
-  body.append(headerFields(false, model), node("small", "После записи в 1С можно добавить позиции и провести заказ."), submit);
+  const fieldsEl = headerFields(false, model);
+  body.append(fieldsEl, node("small", "После записи в 1С можно добавить позиции и провести заказ."), submit);
+  void loadOrderDefaults(model.date).then((defs) => {
+    if (dialog.isConnected) fieldsEl._applyDefaults(defs);
+  });
   body.onsubmit = async event => {
     event.preventDefault();
     if (body.inert) return;

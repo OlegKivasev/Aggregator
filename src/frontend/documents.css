@@ -7445,6 +7445,43 @@ html.desktop-workspace #customers-card-pc-mount {
   max-width: 420px;
 }
 
+.dg-new-order-tab {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--dg-surface, #ffffff);
+}
+.dg-new-order-tab[hidden] {
+  display: none !important;
+}
+.dg-new-order-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.dg-new-order-card {
+  max-width: 980px;
+  padding: 20px 24px;
+}
+.dg-new-order-card .doc-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(240px, 1fr));
+  gap: 16px 20px;
+}
+.dg-new-order-card .doc-picker,
+.dg-new-order-card .doc-picker input,
+.dg-new-order-card .doc-field input {
+  width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 1100px) {
+  .dg-new-order-card .doc-grid {
+    grid-template-columns: repeat(2, minmax(200px, 1fr));
+  }
+}
+
 .dg-cust-contacts-list {
   display: flex;
   flex-direction: column;

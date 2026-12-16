@@ -389,6 +389,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   let current;
   let previewPayment;
   const suspendedOrders = new Map();
+  const draftTabs = new Map();
+  let activeDraftKey = null;
   let closingForTabSwitch = false;
 
   const isPcTab = () => dialog.classList.contains("repair-order--workspace-tab");
@@ -424,12 +426,26 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     };
     for (const view of suspendedOrders.values()) pushView(view, false);
     if (current) {
-      pushView(current, dialog.open && dialog.classList.contains("repair-order--workspace-tab"));
+      pushView(current, !activeDraftKey && dialog.open && dialog.classList.contains("repair-order--workspace-tab"));
+    }
+    for (const draft of draftTabs.values()) {
+      orders.push({
+        key: draft.key,
+        title: draft.title,
+        fullTitle: draft.fullTitle || draft.title,
+        subtitle: draft.subtitle || "",
+        number: "",
+        documentType: draft.documentType || "workOrder",
+        status: "",
+        isDirty: Boolean(draft.isDirty?.()),
+        isActive: activeDraftKey === draft.key,
+      });
     }
     return {
-      activeKey: (current && dialog.open && dialog.classList.contains("repair-order--workspace-tab"))
-        ? current.card.documentId
-        : null,
+      activeKey: activeDraftKey
+        || ((current && dialog.open && dialog.classList.contains("repair-order--workspace-tab"))
+          ? current.card.documentId
+          : null),
       orders,
     };
   };
@@ -2443,7 +2459,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         onOthersChanged: () => { if (current === view) paintLockBanner(view); },
       });
       if (current === view) paintLockBanner(view);
-      if (response.status === 404) throw new Error("Заказ-наряд больше недоступен.");
+      if (response.status === 404) {
+        view.directLoad = true;
+        view.isArchive = true;
+        return loadDirectOrder(view);
+      }
       if (!response.ok) throw new Error((await response.json()).message);
       let { refresh } = await response.json();
       if (!/^[a-f0-9-]{36}$/i.test(refresh?.id ?? "")) throw new TypeError("Invalid refresh ID");
@@ -2633,7 +2653,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!silent) notifyOrdersChange();
   };
 
+  const hideAllDraftPanes = () => {
+    for (const d of draftTabs.values()) {
+      if (d.el) d.el.hidden = true;
+    }
+  };
+
   const suspendActiveForTabSwitch = () => {
+    if (activeDraftKey) {
+      hideAllDraftPanes();
+      activeDraftKey = null;
+      notifyOrdersChange();
+      return true;
+    }
     if (!current) return false;
     const view = current;
     current = undefined;
@@ -2682,6 +2714,34 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const restoreOrder = (documentId, trigger) => {
+    if (draftTabs.has(documentId)) {
+      if (current) {
+        if (isDesktopTabMode()) {
+          suspendView(current, { silent: true });
+          if (dialog.open) {
+            closingForTabSwitch = true;
+            dialog.close();
+          }
+          clearDialogDom();
+        } else {
+          destroyView(current);
+        }
+        current = undefined;
+      }
+      const host = document.getElementById("dw-order-host");
+      const draft = draftTabs.get(documentId);
+      if (host && draft.el.parentElement !== host) host.append(draft.el);
+      if (host) host.hidden = false;
+      hideAllDraftPanes();
+      draft.el.hidden = false;
+      activeDraftKey = documentId;
+      notifyOrdersChange();
+      return true;
+    }
+    if (activeDraftKey) {
+      hideAllDraftPanes();
+      activeDraftKey = null;
+    }
     if (current?.card?.documentId === documentId) {
       if (!dialog.open) showDialogForCurrentMode();
       else notifyOrdersChange();
@@ -2753,6 +2813,18 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const closeOrderByKey = (documentId) => {
+    if (draftTabs.has(documentId)) {
+      const draft = draftTabs.get(documentId);
+      if (typeof draft.onClose === "function") {
+        draft.onClose();
+        return;
+      }
+      draft.el?.remove();
+      draftTabs.delete(documentId);
+      if (activeDraftKey === documentId) activeDraftKey = null;
+      notifyOrdersChange();
+      return;
+    }
     if (current?.card?.documentId === documentId) {
       requestClose();
       return;
@@ -2868,6 +2940,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   dialog.addEventListener("click", (event) => { if (backdropPress && onBackdrop(event)) requestClose(); });
 
   const openDocument = (card, trigger, documentType, { directLoad = false, isArchive = false } = {}) => {
+    if (activeDraftKey) {
+      hideAllDraftPanes();
+      activeDraftKey = null;
+    }
     const docId = card.documentId;
     if (current?.card?.documentId === docId) {
       const tabMode = showDialogForCurrentMode();
@@ -2915,13 +2991,53 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     else void load(current);
   };
 
+  const openDraftTab = (draft) => {
+    if (!draft?.key || !draft?.el) return;
+    if (current) {
+      if (isDesktopTabMode()) {
+        suspendView(current, { silent: true });
+        if (dialog.open) {
+          closingForTabSwitch = true;
+          dialog.close();
+        }
+        clearDialogDom();
+      } else {
+        forceClose();
+      }
+      current = undefined;
+    }
+    const host = document.getElementById("dw-order-host");
+    if (host) {
+      if (draft.el.parentElement !== host) host.append(draft.el);
+      host.hidden = false;
+    }
+    hideAllDraftPanes();
+    draft.el.hidden = false;
+    draftTabs.set(draft.key, draft);
+    activeDraftKey = draft.key;
+    notifyOrdersChange();
+  };
+
+  const closeDraftTab = (key) => {
+    const draft = draftTabs.get(key);
+    if (!draft) return;
+    draft.el?.remove();
+    draftTabs.delete(key);
+    if (activeDraftKey === key) activeDraftKey = null;
+    notifyOrdersChange();
+  };
+
   desktopOrderController = {
     getOrdersSnapshot,
     activateOrder: (documentId) => restoreOrder(documentId),
     suspendActiveForTabSwitch,
     closeOrderByKey,
     exitDesktopHost,
+    openDraftTab,
+    closeDraftTab,
+    notifyOrdersChange,
   };
+  window.__aggregatorOrderDraftBridge = desktopOrderController;
 
   return {
     open(card, trigger) {
@@ -2980,4 +3096,16 @@ export function closeDesktopRepairOrder(documentId) {
 
 export function exitDesktopRepairOrderHost() {
   desktopOrderController?.exitDesktopHost();
+}
+
+export function openDesktopOrderDraftTab(draft) {
+  desktopOrderController?.openDraftTab(draft);
+}
+
+export function closeDesktopOrderDraftTab(key) {
+  desktopOrderController?.closeDraftTab(key);
+}
+
+export function notifyDesktopOrderDraftChange() {
+  desktopOrderController?.notifyOrdersChange();
 }

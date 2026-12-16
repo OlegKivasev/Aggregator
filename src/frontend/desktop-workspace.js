@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-10";
+} from "./repair-order-view.js?v=dg-ro-11";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -3255,6 +3255,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   window.addEventListener("aggregator:customers-tabs-changed", syncCustomersContext);
+  window.__aggregatorWorkspaceBridge = {
+    focusFunction(key) {
+      if (activeMode && key) focusFunctionTab(key);
+    },
+  };
 
   const nomenclatureSearchMenu = document.getElementById("nomenclature-search-menu");
   if (nomenclatureSearchMenu) {

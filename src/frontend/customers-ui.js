@@ -7,7 +7,7 @@ import {
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
-import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-4";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-5";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -109,6 +109,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   let currentHistoryData = null;
   let contractsFilterText = "";
   let returnContext = null;
+  let pickerReturnFlow = null;
   let cardController = null;
   let historyController = null;
   const historyCache = new Map(); // key: `${customerId}|${contractId}|${query}`
@@ -116,14 +117,33 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   const openHistoryDocument = (row, trigger) => {
     if (isDesktopListMode()) {
       const bridge = window.__aggregatorRepairsBridge;
-      if (row.documentType === "workOrder" && typeof bridge?.openWorkOrder === "function") {
-        bridge.openWorkOrder({
-          documentId: row.documentId,
-          number: row.documentNumber || "",
-          date: row.date || "",
-          vehicleName: currentCustomerFallbackName || currentCard?.customer?.name || "",
-        });
-        return;
+      if (row.documentType === "workOrder") {
+        const customerName = currentCustomerFallbackName || currentCard?.customer?.name || "";
+        const isArchived = /завершен|завершён|отменен|отменён/i.test(String(row.documentStatus || ""));
+        const activeSnap = typeof bridge?.getSnapshot === "function" ? bridge.getSnapshot() : null;
+        const inActiveList = Boolean(activeSnap?.workOrders?.some((w) => w.documentId === row.documentId));
+        if ((isArchived || !inActiveList) && typeof bridge?.openArchiveOrder === "function") {
+          bridge.openArchiveOrder({
+            documentId: row.documentId,
+            documentType: "workOrder",
+            number: row.documentNumber || "",
+            date: row.date || "",
+            status: row.documentStatus || "Завершен успешно",
+            customerName,
+            contractName: row.contractName || "",
+            vehicleName: row.contractName || customerName,
+          });
+          return;
+        }
+        if (typeof bridge?.openWorkOrder === "function") {
+          bridge.openWorkOrder({
+            documentId: row.documentId,
+            number: row.documentNumber || "",
+            date: row.date || "",
+            vehicleName: row.contractName || customerName,
+          });
+          return;
+        }
       }
       if (row.documentType === "order" && typeof bridge?.openCustomerOrder === "function") {
         bridge.openCustomerOrder({
@@ -910,7 +930,23 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       mode = "list";
       returnContext = null;
       syncMode();
+      if (pickerReturnFlow) {
+        const flow = pickerReturnFlow;
+        pickerReturnFlow = null;
+        flow.onCancel?.();
+        return;
+      }
       if (!listLoaded) void loadList();
+    },
+    onAfterSaveAndClose: (saved) => {
+      if (!pickerReturnFlow) return false;
+      const flow = pickerReturnFlow;
+      pickerReturnFlow = null;
+      mode = "list";
+      returnContext = null;
+      syncMode();
+      flow.onCreated?.(saved.customer, Array.isArray(saved.contracts) ? saved.contracts : []);
+      return true;
     },
     onReturnToRepair: () => {
       const ctx = returnContext;
@@ -1100,6 +1136,26 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     openCustomer(customerId, fallbackName = "") {
       if (!customerId) return;
       openCustomer(customerId, { fallbackName });
+    },
+    openNewCustomerForPicker({ initialQuery = "", onCreated, onCancel } = {}) {
+      pickerReturnFlow = { onCreated, onCancel };
+      if (isDesktopListMode() && window.__aggregatorWorkspaceBridge?.focusFunction) {
+        window.__aggregatorWorkspaceBridge.focusFunction("customers");
+      } else {
+        document.getElementById("customers-function-tab")?.click();
+      }
+      cardController?.abort();
+      historyController?.abort();
+      currentCustomerId = "";
+      currentCustomerFallbackName = "Новый покупатель";
+      currentContractId = "";
+      currentContractFallbackName = "";
+      currentCard = null;
+      currentHistoryData = null;
+      returnContext = null;
+      mode = "detail";
+      syncMode();
+      pcCard?.openNew({ initialQuery });
     },
     getOpenState() {
       if (mode === "list") return { open: false };

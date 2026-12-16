@@ -171,6 +171,7 @@ export function createCustomerCardPcView({
   onOpenDocument,
   onSaveCustomer,
   onSaveContract,
+  onAfterSaveAndClose,
 }) {
   if (!mountEl) return null;
 
@@ -1632,6 +1633,7 @@ export function createCustomerCardPcView({
   // --- 7. Save, Close & Lock ---
   let lockSeq = 0;
   const releaseLock = () => {
+    closeAc();
     lockSeq += 1;
     lockSession?.release?.();
     lockSession = null;
@@ -1741,6 +1743,9 @@ export function createCustomerCardPcView({
       setBanner("", "info");
       if (closeAfter) {
         releaseLock();
+        if (typeof onAfterSaveAndClose === "function" && saved?.customer && onAfterSaveAndClose(saved) === true) {
+          return;
+        }
         onBackToList?.();
       }
     } catch (err) {
@@ -1862,7 +1867,7 @@ export function createCustomerCardPcView({
   renderFormTabs();
 
   return {
-    openNew() {
+    openNew({ initialQuery = "" } = {}) {
       releaseLock();
       contractOpen = false;
       contractMode = false;
@@ -1879,6 +1884,10 @@ export function createCustomerCardPcView({
       historySearchVal = "";
       setBanner("");
       resetDraftFromCustomer(null);
+      const q = String(initialQuery || "").trim();
+      if (q && /^[\d\s+\-()]{4,}$/.test(q)) {
+        draft.phone = q;
+      }
       paintMainForm();
       switchTab("main");
       requestAnimationFrame(() => brandInput.focus());

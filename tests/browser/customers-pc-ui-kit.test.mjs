@@ -103,7 +103,38 @@ test("ПК UI Kit форма списка покупателей: Наимено
           const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=31`, { headers: stockHeaders });
           if (!res.ok) continue;
           const job = (await res.json()).request;
-          if (!job?.options?.customers) continue;
+          if (!job?.options) continue;
+          if (job.options.repairsDocument) {
+            const docReq = job.options.repairsDocument;
+            let docReply = { ok: true, items: [] };
+            if (docReq.operation === "lookup") {
+              if (docReq.field === "organizationId") {
+                docReply = { items: [{ id: orgId, name: "ИП КИВАСЕВ" }] };
+              } else if (docReq.field === "warehouseId") {
+                docReply = { items: [{ id: randomUUID(), name: "Основной склад" }] };
+              } else if (docReq.field === "contractId") {
+                docReply = { items: [{ id: randomUUID(), name: "Основной договор" }] };
+              } else if (docReq.field === "partyId") {
+                const q = String(docReq.query || "").toLowerCase();
+                const matched = allCustomers
+                  .filter((c) => !q || c.name.toLowerCase().includes(q) || c.phone.includes(q))
+                  .map((c) => ({ id: c.id, name: c.name }));
+                docReply = { items: matched };
+              } else {
+                docReply = { items: [] };
+              }
+            }
+            await post("/api/integration/1c/nomenclature/stock-results", {
+              requestId: job.id,
+              leaseId: job.leaseId,
+              status: "completed",
+              products: [],
+              hasMore: false,
+              repairsDocument: docReply,
+            }, stockHeaders);
+            continue;
+          }
+          if (!job.options.customers) continue;
           const req = job.options.customers;
           let reply;
           if (req.view === "list") {
@@ -299,7 +330,31 @@ test("ПК UI Kit форма списка покупателей: Наимено
                 lastEventDate: null,
                 contacts: [],
               },
-              contracts: [],
+              contracts: [
+                {
+                  id: randomUUID(),
+                  name: "Основной договор",
+                  isMain: true,
+                  inactive: false,
+                  signed: false,
+                  createdDate: "2026-12-16T12:00:00",
+                  organizationId: orgId,
+                  organizationName: "ИП КИВАСЕВ",
+                  debtAmount: 0,
+                  contractKind: "С покупателем",
+                  status: "Бессрочный",
+                  plate: savedItem.plate,
+                  vin: savedItem.vin,
+                  vehicleBrandId: "",
+                  vehicleBrand: "",
+                  vehicleModelId: "",
+                  vehicleModel: "",
+                  vehicleYear: null,
+                  comment: "",
+                  documentsCount: 0,
+                  lastDocumentDate: null,
+                },
+              ],
             };
           } else if (req.view === "vehicleOptions") {
             reply = { view: "vehicleOptions", items: [{ id: randomUUID(), name: "ГАЗ" }] };
@@ -379,6 +434,26 @@ test("ПК UI Kit форма списка покупателей: Наимено
     page.on("console", (msg) => { if (msg.type() === "error") console.error("CONSOLE ERROR:", msg.text()); });
     await page.route("**/*", async (route) => {
       const url = route.request().url();
+      if (url === `${origin}/api/repairs/documents` && route.request().method() === "POST") {
+        const docReq = route.request().postDataJSON();
+        let docReply = { ok: true, items: [] };
+        if (docReq.operation === "lookup") {
+          if (docReq.field === "organizationId") {
+            docReply = { items: [{ id: orgId, name: "ИП КИВАСЕВ" }] };
+          } else if (docReq.field === "warehouseId") {
+            docReply = { items: [{ id: randomUUID(), name: "Основной склад" }] };
+          } else if (docReq.field === "contractId") {
+            docReply = { items: [{ id: randomUUID(), name: "Основной договор" }] };
+          } else if (docReq.field === "partyId") {
+            const q = String(docReq.query || "").toLowerCase();
+            const matched = allCustomers
+              .filter((c) => !q || c.name.toLowerCase().includes(q) || c.phone.includes(q))
+              .map((c) => ({ id: c.id, name: c.name }));
+            docReply = { items: matched };
+          }
+        }
+        return route.fulfill({ contentType: "application/json", body: JSON.stringify(docReply) });
+      }
       if (url === "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" && process.env.REPAIRS_BOOTSTRAP_CSS_PATH) {
         return route.fulfill({ contentType: "text/css", body: await readFile(process.env.REPAIRS_BOOTSTRAP_CSS_PATH) });
       }
@@ -659,6 +734,58 @@ test("ПК UI Kit форма списка покупателей: Наимено
     await mount.locator(".dg-customers-scroll").evaluate((el) => { el.scrollTop = 50; });
     await mount.locator(".dg-footer__meta", { hasText: "Всего: 120" }).waitFor();
     assert.equal(await mount.locator("tbody tr").count(), 120);
+
+    // 9. New Work Order opens as a SEPARATE workspace tab (NOT modal), auto-fills Org & Warehouse,
+    //    and "+ Создать нового покупателя" creates a buyer and auto-fills Buyer + Contract back in the tab!
+    await page.locator('#dw-sections-nav [data-dw-section-id="works"]').click({ timeout: 5000 });
+    await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:repairs"]').click({ timeout: 5000 });
+    await page.locator("#repairs-pc-mount .dg-repairs-create-btn").click({ timeout: 5000 });
+
+    const newOrderTab = page.locator("#dw-order-host .dg-new-order-tab");
+    await newOrderTab.waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await page.locator("dialog.doc-popup[open]").count(), 0, "New work order must NOT open as a modal popup on PC");
+    await page.locator('#dw-open-tabs-list .dw-open-tab[data-dw-tab-key="repairs"] .dw-open-tab__count', { hasText: "2" }).waitFor({ timeout: 5000 });
+
+    // Auto-filled Organization ("ИП КИВАСЕВ") and Warehouse ("Основной склад")
+    const orgInput = newOrderTab.locator(".doc-field", { hasText: "Организация" }).locator("input");
+    const whInput = newOrderTab.locator(".doc-field", { hasText: "Склад" }).locator("input");
+    await page.waitForFunction(() => {
+      const fields = [...document.querySelectorAll("#dw-order-host .dg-new-order-tab .doc-field")];
+      const org = fields.find((f) => f.textContent?.includes("Организация"))?.querySelector("input")?.value;
+      const wh = fields.find((f) => f.textContent?.includes("Склад"))?.querySelector("input")?.value;
+      return org === "ИП КИВАСЕВ" && wh === "Основной склад";
+    }, { timeout: 5000 });
+    assert.equal(await orgInput.inputValue(), "ИП КИВАСЕВ");
+    assert.equal(await whInput.inputValue(), "Основной склад");
+
+    // Type unknown phone into Покупатель -> click "+ Создать нового покупателя" -> save -> returns & auto-fills Buyer + Contract!
+    const buyerInput = newOrderTab.locator(".doc-field", { hasText: "Покупатель" }).locator("input");
+    await buyerInput.click();
+    await buyerInput.fill("89270001122");
+    const createBuyerBtn = newOrderTab.locator(".dg-picker-create-btn", { hasText: "Создать нового покупателя" });
+    await createBuyerBtn.waitFor({ state: "visible", timeout: 5000 });
+    await createBuyerBtn.click();
+
+    await cardMount.waitFor({ state: "visible", timeout: 5000 });
+    const newBuyerPane = cardMount.locator(".dg-cust-pane--main:not(.dg-contract-pane)");
+    assert.equal(await newBuyerPane.locator('input[placeholder="+7 (___) ___-__-__"]').inputValue(), "89270001122");
+    await newBuyerPane.locator('input[placeholder="Выберите или введите марку"]').fill("Skoda");
+    await newBuyerPane.locator('input[placeholder="Выберите или введите модель"]').fill("Octavia");
+    await newBuyerPane.locator('input[placeholder="Например, Р891СР163"]').fill("К664НМ163");
+    await newBuyerPane.locator('input[placeholder="17-значный VIN"]').fill("XW8AC4NE7KH001234");
+    await cardMount.getByRole("button", { name: "Записать и закрыть" }).click();
+
+    // Automatically returned to Новый заказ-наряд tab with Buyer & Contract filled!
+    await newOrderTab.waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await buyerInput.inputValue(), "Skoda Octavia | К664НМ163");
+    const contractInput = newOrderTab.locator(".doc-field", { hasText: "Договор" }).locator("input");
+    assert.equal(await contractInput.inputValue(), "Основной договор");
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "new-work-order-tab-pc.png"), fullPage: false });
+    }
+    // Close new work order tab via top-right ×
+    await newOrderTab.locator(".dg-form-close-btn").click();
+    await newOrderTab.waitFor({ state: "detached", timeout: 5000 });
 
     assert.deepEqual(pageErrors, []);
     stopWorker = true;
