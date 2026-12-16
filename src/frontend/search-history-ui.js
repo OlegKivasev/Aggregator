@@ -1,6 +1,6 @@
 import { addSearchHistoryEntry, normalizeSearchHistory, searchHistoryStorageKeys } from "./search-history.js";
 
-export function setupSearchHistory({ input, form, kind, onSelect }) {
+export function setupSearchHistory({ input, form, kind, onSelect, isEnabled = () => true }) {
   const storageKey = searchHistoryStorageKeys[kind];
   let entries = [];
   try {
@@ -73,7 +73,7 @@ export function setupSearchHistory({ input, form, kind, onSelect }) {
     close();
   };
   const open = (filter = "") => {
-    if (input.disabled) return;
+    if (input.disabled || !isEnabled()) { close(); return; }
     const query = filter.trim().toLocaleUpperCase();
     shown = entries.filter((entry) => `${entry.query} ${entry.brands.join(" ")}`.toLocaleUpperCase().includes(query));
     list.replaceChildren();
@@ -117,9 +117,10 @@ export function setupSearchHistory({ input, form, kind, onSelect }) {
     input.focus();
     open();
   });
-  input.addEventListener("focus", () => { if (entries.length) open(); });
-  input.addEventListener("input", () => { if (entries.length || !panel.hidden) open(input.value); });
+  input.addEventListener("focus", () => { if (isEnabled() && entries.length) open(); });
+  input.addEventListener("input", () => { if (isEnabled() && (entries.length || !panel.hidden)) open(input.value); });
   input.addEventListener("keydown", (event) => {
+    if (!isEnabled()) { close(); return; }
     if (event.key === "Escape" && !panel.hidden) {
       event.preventDefault();
       event.stopPropagation();
@@ -143,9 +144,11 @@ export function setupSearchHistory({ input, form, kind, onSelect }) {
   form.addEventListener("submit", close);
   return {
     record(entry) {
+      if (!isEnabled()) return;
       entries = addSearchHistoryEntry(entries, entry, kind);
       save();
       close();
     },
+    close,
   };
 }

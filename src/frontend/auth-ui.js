@@ -1,5 +1,6 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=order-edit-1";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-1";
+import { getPricingAccess } from "./pricing-access.js";
 
 const authScreen = document.querySelector("#auth-screen");
 const loginForm = document.querySelector("#auth-login-form");
@@ -105,6 +106,17 @@ const applyAccess = (user) => {
   if (customersSection) customersSection.hidden = !canCustomers;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
+  const pricingAccess = getPricingAccess(user);
+  document.body.classList.toggle("pricing-no-cart", !pricingAccess.canUseCart);
+  document.body.classList.toggle("pricing-no-garage", !pricingAccess.canUseGarage);
+  const historyToggle = document.querySelector("#history-toggle");
+  if (historyToggle) historyToggle.hidden = !pricingAccess.canViewOrderHistory;
+  const notifTrigger = document.querySelector("#order-notifications-trigger");
+  if (notifTrigger) notifTrigger.hidden = !pricingAccess.canViewOrderNotifications;
+  const garageToggle = document.querySelector("#garage-toggle");
+  if (garageToggle) garageToggle.hidden = !pricingAccess.canUseGarage;
+  const garageCartAll = document.querySelector("#garage-cart-all");
+  if (garageCartAll) garageCartAll.hidden = !pricingAccess.canUseCart;
   const settingsToggle = document.querySelector("#settings-toggle");
   if (settingsToggle) settingsToggle.hidden = !user?.isAdmin;
   if (usersSettings) usersSettings.hidden = !user?.isAdmin || !isAuthenticated;
@@ -287,7 +299,9 @@ const renderUsers = (users) => {
         user.repairVisibility = payload.user.repairVisibility;
         user.showAllOpenRepairs = payload.user.showAllOpenRepairs;
         user.canChangeRepairStatus = payload.user.canChangeRepairStatus;
+        user.canAddOrderDrafts = payload.user.canAddOrderDrafts;
         user.repairSettings = payload.user.repairSettings;
+        user.pricingSettings = payload.user.pricingSettings;
         user.oneCUser = payload.user.oneCUser;
         fio.textContent = user.fio;
         handle.setAttribute("aria-label", `Переместить пользователя ${user.fio}`);

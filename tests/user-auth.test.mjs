@@ -249,3 +249,121 @@ test("only admins can persist a complete user order; invalid or stale orders lea
     assert.deepEqual(suggestions.users.map((user) => user.fio), [beta.fio, added.fio]);
   });
 });
+
+test("position pricingSettings control cart, real ordering, order history, notifications, and garage per employee", async () => {
+  let orderGatewayCalls = 0;
+  await withServer(async (baseUrl) => {
+    const admin = await login(baseUrl, "Администратор", "admin-password-123");
+    const req = (path, method = "GET", data, cookie = admin) => fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { Cookie: cookie, ...(data === undefined ? {} : { "Content-Type": "application/json" }) },
+      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    });
+
+    // Rejects malformed pricingSettings payload
+    assert.equal((await req("/api/users/positions", "POST", {
+      name: "Битая", hideArticle: false, hideBrand: false, pricingSettings: { canUseCart: "yes" },
+    })).status, 400);
+
+    // Enforces invariant: canUseCart=false forces canOrder=false
+    const searchOnlyRes = await req("/api/users/positions", "POST", {
+      name: "Только поиск",
+      hideArticle: false,
+      hideBrand: false,
+      pricingSettings: {
+        canUseCart: false,
+        canOrder: true,
+        canViewOrderHistory: false,
+        canViewOrderNotifications: false,
+        canUseSearchHistory: false,
+        canUseGarage: false,
+      },
+    });
+    assert.equal(searchOnlyRes.status, 201);
+    const searchOnlyPos = (await searchOnlyRes.json()).position;
+    assert.equal(searchOnlyPos.pricingSettings.canUseCart, false);
+    assert.equal(searchOnlyPos.pricingSettings.canOrder, false);
+
+    // Full pricing WITHOUT ordering
+    const noOrderRes = await req("/api/users/positions", "POST", {
+      name: "Подбор без заказа",
+      hideArticle: false,
+      hideBrand: false,
+      pricingSettings: {
+        canUseCart: true,
+        canOrder: false,
+        canViewOrderHistory: true,
+        canViewOrderNotifications: true,
+        canUseSearchHistory: true,
+        canUseGarage: true,
+      },
+    });
+    assert.equal(noOrderRes.status, 201);
+    const noOrderPos = (await noOrderRes.json()).position;
+
+    // Full pricing WITH ordering
+    const withOrderRes = await req("/api/users/positions", "POST", {
+      name: "Закупщик с заказом",
+      hideArticle: false,
+      hideBrand: false,
+      pricingSettings: {
+        canUseCart: true,
+        canOrder: true,
+        canViewOrderHistory: true,
+        canViewOrderNotifications: true,
+        canUseSearchHistory: true,
+        canUseGarage: true,
+      },
+    });
+    assert.equal(withOrderRes.status, 201);
+    const withOrderPos = (await withOrderRes.json()).position;
+
+    const createAndLogin = async (fio, permissions, positionId) => {
+      const created = await req("/api/users", "POST", { fio, password: "pricing-password-123", permissions, positionId });
+      assert.equal(created.status, 201);
+      return login(baseUrl, fio, "pricing-password-123");
+    };
+
+    const searchOnlyCookie = await createAndLogin("Поиск Сотрудник", ["markup"], searchOnlyPos.id);
+    const noOrderCookie = await createAndLogin("Подбор Сотрудник", ["markup"], noOrderPos.id);
+    const withOrderCookie = await createAndLogin("Заказ Сотрудник", ["markup"], withOrderPos.id);
+    const noMarkupCookie = await createAndLogin("Механик С Позицией", ["repairs"], withOrderPos.id);
+
+    // 1. Search-only employee: basic pricing endpoints allowed, cart/order/history/notifications/garage return 403
+    assert.equal((await req("/api/suppliers/sessions", "GET", undefined, searchOnlyCookie)).status, 200);
+    assert.equal((await req("/api/cart", "GET", undefined, searchOnlyCookie)).status, 403);
+    assert.equal((await req("/api/cart/order", "POST", { revision: 0, supplier: "all", itemIds: [], details: {} }, searchOnlyCookie)).status, 403);
+    assert.equal((await req("/api/order-history/part-kom", "GET", undefined, searchOnlyCookie)).status, 403);
+    assert.equal((await req("/api/order-cancellations", "GET", undefined, searchOnlyCookie)).status, 403);
+    assert.equal((await req("/api/notifications/orders", "GET", undefined, searchOnlyCookie)).status, 403);
+    assert.equal((await req("/api/garage/vehicles", "GET", undefined, searchOnlyCookie)).status, 403);
+
+    // 2. Full-without-order employee: cart, order history, garage allowed (200); real order & order-options & uncertain resolve return 403
+    assert.equal((await req("/api/cart", "GET", undefined, noOrderCookie)).status, 200);
+    assert.equal((await req("/api/order-history/part-kom", "GET", undefined, noOrderCookie)).status, 200);
+    assert.equal((await req("/api/order-cancellations", "GET", undefined, noOrderCookie)).status, 200);
+    assert.equal((await req("/api/garage/vehicles", "GET", undefined, noOrderCookie)).status, 200);
+    assert.equal((await req("/api/cart/order", "POST", { revision: 0, supplier: "all", itemIds: [], details: {} }, noOrderCookie)).status, 403);
+    assert.equal((await req("/api/cart/order-options", "POST", { revision: 0, supplier: "all", itemIds: [] }, noOrderCookie)).status, 403);
+    assert.equal((await req("/api/cart/uncertain/resolve", "POST", { id: "00000000-0000-4000-8000-000000000001", revision: 0, confirmedAbsent: true }, noOrderCookie)).status, 403);
+
+    // 3. Full-with-order employee: passes auth on /api/cart/order and /api/cart/order-options (gets 400 validation, not 403)
+    const orderPassRes = await req("/api/cart/order", "POST", { revision: 0, supplier: "all", itemIds: [], details: {} }, withOrderCookie);
+    assert.notEqual(orderPassRes.status, 403);
+    const optionsPassRes = await req("/api/cart/order-options", "POST", { revision: 0, supplier: "all", itemIds: [] }, withOrderCookie);
+    assert.notEqual(optionsPassRes.status, 403);
+    assert.equal(orderGatewayCalls, 0);
+
+    // 4. Non-markup employee cannot escalate even with canOrder position
+    assert.equal((await req("/api/cart/order", "POST", { revision: 0, supplier: "all", itemIds: [], details: {} }, noMarkupCookie)).status, 403);
+  }, {
+    streamSearch: async () => {},
+    listSupplierSessions: () => [],
+    partKomOrderHistory: async () => ({ orders: [], limited: false }),
+    realCartOrder: {
+      refresh: async (lines) => lines,
+      choices: async () => ({}),
+      prepare: async () => async () => { orderGatewayCalls += 1; return { confirmed: [], rejected: [] }; },
+    },
+  });
+});

@@ -1,3 +1,12 @@
+import {
+  DEFAULT_PRICING_SETTINGS,
+  PRICING_PRESETS,
+  formatPricingBadge,
+  formatPricingSummary,
+  getPricingPresetId,
+  normalizePricingSettings,
+} from "./pricing-access.js";
+
 const positionsUrl = "/api/users/positions";
 const nameOrder = new Intl.Collator("ru-RU");
 
@@ -5,7 +14,8 @@ export function setupUserPositions(messageFor) {
   const dialog = document.querySelector("#user-positions-dialog");
   const open = document.querySelector("#user-positions-open");
   const close = dialog.querySelector("#user-positions-close");
-  const heading = dialog.querySelector("h2");
+  const heading = dialog.querySelector("#user-positions-title");
+  const subtitle = dialog.querySelector("#user-positions-subtitle");
   const directory = dialog.querySelector("#user-positions-directory");
   const list = dialog.querySelector("#user-positions-list");
   const empty = dialog.querySelector("#user-positions-empty");
@@ -14,7 +24,24 @@ export function setupUserPositions(messageFor) {
   const back = form.querySelector("#user-positions-back");
   const remove = form.querySelector("#user-positions-delete");
   const feedback = dialog.querySelector("#user-positions-feedback");
+
+  const sectionTabs = [...form.querySelectorAll("[data-position-section]")];
+  const sectionPanels = [...form.querySelectorAll("[data-position-panel]")];
+  const pricingBadge = form.querySelector("#user-position-badge-pricing");
+  const repairsBadge = form.querySelector("#user-position-badge-repairs");
+  const pricingCustomBadge = form.querySelector("#user-position-pricing-custom");
+  const pricingPresetButtons = [...form.querySelectorAll("[data-pricing-preset]")];
+  const orderRow = form.querySelector("#user-position-order-row");
+  const orderHint = form.querySelector("#user-position-order-hint");
+
   const name = form.elements.namedItem("name");
+  const pricingCanUseCart = form.elements.namedItem("pricingCanUseCart");
+  const pricingCanOrder = form.elements.namedItem("pricingCanOrder");
+  const pricingCanViewOrderHistory = form.elements.namedItem("pricingCanViewOrderHistory");
+  const pricingCanViewOrderNotifications = form.elements.namedItem("pricingCanViewOrderNotifications");
+  const pricingCanUseSearchHistory = form.elements.namedItem("pricingCanUseSearchHistory");
+  const pricingCanUseGarage = form.elements.namedItem("pricingCanUseGarage");
+
   const hideArticle = form.elements.namedItem("hideArticle");
   const hideBrand = form.elements.namedItem("hideBrand");
   const showAllOpenRepairs = form.elements.namedItem("showAllOpenRepairs");
@@ -24,9 +51,11 @@ export function setupUserPositions(messageFor) {
   const showAssignee = form.elements.namedItem("showAssignee");
   const statusChoices = form.querySelector("#user-position-statuses");
   const statusNote = form.querySelector("#user-position-status-note");
+
   let positions = [];
   let editing;
   let saving = false;
+  let activeSection = "pricing";
   let statuses = [];
   let selectedStatuses = new Set();
   let statusMessage = "";
@@ -49,9 +78,84 @@ export function setupUserPositions(messageFor) {
     feedback.dataset.state = success ? "success" : "";
   }
 
+  function readPricingForm() {
+    const canUseCart = pricingCanUseCart.checked;
+    return {
+      canUseCart,
+      canOrder: canUseCart && pricingCanOrder.checked,
+      canViewOrderHistory: pricingCanViewOrderHistory.checked,
+      canViewOrderNotifications: pricingCanViewOrderNotifications.checked,
+      canUseSearchHistory: pricingCanUseSearchHistory.checked,
+      canUseGarage: pricingCanUseGarage.checked,
+    };
+  }
+
+  function applyPricingForm(settings) {
+    const normalized = normalizePricingSettings(settings);
+    pricingCanUseCart.checked = normalized.canUseCart;
+    pricingCanOrder.checked = normalized.canOrder;
+    pricingCanViewOrderHistory.checked = normalized.canViewOrderHistory;
+    pricingCanViewOrderNotifications.checked = normalized.canViewOrderNotifications;
+    pricingCanUseSearchHistory.checked = normalized.canUseSearchHistory;
+    pricingCanUseGarage.checked = normalized.canUseGarage;
+    syncPricingControls();
+  }
+
+  function syncPricingControls() {
+    const cartEnabled = pricingCanUseCart.checked;
+    if (!cartEnabled) pricingCanOrder.checked = false;
+    pricingCanOrder.disabled = !cartEnabled;
+    orderRow?.classList.toggle("is-disabled", !cartEnabled);
+    if (orderHint) {
+      orderHint.textContent = cartEnabled
+        ? "Отправка реальных заказов поставщикам из корзины и сверка спорных позиций."
+        : "Сначала включите доступ к корзине.";
+    }
+    const current = readPricingForm();
+    const presetId = getPricingPresetId(current);
+    for (const button of pricingPresetButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.pricingPreset === presetId));
+    }
+    if (pricingCustomBadge) pricingCustomBadge.hidden = presetId !== "custom";
+    if (pricingBadge) {
+      pricingBadge.textContent = formatPricingBadge(current);
+      pricingBadge.dataset.tone = current.canOrder ? "accent" : current.canUseCart ? "neutral" : "muted";
+    }
+  }
+
+  function syncRepairsBadge() {
+    if (!repairsBadge) return;
+    const count = [
+      showAllOpenRepairs.checked,
+      canChangeRepairStatus.checked,
+      canAddOrderDrafts.checked,
+      showStatus.checked,
+      showAssignee.checked,
+      hideArticle.checked,
+      hideBrand.checked,
+      selectedStatuses.size > 0,
+    ].filter(Boolean).length;
+    repairsBadge.textContent = count > 0 ? `${count} настр.` : "Базовые";
+    repairsBadge.dataset.tone = count > 0 ? "neutral" : "muted";
+  }
+
+  function selectSection(sectionId, focusTab = false) {
+    activeSection = sectionId;
+    for (const tab of sectionTabs) {
+      const selected = tab.dataset.positionSection === sectionId;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && focusTab) tab.focus();
+    }
+    for (const panel of sectionPanels) {
+      panel.hidden = panel.dataset.positionPanel !== sectionId;
+    }
+  }
+
   function showDirectory(focusId) {
     editing = undefined;
     heading.textContent = "Должности";
+    if (subtitle) subtitle.textContent = "Функционал и ограничения сотрудников по каждому разделу";
     directory.hidden = false;
     form.hidden = true;
     const previous = [...list.querySelectorAll("button")].find((button) => button.dataset.positionId === focusId);
@@ -62,9 +166,15 @@ export function setupUserPositions(messageFor) {
     editing = item;
     setFeedback();
     heading.textContent = item ? "Настройки должности" : "Новая должность";
+    if (subtitle) {
+      subtitle.textContent = item
+        ? `Настройте доступный функционал по разделам для должности «${item.name}»`
+        : "Выберите возможности должности в каждом разделе";
+    }
     directory.hidden = true;
     form.hidden = false;
     name.value = item?.name ?? "";
+    applyPricingForm(item?.pricingSettings ?? DEFAULT_PRICING_SETTINGS);
     hideArticle.checked = item?.hideArticle ?? false;
     hideBrand.checked = item?.hideBrand ?? false;
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
@@ -74,6 +184,8 @@ export function setupUserPositions(messageFor) {
     showAssignee.checked = item?.repairSettings?.showAssignee ?? showAllOpenRepairs.checked;
     selectedStatuses = new Set(item?.repairSettings?.statuses);
     renderStatuses();
+    syncRepairsBadge();
+    selectSection("pricing");
     remove.hidden = !item;
     name.focus();
   }
@@ -88,6 +200,7 @@ export function setupUserPositions(messageFor) {
       input.addEventListener("change", () => {
         if (input.checked) selectedStatuses.add(status);
         else selectedStatuses.delete(status);
+        syncRepairsBadge();
       });
       label.append(input, document.createTextNode(status));
       return label;
@@ -124,17 +237,36 @@ export function setupUserPositions(messageFor) {
     empty.hidden = positions.length > 0;
     list.replaceChildren(...positions.map((item) => {
       const row = document.createElement("li");
+      row.className = "user-positions-list__item";
       const info = document.createElement("div");
+      info.className = "user-positions-list__info";
       const title = document.createElement("strong");
+      title.className = "user-positions-list__name";
       title.textContent = item.name;
-      const flags = document.createElement("span");
-      flags.className = "panel__meta";
-      flags.textContent = [item.showAllOpenRepairs && "Все ответственные",
+
+      const sections = document.createElement("div");
+      sections.className = "user-positions-list__sections";
+
+      const pricingNormalized = normalizePricingSettings(item.pricingSettings);
+      const pricingLine = document.createElement("span");
+      pricingLine.className = `user-positions-chip user-positions-chip--pricing${pricingNormalized.canOrder ? " is-can-order" : !pricingNormalized.canUseCart ? " is-search-only" : ""}`;
+      pricingLine.textContent = `Проценка: ${formatPricingSummary(pricingNormalized)}`;
+
+      const repairsText = [
+        item.showAllOpenRepairs && "Все ответственные",
         item.canChangeRepairStatus && "Смена статуса",
         item.canAddOrderDrafts && "Черновики в заказах",
-        item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "), item.hideArticle && "Артикул скрыт",
-        item.hideBrand && "Бренд скрыт"].filter(Boolean).join(" · ") || "Все поля видны";
-      info.append(title, flags);
+        item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "),
+        item.hideArticle && "Артикул скрыт",
+        item.hideBrand && "Бренд скрыт",
+      ].filter(Boolean).join(" · ") || "Все поля видны";
+      const repairsLine = document.createElement("span");
+      repairsLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
+      repairsLine.textContent = `Заказ-наряды: ${repairsText}`;
+
+      sections.append(pricingLine, repairsLine);
+      info.append(title, sections);
+
       const edit = document.createElement("button");
       edit.type = "button";
       edit.className = "btn btn-light";
@@ -174,7 +306,45 @@ export function setupUserPositions(messageFor) {
     } finally {
       saving = false;
       buttons.forEach((button) => { button.disabled = false; });
+      if (!form.hidden) syncPricingControls();
     }
+  }
+
+  for (const tab of sectionTabs) {
+    tab.addEventListener("click", () => selectSection(tab.dataset.positionSection));
+    tab.addEventListener("keydown", (event) => {
+      if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const current = sectionTabs.indexOf(tab);
+      const next = event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? sectionTabs.length - 1
+          : (current + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) + sectionTabs.length) % sectionTabs.length;
+      selectSection(sectionTabs[next].dataset.positionSection, true);
+    });
+  }
+
+  for (const button of pricingPresetButtons) {
+    button.addEventListener("click", () => {
+      const preset = PRICING_PRESETS[button.dataset.pricingPreset];
+      if (preset) applyPricingForm(preset);
+    });
+  }
+
+  for (const input of [
+    pricingCanUseCart,
+    pricingCanOrder,
+    pricingCanViewOrderHistory,
+    pricingCanViewOrderNotifications,
+    pricingCanUseSearchHistory,
+    pricingCanUseGarage,
+  ]) {
+    input?.addEventListener("change", syncPricingControls);
+  }
+
+  for (const input of [showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, showStatus, showAssignee, hideArticle, hideBrand]) {
+    input?.addEventListener("change", syncRepairsBadge);
   }
 
   open.addEventListener("click", () => {
@@ -199,11 +369,15 @@ export function setupUserPositions(messageFor) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     void savePosition(editing ? "PATCH" : "POST", {
-      id: editing?.id, name: name.value, hideArticle: hideArticle.checked, hideBrand: hideBrand.checked,
+      id: editing?.id,
+      name: name.value,
+      hideArticle: hideArticle.checked,
+      hideBrand: hideBrand.checked,
       showAllOpenRepairs: showAllOpenRepairs.checked,
       canChangeRepairStatus: canChangeRepairStatus.checked,
       canAddOrderDrafts: canAddOrderDrafts.checked,
       repairSettings: { statuses: [...selectedStatuses], showStatus: showStatus.checked, showAssignee: showAssignee.checked },
+      pricingSettings: readPricingForm(),
     });
   });
 

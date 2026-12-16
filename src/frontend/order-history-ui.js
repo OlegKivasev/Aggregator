@@ -9,6 +9,7 @@ import {
   prepareHistoryOrderEntry,
 } from "./order-history-search.js?v=history-search-1";
 import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
+import { getPricingAccess } from "./pricing-access.js";
 
 const INITIAL_RENDER_BATCH = 60;
 const LOAD_MORE_BATCH = 60;
@@ -680,6 +681,7 @@ export function bootstrapOrderHistory() {
     statusTabs.append(button);
   }
   toggle.addEventListener("click", () => {
+    if (!getPricingAccess().canViewOrderHistory) return;
     showFilters(); document.body.append(dialog); dialog.showModal();
     if (!checkingCancellations) scanCancellations();
     load();
@@ -781,10 +783,26 @@ export function bootstrapOrderHistory() {
     applyFilters();
   });
   const checkBackgroundCancellations = () => {
+    if (!getPricingAccess().canViewOrderHistory) return;
     if (dialog.open || document.hidden || Date.now() - lastCancellationScan < 60_000) return;
     scanCancellations();
   };
+  const syncAccess = () => {
+    const allowed = getPricingAccess().canViewOrderHistory;
+    toggle.hidden = !allowed;
+    if (!allowed) {
+      if (dialog.open) dialog.close();
+      abortLoads();
+      cancellationController?.abort();
+      acknowledgmentController?.abort();
+      checkingCancellations = false;
+      return;
+    }
+    checkBackgroundCancellations();
+  };
+  document.addEventListener("aggregator-auth-ready", syncAccess);
   window.addEventListener("focus", checkBackgroundCancellations);
   document.addEventListener("visibilitychange", checkBackgroundCancellations);
-  checkBackgroundCancellations();
+  const waitForAuth = Boolean(document.querySelector("#auth-screen")) && !window.aggregatorAuthState?.ready;
+  if (!waitForAuth) syncAccess();
 }

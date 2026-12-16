@@ -53,7 +53,7 @@ import type { OrderNotificationService } from "../notifications/order-notificati
 import { serveVkNotifications } from "./vk-notifications.ts";
 import { serveOrderNotifications } from "./order-notifications.ts";
 import { serveRosskoOrderSettings, type RosskoOrderSettingsApplication } from "./rossko-order-settings.ts";
-import type { AuthenticatedUser, UserAuthService, UserPermission } from "../auth/user-auth-service.ts";
+import { resolvePricingAccess, type AuthenticatedUser, type UserAuthService, type UserPermission } from "../auth/user-auth-service.ts";
 import { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
@@ -157,8 +157,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/suppliers/sessions") return "markup";
   if (pathname === "/api/ui-preferences/theme") return "admin";
   if (isMutation && (
-    pathname === "/api/cart/order"
-    || pathname === "/api/ui-preferences/markup"
+    pathname === "/api/ui-preferences/markup"
     || pathname === "/api/ui-preferences/supplier-priorities"
     || pathname === "/api/ui-preferences/product-warnings"
     || pathname === "/api/applicability/api-key"
@@ -183,6 +182,65 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/customers" || pathname.startsWith("/api/customers/")) return "customers";
   if (pathname.startsWith("/api/")) return "markup";
   return null;
+}
+
+function authorizePricingFeature(
+  user: AuthenticatedUser | null,
+  url: URL,
+  method = "GET",
+  response: ServerResponse,
+): boolean {
+  if (!user || user.isAdmin) return true;
+  const { pathname } = url;
+  const access = resolvePricingAccess(user);
+  if (
+    (pathname === "/api/cart/order" && method === "POST")
+    || (pathname === "/api/cart/order-options" && (method === "GET" || method === "POST"))
+    || (pathname === "/api/cart/uncertain/resolve" && method === "POST")
+  ) {
+    if (!access.canOrder) {
+      serveJson(response, 403, { message: "Ваша должность не позволяет оформлять заказы у поставщиков." });
+      return false;
+    }
+    return true;
+  }
+  if (pathname === "/api/cart" || pathname.startsWith("/api/cart/")) {
+    if (!access.canUseCart) {
+      serveJson(response, 403, { message: "Ваша должность не позволяет работать с корзиной." });
+      return false;
+    }
+    return true;
+  }
+  if (
+    /^\/api\/order-history\/(part-kom|armtek|forum-auto|rossko|autopiter)$/.test(pathname)
+    || pathname === "/api/order-cancellations"
+    || pathname === "/api/order-cancellations/seen"
+  ) {
+    if (!access.canViewOrderHistory) {
+      serveJson(response, 403, { message: "Ваша должность не позволяет просматривать историю заказов." });
+      return false;
+    }
+    return true;
+  }
+  if (pathname === "/api/notifications/orders" || pathname === "/api/notifications/orders/seen") {
+    if (!access.canViewOrderNotifications) {
+      serveJson(response, 403, { message: "Ваша должность не позволяет просматривать уведомления о заказах." });
+      return false;
+    }
+    return true;
+  }
+  if (pathname === "/api/garage" || pathname.startsWith("/api/garage/")) {
+    if (!access.canUseGarage) {
+      serveJson(response, 403, { message: "Ваша должность не позволяет использовать гараж." });
+      return false;
+    }
+    if (/^\/api\/garage\/vehicles\/[0-9a-f-]{36}\/cart-offers$/.test(pathname) && !access.canUseCart) {
+      serveJson(response, 403, { message: "Ваша должность не позволяет работать с корзиной." });
+      return false;
+    }
+    return true;
+  }
+  return true;
 }
 
 function serveAuthorizationError(
@@ -347,6 +405,7 @@ export function createAggregatorServer({
       if (apiRequest && !integrationRequest && !publicThemeRead) {
         authenticatedUser = auth.authorize(request, response, requiredPermission(url, request.method));
         if (!authenticatedUser && auth.enabled) return;
+        if (auth.enabled && !authorizePricingFeature(authenticatedUser, url, request.method, response)) return;
       }
     }
 

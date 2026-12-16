@@ -5,7 +5,17 @@ import { dirname } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readJsonBody, RequestBodyError } from "../http/request-body.ts";
 import { serveJson } from "../http/responses.ts";
-import { parsePositionId, storedRepairSettings, UserPositionStore, type RepairPositionSettings, type RepairVisibility } from "./user-position-store.ts";
+import {
+  DEFAULT_EMPLOYEE_PRICING_SETTINGS,
+  FULL_PRICING_SETTINGS,
+  parsePositionId,
+  storedPricingSettings,
+  storedRepairSettings,
+  UserPositionStore,
+  type PricingPositionSettings,
+  type RepairPositionSettings,
+  type RepairVisibility,
+} from "./user-position-store.ts";
 
 const scryptParams = { N: 16_384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
 const dummySalt = randomBytes(16);
@@ -34,7 +44,23 @@ export interface AuthenticatedUser {
   canChangeRepairStatus?: true;
   canAddOrderDrafts?: true;
   repairSettings?: RepairPositionSettings;
+  pricingSettings?: PricingPositionSettings;
   oneCUser?: { id: string; name: string };
+}
+
+export function resolvePricingAccess(user: AuthenticatedUser | null | undefined): PricingPositionSettings {
+  if (!user || user.isAdmin) return FULL_PRICING_SETTINGS;
+  const settings = user.pricingSettings;
+  if (!settings) return DEFAULT_EMPLOYEE_PRICING_SETTINGS;
+  const canUseCart = settings.canUseCart === true;
+  return {
+    canUseCart,
+    canOrder: canUseCart && settings.canOrder === true,
+    canViewOrderHistory: settings.canViewOrderHistory === true,
+    canViewOrderNotifications: settings.canViewOrderNotifications === true,
+    canUseSearchHistory: settings.canUseSearchHistory === true,
+    canUseGarage: settings.canUseGarage === true,
+  };
 }
 export interface UserInput {
   fio: string;
@@ -199,6 +225,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
       ...(row.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
       ...(row.can_add_order_drafts === 1 ? { canAddOrderDrafts: true } : {}),
       ...storedRepairSettings(row.repair_settings),
+      ...storedPricingSettings(row.pricing_settings),
     } : {}),
     ...(oneCUser ? { oneCUser } : {}),
     passwordHash: row.password_hash,
@@ -273,7 +300,7 @@ export class UserAuthService {
       throw error;
     }
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
-      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings
+      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);

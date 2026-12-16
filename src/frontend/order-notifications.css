@@ -8,7 +8,7 @@
 @media (prefers-reduced-motion: reduce) { .order-notifications-trigger.has-cancellations { animation: none; } }
 .order-notifications-count { position: absolute; top: -4px; right: -5px; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid #fff; border-radius: 12px; background: #d92d20; color: #fff; font-size: 10px; font-weight: 800; line-height: 1; }
 .order-notifications-panel { position: fixed; z-index: 1000; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: #fff; color: var(--ink); box-shadow: 0 12px 40px rgba(25,40,60,.16); font-size: 12px; }
-.order-notifications-panel[hidden], .order-notifications-panel [hidden], .order-notifications-count[hidden] { display: none !important; }
+.order-notifications-trigger[hidden], .order-notifications-panel[hidden], .order-notifications-panel [hidden], .order-notifications-count[hidden] { display: none !important; }
 .order-notifications-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 18px 14px; }
 .order-notifications-panel h2 { margin: 0; color: var(--ink); font-size: 18px; font-weight: 800; }
 .order-notifications-close { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: var(--muted); font: inherit; font-size: 21px; cursor: pointer; }

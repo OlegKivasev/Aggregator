@@ -34,6 +34,7 @@ import {
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
 } from "./payment-documents-ui.js?v=pay-3";
+import { getPricingAccess } from "./pricing-access.js";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
@@ -241,6 +242,7 @@ const FORM_ITEMS = {
     keywords: "корзина заказ оформить поставщик",
     isAction: true,
     isAvailable: () => {
+      if (!getPricingAccess().canUseCart) return false;
       const btn = document.getElementById("cart-toggle");
       return Boolean(btn && !btn.hidden);
     },
@@ -254,6 +256,11 @@ const FORM_ITEMS = {
     icon: "history",
     keywords: "история заказов отмены сверка поставщики",
     isAction: true,
+    isAvailable: () => {
+      if (!getPricingAccess().canViewOrderHistory) return false;
+      const btn = document.getElementById("history-toggle");
+      return Boolean(btn && !btn.hidden);
+    },
     run: () => document.getElementById("history-toggle")?.click(),
   },
   "fn:nomenclature": {

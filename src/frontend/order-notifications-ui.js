@@ -1,3 +1,13 @@
+const canViewOrderNotifications = () => {
+  const authState = typeof window !== "undefined" ? window.aggregatorAuthState : undefined;
+  if (!authState) return true;
+  const user = authState.user;
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  if (!Array.isArray(user.permissions) || !user.permissions.includes("markup")) return false;
+  return user.pricingSettings ? user.pricingSettings.canViewOrderNotifications === true : true;
+};
+
 const supplierNames = { armtek: "Armtek", "part-kom": "PartKOM", "forum-auto": "Forum Auto", rossko: "Rossko", autopiter: "Автопитер" };
 
 const labels = { new: "Новый заказ", cancelled: "Отменено", received: "Получено", missing: "Проверьте заказ" };
@@ -175,9 +185,10 @@ export function bootstrapOrderNotifications() {
   let forbidden = false;
   const schedule = () => {
     clearTimeout(timer);
-    if (!document.hidden && !forbidden) timer = setTimeout(() => void request(), 30_000);
+    if (!document.hidden && !forbidden && canViewOrderNotifications()) timer = setTimeout(() => void request(), 30_000);
   };
   const request = async ({ before = null, priority = null, seen = null, fresh = false } = {}) => {
+    if (!canViewOrderNotifications()) return;
     if (pending) { if (fresh) refreshRequested = true; else if (before !== null) moreRequested = true; return; }
     pending = true; updateBadge(); more.disabled = true;
     controller = new AbortController(); const active = controller;
@@ -224,6 +235,7 @@ export function bootstrapOrderNotifications() {
     }
   };
   trigger.addEventListener("click", () => {
+    if (!canViewOrderNotifications()) return;
     if (!panel.hidden) { close(); return; }
     prioritized.clear();
     for (const entry of entries.values()) if (!entry.read && entry.kind === "cancelled") prioritized.add(entry.id);
@@ -238,14 +250,28 @@ export function bootstrapOrderNotifications() {
   document.addEventListener("keydown", (event) => {
     if (!panel.hidden && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
   });
+  const syncAccess = () => {
+    const allowed = canViewOrderNotifications();
+    trigger.hidden = !allowed;
+    if (!allowed) {
+      close(false);
+      clearTimeout(timer);
+      controller?.abort();
+      return;
+    }
+    forbidden = false;
+    void request();
+  };
+  document.addEventListener("aggregator-auth-ready", syncAccess);
   document.addEventListener("visibilitychange", () => {
     observeVisible();
-    if (document.hidden) { clearTimeout(timer); controller?.abort(); } else void request();
+    if (document.hidden || !canViewOrderNotifications()) { clearTimeout(timer); controller?.abort(); } else void request();
   });
   window.addEventListener("resize", position);
   window.addEventListener("pagehide", () => { visibilityObserver.disconnect(); clearTimeout(timer); controller?.abort(); });
-  window.addEventListener("pageshow", () => { observeVisible(); void request(); });
-  void request();
+  window.addEventListener("pageshow", () => { observeVisible(); if (canViewOrderNotifications()) void request(); });
+  const waitForAuth = Boolean(document.querySelector("#auth-screen")) && !window.aggregatorAuthState?.ready;
+  if (!waitForAuth) syncAccess();
 }
 
 if (typeof document !== "undefined") bootstrapOrderNotifications();

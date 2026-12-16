@@ -5,6 +5,7 @@ import { setupTableColumnSettings } from "./table-column-settings-ui.js";
 import { garageDeliveryWarning, garageCartWarning } from "./garage-offer-presentation.js";
 import { hasOfferDeliveryWarning } from "./order-notices.js";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
+import { getPricingAccess } from "./pricing-access.js";
 
 const api = async (path, options = {}, allowConflict = false) => {
   const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
@@ -1369,7 +1370,7 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
     if (!itemMenu.hidden && !itemMenu.contains(event.target)) hideItemMenu();
     if (!groupContextMenu.hidden && !groupContextMenu.contains(event.target)) hideGroupContextMenu();
     const button = event.target.closest(".garage-offer-button");
-    if (button) openAdd(button.dataset.garageOfferId, null, button.dataset.garageOfferQuantity);
+    if (button && getPricingAccess().canUseGarage) openAdd(button.dataset.garageOfferId, null, button.dataset.garageOfferQuantity);
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !contextMenu.hidden) hideContextMenu(true);
@@ -1378,19 +1379,39 @@ export const bootstrapGarage = ({ getMarkupPercent, startSearch, addToCart, onVi
   });
   window.addEventListener("resize", () => { hideContextMenu(true); hideItemMenu(true); hideGroupContextMenu(true); });
   window.addEventListener("scroll", () => { hideContextMenu(true); hideItemMenu(true); hideGroupContextMenu(true); }, true);
-  document.addEventListener("dragstart", (event) => { const button = event.target.closest(".garage-offer-button"); if (button?.dataset.garageOfferId) { event.dataTransfer.effectAllowed = "copy"; event.dataTransfer.setData("application/x-garage-offer", button.dataset.garageOfferId); event.dataTransfer.setData("application/x-garage-offer-quantity", button.dataset.garageOfferQuantity ?? ""); setSidebarOpen(true); } });
+  document.addEventListener("dragstart", (event) => { const button = event.target.closest(".garage-offer-button"); if (button?.dataset.garageOfferId && getPricingAccess().canUseGarage) { event.dataTransfer.effectAllowed = "copy"; event.dataTransfer.setData("application/x-garage-offer", button.dataset.garageOfferId); event.dataTransfer.setData("application/x-garage-offer-quantity", button.dataset.garageOfferQuantity ?? ""); setSidebarOpen(true); } });
   restoreSidebarWidth();
   restoreFiltersSidebarWidth();
   restoreGroupsSidebarWidth();
-  loadVehicles().then(async () => {
-    const vehicleId = restoreSelectedVehicle();
-    if (!vehicleId) return;
-    if (!vehicles.some((vehicle) => vehicle.id === vehicleId)) {
-      clearSelectedVehicle();
+  let garageInitialized = false;
+  const initGarageVehicles = () => {
+    if (garageInitialized || !getPricingAccess().canUseGarage) return;
+    garageInitialized = true;
+    loadVehicles().then(async () => {
+      const vehicleId = restoreSelectedVehicle();
+      if (!vehicleId) return;
+      if (!vehicles.some((vehicle) => vehicle.id === vehicleId)) {
+        clearSelectedVehicle();
+        return;
+      }
+      await showVehicle(vehicleId, true);
+    }).catch((error) => setStatus(error.message));
+  };
+  const syncGarageAccess = () => {
+    const access = getPricingAccess();
+    toggle.hidden = !access.canUseGarage;
+    addAllToCart.hidden = !access.canUseCart;
+    if (!access.canUseGarage) {
+      setSidebarOpen(false);
+      if (!garageWorkspace.hidden) showSearch();
+      if (modal.open) closeModal();
       return;
     }
-    await showVehicle(vehicleId, true);
-  }).catch((error) => setStatus(error.message));
+    initGarageVehicles();
+  };
+  document.addEventListener("aggregator-auth-ready", syncGarageAccess);
+  const waitForAuth = Boolean(document.querySelector("#auth-screen")) && !window.aggregatorAuthState?.ready;
+  if (!waitForAuth) syncGarageAccess();
   setupTableColumnSettings({
     table: garageTable,
     columnAttribute: "data-garage-column",

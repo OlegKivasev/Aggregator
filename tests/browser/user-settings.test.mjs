@@ -29,6 +29,7 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(sourceStatuses.status, 200);
     browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    await context.addInitScript(() => { localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"); });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -107,12 +108,14 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await positions.getByRole("button", { name: "Новая должность" }).click();
     assert.equal(await positions.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
     await positions.getByRole("textbox", { name: "Название" }).fill("Механик");
+    await positions.getByRole("tab", { name: /Заказ-наряды/ }).click();
     await positions.getByRole("checkbox", { name: "Скрывать артикул" }).check();
     await positions.getByRole("checkbox", { name: "Скрывать бренд" }).check();
     await positions.getByRole("button", { name: "Сохранить" }).click();
-    await positions.getByText("Артикул скрыт · Бренд скрыт").waitFor();
+    await positions.getByText(/Артикул скрыт · Бренд скрыт/).waitFor();
     await positions.getByRole("button", { name: "Изменить должность Механик" }).click();
     await positions.getByRole("textbox", { name: "Название" }).fill("Мастер цеха");
+    await positions.getByRole("tab", { name: /Заказ-наряды/ }).click();
     const allOpen = positions.getByRole("checkbox", { name: "Показывать наряды всех ответственных" });
     const showStatus = positions.getByRole("checkbox", { name: "Показывать статус" });
     const showAssignee = positions.getByRole("checkbox", { name: "Показывать исполнителя" });
@@ -122,8 +125,9 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await showAssignee.check();
     await draftStatus.check();
     await positions.getByRole("button", { name: "Сохранить" }).click();
-    await positions.getByText("Все ответственные · Отложен до согласования · Артикул скрыт · Бренд скрыт").waitFor();
+    await positions.getByText(/Все ответственные · Отложен до согласования · Артикул скрыт · Бренд скрыт/).waitFor();
     await positions.getByRole("button", { name: "Изменить должность Мастер цеха" }).click();
+    await positions.getByRole("tab", { name: /Заказ-наряды/ }).click();
     assert.equal(await allOpen.isChecked(), true);
     assert.equal(await showStatus.isChecked(), false);
     assert.equal(await showAssignee.isChecked(), true);

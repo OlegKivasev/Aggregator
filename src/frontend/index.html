@@ -14,9 +14,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=stock-analogs-1" />
+    <link rel="stylesheet" href="/styles.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/product-card.css?v=stock-analogs-2" />
-    <link rel="stylesheet" href="/order-notifications.css?v=ui-polish-1" />
+    <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-41" />
     <link rel="stylesheet" href="/repair-order.css?v=ui-fixes-20261214" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
@@ -2349,43 +2349,159 @@
       </form>
     </dialog>
 
-    <dialog class="user-create-dialog" id="user-positions-dialog" aria-labelledby="user-positions-title">
-      <header class="user-create-dialog__header">
-        <h2 id="user-positions-title">Должности</h2>
+    <dialog class="user-create-dialog user-positions-dialog" id="user-positions-dialog" aria-labelledby="user-positions-title">
+      <header class="user-positions-dialog__header">
+        <div class="user-positions-dialog__heading">
+          <h2 id="user-positions-title">Должности</h2>
+          <p class="user-positions-dialog__subtitle" id="user-positions-subtitle">Функционал и ограничения сотрудников по каждому разделу</p>
+        </div>
         <button class="btn btn-light settings-close" type="button" id="user-positions-close" aria-label="Закрыть должности">×</button>
       </header>
       <div id="user-positions-directory" class="user-positions-directory">
-        <button class="btn btn-primary users-settings__create" id="user-positions-add" type="button">Новая должность</button>
+        <div class="user-positions-directory__bar">
+          <p class="settings-drawer__hint">Доступ к самим разделам задаётся в карточке сотрудника, а должность управляет функциями внутри каждого раздела.</p>
+          <button class="btn btn-primary users-settings__create" id="user-positions-add" type="button">Новая должность</button>
+        </div>
         <ul id="user-positions-list" class="user-positions-list"></ul>
-        <p id="user-positions-empty" class="settings-drawer__hint" hidden>Должностей пока нет.</p>
+        <p id="user-positions-empty" class="settings-drawer__hint user-positions-empty" hidden>Должностей пока нет. Создайте первую должность, чтобы задать права по разделам.</p>
       </div>
-      <form id="user-positions-form" class="auth-form" hidden>
-        <label class="field"><span>Название</span><input name="name" type="text" maxlength="100" autocomplete="off" required></label>
-        <fieldset class="supplier-options__list">
-          <legend>Список заказ-нарядов</legend>
-          <label><input name="showAllOpenRepairs" type="checkbox"><span>Показывать наряды всех ответственных</span></label>
-          <label><input name="canChangeRepairStatus" type="checkbox"><span>Менять статус («В работе», «Готов к проверке», «Готов к отправке»)</span></label>
-          <p class="settings-drawer__hint">Доступно, если сотруднику назначен пользователь 1С.</p>
-          <label><input name="canAddOrderDrafts" type="checkbox"><span>Добавлять черновики товаров и работ в незавершённые заказы</span></label>
-          <p class="settings-drawer__hint">Позволяет добавлять и удалять черновики в незавершённых заказ-нарядах и заказах покупателя; подтверждает и проводит их администратор.</p>
-          <label><input name="showStatus" type="checkbox"><span>Показывать статус</span></label>
-          <label><input name="showAssignee" type="checkbox"><span>Показывать исполнителя</span></label>
-        </fieldset>
-        <fieldset class="supplier-options__list">
-          <legend>Статусы заказ-нарядов</legend>
-          <p class="panel__meta" id="user-position-status-note" role="status"></p>
-          <div class="user-position-statuses" id="user-position-statuses"></div>
-        </fieldset>
-        <fieldset class="supplier-options__list">
-          <legend>Товары в заказ-нарядах</legend>
-          <label><input name="hideArticle" type="checkbox"><span>Скрывать артикул</span></label>
-          <label><input name="hideBrand" type="checkbox"><span>Скрывать бренд</span></label>
-        </fieldset>
-        <div class="auth-actions user-create-dialog__actions">
+      <form id="user-positions-form" class="user-positions-form" hidden>
+        <div class="user-positions-form__top">
+          <label class="field user-positions-form__name">
+            <span>Название</span>
+            <input name="name" type="text" maxlength="100" autocomplete="off" placeholder="Например: Менеджер по подбору" required>
+          </label>
+        </div>
+        <div class="user-positions-workspace">
+          <nav class="user-positions-nav" id="user-positions-nav" role="tablist" aria-label="Разделы должности">
+            <button type="button" class="user-positions-nav__item" role="tab" id="user-position-tab-pricing" data-position-section="pricing" aria-controls="user-position-panel-pricing" aria-selected="true">
+              <svg class="user-positions-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5" /><path d="m13.5 13.5 3.25 3.25M7 9h4M9 7v4" /></svg>
+              <span class="user-positions-nav__label">Проценка</span>
+              <span class="user-positions-nav__badge" id="user-position-badge-pricing">Без заказа</span>
+            </button>
+            <button type="button" class="user-positions-nav__item" role="tab" id="user-position-tab-repairs" data-position-section="repairs" aria-controls="user-position-panel-repairs" aria-selected="false">
+              <svg class="user-positions-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M12.8 4.4a3.4 3.4 0 0 0-4.4 4.4l-4.6 4.6a1.4 1.4 0 0 0 2 2l4.6-4.6a3.4 3.4 0 0 0 4.4-4.4l-1.9 1.9-2-2 1.9-1.9Z" /></svg>
+              <span class="user-positions-nav__label">Заказ-наряды</span>
+              <span class="user-positions-nav__badge" id="user-position-badge-repairs">Базовые</span>
+            </button>
+            <p class="user-positions-nav__note">Права на открытие разделов выдаются в карточке пользователя. Настройки должности применяются к открытым ему разделам.</p>
+          </nav>
+
+          <div class="user-positions-panels">
+            <section class="user-positions-panel" id="user-position-panel-pricing" role="tabpanel" aria-labelledby="user-position-tab-pricing" data-position-panel="pricing">
+              <div class="pos-section-head">
+                <div>
+                  <h3>Проценка</h3>
+                  <p>Поиск запчастей и аналогов доступен всегда при открытой вкладке «Проценка». Ниже настраиваются корзина, оформление заказов, истории и гараж.</p>
+                </div>
+                <span class="pos-custom-badge" id="user-position-pricing-custom" hidden>Индивидуально</span>
+              </div>
+
+              <div class="pos-presets" role="group" aria-label="Быстрый режим проценки">
+                <button type="button" class="pos-preset" data-pricing-preset="search_only" aria-pressed="false">
+                  <span class="pos-preset__title">Только поиск</span>
+                  <span class="pos-preset__desc">Цены и аналоги без корзины, историй и гаража</span>
+                </button>
+                <button type="button" class="pos-preset" data-pricing-preset="full_no_order" aria-pressed="true">
+                  <span class="pos-preset__title">Полная без заказа</span>
+                  <span class="pos-preset__desc">Корзина, истории, уведомления и гараж без отправки заказов</span>
+                </button>
+                <button type="button" class="pos-preset" data-pricing-preset="full_with_order" aria-pressed="false">
+                  <span class="pos-preset__title">Полная с заказом</span>
+                  <span class="pos-preset__desc">Весь функционал проценки, включая оформление заказов</span>
+                </button>
+              </div>
+
+              <fieldset class="pos-card">
+                <legend>Корзина и заказы поставщикам</legend>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="pricingCanUseCart" type="checkbox"><span>Корзина</span></label>
+                  <p class="pos-toggle__desc">Добавление предложений в корзину, просмотр, изменение количества и работа со вкладками корзины.</p>
+                </div>
+                <div class="pos-toggle pos-toggle--nested" id="user-position-order-row">
+                  <label class="pos-toggle__label"><input name="pricingCanOrder" type="checkbox"><span>Оформление заказов у поставщиков</span></label>
+                  <p class="pos-toggle__desc" id="user-position-order-hint">Отправка реальных заказов поставщикам из корзины и сверка спорных позиций.</p>
+                </div>
+              </fieldset>
+
+              <fieldset class="pos-card">
+                <legend>Истории и уведомления</legend>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="pricingCanViewOrderHistory" type="checkbox"><span>История заказов</span></label>
+                  <p class="pos-toggle__desc">Просмотр истории заказов у всех поставщиков и уведомлений об отменах.</p>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="pricingCanViewOrderNotifications" type="checkbox"><span>Уведомления о заказах</span></label>
+                  <p class="pos-toggle__desc">Лента событий о новых, полученных и отменённых заказах (колокольчик в верхней панели).</p>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="pricingCanUseSearchHistory" type="checkbox"><span>История поиска</span></label>
+                  <p class="pos-toggle__desc">Сохранение и выпадающие подсказки ранее введённых артикулов в строке проценки.</p>
+                </div>
+              </fieldset>
+
+              <fieldset class="pos-card">
+                <legend>Подборки</legend>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="pricingCanUseGarage" type="checkbox"><span>Гараж</span></label>
+                  <p class="pos-toggle__desc">Боковая панель автомобилей, сохранённые списки запчастей и их актуализация.</p>
+                </div>
+              </fieldset>
+            </section>
+
+            <section class="user-positions-panel" id="user-position-panel-repairs" role="tabpanel" aria-labelledby="user-position-tab-repairs" data-position-panel="repairs" hidden>
+              <div class="pos-section-head">
+                <div>
+                  <h3>Заказ-наряды</h3>
+                  <p>Видимость нарядов других ответственных, смена статусов, черновики и скрытие реквизитов товаров.</p>
+                </div>
+              </div>
+
+              <fieldset class="pos-card">
+                <legend>Список и действия</legend>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="showAllOpenRepairs" type="checkbox"><span>Показывать наряды всех ответственных</span></label>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="canChangeRepairStatus" type="checkbox"><span>Менять статус («В работе», «Готов к проверке», «Готов к отправке»)</span></label>
+                  <p class="pos-toggle__desc">Доступно, если сотруднику назначен пользователь 1С.</p>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="canAddOrderDrafts" type="checkbox"><span>Добавлять черновики товаров и работ в незавершённые заказы</span></label>
+                  <p class="pos-toggle__desc">Позволяет добавлять и удалять черновики в незавершённых заказ-нарядах и заказах покупателя; подтверждает и проводит их администратор.</p>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="showStatus" type="checkbox"><span>Показывать статус</span></label>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="showAssignee" type="checkbox"><span>Показывать исполнителя</span></label>
+                </div>
+              </fieldset>
+
+              <fieldset class="pos-card">
+                <legend>Статусы заказ-нарядов</legend>
+                <p class="pos-toggle__desc" id="user-position-status-note" role="status"></p>
+                <div class="user-position-statuses" id="user-position-statuses"></div>
+              </fieldset>
+
+              <fieldset class="pos-card">
+                <legend>Товары в заказ-нарядах</legend>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="hideArticle" type="checkbox"><span>Скрывать артикул</span></label>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="hideBrand" type="checkbox"><span>Скрывать бренд</span></label>
+                </div>
+                <p class="pos-toggle__desc">Скрытие артикула и бренда также применяется в истории заказов покупателей.</p>
+              </fieldset>
+            </section>
+          </div>
+        </div>
+        <footer class="user-positions-form__footer">
           <button class="btn btn-light user-positions-delete" id="user-positions-delete" type="button" hidden>Удалить</button>
           <button class="btn btn-light" id="user-positions-back" type="button">Назад</button>
           <button class="btn btn-primary" type="submit">Сохранить</button>
-        </div>
+        </footer>
       </form>
       <p class="auth-feedback" id="user-positions-feedback" role="status" aria-live="polite"></p>
     </dialog>
@@ -2745,7 +2861,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=bat-2"></script>
+    <script type="module" src="/auth-ui.js?v=positions-sections-1"></script>
     <dialog class="autopiter-return-dialog" id="autopiter-return-dialog" aria-labelledby="autopiter-return-dialog-title">
       <div class="autopiter-return-dialog__header">
         <div>
@@ -2804,10 +2920,10 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
     </dialog>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
-    <script type="module" src="/app.js?v=order-edit-1"></script>
+    <script type="module" src="/app.js?v=positions-sections-1"></script>
     <script type="module" src="/applicability.js?v=bat-2"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
-    <script type="module" src="/order-notifications-ui.js"></script>
+    <script type="module" src="/order-notifications-ui.js?v=positions-sections-1"></script>
   </body>
 </html>

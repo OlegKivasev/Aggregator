@@ -204,6 +204,7 @@ test("repairs split legal/individual with fast switcher, and senior mechanic wit
     await page.locator("#user-positions-open").click();
     const posDialog = page.locator("#user-positions-dialog");
     await posDialog.getByRole("button", { name: "Изменить должность Старший механик" }).click();
+    await posDialog.getByRole("tab", { name: /Заказ-наряды/ }).click();
     await posDialog.getByRole("checkbox", { name: /Менять статус/ }).check();
     await posDialog.getByRole("button", { name: "Сохранить" }).click();
     await posDialog.getByText(/Смена статуса/).waitFor();

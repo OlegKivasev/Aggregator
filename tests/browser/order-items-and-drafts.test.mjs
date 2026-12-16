@@ -611,6 +611,7 @@ test("senior mechanic adds catalog & missing light-red drafts; admin links, conf
     await adminPage.waitForSelector("#user-positions-dialog[open]");
     await adminPage.locator("#user-positions-dialog").getByRole("button", { name: "Новая должность" }).click();
     await adminPage.fill('#user-positions-form input[name="name"]', "Старший механик");
+    await adminPage.click("#user-position-tab-repairs");
     await adminPage.check('#user-positions-form input[name="canAddOrderDrafts"]');
     await adminPage.click('#user-positions-form button[type="submit"]');
     await adminPage.waitForFunction(() => document.querySelector("#user-positions-list")?.textContent?.includes("Черновики в заказах"));

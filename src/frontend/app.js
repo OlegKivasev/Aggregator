@@ -18,8 +18,9 @@ import { compactStockText } from "./pricing-stock-key.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=history-search-1";
-import { bootstrapOrderHistory } from "./order-history-ui.js?v=history-search-2";
+import { getPricingAccess } from "./pricing-access.js";
+import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=positions-sections-1";
+import { bootstrapOrderHistory } from "./order-history-ui.js?v=positions-sections-1";
 import { hasOfferDeliveryWarning } from "./order-notices.js";
 import { readArticleVariants, articleVariantNotice } from "./article-search-notice.js";
 import { deliveryCalendarDay, isOfferDueSoon } from "./delivery-dates.js";
@@ -31,7 +32,7 @@ import { isPartKomReturnableVisible } from "./partkom-return-settings.js";
 import { isAutopiterReturnableVisible } from "./autopiter-return-settings.js";
 import { isForumAutoReturnableVisible } from "./forum-auto-return-settings.js";
 import { isArmtekReturnableVisible } from "./armtek-return-settings.js";
-import { bootstrapGarage } from "./garage-ui.js?v=cart-actions-1";
+import { bootstrapGarage } from "./garage-ui.js?v=positions-sections-1";
 import { calculateMarkupPrice, markupPercentForPrice, restoreMarkupSettings, showPurchasePrice, validateMarkupRules } from "./markup-settings.js";
 import { bootstrapMarkupSettings } from "./markup-settings-ui.js";
 import { bootstrapRosskoOrderSettings } from "./rossko-order-settings.js";
@@ -3299,10 +3300,19 @@ cancelSearchButton.addEventListener("click", () => {
   saveSearchState();
 });
 
-const searchHistory = setupSearchHistory({ input: articleInput, form, kind: "pricing", onSelect: () => {
-  updateArticleAlphabetNotice();
-  saveSearchState();
-} });
+const searchHistory = setupSearchHistory({
+  input: articleInput,
+  form,
+  kind: "pricing",
+  isEnabled: () => getPricingAccess().canUseSearchHistory,
+  onSelect: () => {
+    updateArticleAlphabetNotice();
+    saveSearchState();
+  },
+});
+document.addEventListener("aggregator-auth-ready", () => {
+  if (!getPricingAccess().canUseSearchHistory) searchHistory.close?.();
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
