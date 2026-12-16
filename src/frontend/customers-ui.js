@@ -6,6 +6,7 @@ import {
   formatShortDocDate,
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-14";
+import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-1";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -47,6 +48,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
 
   // List view elements
   const listView = section.querySelector("#customers-list-view");
+  const pcMount = section.querySelector("#customers-pc-mount");
   const countBadge = section.querySelector("#customers-total-count");
   const refreshBtn = section.querySelector("#customers-refresh-btn");
   const clientTypeButtons = [...section.querySelectorAll("[data-customer-type]")];
@@ -132,11 +134,14 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     },
   });
 
+  let lastListFeedback = { message: "", tone: "info" };
   const setListFeedback = (message, tone = "info") => {
+    lastListFeedback = { message: message || "", tone: tone || "info" };
     listFeedback.textContent = message || "";
     listFeedback.hidden = !message;
     if (tone) listFeedback.dataset.tone = tone;
     else delete listFeedback.dataset.tone;
+    pcList?.render();
   };
 
   const setDetailFeedback = (message, tone = "info") => {
@@ -147,6 +152,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   };
 
   const syncMode = () => {
+    section.classList.toggle("dg-customers-list-active", mode === "list");
     listView.hidden = mode !== "list";
     detailView.hidden = mode === "list";
     cardSection.hidden = mode !== "detail";
@@ -170,6 +176,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
   };
 
+  let pcList = null;
   let selectedListCustomerId = "";
   const syncCustomerSelection = () => {
     for (const li of rowsBody.children) {
@@ -182,7 +189,12 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   const isDesktopListMode = () => document.documentElement.classList.contains("desktop-workspace");
   attachPcListKeyboardNav({
     isActive: () => mode === "list" && section.isConnected && !section.hidden && !section.closest("[hidden]") && listItems.length > 0,
+    openOnF2: true,
     moveSelection: (dir) => {
+      if (isDesktopListMode() && pcList) {
+        pcList.moveSelection(dir);
+        return;
+      }
       if (!listItems.length) return;
       const curIdx = listItems.findIndex((it) => it.id === selectedListCustomerId);
       let nextIdx = 0;
@@ -198,7 +210,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       targetBtn?.focus({ preventScroll: true });
     },
     openSelected: () => {
-      const found = listItems.find((it) => it.id === selectedListCustomerId);
+      const targetId = isDesktopListMode() && pcList ? pcList.getSelectedId() : selectedListCustomerId;
+      const found = listItems.find((it) => it.id === targetId);
       if (!found) return false;
       openCustomer(found.id, { fallbackName: found.name });
       return true;
@@ -267,6 +280,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     moreBtn.hidden = !listHasMore;
     moreWrap.hidden = !listHasMore;
+    pcList?.render();
     scheduleListAutoLoadCheck();
   };
 
@@ -283,6 +297,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     if (listLoadingEl) listLoadingEl.hidden = false;
     setListFeedback("");
+    pcList?.render();
   };
 
   const maybeAutoLoadList = () => {
@@ -366,6 +381,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       moreBtn.disabled = false;
       moreBtn.textContent = "Показать ещё";
       moreWrap.hidden = !listHasMore || !listItems.length;
+      pcList?.render();
       if (listHasMore && !listAutoLoadPaused && listItems.length) scheduleListAutoLoadCheck();
     }
   };
@@ -681,21 +697,34 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     void loadCard(customerId);
   };
 
-  // Wire up list events
-  clientTypeButtons.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const next = btn.dataset.customerType;
-      if (!next || next === listClientType) return;
-      listClientType = next;
-      clientTypeButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.customerType === next)));
-      void loadList();
-    });
-  });
+  const applyClientType = (next) => {
+    if (!next || next === listClientType) return;
+    listClientType = next;
+    clientTypeButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.customerType === next)));
+    pcList?.syncFilters();
+    void loadList();
+  };
 
-  searchInput.addEventListener("input", () => {
-    listQuery = searchInput.value.trim();
-    searchClear.hidden = !searchInput.value;
+  const applyIncludeInactive = (checked) => {
+    const next = Boolean(checked);
+    if (next === listIncludeInactive) return;
+    listIncludeInactive = next;
+    includeInactiveCheck.checked = next;
+    pcList?.syncFilters();
+    void loadList();
+  };
+
+  const applySearchValue = (rawVal, { immediate = false } = {}) => {
+    const raw = String(rawVal || "");
+    if (searchInput.value !== raw) searchInput.value = raw;
+    listQuery = raw.trim();
+    searchClear.hidden = !raw;
     clearTimeout(searchDebounce);
+    searchDebounce = null;
+    if (immediate) {
+      void loadList();
+      return;
+    }
     listController?.abort();
     listController = null;
     listLoading = false;
@@ -704,31 +733,71 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       searchDebounce = null;
       void loadList();
     }, 250);
+  };
+
+  pcList = createCustomersPcList({
+    mountEl: pcMount,
+    getItems: () => listItems,
+    getTotalCount: () => listTotalCount,
+    getHasMore: () => listHasMore,
+    getLoading: () => listLoading || Boolean(searchDebounce),
+    getFeedback: () => lastListFeedback,
+    getClientType: () => listClientType,
+    setClientType: applyClientType,
+    getIncludeInactive: () => listIncludeInactive,
+    setIncludeInactive: applyIncludeInactive,
+    getSearchValue: () => searchInput.value,
+    setSearchValue: (val) => applySearchValue(val, { immediate: !val }),
+    onRefresh: () => { void loadList(); },
+    onLoadMore: () => {
+      if (!listHasMore || listLoading || searchDebounce || !listItems.length) return;
+      listAutoLoadPaused = false;
+      void loadList({ append: true });
+    },
+    onOpenCustomer: (item) => {
+      if (!item?.id) return;
+      openCustomer(item.id, { fallbackName: item.name || "" });
+    },
+    onOpenHistory: (item) => {
+      if (!item?.id) return;
+      currentCustomerId = item.id;
+      currentCustomerFallbackName = item.name || "";
+      currentContractId = "";
+      currentContractFallbackName = "";
+      returnContext = null;
+      openHistoryView("", { contractName: "" });
+    },
+  });
+
+  // Wire up list events
+  clientTypeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyClientType(btn.dataset.customerType);
+    });
+  });
+
+  searchInput.addEventListener("input", () => {
+    pcList?.syncSearch(searchInput.value);
+    applySearchValue(searchInput.value);
   });
 
   searchInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
       searchInput.blur();
-      clearTimeout(searchDebounce);
-      searchDebounce = null;
-      listQuery = searchInput.value.trim();
-      void loadList();
+      pcList?.syncSearch(searchInput.value);
+      applySearchValue(searchInput.value, { immediate: true });
     }
   });
 
   searchClear.addEventListener("click", () => {
-    clearTimeout(searchDebounce);
-    searchInput.value = "";
-    listQuery = "";
-    searchClear.hidden = true;
-    void loadList();
+    pcList?.syncSearch("");
+    applySearchValue("", { immediate: true });
     searchInput.focus();
   });
 
   includeInactiveCheck.addEventListener("change", () => {
-    listIncludeInactive = includeInactiveCheck.checked;
-    void loadList();
+    applyIncludeInactive(includeInactiveCheck.checked);
   });
 
   refreshBtn.addEventListener("click", () => { void loadList(); });

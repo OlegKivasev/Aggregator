@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { UserAuthService } from "../../src/backend/auth/user-auth-service.ts";
+import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
+
+const secret = "customers-pc-ui-kit-secret-0123456789";
+
+test("ПК UI Kit форма списка покупателей: Наименование + VIN по умолчанию, сортировка, колонки, клавиатура и ПКМ", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "customers-pc-ui-kit-"));
+  const previous = [process.env.GARAGE_DB_PATH, process.env.ONEC_REPAIRS_INTEGRATION_SECRET];
+  process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = secret;
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", "admin-pass");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+
+  const c1Id = randomUUID();
+  const c2Id = randomUUID();
+  const c3Id = randomUUID();
+  let stopWorker = false;
+  let browser;
+
+  try {
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const post = (path, data, headers = {}) => fetch(`${origin}${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(data),
+    });
+
+    const adminCookie = (await post("/api/auth/login", { fio: "Администратор", password: "admin-pass" }))
+      .headers.get("set-cookie").split(";", 1)[0];
+    const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: adminCookie })).json()).token;
+    const stockHeaders = { Authorization: `Bearer ${token}` };
+
+    const allCustomers = [
+      {
+        id: c1Id, name: "Toyota Camry | А123ВС163", isLegalEntity: false, inactive: false,
+        contactName: "Алексей Иванов", phone: "+7 927 777-88-99",
+        plate: "А123ВС163", vin: "JTNBF4HK003001234", vehicleYear: 2019,
+        inn: "", contractsCount: 1, matchedContracts: [],
+      },
+      {
+        id: c2Id, name: "ООО «Автопарк»", isLegalEntity: true, inactive: false,
+        contactName: "Петр Петров", phone: "+7 927 123-45-67",
+        plate: "", vin: "X96A21R22K0004567", vehicleYear: null,
+        inn: "6312000555", contractsCount: 2, matchedContracts: [],
+      },
+      {
+        id: c3Id, name: "ИП Сидоров (архив)", isLegalEntity: true, inactive: true,
+        contactName: "Иван Сидоров", phone: "+7 927 555-00-11",
+        plate: "К777КК163", vin: "Z8NFEAC11U0009988", vehicleYear: 2021,
+        inn: "631299988877", contractsCount: 0, matchedContracts: [],
+      },
+    ];
+
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=31`, { headers: stockHeaders });
+
+    const workerLoop = (async () => {
+      while (!stopWorker) {
+        try {
+          const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=31`, { headers: stockHeaders });
+          if (!res.ok) continue;
+          const job = (await res.json()).request;
+          if (!job?.options?.customers) continue;
+          const req = job.options.customers;
+          let reply;
+          if (req.view === "list") {
+            const filtered = allCustomers.filter((it) => {
+              if (!req.includeInactive && it.inactive) return false;
+              if (req.clientType === "legal" && !it.isLegalEntity) return false;
+              if (req.clientType === "individual" && it.isLegalEntity) return false;
+              if (req.query) {
+                const q = req.query.toLowerCase();
+                return it.name.toLowerCase().includes(q) || it.vin.toLowerCase().includes(q);
+              }
+              return true;
+            });
+            reply = { view: "list", items: filtered, hasMore: false, offset: 0, limit: 50, totalCount: filtered.length };
+          } else if (req.view === "card") {
+            const found = allCustomers.find((it) => it.id === req.customerId) || allCustomers[0];
+            reply = {
+              view: "card",
+              found: true,
+              customer: {
+                ...found,
+                fullName: found.name,
+                kpp: "",
+                vehicleBrand: "",
+                vehicleModel: "",
+                comment: "",
+              },
+              contracts: [],
+            };
+          } else {
+            reply = { view: "history", scope: "customer", customer: allCustomers[0], goods: [], works: [] };
+          }
+          await post("/api/integration/1c/nomenclature/stock-results", {
+            requestId: job.id,
+            leaseId: job.leaseId,
+            status: "completed",
+            products: [],
+            hasMore: false,
+            customers: reply,
+          }, stockHeaders);
+        } catch { /* ignore shutdown */ }
+      }
+    })();
+
+    browser = await chromium.launch();
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => { console.error("PAGEERROR:", err); pageErrors.push(err.message); });
+    page.on("console", (msg) => { if (msg.type() === "error") console.error("CONSOLE ERROR:", msg.text()); });
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url === "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" && process.env.REPAIRS_BOOTSTRAP_CSS_PATH) {
+        return route.fulfill({ contentType: "text/css", body: await readFile(process.env.REPAIRS_BOOTSTRAP_CSS_PATH) });
+      }
+      return url.startsWith(origin) ? route.continue() : route.abort();
+    });
+
+    await page.request.post(`${origin}/api/auth/login`, { data: { fio: "Администратор", password: "admin-pass" } });
+    await page.goto(origin);
+    await page.waitForSelector("html.desktop-workspace");
+    await page.locator('#dw-sections-nav [data-dw-section-id="sales"]').click();
+    await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:customers"]').click();
+
+    const mount = page.locator("#customers-pc-mount");
+    await mount.locator(".dg-customers-journal").waitFor();
+    try {
+      await mount.getByText("Toyota Camry | А123ВС163").waitFor({ timeout: 5000 });
+    } catch (e) {
+      console.error("MOUNT HTML:", await mount.innerHTML());
+      throw e;
+    }
+    await mount.getByText("ООО «Автопарк»").waitFor();
+
+    // 1. Default columns: ONLY Наименование and VIN, no clipped headers, no overflow
+    const layoutAudit = await page.evaluate(() => {
+      const mountEl = document.querySelector("#customers-pc-mount");
+      const ths = [...mountEl.querySelectorAll("thead th")];
+      const headers = ths.map((th) => {
+        const btn = th.querySelector(".dg-th-sort-btn") || th;
+        return {
+          key: th.dataset.dgCol,
+          text: th.textContent?.trim(),
+          scrollWidth: btn.scrollWidth,
+          clientWidth: btn.clientWidth,
+          clipped: btn.scrollWidth > btn.clientWidth + 1,
+        };
+      });
+      const firstRowCells = [...mountEl.querySelectorAll("tbody tr:first-child td")].map((td) => ({
+        key: td.dataset.dgCol,
+        text: td.textContent?.trim(),
+      }));
+      return {
+        headers,
+        firstRowCells,
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+      };
+    });
+
+    if (process.env.SAVE_TEST_SCREENSHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SAVE_TEST_SCREENSHOTS_DIR, "customers-pc-uikit.png"), fullPage: false });
+    }
+
+    assert.deepEqual(layoutAudit.headers.map((h) => h.key), ["name", "vin"]);
+    assert.deepEqual(layoutAudit.headers.map((h) => h.text), ["Наименование", "VIN"]);
+    assert.ok(layoutAudit.headers.every((h) => !h.clipped), `No column headers should be clipped: ${JSON.stringify(layoutAudit.headers)}`);
+    assert.equal(layoutAudit.overflowX, false, "No horizontal page overflow");
+    assert.equal(layoutAudit.firstRowCells[0].text, "Toyota Camry | А123ВС163");
+    assert.equal(layoutAudit.firstRowCells[1].text, "JTNBF4HK003001234");
+
+    // 2. Sorting by VIN
+    await mount.locator('thead th[data-dg-col="vin"] button.dg-th-sort-btn').click();
+    const firstVinAsc = await mount.locator('tbody tr:first-child td[data-dg-col="vin"]').textContent();
+    assert.equal(firstVinAsc?.trim(), "JTNBF4HK003001234");
+    await mount.locator('thead th[data-dg-col="vin"] button.dg-th-sort-btn').click();
+    const firstVinDesc = await mount.locator('tbody tr:first-child td[data-dg-col="vin"]').textContent();
+    assert.equal(firstVinDesc?.trim(), "X96A21R22K0004567");
+
+    // 3. Single click selects row, keyboard ArrowDown + Enter opens card, Back returns to list
+    await mount.locator("tbody tr").first().click();
+    await mount.locator("tbody tr.is-selected").waitFor();
+    assert.equal(await page.locator("#customers-card-section").isVisible(), false, "Single click only selects row");
+    await page.keyboard.press("Enter");
+    await page.locator("#customers-card-section").waitFor();
+    await page.locator("#customers-back-btn").click();
+    await mount.locator(".dg-customers-journal").waitFor();
+
+    // 4. Column settings: enable Госномер, then reset to default (only Наименование + VIN)
+    await mount.locator('button[aria-label="Порядок колонок"]').click();
+    const colDlg = page.locator("dialog.dg-col-order-dialog");
+    await colDlg.waitFor();
+    await colDlg.locator(".dg-col-order-item", { hasText: "Госномер" }).locator('input[type="checkbox"]').check();
+    await colDlg.getByRole("button", { name: "ОК", exact: true }).click();
+    await mount.locator('thead th[data-dg-col="plate"]').waitFor();
+
+    await mount.locator('button[aria-label="Порядок колонок"]').click();
+    await colDlg.waitFor();
+    await colDlg.getByRole("button", { name: "По умолчанию" }).click();
+    await colDlg.getByRole("button", { name: "ОК", exact: true }).click();
+    assert.equal(await mount.locator('thead th[data-dg-col="plate"]').count(), 0);
+    assert.deepEqual(
+      await mount.locator("thead th").evaluateAll((els) => els.map((e) => e.dataset.dgCol)),
+      ["name", "vin"],
+    );
+
+    // 5. Right-click context menu
+    await mount.locator("tbody tr").first().click({ button: "right" });
+    const ctxMenu = page.locator(".dg-ctx-menu:not([hidden])");
+    await ctxMenu.waitFor();
+    await ctxMenu.getByText("Скопировать VIN").waitFor();
+    await page.keyboard.press("Escape");
+
+    // 6. Collapsible filter rail: show inactive
+    await mount.locator(".dg-rail-toggle").click();
+    await mount.locator("#dg-customers-filter-inactive").check();
+    await mount.getByText("ИП Сидоров (архив)").waitFor();
+    await mount.getByText("Z8NFEAC11U0009988").waitFor();
+
+    assert.deepEqual(pageErrors, []);
+    stopWorker = true;
+    await workerLoop.catch(() => {});
+  } finally {
+    stopWorker = true;
+    if (browser) await browser.close();
+    await new Promise((done) => server.close(done));
+    process.env.GARAGE_DB_PATH = previous[0];
+    process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previous[1];
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1109,6 +1109,7 @@ export function openColumnOrderDialog({
   items,
   defaultItems,
   hiddenIds = [],
+  defaultHiddenIds = [],
   searchPlaceholder = "Поиск колонки…",
   lockedTag = "Базовая",
   onApply,
@@ -1197,6 +1198,7 @@ export function openColumnOrderDialog({
   resetBtn.onclick = () => {
     working = (defaultItems || items).map(it => ({ ...it }));
     hiddenSet.clear();
+    for (const id of defaultHiddenIds) hiddenSet.add(id);
     selectedId = working[0]?.id || "";
     renderList();
   };

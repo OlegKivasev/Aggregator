@@ -6976,3 +6976,106 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
     margin-left: 0;
   }
 }
+
+/* ============================================================================
+   Desktop PC 1C UI Kit Customers List (#customers-pc-mount)
+   ============================================================================ */
+
+html:not(.desktop-workspace) #customers-pc-mount,
+html:not(.desktop-workspace) .dg-customers-mount {
+  display: none !important;
+}
+
+html.desktop-workspace #customers-function.dg-customers-list-active {
+  height: calc(100dvh - var(--dw-topbar-h, 40px) - var(--dw-garland-offset, 0px)) !important;
+  min-height: 0 !important;
+  max-height: calc(100dvh - var(--dw-topbar-h, 40px) - var(--dw-garland-offset, 0px)) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden !important;
+  background: var(--dg-canvas);
+}
+
+html.desktop-workspace #customers-function[hidden],
+html.desktop-workspace #customers-list-view[hidden] {
+  display: none !important;
+}
+
+html.desktop-workspace #customers-list-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+
+html.desktop-workspace #customers-list-view > :not(#customers-pc-mount) {
+  display: none !important;
+}
+
+html.desktop-workspace #customers-pc-mount {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+
+html.desktop-workspace #customers-pc-mount > .dg-shell.dg-customers-journal {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dg-customers-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dg-customers-name-cell__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dg-badge--muted {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--dg-chrome-strong, #eef2f6);
+  color: var(--dg-ink-secondary, #475569);
+  flex: 0 0 auto;
+}
+
+.dg-table tbody tr.dg-row--inactive td {
+  color: var(--dg-ink-secondary, #64748b);
+}
+
+.dg-table td.dg-muted {
+  color: var(--dg-ink-muted, #94a3b8);
+}
