@@ -7079,3 +7079,32 @@ html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap 
 .dg-table td.dg-muted {
   color: var(--dg-ink-muted, #94a3b8);
 }
+
+/* Unified 1C "Ещё ▾" toolbar menu (.dg-more-menu) */
+.dg-more-menu {
+  flex: 0 0 auto;
+}
+.dg-more-menu__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.dg-more-menu__arrow {
+  width: 12px;
+  height: 12px;
+  opacity: 0.75;
+}
+.dg-toolbar__right .dg-more-menu__list,
+.dg-panel-toolbar__right .dg-more-menu__list {
+  left: auto;
+  right: 0;
+}
+.dg-more-menu__list {
+  min-width: 190px;
+}
+.dg-more-menu__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--dg-rule, #e2e8f0);
+}

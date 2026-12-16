@@ -75,7 +75,7 @@ test("supplier orders search and sort across pages with one 1C job per action an
     const table = page.locator("#supplier-orders-table");
     const sortBy = (field) => table.locator(`[data-supplier-sort="${field}"]`);
     const search = page.getByRole("searchbox", { name: "Поиск заказов поставщикам" });
-    const refresh = page.getByRole("button", { name: "Обновить список" });
+    const moreMenu = page.locator("#supplier-orders-more");
     const supplier = (number) => table.locator("tbody tr.dg-row", { hasText: number });
     const orderTab = page.locator("#purchasing-function .dg-supplier-order-form");
     const scrollPane = page.locator("#purchasing-function .dg-scroll");
@@ -113,12 +113,12 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal(await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Добавить из агрегатора" }).isVisible(), true);
     assert.equal(await page.getByRole("button", { name: "Показать ещё" }).count(), 0, "No legacy Show more button — uses infinite scroll");
     assert.equal(await page.locator('#purchasing-function .dg-toolbar button:has-text("Фильтры")').count(), 0, "Toolbar must NOT have a separate Фильтры button");
-    assert.equal((await refresh.textContent()).trim(), "", "Refresh button must be icon-only without text");
+    assert.equal((await moreMenu.textContent()).trim(), "Ещё", "Toolbar must have 'Ещё' menu button");
     const searchBox = await search.boundingBox();
-    const refreshBox = await refresh.boundingBox();
+    const moreBox = await moreMenu.boundingBox();
     const createBox = await page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Создать" }).boundingBox();
     assert.ok(searchBox.x > createBox.x, "Search sits on right of unified 1C toolbar");
-    assert.ok(refreshBox.x >= searchBox.x + searchBox.width - 1, "Icon-only refresh button sits to the right of search");
+    assert.ok(moreBox.x >= searchBox.x + searchBox.width - 1, "'Ещё' menu button sits to the right of search");
     const clippedHeaders = await page.evaluate(() => {
       const out = [];
       for (const th of document.querySelectorAll("#supplier-orders-table thead th")) {
@@ -289,7 +289,8 @@ test("supplier orders search and sort across pages with one 1C job per action an
     assert.equal((await reply(continuation, { view: "listPage", orders: [{ ...other, id: randomUUID() }], hasMore: false })).status, 400);
     assert.equal((await reply(continuation, { view: "listPage", orders: [], hasMore: false })).status, 200);
     await page.locator("#purchasing-function .dg-footer__hint").waitFor({ state: "hidden" });
-    await refresh.click();
+    await moreMenu.click();
+    await page.locator("#supplier-orders-more + .dg-more-menu__list:not([hidden])").getByRole("menuitem", { name: "Обновить" }).click();
     const refreshed = await claim(10, 5);
     assert.deepEqual(refreshed.options.supplierOrders, searched.options.supplierOrders);
     assert.equal((await reply(refreshed, { view: "listPage", orders: [other], hasMore: false })).status, 200);

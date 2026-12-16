@@ -228,6 +228,15 @@ test("ПК UI Kit форма списка покупателей: Наимено
     await mount.getByText("ИП Сидоров (архив)").waitFor();
     await mount.getByText("Z8NFEAC11U0009988").waitFor();
 
+    // 7. Toolbar "Ещё" menu (right of search, contains "Обновить" + "Настроить список…")
+    const moreBtn = mount.locator("#dg-customers-more");
+    await moreBtn.waitFor();
+    await moreBtn.click();
+    const moreMenu = mount.locator("#dg-customers-more + .dg-more-menu__list:not([hidden])");
+    await moreMenu.waitFor();
+    await moreMenu.getByRole("menuitem", { name: "Обновить" }).click();
+    await mount.getByText("ИП Сидоров (архив)").waitFor();
+
     assert.deepEqual(pageErrors, []);
     stopWorker = true;
     await workerLoop.catch(() => {});

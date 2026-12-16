@@ -10,7 +10,7 @@ import {
   copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues,
-  createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
+  createMoreMenuButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
@@ -476,10 +476,9 @@ export function bootstrapInventory(section) {
     if (item) void openInventoryRelatedDocsDialog(item.id, `№ ${item.number || "—"} от ${formatShortDate(item.date)}`);
   };
 
-  const listRefreshBtn = createRefreshIconButton({
-    title: "Обновить список из 1С",
-    ariaLabel: "Обновить список",
-    onClick: () => { void loadList(false); },
+  const listMoreBtn = createMoreMenuButton({
+    id: "dg-inv-list-more",
+    onRefresh: () => { void loadList(false); },
   });
 
   const listSearchCtrl = createToolbarSearch({
@@ -501,7 +500,7 @@ export function bootstrapInventory(section) {
   const listLeftTools = node("div", undefined, "dg-toolbar__left");
   listLeftTools.append(createBtn, listRelatedBtn);
   const listRightTools = node("div", undefined, "dg-toolbar__right");
-  listRightTools.append(listSearchCtrl.el, listRefreshBtn);
+  listRightTools.append(listSearchCtrl.el, listMoreBtn);
   listToolbar.append(listLeftTools, listRightTools);
 
   const listFeedback = node("div", "", "dg-feedback");
@@ -1535,10 +1534,10 @@ export function bootstrapInventory(section) {
     filterDrop.append(filterBtn, filterMenu);
 
     // Refresh live metrics button (icon-only, placed right of table search)
-    const refreshMetricsBtn = createRefreshIconButton({
-      title: "Обновить расчётные колонки (В активных заказах, Расход после инв., Остаток сейчас)",
-      ariaLabel: "Обновить расчётные колонки",
-      onClick: () => { void refreshLiveMetrics(false); },
+    const refreshMetricsBtn = createMoreMenuButton({
+      title: "Ещё команды таблицы",
+      refreshLabel: "Обновить расчётные колонки",
+      onRefresh: () => { void refreshLiveMetrics(false); },
     });
 
     // Local table search (debounced 120ms so fast typing / scanner bursts never freeze main thread)
@@ -3235,7 +3234,7 @@ export function bootstrapInventory(section) {
     // --- Refresh Live Computed Metrics (1 batch query) ---
     async function refreshLiveMetrics(silent = false) {
       if (!doc || !rows.length) return;
-      refreshMetricsBtn.disabled = true;
+      refreshMetricsBtn.setRefreshDisabled(true);
       try {
         const res = await invApi({
           operation: "refreshMetrics",
@@ -3267,7 +3266,7 @@ export function bootstrapInventory(section) {
       } catch (err) {
         if (!silent) showToast(err.message, "error", 4000);
       } finally {
-        refreshMetricsBtn.disabled = false;
+        refreshMetricsBtn.setRefreshDisabled(false);
       }
     }
 

@@ -23,7 +23,7 @@ import {
   createDataGridTable,
   openColumnOrderDialog,
   compareGridValues,
-  createRefreshIconButton,
+  createMoreMenuButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
   createTableActionButton,
@@ -308,14 +308,19 @@ export function createRepairsPcJournal({
     onClear: () => setSearchValue?.(""),
   });
 
-  const refreshBtn = createRefreshIconButton({
-    id: "dg-repairs-refresh",
-    title: "Обновить список из 1С",
-    ariaLabel: "Обновить список заказ-нарядов",
-    onClick: () => onRefresh?.(),
+  const moreBtn = createMoreMenuButton({
+    id: "dg-repairs-more",
+    onRefresh: () => onRefresh?.(),
+    items: [
+      {
+        label: "Порядок колонок…",
+        icon: ICONS.columns,
+        onClick: () => openColumnsSettings(),
+      },
+    ],
   });
 
-  tbRight.append(searchCtrl.el, refreshBtn);
+  tbRight.append(searchCtrl.el, moreBtn);
   toolbar.append(tbLeft, tbRight);
 
   // --- 2. Feedback / Status Banner ---
@@ -1602,8 +1607,7 @@ export function createRepairsPcJournal({
     },
     setBusy(busy) {
       latestBusy = Boolean(busy);
-      refreshBtn.disabled = latestBusy;
-      refreshBtn.classList.toggle("is-spinning", latestBusy);
+      moreBtn.setRefreshDisabled(latestBusy);
     },
     setFeedback,
     sync: render,

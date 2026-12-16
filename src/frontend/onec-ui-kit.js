@@ -1227,7 +1227,7 @@ export function openColumnOrderDialog({
   dialog.showModal();
 }
 
-/** Icon-only refresh button for UI Kit toolbars (always placed to the right of search). */
+/** Icon-only refresh button (kept for modal footers; toolbars use createMoreMenuButton). */
 export function createRefreshIconButton({
   id = "",
   title = "Обновить список из 1С",
@@ -1243,6 +1243,123 @@ export function createRefreshIconButton({
   btn.append(svgIcon(ICONS.refresh, "dg-btn__icon"));
   if (typeof onClick === "function") btn.addEventListener("click", onClick);
   return btn;
+}
+
+/**
+ * Unified 1C "Ещё ▾" dropdown menu button for UI Kit toolbars.
+ * Always includes "Обновить" (when onRefresh is provided) instead of a standalone
+ * refresh icon button hanging to the right of search.
+ */
+export function createMoreMenuButton({
+  id = "",
+  label = "Ещё",
+  title = "Ещё команды",
+  ariaLabel = "Ещё",
+  className = "",
+  refreshLabel = "Обновить",
+  onRefresh,
+  items = [],
+} = {}) {
+  const wrap = node("div", undefined, `dg-dropdown dg-more-menu${className ? ` ${className}` : ""}`);
+  const btn = node("button", undefined, "dg-btn dg-btn--outline dg-more-menu__btn");
+  btn.type = "button";
+  if (id) btn.id = id;
+  btn.title = title;
+  btn.setAttribute("aria-label", ariaLabel);
+  btn.setAttribute("aria-haspopup", "menu");
+  btn.setAttribute("aria-expanded", "false");
+  btn.append(
+    node("span", label, "dg-more-menu__label"),
+    svgIcon(ICONS.chevronDown, "dg-btn__icon dg-more-menu__arrow"),
+  );
+
+  const menu = node("div", undefined, "dg-dropdown__menu dg-more-menu__list");
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+
+  let refreshDisabled = false;
+  let refreshHandler = typeof onRefresh === "function" ? onRefresh : null;
+
+  const closeMenu = () => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  };
+
+  const buildMenuItems = () => {
+    const resolvedItems = typeof items === "function" ? items() : items;
+    const allItems = [];
+    if (refreshHandler) {
+      allItems.push({
+        label: refreshLabel,
+        icon: ICONS.refresh,
+        disabled: refreshDisabled,
+        onClick: refreshHandler,
+      });
+    }
+    if (Array.isArray(resolvedItems) && resolvedItems.length) {
+      if (allItems.length && !resolvedItems[0]?.divider) {
+        allItems.push({ divider: true });
+      }
+      allItems.push(...resolvedItems);
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const entry of allItems) {
+      if (!entry) continue;
+      if (entry.divider) {
+        frag.append(node("div", undefined, "dg-more-menu__divider"));
+        continue;
+      }
+      const itemBtn = node("button", undefined, "dg-dropdown__item dg-more-menu__item");
+      itemBtn.type = "button";
+      itemBtn.setAttribute("role", "menuitem");
+      if (entry.disabled) itemBtn.disabled = true;
+      if (entry.icon) itemBtn.append(svgIcon(entry.icon, "dg-icon"));
+      itemBtn.append(node("span", entry.label || ""));
+      itemBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeMenu();
+        entry.onClick?.(e);
+      });
+      frag.append(itemBtn);
+    }
+    menu.replaceChildren(frag);
+  };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!menu.hidden) {
+      closeMenu();
+      return;
+    }
+    buildMenuItems();
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (!menu.hidden && !wrap.contains(e.target)) closeMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) {
+      e.preventDefault();
+      closeMenu();
+      btn.focus({ preventScroll: true });
+    }
+  });
+
+  wrap.append(btn, menu);
+  wrap.trigger = btn;
+  wrap.menu = menu;
+  wrap.close = closeMenu;
+  wrap.setRefreshDisabled = (disabled) => {
+    refreshDisabled = Boolean(disabled);
+  };
+  wrap.setOnRefresh = (fn) => {
+    refreshHandler = typeof fn === "function" ? fn : null;
+  };
+  return wrap;
 }
 
 /**

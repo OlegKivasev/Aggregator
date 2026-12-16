@@ -13,7 +13,7 @@ import {
   createDataGridTable,
   openColumnOrderDialog,
   compareGridValues,
-  createRefreshIconButton,
+  createMoreMenuButton,
   createToolbarSearch,
   createCollapsibleFilterRail,
   createTableActionButton,
@@ -149,14 +149,19 @@ export function createCustomersPcList({
     onClear: () => setSearchValue?.(""),
   });
 
-  const refreshBtn = createRefreshIconButton({
-    id: "dg-customers-refresh",
-    title: "Обновить список покупателей из 1С",
-    ariaLabel: "Обновить список покупателей",
-    onClick: () => onRefresh?.(),
+  const moreBtn = createMoreMenuButton({
+    id: "dg-customers-more",
+    onRefresh: () => onRefresh?.(),
+    items: [
+      {
+        label: "Настроить список…",
+        icon: ICONS.columns,
+        onClick: () => openColumnsSettings(),
+      },
+    ],
   });
 
-  tbRight.append(searchCtrl.el, refreshBtn);
+  tbRight.append(searchCtrl.el, moreBtn);
   toolbar.append(tbLeft, tbRight);
 
   // --- 2. Feedback / Status Banner ---

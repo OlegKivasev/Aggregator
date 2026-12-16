@@ -11,7 +11,7 @@ import {
   postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues, createVatModeDropdown,
-  createRefreshIconButton, createToolbarSearch, createCollapsibleFilterRail,
+  createRefreshIconButton, createMoreMenuButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
@@ -602,13 +602,12 @@ export function bootstrapReceipts(section) {
   const search = searchCtrl.input;
   const searchClear = searchCtrl.clearBtn;
 
-  const refreshBtn = createRefreshIconButton({
-    title: "Обновить список из 1С",
-    ariaLabel: "Обновить список",
-    onClick: () => { goodsCache.clear(); load(); },
+  const moreMenuBtn = createMoreMenuButton({
+    id: "dg-receipts-more",
+    onRefresh: () => { goodsCache.clear(); load(); },
   });
 
-  toolRight.append(searchCtrl.el, refreshBtn);
+  toolRight.append(searchCtrl.el, moreMenuBtn);
   toolbar.append(toolLeft, toolRight);
 
   // --- 2. Main Ledger Table (Warehouse Box + Status + ALL 1C Columns sortable by click) ---
@@ -1515,7 +1514,7 @@ export function bootstrapReceipts(section) {
       status.textContent = documentId ? "Открываем накладную из 1С…" : (jumpTail ? "Переход в конец списка…" : "Загрузка из 1С…");
       status.dataset.tone = "loading";
     }
-    refreshBtn.disabled = true;
+    moreMenuBtn.setRefreshDisabled(true);
     try {
       const payload = documentId
         ? { operation: "get", documentId }
@@ -1699,7 +1698,7 @@ export function bootstrapReceipts(section) {
         pending = null;
         loadingMore = false;
         scrollLoader.hidden = true;
-        refreshBtn.disabled = false;
+        moreMenuBtn.setRefreshDisabled(false);
       }
     }
   }
