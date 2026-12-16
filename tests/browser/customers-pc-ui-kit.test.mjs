@@ -291,6 +291,40 @@ test("ПК UI Kit форма списка покупателей: Наимено
     await moreMenu.getByRole("menuitem", { name: "Обновить" }).click();
     await mount.locator("tbody").getByText("ИП Сидоров (архив)").waitFor();
 
+    // 8. Jump to end (tail: true) with 120 items and scroll UP seamlessly without losing scroll anchor
+    allCustomers.length = 0;
+    for (let i = 1; i <= 120; i += 1) {
+      allCustomers.push({
+        id: randomUUID(),
+        name: `Покупатель ${String(i).padStart(3, "0")}`,
+        isLegalEntity: false,
+        inactive: false,
+        contactName: "",
+        phone: "",
+        plate: "",
+        vin: `VIN00000000000${String(i).padStart(3, "0")}`,
+        vehicleYear: 2020,
+        inn: "",
+        contractsCount: 0,
+        matchedContracts: [],
+      });
+    }
+    await mount.locator('thead th[data-dg-col="name"] button.dg-th-sort-btn').click();
+    await mount.locator(".dg-footer__meta", { hasText: "Показано 50 из 120" }).waitFor();
+
+    await mount.locator('.dg-nav-btn[aria-label="В конец списка"]').click();
+    await mount.locator(".dg-footer__meta", { hasText: "Показаны 71–120 из 120" }).waitFor();
+    assert.equal(await mount.locator("tbody tr.is-selected").innerText().then((t) => t.includes("Покупатель 120")), true);
+
+    await mount.locator(".dg-customers-scroll").evaluate((el) => { el.scrollTop = 50; });
+    await mount.locator(".dg-footer__meta", { hasText: "Показаны 21–120 из 120" }).waitFor();
+    const scrollAfterPrepend1 = await mount.locator(".dg-customers-scroll").evaluate((el) => el.scrollTop);
+    assert.ok(scrollAfterPrepend1 > 500, `Expected preserved scrollTop > 500 after prepend, got ${scrollAfterPrepend1}`);
+
+    await mount.locator(".dg-customers-scroll").evaluate((el) => { el.scrollTop = 50; });
+    await mount.locator(".dg-footer__meta", { hasText: "Всего: 120" }).waitFor();
+    assert.equal(await mount.locator("tbody tr").count(), 120);
+
     assert.deepEqual(pageErrors, []);
     stopWorker = true;
     await workerLoop.catch(() => {});

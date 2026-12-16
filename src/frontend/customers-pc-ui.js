@@ -640,6 +640,9 @@ export function createCustomersPcList({
       syncRailControls();
       renderRows(opts);
     },
+    updateStatus() {
+      updateFooterAndBanner();
+    },
     syncSearch(val) {
       searchCtrl.setValue(val || "");
     },

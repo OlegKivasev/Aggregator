@@ -138,13 +138,13 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   });
 
   let lastListFeedback = { message: "", tone: "info" };
-  const setListFeedback = (message, tone = "info") => {
+  const setListFeedback = (message, tone = "info", { skipRender = false } = {}) => {
     lastListFeedback = { message: message || "", tone: tone || "info" };
     listFeedback.textContent = message || "";
     listFeedback.hidden = !message;
     if (tone) listFeedback.dataset.tone = tone;
     else delete listFeedback.dataset.tone;
-    pcList?.render();
+    if (!skipRender) pcList?.updateStatus();
   };
 
   const setDetailFeedback = (message, tone = "info") => {
@@ -309,7 +309,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     moreBtn.hidden = true;
     if (moreLoadingEl) moreLoadingEl.hidden = true;
     if (listLoadingEl) listLoadingEl.hidden = false;
-    setListFeedback("");
+    setListFeedback("", "info", { skipRender: true });
     pcList?.render();
   };
 
@@ -425,7 +425,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
         listHasMore = !tail && payload.hasMore === true && payload.items.length > 0;
       }
       if (typeof payload.totalCount === "number") listTotalCount = payload.totalCount;
-      setListFeedback(listItems.length ? "" : (listQuery ? "По вашему запросу покупатели не найдены." : "Покупатели не найдены."));
+      setListFeedback(listItems.length ? "" : (listQuery ? "По вашему запросу покупатели не найдены." : "Покупатели не найдены."), "info", { skipRender: true });
       renderList({ selectEdge, preserveScroll: prepend });
     } catch (error) {
       if (error?.name === "AbortError" || controller !== listController) return;
@@ -441,7 +441,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       moreBtn.disabled = false;
       moreBtn.textContent = "Показать ещё";
       moreWrap.hidden = !listHasMore || !listItems.length;
-      pcList?.render();
+      pcList?.updateStatus();
       if (listHasMore && !listAutoLoadPaused && listItems.length) scheduleListAutoLoadCheck();
     }
   };
