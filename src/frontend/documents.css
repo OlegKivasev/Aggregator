@@ -3301,7 +3301,8 @@ html.desktop-workspace .dg-mobile-scan-btn {
   font-size: 13px;
 }
 .repair-order .doc-flag {
-  min-width: 98px;
+  min-width: 48px;
+  width: 54px;
   text-align: center;
 }
 .repair-order .doc-flag input {

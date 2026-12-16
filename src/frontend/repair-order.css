@@ -540,6 +540,12 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 /* Ledger table */
+.repair-order-table-host {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.ro-head-short { display: none; }
 .repair-order-table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 13px; }
 .repair-order-table thead { background: var(--order-surface-strong); }
 .repair-order-table thead th {
@@ -2087,21 +2093,52 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .order-save-bar__feedback--warn { color: var(--order-draft-ink); }
 
 @media (min-width: 881px) and (max-width: 1200px) {
-  .repair-order { width: min(98vw, 1180px); }
-  .repair-order-heading { padding: 14px 16px 12px; }
-  .repair-order-facts { padding: 10px 16px; gap: 8px 14px; }
-  .repair-order-body { padding: 12px 12px 18px; }
-  .repair-order-footer { padding: 10px 16px; }
+  .repair-order { width: min(98vw, 1180px); height: min(880px, calc(100% - 16px)); }
+  .repair-order-heading { padding: 8px 14px 10px; }
+  .repair-order-heading-actions { margin-bottom: 4px; }
+  .repair-order-facts { padding: 7px 14px; gap: 6px 14px; }
+  .repair-order-body { padding: 10px 12px 18px; }
+  .repair-order-footer { padding: 8px 14px; }
+  .ro-head-full { display: none; }
+  .ro-head-short { display: inline; }
   .repair-order-table { width: 100%; min-width: 0; font-size: 12px; }
   .repair-order-table thead th,
   .repair-order-table td,
   .repair-order-table th { padding: 7px 5px; }
-  .repair-order-line-name { min-width: 110px; }
+  .repair-order-table thead th { white-space: nowrap; font-size: 11px; }
+  .repair-order-table thead th:first-child { white-space: normal; }
+  .repair-order-line-name { min-width: 135px; }
+  .repair-order-table .repair-order-article { min-width: 74px; }
   .repair-order-table .repair-order-numeric,
-  .repair-order-table .repair-order-line-total { white-space: normal; }
   .repair-order-table .repair-order-price,
   .repair-order-table .repair-order-line-total { white-space: nowrap; }
-  .repair-order-table :is(th, td).repair-order-stock { min-width: 56px; padding-inline: 4px; }
+  .repair-order-table .repair-order-quantity { min-width: 44px; }
+  .repair-order-table .repair-order-discount-col { min-width: 56px; }
+  .repair-order-table .repair-order-seller { min-width: 90px; }
+  .repair-order-table :is(th, td).repair-order-stock { min-width: 52px; padding-inline: 4px; }
+  .repair-order .doc-flag { min-width: 40px; width: 42px; padding-inline: 2px; }
+  .repair-order-table thead th.doc-flag { font-size: 10.5px; }
+  .repair-order-table .order-inline-row__actions-cell {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    min-width: 62px;
+    padding-inline: 4px;
+    background: var(--order-canvas, #ffffff);
+    box-shadow: -4px 0 8px -6px rgb(22 35 46 / 18%);
+  }
+  .repair-order-table thead th.order-inline-row__actions-cell {
+    background: var(--order-surface-strong, #e6ecf3);
+  }
+  .repair-order-table tbody tr.is-editing > .order-inline-row__actions-cell {
+    background: var(--order-brand-tint-soft, #f1f7f5);
+  }
+  .repair-order-table tbody tr.repair-order-return-urgent > .order-inline-row__actions-cell {
+    background: var(--order-danger-surface, #fff4f2);
+  }
+  .repair-order-table tbody tr.is-temporary > .order-inline-row__actions-cell {
+    background: #ede6ff;
+  }
   .repair-order-added-at { white-space: normal; }
   .order-edit-input--qty { width: 62px; }
   .order-edit-input--price { width: 82px; }
@@ -2185,7 +2222,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   #repair-order-goods .repair-order-stock .stock-details-replacement { min-width: 44px; min-height: 44px; padding-inline: 6px; }
   #repair-order-goods .repair-order-line-total { order: 4; }
   #repair-order-goods .repair-order-discount-col { order: 5; grid-column: 1 / -1; text-align: left; }
-  #repair-order-goods .doc-flag { order: 5; grid-column: span 2; text-align: left; }
+  #repair-order-goods .doc-flag { order: 5; grid-column: span 2; min-width: 0; width: auto; text-align: left; }
   #repair-order-goods .repair-order-extra { order: 5; grid-column: span 2; text-align: left; }
   #repair-order-goods .repair-order-supply:not(.repair-order-desktop-only) {
     order: 6;
@@ -2252,8 +2289,13 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
     grid-column: 1 / -1;
     display: flex;
     justify-content: flex-end;
+    width: 100%;
+    box-sizing: border-box;
     padding: 0;
     border: 0;
+  }
+  .order-inline-row__end-actions {
+    gap: 8px;
   }
   .order-inline-row__actions-cell .repair-order-cell-label {
     display: none;

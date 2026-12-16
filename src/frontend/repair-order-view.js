@@ -142,6 +142,20 @@ function matchesSearch(needle, ...values) {
   return false;
 }
 
+function compactHeader(shortText, fullText, alwaysShort = false) {
+  const wrap = element("span", undefined, "ro-head");
+  wrap.title = fullText;
+  if (alwaysShort) {
+    wrap.textContent = shortText;
+    return wrap;
+  }
+  wrap.append(
+    element("span", fullText, "ro-head-full"),
+    element("span", shortText, "ro-head-short"),
+  );
+  return wrap;
+}
+
 function lines(columns, rows, title, prependFragment = null, renderRow = null) {
   const table = element("table", undefined, "repair-order-table");
   table.setAttribute("role", "table");
@@ -1543,7 +1557,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       ...(dialog.classList.contains("repair-order--workspace-tab") || (!isOrder && supplySource && data.goods.some(hasIncoming)) ? [{
         key: "incoming",
         label: "К поступлению",
-        headerContent: dialog.classList.contains("repair-order--workspace-tab") ? stockColumnHeader("К поступлению") : null,
+        headerContent: dialog.classList.contains("repair-order--workspace-tab")
+          ? stockColumnHeader("К поступлению")
+          : compactHeader("К пост.", "К поступлению"),
         value: (row) => incoming(row, supplySource, cardUrl),
         className: "repair-order-supply",
         showOnMobile: canViewIncoming,
@@ -1551,6 +1567,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       ...(!isOrder && data.goods.some((row) => row.returnDays !== null) ? [{
         key: "returnDays",
         label: "Возврат, дн.",
+        headerContent: compactHeader("Возвр.", "Возврат, дн."),
         value: (row) => {
           if (row.returnDays === null) return missing;
           const days = number.format(row.returnDays);
@@ -1567,12 +1584,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         showOnMobile: (row) => Boolean(editor?.isAdmin) || hasDiscount(row),
       }] : []),
       {
-        key: "noWriteOff", label: "Не списывать", className: "doc-flag", value: row => row.noWriteOff || row.temporary ? "✓" : "—",
+        key: "noWriteOff", label: "Не списывать",
+        headerContent: compactHeader("Не спис.", "Не списывать", true),
+        className: "doc-flag", value: row => row.noWriteOff || row.temporary ? "✓" : "—",
       },
       {
-        key: "noAccounting", label: "Не учитывать", className: "doc-flag", value: row => row.noAccounting ? "✓" : "—",
+        key: "noAccounting", label: "Не учитывать",
+        headerContent: compactHeader("Не учит.", "Не учитывать", true),
+        className: "doc-flag", value: row => row.noAccounting ? "✓" : "—",
       },
-      ...(data.vat ? [{ key: "tax", label: "НДС", className: "repair-order-numeric", value: row => tableMoney.format(row.tax || 0) }] : []),
+      ...(data.vat ? [{ key: "tax", label: "НДС", className: "repair-order-numeric repair-order-extra", value: row => tableMoney.format(row.tax || 0) }] : []),
       {
         key: "total",
         label: "Сумма",
@@ -1582,6 +1603,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       {
         key: "seller",
         label: hasAddedAt ? "Продавец / Добавлен" : "Продавец",
+        headerContent: compactHeader("Продавец", hasAddedAt ? "Продавец / Добавлен" : "Продавец"),
         value: sellerWithDate,
         className: "repair-order-desktop-only repair-order-seller",
       },

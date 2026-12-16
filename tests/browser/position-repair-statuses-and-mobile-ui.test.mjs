@@ -474,6 +474,70 @@ test("position allowedStatusTargets and tablet/mobile work-order UI Kit colors",
     if (process.env.MOBILE_UI_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.MOBILE_UI_SCREENSHOT_DIR, "work-order-mobile-works.png") });
     }
+    await orderDialog.locator(".repair-order-close").click();
+
+    // 5. Admin editable work order on OnePlus Pad Lite (960x600) & iPhone 13 (390x844):
+    //    - compact «Не спис.» / «Не учит.» flags, visible «Продавец», visible Edit/Delete icons on BOTH tablet and mobile
+    await login("Администратор", "admin-pass-123");
+    await page.setViewportSize({ width: 960, height: 600 });
+    await page.goto(origin);
+    await ready();
+    await page.evaluate(() => { document.documentElement.dataset.theme = "new-year"; });
+    await page.locator("#repairs-function-tab").click();
+    await page.locator("#repairs-rows .repair-order-link").first().waitFor({ state: "visible" });
+    await page.locator("#repairs-rows .repair-order-link").first().click();
+
+    await orderDialog.waitFor({ state: "visible" });
+    await orderDialog.locator("[data-order-committed-edit]").first().waitFor({ state: "visible" });
+
+    const padLiteMetrics = await orderDialog.evaluate((dlg) => {
+      const dlgRect = dlg.getBoundingClientRect();
+      const seller = dlg.querySelector("td.repair-order-seller");
+      const editBtn = dlg.querySelector("[data-order-committed-edit]");
+      const delBtn = dlg.querySelector("[data-order-committed-delete]");
+      const flagHeaders = [...dlg.querySelectorAll("thead th.doc-flag")].map((th) => ({
+        text: th.textContent.trim(),
+        w: Math.round(th.getBoundingClientRect().width),
+      }));
+      return {
+        dlgRight: Math.round(dlgRect.right),
+        sellerRight: seller ? Math.round(seller.getBoundingClientRect().right) : 0,
+        sellerW: seller ? Math.round(seller.getBoundingClientRect().width) : 0,
+        editRect: editBtn ? editBtn.getBoundingClientRect() : null,
+        delRect: delBtn ? delBtn.getBoundingClientRect() : null,
+        flagHeaders,
+      };
+    });
+    assert.deepEqual(padLiteMetrics.flagHeaders.map((h) => h.text), ["Не спис.", "Не учит."]);
+    for (const fh of padLiteMetrics.flagHeaders) {
+      assert.ok(fh.w <= 60, `Flag column "${fh.text}" must stay compact on tablet, got ${fh.w}px`);
+    }
+    assert.ok(padLiteMetrics.sellerW >= 70 && padLiteMetrics.sellerRight <= padLiteMetrics.dlgRight,
+      `Seller column must be visible inside tablet dialog: ${JSON.stringify(padLiteMetrics)}`);
+    assert.ok(padLiteMetrics.editRect && padLiteMetrics.editRect.left >= 0 && padLiteMetrics.editRect.right <= padLiteMetrics.dlgRight,
+      `Edit icon must be visible inside tablet dialog: ${JSON.stringify(padLiteMetrics.editRect)}`);
+    assert.ok(padLiteMetrics.delRect && padLiteMetrics.delRect.left >= 0 && padLiteMetrics.delRect.right <= padLiteMetrics.dlgRight,
+      `Delete icon must be visible inside tablet dialog: ${JSON.stringify(padLiteMetrics.delRect)}`);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(150);
+    const iphoneMetrics = await orderDialog.evaluate((dlg) => {
+      const dlgRect = dlg.getBoundingClientRect();
+      const actionsCell = dlg.querySelector("td.order-inline-row__actions-cell");
+      const editBtn = dlg.querySelector("[data-order-committed-edit]");
+      const delBtn = dlg.querySelector("[data-order-committed-delete]");
+      return {
+        dlgW: Math.round(dlgRect.width),
+        actionsW: actionsCell ? Math.round(actionsCell.getBoundingClientRect().width) : 0,
+        editRect: editBtn ? editBtn.getBoundingClientRect() : null,
+        delRect: delBtn ? delBtn.getBoundingClientRect() : null,
+      };
+    });
+    assert.ok(iphoneMetrics.actionsW >= 200, `Mobile actions cell must span card width (not 1%), got ${iphoneMetrics.actionsW}px`);
+    assert.ok(iphoneMetrics.editRect && iphoneMetrics.editRect.left >= 0 && iphoneMetrics.editRect.right <= iphoneMetrics.dlgW,
+      `iPhone 13 Edit icon must be inside viewport, got ${JSON.stringify(iphoneMetrics.editRect)}`);
+    assert.ok(iphoneMetrics.delRect && iphoneMetrics.delRect.left >= 0 && iphoneMetrics.delRect.right <= iphoneMetrics.dlgW,
+      `iPhone 13 Delete icon must be inside viewport, got ${JSON.stringify(iphoneMetrics.delRect)}`);
 
     assert.deepEqual(pageErrors, []);
   } finally {
