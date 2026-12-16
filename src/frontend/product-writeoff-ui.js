@@ -1,3 +1,5 @@
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
+
 const quantityFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 
 function el(tag, text, className) {
@@ -491,6 +493,20 @@ export function renderProductWriteOffView({
     submitBtn.type = "submit";
     actions.append(cancelBtn, submitBtn);
 
+    const batteryBanner = product.isBattery
+      ? createBatterySerialsBanner({
+          mode: "writeoff",
+          documentType: "writeOff",
+          onChange: () => { dirty = true; showFeedback(""); },
+        })
+      : null;
+    if (batteryBanner) {
+      if (context.batterySerials) {
+        batteryBanner.applyContext(context.batterySerials, { resetDirty: true, checkedIds: [productId] });
+      }
+      viewAbort.signal.addEventListener("abort", () => batteryBanner.destroy(), { once: true });
+    }
+
     const refreshSummary = () => {
       const loc = locations[Number(locSelect.value)] || locations[0];
       const free = loc ? normalizeQty(loc.freeStock) : 0;
@@ -504,6 +520,12 @@ export function renderProductWriteOffView({
       qtyMetric.classList.toggle("is-over", over);
       takeAllBtn.hidden = free <= 0;
       syncOrdersToWriteOffQty();
+      if (batteryBanner) {
+        void batteryBanner.syncItems(
+          [{ productId, name: product.name || card.name || "Аккумулятор", quantity: Math.max(1, Math.round(validQty || 1)), isBattery: true }],
+          { fetchMissing: !context.batterySerials },
+        );
+      }
       const selectedOrdersCount = orderRows.filter((row) => row.selected && row.removeQty > 0).length;
       if (!submitting) {
         if (validQty <= 0) {
@@ -558,6 +580,10 @@ export function renderProductWriteOffView({
       if (totalOrderRemoval > normalizeQty(quantity)) {
         return showFeedback("Количество к удалению из заказов превышает количество списания.", true);
       }
+      if (batteryBanner) {
+        const batErr = batteryBanner.validateForPost();
+        if (batErr) return showFeedback(batErr, true);
+      }
 
       submitting = true;
       submitBtn.disabled = true;
@@ -578,6 +604,7 @@ export function renderProductWriteOffView({
             supplierId: selectedReason.requiresSupplier ? supplierSelect.value : null,
             comment: commentInput.value.trim(),
             ...(orderRemovals.length > 0 ? { orderRemovals } : {}),
+            ...(batteryBanner ? { batterySerials: batteryBanner.getSlotsPayload() } : {}),
           }),
           signal: combinedSignal(),
         });
@@ -600,7 +627,9 @@ export function renderProductWriteOffView({
     });
 
     refreshSummary();
-    form.append(summaryBar, feedback, stockCard, detailsCard);
+    form.append(summaryBar, feedback);
+    if (batteryBanner) form.append(batteryBanner.element);
+    form.append(stockCard, detailsCard);
     if (ordersCard) form.append(ordersCard);
     else if (ordersUnsupportedNote) form.append(ordersUnsupportedNote);
     form.append(actions);

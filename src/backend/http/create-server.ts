@@ -59,6 +59,7 @@ import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
 import { serveSalesCertificates } from "./sales-certificates.ts";
+import { serveBatteries } from "./batteries.ts";
 import { serveSalesRmk } from "./sales-rmk.ts";
 import { DocumentLockManager } from "../documents/document-lock-manager.ts";
 import { serveDocumentLocks } from "./document-locks.ts";
@@ -178,6 +179,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/inventory/documents") return "admin";
   if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname.startsWith("/api/document-locks")) return null;
+  if (pathname === "/api/batteries" || pathname.startsWith("/api/batteries/")) return null;
   if (pathname === "/api/customers" || pathname.startsWith("/api/customers/")) return "customers";
   if (pathname.startsWith("/api/")) return "markup";
   return null;
@@ -415,6 +417,22 @@ export function createAggregatorServer({
       auth?.enabled ? readCurrentUser ?? (() => null) : undefined,
       (token) => nomenclature.authenticate(token),
     )) {
+      return;
+    }
+    if (url.pathname === "/api/batteries" || url.pathname.startsWith("/api/batteries/")) {
+      await serveBatteries(request, response, url, nomenclature,
+        authenticatedUser?.fio ?? "Администратор",
+        () => {
+          if (!auth?.enabled) return true;
+          const current = readCurrentUser?.();
+          if (!current) return false;
+          return current.isAdmin
+            || current.permissions.includes("nomenclature")
+            || current.permissions.includes("sales")
+            || current.permissions.includes("repairs")
+            || current.permissions.includes("purchasing");
+        },
+        () => reportError({ operation: "batteries", category: "internal" }));
       return;
     }
     if (url.pathname.startsWith("/api/sales/certificates")) {

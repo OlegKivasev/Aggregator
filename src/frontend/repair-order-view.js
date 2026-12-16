@@ -5,9 +5,10 @@ import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-5";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-4";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-5";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -243,6 +244,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       <p class="repair-order-status-feedback" role="status" aria-live="polite"></p>
     </header>
     <div class="repair-order-lock-host" hidden></div>
+    <div class="repair-order-battery-host" hidden></div>
     <div class="order-save-bar" hidden></div>
     <div class="repair-order-scroll">
       <p class="repair-order-status" role="status"></p>
@@ -284,6 +286,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const footer = dialog.querySelector(".repair-order-footer");
   const footerLedger = dialog.querySelector(".repair-order-footer__ledger");
   const lockHost = dialog.querySelector(".repair-order-lock-host");
+  const batteryHost = dialog.querySelector(".repair-order-battery-host");
   const pcToolbarHost = dialog.querySelector(".dg-ro-toolbar-host");
   const pcBanner = dialog.querySelector(".dg-ro-banner");
   const pcHeaderHost = dialog.querySelector(".dg-ro-header-host");
@@ -2229,6 +2232,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       drafts = data.drafts ?? [],
     } = options;
     view.editor?.destroy();
+    view.batteryBanner?.destroy();
     view.card = card;
     view.data = data;
     view.requestId = requestId;
@@ -2243,6 +2247,30 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.searchQuery = { goods: "", work: "" };
     view.statusText = "";
     view.retryVisible = false;
+    view.batteryBanner = createBatterySerialsBanner({
+      mode: "sale",
+      documentType,
+      documentId: card.documentId,
+      readOnly: !canEditPermanent,
+      allowSaveWithoutSerials: true,
+      onChange: () => {
+        view.editor?.notifyBatteryChanged?.();
+      },
+    });
+    if (data.batterySerials) {
+      const initialIds = (data.goods ?? []).map((r) => r.productId).filter(Boolean);
+      view.batteryBanner.applyContext(data.batterySerials, { resetDirty: true, checkedIds: initialIds });
+    }
+    const syncViewBatteryBanner = () => {
+      if (!view.batteryBanner) return;
+      const effectiveGoods = view.editor?.getEffectiveGoodsForBatteries?.() ?? (view.data?.goods ?? []);
+      void view.batteryBanner.syncItems(effectiveGoods, { fetchMissing: true });
+      if (current === view) {
+        batteryHost.replaceChildren(view.batteryBanner.element);
+        batteryHost.hidden = false;
+      }
+    };
+
     view.editor = createOrderEditorController({
       documentId: card.documentId,
       documentNumber: card.number || "",
@@ -2253,6 +2281,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       canEditDrafts,
       hasOneCUser,
       initialDrafts: drafts,
+      getBatterySerials: () => view.batteryBanner,
       getCommittedRows: () => ({
         goods: view.data?.goods ?? [],
         work: view.data?.work ?? [],
@@ -2274,6 +2303,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         if (current !== view) return;
         dirtyConfirm.hidden = true;
         paintBody(view);
+        syncViewBatteryBanner();
         notifyOrdersChange();
       },
       onSaveBarChanged() {
@@ -2293,10 +2323,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             ? outcome.card : { ...view.card, ...outcome.card };
         }
         view.isArchive = isArchivedStatus(view.card?.status);
-        if (outcome.details) view.data = outcome.details;
+        if (outcome.details) {
+          view.data = outcome.details;
+          if (outcome.details.batterySerials && view.batteryBanner) {
+            const ids = (outcome.details.goods ?? []).map((r) => r.productId).filter(Boolean);
+            view.batteryBanner.applyContext(outcome.details.batterySerials, { resetDirty: true, checkedIds: ids });
+          } else {
+            view.batteryBanner?.resetDirty();
+          }
+        }
         if (current === view) {
           paintHeader(view);
           paintBody(view);
+          syncViewBatteryBanner();
         }
         notifyOrdersChange();
         onOrderUpdated?.({
@@ -2311,6 +2350,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     });
     if (current === view) {
       paintLockBanner(view);
+      syncViewBatteryBanner();
       paintHeader(view);
       scannerReadyBadge.hidden = isPcTab() || !Boolean(view.editor?.isAdmin);
       paintBody(view);
@@ -2484,6 +2524,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const destroyView = (view) => {
     if (!view) return;
     view.editor?.destroy();
+    view.batteryBanner?.destroy();
     view.controller.abort();
     view.lockSession?.release();
     view.lockSession = null;
@@ -2510,6 +2551,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     saveBar.hidden = true;
     lockHost.replaceChildren();
     lockHost.hidden = true;
+    batteryHost.replaceChildren();
+    batteryHost.hidden = true;
     applyDocumentLockState(dialog, false);
     statusCurrent.textContent = "";
     statusCurrent.hidden = true;
@@ -2560,6 +2603,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     delete statusFeedback.dataset.tone;
     if (view.data) {
       paintLockBanner(view);
+      if (view.batteryBanner) {
+        batteryHost.replaceChildren(view.batteryBanner.element);
+        batteryHost.hidden = false;
+      } else {
+        batteryHost.replaceChildren();
+        batteryHost.hidden = true;
+      }
       paintHeader(view);
       scannerReadyBadge.hidden = isPcTab() || !Boolean(view.editor?.isAdmin);
       paintBody(view);

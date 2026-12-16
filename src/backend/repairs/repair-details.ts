@@ -2,6 +2,7 @@ import { RepairValidationError } from "./repair-card.ts";
 import type { RepairVisibility } from "../auth/user-position-store.ts";
 import { parseStockDetails } from "../nomenclature/stock-details.ts";
 import { orderDraftForUser, parseOrderDraft, type OrderDraft } from "./order-edit-contract.ts";
+import { parseBatteryDocumentContext, type BatteryDocumentContext } from "../batteries/batteries-contract.ts";
 
 function object(value: unknown, fields: string[]) {
   if (!value || typeof value !== "object" || Array.isArray(value)
@@ -139,7 +140,7 @@ function parseRepairHeader(value: unknown) {
 
 export function parseRepairDetails(value: unknown) {
   const data = object(value, ["vat", "vatIncluded", "vatRate", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
-    "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent"]);
+    "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent", "batterySerials"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
   const customerId = optionalUuid(data.customerId);
@@ -148,6 +149,10 @@ export function parseRepairDetails(value: unknown) {
   if (data.drafts !== undefined) {
     if (!Array.isArray(data.drafts)) invalid();
     try { drafts = data.drafts.map(parseOrderDraft); } catch { invalid(); }
+  }
+  let batterySerials: BatteryDocumentContext | undefined;
+  if (data.batterySerials !== undefined && data.batterySerials !== null) {
+    try { batterySerials = parseBatteryDocumentContext(data.batterySerials); } catch { invalid(); }
   }
   return {
     ...(data.vat === undefined ? {} : { vat: typeof data.vat === "boolean" ? data.vat : invalid(),
@@ -167,6 +172,7 @@ export function parseRepairDetails(value: unknown) {
     ...(data.cardTotal === undefined ? {} : { cardTotal: data.cardTotal === null ? null : numeric(data.cardTotal) }),
     ...(data.paidAmount === undefined ? {} : { paidAmount: numeric(data.paidAmount) }),
     discountAmount: numeric(data.discountAmount), discountPercent: numeric(data.discountPercent),
+    ...(batterySerials !== undefined ? { batterySerials } : {}),
   };
 }
 

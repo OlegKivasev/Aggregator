@@ -10,6 +10,7 @@ import { parseReplacementsResult, type ReplacementsResult } from "./replacements
 import { parseProductEditResult, type ProductEditResult } from "./product-edit-contract.ts";
 import { parsePersonnelResult, type PersonnelResult } from "../personnel/personnel-contract.ts";
 import { parseCertificatesResult, type CertificatesResult } from "../sales/certificates-contract.ts";
+import { parseBatteriesResult, type BatteriesResult } from "../batteries/batteries-contract.ts";
 import { parseRepairStatusChangeResult, type RepairStatusChangeResult } from "../repairs/repair-status-contract.ts";
 import { parseCustomersResult, type CustomersResult } from "../customers/customers-contract.ts";
 import { parseOrderEditResult, type OrderEditResult } from "../repairs/order-edit-contract.ts";
@@ -20,7 +21,7 @@ export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
 export interface StockReplacementRef { id?: string; name: string; article: string; brand?: string }
 export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; replacements?: StockReplacementRef[]; stockColor?: string; oilSpecs?: OilSpecs }
-export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; repairStatus?: RepairStatusChangeResult; customers?: CustomersResult; orderEdit?: OrderEditResult }
+export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; batteries?: BatteriesResult; repairStatus?: RepairStatusChangeResult; customers?: CustomersResult; orderEdit?: OrderEditResult }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
   products: StockProduct[]; hasMore: boolean;
@@ -36,6 +37,7 @@ export interface StockResult {
   productEdit?: ProductEditResult;
   personnel?: PersonnelResult;
   certificates?: CertificatesResult;
+  batteries?: BatteriesResult;
   repairStatus?: RepairStatusChangeResult;
   customers?: CustomersResult;
   orderEdit?: OrderEditResult;
@@ -53,7 +55,7 @@ export function parseStockQuery(value: unknown, preserveOrder = false, maxLength
 }
 
 export function parseStockResult(value: unknown, signed = false): StockResult {
-  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard", "pricingStock", "replacements", "productEdit", "personnel", "certificates", "repairStatus", "customers", "orderEdit"]);
+  const data = objectFields(value, ["requestId", "leaseId", "status", "products", "hasMore", "lastSortValue", "totalCount", "priceTypes", "navigation", "incomingDetails", "supplierOrders", "productCard", "pricingStock", "replacements", "productEdit", "personnel", "certificates", "batteries", "repairStatus", "customers", "orderEdit"]);
   if (!["completed", "error"].includes(data.status as string) || !Array.isArray(data.products)
     || data.products.length > stockPageSize || typeof data.hasMore !== "boolean"
     || data.status === "error" && (data.products.length !== 0 || data.hasMore)
@@ -180,6 +182,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
     ...(data.productEdit === undefined ? {} : { productEdit: parseProductEditResult(data.productEdit) }),
     ...(data.personnel === undefined ? {} : { personnel: parsePersonnelResult(data.personnel) }),
     ...(data.certificates === undefined ? {} : { certificates: parseCertificatesResult(data.certificates) }),
+    ...(data.batteries === undefined ? {} : { batteries: parseBatteriesResult(data.batteries) }),
     ...(data.repairStatus === undefined ? {} : { repairStatus: parseRepairStatusChangeResult(data.repairStatus) }),
     ...(data.customers === undefined ? {} : { customers: parseCustomersResult(data.customers) }),
     ...(data.orderEdit === undefined ? {} : { orderEdit: parseOrderEditResult(data.orderEdit) }),

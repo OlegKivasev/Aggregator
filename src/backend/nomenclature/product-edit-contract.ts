@@ -2,6 +2,12 @@ import { NomenclatureError, objectFields, parseBarcode, parseUuid } from "./cont
 import { parseOilSpecsInput, parseOilSpecsResult, type OilSpecs } from "./oil-specs.ts";
 import { parseStockDetails, type StockDetails } from "./stock-details.ts";
 import type { ReplacementItem } from "./replacements-contract.ts";
+import {
+  parseBatteryDocumentContext,
+  parseBatterySerialSlotsInput,
+  type BatteryDocumentContext,
+  type BatterySerialSlotInput,
+} from "../batteries/batteries-contract.ts";
 
 export const brandSearchMaxResults = 50;
 export const categoriesMaxResults = 500;
@@ -113,6 +119,7 @@ export interface ReceiptProductMeta {
   brand: string;
   unit: string;
   integerOnly: boolean;
+  isBattery?: boolean;
   canReceipt: boolean;
   blockedReason?: string;
 }
@@ -142,6 +149,7 @@ export interface ReceiptProductInput {
   price: number;
   updatePurchasePrice: boolean;
   comment: string;
+  batterySerials?: BatterySerialSlotInput[];
 }
 
 export interface ReferenceOption {
@@ -236,6 +244,7 @@ export type ProductEditRequest =
     price: number;
     updatePurchasePrice: boolean;
     comment: string;
+    batterySerials?: BatterySerialSlotInput[];
   }
   | { action: "writeOffContext"; productId: string }
   | {
@@ -250,6 +259,7 @@ export type ProductEditRequest =
     supplierId?: string | null;
     comment: string;
     orderRemovals?: WriteOffOrderRemovalInput[];
+    batterySerials?: BatterySerialSlotInput[];
   }
   | { action: "serviceExpenseContext"; productId: string }
   | {
@@ -344,6 +354,7 @@ export interface WriteOffProductMeta {
   brand: string;
   unit: string;
   integerOnly: boolean;
+  isBattery?: boolean;
   canWriteOff: boolean;
   blockedReason?: string;
 }
@@ -549,6 +560,7 @@ export type ProductEditResult =
     defaultReasonId?: string | null;
     suppliers?: ReferenceOption[];
     orderItems?: WriteOffOrderItem[];
+    batterySerials?: BatteryDocumentContext;
   }
   | {
     action: "writeOffProduct";
@@ -1314,7 +1326,7 @@ function parseMergeContextItem(value: unknown): MergeContextItem {
 export function parseReceiptProductInput(productIdParam: string, body: unknown): ReceiptProductInput {
   const productId = parseUuid(productIdParam);
   const fields = objectFields(body, [
-    "organizationId", "warehouseId", "quantity", "price", "updatePurchasePrice", "comment",
+    "organizationId", "warehouseId", "quantity", "price", "updatePurchasePrice", "comment", "batterySerials",
   ]);
   const organizationId = parseUuid(fields.organizationId);
   const warehouseId = parseUuid(fields.warehouseId);
@@ -1331,6 +1343,7 @@ export function parseReceiptProductInput(productIdParam: string, body: unknown):
   const updatePurchasePrice = fields.updatePurchasePrice === undefined ? false : fields.updatePurchasePrice;
   if (typeof updatePurchasePrice !== "boolean") return invalid();
   const comment = fields.comment === undefined || fields.comment === null ? "" : text(fields.comment, 300, true);
+  const batterySerials = fields.batterySerials === undefined ? undefined : parseBatterySerialSlotsInput(fields.batterySerials);
   return {
     productId,
     organizationId,
@@ -1339,14 +1352,16 @@ export function parseReceiptProductInput(productIdParam: string, body: unknown):
     price,
     updatePurchasePrice,
     comment,
+    ...(batterySerials ? { batterySerials } : {}),
   };
 }
 
 function parseReceiptProductMeta(value: unknown): ReceiptProductMeta {
   const row = objectFields(value, [
-    "id", "name", "article", "brand", "unit", "integerOnly", "canReceipt", "blockedReason",
+    "id", "name", "article", "brand", "unit", "integerOnly", "isBattery", "canReceipt", "blockedReason",
   ]);
   if (typeof row.integerOnly !== "boolean" || typeof row.canReceipt !== "boolean") return invalid();
+  if (row.isBattery !== undefined && typeof row.isBattery !== "boolean") return invalid();
   const blockedReason = row.blockedReason === undefined || row.blockedReason === null || row.blockedReason === ""
     ? undefined : text(row.blockedReason, 500, true);
   return {
@@ -1356,6 +1371,7 @@ function parseReceiptProductMeta(value: unknown): ReceiptProductMeta {
     brand: text(row.brand, 150, true),
     unit: text(row.unit, 100, true),
     integerOnly: row.integerOnly,
+    ...(row.isBattery === undefined ? {} : { isBattery: row.isBattery }),
     canReceipt: row.canReceipt,
     ...(blockedReason === undefined ? {} : { blockedReason }),
   };
@@ -1397,9 +1413,10 @@ export function parseWriteOffProductInput(productIdParam: string, body: unknown)
   supplierId: string | null;
   comment: string;
   orderRemovals: WriteOffOrderRemovalInput[];
+  batterySerials?: BatterySerialSlotInput[];
 } {
   const productId = parseUuid(productIdParam);
-  const fields = objectFields(body, ["organizationId", "warehouseId", "cellId", "quantity", "reasonId", "supplierId", "comment", "orderRemovals"]);
+  const fields = objectFields(body, ["organizationId", "warehouseId", "cellId", "quantity", "reasonId", "supplierId", "comment", "orderRemovals", "batterySerials"]);
   const organizationId = parseUuid(fields.organizationId);
   const warehouseId = parseUuid(fields.warehouseId);
   const cellId = fields.cellId === undefined || fields.cellId === null || fields.cellId === "" ? null : parseUuid(fields.cellId);
@@ -1439,7 +1456,8 @@ export function parseWriteOffProductInput(productIdParam: string, body: unknown)
       throw new NomenclatureError(400, "invalid_write_off", "Количество к удалению из заказов превышает количество списания.");
     }
   }
-  return { productId, organizationId, warehouseId, cellId, quantity, reasonId, supplierId, comment, orderRemovals };
+  const batterySerials = fields.batterySerials === undefined ? undefined : parseBatterySerialSlotsInput(fields.batterySerials);
+  return { productId, organizationId, warehouseId, cellId, quantity, reasonId, supplierId, comment, orderRemovals, ...(batterySerials ? { batterySerials } : {}) };
 }
 
 export function parseServiceExpenseProductInput(productIdParam: string, body: unknown): {
@@ -1564,7 +1582,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "organizations", "warehouses", "receiptDocumentNumber", "quantity", "price", "amount",
     "organizationName", "warehouseName", "prices",
     "reasons", "defaultReasonId", "suppliers", "documentNumber", "reasonName",
-    "orderItems", "updatedOrders", "orderErrors",
+    "orderItems", "updatedOrders", "orderErrors", "batterySerials",
     "expenseAccounts", "defaultExpenseAccountId", "directions", "defaultDirectionId",
     "expenseAccountName", "directionName",
   ]);
@@ -2003,8 +2021,9 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       const error = fields.error === undefined ? "" : text(fields.error, 500, true);
       return { action: "writeOffContext", productId, ok: false, ...(error ? { error } : {}) };
     }
-    const p = objectFields(fields.product, ["id", "name", "article", "brand", "unit", "integerOnly", "canWriteOff", "blockedReason"]);
+    const p = objectFields(fields.product, ["id", "name", "article", "brand", "unit", "integerOnly", "isBattery", "canWriteOff", "blockedReason"]);
     if (typeof p.integerOnly !== "boolean" || typeof p.canWriteOff !== "boolean") return invalid();
+    if (p.isBattery !== undefined && typeof p.isBattery !== "boolean") return invalid();
     const product: WriteOffProductMeta = {
       id: parseUuid(p.id),
       name: text(p.name, 500, false),
@@ -2012,6 +2031,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       brand: text(p.brand, 150, true),
       unit: text(p.unit, 100, true),
       integerOnly: p.integerOnly,
+      ...(p.isBattery === undefined ? {} : { isBattery: p.isBattery }),
       canWriteOff: p.canWriteOff,
       ...(p.blockedReason ? { blockedReason: text(p.blockedReason, 500, true) } : {}),
     };
@@ -2042,6 +2062,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
         };
       });
     }
+    const batterySerials = fields.batterySerials === undefined ? undefined : parseBatteryDocumentContext(fields.batterySerials);
     return {
       action: "writeOffContext",
       productId,
@@ -2052,6 +2073,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       defaultReasonId,
       suppliers,
       ...(orderItems === undefined ? {} : { orderItems }),
+      ...(batterySerials === undefined ? {} : { batterySerials }),
     };
   }
   if (action === "writeOffProduct") {

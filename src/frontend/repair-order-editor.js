@@ -157,6 +157,7 @@ export function createOrderEditorController({
   canEditDrafts = false,
   hasOneCUser = false,
   initialDrafts = [],
+  getBatterySerials = () => null,
   getCommittedRows = () => ({ goods: [], work: [] }),
   isPcClickToEdit = () => false,
   onSwitchTab,
@@ -354,12 +355,15 @@ export function createOrderEditorController({
     return false;
   };
 
-  const isDirty = () => (isAdmin && Boolean(getHeaderChanges())) || hasItemChanges();
+  const isBatteryDirty = () => isAdmin && Boolean(getBatterySerials?.()?.isDirty?.());
+
+  const isDirty = () => (isAdmin && Boolean(getHeaderChanges())) || hasItemChanges() || isBatteryDirty();
 
   const pendingSummary = () => {
     if (!isDirty()) return "";
     const parts = [];
     if (getHeaderChanges()) parts.push("реквизиты заказа");
+    if (isBatteryDirty()) parts.push("серийники АКБ");
     const validNew = getValidNewRows();
     const updatedCount = activeCommittedUpdateCount();
     const deletedCount = stagedCommittedDeletions.size;
@@ -392,7 +396,7 @@ export function createOrderEditorController({
 
   const willPostToOneC = () => {
     if (!isAdmin) return false;
-    if (getHeaderChanges() || getValidNewRows().length > 0) return true;
+    if (getHeaderChanges() || isBatteryDirty() || getValidNewRows().length > 0) return true;
     if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
     for (const draft of serverDrafts) {
       if (adminDraftDecisions.get(draft.id)?.mode === "approve") return true;
@@ -4851,6 +4855,16 @@ export function createOrderEditorController({
       return false;
     }
 
+    const batteryBanner = isAdmin ? getBatterySerials?.() : null;
+    if (isAdmin && post !== false && batteryBanner?.hasBatteries?.()) {
+      const batErr = batteryBanner.validateForPost();
+      if (batErr) {
+        saveError = batErr;
+        notifySaveBar();
+        return false;
+      }
+    }
+
     saving = true;
     clearFeedback();
     notifySaveBar();
@@ -5057,6 +5071,9 @@ export function createOrderEditorController({
             approveDrafts,
             rejectDraftIds,
             linkDrafts,
+            ...(batteryBanner?.hasBatteries?.() && (batteryBanner.isDirty() || post !== false)
+              ? { batterySerials: batteryBanner.getSlotsPayload() }
+              : {}),
           }),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
         });
@@ -5190,6 +5207,39 @@ export function createOrderEditorController({
     cleanupAllRowSearches();
   };
 
+  const getEffectiveGoodsForBatteries = () => {
+    const committed = getCommittedRows()?.goods ?? [];
+    const result = [];
+    committed.forEach((row, idx) => {
+      const key = committedRowKey("goods", row, idx);
+      if (stagedCommittedDeletions.has(key)) return;
+      const patch = stagedCommittedUpdates.get(key);
+      const pid = (patch?.changedProduct && patch?.productId) ? patch.productId : row.productId;
+      if (!pid) return;
+      const qty = patch?.quantity !== undefined ? patch.quantity : row.quantity;
+      const name = patch?.name || row.name || "";
+      if (Number(qty) > 0) result.push({ productId: pid, name, quantity: Number(qty) });
+    });
+    for (const row of getValidNewRows()) {
+      if (row.itemType === "goods" && row.productId && Number(row.quantity) > 0) {
+        result.push({ productId: row.productId, name: row.name || "", quantity: Number(row.quantity) });
+      }
+    }
+    if (isAdmin) {
+      for (const draft of serverDrafts) {
+        const dec = adminDraftDecisions.get(draft.id);
+        if (dec?.mode !== "approve" || (draft.draftAction && draft.draftAction !== "add")) continue;
+        if (draft.itemType === "goods") {
+          const pid = effectiveDraftProductId(draft);
+          if (pid && Number(dec.quantity) > 0) {
+            result.push({ productId: pid, name: draft.name || "", quantity: Number(dec.quantity) });
+          }
+        }
+      }
+    }
+    return result;
+  };
+
   return {
     canEdit,
     isAdmin,
@@ -5198,6 +5248,8 @@ export function createOrderEditorController({
     hasItemChanges,
     isSaving: () => saving,
     headerChanged() { clearFeedback(); notifySaveBar(); },
+    notifyBatteryChanged() { clearFeedback(); notifySaveBar(); },
+    getEffectiveGoodsForBatteries,
     tabDraftCounts,
     hasEditableRows,
     hasGoodsDiscount,

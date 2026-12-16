@@ -1,4 +1,5 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
+import { parseBatterySerialSlotsInput } from "../batteries/batteries-contract.ts";
 
 const MAX_CHECK_ITEMS = 500;
 const MAX_CERTIFICATES = 50;
@@ -41,7 +42,7 @@ export function rmkInput(body: unknown) {
 
   if (operation === "bootstrap") {
     const d = fields("settingId");
-    return { operation, settingId: optId(d.settingId) };
+    return { operation: "bootstrap" as const, settingId: optId(d.settingId) };
   }
 
   if (operation === "catalog") {
@@ -52,7 +53,7 @@ export function rmkInput(body: unknown) {
     const limit = d.limit === undefined ? 50 : num(d.limit, 1, 100);
     if (!Number.isInteger(offset) || !Number.isInteger(limit)) fail();
     return {
-      operation,
+      operation: "catalog" as const,
       settingId: optId(d.settingId),
       mode: mode as "sale" | "return",
       query: str(d.query ?? "", 160),
@@ -64,7 +65,7 @@ export function rmkInput(body: unknown) {
   if (operation === "scanBarcode") {
     const d = fields("settingId", "barcode");
     return {
-      operation,
+      operation: "scanBarcode" as const,
       settingId: optId(d.settingId),
       barcode: str(d.barcode, 200, true),
     };
@@ -76,7 +77,7 @@ export function rmkInput(body: unknown) {
     const limit = d.limit === undefined ? 50 : num(d.limit, 1, 100);
     if (!Number.isInteger(offset) || !Number.isInteger(limit)) fail();
     return {
-      operation,
+      operation: "customers" as const,
       query: str(d.query ?? "", 160),
       buyers: d.buyers === undefined ? true : flag(d.buyers),
       suppliers: d.suppliers === undefined ? false : flag(d.suppliers),
@@ -89,7 +90,7 @@ export function rmkInput(body: unknown) {
   if (operation === "certificates") {
     const d = fields("query", "code");
     return {
-      operation,
+      operation: "certificates" as const,
       query: str(d.query ?? "", 160),
       code: str(d.code ?? "", 120),
     };
@@ -100,7 +101,7 @@ export function rmkInput(body: unknown) {
     const limit = d.limit === undefined ? 30 : num(d.limit, 1, 50);
     if (!Number.isInteger(limit)) fail();
     return {
-      operation,
+      operation: "shiftChecks" as const,
       settingId: optId(d.settingId),
       query: str(d.query ?? "", 120),
       limit,
@@ -109,19 +110,19 @@ export function rmkInput(body: unknown) {
 
   if (operation === "openShift" || operation === "closeShift") {
     const d = fields("settingId");
-    return { operation, settingId: optId(d.settingId) };
+    return { operation: operation as "openShift" | "closeShift", settingId: optId(d.settingId) };
   }
 
   if (operation === "retailReports") {
     const d = fields("settingId", "limit");
     const limit = d.limit === undefined ? 30 : num(d.limit, 1, 50);
     if (!Number.isInteger(limit)) fail();
-    return { operation, settingId: optId(d.settingId), limit };
+    return { operation: "retailReports" as const, settingId: optId(d.settingId), limit };
   }
 
   if (operation === "retailReportDetails") {
     const d = fields("reportId");
-    return { operation, reportId: parseUuid(d.reportId) };
+    return { operation: "retailReportDetails" as const, reportId: parseUuid(d.reportId) };
   }
 
   if (operation === "submitCheck") {
@@ -129,6 +130,7 @@ export function rmkInput(body: unknown) {
       "settingId", "mode", "cashMode", "cashAmount", "cashReceived", "cardAmount",
       "cardDestination", "acquiringTerminalId", "customerId", "sourceCheckId",
       "comment", "returnReason", "items", "certificates", "idempotencyKey",
+      "batterySerials", "returnBatterySerialIds",
     );
     const mode = d.mode === undefined ? "sale" : str(d.mode, 20, true);
     if (mode !== "sale" && mode !== "return") fail();
@@ -171,8 +173,31 @@ export function rmkInput(body: unknown) {
         amount: decimal(c.amount, 0.01, 1e9, 2),
       };
     });
-    return {
-      operation,
+    const batterySerials = d.batterySerials === undefined ? undefined : parseBatterySerialSlotsInput(d.batterySerials);
+    const returnBatterySerialIds = d.returnBatterySerialIds === undefined
+      ? undefined
+      : entries(d.returnBatterySerialIds, 200).map((id) => parseUuid(id));
+    const out: {
+      operation: "submitCheck";
+      settingId: string;
+      mode: "sale" | "return";
+      cashMode: boolean;
+      cashAmount: number;
+      cashReceived: number;
+      cardAmount: number;
+      cardDestination: "Счет" | "Озон" | "Сбербанк";
+      acquiringTerminalId: string;
+      customerId: string;
+      sourceCheckId: string;
+      comment: string;
+      returnReason: string;
+      idempotencyKey: string;
+      items: typeof items;
+      certificates: typeof certificates;
+      batterySerials?: ReturnType<typeof parseBatterySerialSlotsInput>;
+      returnBatterySerialIds?: string[];
+    } = {
+      operation: "submitCheck",
       settingId: optId(d.settingId),
       mode: mode as "sale" | "return",
       cashMode: d.cashMode === undefined ? false : flag(d.cashMode),
@@ -189,6 +214,9 @@ export function rmkInput(body: unknown) {
       items,
       certificates,
     };
+    if (batterySerials) out.batterySerials = batterySerials;
+    if (returnBatterySerialIds) out.returnBatterySerialIds = returnBatterySerialIds;
+    return out;
   }
 
   fail("Неизвестная операция РМК.");
@@ -219,7 +247,7 @@ function parseStockDetails(raw: unknown) {
 function parseCatalogItem(entry: unknown) {
   const x = objectFields(entry, [
     "id", "code", "article", "name", "unitId", "unitName",
-    "cashPrice", "cardPrice", "noMarkup", "quantity", "stockDetails", "stockColor", "barcodes",
+    "cashPrice", "cardPrice", "noMarkup", "quantity", "stockDetails", "stockColor", "barcodes", "isBattery",
   ]);
   return {
     id: parseUuid(x.id),
@@ -235,6 +263,7 @@ function parseCatalogItem(entry: unknown) {
     stockDetails: parseStockDetails(x.stockDetails),
     stockColor: str(x.stockColor ?? "", 30),
     barcodes: entries(x.barcodes ?? [], 30).map((b) => str(b, 200)),
+    ...(x.isBattery === undefined ? {} : { isBattery: flag(x.isBattery) }),
   };
 }
 

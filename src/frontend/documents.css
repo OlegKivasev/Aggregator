@@ -6294,3 +6294,543 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
   justify-content: flex-end;
   gap: 8px;
 }
+
+
+/* ============================================================================
+   Battery Serial Numbers Banner (same amber visual system as .dg-doc-lock-banner)
+   and Battery Serials Registry ("Аккумуляторы")
+   ============================================================================ */
+
+.dg-battery-banner-host {
+  flex: 0 0 auto;
+}
+.dg-battery-banner-host[hidden] {
+  display: none;
+}
+.dg-battery-banner {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.dg-battery-banner.is-ready {
+  border-color: #86efac;
+  border-left-color: #16a34a;
+  background: linear-gradient(90deg, #f0fdf4 0%, #ecfdf5 100%);
+  color: #14532d;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.08);
+}
+.dg-battery-banner.is-ready .dg-battery-banner__icon {
+  background: #dcfce7;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+.dg-battery-banner.is-ready .dg-doc-lock-banner__title {
+  color: #166534;
+}
+.dg-battery-banner.is-ready .dg-doc-lock-banner__pill {
+  border-color: #22c55e;
+  background: #dcfce7;
+  color: #166534;
+}
+.dg-battery-banner.is-ready .dg-doc-lock-banner__text {
+  color: #166534;
+}
+.dg-battery-banner__top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dg-battery-banner__slots {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(217, 119, 6, 0.22);
+}
+.dg-battery-banner.is-ready .dg-battery-banner__slots {
+  border-top-color: rgba(22, 163, 74, 0.22);
+}
+.dg-battery-slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+}
+.dg-battery-slot.is-filled {
+  border-color: rgba(22, 163, 74, 0.35);
+  background: rgba(255, 255, 255, 0.94);
+}
+.dg-battery-slot__product {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 180px;
+  max-width: 300px;
+  flex: 0 1 240px;
+}
+.dg-battery-slot__name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1e293b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-battery-slot__index {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+}
+.dg-battery-slot__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+}
+.dg-battery-slot__picker-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 220px;
+  min-width: 190px;
+  max-width: 320px;
+}
+.dg-battery-slot__input {
+  width: 100%;
+  height: 30px;
+  padding: 4px 26px 4px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.dg-battery-slot__input:focus {
+  outline: none;
+  border-color: #d97706;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.18);
+}
+.dg-battery-slot__input:disabled {
+  background: #f1f5f9;
+  color: #64748b;
+  cursor: not-allowed;
+}
+.dg-battery-slot__clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #64748b;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dg-battery-slot__clear:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+.dg-battery-slot__date-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+.dg-battery-slot__date-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #78350f;
+  white-space: nowrap;
+}
+.dg-battery-slot__date {
+  height: 30px;
+  padding: 2px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.dg-battery-slot__date:disabled {
+  background: #f1f5f9;
+  color: #64748b;
+}
+.dg-battery-slot__mfg-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+  color: #075985;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dg-battery-slot__mfg-chip.is-selected {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+.dg-battery-slot__hint {
+  font-size: 11.5px;
+  color: #64748b;
+  white-space: nowrap;
+}
+.dg-battery-slot__hint.is-warn {
+  color: #b45309;
+  font-weight: 600;
+}
+.dg-battery-slot__noserial {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dg-battery-slot__noserial.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+/* Floating serial picker dropdown */
+.dg-battery-picker-dropdown {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  overflow-y: auto;
+  padding: 4px;
+}
+.dg-battery-picker-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: #0f172a;
+}
+.dg-battery-picker-option:hover,
+.dg-battery-picker-option.is-active {
+  background: #fef3c7;
+}
+.dg-battery-picker-option__main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dg-battery-picker-option__serial {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.dg-battery-picker-option__tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-weight: 600;
+}
+.dg-battery-picker-option__mfg {
+  font-size: 12px;
+  color: #475569;
+  white-space: nowrap;
+}
+.dg-battery-picker-empty {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: #64748b;
+  text-align: center;
+}
+
+/* Battery Registry Section ("Аккумуляторы") */
+.dg-batteries-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.dg-battery-filter-host {
+  padding: 6px 12px 0;
+}
+.dg-battery-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12.5px;
+}
+.dg-battery-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dg-rule, #e2e8f0);
+  background: var(--dg-chrome, #f8fafc);
+}
+.dg-battery-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dg-battery-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dg-battery-status-pill:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+.dg-battery-status-pill.is-active {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+.dg-battery-status-pill__count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.dg-battery-status-pill.is-active .dg-battery-status-pill__count {
+  background: rgba(255, 255, 255, 0.24);
+}
+.dg-battery-noserial-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dg-battery-noserial-summary:hover {
+  background: #fef3c7;
+}
+.dg-battery-feedback {
+  padding: 7px 12px;
+  font-size: 12.5px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+}
+.dg-battery-feedback[data-tone="error"] {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-bottom-color: #fecaca;
+}
+.dg-batteries-table-wrap {
+  flex: 1 1 auto;
+  min-height: 280px;
+  overflow: auto;
+}
+.dg-battery-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.dg-battery-status-badge.is-in_stock {
+  background: #dcfce7;
+  color: #166534;
+}
+.dg-battery-status-badge.is-reserved {
+  background: #fef3c7;
+  color: #92400e;
+}
+.dg-battery-status-badge.is-sold {
+  background: #dbeafe;
+  color: #1e40af;
+}
+.dg-battery-status-badge.is-written_off {
+  background: #f1f5f9;
+  color: #475569;
+}
+.dg-battery-noserial-cell {
+  font-weight: 700;
+  color: #b45309;
+}
+.dg-battery-model-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dg-link-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(29, 78, 216, 0.35);
+  text-underline-offset: 2px;
+}
+.dg-link-btn:hover {
+  color: #1e40af;
+  text-decoration-color: currentColor;
+}
+.dg-battery-modal {
+  width: min(520px, calc(100vw - 24px));
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+}
+.dg-battery-modal__form {
+  display: flex;
+  flex-direction: column;
+}
+.dg-battery-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+.dg-battery-modal__header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.dg-battery-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.dg-battery-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dg-battery-modal__field > label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+.dg-battery-modal__readonly {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dg-battery-modal__input,
+.dg-battery-modal__textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  color: #0f172a;
+  background: #ffffff;
+}
+.dg-battery-modal__date-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dg-battery-modal__date {
+  width: 170px;
+  flex: 0 0 auto;
+}
+.dg-battery-modal__date-preview {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #075985;
+}
+.dg-battery-modal__error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 12.5px;
+}
+.dg-battery-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+@media (max-width: 720px) {
+  .dg-battery-banner__top {
+    flex-wrap: wrap;
+  }
+  .dg-battery-slot__product {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .dg-battery-slot__picker-wrap {
+    max-width: none;
+  }
+  .dg-battery-slot__noserial {
+    margin-left: 0;
+  }
+}

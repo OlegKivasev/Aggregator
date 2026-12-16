@@ -1,6 +1,7 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import { parseStockDetails } from "../nomenclature/stock-details.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
+import { parseBatteryDocumentContext, parseBatterySerialSlotsInput } from "../batteries/batteries-contract.ts";
 
 function fail(message = "Некорректные данные документа."): never {
   throw new NomenclatureError(400, "invalid_document", message);
@@ -49,6 +50,7 @@ function receiptInput(data: Record<string, unknown>) {
     upd: flag(data.upd),
     ...(data.vat === undefined ? {} : { vat: flag(data.vat) }),
     ...(data.vatIncluded === undefined ? {} : { vatIncluded: flag(data.vatIncluded) }),
+    ...(data.batterySerials === undefined ? {} : { batterySerials: parseBatterySerialSlotsInput(data.batterySerials) }),
     rows };
 }
 function parseVatRates(raw: unknown) {
@@ -259,7 +261,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
     return { operation, command: command as "post" | "unpost" | "toggleDeletionMark", documentIds };
   }
   if (purchasing && operation === "save" || !purchasing && operation === "create") {
-    const d = purchasing ? objectFields(body, ["operation", ...header, "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "vat", "vatIncluded", "rows", "documentId", "version", "post"])
+    const d = purchasing ? objectFields(body, ["operation", ...header, "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "vat", "vatIncluded", "rows", "batterySerials", "documentId", "version", "post"])
       : fields(...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone");
     const common = { operation, date: date(d.date, true), partyId: parseUuid(d.partyId), contractId: parseUuid(d.contractId),
       organizationId: parseUuid(d.organizationId), warehouseId: parseUuid(d.warehouseId) };
@@ -544,7 +546,7 @@ export function documentResult(value: unknown) {
   if (operation !== "get" && operation !== "save") fail();
   const doc = objectFields(data.document, [...receiptFields, "number", "posted", "operationName", "party", "contract", "organization",
     "warehouse", "supplierOrder", "customerOrder", "total", "vat", "vatIncluded", "vatRates", "editable",
-    "pricesSet", "needsPrices", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted"]);
+    "pricesSet", "needsPrices", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted", "batterySerials"]);
   const rows = entries(doc.rows, 1000).map(entry => {
     const x = objectFields(entry, [
       "name","article","line","productId","service","quantity","price","discount","sum","total","tax","rate",
@@ -575,6 +577,7 @@ export function documentResult(value: unknown) {
     };
   });
   const vatRates = doc.vatRates === undefined ? undefined : parseVatRates(doc.vatRates);
+  const batterySerials = doc.batterySerials === undefined ? undefined : parseBatteryDocumentContext(doc.batterySerials);
   for (const key of ["partyId","contractId","organizationId","warehouseId","supplierOrderId"]) optId(doc[key]);
   if (doc.customerOrderId !== undefined) optId(doc.customerOrderId);
   if (doc.priceDocId !== undefined) optId(doc.priceDocId);
@@ -590,7 +593,7 @@ export function documentResult(value: unknown) {
     ...base,
     documentId,
     version: str(data.version, 100, true),
-    document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), ...(vatRates ? { vatRates } : {}), rows },
+    document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), ...(vatRates ? { vatRates } : {}), ...(batterySerials ? { batterySerials } : {}), rows },
     ...(data.customerOrderUpdated === undefined ? {} : { customerOrderUpdated: flag(data.customerOrderUpdated) }),
     ...(data.customerOrderAddedCount === undefined ? {} : { customerOrderAddedCount: num(data.customerOrderAddedCount, 0, 10000) }),
   };

@@ -467,6 +467,7 @@ export async function serveRepairs(
           approveDrafts: body.approveDrafts,
           rejectDraftIds: body.rejectDraftIds,
           linkDrafts: body.linkDrafts,
+          ...(body.batterySerials ? { batterySerials: body.batterySerials } : {}),
         }, abort.signal);
         if (response.destroyed) return true;
         const refreshedUser = currentRepairsPermissionUser();

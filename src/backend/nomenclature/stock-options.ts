@@ -7,6 +7,7 @@ import type { ReplacementsRequest } from "./replacements-contract.ts";
 import type { ProductEditRequest } from "./product-edit-contract.ts";
 import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
 import type { CertificatesRequest } from "../sales/certificates-contract.ts";
+import type { BatteriesRequest } from "../batteries/batteries-contract.ts";
 import type { RepairStatusChangeRequest } from "../repairs/repair-status-contract.ts";
 import type { CustomersRequest } from "../customers/customers-contract.ts";
 import type { OrderEditRequest } from "../repairs/order-edit-contract.ts";
@@ -38,6 +39,7 @@ export interface StockOptions {
   productEdit?: ProductEditRequest;
   personnel?: PersonnelRequest;
   certificates?: CertificatesRequest;
+  batteries?: BatteriesRequest;
   repairStatus?: RepairStatusChangeRequest;
   customers?: CustomersRequest;
   orderEdit?: OrderEditRequest;

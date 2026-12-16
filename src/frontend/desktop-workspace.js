@@ -94,6 +94,12 @@ const ICONS = {
   oil: [
     "M10 3.2S5.4 8.6 5.4 12a4.6 4.6 0 0 0 9.2 0c0-3.4-4.6-8.8-4.6-8.8Z",
   ],
+  battery: [
+    "M3 6.2h12.5a1.2 1.2 0 0 1 1.2 1.2v5.2a1.2 1.2 0 0 1-1.2 1.2H3a1.2 1.2 0 0 1-1.2-1.2V7.4A1.2 1.2 0 0 1 3 6.2Z",
+    "M17.5 8.5v3",
+    "M5.8 8.5v3M4.3 10h3",
+    "M11 10h2.6",
+  ],
   cart: [
     "M3 4.2h2.2l1.6 7.8h8.1l1.5-5.6H6.2",
     "M8.1 15.6a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Z",
@@ -190,6 +196,7 @@ const FUNCTION_META = {
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
   rmk: { key: "rmk", title: "РМК (Касса)", tabButtonId: "rmk-function-tab", sectionId: "rmk-function", icon: "cart" },
+  batteries: { key: "batteries", title: "Аккумуляторы", tabButtonId: "batteries-function-tab", sectionId: "batteries-function", icon: "battery" },
   sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
   personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
@@ -335,6 +342,14 @@ const FORM_ITEMS = {
     icon: "cart",
     keywords: "рмк касса чек продажа возврат смена наличные карта сертификат сканер",
   },
+  "fn:batteries": {
+    id: "fn:batteries",
+    functionKey: "batteries",
+    title: "Аккумуляторы (серийные номера)",
+    description: "Серийные номера АКБ на складе, в резерве, проданные, дата производства и приходные",
+    icon: "battery",
+    keywords: "аккумуляторы акб серийные номера серийник дата производства склад продажа возврат",
+  },
   "fn:sales": {
     id: "fn:sales",
     functionKey: "sales",
@@ -389,7 +404,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Продажи",
-        items: ["fn:rmk", "fn:customers", "fn:sales"],
+        items: ["fn:rmk", "fn:customers", "fn:sales", "fn:batteries"],
       },
       {
         title: "Товары и услуги",
@@ -419,7 +434,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Номенклатура",
-        items: ["fn:nomenclature", "act:create-product", "fn:inventory"],
+        items: ["fn:nomenclature", "act:create-product", "fn:inventory", "fn:batteries"],
       },
       {
         title: "Подбор и сервис",

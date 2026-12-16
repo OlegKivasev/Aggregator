@@ -10,6 +10,7 @@ import { validateReplacementsResponse } from "./replacements-contract.ts";
 import { validateProductEditResponse } from "./product-edit-contract.ts";
 import { validatePersonnelResponse } from "../personnel/personnel-contract.ts";
 import { validateCertificatesResponse } from "../sales/certificates-contract.ts";
+import { validateBatteriesResponse } from "../batteries/batteries-contract.ts";
 import { validateRepairStatusChangeResponse } from "../repairs/repair-status-contract.ts";
 import { validateCustomersResponse } from "../customers/customers-contract.ts";
 import { validateOrderEditResponse } from "../repairs/order-edit-contract.ts";
@@ -58,6 +59,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const headerEdit = options?.orderEdit?.action === "headerOptions"
     || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
   const edit = options?.orderEdit;
+  if (options?.batteries) return 44;
   if (options?.replacements?.action === "stockMatches") return 43;
   if (purchase?.view === "batchSetState") return 42;
   if (edit?.action === "rmk") return 41;
@@ -259,9 +261,10 @@ export class StockRequests {
           const current = this.database.prepare("SELECT * FROM nomenclature_stock_requests WHERE id=?").get(id) as unknown as Row | undefined;
           if (!current || this.now() >= current.expires_at) return finish(new NomenclatureError(504, "stock_timeout", "1С не ответила вовремя. Повторите загрузку остатков."));
           if (current.status === "completed") return finish(undefined, JSON.parse(current.result_json!) as StockPage);
-          if (current.status === "error" && current.result_json && (options?.inventory || options?.productCard || options?.supplierOrders || options?.replacements || options?.productEdit || options?.personnel || options?.repairStatus || options?.customers || options?.orderEdit)) {
+          if (current.status === "error" && current.result_json && (options?.inventory || options?.productCard || options?.supplierOrders || options?.replacements || options?.productEdit || options?.personnel || options?.repairStatus || options?.customers || options?.orderEdit || options?.batteries)) {
             return finish(new NomenclatureError(503, "stock_failed",
-              (options.orderEdit ? "1С вернула ошибку при редактировании заказа или черновиков."
+              (options.batteries ? "1С вернула ошибку при обработке серийных номеров аккумуляторов."
+                : options.orderEdit ? "1С вернула ошибку при редактировании заказа или черновиков."
                 : options.customers ? "1С вернула ошибку при чтении данных покупателей."
                 : options.repairStatus ? "1С вернула ошибку при смене статуса заказ-наряда."
                 : options.personnel ? "1С вернула ошибку при расчёте данных персонала."
@@ -350,7 +353,7 @@ export class StockRequests {
         || data.incomingDetails !== undefined || supplierOrders !== undefined || data.productCard !== undefined
         || data.pricingStock !== undefined || data.replacements !== undefined || data.productEdit !== undefined
         || data.personnel !== undefined || data.certificates !== undefined || data.repairStatus !== undefined
-        || data.customers !== undefined
+        || data.customers !== undefined || data.batteries !== undefined
         || (data.status === "completed") !== (actual !== undefined)) {
         throw new NomenclatureError(400, "invalid_order_edit", "Ответ не соответствует запросу редактирования заказа.");
       }
@@ -363,6 +366,7 @@ export class StockRequests {
         || data.incomingDetails !== undefined || supplierOrders !== undefined || data.productCard !== undefined
         || data.pricingStock !== undefined || data.replacements !== undefined || data.productEdit !== undefined
         || data.personnel !== undefined || data.certificates !== undefined || data.repairStatus !== undefined
+        || data.batteries !== undefined
         || (data.status === "completed") !== (actual !== undefined)) {
         throw new NomenclatureError(400, "invalid_customers", "Ответ не соответствует запросу покупателей.");
       }
@@ -374,11 +378,24 @@ export class StockRequests {
         || data.totalCount !== undefined || data.priceTypes !== undefined || data.navigation !== undefined
         || data.incomingDetails !== undefined || supplierOrders !== undefined || data.productCard !== undefined
         || data.pricingStock !== undefined || data.replacements !== undefined || data.productEdit !== undefined
-        || data.personnel !== undefined || data.certificates !== undefined
+        || data.personnel !== undefined || data.certificates !== undefined || data.batteries !== undefined
         || (data.status === "completed") !== (actual !== undefined)) {
         throw new NomenclatureError(400, "invalid_repair_status", "Ответ не соответствует запросу смены статуса заказ-наряда.");
       }
       if (actual) validateRepairStatusChangeResponse(expected, actual);
+    } else if (options?.batteries || data.batteries) {
+      const expected = options?.batteries;
+      const actual = data.batteries;
+      if (!expected || data.products.length || data.hasMore || data.lastSortValue != null
+        || data.totalCount !== undefined || data.priceTypes !== undefined || data.navigation !== undefined
+        || data.incomingDetails !== undefined || supplierOrders !== undefined || data.productCard !== undefined
+        || data.pricingStock !== undefined || data.replacements !== undefined || data.productEdit !== undefined
+        || data.personnel !== undefined || data.certificates !== undefined || data.repairStatus !== undefined
+        || data.customers !== undefined || data.orderEdit !== undefined
+        || (data.status === "completed") !== (actual !== undefined)) {
+        throw new NomenclatureError(400, "invalid_battery_serial", "Ответ не соответствует запросу серийных номеров аккумуляторов.");
+      }
+      if (actual) validateBatteriesResponse(expected, actual);
     } else if (options?.certificates || data.certificates) {
       const expected = options?.certificates;
       const actual = data.certificates;
@@ -490,6 +507,7 @@ export class StockRequests {
       ...(data.repairStatus === undefined ? {} : { repairStatus: data.repairStatus }),
       ...(data.customers === undefined ? {} : { customers: data.customers }),
       ...(data.orderEdit === undefined ? {} : { orderEdit: data.orderEdit }),
+      ...(data.batteries === undefined ? {} : { batteries: data.batteries }),
       ...(data.totalCount === undefined ? {} : { totalCount: data.totalCount }), ...(data.priceTypes === undefined ? {} : { priceTypes: data.priceTypes }) };
     // Keep the timestamp of an accepted result when an identical delivery is retried.
     if (row?.result_json) page.receivedAt = (JSON.parse(row.result_json) as StockPage).receivedAt;

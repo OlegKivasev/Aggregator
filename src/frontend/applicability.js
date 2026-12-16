@@ -11,7 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-9
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-4";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=pay-7";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=pay-8";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -54,13 +54,31 @@ const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature();
 import { bootstrapReceipts } from "./documents.js";
 import { bootstrapInventory } from "./inventory-ui.js?v=inv-6";
-import { bootstrapRmk } from "./rmk-ui.js?v=rmk-1";
+import { bootstrapRmk } from "./rmk-ui.js?v=rmk-2";
+import { bootstrapBatteries } from "./batteries-ui.js?v=bat-1";
+import { catalogueUrl, openProductCard } from "./product-card.js?v=dw-2";
 import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
 const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
 const receiptUi = bootstrapReceipts(document.getElementById("receipts-function"));
 const inventoryUi = bootstrapInventory(document.getElementById("inventory-function"));
 const rmkUi = bootstrapRmk(document.getElementById("rmk-function"));
-const extraFunctions = ["brands", "receipts", "inventory", "rmk"].map((key) => {
+const batteriesUi = bootstrapBatteries(document.getElementById("batteries-function"), {
+  onOpenProductCard: (product, trigger) => {
+    void openProductCard(product, trigger || document.activeElement, catalogueUrl(product));
+  },
+  onOpenReceipt: (receiptId) => {
+    if (!receiptId) return;
+    setActiveFunction("receipts");
+    receiptUi?.openReceiptById?.(receiptId);
+  },
+  onOpenOrder: (orderId, orderType) => {
+    if (!orderId) return;
+    setActiveFunction("repairs");
+    if (orderType === "order") repairsUi?.openCustomerOrderById?.(orderId);
+    else repairsUi?.openRepairById?.(orderId);
+  },
+});
+const extraFunctions = ["brands", "receipts", "inventory", "rmk", "batteries"].map((key) => {
   const section = document.getElementById(key + "-function");
   const tab = document.getElementById(key + "-function-tab");
   tab.onclick = () => setActiveFunction(key);
@@ -250,9 +268,14 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", customers: "customers", personnel: "personnel" };
-  if (user && !user.isAdmin && !user.permissions.includes(permissionFor[name])) {
-    name = Object.keys(permissionFor).find((key) => user.permissions.includes(permissionFor[key]));
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: ["nomenclature", "sales", "repairs", "purchasing"], customers: "customers", personnel: "personnel" };
+  const hasFnPerm = (key) => {
+    const req = permissionFor[key];
+    if (!req) return false;
+    return Array.isArray(req) ? req.some((p) => user.permissions.includes(p)) : user.permissions.includes(req);
+  };
+  if (user && !user.isAdmin && !hasFnPerm(name)) {
+    name = Object.keys(permissionFor).find((key) => hasFnPerm(key));
   }
   if (!name) return;
   if (name === "brands") document.querySelector("#brands-function-tab").hidden = false;
@@ -287,6 +310,7 @@ const setActiveFunction = (name) => {
   receiptUi.setActive(name);
   inventoryUi.setActive(name);
   rmkUi.setActive(name);
+  batteriesUi.setActive(name);
   if (name === "brands") brandsDirectory.open();
   personnelUi.setActive(name);
   salesUi.setActive(name);
@@ -2149,7 +2173,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "batteries", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }

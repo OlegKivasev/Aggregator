@@ -11,8 +11,8 @@ import {
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
 import { renderProductSplitView } from "./product-split-ui.js?v=split-5";
 import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
-import { renderProductReceiptView } from "./product-receipt-ui.js?v=receipt-1";
-import { renderProductWriteOffView } from "./product-writeoff-ui.js?v=writeoff-orders-1";
+import { renderProductReceiptView } from "./product-receipt-ui.js?v=receipt-2";
+import { renderProductWriteOffView } from "./product-writeoff-ui.js?v=writeoff-orders-2";
 import { renderProductServiceExpenseView } from "./product-service-expense-ui.js";
 import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
@@ -20,6 +20,7 @@ import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
+import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-1";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=history-search-1";
 
 let cachedCategories = null;
@@ -124,6 +125,7 @@ const ICONS = {
   back: ["M9.8 3.5 5.3 8l4.5 4.5"],
   minimize: ["M3 11.5h10"],
   scanner: ["M2.5 3.5v9", "M5.5 3.5v9", "M8 3.5v9", "M11 3.5v9", "M13.5 3.5v9"],
+  battery: ["M2 5.2h10.8a1 1 0 0 1 1 1v3.6a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6.2a1 1 0 0 1 1-1Z", "M14.5 7v2", "M4.8 6.8v2.4M3.6 8h2.4", "M8.8 8h2.2"],
 };
 
 function facts(entries) {
@@ -2204,7 +2206,8 @@ function createView() {
 
     const canQuickPriceAllowed = canQuickPrice && canUseMiniPricing();
     const canStockAnalogsAllowed = Boolean(card.article?.trim()) && canCheckStockAnalogs();
-    const hasAnyTool = page.canReceipt || page.canWriteOff || page.canServiceExpense
+    const isBatteryProduct = Boolean(card.battery?.isBattery);
+    const hasAnyTool = isBatteryProduct || page.canReceipt || page.canWriteOff || page.canServiceExpense
       || page.canAddToOrder || canQuickPriceAllowed || canStockAnalogsAllowed || page.canSplit || page.canMerge;
     if (hasAnyTool) {
       const toolbar = element("div", undefined, "product-card-toolbar");
@@ -2220,6 +2223,26 @@ function createView() {
 
       // Tier 1: Закупка и проценка (главные ежедневные действия)
       const primaryTools = [];
+      if (isBatteryProduct && productId) {
+        const b = card.battery;
+        const badgeParts = [];
+        if (typeof b.inStockSerials === "number") badgeParts.push(`на складе: ${b.inStockSerials}`);
+        if (typeof b.withoutSerialStock === "number" && b.withoutSerialStock > 0) badgeParts.push(`без сер.: ${b.withoutSerialStock}`);
+        const serialsLabel = badgeParts.length
+          ? `Серийные номера (${badgeParts.join(", ")})`
+          : "Серийные номера";
+        const serialsTrigger = iconButton(
+          serialsLabel,
+          ICONS.battery,
+          () => {
+            if (dialog.open) dialog.close();
+            openBatteriesForProduct({ productId, productName: card.name || "" });
+          },
+          "product-card-action product-card-tool product-card-tool--accent product-card-battery-serials-trigger",
+        );
+        serialsTrigger.title = "Открыть серийные номера и остатки по этому аккумулятору";
+        primaryTools.push(serialsTrigger);
+      }
       if (canQuickPriceAllowed) {
         const pricingTrigger = iconButton(
           "Проценить",

@@ -14,6 +14,7 @@ import type { ReplacementsRequest } from "./replacements-contract.ts";
 import type { ProductEditRequest } from "./product-edit-contract.ts";
 import type { PersonnelRequest } from "../personnel/personnel-contract.ts";
 import type { CertificatesRequest } from "../sales/certificates-contract.ts";
+import type { BatteriesRequest } from "../batteries/batteries-contract.ts";
 import type { RepairStatusChangeRequest } from "../repairs/repair-status-contract.ts";
 import type { CustomersRequest } from "../customers/customers-contract.ts";
 import type { OrderEditRequest } from "../repairs/order-edit-contract.ts";
@@ -169,6 +170,7 @@ export class NomenclatureService {
           : purchase?.view === "updateProduct" || purchase?.view === "removeProduct" || purchase?.view === "searchProducts" ? "редактирование заказа поставщику"
           : options?.productEdit?.action === "receiptContext"
           || options?.productEdit?.action === "receiptProduct" ? "оприходование товаров"
+          : options?.batteries ? "серийные номера аккумуляторов"
           : options?.certificates ? "подарочные сертификаты"
           : options?.personnel ? "аналитику персонала"
           : options?.productEdit?.action === "mergeContext"
@@ -227,6 +229,12 @@ export class NomenclatureService {
     const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, certificates: request });
     if (!page.certificates) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные сертификатов из 1С.");
     return page.certificates;
+  }
+
+  async loadBatteries(request: BatteriesRequest, signal: AbortSignal) {
+    const page = await this.loadStock(null, signal, "", defaultStockSort, { availability: "all", priceType: null, batteries: request });
+    if (!page.batteries) throw new NomenclatureError(503, "stock_failed", "Не удалось получить данные серийных номеров аккумуляторов из 1С.");
+    return page.batteries;
   }
 
   async changeRepairStatus(request: RepairStatusChangeRequest, signal: AbortSignal) {

@@ -2,6 +2,7 @@ import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
@@ -3349,10 +3350,34 @@ export function bootstrapReceipts(section) {
       paintEditorTable();
       syncClipboardButtons();
       totals();
+      syncReceiptBatteryBanner();
     }
 
     fields.append(headerWrap, docSection, footer);
     const lockBannerHost = node("div", undefined, "dg-doc-lock-host");
+    const batteryBanner = createBatterySerialsBanner({
+      mode: "receipt",
+      documentType: "receipt",
+      documentId: saved.documentId || "",
+      readOnly: !model.editable,
+      allowSaveWithoutSerials: true,
+      onChange: () => {
+        markDirty();
+        message.textContent = "";
+        delete message.dataset.tone;
+        notifyTabsChanged();
+      },
+    });
+    if (model.batterySerials) {
+      const initialIds = model.rows.filter((r) => !r.service && r.productId).map((r) => r.productId);
+      batteryBanner.applyContext(model.batterySerials, { resetDirty: true, checkedIds: initialIds });
+    }
+    const syncReceiptBatteryBanner = () => {
+      const goodsItems = model.rows
+        .filter((r) => !r.service && r.productId)
+        .map((r) => ({ productId: r.productId, name: r.name || "", quantity: Number(r.quantity) || 0 }));
+      void batteryBanner.syncItems(goodsItems, { fetchMissing: true });
+    };
     const renderReceiptPresenceBanner = () => {
       const others = lockSession?.getOthers?.() ?? [];
       const hasOthers = others.length > 0;
@@ -3374,7 +3399,7 @@ export function bootstrapReceipts(section) {
       onOthersChanged: () => renderReceiptPresenceBanner(),
     });
     renderReceiptPresenceBanner();
-    form.append(commands, lockBannerHost, priceAlertBar, message, fields, rowCtxMenu);
+    form.append(commands, lockBannerHost, batteryBanner.element, priceAlertBar, message, fields, rowCtxMenu);
     viewport.addEventListener("scroll", closeRowCtxMenu, { passive: true });
     form.oninput = form.onchange = event => {
       if (rowSearchCtrl.el.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
@@ -3411,6 +3436,14 @@ export function bootstrapReceipts(section) {
         message.dataset.tone = "error";
         return;
       }
+      if (action !== "Записать" && batteryBanner.hasBatteries()) {
+        const batErr = batteryBanner.validateForPost();
+        if (batErr) {
+          message.textContent = batErr;
+          message.dataset.tone = "error";
+          return;
+        }
+      }
       form.inert = true;
       message.textContent = "Сохранение в 1С…";
       message.dataset.tone = "loading";
@@ -3418,7 +3451,9 @@ export function bootstrapReceipts(section) {
         const result = await api(true, { operation: "save", documentId: saved.documentId || "", version: saved.version || "",
           date, partyId, contractId, organizationId, warehouseId, supplierOrderId, customerOrderId, incomingNumber, incomingDate, comment, upd,
           vat: Boolean(model.vat), vatIncluded: Boolean(model.vatIncluded),
-          rows, post: action !== "Записать" });
+          rows,
+          ...(batteryBanner.hasBatteries() ? { batterySerials: batteryBanner.getSlotsPayload() } : {}),
+          post: action !== "Записать" });
         stale = true;
         tabDirty = false;
         if (result.documentId) goodsCache.set(result.documentId, result.document.rows || []);
@@ -3474,6 +3509,7 @@ export function bootstrapReceipts(section) {
         disarmScanner();
         detachEditorShortcuts();
         receiptStockPopover.destroy();
+        batteryBanner.destroy();
         clearTimeout(lastScannedTimer);
         if (!lockHandedOff) lockSession?.release();
       },
@@ -4689,5 +4725,8 @@ export function bootstrapReceipts(section) {
   }
 
   window.addEventListener("beforeunload", event => { if (hasAnyDirtyTab()) { event.preventDefault(); event.returnValue = ""; } });
-  return { setActive(name) { if (name === "receipts" && !loaded && !pending && journal.isConnected) load(); } };
+  return {
+    setActive(name) { if (name === "receipts" && !loaded && !pending && journal.isConnected) load(); },
+    openReceiptById(receiptId) { if (receiptId) void load(receiptId); },
+  };
 }

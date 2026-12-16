@@ -13,6 +13,7 @@ import {
   stockColumnHeader,
   stockQuantity,
 } from "./stock-details.js?v=split-stock-1";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
 import { openProductCard } from "./product-card.js?v=dw-2";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js";
 import {
@@ -332,8 +333,14 @@ export function bootstrapRmk(section) {
     closeShiftItem.disabled = !sh?.isOpen || state.loading;
   }
 
+  const batteryBanner = createBatterySerialsBanner({
+    mode: "rmk",
+    documentType: "rmk",
+  });
+
   // ==================== Операции со списком товаров чека ====================
   function resetCheck(keepMode = false) {
+    batteryBanner.clear();
     state.items = [];
     state.selectedUid = null;
     state.checkDiscount = { value: 0, mode: "pct" };
@@ -372,6 +379,7 @@ export function bootstrapRmk(section) {
         existing.stockDetails = product.stockDetails;
         existing.stockColor = product.stockColor;
       }
+      if (product.isBattery === true) existing.isBattery = true;
       state.selectedUid = existing.uid;
     } else {
       const uid = `row-${uidCounter++}`;
@@ -395,6 +403,7 @@ export function bootstrapRmk(section) {
         stockDetails: product.stockDetails ?? null,
         stockColor: product.stockColor || "",
         barcodes: Array.isArray(product.barcodes) ? [...product.barcodes] : [],
+        isBattery: product.isBattery === true ? true : product.isBattery === false ? false : undefined,
       });
       state.selectedUid = uid;
     }
@@ -703,6 +712,22 @@ export function bootstrapRmk(section) {
     const ws = el("div", "rmk-workspace");
     const left = el("div", "rmk-left");
     const right = el("aside", "rmk-right");
+
+    // 0) Баннер серийных номеров АКБ (только для продажи)
+    if (state.mode === "sale") {
+      left.append(batteryBanner.element);
+      void batteryBanner.syncItems(
+        state.items.map((it) => ({
+          productId: it.productId,
+          name: it.name,
+          quantity: it.qty,
+          isBattery: it.isBattery,
+        })),
+        { fetchMissing: true },
+      );
+    } else {
+      batteryBanner.element.hidden = true;
+    }
 
     // 1) Верхняя панель слева: либо "Скидка на чек" (скриншот 6), либо карточка выбранного товара (скриншот 3)
     if (state.checkDiscountOpen && state.mode === "sale") {
@@ -1316,6 +1341,14 @@ export function bootstrapRmk(section) {
   async function initiateSubmitCheck(calc) {
     if (state.submitting) return;
 
+    if (state.mode === "sale" && batteryBanner.hasBatteries()) {
+      const batErr = batteryBanner.validateForPost();
+      if (batErr) {
+        showBanner("error", batErr, 7000);
+        return;
+      }
+    }
+
     if (!state.shift?.isOpen) {
       const ok = await dgConfirmDialog({
         title: "Кассовая смена закрыта",
@@ -1377,6 +1410,9 @@ export function bootstrapRmk(section) {
         certificates: state.mode === "sale"
           ? state.certificates.filter((c) => c.amount > 0).map((c) => ({ id: c.id, amount: c.amount }))
           : [],
+        ...(state.mode === "sale" && batteryBanner.hasBatteries()
+          ? { batterySerials: batteryBanner.getSlotsPayload() }
+          : {}),
       });
 
       if (res.shift) state.shift = res.shift;

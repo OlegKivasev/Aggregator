@@ -5,6 +5,7 @@ import { rmkResult, type RmkJob } from "../sales/rmk-contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 import { parseRepairDetails, repairDetailsForUser, repairProductForUser, type RepairDetails } from "./repair-details.ts";
 import type { RepairVisibility } from "../auth/user-position-store.ts";
+import { parseBatterySerialSlotsInput, type BatterySerialSlotInput } from "../batteries/batteries-contract.ts";
 
 export type OrderItemType = "goods" | "work";
 export type OrderDraftAction = "add" | "edit" | "delete";
@@ -284,6 +285,7 @@ export type OrderEditRequest =
     approveDrafts?: AdminApproveDraftInput[];
     rejectDraftIds?: string[];
     linkDrafts?: AdminLinkDraftInput[];
+    batterySerials?: BatterySerialSlotInput[];
   }
   | {
     action: "resolvePrices";
@@ -931,10 +933,12 @@ export function parseAdminApplyBody(body: unknown): {
   approveDrafts: AdminApproveDraftInput[];
   rejectDraftIds: string[];
   linkDrafts: AdminLinkDraftInput[];
+  batterySerials?: BatterySerialSlotInput[];
 } {
-  const data = objectFields(body, ["header", "post", "addItems", "updateItems", "deleteItems", "approveDrafts", "rejectDraftIds", "linkDrafts"]);
+  const data = objectFields(body, ["header", "post", "addItems", "updateItems", "deleteItems", "approveDrafts", "rejectDraftIds", "linkDrafts", "batterySerials"]);
   if (data.post !== undefined && typeof data.post !== "boolean") invalid();
   const post = data.post as boolean | undefined;
+  const batterySerials = data.batterySerials === undefined ? undefined : parseBatterySerialSlotsInput(data.batterySerials);
   const addRaw = data.addItems ?? [];
   const updateRaw = data.updateItems ?? [];
   const deleteRaw = data.deleteItems ?? [];
@@ -944,7 +948,7 @@ export function parseAdminApplyBody(body: unknown): {
   if (!Array.isArray(addRaw) || !Array.isArray(updateRaw) || !Array.isArray(deleteRaw)
     || !Array.isArray(approveRaw) || !Array.isArray(rejectRaw) || !Array.isArray(linkRaw)) invalid();
   const header = data.header === undefined ? undefined : parseHeaderChanges(data.header);
-  if (post !== true && !header && addRaw.length + updateRaw.length + deleteRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
+  if (post !== true && !header && batterySerials === undefined && addRaw.length + updateRaw.length + deleteRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
     invalid("Нет изменений для сохранения.");
   }
   if (addRaw.length > 100 || updateRaw.length > 100 || deleteRaw.length > 100
@@ -1038,7 +1042,12 @@ export function parseAdminApplyBody(body: unknown): {
     const row = objectFields(entry, ["draftId", "productId"]);
     return { draftId: parseUuid(row.draftId), productId: parseUuid(row.productId) };
   });
-  return { ...(header ? { header } : {}), ...(post === undefined ? {} : { post }), addItems, updateItems, deleteItems, approveDrafts, rejectDraftIds, linkDrafts };
+  return {
+    ...(header ? { header } : {}),
+    ...(post === undefined ? {} : { post }),
+    ...(batterySerials === undefined ? {} : { batterySerials }),
+    addItems, updateItems, deleteItems, approveDrafts, rejectDraftIds, linkDrafts,
+  };
 }
 
 export function parseResolvePricesBody(body: unknown): { productIds: string[] } {

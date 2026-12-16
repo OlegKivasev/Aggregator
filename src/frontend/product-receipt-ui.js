@@ -1,5 +1,6 @@
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { formatPrice } from "./result-formatting.js";
+import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-1";
 
 const SUPPLIER_LABELS = {
   rossko: "Rossko",
@@ -341,7 +342,16 @@ export function renderProductReceiptView({
     submitBtn.type = "submit";
     actions.append(cancelBtn, submitBtn);
 
-    form.append(summaryBox, mainCard, placeCard, feedback, actions);
+    const batteryBanner = product.isBattery
+      ? createBatterySerialsBanner({ mode: "receipt", documentType: "stockReceipt" })
+      : null;
+    if (batteryBanner) {
+      viewAbort.signal.addEventListener("abort", () => batteryBanner.destroy(), { once: true });
+    }
+
+    form.append(summaryBox);
+    if (batteryBanner) form.append(batteryBanner.element);
+    form.append(mainCard, placeCard, feedback, actions);
     body.replaceChildren(form);
 
     const selectedWarehouse = () => warehouses.find((wh) => wh.id === state.warehouseId) ?? null;
@@ -382,6 +392,12 @@ export function renderProductReceiptView({
         submitBtn.textContent = "Оприходовать";
       }
       submitBtn.disabled = submitting || Boolean(wh?.requiresIncomingOrder);
+      if (batteryBanner) {
+        void batteryBanner.syncItems(
+          [{ productId, name: product.name || card.name || "Аккумулятор", quantity: Math.max(1, Math.round(validQty || 1)), isBattery: true }],
+          { fetchMissing: false },
+        );
+      }
     };
 
     const renderQuickPricingPanel = (host, onApplyPrice) => {
@@ -440,6 +456,7 @@ export function renderProductReceiptView({
         commentInput.value = "";
         state.updatePurchasePrice = false;
         updatePriceCheck.checked = false;
+        batteryBanner?.clear();
         showFeedback("");
         body.replaceChildren(form);
         refreshSummary();
@@ -504,6 +521,14 @@ export function renderProductReceiptView({
         return;
       }
 
+      if (batteryBanner) {
+        const batErr = batteryBanner.validateForPost();
+        if (batErr) {
+          showFeedback(batErr, true);
+          return;
+        }
+      }
+
       submitting = true;
       cancelBtn.disabled = true;
       submitBtn.disabled = true;
@@ -522,6 +547,7 @@ export function renderProductReceiptView({
             price,
             updatePurchasePrice: Boolean(context.canUpdatePurchasePrice && state.updatePurchasePrice),
             comment: state.comment.trim(),
+            ...(batteryBanner ? { batterySerials: batteryBanner.getSlotsPayload() } : {}),
           }),
           signal: AbortSignal.any([combinedSignal(), AbortSignal.timeout(65_000)]),
         });
