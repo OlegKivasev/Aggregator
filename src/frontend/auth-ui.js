@@ -89,9 +89,9 @@ const applyAccess = (user) => {
   if (inventorySection && !user?.isAdmin) inventorySection.hidden = true;
   document.querySelector("#brands-function-tab").hidden = !user?.isAdmin || document.querySelector("#brands-function").hidden;
   if (salesTab) salesTab.hidden = !canSales;
-  const canBatteries = Boolean(user?.isAdmin || canNomenclature || canSales || canRepairs || canPurchase);
   if (rmkTab) rmkTab.hidden = !canSales;
-  if (batteriesTab) batteriesTab.hidden = !canBatteries;
+  // "Аккумуляторы" никогда не показывается отдельной вкладкой — открывается только из «Номенклатуры».
+  if (batteriesTab) batteriesTab.hidden = true;
   if (customersTab) customersTab.hidden = !canCustomers;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
   if (markupSection) markupSection.hidden = !canMarkup;
@@ -101,7 +101,7 @@ const applyAccess = (user) => {
   if (purchasingSection) purchasingSection.hidden = !canPurchase;
   if (salesSection) salesSection.hidden = !canSales;
   if (rmkSection && !canSales) rmkSection.hidden = true;
-  if (batteriesSection && !canBatteries) batteriesSection.hidden = true;
+  if (batteriesSection && !canNomenclature) batteriesSection.hidden = true;
   if (customersSection) customersSection.hidden = !canCustomers;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });

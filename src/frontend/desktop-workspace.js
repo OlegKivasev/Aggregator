@@ -196,7 +196,15 @@ const FUNCTION_META = {
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
   rmk: { key: "rmk", title: "РМК (Касса)", tabButtonId: "rmk-function-tab", sectionId: "rmk-function", icon: "cart" },
-  batteries: { key: "batteries", title: "Аккумуляторы", tabButtonId: "batteries-function-tab", sectionId: "batteries-function", icon: "battery" },
+  batteries: {
+    key: "batteries",
+    title: "Аккумуляторы",
+    tabButtonId: "batteries-function-tab",
+    permissionTabButtonId: "nomenclature-function-tab",
+    sectionId: "batteries-function",
+    icon: "battery",
+    ephemeral: true,
+  },
   sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
   personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
@@ -342,14 +350,6 @@ const FORM_ITEMS = {
     icon: "cart",
     keywords: "рмк касса чек продажа возврат смена наличные карта сертификат сканер",
   },
-  "fn:batteries": {
-    id: "fn:batteries",
-    functionKey: "batteries",
-    title: "Аккумуляторы (серийные номера)",
-    description: "Серийные номера АКБ на складе, в резерве, проданные, дата производства и приходные",
-    icon: "battery",
-    keywords: "аккумуляторы акб серийные номера серийник дата производства склад продажа возврат",
-  },
   "fn:sales": {
     id: "fn:sales",
     functionKey: "sales",
@@ -404,7 +404,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Продажи",
-        items: ["fn:rmk", "fn:customers", "fn:sales", "fn:batteries"],
+        items: ["fn:rmk", "fn:customers", "fn:sales"],
       },
       {
         title: "Товары и услуги",
@@ -434,7 +434,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Номенклатура",
-        items: ["fn:nomenclature", "act:create-product", "fn:inventory", "fn:batteries"],
+        items: ["fn:nomenclature", "act:create-product", "fn:inventory"],
       },
       {
         title: "Подбор и сервис",
@@ -531,7 +531,7 @@ function isFunctionAllowed(functionKey) {
   if (!functionKey) return true;
   const meta = FUNCTION_META[functionKey];
   if (!meta) return false;
-  const tabBtn = document.getElementById(meta.tabButtonId);
+  const tabBtn = document.getElementById(meta.permissionTabButtonId || meta.tabButtonId);
   return Boolean(tabBtn && !tabBtn.hidden);
 }
 
@@ -3784,12 +3784,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     recentIds = (saved?.recent ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id]));
 
     const currentFn = getCurrentFunction?.();
-    const restoredOpen = (saved?.openFunctions ?? []).filter((k) => allowedKeys.includes(k));
-    if (currentFn && allowedKeys.includes(currentFn) && !restoredOpen.includes(currentFn)) {
+    const restoredOpen = (saved?.openFunctions ?? []).filter((k) => allowedKeys.includes(k) && !FUNCTION_META[k]?.ephemeral);
+    if (currentFn && allowedKeys.includes(currentFn) && !FUNCTION_META[currentFn]?.ephemeral && !restoredOpen.includes(currentFn)) {
       restoredOpen.unshift(currentFn);
     }
     if (!restoredOpen.length && allowedKeys.length) {
-      restoredOpen.push(allowedKeys[0]);
+      const defaultKey = allowedKeys.find((k) => !FUNCTION_META[k]?.ephemeral) || allowedKeys[0];
+      restoredOpen.push(defaultKey);
     }
     openFunctions = restoredOpen;
     if (currentFn && allowedKeys.includes(currentFn)) {

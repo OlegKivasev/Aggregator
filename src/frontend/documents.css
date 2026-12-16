@@ -5859,7 +5859,8 @@ html.desktop-workspace #nomenclature-function .nomenclature-header-actions {
 }
 
 html.desktop-workspace #nomenclature-function .nomenclature-create-button,
-html.desktop-workspace #nomenclature-function .nomenclature-oil-import-button {
+html.desktop-workspace #nomenclature-function .nomenclature-oil-import-button,
+html.desktop-workspace #nomenclature-function .nomenclature-batteries-button {
   height: 30px;
   padding: 0 11px;
   font-size: 12.5px;
@@ -5870,7 +5871,8 @@ html.desktop-workspace #nomenclature-function .nomenclature-create-button {
   background: var(--dg-primary) !important;
   border-color: var(--dg-primary) !important;
 }
-html.desktop-workspace #nomenclature-function .nomenclature-oil-import-button {
+html.desktop-workspace #nomenclature-function .nomenclature-oil-import-button,
+html.desktop-workspace #nomenclature-function .nomenclature-batteries-button {
   background: #ffffff;
   border: 1px solid var(--dg-rule);
   color: var(--dg-ink);

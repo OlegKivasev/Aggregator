@@ -20,7 +20,7 @@ import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
-import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-1";
+import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=history-search-1";
 
 let cachedCategories = null;
@@ -2206,7 +2206,9 @@ function createView() {
 
     const canQuickPriceAllowed = canQuickPrice && canUseMiniPricing();
     const canStockAnalogsAllowed = Boolean(card.article?.trim()) && canCheckStockAnalogs();
-    const isBatteryProduct = Boolean(card.battery?.isBattery);
+    const authUser = window.aggregatorAuthState?.user;
+    const canOpenBatteryRegistry = !authUser || Boolean(authUser.isAdmin || authUser.permissions?.includes("nomenclature"));
+    const isBatteryProduct = Boolean(card.battery?.isBattery) && canOpenBatteryRegistry;
     const hasAnyTool = isBatteryProduct || page.canReceipt || page.canWriteOff || page.canServiceExpense
       || page.canAddToOrder || canQuickPriceAllowed || canStockAnalogsAllowed || page.canSplit || page.canMerge;
     if (hasAnyTool) {

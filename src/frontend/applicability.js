@@ -11,7 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-9
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-4";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=pay-8";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=bat-2";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -55,7 +55,7 @@ const nomenclatureUi = bootstrapNomenclature();
 import { bootstrapReceipts } from "./documents.js";
 import { bootstrapInventory } from "./inventory-ui.js?v=inv-6";
 import { bootstrapRmk } from "./rmk-ui.js?v=rmk-2";
-import { bootstrapBatteries } from "./batteries-ui.js?v=bat-1";
+import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 import { catalogueUrl, openProductCard } from "./product-card.js?v=dw-2";
 import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
 const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
@@ -63,6 +63,8 @@ const receiptUi = bootstrapReceipts(document.getElementById("receipts-function")
 const inventoryUi = bootstrapInventory(document.getElementById("inventory-function"));
 const rmkUi = bootstrapRmk(document.getElementById("rmk-function"));
 const batteriesUi = bootstrapBatteries(document.getElementById("batteries-function"), {
+  onActivate: () => setActiveFunction("batteries"),
+  onBack: () => setActiveFunction("nomenclature"),
   onOpenProductCard: (product, trigger) => {
     void openProductCard(product, trigger || document.activeElement, catalogueUrl(product));
   },
@@ -77,6 +79,9 @@ const batteriesUi = bootstrapBatteries(document.getElementById("batteries-functi
     if (orderType === "order") repairsUi?.openCustomerOrderById?.(orderId);
     else repairsUi?.openRepairById?.(orderId);
   },
+});
+document.getElementById("nomenclature-batteries-open")?.addEventListener("click", () => {
+  openBatteriesForProduct({});
 });
 const extraFunctions = ["brands", "receipts", "inventory", "rmk", "batteries"].map((key) => {
   const section = document.getElementById(key + "-function");
@@ -268,7 +273,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: ["nomenclature", "sales", "repairs", "purchasing"], customers: "customers", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", customers: "customers", personnel: "personnel" };
   const hasFnPerm = (key) => {
     const req = permissionFor[key];
     if (!req) return false;
@@ -296,7 +301,9 @@ const setActiveFunction = (name) => {
     button.setAttribute("aria-selected", String(name === key));
   }
   try {
-    localStorage.setItem(activeFunctionStorageKey, name);
+    if (name !== "batteries") {
+      localStorage.setItem(activeFunctionStorageKey, name);
+    }
   } catch {
     // The selected function is a convenience preference.
   }
@@ -2173,7 +2180,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "batteries", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }

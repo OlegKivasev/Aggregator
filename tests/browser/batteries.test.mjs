@@ -203,10 +203,15 @@ test("Аккумуляторы: реестр, кнопка из карточки
     });
 
     await page.goto(origin, { waitUntil: "load" });
-    await page.waitForFunction(() => Boolean(window.aggregatorAuthState?.ready && document.getElementById("batteries-function-tab")?.onclick));
+    await page.waitForFunction(() => Boolean(window.aggregatorAuthState?.ready && document.getElementById("nomenclature-batteries-open")));
 
-    // 1. Open "Аккумуляторы" registry tab
-    await page.evaluate(() => document.getElementById("batteries-function-tab")?.click());
+    // 1. Verify "Аккумуляторы" is NOT shown as a standalone function tab, and open it from Nomenclature
+    const standaloneTabHidden = await page.evaluate(() => Boolean(document.getElementById("batteries-function-tab")?.hidden));
+    assert.equal(standaloneTabHidden, true, "Batteries must NOT be exposed as a standalone function tab");
+
+    await page.evaluate(() => document.getElementById("nomenclature-function-tab")?.click());
+    await page.waitForSelector("#nomenclature-batteries-open");
+    await page.click("#nomenclature-batteries-open");
     await page.waitForSelector(".dg-batteries-table tbody tr");
 
     // Verify traceability columns are rendered: serial, manufacture date, supplier, receipt doc, buyer
@@ -365,6 +370,46 @@ test("Аккумуляторы: реестр, кнопка из карточки
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(100);
     assert.equal(pageErrors.length, 0, `Unexpected JS page errors: ${pageErrors.join("; ")}`);
+
+    // 6. Verify Senior Mechanic (no nomenclature permission) on mobile/tablet NEVER sees Batteries tab or form
+    const mechanicPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    mechanicPage.setDefaultTimeout(7000);
+    await mechanicPage.route("**/*", async (route) => {
+      const reqUrl = new URL(route.request().url());
+      if (reqUrl.origin !== origin) return route.abort();
+      if (!reqUrl.pathname.startsWith("/api/")) return route.continue();
+      const fulfill = (obj, status = 200) => route.fulfill({
+        status,
+        contentType: "application/json",
+        body: JSON.stringify(obj),
+      });
+      if (reqUrl.pathname === "/api/auth/session") {
+        return fulfill({
+          enabled: true,
+          user: { fio: "Старший Механик", isAdmin: false, permissions: ["repairs", "markup"] },
+        });
+      }
+      if (reqUrl.pathname === "/api/repairs") return fulfill({ repairs: [] });
+      if (reqUrl.pathname === "/api/suppliers/sessions") return fulfill({ sessions: [] });
+      if (reqUrl.pathname === "/api/nomenclature/connection") return fulfill({ online: true, stockVersion: 44, stockReady: true });
+      return fulfill({});
+    });
+    await mechanicPage.goto(origin, { waitUntil: "load" });
+    await mechanicPage.waitForFunction(() => Boolean(window.aggregatorAuthState?.ready));
+    const mechCheck = await mechanicPage.evaluate(async () => {
+      const tabHidden = Boolean(document.getElementById("batteries-function-tab")?.hidden);
+      const secHidden = Boolean(document.getElementById("batteries-function")?.hidden);
+      const visibleTabTexts = [...document.querySelectorAll(".function-tab:not([hidden])")].map((b) => b.textContent.trim());
+      const mod = await import("/batteries-ui.js?v=bat-2");
+      mod.openBatteriesForProduct({});
+      const secStillHidden = Boolean(document.getElementById("batteries-function")?.hidden);
+      return { tabHidden, secHidden, visibleTabTexts, secStillHidden };
+    });
+    assert.equal(mechCheck.tabHidden, true, "Senior Mechanic must NOT see Batteries tab");
+    assert.equal(mechCheck.secHidden, true, "Senior Mechanic must NOT see Batteries section");
+    assert.equal(mechCheck.secStillHidden, true, "openBatteriesForProduct must NOT open Batteries for Senior Mechanic");
+    assert.ok(!mechCheck.visibleTabTexts.includes("Аккумуляторы"), `Unexpected Batteries tab in: ${JSON.stringify(mechCheck.visibleTabTexts)}`);
+    await mechanicPage.close();
   } finally {
     await browser.close();
     await new Promise((done) => server.close(done));

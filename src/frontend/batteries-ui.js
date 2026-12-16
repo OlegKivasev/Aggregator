@@ -41,14 +41,16 @@ const STATUS_LABELS = {
 let activeInstance = null;
 
 export function openBatteriesForProduct({ productId = "", productName = "" } = {}) {
-  const tabBtn = document.getElementById("batteries-function-tab");
-  if (tabBtn && !tabBtn.hidden) {
-    tabBtn.click();
+  const user = window.aggregatorAuthState?.user;
+  if (user && !user.isAdmin && !user.permissions?.includes("nomenclature")) {
+    return;
   }
   activeInstance?.openFilteredByProduct({ productId, productName });
 }
 
 export function bootstrapBatteries(sectionEl, {
+  onActivate = null,
+  onBack = null,
   onOpenProductCard = null,
   onOpenReceipt = null,
   onOpenOrder = null,
@@ -736,10 +738,18 @@ export function bootstrapBatteries(sectionEl, {
 
     const shell = node("div", undefined, "dg-ledger-shell dg-batteries-shell");
 
+    const leftTools = [];
+    if (typeof onBack === "function") {
+      const backBtn = node("button", "← К номенклатуре", "dg-btn dg-btn--ghost");
+      backBtn.type = "button";
+      backBtn.addEventListener("click", () => onBack());
+      leftTools.push(backBtn);
+    }
     const addBtn = node("button", undefined, "dg-btn dg-btn--primary");
     addBtn.type = "button";
     addBtn.append(svgIcon(ICONS.plus), node("span", "Добавить серийник"));
     addBtn.addEventListener("click", () => openSerialModal({ mode: "create" }));
+    leftTools.push(addBtn);
 
     sectionTabs = createTableSectionTabs([
       { id: "serials", label: "Серийные номера", active: true, onClick: () => switchTab("serials") },
@@ -771,7 +781,7 @@ export function bootstrapBatteries(sectionEl, {
     });
 
     const toolbar = createTableToolbar({
-      left: [addBtn],
+      left: leftTools,
       right: [searchControl.el, refreshBtn],
     });
 
@@ -887,6 +897,7 @@ export function bootstrapBatteries(sectionEl, {
       }
     },
     openFilteredByProduct({ productId = "", productName = "" } = {}) {
+      onActivate?.();
       buildUi();
       productFilterId = productId || "";
       productFilterName = productName || "";
