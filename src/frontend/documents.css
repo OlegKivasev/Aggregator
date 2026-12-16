@@ -469,11 +469,11 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   text-decoration: line-through;
   text-decoration-color: rgba(220, 38, 38, 0.55);
 }
-.dg-shell .dg-table tbody tr.dg-row.is-selected,
-.dg-shell .dg-table tbody tr.dg-row.is-selected > td {
+.dg-shell .dg-table tbody tr.is-selected,
+.dg-shell .dg-table tbody tr.is-selected > td {
   background: #fde68a;
 }
-.dg-shell .dg-table tbody tr.dg-row.is-selected > td:first-child {
+.dg-shell .dg-table tbody tr.is-selected > td:first-child {
   box-shadow: inset 3px 0 0 #b45309;
 }
 

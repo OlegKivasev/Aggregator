@@ -179,9 +179,17 @@ test("ПК UI Kit форма списка покупателей: Наимено
         key: td.dataset.dgCol,
         text: td.textContent?.trim(),
       }));
+      const selectedTdBg = getComputedStyle(mountEl.querySelector("tbody tr.is-selected td")).backgroundColor;
+      const navInRightFooter = Boolean(mountEl.querySelector(".dg-footer__right .dg-nav-cluster"));
+      const countInLeftFooter = Boolean(mountEl.querySelector(".dg-footer__left .dg-footer__meta"));
+      const footerText = mountEl.querySelector(".dg-footer")?.textContent || "";
       return {
         headers,
         firstRowCells,
+        selectedTdBg,
+        navInRightFooter,
+        countInLeftFooter,
+        hasHintText: footerText.includes("Enter — открыть"),
         overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
       };
     });
@@ -193,6 +201,10 @@ test("ПК UI Kit форма списка покупателей: Наимено
     assert.deepEqual(layoutAudit.headers.map((h) => h.key), ["name", "vin"]);
     assert.deepEqual(layoutAudit.headers.map((h) => h.text), ["Наименование", "VIN"]);
     assert.ok(layoutAudit.headers.every((h) => !h.clipped), `No column headers should be clipped: ${JSON.stringify(layoutAudit.headers)}`);
+    assert.equal(layoutAudit.selectedTdBg, "rgb(253, 230, 138)", "Selected row must have yellow UI Kit highlight");
+    assert.equal(layoutAudit.navInRightFooter, true, "Nav cluster must be in .dg-footer__right");
+    assert.equal(layoutAudit.countInLeftFooter, true, "Count must be in .dg-footer__left");
+    assert.equal(layoutAudit.hasHintText, false, "Footer must not show instruction hint text");
     assert.equal(layoutAudit.overflowX, false, "No horizontal page overflow");
     assert.equal(layoutAudit.firstRowCells[0].text, "ООО «Автопарк»");
     assert.equal(layoutAudit.firstRowCells[1].text, "X96A21R22K0004567");

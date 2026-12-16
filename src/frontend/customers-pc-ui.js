@@ -197,9 +197,8 @@ export function createCustomersPcList({
   });
   const countMeta = node("span", "", "dg-footer__meta");
   const selMeta = node("span", "", "dg-footer__sel");
-  footerLeft.append(navCluster.el, countMeta, selMeta);
-  const hintMeta = node("span", "Enter — открыть · ПКМ — меню", "dg-footer__sum");
-  footerRight.append(hintMeta);
+  footerLeft.append(countMeta, selMeta);
+  footerRight.append(navCluster.el);
   footer.append(footerLeft, footerRight);
 
   main.append(scrollWrap, footer);
@@ -550,6 +549,7 @@ export function createCustomersPcList({
 
     for (const item of renderedRows) {
       const tr = document.createElement("tr");
+      tr.className = "dg-row";
       tr.dataset.customerId = item.id;
       if (item.inactive) tr.classList.add("dg-row--inactive");
       for (const col of cols) {
@@ -615,9 +615,6 @@ export function createCustomersPcList({
     }
 
     sentinel.hidden = !hasMore || !items.length;
-    hintMeta.textContent = loading
-      ? "Обновление…"
-      : "Enter — открыть · ПКМ — меню";
   };
 
   let sentinelObserver = null;

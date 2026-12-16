@@ -349,9 +349,9 @@ export function createRepairsPcJournal({
   });
   const countMeta = node("span", "", "dg-footer__meta");
   const selMeta = node("span", "", "dg-footer__sel");
-  footerLeft.append(navCluster.el, countMeta, selMeta);
+  footerLeft.append(countMeta, selMeta);
   const sumMeta = node("span", "", "dg-footer__sum");
-  footerRight.append(sumMeta);
+  footerRight.append(sumMeta, navCluster.el);
   footer.append(footerLeft, footerRight);
 
   main.append(scrollWrap, footer);
