@@ -7,7 +7,7 @@ import {
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
-import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-5";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-6";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -992,6 +992,28 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       renderCardHero(currentCard.customer);
       renderContracts();
       return { ...currentCard, contractId: data.contractId || contractId || "" };
+    },
+    onDeleteContract: async ({ customerId, contract }) => {
+      const res = await fetch(
+        `/api/customers/${encodeURIComponent(customerId)}/contracts/${encodeURIComponent(contract.id)}/deletion-mark`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mark: true }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(typeof data?.message === "string" ? data.message : "Не удалось пометить договор на удаление.");
+      }
+      if (currentCard?.contracts) {
+        currentCard = {
+          ...currentCard,
+          contracts: currentCard.contracts.filter((c) => c.id !== contract.id),
+        };
+        renderContracts();
+      }
+      return data;
     },
     onSaveCustomer: async ({ customerId, payload }) => {
       const url = customerId ? `/api/customers/${encodeURIComponent(customerId)}` : "/api/customers";

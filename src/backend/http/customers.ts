@@ -21,6 +21,7 @@ const customerCardRoute = /^\/api\/customers\/([^/]+)$/;
 const customerDeletionMarkRoute = /^\/api\/customers\/([^/]+)\/deletion-mark$/;
 const customerContractsRoute = /^\/api\/customers\/([^/]+)\/contracts$/;
 const customerContractItemRoute = /^\/api\/customers\/([^/]+)\/contracts\/([^/]+)$/;
+const customerContractDeletionMarkRoute = /^\/api\/customers\/([^/]+)\/contracts\/([^/]+)\/deletion-mark$/;
 const customerHistoryRoute = /^\/api\/customers\/([^/]+)\/history$/;
 const customerDocumentRoute = /^\/api\/customers\/documents\/([^/]+)$/;
 
@@ -137,6 +138,7 @@ export async function serveCustomers(
     response.once("close", abort);
     try {
       const delMatch = request.method === "POST" ? customerDeletionMarkRoute.exec(url.pathname) : null;
+      const contractDelMatch = request.method === "POST" ? customerContractDeletionMarkRoute.exec(url.pathname) : null;
       const createContractMatch = request.method === "POST" ? customerContractsRoute.exec(url.pathname) : null;
       const updateContractMatch = request.method === "PUT" ? customerContractItemRoute.exec(url.pathname) : null;
       const updateMatch = request.method === "PUT" ? customerCardRoute.exec(url.pathname) : null;
@@ -149,6 +151,15 @@ export async function serveCustomers(
           : {};
         const mark = bodyObj.mark === undefined ? true : Boolean(bodyObj.mark);
         job = { view: "setDeletionMark", customerId, mark };
+      } else if (contractDelMatch) {
+        const customerId = decodeId(contractDelMatch[1], "покупателя");
+        const contractId = decodeId(contractDelMatch[2], "договора");
+        const rawBody = await readJsonBody(request, 2048);
+        const bodyObj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>)
+          : {};
+        const mark = bodyObj.mark === undefined ? true : Boolean(bodyObj.mark);
+        job = { view: "setContractDeletionMark", customerId, contractId, mark };
       } else if (createContractMatch) {
         const customerId = decodeId(createContractMatch[1], "покупателя");
         const rawBody = await readJsonBody(request, 16_384);

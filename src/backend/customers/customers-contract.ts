@@ -60,6 +60,12 @@ export type CustomersRequest =
     mark: boolean;
   }
   | {
+    view: "setContractDeletionMark";
+    customerId: string;
+    contractId: string;
+    mark: boolean;
+  }
+  | {
     view: "saveCustomer";
     customerId?: string;
     clientKind: CustomerClientKind;
@@ -401,6 +407,12 @@ export interface CustomerDeletionMarkResult {
   deletionMark: boolean;
 }
 
+export interface ContractDeletionMarkResult {
+  view: "setContractDeletionMark";
+  contractId: string;
+  deletionMark: boolean;
+}
+
 export interface CustomerSaveResult {
   view: "saveCustomer";
   found: boolean;
@@ -434,6 +446,7 @@ export type CustomersResult =
   | ArchiveOrdersResult
   | CustomerDocumentResult
   | CustomerDeletionMarkResult
+  | ContractDeletionMarkResult
   | CustomerSaveResult
   | CustomerSaveContractResult
   | VehicleOptionsResult
@@ -989,6 +1002,14 @@ export function parseCustomersResult(value: unknown): CustomersResult {
     return {
       view: "setDeletionMark",
       customerId: parseUuid(typeof data.customerId === "string" ? data.customerId : ""),
+      deletionMark: bool(data.deletionMark),
+    };
+  }
+  if (view === "setContractDeletionMark") {
+    const data = objectFields(value, ["view", "contractId", "deletionMark"]);
+    return {
+      view: "setContractDeletionMark",
+      contractId: parseUuid(typeof data.contractId === "string" ? data.contractId : ""),
       deletionMark: bool(data.deletionMark),
     };
   }

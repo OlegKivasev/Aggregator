@@ -13,6 +13,7 @@ import {
   svgIcon,
   ICONS,
   dgConfirmDialog,
+  createContextMenu,
   createListNavCluster,
   createDataGridTable,
   openColumnOrderDialog,
@@ -171,6 +172,7 @@ export function createCustomerCardPcView({
   onOpenDocument,
   onSaveCustomer,
   onSaveContract,
+  onDeleteContract,
   onAfterSaveAndClose,
 }) {
   if (!mountEl) return null;
@@ -1376,6 +1378,38 @@ export function createCustomerCardPcView({
     return true;
   };
 
+  const contractsCtxMenu = createContextMenu();
+  document.body.append(contractsCtxMenu.el);
+
+  const handleDeleteContract = async (contract) => {
+    if (!contract?.id || !currentCustomer?.id) return;
+    const ok = await dgConfirmDialog({
+      title: "Пометить на удаление",
+      text: `Пометить договор «${contract.name || "—"}» на удаление в 1С?`,
+      confirmLabel: "Пометить на удаление",
+      cancelLabel: "Отмена",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await onDeleteContract?.({ customerId: currentCustomer.id, contract });
+      currentContracts = currentContracts.filter((c) => c.id !== contract.id);
+      if (editingContractId === contract.id) {
+        contractOpen = false;
+        contractMode = false;
+        contractDirty = false;
+        isNewContract = false;
+        editingContractId = "";
+      }
+      if (contractsSelectedId === contract.id) contractsSelectedId = "";
+      renderFormTabs();
+      renderContractsTable();
+      notifyTabsChanged();
+    } catch (err) {
+      setBanner(err?.message || "Не удалось пометить договор на удаление.", "error");
+    }
+  };
+
   const openContractHistory = (contract) => {
     if (!contract?.id) return;
     activeContractId = contract.id;
@@ -1452,6 +1486,22 @@ export function createCustomerCardPcView({
       if (!tr) return;
       const found = contractsVisible.find((c) => c.id === tr.dataset.contractId);
       if (found) openContractForm(found);
+    });
+    grid.tbody.addEventListener("contextmenu", (e) => {
+      const tr = e.target.closest("tr[data-contract-id]");
+      if (!tr) return;
+      e.preventDefault();
+      const id = tr.dataset.contractId || "";
+      contractsSelectedId = id;
+      syncContractsSel();
+      const found = contractsVisible.find((c) => c.id === id);
+      if (!found) return;
+      contractsCtxMenu.open(e, [
+        { label: "Открыть договор", icon: ICONS.edit, kbd: "Enter", run: () => openContractForm(found) },
+        { label: "Товары и работы", icon: ICONS.box, run: () => openContractHistory(found) },
+        { type: "separator" },
+        { label: "Пометить на удаление", icon: ICONS.trash, kbd: "Del", danger: true, run: () => { void handleDeleteContract(found); } },
+      ]);
     });
     contractsTableHost.replaceChildren(grid.tableEl);
 
@@ -1862,6 +1912,13 @@ export function createCustomerCardPcView({
       onOpenDocument?.(row, historyRowEls[historySelectedIdx]);
       return true;
     },
+    onDelete: () => {
+      if (contractMode || activeTab !== "contracts") return false;
+      const found = contractsVisible.find((c) => c.id === contractsSelectedId);
+      if (!found) return false;
+      void handleDeleteContract(found);
+      return true;
+    },
   });
 
   renderFormTabs();
@@ -1983,6 +2040,7 @@ export function createCustomerCardPcView({
       releaseLock();
       closeAc();
       acMenu.remove();
+      contractsCtxMenu.el.remove();
     },
   };
 }

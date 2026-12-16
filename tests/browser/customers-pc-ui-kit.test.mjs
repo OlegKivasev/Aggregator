@@ -366,6 +366,8 @@ test("ПК UI Kit форма списка покупателей: Наимено
             };
           } else if (req.view === "setDeletionMark") {
             reply = { view: "setDeletionMark", customerId: req.customerId, deletionMark: req.mark };
+          } else if (req.view === "setContractDeletionMark") {
+            reply = { view: "setContractDeletionMark", contractId: req.contractId, deletionMark: req.mark };
           } else {
             const c = allCustomers[0];
             reply = {
@@ -622,6 +624,22 @@ test("ПК UI Kit форма списка покупателей: Наимено
     await groupPop.locator(".dw-group-popover__row", { hasText: "Chevrolet Niva | Р191АО797" }).locator(".dw-group-popover__close").click();
     await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("Chevrolet Niva | Р191АО797").waitFor();
     await custOpenTab.locator(".dw-open-tab__count", { hasText: "2" }).waitFor();
+
+    // Right-click on a contract row -> context menu MUST have "Пометить на удаление" (Del), NO "Скопировать", NO "Обновить"
+    await cardMount.locator(".dg-cust-pane--table:not([hidden]) tbody tr").first().click({ button: "right", timeout: 5000 });
+    const contractCtx = page.locator(".dg-ctx-menu:not([hidden])");
+    await contractCtx.waitFor({ timeout: 5000 });
+    const contractDelItem = contractCtx.locator(".dg-ctx-menu__item", { hasText: "Пометить на удаление" });
+    await contractDelItem.waitFor({ timeout: 5000 });
+    assert.match(await contractDelItem.textContent(), /Del/);
+    assert.equal(await contractCtx.getByText(/Скопировать/).count(), 0);
+    assert.equal(await contractCtx.getByText(/Обновить/).count(), 0);
+    await contractDelItem.click({ timeout: 5000 });
+    const contractDelDlg = page.locator("dialog.dg-confirm-dialog");
+    await contractDelDlg.waitFor({ timeout: 5000 });
+    await contractDelDlg.getByRole("button", { name: "Пометить на удаление" }).click({ timeout: 5000 });
+    await contractDelDlg.waitFor({ state: "detached", timeout: 5000 });
+    assert.equal(await cardMount.locator(".dg-cust-pane--table:not([hidden]) tbody tr").count(), 0, "Deleted contract removed from list");
 
     // Close Customer Card via popover × -> returns to customers list
     await custOpenTab.hover();
