@@ -7452,29 +7452,85 @@ html.desktop-workspace #customers-card-pc-mount {
   min-height: 0;
   background: var(--dg-surface, #ffffff);
 }
-.dg-new-order-tab[hidden] {
+.dg-new-order-tab[hidden],
+.dg-new-order-tab .dg-doc-extra-fields[hidden] {
   display: none !important;
 }
-.dg-new-order-form {
+.dg-new-order-tab .dg-doc-header-wrap {
+  padding: 12px 16px 8px;
+  border-bottom: 1px solid var(--dg-rule, #e2e8f0);
+}
+.dg-new-order-tab .dg-doc-header-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(260px, 1fr));
+  gap: 8px 20px;
+}
+.dg-new-order-tab .doc-field {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.dg-new-order-tab .doc-picker,
+.dg-new-order-tab .doc-picker input,
+.dg-new-order-tab .doc-field input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.dg-new-order-tab .dg-doc-section {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
 }
-.dg-new-order-card {
-  max-width: 980px;
-  padding: 20px 24px;
+.dg-new-order-tab .dg-table-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--dg-rule, #e2e8f0);
 }
-.dg-new-order-card .doc-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(240px, 1fr));
-  gap: 16px 20px;
+.dg-new-order-tab .dg-doc-scroll {
+  flex: 1 1 auto;
+  min-height: 220px;
 }
-.dg-new-order-card .doc-picker,
-.dg-new-order-card .doc-picker input,
-.dg-new-order-card .doc-field input {
-  width: 100%;
-  box-sizing: border-box;
+.dg-new-order-tab .dg-empty-table-cell {
+  text-align: center;
+  padding: 36px 16px;
+  color: var(--dg-ink-secondary, #64748b);
+  font-size: 13px;
+}
+.dg-new-order-tab .dg-cell-num-input {
+  width: 88px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 6px;
+  border: 1px solid var(--dg-rule, #cbd5e1);
+  border-radius: 4px;
+  font-size: 13px;
+}
+.dg-new-order-tab .dg-doc-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 0;
+  border-bottom: 1px solid var(--dg-rule, #e2e8f0);
+}
+.dg-new-order-tab .dg-doc-tab {
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--dg-ink-secondary, #475569);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dg-new-order-tab .dg-doc-tab.is-active {
+  background: var(--dg-ink, #1e293b);
+  color: #ffffff;
 }
 @media (max-width: 1100px) {
   .dg-new-order-card .doc-grid {

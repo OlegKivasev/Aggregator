@@ -764,17 +764,14 @@ test("ПК UI Kit форма списка покупателей: Наимено
     assert.equal(await page.locator("dialog.doc-popup[open]").count(), 0, "New work order must NOT open as a modal popup on PC");
     await page.locator('#dw-open-tabs-list .dw-open-tab[data-dw-tab-key="repairs"] .dw-open-tab__count', { hasText: "2" }).waitFor({ timeout: 5000 });
 
-    // Auto-filled Organization ("ИП КИВАСЕВ") and Warehouse ("Основной склад")
-    const orgInput = newOrderTab.locator(".doc-field", { hasText: "Организация" }).locator("input");
-    const whInput = newOrderTab.locator(".doc-field", { hasText: "Склад" }).locator("input");
-    await page.waitForFunction(() => {
-      const fields = [...document.querySelectorAll("#dw-order-host .dg-new-order-tab .doc-field")];
-      const org = fields.find((f) => f.textContent?.includes("Организация"))?.querySelector("input")?.value;
-      const wh = fields.find((f) => f.textContent?.includes("Склад"))?.querySelector("input")?.value;
-      return org === "ИП КИВАСЕВ" && wh === "Основной склад";
-    }, { timeout: 5000 });
-    assert.equal(await orgInput.inputValue(), "ИП КИВАСЕВ");
-    assert.equal(await whInput.inputValue(), "Основной склад");
+    // Auto-filled Organization ("ИП КИВАСЕВ") and Warehouse ("Основной склад") in collapsible Доп. реквизиты summary
+    await newOrderTab.locator(".dg-doc-extra-summary", { hasText: /Основной склад.*ИП КИВАСЕВ/ }).waitFor({ timeout: 5000 });
+    await newOrderTab.getByRole("button", { name: "Провести и закрыть" }).waitFor({ state: "visible" });
+    await newOrderTab.getByRole("button", { name: "Записать", exact: true }).waitFor({ state: "visible" });
+    await newOrderTab.getByRole("button", { name: "Провести", exact: true }).waitFor({ state: "visible" });
+    await newOrderTab.locator(".dg-doc-tab", { hasText: /Товары \(0\)/ }).waitFor({ state: "visible" });
+    await newOrderTab.locator(".dg-doc-tab", { hasText: /Работы \(0\)/ }).waitFor({ state: "visible" });
+    await newOrderTab.getByRole("button", { name: "+ Добавить товар" }).waitFor({ state: "visible" });
 
     // Type unknown phone into Покупатель -> click "+ Создать нового покупателя" -> save -> returns & auto-fills Buyer + Contract!
     const buyerInput = newOrderTab.locator(".doc-field", { hasText: "Покупатель" }).locator("input");

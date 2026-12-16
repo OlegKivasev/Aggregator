@@ -557,32 +557,48 @@ export function createOrder(workOrder, onCreated) {
 
   if (isDesktop) {
     const draftKey = `draft-${workOrder ? "wo" : "co"}-${++draftOrderSeq}`;
-    const shell = node("div", undefined, "dg-shell dg-new-order-tab");
-    const form = node("form", undefined, "dg-new-order-form business-document");
-    form.noValidate = false;
+    model.goods = [];
+    model.works = [];
+    model.mileage = "";
+    model.comment = "";
 
-    const topBar = node("div", undefined, "dg-cust-form-tabs-bar");
-    const topLeft = node("div", undefined, "dg-cust-form-tabs-bar__left");
-    topLeft.append(node("h3", titleText, "dg-doc-title"));
+    const form = node("form", undefined, "dg-shell dg-doc-form doc-form business-document dg-new-order-tab");
+    const commands = node("header", undefined, "dg-toolbar dg-doc-toolbar");
+    const cmdLeft = node("div", undefined, "dg-toolbar__left");
+    const cmdRight = node("div", undefined, "dg-toolbar__right");
+
     const closeTab = () => {
       draftBridge.closeDraftTab(draftKey);
     };
+    const backBtn = node("button", "← К списку", "dg-btn dg-btn--ghost");
+    backBtn.type = "button";
+    backBtn.onclick = closeTab;
+
+    const docHeading = node("h3", titleText, "dg-doc-title");
+    const statusPill = node("span", "Новый документ", "dg-pill dg-pill--new");
+    cmdLeft.append(backBtn, docHeading, statusPill);
+
+    let submitMode = "postAndClose"; // "postAndClose" | "save" | "post"
+    const submitButtons = [];
+    for (const [label, modeKey, isPrimary] of [
+      ["Провести и закрыть", "postAndClose", true],
+      ["Записать", "save", false],
+      ["Провести", "post", false],
+    ]) {
+      const btn = node("button", label, isPrimary ? "dg-btn dg-btn--primary" : "dg-btn dg-btn--outline");
+      btn.type = "submit";
+      btn.addEventListener("click", () => { submitMode = modeKey; });
+      submitButtons.push(btn);
+      cmdRight.append(btn);
+    }
     const closeBtn = createFormCloseButton({
       id: `dg-new-order-close-${draftOrderSeq}`,
       title: `Закрыть «${titleText}»`,
       ariaLabel: `Закрыть «${titleText}»`,
       onClick: closeTab,
     });
-    topBar.append(topLeft, closeBtn);
-
-    const toolbar = node("header", undefined, "dg-toolbar dg-cust-cmd-toolbar");
-    const tbLeft = node("div", undefined, "dg-toolbar__left");
-    const tbRight = node("div", undefined, "dg-toolbar__right");
-    const submitBtn = node("button", "Записать и открыть", "dg-btn dg-btn--primary");
-    submitBtn.type = "submit";
-    tbLeft.append(submitBtn);
-    tbRight.append(node("span", "После записи в 1С можно добавить позиции и провести заказ.", "dg-footer__meta"));
-    toolbar.append(tbLeft, tbRight);
+    cmdRight.append(closeBtn);
+    commands.append(cmdLeft, cmdRight);
 
     const banner = node("div", "", "dg-banner");
     banner.setAttribute("role", "status");
@@ -593,7 +609,25 @@ export function createOrder(workOrder, onCreated) {
       banner.hidden = !msg;
     };
 
-    const fieldsEl = headerFields(false, model, {
+    // --- Compact Header (matching Новая приходная накладная) ---
+    const headerWrap = node("div", undefined, "dg-doc-header-wrap");
+    const primaryGrid = node("div", undefined, "doc-grid dg-doc-header-grid");
+
+    const dateInput = input("datetime-local", model.date, (v) => {
+      model.date = v.length === 16 ? v + ":00" : v;
+      dateInput.classList.toggle("dg-required-empty", !v);
+    }, true);
+    dateInput.step = 1;
+    dateInput.classList.toggle("dg-required-empty", !dateInput.value);
+
+    let lastPickedCustomer = null;
+    let contractAbort = null;
+    const partyPicker = picker({
+      purchasing: false,
+      model,
+      key: "partyId",
+      required: true,
+      onPicked: (item) => { lastPickedCustomer = item; },
       onCreateCustomer: ({ query }) => {
         const custBridge = window.__aggregatorCustomersBridge;
         if (!custBridge?.openNewCustomerForPicker) return;
@@ -601,7 +635,9 @@ export function createOrder(workOrder, onCreated) {
           initialQuery: query,
           onCreated: (customer, contracts) => {
             draftBridge.activateOrder(draftKey);
-            fieldsEl._setParty(customer, contracts);
+            lastPickedCustomer = { id: customer.id, name: customer.name };
+            partyPicker._setItem({ id: customer.id, name: customer.name }, { silent: true });
+            void autoFillContract(customer.id, contracts);
             draftBridge.notifyOrdersChange?.();
           },
           onCancel: () => {
@@ -610,21 +646,309 @@ export function createOrder(workOrder, onCreated) {
         });
       },
     });
-    const scrollWrap = node("div", undefined, "dg-cust-form-scroll");
-    const cardWrap = node("div", undefined, "dg-new-order-card");
-    cardWrap.append(fieldsEl);
-    scrollWrap.append(cardWrap);
+    const contractPicker = picker({ purchasing: false, model, key: "contractId", required: true });
+    const responsiblePicker = picker({ purchasing: false, model, key: "responsibleId", required: true });
 
-    form.append(topBar, toolbar, banner, scrollWrap);
-    shell.append(form);
+    primaryGrid.append(
+      field("Покупатель", partyPicker),
+      field("Дата", dateInput),
+      field("Договор", contractPicker),
+      field("Ответственный", responsiblePicker),
+    );
+
+    const autoFillContract = async (partyId, prefetchedContracts = null) => {
+      contractAbort?.abort();
+      contractPicker._setItem(null, { silent: true });
+      if (!partyId) return;
+      if (Array.isArray(prefetchedContracts) && prefetchedContracts.length) {
+        const primary = prefetchedContracts.length === 1
+          ? prefetchedContracts[0]
+          : (prefetchedContracts.find((c) => c.isMain)
+            || prefetchedContracts.find((c) => /^основной договор$/i.test((c.name || "").trim()))
+            || prefetchedContracts[0]);
+        if (primary?.id) {
+          contractPicker._setItem({ id: primary.id, name: primary.name || "Основной договор" }, { silent: true });
+          return;
+        }
+      }
+      if (lastPickedCustomer?.id === partyId && lastPickedCustomer.contractId) {
+        contractPicker._setItem({
+          id: lastPickedCustomer.contractId,
+          name: lastPickedCustomer.contract || "Основной договор",
+        }, { silent: true });
+        return;
+      }
+      const ctrl = contractAbort = new AbortController();
+      try {
+        const { items } = await api(false, {
+          operation: "lookup",
+          field: "contractId",
+          partyId,
+          query: "",
+          date: model.date || localDate(),
+          barcode: false,
+        }, ctrl.signal);
+        if (ctrl.signal.aborted || model.partyId !== partyId || model.contractId) return;
+        const primary = items.length === 1
+          ? items[0]
+          : (items.find((x) => x.isMain)
+            || items.find((x) => /^основной договор$/i.test((x.name || "").trim()))
+            || items[0]);
+        if (primary?.id) contractPicker._setItem(primary, { silent: true });
+      } catch { /* manual pick */ }
+    };
+
+    let currentPartyId = model.partyId || "";
+    primaryGrid.addEventListener("change", () => {
+      if (currentPartyId === (model.partyId || "")) return;
+      currentPartyId = model.partyId || "";
+      void autoFillContract(currentPartyId);
+    });
+
+    // Collapsible Доп. реквизиты (auto-filled Склад & Организация!)
+    const extraBar = node("div", undefined, "dg-doc-extra-bar");
+    const extraToggleBtn = node("button", "▸ Доп. реквизиты", "dg-doc-extra-toggle");
+    extraToggleBtn.type = "button";
+    extraToggleBtn.setAttribute("aria-expanded", "false");
+    const extraSummary = node("span", "", "dg-doc-extra-summary");
+    extraBar.append(extraToggleBtn, extraSummary);
+
+    const extraFields = node("div", undefined, "doc-grid dg-doc-header-grid dg-doc-extra-fields");
+    extraFields.hidden = true;
+    const updateExtraSummary = () => {
+      const parts = [
+        model.warehouse || "Склад не выбран",
+        model.organization || "Организация не выбрана",
+        workOrder ? (model.kind || "Основной") : "",
+      ].filter(Boolean);
+      extraSummary.textContent = parts.join(" · ");
+      extraToggleBtn.classList.toggle("dg-required-empty", !model.warehouseId || !model.organizationId);
+    };
+    const orgPicker = picker({ purchasing: false, model, key: "organizationId", required: true, onPicked: updateExtraSummary });
+    const whPicker = picker({ purchasing: false, model, key: "warehouseId", required: true, onPicked: updateExtraSummary });
+    extraFields.append(field("Организация", orgPicker), field("Склад", whPicker));
+    if (workOrder) {
+      const kindPicker = picker({ purchasing: false, model, key: "kindId", required: false, placeholder: "Основной", onPicked: updateExtraSummary });
+      const mileageInput = input("number", "", (v) => { model.mileage = v; });
+      mileageInput.min = "0";
+      mileageInput.placeholder = "0";
+      extraFields.append(
+        field("Вид заказ-наряда", kindPicker),
+        field("Пробег, км", mileageInput),
+        field("Механик контрагента", input("text", "", (v) => { model.mechanic = v; })),
+        field("Телефон механика", input("tel", "", (v) => { model.phone = v; })),
+      );
+    }
+    extraFields.append(field("Комментарий", input("text", "", (v) => { model.comment = v; })));
+    extraToggleBtn.onclick = () => {
+      extraFields.hidden = !extraFields.hidden;
+      extraToggleBtn.setAttribute("aria-expanded", String(!extraFields.hidden));
+      extraToggleBtn.textContent = extraFields.hidden ? "▸ Доп. реквизиты" : "▾ Доп. реквизиты";
+    };
+    updateExtraSummary();
+    headerWrap.append(primaryGrid, extraBar, extraFields);
+
+    // --- Table Section (Товары / Работы) right below header, matching Новая приходная накладная ---
+    const sectionWrap = node("section", undefined, "dg-doc-section");
+    const tabsBar = node("div", undefined, "dg-doc-tabs-bar");
+    let activeLinesTab = "goods"; // "goods" | "works"
+    let lineSearchQuery = "";
+
+    const goodsTabBtn = node("button", "", "dg-doc-tab is-active");
+    goodsTabBtn.type = "button";
+    const worksTabBtn = node("button", "", "dg-doc-tab");
+    worksTabBtn.type = "button";
+    tabsBar.append(goodsTabBtn);
+    if (workOrder) tabsBar.append(worksTabBtn);
+
+    const tableBar = node("div", undefined, "dg-table-bar");
+    const tableBarLeft = node("div", undefined, "dg-toolbar__left");
+    const tableBarRight = node("div", undefined, "dg-toolbar__right");
+    const addRowBtn = node("button", "+ Добавить товар", "dg-btn dg-btn--primary");
+    addRowBtn.type = "button";
+    tableBarLeft.append(addRowBtn);
+    const lineSearchCtrl = createToolbarSearch({
+      id: `dg-new-order-search-${draftOrderSeq}`,
+      placeholder: "Поиск по товарам…",
+      ariaLabel: "Поиск по позициям заказа",
+      onInput: (val) => { lineSearchQuery = val.trim().toLowerCase(); renderRows(); },
+      onClear: () => { lineSearchQuery = ""; renderRows(); },
+    });
+    tableBarRight.append(lineSearchCtrl.el);
+    tableBar.append(tableBarLeft, tableBarRight);
+
+    const scroll = node("div", undefined, "dg-scroll dg-doc-scroll");
+    const table = node("table", undefined, "dg-table dg-table--doc");
+    const thead = node("thead");
+    const trHead = node("tr");
+    for (const [label, cls] of [
+      ["№", "dg-col-num"],
+      ["Наименование", ""],
+      ["Артикул", "dg-col-article"],
+      ["Кол-во", "dg-align-right"],
+      ["Цена", "dg-align-right"],
+      ["Сумма", "dg-align-right"],
+      ["", "dg-col-actions"],
+    ]) {
+      const th = node("th", label, cls);
+      trHead.append(th);
+    }
+    thead.append(trHead);
+    const tbody = node("tbody");
+    table.append(thead, tbody);
+    scroll.append(table);
+
+    const footer = node("footer", undefined, "dg-footer");
+    const footerLeft = node("div", undefined, "dg-footer__left");
+    const footerCount = node("span", "Позиций: 0", "dg-footer__meta");
+    footerLeft.append(footerCount);
+    const footerRight = node("div", undefined, "dg-footer__right");
+    const footerTotal = node("span", "Всего: 0,00 ₽", "dg-footer__sum");
+    footerRight.append(footerTotal);
+    footer.append(footerLeft, footerRight);
+
+    const calcSum = (arr) => arr.reduce((acc, r) => acc + amount((Number(r.quantity) || 0) * (Number(r.price) || 0)), 0);
+    const syncTotals = () => {
+      const gSum = calcSum(model.goods);
+      const wSum = calcSum(model.works);
+      goodsTabBtn.textContent = `Товары (${model.goods.length})  ${money.format(gSum)} ₽`;
+      worksTabBtn.textContent = `Работы (${model.works.length})  ${money.format(wSum)} ₽`;
+      footerCount.textContent = `Позиций: ${model.goods.length + model.works.length}`;
+      footerTotal.textContent = `Всего: ${money.format(gSum + wSum)} ₽`;
+    };
+
+    const renderRows = ({ focusLast = false } = {}) => {
+      const list = activeLinesTab === "works" ? model.works : model.goods;
+      goodsTabBtn.classList.toggle("is-active", activeLinesTab === "goods");
+      worksTabBtn.classList.toggle("is-active", activeLinesTab === "works");
+      addRowBtn.textContent = activeLinesTab === "works" ? "+ Добавить работу" : "+ Добавить товар";
+      lineSearchCtrl.input.placeholder = activeLinesTab === "works" ? "Поиск по работам…" : "Поиск по товарам…";
+
+      tbody.replaceChildren();
+      const filtered = lineSearchQuery
+        ? list.filter((r) => `${r.product || ""} ${r.article || ""}`.toLowerCase().includes(lineSearchQuery))
+        : list;
+
+      if (!filtered.length) {
+        const emptyTr = node("tr");
+        const emptyTd = node("td", activeLinesTab === "works"
+          ? "В заказ-наряде пока нет работ — нажмите «+ Добавить работу»."
+          : "В заказ-наряде пока нет товаров — нажмите «+ Добавить товар».", "dg-empty-table-cell");
+        emptyTd.colSpan = 7;
+        emptyTr.append(emptyTd);
+        tbody.append(emptyTr);
+        syncTotals();
+        return;
+      }
+
+      let lastPickerInput = null;
+      filtered.forEach((rowObj, idx) => {
+        const tr = node("tr", undefined, "dg-row");
+        tr.append(node("td", String(idx + 1), "dg-col-num dg-num"));
+
+        const tdName = node("td");
+        const prodPicker = picker({
+          purchasing: false,
+          model: rowObj,
+          key: "productId",
+          required: true,
+          placeholder: activeLinesTab === "works" ? "Найти работу в 1С" : "Найти товар в 1С",
+          onPicked: (item) => {
+            if (!item) return;
+            rowObj.article = item.article || "";
+            tdArt.textContent = rowObj.article;
+            if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
+              rowObj.price = item.price;
+              priceInp.value = String(item.price);
+            }
+            updateRowSum();
+          },
+        });
+        lastPickerInput = prodPicker.querySelector("input");
+        tdName.append(prodPicker);
+
+        const tdArt = node("td", rowObj.article || "", "dg-col-article dg-num");
+
+        const tdQty = node("td", undefined, "dg-align-right");
+        const qtyInp = input("number", rowObj.quantity ?? 1, (v) => {
+          rowObj.quantity = Number(v) || 0;
+          updateRowSum();
+        }, true);
+        qtyInp.step = "any";
+        qtyInp.min = "0.001";
+        qtyInp.className = "dg-cell-num-input";
+        tdQty.append(qtyInp);
+
+        const tdPrice = node("td", undefined, "dg-align-right");
+        const priceInp = input("number", rowObj.price ?? 0, (v) => {
+          rowObj.price = Number(v) || 0;
+          updateRowSum();
+        }, true);
+        priceInp.step = "0.01";
+        priceInp.min = "0";
+        priceInp.className = "dg-cell-num-input";
+        tdPrice.append(priceInp);
+
+        const tdSum = node("td", "", "dg-align-right dg-num");
+        const updateRowSum = () => {
+          const s = amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0));
+          tdSum.textContent = money.format(s);
+          syncTotals();
+        };
+        updateRowSum();
+
+        const tdDel = node("td", undefined, "dg-col-actions dg-align-center");
+        const delBtn = node("button", "×", "dg-btn dg-btn--ghost dg-btn--sm");
+        delBtn.type = "button";
+        delBtn.title = "Удалить строку";
+        delBtn.onclick = () => {
+          const pos = list.indexOf(rowObj);
+          if (pos >= 0) list.splice(pos, 1);
+          renderRows();
+        };
+        tdDel.append(delBtn);
+
+        tr.append(tdName, tdArt, tdQty, tdPrice, tdSum, tdDel);
+        tbody.append(tr);
+      });
+      syncTotals();
+      if (focusLast && lastPickerInput) requestAnimationFrame(() => lastPickerInput.focus());
+    };
+
+    goodsTabBtn.onclick = () => { activeLinesTab = "goods"; renderRows(); };
+    worksTabBtn.onclick = () => { activeLinesTab = "works"; renderRows(); };
+    addRowBtn.onclick = () => {
+      const list = activeLinesTab === "works" ? model.works : model.goods;
+      list.push({ productId: "", product: "", article: "", quantity: 1, price: 0 });
+      renderRows({ focusLast: true });
+    };
+
+    sectionWrap.append(tabsBar, tableBar, scroll, footer);
+    form.append(commands, banner, headerWrap, sectionWrap);
+    renderRows();
 
     form.onsubmit = async (event) => {
       event.preventDefault();
       if (form.inert) return;
-      setBanner("Записываем в 1С…", "info");
+      if (!model.organizationId || !model.warehouseId) {
+        extraFields.hidden = false;
+        extraToggleBtn.setAttribute("aria-expanded", "true");
+        extraToggleBtn.textContent = "▾ Доп. реквизиты";
+        setBanner("Выберите организацию и склад в «Доп. реквизитах».", "error");
+        return;
+      }
+      const goodsPayload = model.goods
+        .filter((r) => r.productId)
+        .map((r) => ({ productId: r.productId, quantity: Number(r.quantity) || 1, price: Number(r.price) || 0 }));
+      const worksPayload = model.works
+        .filter((r) => r.productId)
+        .map((r) => ({ productId: r.productId, quantity: Number(r.quantity) || 1, price: Number(r.price) || 0 }));
+
+      const shouldPost = submitMode === "post" || submitMode === "postAndClose";
+      setBanner(shouldPost ? "Проводим заказ в 1С…" : "Записываем в 1С…", "info");
       form.inert = true;
-      submitBtn.disabled = true;
-      const { date, partyId, organizationId, contractId, warehouseId, responsibleId, kindId, mechanic, phone } = model;
+      submitButtons.forEach((b) => { b.disabled = true; });
+      const { date, partyId, organizationId, contractId, warehouseId, responsibleId, kindId, mechanic, phone, mileage, comment } = model;
       try {
         const result = await api(false, {
           operation: "create",
@@ -637,13 +961,22 @@ export function createOrder(workOrder, onCreated) {
           kindId,
           mechanic,
           phone,
+          ...(mileage ? { mileage: Number(mileage) } : {}),
+          ...(comment ? { comment } : {}),
+          goods: goodsPayload,
+          works: worksPayload,
+          post: shouldPost,
           workOrder,
         });
         draftBridge.closeDraftTab(draftKey);
-        onCreated(result.documentId);
+        if (submitMode === "postAndClose") {
+          document.dispatchEvent(new Event("orders-updated"));
+        } else {
+          onCreated(result.documentId);
+        }
       } catch (error) {
         form.inert = false;
-        submitBtn.disabled = false;
+        submitButtons.forEach((b) => { b.disabled = false; });
         setBanner(error?.message || "Не удалось создать заказ в 1С.", "error");
       }
     };
@@ -654,15 +987,22 @@ export function createOrder(workOrder, onCreated) {
       fullTitle: titleText,
       subtitle: "Создание",
       documentType: workOrder ? "workOrder" : "order",
-      el: shell,
-      isDirty: () => Boolean(model.partyId || model.responsibleId || model.mechanic),
+      el: form,
+      isDirty: () => Boolean(model.partyId || model.responsibleId || model.goods.length || model.works.length),
       onClose: closeTab,
     });
 
     void loadOrderDefaults(model.date).then((defs) => {
-      if (shell.isConnected) fieldsEl._applyDefaults(defs);
+      if (!form.isConnected || !defs) return;
+      if (!model.organizationId && defs.organizationId) {
+        orgPicker._setItem({ id: defs.organizationId, name: defs.organization || "" }, { silent: true });
+      }
+      if (!model.warehouseId && defs.warehouseId) {
+        whPicker._setItem({ id: defs.warehouseId, name: defs.warehouse || "" }, { silent: true });
+      }
+      updateExtraSummary();
     });
-    requestAnimationFrame(() => fieldsEl._focusParty?.());
+    requestAnimationFrame(() => partyPicker.querySelector("input")?.focus());
     return;
   }
 
