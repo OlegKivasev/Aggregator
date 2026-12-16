@@ -7,7 +7,7 @@ import {
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
-import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-3";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-4";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -209,6 +209,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       returnRepairBtn.hidden = true;
       pcCard?.setReturnLabel("");
     }
+    window.dispatchEvent(new CustomEvent("aggregator:customers-tabs-changed"));
   };
 
   let pcList = null;
@@ -1099,6 +1100,35 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     openCustomer(customerId, fallbackName = "") {
       if (!customerId) return;
       openCustomer(customerId, { fallbackName });
+    },
+    getOpenState() {
+      if (mode === "list") return { open: false };
+      const pcState = isDesktopListMode() ? pcCard?.getTabsState?.() : null;
+      return {
+        open: true,
+        customerTitle: pcState?.customerTitle || currentCard?.customer?.name || currentCustomerFallbackName || "Покупатель",
+        customerSubtitle: pcState?.customerSubtitle || (mode === "history" ? "Товары и работы" : "Карточка покупателя"),
+        contractOpen: Boolean(pcState?.contractOpen),
+        contractTitle: pcState?.contractTitle || "",
+        contractActive: Boolean(pcState?.contractActive),
+      };
+    },
+    focusCustomer() {
+      if (mode === "list") return;
+      if (isDesktopListMode()) pcCard?.focusCustomer?.();
+    },
+    focusContract() {
+      if (mode === "list") return;
+      if (isDesktopListMode()) pcCard?.focusContract?.();
+    },
+    closeContract() {
+      if (mode === "list") return;
+      if (isDesktopListMode()) pcCard?.closeContract?.();
+    },
+    closeCustomer() {
+      if (mode === "list") return;
+      if (isDesktopListMode() && pcCard) pcCard.closeCustomer();
+      else backBtn.click();
     },
   };
 

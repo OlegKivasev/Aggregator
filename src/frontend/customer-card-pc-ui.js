@@ -953,6 +953,7 @@ export function createCustomerCardPcView({
 
   // --- 4. Internal State ---
   let activeTab = "main";
+  let contractOpen = false;
   let contractMode = false;
   let contractSubTab = "main"; // "main" | "history"
   let isNewContract = false;
@@ -960,6 +961,10 @@ export function createCustomerCardPcView({
   let contractDirty = false;
   let contractDraft = {};
   let historySubTab = "goods";
+
+  const notifyTabsChanged = () => {
+    window.dispatchEvent(new CustomEvent("aggregator:customers-tabs-changed"));
+  };
   let isNewCustomer = false;
   let dirty = false;
   let saving = false;
@@ -1204,6 +1209,7 @@ export function createCustomerCardPcView({
   };
 
   const openContractForm = (contract) => {
+    contractOpen = true;
     contractMode = true;
     isNewContract = !contract?.id;
     editingContractId = contract?.id || "";
@@ -1213,6 +1219,7 @@ export function createCustomerCardPcView({
     resetContractDraft(contract || null);
     paintContractForm();
     switchContractSubTab("main");
+    notifyTabsChanged();
     if (isNewContract) requestAnimationFrame(() => cBrandInput.focus());
   };
 
@@ -1227,6 +1234,7 @@ export function createCustomerCardPcView({
       });
       if (!ok) return;
     }
+    contractOpen = false;
     contractMode = false;
     contractDirty = false;
     isNewContract = false;
@@ -1235,6 +1243,7 @@ export function createCustomerCardPcView({
     activeContractName = "";
     setBanner("");
     switchTab("contracts");
+    notifyTabsChanged();
   };
 
   const switchTab = (nextTab) => {
@@ -1260,6 +1269,7 @@ export function createCustomerCardPcView({
     }
     syncScopeChip();
     renderFormTabs();
+    notifyTabsChanged();
   };
 
   const paintMainForm = () => {
@@ -1791,9 +1801,11 @@ export function createCustomerCardPcView({
       setBanner("", "info");
       renderFormTabs();
       if (closeAfter) {
+        contractOpen = false;
         contractMode = false;
         switchTab("contracts");
       }
+      notifyTabsChanged();
     } catch (err) {
       setBanner(err?.message || "Не удалось сохранить договор.", "error");
     } finally {
@@ -1804,18 +1816,24 @@ export function createCustomerCardPcView({
   };
 
   const requestClose = async () => {
-    if (dirty) {
+    if (dirty || contractDirty) {
       const ok = await dgConfirmDialog({
         title: "Несохранённые изменения",
-        text: "В карточке покупателя есть несохранённые изменения. Закрыть без сохранения?",
+        text: "Есть несохранённые изменения. Закрыть без сохранения?",
         confirmLabel: "Закрыть без сохранения",
         cancelLabel: "Отмена",
         danger: true,
       });
       if (!ok) return;
     }
+    contractOpen = false;
+    contractMode = false;
+    contractDirty = false;
+    isNewContract = false;
+    editingContractId = "";
     releaseLock();
     onBackToList?.();
+    notifyTabsChanged();
   };
 
   // --- 8. Keyboard Navigation for Sub-Tables ---
@@ -1846,6 +1864,7 @@ export function createCustomerCardPcView({
   return {
     openNew() {
       releaseLock();
+      contractOpen = false;
       contractMode = false;
       contractDirty = false;
       isNewContract = false;
@@ -1867,6 +1886,7 @@ export function createCustomerCardPcView({
     setCard({ customer, contracts, returnLabel = "" }) {
       const switchedCustomer = Boolean(customer?.id && currentCustomer?.id && customer.id !== currentCustomer.id);
       if (switchedCustomer) {
+        contractOpen = false;
         contractMode = false;
         contractDirty = false;
         isNewContract = false;
@@ -1890,6 +1910,7 @@ export function createCustomerCardPcView({
       renderFormTabs();
       if (!contractMode && activeTab === "contracts") renderContractsTable();
       if (currentCustomer?.id) attachLock(currentCustomer.id);
+      notifyTabsChanged();
     },
     setHistory(historyData, { contractId = "", contractName = "" } = {}) {
       currentHistory = historyData || null;
@@ -1916,6 +1937,32 @@ export function createCustomerCardPcView({
     },
     setTab(tab) {
       switchTab(tab);
+    },
+    getTabsState() {
+      return {
+        customerTitle: isNewCustomer ? "Новый покупатель" : (currentCustomer?.name || draft.name || "Покупатель"),
+        customerSubtitle: activeTab === "history" ? "Товары и работы" : (activeTab === "contracts" ? "Договоры" : "Карточка покупателя"),
+        contractOpen,
+        contractTitle: isNewContract ? "Новый договор" : (contractDraft.name || "Договор"),
+        contractActive: contractOpen && contractMode,
+      };
+    },
+    focusCustomer() {
+      if (!contractMode) return;
+      switchTab(activeTab);
+    },
+    focusContract() {
+      if (!contractOpen) return;
+      contractMode = true;
+      switchContractSubTab(contractSubTab);
+      notifyTabsChanged();
+    },
+    closeContract() {
+      if (!contractOpen) return;
+      void requestCloseContract();
+    },
+    closeCustomer() {
+      void requestClose();
     },
     setBanner,
     setReturnLabel(label) {

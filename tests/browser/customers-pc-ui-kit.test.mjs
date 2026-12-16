@@ -519,13 +519,39 @@ test("ПК UI Kit форма списка покупателей: Наимено
     assert.equal(openedDocs[0].number, "0001725");
     assert.equal(await page.locator("dialog[open]").count(), 0, "Must NOT open modal dialog overlay for З-П / З-Н on PC");
 
-    // Close contract form via top-right × -> returns to "Договоры" tab
-    const closeCardBtn = cardMount.locator("#dg-cust-card-close.dg-form-close-btn");
-    await closeCardBtn.waitFor({ state: "visible" });
-    await closeCardBtn.click();
+    // Sidebar grouped tab must show 3 windows (List + Customer Card + Contract) and every sub-tab must have an × close button
+    const custOpenTab = page.locator('#dw-open-tabs-list .dw-open-tab[data-dw-tab-key="customers"]');
+    await custOpenTab.locator(".dw-open-tab__count", { hasText: "3" }).waitFor();
+    await custOpenTab.hover();
+    const groupPop = page.locator("#dw-tab-group-popover:not([hidden])");
+    await groupPop.waitFor();
+    assert.equal(await groupPop.locator(".dw-group-popover__row").count(), 3, "Popover must list List + Customer + Contract");
+    const customerPopRow = groupPop.locator(".dw-group-popover__row", { hasText: "ООО «Автопарк»" });
+    const contractPopRow = groupPop.locator(".dw-group-popover__row", { hasText: "Chevrolet Niva | Р191АО797" });
+    await customerPopRow.locator(".dw-group-popover__close").waitFor({ state: "visible" });
+    await contractPopRow.locator(".dw-group-popover__close").waitFor({ state: "visible" });
+
+    // Switch to Customer Card via popover while keeping Contract tab open, then switch back to Contract
+    const contractTitlePill = cardMount.locator(".dg-cust-form-title-pill");
+    await customerPopRow.locator(".dw-group-popover__item").click();
+    await contractTitlePill.waitFor({ state: "hidden", timeout: 5000 });
+    await custOpenTab.locator(".dw-open-tab__count", { hasText: "3" }).waitFor({ timeout: 5000 });
+    await custOpenTab.hover();
+    await groupPop.waitFor({ timeout: 5000 });
+    await groupPop.locator(".dw-group-popover__row", { hasText: "Chevrolet Niva | Р191АО797" }).locator(".dw-group-popover__item").click();
+    await contractTitlePill.waitFor({ state: "visible", timeout: 5000 });
+
+    // Close Contract via popover × -> returns to "Договоры" tab and count drops to 2
+    await custOpenTab.hover();
+    await groupPop.waitFor();
+    await groupPop.locator(".dw-group-popover__row", { hasText: "Chevrolet Niva | Р191АО797" }).locator(".dw-group-popover__close").click();
     await cardMount.locator(".dg-cust-pane--table tbody tr").getByText("Chevrolet Niva | Р191АО797").waitFor();
-    // Close customer card via top-right × -> returns to customers list
-    await closeCardBtn.click();
+    await custOpenTab.locator(".dw-open-tab__count", { hasText: "2" }).waitFor();
+
+    // Close Customer Card via popover × -> returns to customers list
+    await custOpenTab.hover();
+    await groupPop.waitFor();
+    await groupPop.locator(".dw-group-popover__row", { hasText: "ООО «Автопарк»" }).locator(".dw-group-popover__close").click();
     await mount.locator(".dg-customers-journal").waitFor();
 
     // Create new buyer via "Создать" -> fill name & VIN -> "Записать и закрыть"
