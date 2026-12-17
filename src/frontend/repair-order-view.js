@@ -2380,6 +2380,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         notifyOrdersChange();
       },
       onSaved(outcome) {
+        const wasArchive = Boolean(view.isArchive);
         const headerChanged = Boolean(view.headerDraft);
         view.headerDraft = null;
         if (outcome.card) {
@@ -2387,6 +2388,18 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             ? outcome.card : { ...view.card, ...outcome.card };
         }
         view.isArchive = isArchivedStatus(view.card?.status);
+        if (!wasArchive && view.isArchive) {
+          document.dispatchEvent(new CustomEvent("orders-updated", {
+            detail: {
+              documentId: view.card.documentId,
+              workOrder: documentType === "workOrder",
+              state: view.card.status || "",
+              completed: true,
+              cancelled: /^отмен[её]н/iu.test((view.card.status || "").trim()),
+              card: outcome.card ?? view.card,
+            },
+          }));
+        }
         if (outcome.details) {
           view.data = outcome.details;
           if (outcome.details.batterySerials && view.batteryBanner) {

@@ -352,10 +352,10 @@ export function createBatterySerialsBanner({
         seenReceiptKeys.add(key);
       } else {
         if (!st.serialId) {
-          return `Выберите серийный номер из наличия для аккумулятора «${label}».`;
+          return `Введите действительный серийный номер из наличия для аккумулятора «${label}».`;
         }
         if (seenIds.has(st.serialId)) {
-          return `Нельзя выбрать один и тот же серийный номер дважды («${st.serial || label}»).`;
+          return `Нельзя указать один и тот же серийный номер дважды («${st.serial || label}»).`;
         }
         seenIds.add(st.serialId);
       }
@@ -606,9 +606,9 @@ export function createBatterySerialsBanner({
     } else if (isReceipt) {
       subText = "Введите серийник и дату производства для каждого АКБ. После проведения они сразу поступят на склад. Для АКБ со сбитым номером отметьте «Без серийника».";
     } else if (allowSaveWithoutSerials) {
-      subText = "Начните вводить серийник и выберите из наличия (с датой производства). Черновик можно записать, но проведение без серийного номера заблокировано.";
+      subText = "Введите серийный номер полностью (дата производства определится автоматически). Черновик можно записать, но проведение без серийного номера заблокировано.";
     } else {
-      subText = "Начните вводить серийный номер и выберите АКБ из наличия. Дата производства отобразится сразу после выбора.";
+      subText = "Введите серийный номер полностью. Дата производства отобразится сразу после совпадения со складом.";
     }
     body.append(node("span", subText, "dg-doc-lock-banner__text"));
 
@@ -750,52 +750,116 @@ export function createBatterySerialsBanner({
 
             controls.append(inputWrap, dateWrap, datePreview, noSerialLabel);
           } else {
-            // Sale / WriteOff / RMK mode: pick from stock + show manufacture date
+            // Sale / WriteOff / RMK mode: exact manual input (no dropdown to prevent accidental wrong picks)
             const inputWrap = node("div", undefined, "dg-battery-slot__picker-wrap");
             const pickerInput = node("input", undefined, "dg-battery-slot__input dg-battery-slot__picker-input");
             pickerInput.type = "text";
             pickerInput.maxLength = 150;
             pickerInput.autocomplete = "off";
-            pickerInput.setAttribute("role", "combobox");
-            pickerInput.setAttribute("aria-autocomplete", "list");
             pickerInput.setAttribute("aria-label", `Серийный номер для ${vs.name} #${vs.slot}`);
             pickerInput.placeholder = st.withoutSerial
               ? "Без серийного номера"
-              : "Начните вводить серийник и выберите…";
+              : "Введите серийный номер полностью…";
             pickerInput.value = st.withoutSerial ? "" : (st.serial || "");
             pickerInput.disabled = isReadOnly || st.withoutSerial;
 
-            if (!isReadOnly && !st.withoutSerial) {
-              const handlePick = (picked) => {
-                st.serialId = picked.id;
-                st.serial = picked.serial;
-                st.manufactureDate = picked.manufactureDate || "";
-                st.manufactureDateText = picked.manufactureDateText || formatManufactureDateRu(picked.manufactureDate);
+            const statusSlotEl = node("span", "", "dg-battery-slot__hint");
+
+            const syncStatusEl = (duplicateHit = false) => {
+              if (st.withoutSerial) {
+                statusSlotEl.hidden = true;
+                return;
+              }
+              if (st.serialId) {
+                const mfgText = st.manufactureDateText || formatManufactureDateRu(st.manufactureDate);
+                statusSlotEl.className = "dg-battery-slot__mfg-chip is-selected";
+                statusSlotEl.textContent = mfgText ? `Произв.: ${mfgText}` : "Дата произв. не указана";
+                statusSlotEl.hidden = false;
+                return;
+              }
+              const typed = (st.serial || "").trim();
+              if (duplicateHit) {
+                statusSlotEl.className = "dg-battery-slot__hint is-warn";
+                statusSlotEl.textContent = "Уже указан в другой строке";
+                statusSlotEl.hidden = false;
+                return;
+              }
+              if (typed) {
+                statusSlotEl.className = "dg-battery-slot__hint is-warn";
+                statusSlotEl.textContent = "Не найден на складе";
+                statusSlotEl.hidden = false;
+                return;
+              }
+              if (model) {
+                const availCount = Math.max(
+                  0,
+                  (Array.isArray(model.availableSerials) ? model.availableSerials.length : 0)
+                    - getSelectedSerialIdsOtherThan(vs.key).size,
+                );
+                statusSlotEl.className = `dg-battery-slot__hint${availCount === 0 ? " is-warn" : ""}`;
+                statusSlotEl.textContent = availCount > 0
+                  ? `Доступно серийников: ${availCount}`
+                  : "Нет свободных серийников";
+                statusSlotEl.hidden = false;
+              } else {
+                statusSlotEl.hidden = true;
+              }
+            };
+
+            const matchExactSerial = (rawValue) => {
+              const raw = String(rawValue || "").trim();
+              const key = normalizeSerialKey(raw);
+              const upper = raw.toUpperCase();
+              const allSerials = Array.isArray(model?.availableSerials) ? model.availableSerials : [];
+              const usedElsewhere = getSelectedSerialIdsOtherThan(vs.key);
+              let duplicateHit = false;
+              let matched = null;
+              if (key) {
+                for (const s of allSerials) {
+                  const sKey = s.key || normalizeSerialKey(s.serial);
+                  const sUpper = String(s.serial || "").trim().toUpperCase();
+                  if (sKey === key || sUpper === upper) {
+                    if (usedElsewhere.has(s.id)) {
+                      duplicateHit = true;
+                    } else {
+                      matched = s;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (matched) {
+                st.serialId = matched.id;
+                st.serial = matched.serial;
+                st.manufactureDate = matched.manufactureDate || "";
+                st.manufactureDateText = matched.manufactureDateText || formatManufactureDateRu(matched.manufactureDate);
                 st.withoutSerial = false;
-                markChanged();
-                render();
-              };
-              pickerInput.addEventListener("focus", () => {
-                openSerialPickerDropdown(pickerInput, vs, handlePick);
-              });
-              pickerInput.addEventListener("click", () => {
-                openSerialPickerDropdown(pickerInput, vs, handlePick);
-              });
+              } else {
+                st.serialId = "";
+                st.serial = rawValue;
+                st.manufactureDate = "";
+                st.manufactureDateText = "";
+              }
+              markChanged();
+              row.classList.toggle("is-filled", isSlotComplete(vs));
+              syncStatusEl(duplicateHit);
+              updateHeaderStatusOnly(banner);
+              return Boolean(matched);
+            };
+
+            if (!isReadOnly && !st.withoutSerial) {
               pickerInput.addEventListener("input", () => {
-                if (st.serialId && pickerInput.value.trim() !== st.serial) {
-                  st.serialId = "";
-                  st.manufactureDate = "";
-                  st.manufactureDateText = "";
-                  st.serial = pickerInput.value;
-                  markChanged();
-                  row.classList.toggle("is-filled", isSlotComplete(vs));
-                  updateHeaderStatusOnly(banner);
+                matchExactSerial(pickerInput.value);
+              });
+              pickerInput.addEventListener("change", () => {
+                if (st.serialId && pickerInput.value !== st.serial) {
+                  pickerInput.value = st.serial;
                 }
               });
             }
 
             inputWrap.append(pickerInput);
-            if (!isReadOnly && !st.withoutSerial && st.serialId) {
+            if (!isReadOnly && !st.withoutSerial && (st.serialId || st.serial)) {
               const clearBtn = node("button", "×", "dg-battery-slot__clear");
               clearBtn.type = "button";
               clearBtn.title = "Очистить серийный номер";
@@ -812,27 +876,8 @@ export function createBatterySerialsBanner({
             }
 
             controls.append(inputWrap);
-
-            if (!st.withoutSerial && st.serialId) {
-              const mfgText = st.manufactureDateText || formatManufactureDateRu(st.manufactureDate);
-              const mfgChip = node(
-                "span",
-                mfgText ? `Произв.: ${mfgText}` : "Дата произв. не указана",
-                "dg-battery-slot__mfg-chip is-selected",
-              );
-              controls.append(mfgChip);
-            } else if (!st.withoutSerial && model) {
-              const availCount = Math.max(
-                0,
-                (Array.isArray(model.availableSerials) ? model.availableSerials.length : 0)
-                  - getSelectedSerialIdsOtherThan(vs.key).size,
-              );
-              controls.append(node(
-                "span",
-                availCount > 0 ? `Доступно серийников: ${availCount}` : "Нет свободных серийников",
-                `dg-battery-slot__hint${availCount === 0 ? " is-warn" : ""}`,
-              ));
-            }
+            syncStatusEl(false);
+            controls.append(statusSlotEl);
 
             const usedOtherNoSerial = countWithoutSerialUsed(vs.productId, vs.key);
             const availNoSerial = Math.max(0, Number(model?.withoutSerialAvailable ?? 0) - usedOtherNoSerial);

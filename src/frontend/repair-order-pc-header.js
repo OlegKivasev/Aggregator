@@ -121,7 +121,12 @@ export function buildPcOrderHeader({
     switch (key) {
       case "number": return v.card.number || "";
       case "date": return v.card.date || "";
-      case "status": return v.card.status || "";
+      case "status": {
+        const s = (v.card.status || "").trim();
+        if (/^отмен[её]н/iu.test(s)) return "Отменен";
+        if (/^заверш[её]н/iu.test(s)) return "Завершен успешно";
+        return s;
+      }
       case "customerId": return v.data.customerId || "";
       case "contractId": return v.data.contractId || "";
       case "organizationId": return "";
@@ -573,30 +578,19 @@ export function buildPcOrderHeader({
           .map((it) => it.name);
         statusCtrl.setOptions(buildEditableOptions(activeNames), statusCtrl.getValue());
       } : null,
-      onChange: async (nextVal) => {
+      onChange: (nextVal) => {
         const canonicalVal = nextVal === COMPLETE_SUCCESS_VAL
           ? "Завершен успешно"
           : nextVal === COMPLETE_CANCEL_VAL
             ? "Отменен"
             : nextVal;
-        if (canonicalVal === curStatus) {
-          patchField("status", curStatus);
+        if ((nextVal === COMPLETE_SUCCESS_VAL || nextVal === COMPLETE_CANCEL_VAL) && !canEdit) {
+          statusCtrl.setValue(statusToSelectValue(view.headerDraft?.patch?.status || curStatus));
           return;
         }
-        if (nextVal === COMPLETE_SUCCESS_VAL || nextVal === COMPLETE_CANCEL_VAL) {
-          if (canEdit && canCompleteViaOneC) {
-            const variant = nextVal === COMPLETE_CANCEL_VAL ? "cancelled" : "success";
-            await applyOneCState({
-              stateId: oneCCompletedStateId,
-              completionVariant: variant,
-              revertTo: statusToSelectValue(view.headerDraft?.patch?.status || curStatus),
-            });
-          } else {
-            statusCtrl.setValue(statusToSelectValue(view.headerDraft?.patch?.status || curStatus));
-          }
-          return;
-        }
-        patchField("status", nextVal);
+        // Завершение и смена состояния фиксируются как изменение шапки
+        // и применяются с проверками при нажатии «Провести» / «Провести и закрыть».
+        patchField("status", canonicalVal);
       },
     });
   }
