@@ -5,7 +5,7 @@ import type { SqliteRepairRepository } from "../repairs/sqlite-repair-repository
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { NomenclatureError, parseUuid } from "../nomenclature/contract.ts";
 import { documentInput } from "../repairs/documents.ts";
-import { normalizeRepairOwner } from "../repairs/repair-card.ts";
+import { isRepairParticipant, normalizeRepairOwner } from "../repairs/repair-card.ts";
 import { defaultRepairStatusTargets } from "../repairs/repair-status-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
@@ -106,16 +106,22 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
           requireCompleted: true,
         }, controller.signal);
         if (doc.view !== "document" || !doc.found || !doc.document
-          || normalizeRepairOwner(doc.document.responsibleFio) !== expectedOwner) {
+          || !isRepairParticipant(doc.document.responsibleFio, doc.document.goodsPerformers, expectedOwner)) {
           throw new RequestBodyError(403, "Нет доступа к выбранному заказу.");
         }
       } else {
         const doc = await service.loadOrderEdit({ action: "getOrder", documentId }, controller.signal);
         const ownerFio = doc.view === "getOrder" && doc.card && typeof doc.card.responsibleFio === "string"
           ? doc.card.responsibleFio
-          : "";
+          : undefined;
+        const orderPerformers = doc.view === "getOrder"
+          ? [
+            ...(Array.isArray(doc.card?.goodsPerformers) ? doc.card.goodsPerformers.filter((v): v is string => typeof v === "string") : []),
+            ...(doc.details?.goods ?? []).map((row) => row.performer).filter((v): v is string => typeof v === "string" && v.length > 0),
+          ]
+          : undefined;
         if (doc.view !== "getOrder" || !doc.found || !doc.card
-          || normalizeRepairOwner(ownerFio) !== expectedOwner) {
+          || !isRepairParticipant(ownerFio, orderPerformers, expectedOwner)) {
           throw new RequestBodyError(403, "Нет доступа к выбранному заказу.");
         }
       }

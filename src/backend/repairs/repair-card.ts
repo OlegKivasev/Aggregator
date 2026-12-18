@@ -18,6 +18,7 @@ export interface RepairCard {
   vehicleName: string;
   status: string;
   responsibleFio?: string;
+  goodsPerformers?: string[];
   // Accepted in replies from earlier 1C workers.
   performer?: string;
   unposted?: true;
@@ -40,7 +41,7 @@ export interface RepairCard {
 
 export class RepairValidationError extends Error {}
 
-const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "performer", "unposted", "counterpartyId", "counterpartyName", "contractId", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "total", "paidAmount", "discountPercent", "paymentOptions", "draftsCount", "missingDraftsCount"];
+const fields = ["documentId", "number", "date", "vehicleName", "status", "responsibleFio", "goodsPerformers", "performer", "unposted", "counterpartyId", "counterpartyName", "contractId", "contactName", "contactPhone", "goodsReadiness", "urgentReturnDays", "paymentStatus", "amountDue", "total", "paidAmount", "discountPercent", "paymentOptions", "draftsCount", "missingDraftsCount"];
 
 export interface RepairAccess {
   responsibleFio?: string;
@@ -52,13 +53,23 @@ export const isOpenRepair = (status: string) => !/^(?:заверш[её]н(?:\s+
 
 export const normalizeRepairOwner = (fio: string) => fio.replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
 
+export function isRepairParticipant(
+  responsibleFio: string | undefined,
+  goodsPerformers: readonly string[] | undefined,
+  expectedOwner: string,
+): boolean {
+  if (!expectedOwner) return false;
+  if (responsibleFio !== undefined && normalizeRepairOwner(responsibleFio) === expectedOwner) return true;
+  return Array.isArray(goodsPerformers) && goodsPerformers.some((fio) => normalizeRepairOwner(fio) === expectedOwner);
+}
+
 export function canReadRepair(status: string, responsibleFio: string | undefined, access: RepairAccess,
-  unposted = false, allowInactive = false) {
+  unposted = false, allowInactive = false, goodsPerformers?: readonly string[]) {
   const openStatuses = access.statuses !== undefined || access.allOpen;
   if (openStatuses && (!isOpenRepair(status) || (access.statuses?.size && !access.statuses.has(status)))) return false;
   if (access.allOpen) return true;
   return !unposted && (openStatuses || allowInactive || status === "В работе") && (access.responsibleFio === undefined
-    || responsibleFio !== undefined && normalizeRepairOwner(responsibleFio) === access.responsibleFio);
+    || isRepairParticipant(responsibleFio, goodsPerformers, access.responsibleFio));
 }
 
 export function parseRepairStatuses(value: unknown): string[] {
@@ -190,6 +201,23 @@ export function parseRepairCard(value: unknown): RepairCard {
   const contactName = payload.contactName === undefined ? undefined : cardText(payload, "contactName", 500);
   const contactPhone = payload.contactPhone === undefined ? undefined : cardText(payload, "contactPhone", 200);
   const responsibleFio = payload.responsibleFio === undefined ? undefined : cardText(payload, "responsibleFio", 256);
+  let goodsPerformers: string[] | undefined;
+  if (payload.goodsPerformers !== undefined) {
+    if (!Array.isArray(payload.goodsPerformers) || payload.goodsPerformers.length > 200) {
+      throw new RepairValidationError("goodsPerformers: требуется массив имён механиков (до 200 записей).");
+    }
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const entry of payload.goodsPerformers) {
+      const fio = cardText({ goodsPerformers: entry }, "goodsPerformers", 256);
+      const key = normalizeRepairOwner(fio);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        list.push(fio);
+      }
+    }
+    if (list.length > 0) goodsPerformers = list;
+  }
   const performer = payload.performer === undefined ? undefined : cardText(payload, "performer", 2000);
   if (payload.unposted !== undefined && payload.unposted !== true) {
     throw new RepairValidationError("unposted: требуется true для непроведённого заказ-наряда.");
@@ -207,6 +235,7 @@ export function parseRepairCard(value: unknown): RepairCard {
     vehicleName: cardText(payload, "vehicleName", 500, counterpartyName !== undefined),
     status: cardText(payload, "status", 200),
     ...(responsibleFio !== undefined ? { responsibleFio } : {}),
+    ...(goodsPerformers !== undefined ? { goodsPerformers } : {}),
     ...(performer !== undefined ? { performer } : {}),
     ...(payload.unposted === true ? { unposted: true } : {}),
     ...(counterpartyId !== undefined ? { counterpartyId } : {}),

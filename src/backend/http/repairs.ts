@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isOpenRepair, normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
+import { isOpenRepair, isRepairParticipant, normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
 import { repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
 import { defaultRepairStatusTargets, parseRepairStatusTarget } from "../repairs/repair-status-contract.ts";
 import {
@@ -72,10 +72,13 @@ const resolveDraftFields = (user?: AuthenticatedUser): RepairDraftFieldSettings 
   return user.repairSettings?.draftFields ?? DEFAULT_REPAIR_DRAFT_FIELDS;
 };
 const isRestrictedRepairUser = (user?: AuthenticatedUser) => Boolean(user && !user.isAdmin && !user.showAllOpenRepairs);
-const isOwnedByRepairUser = (user: AuthenticatedUser | undefined, responsibleFio: string | undefined) => {
+const isOwnedByRepairUser = (
+  user: AuthenticatedUser | undefined,
+  responsibleFio: string | undefined,
+  goodsPerformers?: readonly string[],
+) => {
   if (!isRestrictedRepairUser(user)) return true;
-  const expected = normalizeRepairOwner(user!.fio);
-  return Boolean(expected) && normalizeRepairOwner(responsibleFio ?? "") === expected;
+  return isRepairParticipant(responsibleFio, goodsPerformers, normalizeRepairOwner(user!.fio));
 };
 
 export async function serveRepairs(
@@ -295,9 +298,13 @@ export async function serveRepairs(
           const allowedStatuses = positionRepairStatuses(current);
           const statusSet = allowedStatuses && allowedStatuses.length > 0 ? new Set(allowedStatuses) : undefined;
           const cardOwner = typeof result.card.responsibleFio === "string" ? result.card.responsibleFio : undefined;
+          const cardPerformers = [
+            ...(Array.isArray(result.card.goodsPerformers) ? result.card.goodsPerformers.filter((v): v is string => typeof v === "string") : []),
+            ...(result.details.goods ?? []).map((row) => row.performer).filter((v): v is string => typeof v === "string" && v.length > 0),
+          ];
           const cardStatus = typeof result.card.status === "string" ? result.card.status : "";
           const isArchived = result.documentType === "workOrder" && Boolean(cardStatus) && !isOpenRepair(cardStatus);
-          if (!isOwnedByRepairUser(current, cardOwner)
+          if (!isOwnedByRepairUser(current, cardOwner, cardPerformers)
             || (!isArchived && current && !current.isAdmin && statusSet && cardStatus && !statusSet.has(cardStatus))) {
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
           }
@@ -438,8 +445,14 @@ export async function serveRepairs(
           const checkOwner = checkOrder.view === "getOrder" && checkOrder.card && typeof checkOrder.card.responsibleFio === "string"
             ? checkOrder.card.responsibleFio
             : undefined;
+          const checkPerformers = checkOrder.view === "getOrder"
+            ? [
+              ...(Array.isArray(checkOrder.card?.goodsPerformers) ? checkOrder.card.goodsPerformers.filter((v): v is string => typeof v === "string") : []),
+              ...(checkOrder.details?.goods ?? []).map((row) => row.performer).filter((v): v is string => typeof v === "string" && v.length > 0),
+            ]
+            : undefined;
           if (checkOrder.view !== "getOrder" || !checkOrder.found || !checkOrder.card
-            || !isOwnedByRepairUser(current, checkOwner)) {
+            || !isOwnedByRepairUser(current, checkOwner, checkPerformers)) {
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
           }
         }
@@ -617,7 +630,7 @@ export async function serveRepairs(
         const current = currentRepairsPermissionUser();
         if (result.view !== "archiveOrders") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить архив заказов.");
         const visibleArchiveItems = isRestrictedRepairUser(current)
-          ? result.items.filter((item) => isOwnedByRepairUser(current, item.responsibleFio))
+          ? result.items.filter((item) => isOwnedByRepairUser(current, item.responsibleFio, item.goodsPerformers))
           : result.items;
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="list"`);
         serveJson(response, 200, {
@@ -649,7 +662,7 @@ export async function serveRepairs(
         if (!result.found || !result.document) {
           serveJson(response, 404, { message: "Завершённый заказ не найден в 1С." });
         } else {
-          if (!isOwnedByRepairUser(current, result.document.responsibleFio)) {
+          if (!isOwnedByRepairUser(current, result.document.responsibleFio, result.document.goodsPerformers)) {
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказу из архива.");
           }
           const statusTargets = responseStatusTargets(current, repository);
@@ -691,7 +704,8 @@ export async function serveRepairs(
             requireCompleted: true,
           }, abort.signal);
           if (response.destroyed) return true;
-          if (ownerDoc.view !== "document" || !ownerDoc.found || !ownerDoc.document || !isOwnedByRepairUser(preHistoryUser, ownerDoc.document.responsibleFio)) {
+          if (ownerDoc.view !== "document" || !ownerDoc.found || !ownerDoc.document
+            || !isOwnedByRepairUser(preHistoryUser, ownerDoc.document.responsibleFio, ownerDoc.document.goodsPerformers)) {
             throw new RepairRefreshError(403, "Нет доступа к истории выбранного заказа.");
           }
         }

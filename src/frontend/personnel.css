@@ -1137,10 +1137,16 @@
   white-space: nowrap;
 }
 
-.personnel-payment-badge {
+.personnel-doc-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.personnel-payment-badge,
+.personnel-kind-badge {
   display: inline-block;
-  margin-top: 3px;
-  margin-right: 4px;
   padding: 1px 6px;
   border-radius: 5px;
   background: #eef2f6;
@@ -1152,6 +1158,73 @@
 .personnel-payment-badge--card {
   background: #eef6ff;
   color: #1d4ed8;
+}
+
+.personnel-kind-badge--order {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.personnel-wo-goods-cell {
+  min-width: 240px;
+}
+
+.personnel-wo-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.personnel-wo-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed #e2e8f0;
+}
+
+.personnel-wo-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.personnel-wo-item__product {
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: left;
+}
+
+.personnel-wo-item__product .part-card-block__title {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.personnel-wo-item__product .part-card-block__code {
+  font-size: 11.5px;
+}
+
+.personnel-wo-item__qty {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.personnel-wo-items-meta {
+  margin-top: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
 }
 
 .personnel-wo-sub {
@@ -1340,8 +1413,12 @@
   }
   .personnel-detail-table td[data-col="product"],
   .personnel-detail-table td[data-col="document"],
-  .personnel-detail-table td[data-col="client"] {
+  .personnel-detail-table td[data-col="client"],
+  .personnel-detail-table td[data-col="goods"] {
     grid-column: 1 / -1;
+  }
+  .personnel-wo-goods-cell {
+    min-width: 0;
   }
   .personnel-clients-table tbody tr {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1353,6 +1430,7 @@
     grid-column: 1 / -1;
   }
   .personnel-dialog__view-switch {
+    flex: 1 1 100%;
     width: 100%;
     flex-wrap: wrap;
   }
@@ -1398,6 +1476,13 @@
   .personnel-segmented {
     flex: 1 1 0;
     min-width: 0;
+  }
+  .personnel-dialog__view-switch {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .personnel-dialog__view-switch .personnel-segmented__btn {
+    flex: 1 1 auto;
   }
   .personnel-segmented__btn {
     flex: 1 1 0;

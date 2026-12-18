@@ -707,3 +707,135 @@ test("position draftFields restricts and forwards noWriteOff, noAccounting, and 
     assert.equal(saveJson.drafts[0].noAccounting, true);
   });
 });
+
+test("mechanic assigned on work-order goods sees active and archived orders with overall totals via HTTP", async () => {
+  await withServer(async ({ request, login, sendCard }) => {
+    const admin = await login("Администратор");
+    const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}, admin) })).json()).token;
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+    const claimStock = async (version, waitSeconds = 0) => {
+      const response = await request(`/api/integration/1c/nomenclature/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: workerHeaders });
+      assert.equal(response.status, 200);
+      return (await response.json()).request;
+    };
+    const completeStock = (job, extra = {}, status = "completed") => request("/api/integration/1c/nomenclature/stock-results", {
+      method: "POST",
+      ...json({ requestId: job.id, leaseId: job.leaseId, status, products: [], hasMore: false, ...extra }, workerHeaders),
+    });
+
+    // Create two restricted mechanics (showAllOpenRepairs = false)
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({ fio: "Белякин Сергей Александрович", password: "mechanic-password", permissions: ["repairs"] }, admin),
+    })).status, 201);
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({ fio: "Иванов Иван Иванович", password: "mechanic-password", permissions: ["repairs"] }, admin),
+    })).status, 201);
+
+    const belyakin = await login("Белякин Сергей Александрович", "mechanic-password");
+    const ivanov = await login("Иванов Иван Иванович", "mechanic-password");
+
+    // Import an active work order owned by Musin, where Belyakin is assigned on a good row
+    const activeDocId = randomUUID();
+    assert.equal((await sendCard({
+      documentId: activeDocId,
+      number: "НФНФ-010555",
+      date: "2026-12-19T00:38:00",
+      vehicleName: "Lada 2109 | А111АА163",
+      status: "В работе",
+      responsibleFio: "Мусин Максим Владимирович",
+      goodsPerformers: ["Белякин Сергей Александрович", "Мусин Максим Владимирович"],
+      paymentStatus: "payment_required",
+      amountDue: 15128,
+      total: 15128,
+      paidAmount: 0,
+    })).status, 200);
+
+    // Belyakin sees the work order with full overall total (15128); Ivanov does not
+    const belyakinActive = await (await request("/api/repairs", { headers: belyakin })).json();
+    assert.equal(belyakinActive.repairs.length, 1);
+    assert.equal(belyakinActive.repairs[0].documentId, activeDocId);
+    assert.equal(belyakinActive.repairs[0].total, 15128);
+    assert.equal(belyakinActive.repairs[0].amountDue, 15128);
+
+    const ivanovActive = await (await request("/api/repairs", { headers: ivanov })).json();
+    assert.equal(ivanovActive.repairs.length, 0);
+
+    // Archive list + archive doc: Belyakin sees archived work orders where he is in goodsPerformers
+    await claimStock(46, 0);
+    const archivedDocId = randomUUID();
+    const pendingArchive = request("/api/repairs/archive?limit=20", { headers: belyakin });
+    const archiveJob = await claimStock(46, 5);
+    assert.equal(archiveJob.options.customers.view, "archiveOrders");
+    assert.equal((await completeStock(archiveJob, {
+      customers: {
+        view: "archiveOrders",
+        items: [
+          {
+            documentId: archivedDocId,
+            documentType: "workOrder",
+            number: "НФНФ-010500",
+            date: "2026-12-18T12:00:00",
+            status: "Завершен",
+            cancelled: false,
+            unposted: false,
+            isLegalEntity: false,
+            customerId: randomUUID(),
+            customerName: "Lada 2109 | А111АА163",
+            contractId: "",
+            contractName: "",
+            vehicleName: "Lada 2109 | А111АА163",
+            responsibleFio: "Мусин Максим Владимирович",
+            goodsPerformers: ["Белякин Сергей Александрович", "Мусин Максим Владимирович"],
+            contactName: "",
+            contactPhone: "",
+            mileage: 100000,
+            total: 15128,
+            paidAmount: 15128,
+            amountDue: 0,
+            paymentStatus: "paid",
+            goodsCount: 2,
+            worksCount: 0,
+          },
+          {
+            documentId: randomUUID(),
+            documentType: "workOrder",
+            number: "НФНФ-010501",
+            date: "2026-12-18T11:00:00",
+            status: "Завершен",
+            cancelled: false,
+            unposted: false,
+            isLegalEntity: false,
+            customerId: randomUUID(),
+            customerName: "Kia Rio | В222ВВ163",
+            contractId: "",
+            contractName: "",
+            vehicleName: "Kia Rio | В222ВВ163",
+            responsibleFio: "Мусин Максим Владимирович",
+            goodsPerformers: ["Мусин Максим Владимирович"],
+            contactName: "",
+            contactPhone: "",
+            mileage: 50000,
+            total: 5000,
+            paidAmount: 5000,
+            amountDue: 0,
+            paymentStatus: "paid",
+            goodsCount: 1,
+            worksCount: 0,
+          },
+        ],
+        hasMore: false,
+        offset: 0,
+        limit: 20,
+        totalCount: 2,
+      },
+    })).status, 200);
+    const archiveRes = await pendingArchive;
+    assert.equal(archiveRes.status, 200);
+    const archiveJson = await archiveRes.json();
+    assert.equal(archiveJson.items.length, 1);
+    assert.equal(archiveJson.items[0].documentId, archivedDocId);
+    assert.equal(archiveJson.items[0].total, 15128);
+  });
+});
