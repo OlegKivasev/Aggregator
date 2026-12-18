@@ -16,6 +16,7 @@ import {
   type SupplierOrderDetails,
 } from "../purchasing/supplier-orders-contract.ts";
 import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
+import { matchOrdersAgainstOnecReconcile, type ImportCheckOrder } from "../purchasing/import-existing-matcher.ts";
 import type { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
 import type { ImportedSupplierOrders } from "../purchasing/imported-supplier-orders.ts";
 import type { AggregatorApplication } from "./create-server.ts";
@@ -43,6 +44,7 @@ const orderSaveRoute = "/api/purchasing/supplier-orders/save";
 const orderReconcileRoute = "/api/purchasing/supplier-orders/reconcile";
 const orderImportPrepareRoute = "/api/purchasing/supplier-orders/import/prepare";
 const orderImportCommitRoute = "/api/purchasing/supplier-orders/import/commit";
+const orderImportCheckExistingRoute = "/api/purchasing/supplier-orders/import/check-existing";
 const orderBatchStateRoute = "/api/purchasing/supplier-orders/batch-state";
 const orderPrepareReceiptRoute = /^\/api\/purchasing\/supplier-orders\/([^/]+)\/prepare-receipt$/;
 
@@ -268,6 +270,98 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
       if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
         serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
       } else { reportError(); serveJson(response, 500, { message: "Не удалось выполнить проверку заказов поставщикам." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  // --- Check Existing Supplier Orders in SQLite + 1C (including manually created 1C orders) ---
+  if (url.pathname === orderImportCheckExistingRoute) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const body = await readJsonBody(request, 2 * 1024 * 1024);
+      if (response.destroyed) return;
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+      const from = typeof raw.from === "string" ? raw.from.trim() : "";
+      const to = typeof raw.to === "string" ? raw.to.trim() : "";
+      if (!validCalendarDate(from) || !validCalendarDate(to) || to < from) {
+        throw new NomenclatureError(400, "invalid_period", "Укажите корректный период проверки.");
+      }
+      const daysDiff = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+      if (daysDiff > 92) {
+        throw new NomenclatureError(400, "invalid_period", "Период проверки не может превышать 93 дня.");
+      }
+      if (!Array.isArray(raw.orders) || raw.orders.length > 1000) {
+        throw new NomenclatureError(400, "invalid_orders", "Некорректный список заказов для проверки.");
+      }
+      const parsedOrders: ImportCheckOrder[] = [];
+      for (const entry of raw.orders) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const o = entry as Record<string, unknown>;
+        const id = parseUuid(o.id);
+        const counterpartyId = parseUuid(o.counterpartyId);
+        const date = typeof o.date === "string" && validCalendarDate(o.date.slice(0, 10)) ? o.date.slice(0, 10) : "";
+        const rawItems = Array.isArray(o.items) ? o.items.slice(0, 500) : [];
+        const items = [];
+        for (const it of rawItems) {
+          if (!it || typeof it !== "object" || Array.isArray(it)) continue;
+          const x = it as Record<string, unknown>;
+          const qty = typeof x.quantity === "number" && Number.isFinite(x.quantity) ? x.quantity : 0;
+          if (!(qty > 0)) continue;
+          items.push({
+            article: typeof x.article === "string" ? x.article.slice(0, 128) : "",
+            brand: typeof x.brand === "string" ? x.brand.slice(0, 128) : "",
+            quantity: qty,
+          });
+        }
+        parsedOrders.push({ id, counterpartyId, date, items });
+      }
+      const allIds = parsedOrders.map((o) => o.id);
+      const registryIds = extras?.importedSupplierOrders ? extras.importedSupplierOrders.filterImported(allIds) : [];
+      const registrySet = new Set(registryIds.map((id) => id.toLowerCase()));
+      const counterpartyIds = [...new Set(
+        parsedOrders
+          .filter((o) => !registrySet.has(o.id.toLowerCase()) && o.items.length > 0)
+          .map((o) => o.counterpartyId),
+      )];
+
+      let matchedInOnecIds: string[] = [];
+      let onecChecked = false;
+      if (counterpartyIds.length > 0 && service.state().online) {
+        try {
+          const oneCData = await service.loadSupplierOrders(
+            { view: "reconcileData", from, to, counterpartyIds },
+            AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
+          );
+          if (!response.destroyed && oneCData.view === "reconcileData") {
+            matchedInOnecIds = matchOrdersAgainstOnecReconcile(
+              parsedOrders,
+              registrySet,
+              oneCData.counterparties,
+              from,
+              to,
+            );
+            onecChecked = true;
+          }
+        } catch {
+          // Graceful fallback to SQLite registry if 1C is busy or unavailable.
+        }
+      }
+      if (response.destroyed) return;
+      const importedIds = [...new Set([...registryIds, ...matchedInOnecIds])];
+      serveJson(response, 200, { importedIds, registryIds, matchedInOnecIds, onecChecked });
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
+        serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
+      } else { reportError(); serveJson(response, 500, { message: "Не удалось проверить заказы в 1С." }); }
     } finally { response.removeListener("close", abort); }
     return;
   }

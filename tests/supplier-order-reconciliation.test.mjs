@@ -7,6 +7,7 @@ import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { supplierOrderReconciliationPath } from "../src/backend/http/supplier-order-reconciliation.ts";
 import { NomenclatureService } from "../src/backend/nomenclature/nomenclature-service.ts";
 import { autopiterItemsForReconciliation, compareReconciliation } from "../src/backend/purchasing/supplier-order-reconciliation.ts";
+import { matchOrdersAgainstOnecReconcile } from "../src/backend/purchasing/import-existing-matcher.ts";
 import { SupplierCounterparties } from "../src/backend/purchasing/supplier-counterparties.ts";
 import { parseArmtekOrderHistory } from "../src/backend/suppliers/armtek/armtek-order.ts";
 import { parseAutopiterInvoiceItems } from "../src/backend/suppliers/autopiter/autopiter-history.ts";
@@ -304,4 +305,63 @@ test("resolved historical cancellations and returns do not trigger false discrep
   assert.deepEqual([shortage.status, shortage.onec, shortage.possible, shortage.cancelled, shortage.highlight],
     ["shortage", 2, 1, 1, "cancelled"]);
   assert.match(shortage.reason, /Есть отменённое количество/);
+});
+
+test("import existing-order matcher detects manually created 1C orders without false positives on duplicates", () => {
+  const cpArmtek = "11111111-1111-4111-8111-111111111111";
+  const cpPartkom = "22222222-2222-4222-8222-222222222222";
+  const ordArmtekIn1C = "aaaaaaaa-1111-4111-8111-111111111111";
+  const ordPartkomIn1C = "bbbbbbbb-1111-4111-8111-111111111111";
+  const ordPartkomMissing = "cccccccc-1111-4111-8111-111111111111";
+  const ordDuplicateNew = "dddddddd-1111-4111-8111-111111111111";
+  const ordPartial = "eeeeeeee-1111-4111-8111-111111111111";
+
+  const onecCounterparties = [
+    {
+      id: cpArmtek,
+      name: "«Армтэк» ООО",
+      items: [
+        { article: "HEZ1004HSP", brand: "Motorherz", title: "датчик давления масла", quantity: 1, brandAliases: "" },
+      ],
+    },
+    {
+      id: cpPartkom,
+      name: "«Автоконтракты» ООО",
+      items: [
+        { article: "51П1102110Б", brand: "RUSSIA", title: "Хомут", quantity: 2, brandAliases: "" },
+        { article: "OC90", brand: "MAHLE", title: "Фильтр", quantity: 1, brandAliases: "KNECHT" },
+      ],
+    },
+  ];
+
+  const orders = [
+    { id: ordArmtekIn1C, counterpartyId: cpArmtek, date: "2026-12-18", items: [{ article: "HEZ1004HSP", brand: "MOTORHERZ", quantity: 1 }] },
+    { id: ordPartkomIn1C, counterpartyId: cpPartkom, date: "2026-12-18", items: [{ article: "51П1102110Б", brand: "RUSSIA", quantity: 2 }] },
+    { id: ordPartkomMissing, counterpartyId: cpPartkom, date: "2026-12-18", items: [{ article: "2108100010211", brand: "ДАЙДО МЕТАЛЛ РУСЬ", quantity: 1 }] },
+    // Duplicate of HEZ1004HSP ordered later: 1C only has qty=1 so the 2nd order MUST remain New!
+    { id: ordDuplicateNew, counterpartyId: cpArmtek, date: "2026-12-18", items: [{ article: "HEZ1004HSP", brand: "MOTORHERZ", quantity: 1 }] },
+    // Multi-item order where only OC90 is in 1C and MISSING-2 is not -> must NOT be marked imported and must roll back OC90!
+    {
+      id: ordPartial,
+      counterpartyId: cpPartkom,
+      date: "2026-12-17",
+      items: [
+        { article: "OC90", brand: "KNECHT", quantity: 1 },
+        { article: "MISSING-2", brand: "LADA", quantity: 1 },
+      ],
+    },
+  ];
+
+  const matched = matchOrdersAgainstOnecReconcile(orders, new Set(), onecCounterparties, "2026-12-16", "2026-12-19");
+  assert.deepEqual(matched.sort(), [ordArmtekIn1C, ordPartkomIn1C].sort());
+
+  // When ordArmtekIn1C is already in SQLite registry, its qty=1 is subtracted so ordDuplicateNew is NOT falsely matched!
+  const matchedWithRegistry = matchOrdersAgainstOnecReconcile(
+    orders,
+    new Set([ordArmtekIn1C]),
+    onecCounterparties,
+    "2026-12-16",
+    "2026-12-19",
+  );
+  assert.deepEqual(matchedWithRegistry, [ordPartkomIn1C]);
 });

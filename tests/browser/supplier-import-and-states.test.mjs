@@ -105,6 +105,24 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
               },
             ],
           },
+          {
+            number: "YAK62390000",
+            date: "2026-12-11T08:00:00",
+            items: [
+              {
+                article: "CANCEL-1",
+                brand: "LADA",
+                title: "Отменённая деталь",
+                quantity: 1,
+                price: 100,
+                fulfillment: "cancelled",
+                status: "Отменён",
+                expectedDate: "2026-12-15",
+                guaranteedDate: null,
+                warehouse: "Склад Тольятти",
+              },
+            ],
+          },
         ],
       };
     },
@@ -311,6 +329,34 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     // Wait for first mapped supplier (PartKOM) to load LAZILY (only 1 supplier fetched, NOT all 5!)
     await importDialog.locator("tbody tr", { hasText: "YAK62396103" }).waitFor({ state: "visible" });
     assert.deepEqual(historyCalls, ["part-kom"], "Opening Import dialog loads ONLY the active supplier tab lazily");
+    // 100% cancelled supplier order MUST NOT show under "Только новые"
+    assert.equal(await importDialog.locator("tbody tr", { hasText: "YAK62390000" }).count(), 0, "Cancelled order must be hidden under Только новые");
+
+    // Verify 1C existing-order check (reconcileData) marks YAK62396103 (already manually in 1C) as "Уже в 1С"!
+    const checkExistingJob = await claimFor((j) => j.options?.supplierOrders?.view === "reconcileData");
+    await reply(checkExistingJob, {
+      view: "reconcileData",
+      documentCount: 1,
+      counterparties: [
+        {
+          id: cpPartkomId,
+          name: "«Автоконтракты» ООО",
+          items: [
+            { article: "409100308301", brand: "ЗМЗ", title: "Прокладка крышки клапанов ЗМЗ-409", quantity: 1, brandAliases: "" },
+          ],
+        },
+      ],
+    });
+    await page.waitForFunction(() => !document.querySelector("dialog.dg-import-dialog tbody")?.textContent?.includes("YAK62396103"));
+    assert.equal(await importDialog.locator("tbody tr", { hasText: "YAK62394644" }).count(), 1, "Truly missing PartKOM order stays in Только новые");
+
+    // Switch to "Все" to verify YAK62396103 has "Уже в 1С" and YAK62390000 has "Отменён"
+    await importDialog.locator(".dg-segmented button[data-value='all']").click();
+    assert.match(await importDialog.locator("tbody tr", { hasText: "YAK62396103" }).textContent(), /Уже в 1С/);
+    assert.match(await importDialog.locator("tbody tr", { hasText: "YAK62390000" }).textContent(), /Отменён/);
+    assert.equal(await importDialog.locator("tbody tr", { hasText: "YAK62396103" }).locator("input[type='checkbox']").isDisabled(), true);
+    assert.equal(await importDialog.locator("tbody tr", { hasText: "YAK62390000" }).locator("input[type='checkbox']").isDisabled(), true);
+    await importDialog.locator(".dg-segmented button[data-value='new']").click();
 
     // Verify ZERO orders auto-selected and Step 2 controls hidden on Step 1!
     const checkedCount = await importDialog.locator("tbody input[type='checkbox']:checked").count();
@@ -334,12 +380,12 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     // Test instant local product search (<1ms, 0 extra history API calls)
     const beforeSearchCalls = historyCalls.length;
     const searchInput = importDialog.getByRole("searchbox", { name: "Поиск по заказам и товарам" });
-    await searchInput.fill("ЗМЗ-409");
+    await searchInput.fill("Ручка двери");
     assert.equal(await importDialog.locator("tbody tr").count(), 1);
-    assert.match(await importDialog.locator("tbody").textContent(), /YAK62396103/);
+    assert.match(await importDialog.locator("tbody").textContent(), /YAK62394644/);
     assert.equal(historyCalls.length, beforeSearchCalls, "Product search filters locally with 0 network requests");
     await searchInput.fill("");
-    assert.equal(await importDialog.locator("tbody tr").count(), 2);
+    assert.equal(await importDialog.locator("tbody tr").count(), 1);
 
     if (process.env.CAPTURE_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.CAPTURE_SCREENSHOT_DIR, "supplier-import-step1.png") });

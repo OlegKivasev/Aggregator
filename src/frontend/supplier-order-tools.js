@@ -674,6 +674,8 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
   let previewCleanups = [];
   let pendingAbort = null;
   let initAbort = null;
+  let checkExistingAbort = null;
+  let lastOnecCheckKey = "";
 
   const defaultTabFilter = (tabId) => {
     if (tabId === "armtek" || tabId === "autopiter") {
@@ -705,6 +707,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
   const finish = () => {
     initAbort?.abort();
     pendingAbort?.abort();
+    checkExistingAbort?.abort();
     for (const st of supplierCache.values()) st.controller?.abort();
     cleanupPreview();
     if (dialog.open) dialog.close();
@@ -862,6 +865,109 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     renderTabsBar();
   };
 
+  const activeOrderItems = (order) => {
+    const out = [];
+    for (const it of (order?.items || [])) {
+      if (!it || it.fulfillment === "cancelled" || it.fulfillment === "returned") continue;
+      const totalQty = Number(it.quantity) || 0;
+      const excluded = (Number(it.cancelledQuantity) || 0) + (Number(it.returnedQuantity) || 0);
+      const activeQty = Math.max(0, totalQty - excluded);
+      if (activeQty > 1e-8) {
+        out.push({ article: it.article || "", brand: it.brand || "", quantity: activeQty });
+      }
+    }
+    return out;
+  };
+
+  const checkRegistryImportedChunked = async (ids, signal) => {
+    const importedSet = new Set();
+    const chunkSize = 400;
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      const slice = ids.slice(i, i + chunkSize);
+      const chk = await postJson(
+        "/api/order-history/imported-orders/check",
+        { ids: slice },
+        signal,
+      ).catch(() => null);
+      if (Array.isArray(chk?.importedIds)) {
+        for (const id of chk.importedIds) importedSet.add(String(id).toLowerCase());
+      }
+    }
+    return importedSet;
+  };
+
+  const shiftIsoDay = (isoDay, deltaDays) => {
+    const ms = Date.parse(`${isoDay}T00:00:00Z`);
+    if (!Number.isFinite(ms)) return isoDay;
+    return new Date(ms + deltaDays * 86_400_000).toISOString().slice(0, 10);
+  };
+
+  const syncExistingOrdersWithOnec = async (force = false) => {
+    if (step !== "select" || activeTab === "json") return;
+    const f = tabFilters.get(activeTab) || defaultTabFilter(activeTab);
+    const pool = [];
+    if (activeTab === "all") {
+      for (const [id] of SUPPLIERS) {
+        const st = supplierCache.get(id);
+        if (st?.entries?.length) pool.push(...st.entries);
+      }
+    } else {
+      const st = supplierCache.get(activeTab);
+      if (st?.entries?.length) pool.push(...st.entries);
+    }
+    const today = localDay(0);
+    const minWindowDay = shiftIsoDay(today, -90);
+    const rawFrom = f.from || shiftIsoDay(today, -30);
+    const rawTo = f.to || today;
+    const fromDay = shiftIsoDay(rawFrom, -2) < minWindowDay ? minWindowDay : shiftIsoDay(rawFrom, -2);
+    const toDay = shiftIsoDay(rawTo, 1);
+    const diffDays = Math.round((Date.parse(`${toDay}T00:00:00Z`) - Date.parse(`${fromDay}T00:00:00Z`)) / 86_400_000);
+    const clampedFrom = diffDays > 92 ? shiftIsoDay(toDay, -92) : fromDay;
+
+    const candidates = pool.filter((e) => !e.cancelled && e.activeItems.length > 0 && (!e.orderDay || (e.orderDay >= clampedFrom && e.orderDay <= toDay)));
+    if (!candidates.length) return;
+    const key = `${clampedFrom}|${toDay}|${candidates.map((e) => e.key).sort().join(",")}`;
+    if (!force && key === lastOnecCheckKey) return;
+    lastOnecCheckKey = key;
+
+    checkExistingAbort?.abort();
+    const ctrl = checkExistingAbort = new AbortController();
+    try {
+      const res = await postJson(
+        "/api/purchasing/supplier-orders/import/check-existing",
+        {
+          from: clampedFrom,
+          to: toDay,
+          orders: candidates.slice(0, 1000).map((e) => ({
+            id: e.key,
+            counterpartyId: e.counterpartyId,
+            date: e.orderDay || "",
+            items: e.activeItems,
+          })),
+        },
+        ctrl.signal,
+      );
+      if (ctrl.signal.aborted || checkExistingAbort !== ctrl) return;
+      const importedSet = new Set((Array.isArray(res?.importedIds) ? res.importedIds : []).map((id) => String(id).toLowerCase()));
+      const onecSet = new Set((Array.isArray(res?.matchedInOnecIds) ? res.matchedInOnecIds : []).map((id) => String(id).toLowerCase()));
+      let changed = false;
+      for (const entry of candidates) {
+        const lowerKey = entry.key.toLowerCase();
+        if (importedSet.has(lowerKey) && !entry.imported) {
+          entry.imported = true;
+          entry.matchedInOnec = onecSet.has(lowerKey);
+          if (selectedEntries.has(entry.key)) selectedEntries.delete(entry.key);
+          changed = true;
+        }
+      }
+      if (changed && step === "select" && activeTab !== "json") {
+        renderSelectTable();
+      }
+    } catch {
+      // Non-fatal: SQLite check already applied.
+    }
+  };
+
   const fetchSupplierHistory = async (supplierId, fromVal, toVal, force = false) => {
     const mapping = mappingsBySupplier.get(supplierId);
     if (!mapping) return;
@@ -924,6 +1030,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         const payload = await orderImportPayload(order, supplierId, mapping.id);
         const searchEntry = prepareHistoryOrderEntry(order, supplierId, SUPPLIER_LABELS[supplierId] || supplierId, Boolean(data.limited));
         const sumVal = order.items.reduce((acc, it) => acc + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+        const activeItems = activeOrderItems(order);
         return {
           key: payload.id,
           supplier: supplierId,
@@ -938,7 +1045,10 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
           sum: amount(sumVal),
           previewText: formatOrderItemsPreview(order),
           previewTooltip: formatOrderItemsTooltip(order),
+          activeItems,
+          cancelled: activeItems.length === 0,
           imported: false,
+          matchedInOnec: false,
         };
       }));
       if (ctrl.signal.aborted || supplierCache.get(supplierId) !== state) return;
@@ -952,14 +1062,9 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       }
 
       if (deduped.length) {
-        const chk = await postJson(
-          "/api/order-history/imported-orders/check",
-          { ids: deduped.map((x) => x.key) },
-          ctrl.signal,
-        ).catch(() => null);
-        const importedSet = new Set(Array.isArray(chk?.importedIds) ? chk.importedIds : []);
+        const importedSet = await checkRegistryImportedChunked(deduped.map((x) => x.key), ctrl.signal);
         for (const item of deduped) {
-          item.imported = importedSet.has(item.key);
+          item.imported = importedSet.has(item.key.toLowerCase());
           if (item.imported && selectedEntries.has(item.key)) {
             selectedEntries.delete(item.key);
           }
@@ -1002,7 +1107,10 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     moreBtn.setRefreshDisabled(true);
     await Promise.allSettled(targets.map((id) => fetchSupplierHistory(id, f.from, f.to, force)));
     moreBtn.setRefreshDisabled(false);
-    if (step === "select" && activeTab !== "json") renderSelectTable();
+    if (step === "select" && activeTab !== "json") {
+      renderSelectTable();
+      void syncExistingOrdersWithOnec(force);
+    }
   };
 
   const renderJsonStep = () => {
@@ -1075,7 +1183,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const list = Array.isArray(st.entries) ? st.entries : [];
       totalRaw += list.length;
       for (const entry of list) {
-        if (statusFilter === "new" && entry.imported) continue;
+        if (statusFilter === "new" && (entry.imported || entry.cancelled)) continue;
         if (f.from && entry.orderDay && entry.orderDay < f.from) continue;
         if (f.to && entry.orderDay && entry.orderDay > f.to) continue;
         if (compiled && !matchesHistorySearchQuery(entry.searchEntry, compiled)) continue;
@@ -1089,7 +1197,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         if (selectSortKey === "date") return e.dateKey;
         if (selectSortKey === "number") return e.order.number || "";
         if (selectSortKey === "sum") return e.sum;
-        if (selectSortKey === "status") return e.imported ? 1 : 0;
+        if (selectSortKey === "status") return e.imported ? 2 : (e.cancelled ? 1 : 0);
         return e.dateKey;
       };
       return compareGridValues(valOf(a), valOf(b), selectSortDir);
@@ -1151,8 +1259,8 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       },
     });
 
-    // Header checkbox selects/deselects ONLY currently visible unimported orders
-    const visibleNew = matched.filter((e) => !e.imported);
+    // Header checkbox selects/deselects ONLY currently visible unimported, non-cancelled orders
+    const visibleNew = matched.filter((e) => !e.imported && !e.cancelled);
     const allVisibleSelected = visibleNew.length > 0 && visibleNew.every((e) => selectedEntries.has(e.key));
     const someVisibleSelected = visibleNew.some((e) => selectedEntries.has(e.key));
     const headChkTh = tableEl.querySelector('thead th[data-dg-col="sel"]');
@@ -1179,8 +1287,9 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     const rowMap = new Map();
     const frag = document.createDocumentFragment();
     for (const entry of matched) {
-      const isSelected = !entry.imported && selectedEntries.has(entry.key);
-      const tr = node("tr", undefined, `dg-row${isSelected ? " is-selected" : ""}${entry.imported ? " is-imported" : ""}`);
+      const disabledRow = entry.imported || entry.cancelled;
+      const isSelected = !disabledRow && selectedEntries.has(entry.key);
+      const tr = node("tr", undefined, `dg-row${isSelected ? " is-selected" : ""}${disabledRow ? " is-imported" : ""}`);
       tr.dataset.importKey = entry.key;
 
       const chkTd = node("td", undefined, "dg-align-center");
@@ -1188,7 +1297,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       chk.type = "checkbox";
       chk.className = "dg-checkbox";
       chk.checked = isSelected;
-      chk.disabled = entry.imported;
+      chk.disabled = disabledRow;
       chk.setAttribute("aria-label", `Выбрать заказ № ${entry.order.number}`);
       chkTd.append(chk);
 
@@ -1206,7 +1315,17 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       itemsTd.title = entry.previewTooltip;
       const sumTd = node("td", `${money.format(entry.sum)} ₽`, "dg-col-total dg-align-right");
       const statusTd = node("td", undefined, "dg-align-center");
-      statusTd.append(node("span", entry.imported ? "Уже в 1С" : "Новый", `dg-import-badge ${entry.imported ? "is-done" : "is-new"}`));
+      const statusBadge = entry.imported
+        ? node("span", "Уже в 1С", "dg-import-badge is-done")
+        : entry.cancelled
+          ? node("span", "Отменён", "dg-import-badge is-cancelled")
+          : node("span", "Новый", "dg-import-badge is-new");
+      if (entry.imported && entry.matchedInOnec) {
+        statusBadge.title = "Найден среди активных заказов поставщикам в 1С по поставщику, артикулу и количеству";
+      } else if (entry.cancelled) {
+        statusBadge.title = "Все позиции заказа отменены или возвращены у поставщика";
+      }
+      statusTd.append(statusBadge);
 
       cells.push(dateTd, numTd, itemsTd, sumTd, statusTd);
       tr.append(...cells);
@@ -1217,7 +1336,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
 
     const toggleEntry = (key, nextChecked) => {
       const rec = rowMap.get(key);
-      if (!rec || rec.entry.imported) return;
+      if (!rec || rec.entry.imported || rec.entry.cancelled) return;
       if (nextChecked) selectedEntries.set(key, rec.entry);
       else selectedEntries.delete(key);
       rec.chk.checked = nextChecked;
