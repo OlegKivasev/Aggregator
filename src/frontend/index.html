@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=dw-split-5" />
+    <link rel="stylesheet" href="/styles.css?v=dw-split-6" />
     <link rel="stylesheet" href="/product-card.css?v=stock-analogs-2" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-50" />
@@ -1610,15 +1610,43 @@
       <form id="nomenclature-add-order-form">
         <h2 id="nomenclature-add-order-title">Добавить в заказ поставщику 1С</h2>
         <p id="nomenclature-add-order-product" class="nomenclature-add-order__product"></p>
-        <div class="nomenclature-add-order__controls">
+        <div class="nomenclature-add-order__mode-tabs" id="nomenclature-add-order-mode-tabs" role="tablist" aria-label="Способ добавления в заказ поставщику">
+          <button type="button" role="tab" class="nomenclature-add-order__mode-tab is-active" id="nomenclature-add-order-tab-select" data-add-order-mode="select" aria-selected="true">Выбрать заказ</button>
+          <button type="button" role="tab" class="nomenclature-add-order__mode-tab" id="nomenclature-add-order-tab-create" data-add-order-mode="create" aria-selected="false">+ Новый заказ</button>
+        </div>
+        <div class="nomenclature-add-order__controls" id="nomenclature-add-order-controls">
           <label class="field nomenclature-add-order__qty">
             <span>Количество</span>
             <input id="nomenclature-add-order-qty" type="number" min="0.001" max="1000000" step="any" value="1" required>
           </label>
-          <label class="field nomenclature-add-order__search">
+          <label class="field nomenclature-add-order__search" id="nomenclature-add-order-search-field">
             <span>Поиск заказа</span>
             <input id="nomenclature-add-order-search" type="search" maxlength="100" placeholder="Номер, поставщик или покупатель…" autocomplete="off">
           </label>
+          <div class="field nomenclature-add-order__party-field" id="nomenclature-add-order-party-field" hidden>
+            <label for="nomenclature-add-order-party">Поставщик *</label>
+            <div class="nomenclature-add-order__picker" data-add-picker="partyId">
+              <input id="nomenclature-add-order-party" type="search" maxlength="150" placeholder="Начните вводить поставщика из 1С…" autocomplete="off">
+              <div class="doc-choices nomenclature-add-order__choices" id="nomenclature-add-order-party-list" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div class="nomenclature-add-order__create-fields" id="nomenclature-add-order-create-fields" hidden>
+          <div class="field">
+            <label for="nomenclature-add-order-contract">Договор</label>
+            <div class="nomenclature-add-order__picker" data-add-picker="contractId">
+              <input id="nomenclature-add-order-contract" type="search" maxlength="150" placeholder="Основной договор" autocomplete="off">
+              <div class="doc-choices nomenclature-add-order__choices" id="nomenclature-add-order-contract-list" hidden></div>
+            </div>
+          </div>
+          <div class="field">
+            <label for="nomenclature-add-order-buyer">Заказ покупателя / З-Н</label>
+            <div class="nomenclature-add-order__picker" data-add-picker="customerOrderId">
+              <input id="nomenclature-add-order-buyer" type="search" maxlength="150" placeholder="Госномер, покупатель или заказ…" autocomplete="off">
+              <div class="doc-choices nomenclature-add-order__choices" id="nomenclature-add-order-buyer-list" hidden></div>
+            </div>
+            <span class="nomenclature-add-order__new-wo-note" id="nomenclature-add-order-new-wo-note" hidden>+ Будет создан новый заказ-наряд автоматически</span>
+          </div>
         </div>
         <div class="nomenclature-add-order__list" id="nomenclature-add-order-list" role="listbox" aria-label="Заказы поставщикам 1С"></div>
         <button type="button" class="btn btn-light nomenclature-add-order__more" id="nomenclature-add-order-more" hidden>Показать ещё</button>

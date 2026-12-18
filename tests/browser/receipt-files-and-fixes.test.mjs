@@ -40,6 +40,7 @@ test("Desktop Workspace: переход в покупателя/договор �
     let addedQty = 0;
     let receiptFilesRequests = 0;
     let supplierOrderGets = 0;
+    const savedNewSupplierOrders = [];
     const openedUrls = [];
 
     const receiptFiles = [
@@ -255,6 +256,10 @@ test("Desktop Workspace: переход в покупателя/договор �
         });
       }
       if (url.pathname === "/api/nomenclature/supplier-orders") {
+        const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+        if (q.includes("автодетали")) {
+          return route.fulfill({ json: { orders: [], nextCursor: null } });
+        }
         return route.fulfill({
           json: {
             orders: [
@@ -270,6 +275,40 @@ test("Desktop Workspace: переход в покупателя/договор �
               },
             ],
             nextCursor: null,
+          },
+        });
+      }
+      if (url.pathname === "/api/purchasing/supplier-orders/new") {
+        return route.fulfill({
+          json: {
+            view: "newOrder",
+            date: "2026-12-18T14:00:00",
+            organizationId: DOC_RECEIPT_ID,
+            organization: "ИП КИВАСЁВ",
+            warehouseId: DOC_RECEIPT_ID,
+            warehouse: "Основной склад",
+            stateId: SUPPLIER_ORDER_ID,
+            state: "В работе",
+            states: [{ id: SUPPLIER_ORDER_ID, name: "В работе", completed: false }],
+            vatRates: [],
+          },
+        });
+      }
+      if (url.pathname === "/api/purchasing/supplier-orders/save") {
+        const body = route.request().postDataJSON();
+        savedNewSupplierOrders.push(body);
+        const qty = Number(body?.rows?.[0]?.quantity) || 0;
+        addedQty += qty;
+        return route.fulfill({
+          json: {
+            ok: true,
+            orderId: "77777777-7777-4777-8777-777777777777",
+            posted: true,
+            warning: "",
+            order: {
+              id: "77777777-7777-4777-8777-777777777777",
+              number: "000865",
+            },
           },
         });
       }
@@ -432,6 +471,34 @@ test("Desktop Workspace: переход в покупателя/договор �
             },
           });
         }
+        if (job.operation === "lookup") {
+          if (job.field === "partyId") {
+            return route.fulfill({
+              json: {
+                view: "documents",
+                operation: "lookup",
+                items: [
+                  {
+                    id: CUSTOMER_ID,
+                    name: "Автодетали ООО",
+                    contractId: CONTRACT_ID,
+                    contract: "Основной договор (Автодетали)",
+                  },
+                ],
+              },
+            });
+          }
+          if (job.field === "contractId") {
+            return route.fulfill({
+              json: {
+                view: "documents",
+                operation: "lookup",
+                items: [{ id: CONTRACT_ID, name: "Основной договор (Автодетали)" }],
+              },
+            });
+          }
+          return route.fulfill({ json: { view: "documents", operation: "lookup", items: [] } });
+        }
         return route.fulfill({ json: { view: "documents", operation: job.operation, items: [] } });
       }
       return route.fulfill({ json: {} });
@@ -540,6 +607,46 @@ test("Desktop Workspace: переход в покупателя/договор �
       PRODUCT_1_ID,
     );
     assert.ok(stockRequests > stockBeforeImport, "Nomenclature must automatically refresh when returning after aggregator import");
+
+    // === TEST 2B: Create brand-new supplier order directly inside "Добавить в заказ поставщику 1С" dialog ===
+    const stockBeforeCreate = stockRequests;
+    await page.locator(`#nomenclature-stock-rows tr[data-product-id="${PRODUCT_1_ID}"]`).click({ button: "right" });
+    await page.locator(".dg-ctx-menu__item", { hasText: "Добавить в заказ поставщику" }).click();
+    await page.waitForSelector("#nomenclature-add-order-dialog[open]");
+    await page.fill("#nomenclature-add-order-qty", "2");
+    await page.fill("#nomenclature-add-order-search", "автодетали");
+    const emptyCreateBtn = page.locator('#nomenclature-add-order-list [data-action="create-new-supplier-order"]');
+    await emptyCreateBtn.waitFor({ state: "visible" });
+    assert.match(await emptyCreateBtn.textContent(), /Создать новый заказ.*автодетали/);
+    if (process.env.ADD_ORDER_EMPTY_SCREENSHOT) {
+      await page.screenshot({ path: process.env.ADD_ORDER_EMPTY_SCREENSHOT });
+    }
+    await emptyCreateBtn.click();
+    await page.waitForSelector("#nomenclature-add-order-party-list:not([hidden]) button[data-choice-id]");
+    assert.equal(await page.locator("#nomenclature-add-order-party").inputValue(), "автодетали");
+    await page.locator("#nomenclature-add-order-party-list button[data-choice-id]").first().click();
+    assert.equal(await page.locator("#nomenclature-add-order-party").inputValue(), "Автодетали ООО");
+    assert.equal(await page.locator("#nomenclature-add-order-contract").inputValue(), "Основной договор (Автодетали)");
+    await page.waitForSelector("#nomenclature-add-order-extra:not([hidden])");
+    await page.fill("#nomenclature-add-order-price", "1250");
+    if (process.env.ADD_ORDER_CREATE_SCREENSHOT) {
+      await page.screenshot({ path: process.env.ADD_ORDER_CREATE_SCREENSHOT });
+    }
+    assert.equal((await page.locator("#nomenclature-add-order-submit").textContent()).trim(), "Создать и добавить");
+    await page.locator("#nomenclature-add-order-submit").click();
+    await page.waitForSelector("#nomenclature-add-order-dialog", { state: "hidden" });
+    assert.equal(savedNewSupplierOrders.length, 1);
+    assert.equal(savedNewSupplierOrders[0].partyId, CUSTOMER_ID);
+    assert.equal(savedNewSupplierOrders[0].contractId, CONTRACT_ID);
+    assert.equal(savedNewSupplierOrders[0].post, true);
+    assert.equal(savedNewSupplierOrders[0].rows[0].productId, PRODUCT_1_ID);
+    assert.equal(savedNewSupplierOrders[0].rows[0].quantity, 2);
+    assert.equal(savedNewSupplierOrders[0].rows[0].price, 1250);
+    await page.waitForFunction(
+      (pid) => document.querySelector(`#nomenclature-stock-rows tr[data-product-id="${pid}"] [data-incoming-side="original"]`)?.textContent?.trim() === "7",
+      PRODUCT_1_ID,
+    );
+    assert.ok(stockRequests > stockBeforeCreate, "Nomenclature must auto-refresh after creating a new supplier order inline");
 
     // === TEST 3 (Item 4): Receipt "Файлы" tab ===
     await page.evaluate(() => {

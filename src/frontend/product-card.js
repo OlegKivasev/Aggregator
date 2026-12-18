@@ -14,7 +14,7 @@ import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
 import { renderProductReceiptView } from "./product-receipt-ui.js?v=receipt-2";
 import { renderProductWriteOffView } from "./product-writeoff-ui.js?v=writeoff-orders-2";
 import { renderProductServiceExpenseView } from "./product-service-expense-ui.js";
-import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js?v=split-4";
+import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js?v=split-5";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
@@ -22,7 +22,7 @@ import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=positions-sections-2";
-import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-2";
+import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-3";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
