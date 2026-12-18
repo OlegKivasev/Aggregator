@@ -191,6 +191,11 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await userRow("Отменённый").count(), 0);
     const employee = userRow("Иванов");
     assert.equal(await employee.locator("summary").getByText("Мастер цеха", { exact: true }).isVisible(), true);
+    assert.equal(await userRow("Администратор").locator(".users-list__presence").getAttribute("data-presence-state"), "online");
+    assert.equal(await userRow("Администратор").locator(".users-list__presence-text").textContent(), "В сети");
+    assert.equal(await employee.locator(".users-list__presence").getAttribute("data-presence-state"), "never");
+    assert.equal(await employee.locator(".users-list__presence-text").textContent(), "Ещё не заходил");
+    assert.match(await page.locator("#users-online-summary").textContent(), /В сети: 1 из 2/);
     assert.equal(await employee.getAttribute("open"), null);
     assert.equal(await employee.locator("form").isVisible(), false);
     await employee.locator("summary").click();
@@ -282,6 +287,17 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await page.locator(".function-tabs").isVisible(), true);
     await page.locator("#markup-function-tab").click();
     await openSettings();
+    assert.equal(await savedEmployee.locator(".users-list__presence").getAttribute("data-presence-state"), "online");
+    assert.equal(await savedEmployee.locator(".users-list__presence-text").textContent(), "В сети");
+    assert.match(await page.locator("#users-online-summary").textContent(), /В сети: 2 из 2/);
+    // Capture desktop + mobile screenshots with both online and offline users visible
+    if (process.env.USER_SETTINGS_SCREENSHOT_DIR) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "users-presence-desktop.png"), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "users-presence-mobile.png"), fullPage: true });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    }
     await savedEmployee.locator("summary").click();
     page.once("dialog", (dialog) => dialog.dismiss());
     await savedEmployee.locator(".users-list__delete").click();
@@ -302,6 +318,21 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await ready();
     assert.equal(await page.locator("#auth-user-badge").textContent(), "Главный администратор");
     assert.equal(await page.locator(".function-tabs").isVisible(), true);
+
+    // Transient 502 during a server restart retries /api/auth/session without showing the login screen.
+    let transientFailures = 0;
+    await page.route("**/api/auth/session", async (route) => {
+      if (transientFailures === 0) {
+        transientFailures += 1;
+        return route.fulfill({ status: 502, contentType: "text/plain", body: "Bad Gateway" });
+      }
+      return route.continue();
+    });
+    await page.reload();
+    await ready();
+    assert.equal(transientFailures, 1);
+    assert.equal(await page.locator("#auth-screen").isVisible(), false);
+    assert.equal(await page.locator("#auth-user-badge").textContent(), "Главный администратор");
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
