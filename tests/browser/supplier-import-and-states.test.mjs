@@ -332,11 +332,14 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     // 100% cancelled supplier order MUST NOT show under "Только новые"
     assert.equal(await importDialog.locator("tbody tr", { hasText: "YAK62390000" }).count(), 0, "Cancelled order must be hidden under Только новые");
 
-    // Verify 1C existing-order check (reconcileData) marks YAK62396103 (already manually in 1C) as "Уже в 1С"!
+    // Verify 1C existing-order check (reconcileData) requests includeCompleted: true + orderIds and marks YAK62396103 as "Уже в 1С"!
     const checkExistingJob = await claimFor((j) => j.options?.supplierOrders?.view === "reconcileData");
+    assert.equal(checkExistingJob.options.supplierOrders.includeCompleted, true, "Import check must include completed 1C supplier orders");
+    assert.ok(Array.isArray(checkExistingJob.options.supplierOrders.orderIds) && checkExistingJob.options.supplierOrders.orderIds.length >= 2);
     await reply(checkExistingJob, {
       view: "reconcileData",
       documentCount: 1,
+      existingIds: [],
       counterparties: [
         {
           id: cpPartkomId,

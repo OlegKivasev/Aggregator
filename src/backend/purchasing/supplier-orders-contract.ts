@@ -105,7 +105,7 @@ export type SupplierOrdersRequest =
   | { view: "newOrder" }
   | ({ view: "saveOrder"; userId: string | null; userName: string; actionId: string } & SaveSupplierOrderInput)
   | { view: "prepareReceipt"; id: string }
-  | { view: "reconcileData"; from: string; to: string; counterpartyIds: string[] }
+  | { view: "reconcileData"; from: string; to: string; counterpartyIds: string[]; includeCompleted?: boolean; orderIds?: string[] }
   | { view: "importPrepare"; orders: SupplierOrderImportPrepareOrder[] }
   | { view: "importCommit"; orders: SupplierOrderImportCommitOrder[]; userId: string | null; userName: string; actionId: string }
   | { view: "batchSetState"; ids: string[]; completionVariant: SupplierOrderBatchCompletionVariant; userId: string | null; userName: string; actionId: string }
@@ -214,6 +214,7 @@ export type SupplierOrdersResult =
     view: "reconcileData";
     documentCount: number;
     counterparties: { id: string; name: string; items: { article: string; brand: string; title: string; quantity: number; brandAliases: string }[] }[];
+    existingIds?: string[];
   }
   | {
     view: "importPrepare";
@@ -811,7 +812,7 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
     "view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
     "users", "orderId", "productId", "added", "ok", "posted", "orderNumber", "quantity", "warning", "error", "items",
     "date", "organizationId", "organization", "warehouseId", "warehouse", "stateId", "state", "states", "vatRates",
-    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds", "updated", "errors",
+    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds", "existingIds", "updated", "errors",
   ]);
   if (data.view === "newOrder") {
     return {
@@ -862,7 +863,15 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
       });
       return { id: parseUuid(c.id), name: text(c.name ?? "", 500), items };
     });
-    return { view: "reconcileData", documentCount: number(data.documentCount ?? 0), counterparties };
+    const existingIds = data.existingIds === undefined
+      ? undefined
+      : (Array.isArray(data.existingIds) ? data.existingIds.map((id) => parseUuid(id)) : (() => { throw invalid(); })());
+    return {
+      view: "reconcileData",
+      documentCount: number(data.documentCount ?? 0),
+      counterparties,
+      ...(existingIds === undefined ? {} : { existingIds }),
+    };
   }
   if (data.view === "importPrepare") {
     if (!Array.isArray(data.orders) || !Array.isArray(data.alreadyCreatedIds)) throw invalid();

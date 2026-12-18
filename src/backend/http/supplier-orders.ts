@@ -326,21 +326,38 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
       const allIds = parsedOrders.map((o) => o.id);
       const registryIds = extras?.importedSupplierOrders ? extras.importedSupplierOrders.filterImported(allIds) : [];
       const registrySet = new Set(registryIds.map((id) => id.toLowerCase()));
+      const unimportedOrders = parsedOrders.filter((o) => !registrySet.has(o.id.toLowerCase()));
+      const unimportedIds = unimportedOrders.map((o) => o.id);
       const counterpartyIds = [...new Set(
-        parsedOrders
-          .filter((o) => !registrySet.has(o.id.toLowerCase()) && o.items.length > 0)
+        unimportedOrders
+          .filter((o) => o.items.length > 0)
           .map((o) => o.counterpartyId),
       )];
 
+      let existingInOnecIds: string[] = [];
       let matchedInOnecIds: string[] = [];
       let onecChecked = false;
-      if (counterpartyIds.length > 0 && service.state().online) {
+      if ((counterpartyIds.length > 0 || unimportedIds.length > 0) && service.state().online) {
         try {
           const oneCData = await service.loadSupplierOrders(
-            { view: "reconcileData", from, to, counterpartyIds },
+            {
+              view: "reconcileData",
+              from,
+              to,
+              counterpartyIds,
+              includeCompleted: true,
+              orderIds: unimportedIds,
+            },
             AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
           );
           if (!response.destroyed && oneCData.view === "reconcileData") {
+            if (Array.isArray(oneCData.existingIds) && oneCData.existingIds.length > 0) {
+              existingInOnecIds = oneCData.existingIds.map((id) => id.toLowerCase());
+              if (extras?.importedSupplierOrders) {
+                extras.importedSupplierOrders.markImported(existingInOnecIds);
+              }
+              for (const id of existingInOnecIds) registrySet.add(id);
+            }
             matchedInOnecIds = matchOrdersAgainstOnecReconcile(
               parsedOrders,
               registrySet,
@@ -355,8 +372,8 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
         }
       }
       if (response.destroyed) return;
-      const importedIds = [...new Set([...registryIds, ...matchedInOnecIds])];
-      serveJson(response, 200, { importedIds, registryIds, matchedInOnecIds, onecChecked });
+      const importedIds = [...new Set([...registryIds, ...existingInOnecIds, ...matchedInOnecIds])];
+      serveJson(response, 200, { importedIds, registryIds, existingInOnecIds, matchedInOnecIds, onecChecked });
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
