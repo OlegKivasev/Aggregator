@@ -1,5 +1,5 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-4";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-5";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-9";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-10";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -31,7 +31,9 @@ import {
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
-} from "./onec-ui-kit.js?v=dg-kit-15";
+  attachPcCellEditTrigger,
+  applyPcRowSelectionClick,
+} from "./onec-ui-kit.js?v=dg-kit-16";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1432,9 +1434,37 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     return { toolbar: tb.el, searchInput: searchCtrl.input };
   };
 
-  const attachPcTableRowMenu = (table, panelItemType, rowsList, allCommittedRows, cardUrl) => {
+  const attachPcTableRowMenu = (table, panelItemType, rowsList, allCommittedRows, cardUrl, { onSelectionChanged } = {}) => {
     const tbody = table.tBodies[0];
     if (!tbody) return;
+    let anchorKey = null;
+    const syncCommittedSelectionDom = (selectedSet) => {
+      for (const rowEl of tbody.querySelectorAll("tr.order-committed-row")) {
+        const k = rowEl.dataset.committedRowKey || "";
+        rowEl.classList.toggle("is-selected", Boolean(k && selectedSet.has(k) && !rowEl.classList.contains("is-removing")));
+      }
+    };
+
+    tbody.addEventListener("click", (event) => {
+      if (!current) return;
+      const ed = current.editor;
+      if (!ed?.isAdmin) return;
+      if (event.target instanceof Element && event.target.closest("input, button, a, select, textarea, label, .dg-cell-editing, .dg-ed-open-card")) return;
+      const tr = event.target instanceof Element ? event.target.closest("tr.order-committed-row") : null;
+      if (!tr || tr.classList.contains("is-removing")) return;
+      const key = tr.dataset.committedRowKey || "";
+      if (!key) return;
+      const orderedKeys = [...tbody.querySelectorAll("tr.order-committed-row:not(.is-removing)")]
+        .map((r) => r.dataset.committedRowKey || "")
+        .filter(Boolean);
+      const selectedSet = new Set(ed.getSelectedCommittedKeys(panelItemType));
+      const res = applyPcRowSelectionClick(event, { key, orderedKeys, selectedSet, anchorKey });
+      anchorKey = res.anchorKey;
+      ed.selectCommittedKeys(panelItemType, [...selectedSet], { silent: true });
+      syncCommittedSelectionDom(selectedSet);
+      onSelectionChanged?.(selectedSet.size);
+    });
+
     tbody.addEventListener("contextmenu", (event) => {
       const tr = event.target.closest("tr.order-committed-row");
       if (!tr || !current) return;
@@ -1447,7 +1477,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const key = committedRowKey(panelItemType, row, fullIndex);
       if (ed?.isAdmin) {
         const curSel = ed.getSelectedCommittedKeys(panelItemType);
-        if (!curSel.includes(key)) ed.selectCommittedKeys(panelItemType, [key]);
+        if (!curSel.includes(key)) {
+          const nextSet = new Set([key]);
+          anchorKey = key;
+          ed.selectCommittedKeys(panelItemType, [key], { silent: true });
+          syncCommittedSelectionDom(nextSet);
+          onSelectionChanged?.(1);
+        }
       }
       const items = [];
       if (ed?.canEdit) {
@@ -1724,7 +1760,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
 
       const nameCol = columns.find((c) => c.key === "name") || columns[0];
-      if (editor?.isAdmin && filteredIndexed.length > 0) {
+      if (!pcMode && editor?.isAdmin && filteredIndexed.length > 0) {
         const stats = editor.getCommittedSelectionStats("goods", filteredIndexed);
         nameCol.headerContent = buildSelectAllHeader("Наименование", "goods", stats, (checked) => {
           editor.toggleSelectAllCommitted("goods", filteredIndexed, checked);
@@ -1744,7 +1780,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         : lines(columns, filteredIndexed.map(({ row }) => row), isOrder ? "Товары и услуги" : "Товары", inlineFrag);
       if (pcMode) {
         table.classList.add("dg-table", "dg-table--editor");
-        attachPcTableRowMenu(table, "goods", filteredIndexed, data.goods, cardUrl);
+        attachPcTableRowMenu(table, "goods", filteredIndexed, data.goods, cardUrl, {
+          onSelectionChanged: syncPcGoodsSelectionUi,
+        });
       }
       const goodsTbody = table.tBodies[0];
       if (goodsTbody && view.batteryBanner) {
@@ -1826,7 +1864,24 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const barcodeBanner = editor?.buildBarcodeBanner({ onOpenCamera: openCameraScan });
     const discountBar = isDesktopRepair() ? null : editor?.buildDiscountBar("goods");
     const pastePromptBar = editor?.buildPastePromptBar("goods");
-    const committedBulkBar = editor?.buildCommittedBulkBar("goods", data.goods, { pcCompact: pcMode });
+    const committedBulkHost = element("div", undefined, "dg-ro-bulk-host");
+    const syncPcGoodsSelectionUi = (selCount = editor?.getSelectedCommittedKeys?.("goods")?.length || 0) => {
+      if (pcMode) {
+        const copyBtn = toolbar.querySelector('[data-dg-clip="copy"], [aria-label*="Копировать"]');
+        if (copyBtn) copyBtn.disabled = selCount === 0;
+        const delBtn = toolbar.querySelector('[data-order-pc-delete="goods"], [aria-label*="Удалить"]');
+        if (delBtn) delBtn.disabled = selCount === 0;
+      }
+      const nextBar = editor?.buildCommittedBulkBar("goods", data.goods, { pcCompact: pcMode });
+      if (nextBar) {
+        committedBulkHost.replaceChildren(nextBar);
+        committedBulkHost.hidden = false;
+      } else {
+        committedBulkHost.replaceChildren();
+        committedBulkHost.hidden = true;
+      }
+    };
+    syncPcGoodsSelectionUi(selectedGoodsCount);
     const bulkBar = editor?.buildDraftsBulkBar("goods");
     paintGoodsTable();
     panel.replaceChildren(
@@ -1836,7 +1891,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       ...(barcodeBanner ? [barcodeBanner] : []),
       ...(discountBar ? [discountBar] : []),
       ...(pastePromptBar ? [pastePromptBar] : []),
-      ...(committedBulkBar ? [committedBulkBar] : []),
+      committedBulkHost,
       ...(bulkBar ? [bulkBar] : []),
       tableHost,
     );
@@ -1933,7 +1988,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
 
       const nameCol = columns.find((c) => c.key === "name") || columns[0];
-      if (editor?.isAdmin && shownIndexed.length > 0) {
+      if (!pcMode && editor?.isAdmin && shownIndexed.length > 0) {
         const stats = editor.getCommittedSelectionStats("work", shownIndexed);
         nameCol.headerContent = buildSelectAllHeader("Наименование", "work", stats, (checked) => {
           editor.toggleSelectAllCommitted("work", shownIndexed, checked);
@@ -1953,7 +2008,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         : lines(columns, shownIndexed.map(({ row }) => row), "Работы", inlineFrag);
       if (pcMode) {
         table.classList.add("dg-table", "dg-table--editor");
-        attachPcTableRowMenu(table, "work", shownIndexed, workRows, null);
+        attachPcTableRowMenu(table, "work", shownIndexed, workRows, null, {
+          onSelectionChanged(selCount) {
+            const copyBtn = toolbar.querySelector('[data-dg-clip="copy"], [aria-label*="Копировать"]');
+            if (copyBtn) copyBtn.disabled = selCount === 0;
+            const delBtn = toolbar.querySelector('[data-order-pc-delete="work"], [aria-label*="Удалить"]');
+            if (delBtn) delBtn.disabled = selCount === 0;
+          },
+        });
       }
       tableHost.replaceChildren(table);
     };
@@ -2163,7 +2225,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const intro = element("div", undefined, "repair-order-undistributed__intro");
     intro.append(
       element("strong", `Нераспределённых товаров: ${undistributed.length}`, "repair-order-undistributed__title"),
-      element("span", "Отметьте нужные позиции для группового назначения, выберите механика в строке или назначьте всем сразу — без этого заказ-наряд нельзя провести.", "repair-order-undistributed__hint"),
+      element(
+        "span",
+        pcMode
+          ? "Клик (Ctrl/Shift+клик) выделяет строки для группового назначения, двойной клик по «Механик» — выбор для одной строки. Без распределения заказ-наряд нельзя провести."
+          : "Отметьте нужные позиции для группового назначения, выберите механика в строке или назначьте всем сразу — без этого заказ-наряд нельзя провести.",
+        "repair-order-undistributed__hint",
+      ),
     );
     wrap.append(intro);
 
@@ -2172,7 +2240,20 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     let assignSelectedBtn = null;
     let assignAllBtn = null;
     let selectAllCb = null;
-    const rowCheckboxes = new Map();
+    let anchorKey = null;
+    let activeUndistCellEditor = null;
+    const rowNodes = new Map();
+
+    const closeActiveUndistCellEditor = () => {
+      if (activeUndistCellEditor) {
+        const fn = activeUndistCellEditor.finish;
+        activeUndistCellEditor = null;
+        fn?.();
+        return true;
+      }
+      return false;
+    };
+    view.closeUndistCellEditor = closeActiveUndistCellEditor;
 
     const syncSelectionUi = () => {
       const selCount = selectedSet.size;
@@ -2196,9 +2277,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (assignAllBtn) {
         assignAllBtn.disabled = !bulkState.performerId;
       }
-      for (const [key, { cb, tr }] of rowCheckboxes) {
+      for (const [key, { cb, tr }] of rowNodes) {
         const checked = selectedSet.has(key);
-        cb.checked = checked;
+        if (cb) cb.checked = checked;
         tr.classList.toggle("is-selected", checked);
       }
     };
@@ -2280,7 +2361,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const table = element("table", undefined, pcMode ? "dg-table dg-table--editor repair-order-undistributed__table" : "repair-order-table repair-order-undistributed__table");
     const thead = element("thead");
     const headRow = element("tr");
-    if (editor.isAdmin) {
+    if (editor.isAdmin && !pcMode) {
       const thCheck = element("th", undefined, "repair-order-undistributed__check-col");
       thCheck.scope = "col";
       selectAllCb = element("input", undefined, "order-committed-check");
@@ -2312,13 +2393,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
     thead.append(headRow);
     const tbody = element("tbody");
+    const orderedKeys = undistributed.map((item) => item.key);
     for (const item of undistributed) {
       const tr = element("tr", undefined, "repair-order-undistributed__row");
       tr.dataset.undistributedKey = item.key;
 
-      if (editor.isAdmin) {
+      let cb = null;
+      if (editor.isAdmin && !pcMode) {
         const tdCheck = element("td", undefined, "repair-order-undistributed__check-col");
-        const cb = element("input", undefined, "order-committed-check");
+        cb = element("input", undefined, "order-committed-check");
         cb.type = "checkbox";
         cb.dataset.orderUndistributedCheck = item.key;
         cb.setAttribute("aria-label", `Выбрать ${item.name}`);
@@ -2327,10 +2410,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           else selectedSet.delete(item.key);
           syncSelectionUi();
         });
-        rowCheckboxes.set(item.key, { cb, tr });
         tdCheck.append(cb);
         tr.append(tdCheck);
       }
+      rowNodes.set(item.key, { cb, tr });
 
       const tdNum = element("td", String(item.lineNumber), "repair-order-numeric dg-ro-line-col");
       tdNum.dataset.label = "№";
@@ -2353,7 +2436,57 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
       const tdPerf = element("td", undefined, "repair-order-performer-col repair-order-undistributed__perf-cell");
       tdPerf.dataset.label = "Механик";
-      if (editor.isAdmin) {
+      if (editor.isAdmin && pcMode) {
+        tdPerf.classList.add("dg-cell-editable");
+        tdPerf.dataset.dgEditCell = "performer";
+        tdPerf.title = "Двойной клик — выбрать механика";
+        const paintPerfBadge = () => {
+          tdPerf.replaceChildren(element("span", "Не распределён", "order-performer-unassigned"));
+        };
+        paintPerfBadge();
+        attachPcCellEditTrigger(tdPerf, () => {
+          closeActiveUndistCellEditor();
+          tdPerf.classList.add("dg-cell-editing");
+          let finished = false;
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            if (activeUndistCellEditor?.td === tdPerf) activeUndistCellEditor = null;
+            tdPerf.classList.remove("dg-cell-editing");
+            paintPerfBadge();
+          };
+          const rowCombo = editor.buildPerformerCombobox("", (val, labelName) => {
+            if (!val) {
+              finish();
+              return;
+            }
+            finished = true;
+            if (activeUndistCellEditor?.td === tdPerf) activeUndistCellEditor = null;
+            tdPerf.classList.remove("dg-cell-editing");
+            selectedSet.delete(item.key);
+            editor.assignPerformerToUndistributedRow(item, val, labelName);
+          }, { panelItemType: "goods" });
+          const inp = rowCombo.querySelector("input");
+          if (inp) {
+            inp.classList.add("dg-cell-input", "dg-cell-input--inline");
+          }
+          rowCombo.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              finish();
+            }
+          }, true);
+          rowCombo.addEventListener("focusout", () => {
+            setTimeout(() => {
+              if (!finished && !tdPerf.contains(document.activeElement)) finish();
+            }, 120);
+          });
+          activeUndistCellEditor = { td: tdPerf, finish };
+          tdPerf.replaceChildren(rowCombo);
+          inp?.focus();
+        });
+      } else if (editor.isAdmin) {
         const rowCombo = editor.buildPerformerCombobox("", (val, labelName) => {
           if (!val) return;
           selectedSet.delete(item.key);
@@ -2366,6 +2499,18 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
       tr.append(tdNum, tdName, tdQty, tdPrice, tdTotal, tdPerf);
       tbody.append(tr);
+    }
+    if (editor.isAdmin && pcMode) {
+      tbody.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest("input, button, a, select, textarea, .dg-cell-editing, .order-performer-combo")) return;
+        const tr = event.target instanceof Element ? event.target.closest("tr.repair-order-undistributed__row") : null;
+        if (!tr) return;
+        const key = tr.dataset.undistributedKey || "";
+        if (!key) return;
+        const res = applyPcRowSelectionClick(event, { key, orderedKeys, selectedSet, anchorKey });
+        anchorKey = res.anchorKey;
+        syncSelectionUi();
+      });
     }
     table.append(thead, tbody);
     tableHost.append(table);
@@ -3310,7 +3455,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (event.ctrlKey || event.metaKey || event.altKey) return;
 
     if (event.key === "Escape") {
-      if (current.editor.exitRowEdit()) {
+      if (current.closeUndistCellEditor?.() || current.editor.exitRowEdit()) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -3346,7 +3491,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
-    if (current?.editor?.exitRowEdit?.()) return;
+    if (current?.closeUndistCellEditor?.() || current?.editor?.exitRowEdit?.()) return;
     requestClose();
   });
   const onBackdrop = (event) => {

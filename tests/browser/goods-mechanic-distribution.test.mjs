@@ -318,8 +318,12 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       await page.screenshot({ path: join(screenshotDir, "undistributed-pc.png") });
     }
 
-    // Check ONLY the first undistributed row via checkbox -> label & button switch to selective mode ("Назначить выбранным (1)")
-    await page.locator("#repair-order-undistributed tbody tr").first().locator('input[data-order-undistributed-check]').check();
+    // Verify NO row selection checkboxes are shown in PC UI Kit mode (1C standard: click selects row, dblclick edits cell)
+    assert.equal(await page.locator("#repair-order-goods input[data-order-committed-check]").count(), 0, "PC Goods table must not render separate row selection checkboxes");
+    assert.equal(await page.locator("#repair-order-undistributed input[data-order-undistributed-check]").count(), 0, "PC Undistributed table must not render separate row selection checkboxes");
+
+    // Click ONLY the first undistributed row -> selects it in 1C style and switches bar to selective mode ("Назначить выбранным (1)")
+    await page.locator("#repair-order-undistributed tbody tr").first().locator("th.repair-order-line-name").click();
     await page.waitForFunction(
       () => document.querySelector(".repair-order-undistributed__chips-label")?.textContent?.includes("Назначить выбранным (1)"),
       { timeout: 5000 },
@@ -332,7 +336,7 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       await page.screenshot({ path: join(screenshotDir, "undistributed-selected-pc.png") });
     }
 
-    // Assign ONLY the 1 checked row via 1-click chip (Иванов Электрик) -> 2nd row must still remain undistributed!
+    // Assign ONLY the 1 selected row via 1-click chip (Иванов Электрик) -> 2nd row must still remain undistributed!
     await page.click(`[data-order-assign-all-performer="${perfElectricId}"]`);
 
     // Tab counter should drop from 2 to 1 (only row3 left undistributed), and label resets to "Назначить всем:"
@@ -341,6 +345,13 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       { timeout: 5000 },
     );
     assert.match(await page.locator(".repair-order-undistributed__chips-label").innerText(), /Назначить всем:/);
+
+    // Verify double-click on "Механик" cell in PC Undistributed opens inline combobox (and Escape cancels cleanly)
+    const perfCellUndist = page.locator("#repair-order-undistributed tbody tr").first().locator("td[data-dg-edit-cell='performer']");
+    await perfCellUndist.dblclick();
+    await page.waitForSelector("#repair-order-undistributed td.dg-cell-editing .order-performer-combo__input", { timeout: 3000 });
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#repair-order-undistributed td.dg-cell-editing", { state: "detached", timeout: 3000 });
 
     // "Записать" (without posting) MUST succeed even though 1 row is still undistributed
     await page.click("[data-order-pc-save='write']");
@@ -382,10 +393,10 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       [[row3Id, perfChassisId]],
     );
 
-    // Also verify bulk mechanic reassignment on main "Товары" tab using row checkboxes
+    // Also verify bulk mechanic reassignment on main "Товары" tab using 1C click + Ctrl+Click row selection (no checkboxes on PC!)
     const committedGoods = page.locator("#repair-order-goods tr.order-committed-row");
-    await committedGoods.nth(1).locator("input[data-order-committed-check]").check();
-    await committedGoods.nth(2).locator("input[data-order-committed-check]").check();
+    await committedGoods.nth(1).locator("th.repair-order-line-name").click();
+    await committedGoods.nth(2).locator("th.repair-order-line-name").click({ modifiers: ["Control"] });
     const bulkPerfInput = page.locator('[data-order-committed-bulk-bar="goods"] .order-performer-combo__input');
     await bulkPerfInput.click();
     await page.locator(".order-performer-combo__option", { hasText: "Сидоров Моторист" }).first().click();

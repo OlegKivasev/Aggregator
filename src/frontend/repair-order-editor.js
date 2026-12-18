@@ -1,5 +1,11 @@
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
-import { playScanErrorSound, positionFloatingDropdown, createPickerCreateProductAction } from "./onec-ui-kit.js?v=dg-kit-14";
+import {
+  playScanErrorSound,
+  positionFloatingDropdown,
+  createPickerCreateProductAction,
+  attachPcCellEditTrigger,
+  triggerPcCellEdit,
+} from "./onec-ui-kit.js?v=dg-kit-16";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1595,7 +1601,7 @@ export function createOrderEditorController({
     if (pos >= 0) {
       const next = cells[pos + dir];
       if (next) {
-        next.click();
+        triggerPcCellEdit(next);
         return;
       }
     }
@@ -1611,7 +1617,7 @@ export function createOrderEditorController({
           const target = dir > 0
             ? (sibCells.find((c) => c.dataset.dgEditCell !== "name") || sibCells[0])
             : sibCells[sibCells.length - 1];
-          target.click();
+          triggerPcCellEdit(target);
           return;
         }
       }
@@ -1694,11 +1700,7 @@ export function createOrderEditorController({
       input.focus();
       input.select();
     };
-    cell.addEventListener("click", (event) => {
-      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.target.closest("input, button, a")) return;
-      open();
-    });
+    attachPcCellEditTrigger(cell, open);
     return open;
   };
 
@@ -1768,10 +1770,8 @@ export function createOrderEditorController({
         pickInput.select();
       }
     };
-    cell.addEventListener("click", (event) => {
-      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.target.closest("input, label, button, a, .dg-ed-open-card, .order-draft-row__check, .order-inline-search-cell")) return;
-      open();
+    attachPcCellEditTrigger(cell, open, {
+      ignoreSelector: "input, label, button, a, .dg-ed-open-card, .order-draft-row__check, .order-inline-search-cell",
     });
     return open;
   };
@@ -1852,11 +1852,7 @@ export function createOrderEditorController({
         inputs[0].select();
       }
     };
-    cell.addEventListener("click", (event) => {
-      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.target.closest("input, button, a")) return;
-      open();
-    });
+    attachPcCellEditTrigger(cell, open);
     return open;
   };
 
@@ -1892,18 +1888,18 @@ export function createOrderEditorController({
       const inp = combo.querySelector("input");
       if (inp) {
         inp.classList.add("dg-cell-input", "dg-cell-input--inline");
-        inp.addEventListener("keydown", (e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            finish();
-          } else if (e.key === "Tab") {
-            e.preventDefault();
-            finish();
-            stepRowCellEditor(tr, "performer", e.shiftKey ? -1 : 1);
-          }
-        });
       }
+      combo.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish();
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          finish();
+          stepRowCellEditor(tr, "performer", e.shiftKey ? -1 : 1);
+        }
+      }, true);
       combo.addEventListener("focusout", () => {
         setTimeout(() => {
           if (!finished && !cell.contains(document.activeElement)) finish();
@@ -1917,11 +1913,7 @@ export function createOrderEditorController({
         inp.select();
       }
     };
-    cell.addEventListener("click", (event) => {
-      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.target.closest("input, button, a")) return;
-      open();
-    });
+    attachPcCellEditTrigger(cell, open);
     return open;
   };
 
@@ -4139,6 +4131,7 @@ export function createOrderEditorController({
     else if (isEditing) tr.classList.add("is-editing");
     else if (patch) tr.classList.add(isMechanic ? "is-mechanic-correction" : "is-edited");
     else if (serverCorr) tr.classList.add("is-mechanic-correction");
+    if (isSelected && !isDeleting) tr.classList.add("is-selected");
 
     const getEffPrice = () => {
       const p = stagedCommittedUpdates.get(key);
@@ -4291,7 +4284,7 @@ export function createOrderEditorController({
           const curName = getEffName();
           cell.setAttribute("aria-label", curName);
           const wrap = el("div", undefined, "order-committed-name-wrap");
-          if (isAdmin) {
+          if (isAdmin && !pcInline) {
             const checkWrap = el("label", undefined, "order-draft-row__check order-committed-row__check");
             const cb = document.createElement("input");
             cb.type = "checkbox";
@@ -5607,12 +5600,12 @@ export function createOrderEditorController({
     copySelectedCommitted,
     deleteSelectedCommitted,
     getSelectedCommittedKeys: (panelItemType) => [...(selectedCommittedKeys[panelItemType] ?? [])],
-    selectCommittedKeys: (panelItemType, keys) => {
+    selectCommittedKeys: (panelItemType, keys, { silent = false } = {}) => {
       const set = selectedCommittedKeys[panelItemType];
       if (!set) return;
       set.clear();
       for (const k of keys) set.add(k);
-      notify();
+      if (!silent) notify();
     },
     startEditCommittedRow: (panelItemType, row, fullIndex) => {
       if (!canEdit) return;
@@ -5620,7 +5613,7 @@ export function createOrderEditorController({
       if (pcClickToEdit()) {
         const tr = document.querySelector(`tr.order-committed-row[data-committed-row-key="${CSS.escape(key)}"]`);
         const firstCell = tr?.querySelector("[data-dg-edit-cell='quantity'], [data-dg-edit-cell='multiplier'], [data-dg-edit-cell='price'], [data-dg-edit-cell='name']");
-        firstCell?.click();
+        triggerPcCellEdit(firstCell);
         return;
       }
       if (editingCommittedKey && editingCommittedKey !== key) {

@@ -377,7 +377,7 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
     const cashTab = page.locator('#dw-payment-host .dg-payment-doc-tab[data-payment-kind="cashReceipt"]:not([hidden])');
     await cashTab.waitFor({ state: "visible" });
     const sumCell = cashTab.locator('tbody tr td[data-dg-edit-cell="sum"]').first();
-    await sumCell.click();
+    await sumCell.dblclick();
     const cellInput = sumCell.locator("input.dg-cell-input--inline");
     await cellInput.fill("2000");
     await cellInput.press("Enter");

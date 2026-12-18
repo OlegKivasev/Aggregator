@@ -2270,12 +2270,25 @@ export function bootstrapInventory(section) {
         const td = e.target.closest("td[data-col]");
         if (!td) return;
         const col = td.dataset.col;
-        if (!lockedByOther && (col === "qty" || col === "price" || col === "sum")) {
-          openCellEditor(td, row, col);
-        } else if ((col === "article" || col === "barcode") && td.textContent.trim()) {
+        if ((col === "article" || col === "barcode") && td.textContent.trim()) {
           void copyText(td.textContent.trim()).then((ok) => {
             if (ok) showToast(`Скопировано: ${td.textContent.trim()}`, "info", 1800);
           });
+        }
+      });
+
+      tbody.addEventListener("dblclick", (e) => {
+        if (lockedByOther) return;
+        if (e.target.closest("input, button, a")) return;
+        const tr = e.target.closest("tr[data-row-uid]");
+        const td = e.target.closest("td[data-col]");
+        if (!tr || !td) return;
+        const row = rowByUid.get(Number(tr.dataset.rowUid));
+        if (!row) return;
+        const col = td.dataset.col;
+        if (col === "qty" || col === "price" || col === "sum") {
+          window.getSelection?.()?.removeAllRanges?.();
+          openCellEditor(td, row, col);
         }
       });
 

@@ -17,7 +17,9 @@ import {
   positionFloatingDropdown, createPickerCreateProductAction,
   createStockReplacementsPopover, createStockReplacementTrigger,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-15";
+  attachPcCellEditTrigger,
+  triggerPcCellEdit,
+} from "./onec-ui-kit.js?v=dg-kit-16";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -3706,10 +3708,8 @@ export function bootstrapReceipts(section) {
 
         if (model.editable) {
           cName.classList.add("dg-cell-editable");
-          cName.addEventListener("click", (event) => {
-            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-            if (event.target.closest(".dg-ed-open-card") || event.target.closest(".doc-picker")) return;
-            startNameEdit();
+          attachPcCellEditTrigger(cName, startNameEdit, {
+            ignoreSelector: ".dg-ed-open-card, .doc-picker, input, button, a",
           });
         }
 
@@ -3759,13 +3759,13 @@ export function bootstrapReceipts(section) {
           if (pos < 0) return;
           const nextPos = pos + dir;
           if (nextPos >= 0 && nextPos < editableOrder.length) {
-            curTr.querySelector(`td[data-dg-edit-cell="${editableOrder[nextPos]}"]`)?.click();
+            triggerPcCellEdit(curTr.querySelector(`td[data-dg-edit-cell="${editableOrder[nextPos]}"]`));
             return;
           }
           const siblingTr = dir > 0 ? curTr.nextElementSibling : curTr.previousElementSibling;
           if (siblingTr?.dataset?.dgRow === "1") {
             const targetKey = dir > 0 ? editableOrder[1] : editableOrder[editableOrder.length - 1];
-            siblingTr.querySelector(`td[data-dg-edit-cell="${targetKey}"]`)?.click();
+            triggerPcCellEdit(siblingTr.querySelector(`td[data-dg-edit-cell="${targetKey}"]`));
           }
         };
 
@@ -3859,11 +3859,7 @@ export function bootstrapReceipts(section) {
           syncRequiredCellClass(cell, key);
           cellDisplays[key] = cell;
           if (model.editable) {
-            cell.addEventListener("click", (event) => {
-              if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-              if (event.target.closest("input")) return;
-              openNumericEditor(cell, key);
-            });
+            attachPcCellEditTrigger(cell, () => openNumericEditor(cell, key));
           }
         }
 
@@ -3903,11 +3899,7 @@ export function bootstrapReceipts(section) {
         sumCell.textContent = formatCellVal("sum");
         cellDisplays.sum = sumCell;
         if (model.editable) {
-          sumCell.addEventListener("click", (event) => {
-            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-            if (event.target.closest("input")) return;
-            openNumericEditor(sumCell, "sum");
-          });
+          attachPcCellEditTrigger(sumCell, () => openNumericEditor(sumCell, "sum"));
         }
 
         const vatRateCell = showVatCols ? tr.insertCell() : null;
@@ -3924,8 +3916,7 @@ export function bootstrapReceipts(section) {
           vatRateCell.dataset.dgEditCell = "vatRate";
           paintVatRateDisplay();
           if (model.editable && model.vatRates.length) {
-            vatRateCell.addEventListener("click", (event) => {
-              if (event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest("select")) return;
+            attachPcCellEditTrigger(vatRateCell, () => {
               if (activeCellEditor?.td === vatRateCell) return;
               closeActiveCellEditor(true);
               vatRateCell.classList.add("dg-cell-editing");
@@ -5635,11 +5626,10 @@ export function bootstrapReceipts(section) {
           syncCellDisplay();
           rowCellsMap.set(pt.id, { oldTd: cOld, pctTd: cPct, valTd: cVal, sync: syncCellDisplay });
 
-          // Click-to-edit "% изм." (available when oldPrice > 0 on BOTH purchase & retail price types)
+          // Double-click-to-edit "% изм." (available when oldPrice > 0 on BOTH purchase & retail price types)
           if (canEditPct) {
-            cPct.title = "Нажмите, чтобы задать % изменения цены";
-            cPct.addEventListener("click", (e) => {
-              if (e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest("input")) return;
+            cPct.title = "Двойной клик — задать % изменения цены";
+            attachPcCellEditTrigger(cPct, () => {
               if (activePriceCell?.td === cPct) return;
               closeActivePriceCell(true);
               cPct.classList.add("dg-cell-editing");
@@ -5699,13 +5689,12 @@ export function bootstrapReceipts(section) {
             });
           }
 
-          // Click-to-edit "Цена новая" (available on ALL price types!)
+          // Double-click-to-edit "Цена новая" (available on ALL price types!)
           if (canEditVal) {
             cVal.title = pt.isPurchase
-              ? "Нажмите, чтобы изменить закупочную цену (зависимые цены пересчитаются)"
-              : `Нажмите, чтобы изменить «${pt.name}» вручную`;
-            cVal.addEventListener("click", (e) => {
-              if (e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest("input")) return;
+              ? "Двойной клик — изменить закупочную цену (зависимые цены пересчитаются)"
+              : `Двойной клик — изменить «${pt.name}» вручную`;
+            attachPcCellEditTrigger(cVal, () => {
               if (activePriceCell?.td === cVal) return;
               closeActivePriceCell(true);
               cVal.classList.remove("dg-cell-required");

@@ -261,7 +261,7 @@ test("Приходные накладные, создание заказов и 
     await form.locator(".dg-vat-menu").getByText("Без НДС", { exact: true }).click();
     assert.equal(await form.locator(".dg-table--editor thead th", { hasText: "% НДС" }).count(), 0);
     const editCell = async (rowLoc, key, value) => {
-      await rowLoc.locator(`td[data-dg-edit-cell="${key}"]`).click();
+      await rowLoc.locator(`td[data-dg-edit-cell="${key}"]`).dblclick();
       const inp = rowLoc.locator(`td[data-dg-edit-cell="${key}"] input`);
       await inp.waitFor();
       await inp.fill(value);
@@ -271,8 +271,8 @@ test("Приходные накладные, создание заказов и 
     await editCell(firstRow, "quantity", "5");
     await editCell(firstRow, "sum", "500");
     assert.equal((await firstRow.locator('td[data-dg-edit-cell="price"]').textContent()).replace(/\s/g, " "), "100,00");
-    // Clicking Наименование opens inline product picker showing stock badges & in-stock items FIRST; Escape restores cleanly
-    await firstRow.locator('td[data-dg-edit-cell="name"]').click();
+    // Double-clicking Наименование opens inline product picker showing stock badges & in-stock items FIRST; Escape restores cleanly
+    await firstRow.locator('td[data-dg-edit-cell="name"]').dblclick();
     await firstRow.locator('td[data-dg-edit-cell="name"] input').waitFor();
     await firstRow.locator(".dg-picker-option").first().waitFor();
     assert.match(await firstRow.locator(".dg-picker-option").first().textContent(), /Фильтр.*W712.*Ост\.: 4/);
@@ -395,8 +395,8 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await form.locator(".dg-price-th-group").count(), 3);
     // "Старая" column is visible for every price type group
     assert.equal(await form.locator(".dg-price-th-old").count(), 3);
-    // Click-to-edit "% изм." on retail price updates Цена новая & marks manual override
-    await form.locator(`.dg-price-table td[data-dg-price-pct="${ptRetail}"]`).first().click();
+    // Double-click-to-edit "% изм." on retail price updates Цена новая & marks manual override
+    await form.locator(`.dg-price-table td[data-dg-price-pct="${ptRetail}"]`).first().dblclick();
     const pctInp = form.locator(`.dg-price-table td[data-dg-price-pct="${ptRetail}"] input`).first();
     await pctInp.waitFor();
     await pctInp.fill("25");
@@ -410,8 +410,8 @@ test("Приходные накладные, создание заказов и 
     await page.locator(".dg-col-order-dialog").getByRole("button", { name: "ОК", exact: true }).click();
     await page.locator(".dg-col-order-dialog[open]").waitFor({ state: "detached" });
     assert.equal((await form.locator(".dg-price-th-group").nth(1).textContent()).trim(), "Розничная 15%");
-    // Click-to-edit Закупочная цена triggers priceRecalc and updates untouched dependent Розничная 15% while preserving manual Розничная цена
-    await form.locator('.dg-price-table td[data-dg-price-input="purchase"]').first().click();
+    // Double-click-to-edit Закупочная цена triggers priceRecalc and updates untouched dependent Розничная 15% while preserving manual Розничная цена
+    await form.locator('.dg-price-table td[data-dg-price-input="purchase"]').first().dblclick();
     const pInp = form.locator('.dg-price-table td[data-dg-price-input="purchase"] input').first();
     await pInp.waitFor();
     await pInp.fill("50");
@@ -458,8 +458,8 @@ test("Приходные накладные, создание заказов и 
     await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().waitFor();
     assert.equal((await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="quantity"]').textContent()).trim(), "1");
     assert.equal(await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"].dg-cell-required').count(), 1);
-    // User clicks Цена, types 56, and LEAVES cursor inside active Цена input, then scans barcode #2 -> Цена MUST stay 56 (and no longer required-empty) and qty MUST become 2!
-    await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"]').click();
+    // User double-clicks Цена, types 56, and LEAVES cursor inside active Цена input, then scans barcode #2 -> Цена MUST stay 56 (and no longer required-empty) and qty MUST become 2!
+    await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"]').dblclick();
     await form.locator('.dg-table--editor tbody tr[data-dg-row]').first().locator('td[data-dg-edit-cell="price"] input').fill("56");
     await page.keyboard.press("F7");
     for (const ch of "1234567890123") await page.keyboard.press(ch);

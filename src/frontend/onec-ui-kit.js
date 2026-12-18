@@ -2664,3 +2664,98 @@ export function attachPcListKeyboardNav({
     },
   };
 }
+
+/**
+ * Unified 1C PC table cell inline-edit trigger:
+ * - Single click bubbles up to select the row (1C standard; no separate checkboxes needed on PC).
+ * - Double click (dblclick) opens inline cell editing, clearing accidental browser text selection.
+ */
+export function attachPcCellEditTrigger(
+  cell,
+  onEdit,
+  {
+    isDisabled = null,
+    ignoreSelector = "input, button, a, select, textarea, .doc-picker, .dg-uiselect, .dg-ro-picker, .dg-ed-open-card, .order-performer-combo",
+  } = {},
+) {
+  if (!cell || typeof onEdit !== "function") return () => {};
+  const open = (event) => {
+    if (typeof isDisabled === "function" && isDisabled()) return;
+    if (cell.classList.contains("dg-cell-editing")) return;
+    onEdit(event);
+  };
+  cell._dgOpenCellEdit = open;
+  const handler = (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (ignoreSelector && event.target instanceof Element && event.target.closest(ignoreSelector)) return;
+    event.stopPropagation();
+    window.getSelection?.()?.removeAllRanges?.();
+    open(event);
+  };
+  cell.addEventListener("dblclick", handler);
+  return () => {
+    cell.removeEventListener("dblclick", handler);
+    if (cell._dgOpenCellEdit === open) delete cell._dgOpenCellEdit;
+  };
+}
+
+export function triggerPcCellEdit(cell) {
+  if (!cell) return false;
+  if (typeof cell._dgOpenCellEdit === "function") {
+    cell._dgOpenCellEdit();
+    return true;
+  }
+  cell.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  return true;
+}
+
+/**
+ * Unified 1C PC table row click selection helper:
+ * - Click: select single row (sets anchor)
+ * - Ctrl/Cmd+Click: toggle row in multi-selection (sets anchor)
+ * - Shift+Click: select contiguous range [anchor..key] (preserves prior selection if Ctrl/Cmd held)
+ */
+export function applyPcRowSelectionClick(
+  event,
+  {
+    key,
+    orderedKeys = [],
+    selectedSet,
+    anchorKey = null,
+  } = {},
+) {
+  if (!selectedSet || key === undefined || key === null) {
+    return { changed: false, anchorKey };
+  }
+  const hasCtrl = Boolean(event?.ctrlKey || event?.metaKey);
+  const hasShift = Boolean(event?.shiftKey);
+  let nextAnchor = anchorKey;
+
+  if (hasShift && nextAnchor !== null && nextAnchor !== undefined && orderedKeys.length > 0) {
+    const a = orderedKeys.indexOf(nextAnchor);
+    const b = orderedKeys.indexOf(key);
+    if (a >= 0 && b >= 0) {
+      event?.preventDefault?.();
+      window.getSelection?.()?.removeAllRanges?.();
+      if (!hasCtrl) selectedSet.clear();
+      const [lo, hi] = a <= b ? [a, b] : [b, a];
+      for (let i = lo; i <= hi; i += 1) selectedSet.add(orderedKeys[i]);
+      return { changed: true, anchorKey: nextAnchor };
+    }
+  }
+
+  if (hasCtrl) {
+    event?.preventDefault?.();
+    window.getSelection?.()?.removeAllRanges?.();
+    if (selectedSet.has(key)) selectedSet.delete(key);
+    else selectedSet.add(key);
+    nextAnchor = key;
+    return { changed: true, anchorKey: nextAnchor };
+  }
+
+  const alreadySingle = selectedSet.size === 1 && selectedSet.has(key);
+  selectedSet.clear();
+  selectedSet.add(key);
+  nextAnchor = key;
+  return { changed: !alreadySingle, anchorKey: nextAnchor };
+}

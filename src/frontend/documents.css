@@ -2737,19 +2737,19 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-table--editor tbody tr[data-dg-row] {
   cursor: pointer;
 }
-.dg-table--editor tbody tr:hover > td {
+.dg-table--editor tbody tr:hover > :is(td, th) {
   background: var(--dg-active-row);
 }
-.dg-table--editor tbody tr:hover > td:first-child {
+.dg-table--editor tbody tr:hover > :is(td, th):first-child {
   box-shadow: inset 3px 0 0 var(--dg-active-bar);
 }
-.dg-table--editor tbody tr.is-selected > td {
+.dg-table--editor tbody tr.is-selected > :is(td, th) {
   background: var(--dg-selected-row);
 }
-.dg-table--editor tbody tr.is-selected > td:first-child {
+.dg-table--editor tbody tr.is-selected > :is(td, th):first-child {
   box-shadow: inset 3px 0 0 var(--dg-selected-bar);
 }
-.dg-table--editor tbody tr.is-selected:hover > td {
+.dg-table--editor tbody tr.is-selected:hover > :is(td, th) {
   background: var(--dg-selected-hover);
 }
 .dg-table--editor .dg-ed-index {
@@ -2813,8 +2813,11 @@ html.desktop-workspace .dg-mobile-scan-btn {
   border-color: rgba(21, 93, 162, 0.25);
   color: #155da2;
 }
-.dg-table--editor td.dg-cell-editable {
-  cursor: text;
+.dg-table--editor :is(td, th).dg-cell-editable {
+  cursor: default;
+}
+.dg-table--editor :is(td, th).dg-cell-editable:not(.dg-cell-editing):hover {
+  box-shadow: inset 0 0 0 1px rgba(180, 83, 9, 0.25);
 }
 .dg-table--editor td.dg-cell-required {
   position: relative;
@@ -2847,7 +2850,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
   border-color: #f87171;
   color: #b91c1c;
 }
-.dg-table--editor td.dg-cell-editing {
+.dg-table--editor :is(td, th).dg-cell-editing {
   padding: 0 !important;
   background: #ffffff !important;
   overflow: visible !important;
