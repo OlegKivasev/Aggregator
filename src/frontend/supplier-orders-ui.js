@@ -5,8 +5,8 @@
 
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
-import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-7";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-7";
+import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-8";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-8";
 import {
   money,
   qtyFmt,

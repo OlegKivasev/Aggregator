@@ -1172,10 +1172,17 @@ export function createSupplierOrderTab({
       selectedRows.add(row);
       selectedRowRef = row;
       syncRowSelVisuals();
+    });
 
+    goodsTbody.addEventListener("dblclick", (event) => {
+      const tr = event.target.closest("tr[data-row-idx]");
+      if (!tr || !model.editable) return;
+      if (event.target.closest("button, a, input, select, .doc-picker")) return;
+      const row = model.rows[Number(tr.dataset.rowIdx)];
       const td = event.target.closest("td[data-ed-col]");
       const col = td?.dataset?.edCol;
-      if (!col || !model.editable) return;
+      if (!row || !col) return;
+      window.getSelection?.()?.removeAllRanges?.();
       if (col === "qty") openInlineNumberEdit(td, row, "quantity", { min: 0.001, step: "any" });
       else if (col === "price") openInlineNumberEdit(td, row, "price", { min: 0, step: "0.01" });
       else if (col === "sum") openInlineNumberEdit(td, row, "sum", { min: 0, step: "0.01" });
@@ -1183,16 +1190,6 @@ export function createSupplierOrderTab({
       else if (col === "expectedDate") openInlineDateEdit(td, row);
       else if (col === "vatRate") openInlineVatEdit(td, row);
       else if (col === "name") openInlineProductEdit(td, row);
-    });
-
-    goodsTbody.addEventListener("dblclick", (event) => {
-      const tr = event.target.closest("tr[data-row-idx]");
-      if (!tr || !model.editable) return;
-      const row = model.rows[Number(tr.dataset.rowIdx)];
-      const td = event.target.closest("td[data-ed-col='name']");
-      if (row && td && !event.target.closest("button, a")) {
-        openInlineProductEdit(td, row);
-      }
     });
 
     goodsTbody.addEventListener("contextmenu", (event) => {
@@ -1279,7 +1276,7 @@ export function createSupplierOrderTab({
         // 1. Номенклатура (1C click-to-edit text + open-card icon button + warning + note + photo/pricing actions)
         const nameTd = node("td", undefined, `dg-ed-name${model.editable ? " dg-cell-editable" : ""}`);
         nameTd.dataset.edCol = "name";
-        if (model.editable) nameTd.title = "Нажмите, чтобы заменить товар · F2 — переименовать";
+        if (model.editable) nameTd.title = "Двойной клик — заменить товар · F2 — переименовать";
         const nameWrap = node("div", undefined, "dg-ed-name-wrap");
         const inferredBrand = row.name.includes("|") ? row.name.split("|").pop().trim() : "";
         const warnBadge = createWarningBadgeElement(matchProductWarnings({ title: row.name, article: row.article, brand: inferredBrand }));

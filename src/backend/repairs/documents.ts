@@ -299,11 +299,13 @@ export function documentInput(body: unknown, purchasing: boolean) {
       const parseOrderRows = (raw: unknown) => {
         if (raw === undefined || raw === null) return [];
         return entries(raw, 500).map((entry) => {
-          const r = objectFields(entry, ["productId", "quantity", "price"]);
+          const r = objectFields(entry, ["productId", "quantity", "price", "performerId"]);
+          const performerId = optId(r.performerId);
           return {
             productId: parseUuid(r.productId),
             quantity: num(r.quantity, 0.001, 1e6),
             price: num(r.price, 0, 1e12),
+            ...(performerId ? { performerId } : {}),
           };
         });
       };

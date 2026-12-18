@@ -2,11 +2,11 @@ import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { consumeProductCardHidScan, isProductCardHidScanArmed, isProductCardIdleDialog } from "./product-card.js?v=dw-2";
 import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=hid-scan-1";
-import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=dw-split-6";
+import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=dw-split-7";
 
-export function bootstrapNomenclature() {
+export function bootstrapNomenclature({ productPricing } = {}) {
   const lookup = bootstrapNomenclatureLookup();
-  const stock = bootstrapNomenclatureStock();
+  const stock = bootstrapNomenclatureStock({ productPricing });
   bootstrapNomenclatureSettings();
   const section = document.querySelector("#nomenclature-function");
   const scanButton = document.querySelector("#nomenclature-scan");

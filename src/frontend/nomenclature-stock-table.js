@@ -1,5 +1,5 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
-import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-5";
+import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-6";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=positions-sections-2";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
@@ -12,7 +12,7 @@ const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
-export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit) {
+export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit, productPricing = null) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
   const ctxMenu = createContextMenu();
   document.body.append(ctxMenu.el);
@@ -69,6 +69,8 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     onCheckStockAnalogs: (product) => openStockAnalogsDialog(product, {
       onOpenProduct: (item) => void openProductCard(item, catalogueUrl(item)),
     }),
+    canFindInPricing: () => Boolean(productPricing?.available?.()),
+    onFindInPricing: (article) => productPricing?.open?.(article),
   });
   let selectionAnchor;
   let showPrice = false;
@@ -227,6 +229,11 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           icon: ICONS.plus,
           run: () => addOrder.openDialog?.(product),
         },
+        ...(productPricing?.available?.() && product.article?.trim() ? [{
+          label: "Найти в Проценке",
+          icon: ICONS.search,
+          run: () => productPricing.open(product.article.trim()),
+        }] : []),
         ...(canCheckStockAnalogs() && product.article?.trim() ? [{
           label: "Проверить аналоги на складе",
           icon: ICONS.search,

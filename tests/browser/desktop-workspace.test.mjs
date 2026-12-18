@@ -568,7 +568,12 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await page.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
     const nomCtx = (await page.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").allTextContents()).map((s) => s.trim());
     assert.ok(nomCtx.some((t) => t.includes("Открыть карточку")), `Expected Открыть карточку in nomenclature context menu: ${nomCtx.join(", ")}`);
-    await page.keyboard.press("Escape");
+    assert.ok(nomCtx.some((t) => t.includes("Найти в Проценке")), `Expected Найти в Проценке in nomenclature context menu: ${nomCtx.join(", ")}`);
+    await page.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item", { hasText: "Найти в Проценке" }).click();
+    await page.waitForFunction(() => Boolean(document.querySelector("#article-input")?.value?.trim()));
+    assert.equal(await page.locator("#markup-function").isVisible(), true, "Clicking Найти в Проценке must open Проценка");
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="nomenclature"] .dw-open-tab__main').click();
+    await page.locator("#nomenclature-stock-rows tr").first().waitFor({ state: "visible" });
     // Dragging right Categories rail handle by 40px right on a wide viewport MUST resize (not immediately close!)
     await page.setViewportSize({ width: 1920, height: 900 });
     const nomResizeHandle = page.locator("#nomenclature-navigation-resize");
@@ -903,9 +908,11 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     }
     await page.keyboard.press("Escape");
     await form.locator('#repair-order-goods [data-order-row-remove="true"]').first().click();
-    // Clicking an existing row's Наименование cell opens clean UI Kit picker: left-aligned, no orange '+', runs search on focus
+    // Single click selects row (1C standard); double click on Наименование cell opens clean UI Kit picker
     const firstNameCell = form.locator('#repair-order-goods tbody tr.order-committed-row th[data-dg-edit-cell="name"]').first();
     await firstNameCell.click();
+    assert.equal(await firstNameCell.locator("input.dg-cell-input--name").count(), 0, "Single click selects row and must not open inline editor");
+    await firstNameCell.dblclick();
     const editNameInput = firstNameCell.locator("input.dg-cell-input--name");
     await editNameInput.waitFor({ state: "visible" });
     const editNameDrop = firstNameCell.locator(".order-inline-search-dropdown:not([hidden])");
@@ -933,11 +940,11 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     // Verify № column in goods table & default "без НДС" VAT dropdown
     assert.equal(await form.locator("#repair-order-goods thead th").first().textContent(), "№");
     assert.match(await form.locator(".dg-vat-toggle-link").textContent(), /без НДС/i);
-    // Verify PC UI Kit 1C click-to-edit (ZERO pencil edit buttons, click cell -> inline input, Enter commits, Esc reverts)
+    // Verify PC UI Kit 1C dblclick-to-edit (ZERO pencil edit buttons, ZERO checkboxes, dblclick cell -> inline input, Enter commits, Esc reverts)
     assert.equal(await form.locator("#repair-order-goods [data-order-committed-edit]").count(), 0, "PC table must not render pencil edit buttons");
     const firstQtyCell = form.locator('#repair-order-goods tbody tr.order-committed-row td[data-dg-edit-cell="quantity"]').first();
     const origQtyText = (await firstQtyCell.textContent()).trim();
-    await firstQtyCell.click();
+    await firstQtyCell.dblclick();
     const qtyInlineInput = firstQtyCell.locator("input.dg-cell-input--inline");
     await qtyInlineInput.waitFor({ state: "visible" });
     await qtyInlineInput.fill("3");
@@ -948,7 +955,7 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await firstRevertBtn.isVisible(), true, "Revert button appears when row is edited");
     const firstPriceCell = form.locator('#repair-order-goods tbody tr.order-committed-row td[data-dg-edit-cell="price"]').first();
     const origPriceText = (await firstPriceCell.textContent()).trim();
-    await firstPriceCell.click();
+    await firstPriceCell.dblclick();
     const priceInlineInput = firstPriceCell.locator("input.dg-cell-input--inline");
     await priceInlineInput.waitFor({ state: "visible" });
     await priceInlineInput.fill("9999");

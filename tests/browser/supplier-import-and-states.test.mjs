@@ -569,9 +569,9 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     });
     await prodFocus;
     await editorForm.locator(".dg-doc-addbar .doc-choices button").first().click();
-    // Set row price > 0 so post succeeds
+    // Set row price > 0 so post succeeds (1C PC standard: dblclick edits cell)
     const priceCell = editorForm.locator("tbody tr td[data-ed-col='price']").first();
-    await priceCell.click();
+    await priceCell.dblclick();
     const priceInput = priceCell.locator("input");
     await priceInput.fill("450");
     await priceInput.press("Enter");

@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-13";
+} from "./repair-order-view.js?v=dg-ro-17";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -23,7 +23,7 @@ import {
   activateDesktopInventory,
   closeDesktopInventory,
   getDesktopInventories,
-} from "./inventory-ui.js?v=inv-6";
+} from "./inventory-ui.js?v=inv-7";
 import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
@@ -37,7 +37,7 @@ import {
   exitDesktopPaymentDocHost,
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
-} from "./payment-documents-ui.js?v=pay-4";
+} from "./payment-documents-ui.js?v=pay-5";
 import { getPricingAccess } from "./pricing-access.js";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";

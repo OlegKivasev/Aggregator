@@ -23,7 +23,10 @@ import {
   createDocumentLockBanner,
   applyDocumentLockState,
   positionFloatingDropdown,
-} from "./onec-ui-kit.js?v=dg-kit-15";
+  attachPcCellEditTrigger,
+  triggerPcCellEdit,
+  applyPcRowSelectionClick,
+} from "./onec-ui-kit.js?v=dg-kit-16";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController
@@ -1007,7 +1010,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           paintBreakdownTable();
           syncTableTotals();
           const lastSumCell = tableHost.querySelector('tbody tr:last-child td[data-dg-edit-cell="sum"]');
-          lastSumCell?.click();
+          triggerPcCellEdit(lastSumCell);
         },
       }));
     }
@@ -1041,6 +1044,13 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       }
 
       const tbody = table.createTBody();
+      const selectedRowIdxs = new Set();
+      let anchorIdx = null;
+      const syncPaySelDom = () => {
+        for (const rowEl of tbody.querySelectorAll("tr[data-pay-row-idx]")) {
+          rowEl.classList.toggle("is-selected", selectedRowIdxs.has(Number(rowEl.dataset.payRowIdx)));
+        }
+      };
       if (!model.rows.length) {
         const er = tbody.insertRow();
         er.className = "dg-empty-row";
@@ -1048,8 +1058,23 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
         td.colSpan = colDefs.length;
         td.textContent = "Нет строк расшифровки. Нажмите «Добавить строку».";
       } else {
+        const orderedIdxs = model.rows.map((_, i) => i);
+        tbody.addEventListener("click", (e) => {
+          if (e.target instanceof Element && e.target.closest("input, button, a, select, textarea, .dg-cell-editing, .dg-uiselect, .dg-ro-picker")) return;
+          const tr = e.target instanceof Element ? e.target.closest("tr[data-pay-row-idx]") : null;
+          if (!tr) return;
+          const res = applyPcRowSelectionClick(e, {
+            key: Number(tr.dataset.payRowIdx),
+            orderedKeys: orderedIdxs,
+            selectedSet: selectedRowIdxs,
+            anchorKey: anchorIdx,
+          });
+          anchorIdx = res.anchorKey;
+          syncPaySelDom();
+        });
         model.rows.forEach((row, idx) => {
           const tr = tbody.insertRow();
+          tr.dataset.payRowIdx = String(idx);
 
           const cIdx = tr.insertCell();
           cIdx.className = "dg-align-center dg-ro-line-col";
@@ -1068,8 +1093,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           };
           paintRowSum();
           if (canEdit) {
-            cSum.addEventListener("click", (e) => {
-              if (e.target.closest("input")) return;
+            attachPcCellEditTrigger(cSum, () => {
               if (activeCellEditor?.td === cSum) return;
               closeActiveCell(true);
               const prevSum = row.sum;
@@ -1117,8 +1141,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           const paintAdv = () => { cAdv.textContent = row.advance ? "предоплата" : "оплата"; };
           paintAdv();
           if (canEdit) {
-            cAdv.addEventListener("click", (e) => {
-              if (e.target.closest(".dg-uiselect")) return;
+            attachPcCellEditTrigger(cAdv, () => {
               if (activeCellEditor?.td === cAdv) return;
               closeActiveCell(true);
               cAdv.classList.add("dg-cell-editing");
@@ -1167,8 +1190,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
             const paintVal = () => { cell.textContent = row[nameProp] || "—"; };
             paintVal();
             if (canEdit) {
-              cell.addEventListener("click", (e) => {
-                if (e.target.closest(".dg-ro-picker")) return;
+              attachPcCellEditTrigger(cell, () => {
                 if (activeCellEditor?.td === cell) return;
                 closeActiveCell(true);
                 cell.classList.add("dg-cell-editing");

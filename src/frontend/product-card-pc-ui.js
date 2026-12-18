@@ -38,7 +38,7 @@ import {
   createInlineBrandEditor,
 } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
-import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js?v=split-5";
+import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js?v=split-6";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";

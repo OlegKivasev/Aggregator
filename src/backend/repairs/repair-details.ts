@@ -46,7 +46,7 @@ function optionalLineNumber(value: unknown): number | undefined {
 
 function parseGoods(value: unknown) {
   const row = object(value, ["rowId", "lineNumber", "name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
-    "returnDays", "discountPercent", "discountAmount", "total", "seller", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "noWriteOff", "noAccounting", "temporary", "tax", "rate", "stockDetails", "stockColor"]);
+    "returnDays", "discountPercent", "discountAmount", "total", "seller", "performer", "performerId", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "noWriteOff", "noAccounting", "temporary", "tax", "rate", "stockDetails", "stockColor"]);
   const productId = label(row.productId, 36);
   if (productId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(productId)) invalid();
   if (row.awaitingDelivery !== undefined && typeof row.awaitingDelivery !== "boolean") invalid();
@@ -55,6 +55,8 @@ function parseGoods(value: unknown) {
   if (row.noDiscount !== undefined && typeof row.noDiscount !== "boolean") invalid();
   const rowId = optionalUuid(row.rowId);
   const lineNumber = optionalLineNumber(row.lineNumber);
+  const performerId = optionalUuid(row.performerId);
+  const performer = row.performer === undefined ? undefined : label(row.performer);
   const stock = row.stock === null ? null : numeric(row.stock);
   const stockDetails = row.stockDetails === undefined ? undefined : parseStockDetails(row.stockDetails, stock ?? invalid(), invalid);
   const stockColor = row.stockColor === undefined ? undefined
@@ -71,6 +73,8 @@ function parseGoods(value: unknown) {
     returnDays: row.returnDays === null ? null : Math.max(0, numeric(row.returnDays)),
     discountPercent: numeric(row.discountPercent), discountAmount: numeric(row.discountAmount),
     total: numeric(row.total), seller: label(row.seller),
+    ...(performer !== undefined ? { performer } : {}),
+    ...(performerId !== undefined ? { performerId } : {}),
     ...(addedAt === undefined ? {} : { addedAt }),
     ...(row.awaitingDelivery === undefined ? {} : { awaitingDelivery: row.awaitingDelivery }),
     ...(row.priceFromSupplierOrder === true ? { priceFromSupplierOrder: true } : {}),
@@ -139,10 +143,12 @@ function parseRepairHeader(value: unknown) {
 }
 
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["vat", "vatIncluded", "vatRate", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "goods", "work", "drafts",
+  const data = object(value, ["vat", "vatIncluded", "vatRate", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "requireGoodsPerformer", "excludeFromGrossProfit", "goods", "work", "drafts",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent", "batterySerials"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
+  if (data.requireGoodsPerformer !== undefined && typeof data.requireGoodsPerformer !== "boolean") invalid();
+  if (data.excludeFromGrossProfit !== undefined && typeof data.excludeFromGrossProfit !== "boolean") invalid();
   const customerId = optionalUuid(data.customerId);
   const contractId = optionalUuid(data.contractId);
   let drafts: OrderDraft[] | undefined;
@@ -165,6 +171,8 @@ export function parseRepairDetails(value: unknown) {
     ...(data.isLegalEntity !== undefined ? { isLegalEntity: data.isLegalEntity } : {}),
     mileage: numeric(data.mileage),
     vin: label(data.vin, 100), keySlot: numeric(data.keySlot), cashPayment: data.cashPayment,
+    ...(data.requireGoodsPerformer !== undefined ? { requireGoodsPerformer: data.requireGoodsPerformer } : {}),
+    ...(data.excludeFromGrossProfit !== undefined ? { excludeFromGrossProfit: data.excludeFromGrossProfit } : {}),
     goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork),
     ...(drafts !== undefined ? { drafts } : {}),
     total: numeric(data.total),

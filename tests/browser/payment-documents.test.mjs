@@ -616,9 +616,9 @@ test("PC work order creates Поступление в кассу and Посту�
     assert.match(await cashTab.locator("[data-pay-account-balance]").textContent(), /21 862,86/);
     assert.match(await cashTab.locator("[data-pay-party-balance]").textContent(), /7 350,00/);
 
-    // Edit breakdown row sum via click-to-edit -> syncs header sum!
+    // Edit breakdown row sum via double-click-to-edit -> syncs header sum!
     const sumCell = cashTab.locator('tbody tr td[data-dg-edit-cell="sum"]').first();
-    await sumCell.click();
+    await sumCell.dblclick();
     const cellInput = sumCell.locator("input.dg-cell-input--inline");
     await cellInput.fill("15000");
     await cellInput.press("Enter");

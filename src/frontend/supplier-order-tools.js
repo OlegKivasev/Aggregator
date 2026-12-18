@@ -1863,8 +1863,8 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const nameTd = node("td", item.name || "—", "dg-cell-editable");
       nameTd.dataset.editCol = "name";
       nameTd.title = item.found
-        ? `${item.name} (найдено в 1С — кликните для замены)`
-        : `${item.name} (создастся новый товар — кликните для изменения или подбора)`;
+        ? `${item.name} (найдено в 1С — двойной клик для замены)`
+        : `${item.name} (создастся новый товар — двойной клик для изменения или подбора)`;
 
       const artTd = node("td", item.article || "—", "dg-col-article");
       artTd.title = item.article || "";
@@ -1874,26 +1874,26 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
 
       const priceTd = node("td", money.format(Number(item.price) || 0), "dg-align-right dg-cell-editable");
       priceTd.dataset.editCol = "price";
-      priceTd.title = "Кликните для изменения цены";
+      priceTd.title = "Двойной клик для изменения цены";
 
       const qtyTd = node("td", qtyFmt.format(Number(item.quantity) || 0), "dg-align-right dg-cell-editable");
       qtyTd.dataset.editCol = "qty";
-      qtyTd.title = "Кликните для изменения количества";
+      qtyTd.title = "Двойной клик для изменения количества";
 
       const sumTd = node("td", money.format(rowSum), "dg-align-right dg-col-total dg-cell-editable");
       sumTd.dataset.editCol = "sum";
-      sumTd.title = "Кликните для изменения суммы (пересчитает цену)";
+      sumTd.title = "Двойной клик для изменения суммы (пересчитает цену)";
 
       const delivTd = node("td", formatShortDate(item.deliveryDate || localDay(0)), "dg-col-date dg-cell-editable");
       delivTd.dataset.editCol = "deliv";
-      delivTd.title = "Кликните для изменения даты поступления";
+      delivTd.title = "Двойной клик для изменения даты поступления";
 
       const retVal = ord.fixedReturnDays > 0 ? ord.fixedReturnDays : (item.returnDays ?? 14);
       const retTd = node("td", String(retVal), `dg-align-right${ord.fixedReturnDays > 0 ? "" : " dg-cell-editable"}`);
       retTd.dataset.editCol = "ret";
       retTd.title = ord.fixedReturnDays > 0
         ? `Фиксированный срок возврата поставщика: ${ord.fixedReturnDays} дн.`
-        : "Кликните для изменения дней на возврат";
+        : "Двойной клик для изменения дней на возврат";
 
       tr.replaceChildren(statusTd, nameTd, artTd, brandTd, priceTd, qtyTd, sumTd, delivTd, retTd);
     };
@@ -1926,13 +1926,23 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       tbody.replaceChildren(frag);
     };
 
-    // Delegated click-to-edit on tbody
+    // Delegated 1C PC model: single click selects row, double click opens cell editor
     tbody.addEventListener("click", (e) => {
+      if (e.target.closest("input, button, a, select, .doc-picker")) return;
+      const tr = e.target.closest("tr");
+      if (!tr || !rowItemMap.has(tr)) return;
+      for (const r of tbody.querySelectorAll("tr.is-selected")) r.classList.remove("is-selected");
+      tr.classList.add("is-selected");
+    });
+
+    tbody.addEventListener("dblclick", (e) => {
+      if (e.target.closest("input, button, a, select, .doc-picker")) return;
       const td = e.target.closest("td[data-edit-col]");
       if (!td || td.dataset.editing === "1") return;
       const tr = td.closest("tr");
       const item = tr && rowItemMap.get(tr);
       if (!item) return;
+      window.getSelection?.()?.removeAllRanges?.();
       const col = td.dataset.editCol;
       if (col === "name") openNameInlineEditor(td, tr, item);
       else if (col === "price" || col === "qty" || col === "sum" || col === "ret") openNumericInlineEditor(td, tr, item, col);
