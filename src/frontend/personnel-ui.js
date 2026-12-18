@@ -153,16 +153,18 @@ function prepareClientRow(raw) {
 function buildWorkOrders(payload) {
   const grouped = new Map();
   for (const item of payload.items || []) {
-    if (item.documentKind !== "workOrder") continue;
-    const key = (item.documentName || "").trim() || `${item.date}|${item.clientName}`;
+    if (item.documentKind !== "workOrder" && item.documentKind !== "order") continue;
+    const key = (item.documentName || "").trim() || `${item.documentKind}|${item.date}|${item.clientName}`;
     let entry = grouped.get(key);
     if (!entry) {
       entry = {
         date: item.date,
-        documentName: item.documentName || "Заказ-наряд",
+        documentName: item.documentName || (item.documentKind === "workOrder" ? "Заказ-наряд" : "Заказ покупателя"),
+        documentKind: item.documentKind,
         clientName: item.clientName || "Розничный покупатель",
         clientType: item.clientType === "legal" ? "legal" : "individual",
         paymentMode: item.paymentMode || null,
+        items: [],
         itemsCount: 0,
         quantity: 0,
         purchaseAmount: 0,
@@ -174,6 +176,18 @@ function buildWorkOrders(payload) {
     if (item.date > entry.date) entry.date = item.date;
     if (item.paymentMode === "card") entry.paymentMode = "card";
     else if (!entry.paymentMode && item.paymentMode) entry.paymentMode = item.paymentMode;
+    entry.items.push({
+      productId: item.productId || "",
+      productName: item.productName || "Товар",
+      article: item.article || "",
+      quantity: item.quantity,
+      retailPrice: item.retailPrice,
+      retailAmount: item.retailAmount,
+      purchasePrice: item.purchasePrice,
+      purchaseAmount: item.purchaseAmount,
+      grossProfit: item.grossProfit,
+      sellerName: item.sellerName || "",
+    });
     entry.itemsCount += 1;
     entry.quantity += item.quantity;
     entry.purchaseAmount += item.purchaseAmount;
@@ -189,7 +203,11 @@ function buildWorkOrders(payload) {
       const grossProfit = Math.round(entry.grossProfit * 100) / 100;
       const marginPercent = retailAmount !== 0 ? Math.round((grossProfit / retailAmount) * 1000) / 10 : 0;
       const paymentText = entry.paymentMode === "card" ? "карта" : entry.paymentMode === "cash" ? "наличные" : "";
-      const haystack = `${entry.documentName} ${entry.clientName} ${formatDisplayDate(entry.date)} ${paymentText}`
+      const kindText = entry.documentKind === "workOrder" ? "заказ-наряд" : "заказ покупателя";
+      const itemsText = entry.items
+        .map((item) => `${item.productName} ${item.article} ${item.sellerName}`)
+        .join(" ");
+      const haystack = `${entry.documentName} ${kindText} ${entry.clientName} ${formatDisplayDate(entry.date)} ${paymentText} ${itemsText}`
         .toLocaleLowerCase("ru-RU");
       return {
         ...entry,
@@ -713,8 +731,8 @@ export function bootstrapPersonnel(section) {
       dialogSearch.placeholder = "Поиск по марке, модели, госномеру или телефону";
       dialogSearch.setAttribute("aria-label", "Поиск уникальных клиентов");
     } else if (detailTab === "workOrders") {
-      dialogSearch.placeholder = "Поиск по номеру заказ-наряда, дате или клиенту";
-      dialogSearch.setAttribute("aria-label", "Поиск заказ-нарядов");
+      dialogSearch.placeholder = "Поиск по заказу, товару, артикулу, клиенту или дате";
+      dialogSearch.setAttribute("aria-label", "Поиск заказ-нарядов и заказов");
     } else {
       dialogSearch.placeholder = "Поиск по товару, артикулу, клиенту, документу или продавцу";
       dialogSearch.setAttribute("aria-label", "Поиск проданных товаров");
@@ -734,7 +752,7 @@ export function bootstrapPersonnel(section) {
     });
 
     dialogCount.textContent = filtered.length === detailWorkOrders.length
-      ? `Заказ-нарядов: ${integerFormatter.format(detailWorkOrders.length)}`
+      ? `Заказов: ${integerFormatter.format(detailWorkOrders.length)}`
       : `Найдено ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(detailWorkOrders.length)}`;
 
     dialogWorkOrdersRows.replaceChildren();
@@ -742,8 +760,8 @@ export function bootstrapPersonnel(section) {
       dialogWorkOrdersWrap.hidden = true;
       setDialogStatus(
         detailWorkOrders.length
-          ? "По вашему запросу заказ-наряды не найдены. Попробуйте изменить строку поиска."
-          : "За выбранный период нет закрытых оплаченных заказ-нарядов.",
+          ? "По вашему запросу заказы не найдены. Попробуйте изменить строку поиска."
+          : "За выбранный период нет закрытых оплаченных заказ-нарядов и заказов.",
       );
       dialogFooter.hidden = true;
       return;
@@ -765,17 +783,24 @@ export function bootstrapPersonnel(section) {
 
       const tr = document.createElement("tr");
 
-      // Date & work order
+      // Date & order document
       const docTd = document.createElement("td");
       docTd.dataset.col = "document";
       docTd.append(
         el("span", "personnel-doc-date", formatDisplayDate(wo.date)),
         el("span", "personnel-doc-name", wo.documentName),
       );
+      const badges = el("div", "personnel-doc-badges");
+      if (wo.documentKind === "order") {
+        badges.append(el("span", "personnel-kind-badge personnel-kind-badge--order", "Заказ покупателя"));
+      }
       if (wo.paymentMode === "card") {
-        docTd.append(el("span", "personnel-payment-badge personnel-payment-badge--card", "Карта (как нал.)"));
+        badges.append(el("span", "personnel-payment-badge personnel-payment-badge--card", "Карта (как нал.)"));
       } else if (wo.paymentMode === "cash") {
-        docTd.append(el("span", "personnel-payment-badge", "Наличные"));
+        badges.append(el("span", "personnel-payment-badge", "Наличные"));
+      }
+      if (badges.childElementCount > 0) {
+        docTd.append(badges);
       }
 
       // Client
@@ -786,29 +811,51 @@ export function bootstrapPersonnel(section) {
         clientTd.append(el("span", "personnel-client-tag", wo.clientType === "legal" ? "Юр. лицо" : "Физ. лицо"));
       }
 
-      // Parts count & quantity
-      const partsTd = el("td", "personnel-col-num");
-      partsTd.append(
-        el("span", "personnel-mobile-label", "Запчасти"),
-        el("span", "personnel-price-main", `${quantityFormatter.format(wo.quantity)} шт.`),
-        el("span", "personnel-wo-sub", `поз.: ${integerFormatter.format(wo.itemsCount)}`),
+      // Goods list inside the order (overall sums stay in the right-hand total columns)
+      const goodsTd = el("td", "personnel-wo-goods-cell");
+      goodsTd.dataset.col = "goods";
+      goodsTd.append(el("span", "personnel-mobile-label", "Товары"));
+      const itemsList = el("ul", "personnel-wo-items");
+      for (const item of wo.items) {
+        const li = el("li", "personnel-wo-item");
+        const productBlock = createPartCardBlock({
+          productId: item.productId || "",
+          article: item.article || "",
+          codeLabel: item.article ? `Арт. ${item.article}` : "",
+          title: item.productName || "Товар",
+          brandFirst: false,
+          className: "personnel-wo-item__product",
+        });
+        li.append(
+          productBlock,
+          el("span", "personnel-wo-item__qty", `${quantityFormatter.format(item.quantity)} шт.`),
+        );
+        itemsList.append(li);
+      }
+      goodsTd.append(
+        itemsList,
+        el(
+          "div",
+          "personnel-wo-items-meta",
+          `${quantityFormatter.format(wo.quantity)} шт. · поз.: ${integerFormatter.format(wo.itemsCount)}`,
+        ),
       );
 
-      // Purchase amount
+      // Total purchase amount for the order
       const purchaseTd = el("td", "personnel-col-num");
       purchaseTd.append(
         el("span", "personnel-mobile-label", "Закупка"),
         el("span", "personnel-price-main", formatMoney(wo.purchaseAmount)),
       );
 
-      // Retail amount
+      // Total retail amount for the order
       const retailTd = el("td", "personnel-col-num");
       retailTd.append(
         el("span", "personnel-mobile-label", "Розница"),
         el("span", "personnel-sum-retail", formatMoney(wo.retailAmount)),
       );
 
-      // Gross profit
+      // Total gross profit for the order
       const profitTd = el("td", "personnel-col-num");
       profitTd.append(
         el("span", "personnel-mobile-label", "Валовая прибыль"),
@@ -820,7 +867,7 @@ export function bootstrapPersonnel(section) {
         el("span", "personnel-wo-margin", `${percentFormatter.format(wo.marginPercent)}%`),
       );
 
-      tr.append(docTd, clientTd, partsTd, purchaseTd, retailTd, profitTd);
+      tr.append(docTd, clientTd, goodsTd, purchaseTd, retailTd, profitTd);
       fragment.append(tr);
     }
     dialogWorkOrdersRows.append(fragment);
@@ -833,7 +880,7 @@ export function bootstrapPersonnel(section) {
       span.append(el("strong", cls, value));
       totals.append(span);
     };
-    addTotal("Заказ-нарядов", integerFormatter.format(filtered.length));
+    addTotal("Заказов", integerFormatter.format(filtered.length));
     addTotal("Кол-во", `${quantityFormatter.format(visibleQty)} шт.`);
     addTotal("Закупка", formatMoney(visiblePurchase));
     addTotal("Розница", formatMoney(visibleRetail));

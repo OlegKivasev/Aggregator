@@ -299,13 +299,16 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
       }
     });
 
-    await page.request.post(`${origin}/api/auth/login`, { data: { fio: "Администратор", password } });
-    await page.goto(origin);
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await page.fill("#auth-fio", "Администратор");
+    await page.fill("#auth-password", password);
+    await page.click("#auth-login-button");
 
-    // Open Personnel tab
-    const personnelTab = page.locator("#personnel-function-tab");
-    await personnelTab.waitFor({ state: "visible" });
-    await personnelTab.click();
+    // Open Personnel tab (via Desktop Workspace navigation at 1440px)
+    const dwSection = page.locator('#dw-sections-nav [data-dw-section-id="personnel"]');
+    await dwSection.waitFor({ state: "visible" });
+    await dwSection.click();
+    await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:personnel"]').click();
 
     // Wait for ranking rows
     const rows = page.locator("#personnel-ranking-body tr");
@@ -372,19 +375,71 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
     await page.locator("#personnel-detail-search").fill("");
     assert.equal(await detailRows.count(), 4);
 
-    // Switch to "Заказ-наряды" tab with 0 extra network requests (2 parts of WO 000188 grouped into 1 row)
+    // Switch to "Заказ-наряды" tab with 0 extra network requests:
+    // shows both work orders and customer orders with their goods and overall order sums.
     const reqCountBeforeWorkOrdersTab = personnelRequests.length;
     await page.locator('[data-personnel-detail-tab="workOrders"]').click();
     const woRows = page.locator("#personnel-detail-work-orders-rows tr");
     await woRows.first().waitFor({ state: "visible" });
-    assert.equal(await woRows.count(), 1);
+    assert.equal(await woRows.count(), 3);
     assert.equal(personnelRequests.length, reqCountBeforeWorkOrdersTab, "Switching to workOrders tab must not trigger 1C requests");
-    const firstWoText = await woRows.first().innerText();
-    assert.match(firstWoText, /000188/);
-    assert.match(firstWoText, /Карта \(как нал\.\)/);
-    assert.match(firstWoText, /15\s?800/);
-    assert.match(firstWoText, /23\s?800/);
-    assert.match(firstWoText, /8\s?000/);
+
+    // First row (newest): Заказ покупателя 000314 with its item and total sums
+    const order314Text = await woRows.nth(0).innerText();
+    assert.match(order314Text, /000314/);
+    assert.match(order314Text, /Заказ покупателя/);
+    assert.match(order314Text, /Фильтр масляный/);
+    assert.match(order314Text, /W712\/95/);
+    assert.match(order314Text, /2\s?500/);
+
+    // Second row: Заказ-наряд 000188 with both parts listed and overall work-order sums
+    const wo188Row = woRows.nth(1);
+    const wo188Text = await wo188Row.innerText();
+    assert.match(wo188Text, /000188/);
+    assert.match(wo188Text, /Карта \(как нал\.\)/);
+    assert.equal(await wo188Row.locator(".personnel-wo-item").count(), 2);
+    assert.match(wo188Text, /Колодки тормозные передние/);
+    assert.match(wo188Text, /GDB1550/);
+    assert.match(wo188Text, /Диск тормозной передний/);
+    assert.match(wo188Text, /09\.9772\.11/);
+    assert.match(wo188Text, /15\s?800/);
+    assert.match(wo188Text, /23\s?800/);
+    assert.match(wo188Text, /8\s?000/);
+
+    // Footer shows grand totals across all 3 orders
+    const woFooterText = await page.locator("#personnel-dialog-footer").innerText();
+    assert.match(woFooterText, /Заказов:\s*3/);
+    assert.match(woFooterText, /30\s?100/);
+    assert.match(woFooterText, /10\s?260/);
+
+    if (process.env.PERSONNEL_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.PERSONNEL_SCREENSHOT_DIR, "personnel-desktop-work-orders.png"), fullPage: false });
+    }
+
+    // Search by product name inside "Заказ-наряды" filters orders with 0 extra network requests
+    await page.locator("#personnel-detail-search").fill("BREMBO");
+    assert.equal(await woRows.count(), 1);
+    assert.match(await woRows.first().innerText(), /000188/);
+    await page.locator("#personnel-detail-search").fill("");
+    assert.equal(await woRows.count(), 3);
+    assert.equal(personnelRequests.length, reqCountBeforeWorkOrdersTab);
+
+    // Check mobile layout of the "Заказ-наряды" modal tab (0 horizontal overflow)
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (process.env.PERSONNEL_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.PERSONNEL_SCREENSHOT_DIR, "personnel-mobile-work-orders.png"), fullPage: false });
+    }
+    const mobileWoOverflow = await page.evaluate(() => {
+      const dlg = document.querySelector("#personnel-employee-dialog");
+      const body = dlg?.querySelector(".personnel-dialog__body");
+      return {
+        docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        bodyOverflow: body ? body.scrollWidth > body.clientWidth + 1 : false,
+      };
+    });
+    assert.equal(mobileWoOverflow.docOverflow, false, "No document overflow on mobile work-orders modal");
+    assert.equal(mobileWoOverflow.bodyOverflow, false, "No dialog body horizontal overflow on mobile work-orders modal");
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     // Switch to "Уникальные клиенты" tab with 0 extra network requests
     const reqCountBeforeClientsTab = personnelRequests.length;
