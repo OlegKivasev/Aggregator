@@ -443,6 +443,30 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       await vpContext.close();
     }
 
+    // Verify customer with "Не в валовой прибыли" restriction (excludeFromGrossProfit: true)
+    // never asks for goods mechanic even when rows have empty performer
+    workOrderDetails.excludeFromGrossProfit = true;
+    workOrderDetails.requireGoodsPerformer = false;
+    workOrderDetails.goods[1].performer = "";
+    workOrderDetails.goods[1].performerId = "";
+    const exemptCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const exemptPage = await exemptCtx.newPage();
+    exemptPage.on("pageerror", (err) => pageErrors.push(`exempt: ${err.message}`));
+    await exemptPage.goto(origin, { waitUntil: "domcontentloaded" });
+    await exemptPage.fill("#auth-fio", "Администратор");
+    await exemptPage.fill("#auth-password", "test-admin-password");
+    await exemptPage.click("#auth-login-button");
+    await exemptPage.locator('#dw-sections-nav [data-dw-section-id="works"]').click();
+    await exemptPage.locator('#dw-flyout-grid [data-dw-catalog-id="fn:repairs"]').click();
+    const exemptRow = exemptPage.locator(`#repairs-pc-mount tbody tr.dg-row[data-repair-document-id="${workOrderId}"]`);
+    await exemptRow.waitFor({ state: "visible", timeout: 10000 });
+    await exemptRow.dblclick();
+    await exemptPage.waitForSelector("dialog.repair-order[open] #repair-order-goods tbody tr", { timeout: 10000 });
+    assert.equal(await exemptPage.locator("[data-order-undistributed-tab='true']").count(), 0, "Exempt customer must not show Undistributed tab");
+    assert.equal(await exemptPage.locator(".repair-order-undistributed-notice").count(), 0, "Exempt customer must not show undistributed notice");
+    assert.equal(await exemptPage.locator(".order-performer-unassigned").count(), 0, "Exempt customer must not show 'Не распределён' badges");
+    await exemptCtx.close();
+
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
   } finally {
     stopWorkers = true;

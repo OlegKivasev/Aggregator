@@ -153,6 +153,7 @@ export function createOrderEditorController({
   documentType = "workOrder",
   taxSettings = {},
   requireGoodsPerformer = null,
+  excludeFromGrossProfit = false,
   hideArticles = false,
   canEditPermanent = false,
   canEditDrafts = false,
@@ -170,8 +171,9 @@ export function createOrderEditorController({
   onResetHeader,
   onSaved,
 }) {
-  let goodsPerformerFeatureEnabled = typeof requireGoodsPerformer === "boolean";
-  let goodsPerformerRequired = requireGoodsPerformer === true;
+  let grossProfitExcluded = excludeFromGrossProfit === true;
+  let goodsPerformerFeatureEnabled = !grossProfitExcluded && typeof requireGoodsPerformer === "boolean";
+  let goodsPerformerRequired = !grossProfitExcluded && requireGoodsPerformer === true;
   const isAdmin = canEditPermanent === true;
   const isMechanic = !isAdmin && canEditDrafts === true;
   const canEdit = isAdmin || isMechanic;
@@ -5243,9 +5245,15 @@ export function createOrderEditorController({
             : "Изменения сохранены.";
         if (payload.details) {
           taxSettings = payload.details;
+          if (typeof payload.details.excludeFromGrossProfit === "boolean") {
+            grossProfitExcluded = payload.details.excludeFromGrossProfit;
+          }
           if (typeof payload.details.requireGoodsPerformer === "boolean") {
-            goodsPerformerFeatureEnabled = true;
-            goodsPerformerRequired = payload.details.requireGoodsPerformer;
+            goodsPerformerFeatureEnabled = !grossProfitExcluded;
+            goodsPerformerRequired = !grossProfitExcluded && payload.details.requireGoodsPerformer;
+          } else if (grossProfitExcluded) {
+            goodsPerformerFeatureEnabled = false;
+            goodsPerformerRequired = false;
           }
         }
         ok = true;
@@ -5400,7 +5408,7 @@ export function createOrderEditorController({
   };
 
   const isGoodsRowRequiringPerformer = (item) => {
-    if (documentType !== "workOrder" || !item) return false;
+    if (documentType !== "workOrder" || grossProfitExcluded || !item) return false;
     if (item.temporary || item.noWriteOff || item.noAccounting) return false;
     if (!(Number(item.quantity) > 0)) return false;
     const name = String(item.name || "").toLocaleLowerCase("ru-RU");
@@ -5409,7 +5417,7 @@ export function createOrderEditorController({
   };
 
   const getUndistributedGoods = () => {
-    if (documentType !== "workOrder" || !isAdmin || !goodsPerformerFeatureEnabled) return [];
+    if (documentType !== "workOrder" || !isAdmin || grossProfitExcluded || !goodsPerformerFeatureEnabled) return [];
     const list = [];
     for (const row of stagedNewRows) {
       if (row.itemType !== "goods") continue;

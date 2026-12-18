@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-8";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-9";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -2721,6 +2721,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       documentType,
       taxSettings: data,
       requireGoodsPerformer: typeof data.requireGoodsPerformer === "boolean" ? data.requireGoodsPerformer : null,
+      excludeFromGrossProfit: data.excludeFromGrossProfit === true,
       hideArticles: data.hideArticles === true,
       canEditPermanent,
       canEditDrafts,

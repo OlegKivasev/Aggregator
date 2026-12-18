@@ -143,11 +143,12 @@ function parseRepairHeader(value: unknown) {
 }
 
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["vat", "vatIncluded", "vatRate", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "requireGoodsPerformer", "goods", "work", "drafts",
+  const data = object(value, ["vat", "vatIncluded", "vatRate", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "requireGoodsPerformer", "excludeFromGrossProfit", "goods", "work", "drafts",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent", "batterySerials"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
   if (data.requireGoodsPerformer !== undefined && typeof data.requireGoodsPerformer !== "boolean") invalid();
+  if (data.excludeFromGrossProfit !== undefined && typeof data.excludeFromGrossProfit !== "boolean") invalid();
   const customerId = optionalUuid(data.customerId);
   const contractId = optionalUuid(data.contractId);
   let drafts: OrderDraft[] | undefined;
@@ -171,6 +172,7 @@ export function parseRepairDetails(value: unknown) {
     mileage: numeric(data.mileage),
     vin: label(data.vin, 100), keySlot: numeric(data.keySlot), cashPayment: data.cashPayment,
     ...(data.requireGoodsPerformer !== undefined ? { requireGoodsPerformer: data.requireGoodsPerformer } : {}),
+    ...(data.excludeFromGrossProfit !== undefined ? { excludeFromGrossProfit: data.excludeFromGrossProfit } : {}),
     goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork),
     ...(drafts !== undefined ? { drafts } : {}),
     total: numeric(data.total),
