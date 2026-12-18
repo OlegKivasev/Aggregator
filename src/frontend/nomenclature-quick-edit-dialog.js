@@ -1,8 +1,19 @@
 import { createCartToast } from "./cart-toast.js";
 import { createInlineBrandCreator, replaceBrandSuffix } from "./brand-creator.js?v=brand-edit-1";
+import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
 
 let cachedCategories = null;
+let cachedCategoryRules = null;
 let sharedDialog = null;
+
+document.addEventListener("aggregator-category-rules-changed", (event) => {
+  const rules = event?.detail?.rules;
+  cachedCategoryRules = Array.isArray(rules) ? rules : null;
+});
+document.addEventListener("aggregator-auth-ready", () => {
+  cachedCategories = null;
+  cachedCategoryRules = null;
+});
 
 async function loadCategories(signal) {
   if (cachedCategories) return cachedCategories;
@@ -11,6 +22,15 @@ async function loadCategories(signal) {
   if (!res.ok) throw new Error(payload?.message || "Не удалось загрузить категории из 1С.");
   cachedCategories = Array.isArray(payload?.items) ? payload.items : [];
   return cachedCategories;
+}
+
+async function loadCategoryRules(signal) {
+  if (cachedCategoryRules) return cachedCategoryRules;
+  const res = await fetch("/api/nomenclature/category-rules", { cache: "no-store", signal });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(payload?.message || "Не удалось загрузить правила категорий из 1С.");
+  cachedCategoryRules = Array.isArray(payload?.rules) ? payload.rules : [];
+  return cachedCategoryRules;
 }
 
 export function canQuickEditNomenclature() {
@@ -53,6 +73,7 @@ function createQuickEditDialog() {
             <select id="nqe-category">
               <option value="">Без категории</option>
             </select>
+            <p class="nomenclature-quick-edit-hint" id="nqe-category-hint"></p>
           </label>
         </div>
         <div class="nomenclature-quick-edit-field">
@@ -79,6 +100,7 @@ function createQuickEditDialog() {
   const nameInput = dialog.querySelector("#nqe-name");
   const articleInput = dialog.querySelector("#nqe-article");
   const categorySelect = dialog.querySelector("#nqe-category");
+  const categoryHint = dialog.querySelector("#nqe-category-hint");
   const brandInput = dialog.querySelector("#nqe-brand");
   const brandClear = dialog.querySelector("#nqe-brand-clear");
   const brandStatus = dialog.querySelector("#nqe-brand-status");
@@ -96,6 +118,36 @@ function createQuickEditDialog() {
   let brandController = null;
   let brandTimer = null;
   let saving = false;
+  let activeCategoryRules = cachedCategoryRules || [];
+  let rulesLoaded = Boolean(cachedCategoryRules);
+  let categoriesLoaded = Boolean(cachedCategories);
+  let userEditedName = false;
+  let userPickedCategoryManually = false;
+  let autoChangedCategoryName = "";
+
+  const applyAutoCategoryByName = ({ force = false } = {}) => {
+    if (!force && userPickedCategoryManually) return null;
+    if (!activeCategoryRules.length) return null;
+    const matched = matchCategoryByName(nameInput.value, activeCategoryRules);
+    if (!matched || !matched.categoryId) return null;
+    const hasOption = [...categorySelect.options].some((opt) => opt.value === matched.categoryId);
+    if (!hasOption) {
+      if (!categoriesLoaded || matched.categoryName) {
+        categorySelect.append(new Option(matched.categoryName || "Категория", matched.categoryId));
+      } else {
+        return null;
+      }
+    }
+    const changed = categorySelect.value !== matched.categoryId;
+    categorySelect.value = matched.categoryId;
+    const matchedLabel = [...categorySelect.options].find((opt) => opt.value === matched.categoryId)?.textContent
+      || matched.categoryName || "";
+    if (changed) {
+      autoChangedCategoryName = matchedLabel;
+      categoryHint.textContent = `Категория подобрана автоматически: «${matchedLabel}».`;
+    }
+    return { categoryId: matched.categoryId, categoryName: matchedLabel, changed };
+  };
 
   const brandCreator = createInlineBrandCreator({
     onCreated(brand) {
@@ -107,6 +159,8 @@ function createQuickEditDialog() {
       brandList.replaceChildren();
       brandStatus.textContent = `Бренд «${brand.name}» создан и выбран.`;
       nameInput.value = replaceBrandSuffix(nameInput.value, prevBrand, brand.name);
+      userEditedName = true;
+      applyAutoCategoryByName();
     },
   });
   brandList.after(brandCreator.triggerButton, brandCreator.panel);
@@ -154,6 +208,8 @@ function createQuickEditDialog() {
         brandStatus.textContent = `Выбран бренд: ${item.name}`;
         brandList.replaceChildren();
         nameInput.value = replaceBrandSuffix(nameInput.value, prevBrand, item.name);
+        userEditedName = true;
+        applyAutoCategoryByName();
       });
       frag.append(btn);
     }
@@ -187,6 +243,17 @@ function createQuickEditDialog() {
     }
   };
 
+  nameInput.addEventListener("input", () => {
+    userEditedName = true;
+    applyAutoCategoryByName();
+  });
+
+  categorySelect.addEventListener("change", () => {
+    userPickedCategoryManually = true;
+    autoChangedCategoryName = "";
+    categoryHint.textContent = "";
+  });
+
   brandInput.addEventListener("input", () => {
     window.clearTimeout(brandTimer);
     brandTimer = window.setTimeout(() => { void searchBrands(); }, 180);
@@ -202,6 +269,8 @@ function createQuickEditDialog() {
     brandList.replaceChildren();
     brandStatus.textContent = "Бренд будет очищен.";
     nameInput.value = replaceBrandSuffix(nameInput.value, prevBrand, "");
+    userEditedName = true;
+    applyAutoCategoryByName();
   });
 
   const closeDialog = () => {
@@ -235,10 +304,20 @@ function createQuickEditDialog() {
       nameInput.focus();
       return;
     }
+    loadController?.abort();
     setBusy(true);
-    statusEl.textContent = "Сохраняем в 1С…";
+    statusEl.textContent = "Проверяем категорию и сохраняем в 1С…";
     delete statusEl.dataset.tone;
     try {
+      if (!userPickedCategoryManually) {
+        if (!rulesLoaded) {
+          activeCategoryRules = await loadCategoryRules(AbortSignal.timeout(10_000)).catch(() => cachedCategoryRules || []);
+          rulesLoaded = true;
+        }
+        applyAutoCategoryByName({ force: true });
+      }
+      const selectedCategoryId = categorySelect.value || null;
+      const selectedCategoryName = categorySelect.selectedOptions[0]?.textContent || "";
       const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(currentProductId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -246,7 +325,7 @@ function createQuickEditDialog() {
           name,
           article,
           brandId: selectedBrandId,
-          categoryId: categorySelect.value || null,
+          categoryId: selectedCategoryId,
           applyNameToReplacements: false,
         }),
         signal: AbortSignal.timeout(35_000),
@@ -257,14 +336,18 @@ function createQuickEditDialog() {
       }
       setBusy(false);
       if (dialog.open) dialog.close();
-      showToast("Номенклатура сохранена", false);
+      showToast(
+        autoChangedCategoryName ? `Номенклатура сохранена (категория: ${autoChangedCategoryName})` : "Номенклатура сохранена",
+        false,
+      );
       currentOnUpdated?.({
         id: currentProductId,
         name: payload?.name ?? name,
         article: payload?.article ?? article,
         brandId: payload?.brandId ?? selectedBrandId,
         brand: payload?.brand ?? selectedBrandName,
-        categoryId: payload?.categoryId ?? (categorySelect.value || null),
+        categoryId: payload?.categoryId ?? selectedCategoryId,
+        category: payload?.category ?? (selectedCategoryId ? selectedCategoryName : ""),
       });
       document.dispatchEvent(new CustomEvent("aggregator-replacements-changed"));
     } catch (error) {
@@ -285,6 +368,13 @@ function createQuickEditDialog() {
       currentOnUpdated = onUpdated || null;
       selectedBrandId = product.brandId || null;
       selectedBrandName = product.brand || "";
+      activeCategoryRules = cachedCategoryRules || [];
+      rulesLoaded = Boolean(cachedCategoryRules);
+      categoriesLoaded = Boolean(cachedCategories);
+      userEditedName = false;
+      userPickedCategoryManually = false;
+      autoChangedCategoryName = "";
+      categoryHint.textContent = "";
 
       nameInput.value = product.name || "";
       articleInput.value = product.article || "";
@@ -313,22 +403,36 @@ function createQuickEditDialog() {
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .catch(() => ({ ok: false, data: null })),
         loadCategories(signal).catch(() => cachedCategories || []),
-      ]).then(([cardRes, categories]) => {
+        loadCategoryRules(signal).catch(() => cachedCategoryRules || []),
+      ]).then(([cardRes, categories, rules]) => {
         if (ctrl.signal.aborted || !dialog.open) return;
+        categoriesLoaded = Boolean(cachedCategories);
+        activeCategoryRules = Array.isArray(rules) ? rules : [];
+        rulesLoaded = Boolean(cachedCategoryRules);
         const card = cardRes.ok ? cardRes.data : null;
         if (card) {
           // Only overwrite name/article if user hasn't started typing yet
-          if (nameInput.value === (product.name || "")) nameInput.value = card.name || nameInput.value;
+          if (!userEditedName && nameInput.value === (product.name || "")) nameInput.value = card.name || nameInput.value;
           if (articleInput.value === (product.article || "")) articleInput.value = card.article ?? articleInput.value;
           selectedBrandId = card.brandId || null;
           selectedBrandName = card.brand || "";
           brandInput.value = selectedBrandName;
           brandClear.hidden = !selectedBrandId && !selectedBrandName;
           brandStatus.textContent = selectedBrandName ? `Текущий бренд: ${selectedBrandName}` : "Бренд не указан";
-          paintCategories(categories, card.categoryId || "", card.category || "");
+          const preferredCatId = userPickedCategoryManually ? categorySelect.value : (card.categoryId || "");
+          const preferredCatName = userPickedCategoryManually ? "" : (card.category || "");
+          paintCategories(categories, preferredCatId, preferredCatName);
+          if (userEditedName && !userPickedCategoryManually) {
+            applyAutoCategoryByName();
+          }
           statusEl.textContent = "";
         } else {
-          paintCategories(categories, product.categoryId || "", product.category || "");
+          const preferredCatId = userPickedCategoryManually ? categorySelect.value : (product.categoryId || "");
+          const preferredCatName = userPickedCategoryManually ? "" : (product.category || "");
+          paintCategories(categories, preferredCatId, preferredCatName);
+          if (userEditedName && !userPickedCategoryManually) {
+            applyAutoCategoryByName();
+          }
           statusEl.textContent = "Не удалось догрузить текущие категорию и бренд из 1С.";
           statusEl.dataset.tone = "error";
         }

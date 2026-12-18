@@ -190,7 +190,13 @@ test("browser auto-assigns category by name, confirms on save, allows reject/ove
     });
     await page.goto(origin);
     await page.waitForFunction(() => window.aggregatorAuthState?.ready);
-    await page.locator("#nomenclature-function-tab").click();
+    const isDw = await page.evaluate(() => document.documentElement.classList.contains("desktop-workspace"));
+    if (isDw) {
+      await page.locator('#dw-sections-nav [data-dw-section-id="warehouse"]').click();
+      await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:nomenclature"]').click();
+    } else {
+      await page.locator("#nomenclature-function-tab").click();
+    }
     await page.waitForSelector("#nomenclature-stock-rows tr");
     await page.locator("#nomenclature-stock-rows .product-card-link").first().click();
     await page.waitForSelector(".product-card[open] .product-card-edit-trigger");
@@ -236,7 +242,12 @@ test("browser auto-assigns category by name, confirms on save, allows reject/ove
 
     // 5. Manual override clears confirmation requirement; also check mobile 390px layout
     await page.setViewportSize({ width: 390, height: 844 });
+    if (!(await page.locator(".product-card[open]").isVisible())) {
+      await page.locator("#nomenclature-stock-rows .product-card-link").first().click();
+      await page.waitForSelector(".product-card[open] .product-card-edit-trigger");
+    }
     await page.getByRole("button", { name: "Редактировать" }).click();
+    await page.waitForSelector(".product-card-edit-form");
     await nameInput.fill("Фильтр масляный ГАЗ");
     assert.equal(await categorySelect.inputValue(), catOilFilter);
     // User manually overrides category to Товар -> no confirmation dialog needed on save
@@ -246,6 +257,55 @@ test("browser auto-assigns category by name, confirms on save, allows reject/ove
     await page.getByRole("button", { name: "Сохранить" }).click();
     await page.getByText("Изменения сохранены в 1С.").waitFor({ state: "visible" });
     assert.equal(patchCount, 2);
+    assert.equal(cardState.categoryId, catGoods);
+
+    // 6. Quick Edit (F2): renaming auto-changes category and saving updates it in 1C
+    await page.keyboard.press("Escape");
+    await page.locator(".product-card[open]").waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator("#nomenclature-stock-rows tr").first().waitFor({ state: "visible" });
+    cardState.name = "Старое название";
+    cardState.categoryId = catGoods;
+    cardState.category = "Товар";
+
+    await page.locator("#nomenclature-stock-rows tr").first().click();
+    await page.keyboard.press("F2");
+    const quickDialog = page.locator("#nomenclature-quick-edit-dialog[open]");
+    await quickDialog.waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.querySelector("#nqe-category")?.options.length >= 4);
+
+    // 6a. Renaming in F2 immediately switches category by rule and saves it
+    await quickDialog.locator("#nqe-name").fill("Фильтр масляный HYUNDAI ACCENT 1994-2010");
+    assert.equal(await quickDialog.locator("#nqe-category").inputValue(), catOilFilter);
+    assert.match(await quickDialog.locator("#nqe-category-hint").textContent(), /Категория подобрана автоматически.*Маслянные фильтры/);
+    await quickDialog.locator("#nqe-submit").click();
+    await quickDialog.waitFor({ state: "hidden" });
+    assert.equal(patchCount, 3);
+    assert.equal(cardState.categoryId, catOilFilter);
+
+    // 6b. Even if item ALREADY has matching name with wrong category, saving F2 checks rules and fixes category
+    cardState.name = "Ремень генератора ВАЗ 2110";
+    cardState.categoryId = catGoods;
+    cardState.category = "Товар";
+    await page.locator("#nomenclature-stock-rows tr").first().click();
+    await page.keyboard.press("F2");
+    await quickDialog.waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.querySelector("#nqe-name")?.value === "Ремень генератора ВАЗ 2110");
+    assert.equal(await quickDialog.locator("#nqe-category").inputValue(), catGoods);
+    await quickDialog.locator("#nqe-submit").click();
+    await quickDialog.waitFor({ state: "hidden" });
+    assert.equal(patchCount, 4);
+    assert.equal(cardState.categoryId, catBelts);
+
+    // 6c. Manual category override in F2 is preserved on save
+    await page.locator("#nomenclature-stock-rows tr").first().click();
+    await page.keyboard.press("F2");
+    await quickDialog.waitFor({ state: "visible" });
+    await page.waitForFunction((expected) => document.querySelector("#nqe-category")?.value === expected, catBelts);
+    await quickDialog.locator("#nqe-category").selectOption(catGoods);
+    await quickDialog.locator("#nqe-submit").click();
+    await quickDialog.waitFor({ state: "hidden" });
+    assert.equal(patchCount, 5);
     assert.equal(cardState.categoryId, catGoods);
 
     stopWorker = true;

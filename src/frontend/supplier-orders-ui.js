@@ -153,6 +153,12 @@ export function activateDesktopSupplierOrder(key) {
 export function closeDesktopSupplierOrder(key) {
   return desktopSupplierOrdersBridge ? desktopSupplierOrdersBridge.close(key) : Promise.resolve(true);
 }
+export function mountDesktopSupplierOrderInto(key, hostEl) {
+  return desktopSupplierOrdersBridge?.mountSplit?.(key, hostEl) ?? false;
+}
+export function unmountDesktopSupplierOrderSplit() {
+  desktopSupplierOrdersBridge?.unmountSplit?.();
+}
 
 export function bootstrapSupplierOrders(section, productPricing) {
   const noteEditor = createNoteEditor();
@@ -453,13 +459,32 @@ export function bootstrapSupplierOrders(section, productPricing) {
   // Multi-tab document state (identical to Receipts!)
   const openTabs = new Map();
   let activeTabKey = null;
+  let splitHost = null; // null | { hostEl: HTMLElement, key: string | null }
   let newTabSeq = 0;
 
   const notifyTabsChanged = () => {
     document.dispatchEvent(new CustomEvent("dw-supplier-orders-changed"));
   };
 
-  function showList() {
+  function showList(targetPane = null) {
+    // If called from a sub-tab mounted inside splitHost (e.g. clicking "← К списку"), return splitHost to journal list while keeping main section untouched!
+    if (splitHost && (targetPane === "split" || (targetPane === null && splitHost.key !== null && splitHost.key !== activeTabKey))) {
+      if (splitHost.key && openTabs.has(splitHost.key)) {
+        openTabs.get(splitHost.key).deactivate();
+      }
+      splitHost.key = null;
+      if (splitHost.hostEl.firstElementChild !== journal) {
+        splitHost.hostEl.replaceChildren(journal);
+      }
+      notifyTabsChanged();
+      if (stale || !loadedOnce) void loadList();
+      return;
+    }
+    if (splitHost && splitHost.key === null) {
+      // Journal list is already visible in splitHost
+      if (stale || !loadedOnce) void loadList();
+      return;
+    }
     if (activeTabKey && openTabs.has(activeTabKey)) {
       openTabs.get(activeTabKey).deactivate();
     }
@@ -471,14 +496,30 @@ export function bootstrapSupplierOrders(section, productPricing) {
     if (stale || !loadedOnce) void loadList();
   }
 
-  function activateTab(key) {
+  function activateTab(key, { forceMain = false } = {}) {
     if (!key) {
-      showList();
+      showList(forceMain ? "main" : null);
       return;
     }
     const tab = openTabs.get(key);
     if (!tab) return;
-    if (activeTabKey && activeTabKey !== key && openTabs.has(activeTabKey)) {
+    if (splitHost && !forceMain) {
+      if (splitHost.key === key) {
+        tab.activate();
+        return;
+      }
+      if (activeTabKey !== key && splitHost.key === null) {
+        // User opened a document from the journal list inside splitHost -> display it right inside splitHost!
+        ctxMenu.close();
+        closeGoodsPopover();
+        splitHost.key = key;
+        splitHost.hostEl.replaceChildren(tab.form);
+        tab.activate();
+        notifyTabsChanged();
+        return;
+      }
+    }
+    if (activeTabKey && activeTabKey !== key && (!splitHost || splitHost.key !== activeTabKey) && openTabs.has(activeTabKey)) {
       openTabs.get(activeTabKey).deactivate();
     }
     ctxMenu.close();
@@ -489,11 +530,50 @@ export function bootstrapSupplierOrders(section, productPricing) {
     notifyTabsChanged();
   }
 
+  function mountSplit(key, hostEl) {
+    if (!hostEl) return false;
+    const normalizedKey = key ?? null;
+    if (normalizedKey !== null && !openTabs.has(normalizedKey)) return false;
+    if (splitHost && splitHost.key && splitHost.key !== normalizedKey && splitHost.key !== activeTabKey && openTabs.has(splitHost.key)) {
+      openTabs.get(splitHost.key).deactivate();
+    }
+    splitHost = { hostEl, key: normalizedKey };
+    if (normalizedKey === null) {
+      hostEl.replaceChildren(journal);
+      if (stale || !loadedOnce) void loadList();
+    } else {
+      const tab = openTabs.get(normalizedKey);
+      hostEl.replaceChildren(tab.form);
+      tab.activate();
+    }
+    notifyTabsChanged();
+    return true;
+  }
+
+  function unmountSplit() {
+    if (!splitHost) return;
+    const prev = splitHost;
+    splitHost = null;
+    if (prev.key && prev.key !== activeTabKey && openTabs.has(prev.key)) {
+      openTabs.get(prev.key).deactivate();
+    }
+    prev.hostEl.replaceChildren();
+    if (activeTabKey && openTabs.has(activeTabKey)) {
+      const tab = openTabs.get(activeTabKey);
+      if (section.firstElementChild !== tab.form) section.replaceChildren(tab.form);
+      tab.activate();
+    } else {
+      activeTabKey = null;
+      if (section.firstElementChild !== journal) section.replaceChildren(journal);
+    }
+    notifyTabsChanged();
+  }
+
   async function closeTab(key, force = false) {
     const tab = openTabs.get(key);
     if (!tab) return true;
     if (!force && tab.isDirty()) {
-      if (activeTabKey !== key) activateTab(key);
+      if (activeTabKey !== key && splitHost?.key !== key) activateTab(key);
       const confirmed = await dgConfirmDialog({
         title: "Несохранённые изменения",
         text: "Закрыть заказ поставщику без сохранения изменений?",
@@ -505,10 +585,20 @@ export function bootstrapSupplierOrders(section, productPricing) {
     }
     tab.destroy();
     openTabs.delete(key);
+    if (splitHost && splitHost.key === key) {
+      splitHost.key = null;
+      splitHost.hostEl.replaceChildren();
+      if (activeTabKey !== null) {
+        splitHost.hostEl.replaceChildren(journal);
+        if (stale || !loadedOnce) void loadList();
+      }
+    }
     if (activeTabKey === key) {
       activeTabKey = null;
-      section.replaceChildren(journal);
-      if (stale || !loadedOnce) void loadList();
+      if (!splitHost || splitHost.key !== null) {
+        section.replaceChildren(journal);
+        if (stale || !loadedOnce) void loadList();
+      }
     }
     notifyTabsChanged();
     return true;
@@ -518,10 +608,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
     getState() {
       const tabs = [];
       for (const tab of openTabs.values()) tabs.push(tab.getMeta());
-      return { tabs, activeKey: activeTabKey };
+      return { tabs, activeKey: activeTabKey, splitKey: splitHost ? splitHost.key : undefined };
     },
-    activate: activateTab,
+    activate: (key) => activateTab(key, { forceMain: true }),
     close: (key) => closeTab(key, false),
+    mountSplit,
+    unmountSplit,
   };
 
   async function createReceiptFromOrder(orderId) {
@@ -1360,7 +1452,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
 
   function maybeLoadMore() {
-    if (!active || activeTabKey || !nextCursor || listRead || !journal.isConnected) return;
+    const journalVisible = !activeTabKey || splitHost?.key === null;
+    if (!active || !journalVisible || !nextCursor || listRead || !journal.isConnected) return;
     const sRect = scrollSentinel.getBoundingClientRect();
     const rRect = scroll.getBoundingClientRect();
     if (rRect.height > 0 && sRect.top <= rRect.bottom + 240) {
@@ -1465,6 +1558,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     for (const tab of openTabs.values()) tab.destroy();
     openTabs.clear();
     activeTabKey = null;
+    splitHost = null;
     if (section.firstElementChild !== journal) section.replaceChildren(journal);
     notifyTabsChanged();
     cancelList();

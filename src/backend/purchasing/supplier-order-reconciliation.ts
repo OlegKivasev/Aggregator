@@ -152,9 +152,9 @@ export function* autopiterItemsForReconciliation(order: OrderHistoryOrder): Iter
   }
 }
 
-function positionHighlight(onec: number, received: number, cancelled: number): ReconciliationRow["highlight"] {
+function positionHighlight(onec: number, possible: number, received: number, cancelled: number): ReconciliationRow["highlight"] {
   if (onec <= 0) return undefined;
-  if (cancelled > 0) return "cancelled";
+  if (cancelled > 0 && onec - possible > 1e-8) return "cancelled";
   return received > 0 && received + 1e-8 >= onec ? "received" : undefined;
 }
 
@@ -275,7 +275,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
           rows.push({ status: "unverified", article: onec.label.article, brand: `${onec.label.brand} / ${supplier.label.brand}`,
             title: onec.label.title || supplier.label.title, onec: onec.onec, confirmed: supplier.confirmed,
             possible: supplier.possible, cancelled: supplier.cancelled, received: supplier.received,
-            highlight: positionHighlight(onec.onec, supplier.received, supplier.cancelled),
+            highlight: positionHighlight(onec.onec, supplier.possible, supplier.received, supplier.cancelled),
             reason: `Разные бренды. В 1С указан «${onec.label.brand}», у поставщика «${supplier.label.brand}».`
               + (supplier.received > epsilon ? ` У поставщика получено ${supplier.received} шт.` : "") });
           groups.delete(local[0]);
@@ -317,16 +317,13 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
       } else if (possible - confirmed > epsilon) {
         status = "unverified";
         reason = "Статус позиции у поставщика не подтверждает всё количество.";
-      } else if (onec > epsilon && cancelled > epsilon) {
-        status = "cancelled";
-        reason = returnReason ?? `У поставщика отменено ${cancelled} шт.`;
       } else if (onec > epsilon && received > epsilon) {
         status = "received";
         reason = `У поставщика получено ${received} шт.`;
       } else continue;
       if (!ambiguous && status !== "received" && received > epsilon) reason += ` У поставщика получено ${received} шт.`;
       rows.push({ status, article: label.article, brand: label.brand, title: label.title, onec, confirmed, possible, cancelled, received,
-        highlight: ambiguous || ambiguousArticles.has(article) ? undefined : positionHighlight(onec, received, cancelled), reason });
+        highlight: ambiguous || ambiguousArticles.has(article) ? undefined : positionHighlight(onec, possible, received, cancelled), reason });
     }
   }
   return rows;

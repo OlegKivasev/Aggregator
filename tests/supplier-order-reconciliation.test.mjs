@@ -279,3 +279,29 @@ test("leading or trailing punctuation does not prevent VAZ article variant match
   const remote = [supplierItem("'21013708000", 1, { brand: "ПРАМО" })];
   assert.deepEqual(compareReconciliation(local, remote, true), []);
 });
+
+test("resolved historical cancellations and returns do not trigger false discrepancies when active quantities match", () => {
+  const activePart = supplierItem("HF627381", 1, { brand: "HOFER", fulfillment: "in_transit" });
+  const cancelledPart = supplierItem("HF627381", 1, { brand: "HOFER", fulfillment: "cancelled" });
+  const localOne = [localItem("HF627381", 1, { brand: "Hofer" })];
+
+  // User already cancelled the old order in 1C; 1 active in 1C matches 1 active at supplier -> no discrepancy
+  assert.deepEqual(compareReconciliation(localOne, [activePart, cancelledPart], true, { activeOnly: true }), []);
+  assert.deepEqual(compareReconciliation(localOne, [activePart, cancelledPart], true, { activeOnly: false }), []);
+
+  // Same for an earlier return alongside matching active replacement quantity
+  const activeTwo = supplierItem("3163-00-3769", 2, { brand: "УАЗ", fulfillment: "in_transit" });
+  const returnedTwo = supplierItem("3163-00-3769", 2, { brand: "УАЗ", fulfillment: "returned", returnedQuantity: 2 });
+  assert.deepEqual(compareReconciliation([localItem("3163-00-3769", 2, { brand: "УАЗ" })], [activeTwo, returnedTwo], true, { activeOnly: true }), []);
+
+  // Delivered active order + earlier cancelled order gets "received" highlight (not "cancelled") so all-active skips it
+  const deliveredPart = supplierItem("HF627381", 1, { brand: "HOFER", fulfillment: "delivered" });
+  const [deliveredRow] = compareReconciliation(localOne, [deliveredPart, cancelledPart], true, { activeOnly: true });
+  assert.deepEqual([deliveredRow.status, deliveredRow.highlight], ["received", "received"]);
+
+  // Unresolved cancellation (1C still expects 2, supplier only has 1 active + 1 cancelled) MUST still flag shortage + cancelled highlight
+  const [shortage] = compareReconciliation([localItem("HF627381", 2, { brand: "Hofer" })], [activePart, cancelledPart], true, { activeOnly: true });
+  assert.deepEqual([shortage.status, shortage.onec, shortage.possible, shortage.cancelled, shortage.highlight],
+    ["shortage", 2, 1, 1, "cancelled"]);
+  assert.match(shortage.reason, /Есть отменённое количество/);
+});

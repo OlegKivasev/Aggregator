@@ -1041,6 +1041,12 @@ export function activateDesktopReceipt(key) {
 export function closeDesktopReceipt(key) {
   return desktopReceiptsBridge ? desktopReceiptsBridge.close(key) : Promise.resolve(true);
 }
+export function mountDesktopReceiptInto(key, hostEl) {
+  return desktopReceiptsBridge?.mountSplit?.(key, hostEl) ?? false;
+}
+export function unmountDesktopReceiptSplit() {
+  desktopReceiptsBridge?.unmountSplit?.();
+}
 export function openRelatedDocsForDocument(documentId, title, options = {}) {
   return desktopReceiptsBridge?.openRelatedDocs?.(documentId, title, options);
 }
@@ -1078,7 +1084,24 @@ export function bootstrapReceipts(section) {
     }
     return false;
   };
-  const showList = () => {
+  let splitHost = null; // null | { hostEl: HTMLElement, key: string | null }
+  const showList = (targetPane = null) => {
+    if (splitHost && (targetPane === "split" || (targetPane === null && splitHost.key !== null && splitHost.key !== activeTabKey))) {
+      if (splitHost.key && openTabs.has(splitHost.key)) {
+        openTabs.get(splitHost.key).deactivate();
+      }
+      splitHost.key = null;
+      if (splitHost.hostEl.firstElementChild !== journal) {
+        splitHost.hostEl.replaceChildren(journal);
+      }
+      notifyTabsChanged();
+      if (stale || !loaded) load();
+      return;
+    }
+    if (splitHost && splitHost.key === null) {
+      if (stale || !loaded) load();
+      return;
+    }
     if (activeTabKey && openTabs.has(activeTabKey)) {
       openTabs.get(activeTabKey).deactivate();
     }
@@ -1089,14 +1112,29 @@ export function bootstrapReceipts(section) {
     notifyTabsChanged();
     if (stale || !loaded) load();
   };
-  const activateTab = (key) => {
+  const activateTab = (key, { forceMain = false } = {}) => {
     if (!key) {
-      showList();
+      showList(forceMain ? "main" : null);
       return;
     }
     const tab = openTabs.get(key);
     if (!tab) return;
-    if (activeTabKey && activeTabKey !== key && openTabs.has(activeTabKey)) {
+    if (splitHost && !forceMain) {
+      if (splitHost.key === key) {
+        tab.activate();
+        return;
+      }
+      if (activeTabKey !== key && splitHost.key === null) {
+        closeContextMenu();
+        closeGoodsPopover();
+        splitHost.key = key;
+        splitHost.hostEl.replaceChildren(tab.form);
+        tab.activate();
+        notifyTabsChanged();
+        return;
+      }
+    }
+    if (activeTabKey && activeTabKey !== key && (!splitHost || splitHost.key !== activeTabKey) && openTabs.has(activeTabKey)) {
       openTabs.get(activeTabKey).deactivate();
     }
     closeContextMenu();
@@ -1106,11 +1144,48 @@ export function bootstrapReceipts(section) {
     tab.activate();
     notifyTabsChanged();
   };
+  const mountSplit = (key, hostEl) => {
+    if (!hostEl) return false;
+    const normalizedKey = key ?? null;
+    if (normalizedKey !== null && !openTabs.has(normalizedKey)) return false;
+    if (splitHost && splitHost.key && splitHost.key !== normalizedKey && splitHost.key !== activeTabKey && openTabs.has(splitHost.key)) {
+      openTabs.get(splitHost.key).deactivate();
+    }
+    splitHost = { hostEl, key: normalizedKey };
+    if (normalizedKey === null) {
+      hostEl.replaceChildren(journal);
+      if (stale || !loaded) load();
+    } else {
+      const tab = openTabs.get(normalizedKey);
+      hostEl.replaceChildren(tab.form);
+      tab.activate();
+    }
+    notifyTabsChanged();
+    return true;
+  };
+  const unmountSplit = () => {
+    if (!splitHost) return;
+    const prev = splitHost;
+    splitHost = null;
+    if (prev.key && prev.key !== activeTabKey && openTabs.has(prev.key)) {
+      openTabs.get(prev.key).deactivate();
+    }
+    prev.hostEl.replaceChildren();
+    if (activeTabKey && openTabs.has(activeTabKey)) {
+      const tab = openTabs.get(activeTabKey);
+      if (section.firstElementChild !== tab.form) section.replaceChildren(tab.form);
+      tab.activate();
+    } else {
+      activeTabKey = null;
+      if (section.firstElementChild !== journal) section.replaceChildren(journal);
+    }
+    notifyTabsChanged();
+  };
   const closeTab = async (key, force = false) => {
     const tab = openTabs.get(key);
     if (!tab) return true;
     if (!force && tab.isDirty()) {
-      if (activeTabKey !== key) activateTab(key);
+      if (activeTabKey !== key && splitHost?.key !== key) activateTab(key);
       const confirmed = await dgConfirmDialog({
         title: "Несохранённые изменения",
         text: "Закрыть приходную накладную без сохранения изменений?",
@@ -1122,10 +1197,20 @@ export function bootstrapReceipts(section) {
     }
     tab.destroy();
     openTabs.delete(key);
+    if (splitHost && splitHost.key === key) {
+      splitHost.key = null;
+      splitHost.hostEl.replaceChildren();
+      if (activeTabKey !== null) {
+        splitHost.hostEl.replaceChildren(journal);
+        if (stale || !loaded) load();
+      }
+    }
     if (activeTabKey === key) {
       activeTabKey = null;
-      section.replaceChildren(journal);
-      if (stale || !loaded) load();
+      if (!splitHost || splitHost.key !== null) {
+        section.replaceChildren(journal);
+        if (stale || !loaded) load();
+      }
     }
     notifyTabsChanged();
     return true;
@@ -1137,14 +1222,16 @@ export function bootstrapReceipts(section) {
       for (const tab of openTabs.values()) {
         tabs.push(tab.getMeta());
       }
-      return { tabs, activeKey: activeTabKey };
+      return { tabs, activeKey: activeTabKey, splitKey: splitHost ? splitHost.key : undefined };
     },
     activate(key) {
-      activateTab(key);
+      activateTab(key, { forceMain: true });
     },
     close(key) {
       return closeTab(key, false);
     },
+    mountSplit,
+    unmountSplit,
     openRelatedDocs(docId, docTitle, options = {}) {
       return openRelatedDocsDialog(docId, docTitle, options);
     },

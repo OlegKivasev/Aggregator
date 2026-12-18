@@ -318,6 +318,45 @@ test("Split View renders Nomenclature side-by-side with Purchasing Reconcile, sh
     assert.equal(nomColMetrics.overlapped, false, "Nomenclature table headers must not overlap in vertical split");
     assert.ok(nomColMetrics.firstCellWidth >= 150, `Expected readable product name column width >= 150, got ${nomColMetrics.firstCellWidth}`);
 
+    // Verify sticky .nomenclature-header stays pinned at pane top: 0 when scrolling inside Split View (even with New Year garland offset)
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "new-year";
+      document.documentElement.dataset.nyGarland = "on";
+      const pane = document.getElementById("nomenclature-function");
+      const spacer = document.createElement("div");
+      spacer.id = "dw-test-scroll-spacer";
+      spacer.style.height = "1200px";
+      spacer.style.flexShrink = "0";
+      pane.append(spacer);
+      pane.scrollTop = 160;
+    });
+    const stickyMetrics = await page.evaluate(() => {
+      const pane = document.getElementById("nomenclature-function");
+      const header = pane.querySelector(".nomenclature-header");
+      return {
+        scrollTop: pane.scrollTop,
+        paneTop: pane.getBoundingClientRect().top,
+        headerTop: header.getBoundingClientRect().top,
+        computedTop: getComputedStyle(header).top,
+      };
+    });
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "split-nomenclature-scrolled-1440.png") });
+    }
+    await page.evaluate(() => {
+      const pane = document.getElementById("nomenclature-function");
+      document.getElementById("dw-test-scroll-spacer")?.remove();
+      pane.scrollTop = 0;
+      delete document.documentElement.dataset.theme;
+      delete document.documentElement.dataset.nyGarland;
+    });
+    assert.ok(stickyMetrics.scrollTop >= 120, `Expected pane to actually scroll (>= 120px), got ${stickyMetrics.scrollTop}`);
+    assert.equal(stickyMetrics.computedTop, "0px", "Sticky .nomenclature-header must use top: 0px inside Split View pane");
+    assert.ok(
+      Math.abs(stickyMetrics.headerTop - stickyMetrics.paneTop) <= 2,
+      `Expected sticky header pinned flush to pane top (${stickyMetrics.paneTop}), got ${stickyMetrics.headerTop}`,
+    );
+
     // Verify split tabs are shown SEPARATELY in the sidebar (#dw-open-split-group)
     const splitGroupTabs = await page.locator("#dw-open-split-group .dw-open-tab").evaluateAll((nodes) =>
       nodes.map((n) => ({
@@ -371,6 +410,69 @@ test("Split View renders Nomenclature side-by-side with Purchasing Reconcile, sh
     await page.locator("#dw-open-split-group .dw-open-split-group__exit").click();
     await page.waitForFunction(() => !document.querySelector(".function-content").classList.contains("dw-split-active"));
     assert.equal(await page.locator("#dw-open-split-group").count(), 0);
+
+    // 8. Split TWO NESTED tabs of Заказы поставщикам via hover popover right-click!
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="purchasing"] .dw-open-tab__main').click();
+    await page.locator("#purchasing-function .dg-reconcile-tab").waitFor({ state: "visible" });
+
+    // Hover Заказы поставщикам (2) -> popover lists "(список)" and "Сверка заказов поставщикам"
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="purchasing"]').hover();
+    await page.locator("#dw-tab-group-popover").waitFor({ state: "visible" });
+    const listPopoverRow = page.locator("#dw-tab-group-popover .dw-group-popover__row").filter({ hasText: "Заказы поставщикам (список)" });
+    await listPopoverRow.waitFor({ state: "visible" });
+
+    // Right-click nested list tab -> custom context menu opens -> "Показать рядом (вертикально)"
+    await listPopoverRow.click({ button: "right" });
+    await page.locator('#dw-tab-context-menu [data-dw-context-action="split-v"]').waitFor({ state: "visible" });
+    await page.locator('#dw-tab-context-menu [data-dw-context-action="split-v"]').click();
+
+    await page.locator(".function-content.dw-split--vertical").waitFor({ state: "visible" });
+    await page.locator("#dw-subtab-host #supplier-orders-rows tr[data-supplier-order-id]").first().waitFor({ state: "visible" });
+
+    const nestedSplitMetrics = await page.evaluate(() => {
+      const purch = document.getElementById("purchasing-function");
+      const subHost = document.getElementById("dw-subtab-host");
+      const bar = document.getElementById("dw-split-bar");
+      return {
+        purchRect: purch.getBoundingClientRect().toJSON(),
+        subRect: subHost.getBoundingClientRect().toJSON(),
+        barText: bar.textContent.trim(),
+        hasReconcile: Boolean(purch.querySelector(".dg-reconcile-tab")),
+        hasJournalRows: subHost.querySelectorAll("#supplier-orders-rows tr[data-supplier-order-id]").length,
+      };
+    });
+    assert.ok(nestedSplitMetrics.purchRect.width > 450, `Expected reconcile pane width > 450, got ${nestedSplitMetrics.purchRect.width}`);
+    assert.ok(nestedSplitMetrics.subRect.width > 450, `Expected list subtab pane width > 450, got ${nestedSplitMetrics.subRect.width}`);
+    assert.ok(nestedSplitMetrics.purchRect.right <= nestedSplitMetrics.subRect.left + 12, "Nested split panes must not overlap");
+    assert.equal(nestedSplitMetrics.hasReconcile, true, "Primary pane must show Сверка заказов поставщикам");
+    assert.ok(nestedSplitMetrics.hasJournalRows >= 1, "Secondary subtab host must render Заказы поставщикам list rows");
+    assert.match(nestedSplitMetrics.barText, /Сверка заказов поставщикам/);
+    assert.match(nestedSplitMetrics.barText, /Заказы поставщикам \(список\)/);
+
+    const nestedSidebarRows = await page.locator("#dw-open-split-group .dw-open-tab").evaluateAll((nodes) =>
+      nodes.map((n) => ({
+        title: n.querySelector(".dw-open-tab__title")?.textContent?.trim(),
+        slot: n.querySelector(".dw-open-tab__slot")?.textContent?.trim(),
+      })),
+    );
+    assert.deepEqual(nestedSidebarRows, [
+      { title: "Сверка заказов поставщикам", slot: "Слева" },
+      { title: "Заказы поставщикам (список)", slot: "Справа" },
+    ]);
+
+    if (process.env.SPLIT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SPLIT_SCREENSHOT_DIR, "split-nested-purchasing-1440.png") });
+    }
+
+    // Swap nested panes and then exit split cleanly
+    await page.locator("#dw-split-bar button[aria-label='Поменять области местами']").click();
+    const swappedNested = await page.locator("#dw-open-split-group .dw-open-tab__title").allTextContents();
+    assert.deepEqual(swappedNested, ["Заказы поставщикам (список)", "Сверка заказов поставщикам"]);
+
+    await page.locator("#dw-open-split-group .dw-open-split-group__exit").click();
+    await page.waitForFunction(() => !document.querySelector(".function-content").classList.contains("dw-split-active"));
+    assert.equal(await page.locator("#dw-subtab-host").isHidden(), true, "Subtab host must hide after exiting split");
+    await page.locator("#purchasing-function #supplier-orders-rows tr[data-supplier-order-id]").first().waitFor({ state: "visible" });
 
     assert.deepEqual(jsErrors, [], `Unexpected JS errors: ${jsErrors.join("; ")}`);
   } finally {

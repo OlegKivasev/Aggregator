@@ -264,6 +264,7 @@ export function renderCategoryRulesEditor({
       })));
       paintList();
       updateTest();
+      document.dispatchEvent(new CustomEvent("aggregator-category-rules-changed", { detail: { rules: loaded } }));
       onSaved?.(loaded);
       const missing = Number(payload?.missingCount || 0);
       showStatus(missing > 0
@@ -306,6 +307,7 @@ export function renderCategoryRulesEditor({
         body: JSON.stringify({ rules: cleaned }),
       });
       const saved = Array.isArray(payload?.rules) ? payload.rules : [];
+      document.dispatchEvent(new CustomEvent("aggregator-category-rules-changed", { detail: { rules: saved } }));
       onSaved?.(saved);
       onClose?.();
     } catch (error) {

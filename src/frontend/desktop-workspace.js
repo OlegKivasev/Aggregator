@@ -16,6 +16,8 @@ import {
   activateDesktopReceipt,
   closeDesktopReceipt,
   getDesktopReceipts,
+  mountDesktopReceiptInto,
+  unmountDesktopReceiptSplit,
 } from "./documents.js";
 import {
   activateDesktopInventory,
@@ -26,7 +28,9 @@ import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
-} from "./supplier-orders-ui.js?v=dg-supplier-11";
+  mountDesktopSupplierOrderInto,
+  unmountDesktopSupplierOrderSplit,
+} from "./supplier-orders-ui.js?v=dg-supplier-12";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
@@ -766,6 +770,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   paymentHost.id = "dw-payment-host";
   paymentHost.hidden = true;
 
+  const subtabHost = el("div", "dw-subtab-host business-document dg-ledger-section");
+  subtabHost.id = "dw-subtab-host";
+  subtabHost.hidden = true;
+
   // 3b. Split View Controls (slim pane bar + draggable resizer + drag-drop zone overlay)
   const splitBar = el("div", "dw-split-bar");
   splitBar.id = "dw-split-bar";
@@ -795,7 +803,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     splitDropOverlay.append(target);
   }
 
-  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost, orderHost, paymentHost);
+  functionContent.prepend(splitBar, splitResizer, homeView, productCardHost, orderHost, paymentHost, subtabHost);
   document.body.append(splitDropOverlay);
 
   // 4. Section Flyout Panel (1C-style — opens for the clicked static section: Продажи / Закупки / Склад / Работы / Подбор / Персонал)
@@ -949,12 +957,69 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     };
   }
 
+  function samePaneRef(a, b) {
+    if (!a || !b || a.kind !== b.kind) return false;
+    if (a.kind === "subtab") return a.fnKey === b.fnKey && (a.subKey ?? null) === (b.subKey ?? null);
+    return a.key === b.key;
+  }
+
+  function normalizePaneRef(pane) {
+    if (!pane) return null;
+    if (pane.kind === "function" && pane.key === "purchasing" && supplierOrderState.tabs.length) {
+      return { kind: "subtab", fnKey: "purchasing", subKey: supplierOrderState.activeKey ?? null };
+    }
+    if (pane.kind === "function" && pane.key === "receipts" && receiptState.tabs.length) {
+      return { kind: "subtab", fnKey: "receipts", subKey: receiptState.activeKey ?? null };
+    }
+    return { ...pane };
+  }
+
+  function canSplitPanes(rawA, rawB) {
+    const a = normalizePaneRef(rawA);
+    const b = normalizePaneRef(rawB);
+    if (!a || !b || samePaneRef(a, b)) return false;
+    if (a.kind === "card" && b.kind === "card") return false;
+    if (a.kind === "order" && b.kind === "order") return false;
+    if (a.kind === "function" && b.kind === "function" && baseFunctionKey(a.key) === baseFunctionKey(b.key)) return false;
+    return true;
+  }
+
+  function isPaneForFunction(pane, fnKey) {
+    if (!pane || !fnKey) return false;
+    if (pane.kind === "function") return pane.key === fnKey;
+    if (pane.kind === "subtab") return pane.fnKey === fnKey;
+    return false;
+  }
+
+  function paneBaseFunctionKey(pane) {
+    if (!pane) return null;
+    if (pane.kind === "subtab") return pane.fnKey;
+    if (pane.kind === "function") return baseFunctionKey(pane.key);
+    return null;
+  }
+
   function getPaneElement(pane) {
     if (!pane) return null;
     if (pane.kind === "card") return productCardHost;
     if (pane.kind === "order") return orderHost;
+    if (pane.kind === "subtab") {
+      if (pane.useSubtabHost) return subtabHost;
+      const meta = FUNCTION_META[pane.fnKey];
+      return meta ? document.getElementById(meta.sectionId) : null;
+    }
     const meta = FUNCTION_META[pane.key];
     return meta ? document.getElementById(meta.sectionId) : null;
+  }
+
+  function getPaneIcon(pane) {
+    if (!pane) return "document";
+    if (pane.kind === "card") return "card";
+    if (pane.kind === "order") return "document";
+    if (pane.kind === "subtab") {
+      if (pane.subKey === null) return FUNCTION_META[pane.fnKey]?.icon || "document";
+      return "document";
+    }
+    return getTabDisplay(pane.key).icon;
   }
 
   function getPaneTitle(pane) {
@@ -966,6 +1031,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (pane.kind === "order") {
       const ord = repairOrders.find((o) => o.key === pane.key);
       return ord ? ord.fullTitle : "Заказ-наряд";
+    }
+    if (pane.kind === "subtab") {
+      if (pane.fnKey === "purchasing") {
+        if (!pane.subKey) return "Заказы поставщикам (список)";
+        const sub = supplierOrderState.tabs.find((t) => t.key === pane.subKey);
+        return sub?.title || "Заказ поставщику";
+      }
+      if (pane.fnKey === "receipts") {
+        if (!pane.subKey) return "Приходные накладные (список)";
+        const sub = receiptState.tabs.find((t) => t.key === pane.subKey);
+        return sub?.fullTitle || sub?.title || "Приходная накладная";
+      }
+      return getTabDisplay(pane.fnKey).title;
     }
     if (pane.kind === "function") {
       if (pane.key === "purchasing" && supplierOrderState.activeKey) {
@@ -985,13 +1063,29 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function getCurrentPaneRef() {
+    if (splitState) return splitState.primary;
     if (activeView === "card" && activeCardKey) return { kind: "card", key: activeCardKey };
     if (activeView === "order" && activeOrderKey) return { kind: "order", key: activeOrderKey };
-    if (activeView === "function" && activeFunctionKey) return { kind: "function", key: activeFunctionKey };
+    if (activeView === "function" && activeFunctionKey) {
+      if (activeFunctionKey === "purchasing" && supplierOrderState.tabs.length) {
+        return { kind: "subtab", fnKey: "purchasing", subKey: supplierOrderState.activeKey ?? null };
+      }
+      if (activeFunctionKey === "receipts" && receiptState.tabs.length) {
+        return { kind: "subtab", fnKey: "receipts", subKey: receiptState.activeKey ?? null };
+      }
+      return { kind: "function", key: activeFunctionKey };
+    }
     return null;
   }
 
-  function clearSplitPaneAttributes() {
+  function unmountSubtabSplitHost() {
+    unmountDesktopSupplierOrderSplit();
+    unmountDesktopReceiptSplit();
+    subtabHost.replaceChildren();
+    subtabHost.hidden = true;
+  }
+
+  function clearSplitPaneAttributes({ preserveSubtabHost = false } = {}) {
     for (const node of functionContent.querySelectorAll("[data-dw-pane]")) {
       delete node.dataset.dwPane;
     }
@@ -1000,6 +1094,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     functionContent.style.removeProperty("--dw-split-b");
     splitBar.hidden = true;
     splitResizer.hidden = true;
+    if (!preserveSubtabHost) {
+      unmountSubtabSplitHost();
+    }
   }
 
   function renderSplitBar() {
@@ -1072,7 +1169,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     homeView.hidden = true;
     productCardHost.hidden = true;
     orderHost.hidden = true;
-    clearSplitPaneAttributes();
+    if (elA !== subtabHost && elB !== subtabHost) {
+      subtabHost.hidden = true;
+    }
+    clearSplitPaneAttributes({ preserveSubtabHost: elA === subtabHost || elB === subtabHost });
 
     elA.hidden = false;
     elB.hidden = false;
@@ -1089,8 +1189,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     // Keep BOTH visible function panes active after unhiding so secondary panes (e.g. Nomenclature) load and stay interactive.
     const visibleFnKeys = [];
     for (const pane of [splitState.primary, splitState.secondary]) {
-      if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
-        visibleFnKeys.push(baseFunctionKey(pane.key));
+      const baseFn = paneBaseFunctionKey(pane);
+      if (baseFn && isFunctionAllowed(baseFn)) {
+        visibleFnKeys.push(baseFn);
       }
     }
     if (typeof syncVisibleFunctions === "function") {
@@ -1101,17 +1202,38 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     syncTopbarTitle();
   }
 
-  function enterSplit(direction, primaryPane, secondaryPane) {
-    if (!activeMode || !primaryPane || !secondaryPane) return;
-    if (primaryPane.kind === secondaryPane.kind && primaryPane.key === secondaryPane.key) return;
+  function enterSplit(direction, rawPrimaryPane, rawSecondaryPane) {
+    if (!activeMode || !rawPrimaryPane || !rawSecondaryPane) return;
+    const primaryPane = { ...normalizePaneRef(rawPrimaryPane), useSubtabHost: false };
+    const secondaryPane = { ...normalizePaneRef(rawSecondaryPane), useSubtabHost: false };
+    if (!canSplitPanes(primaryPane, secondaryPane)) return;
     closeFlyout();
     hideGroupPopover();
     closeContextMenu();
+    unmountSubtabSplitHost();
+
+    // If splitting two sub-tabs from the SAME section (e.g. "Сверка заказов поставщикам" + "Заказы поставщикам (список)"),
+    // mount the secondary pane into the dedicated #dw-subtab-host so both subtrees live simultaneously in the DOM!
+    const sameSubtabSection = primaryPane.kind === "subtab"
+      && secondaryPane.kind === "subtab"
+      && primaryPane.fnKey === secondaryPane.fnKey;
+    if (sameSubtabSection) {
+      secondaryPane.useSubtabHost = true;
+    }
 
     splitSyncing = true;
     try {
-      for (const pane of [secondaryPane, primaryPane]) {
-        if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
+      for (const pane of [primaryPane, secondaryPane]) {
+        if (pane.kind === "subtab" && isFunctionAllowed(pane.fnKey)) {
+          if (!openFunctions.includes(pane.fnKey)) openFunctions.push(pane.fnKey);
+          if (pane.useSubtabHost) {
+            if (pane.fnKey === "purchasing") mountDesktopSupplierOrderInto(pane.subKey ?? null, subtabHost);
+            else if (pane.fnKey === "receipts") mountDesktopReceiptInto(pane.subKey ?? null, subtabHost);
+          } else {
+            if (pane.fnKey === "purchasing") activateDesktopSupplierOrder(pane.subKey ?? null);
+            else if (pane.fnKey === "receipts") activateDesktopReceipt(pane.subKey ?? null);
+          }
+        } else if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
           if (!openFunctions.includes(pane.key)) openFunctions.push(pane.key);
           if (typeof syncVisibleFunctions !== "function") {
             activateFunction(baseFunctionKey(pane.key));
@@ -1124,7 +1246,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
       }
       splitState = { direction, primary: primaryPane, secondary: secondaryPane, ratio: 0.5 };
-      if (primaryPane.kind === "function") {
+      if (primaryPane.kind === "subtab") {
+        activeView = "function";
+        activeFunctionKey = primaryPane.fnKey;
+        lastFunctionKey = primaryPane.fnKey;
+      } else if (primaryPane.kind === "function") {
         activeView = "function";
         activeFunctionKey = primaryPane.key;
         lastFunctionKey = primaryPane.key;
@@ -1148,7 +1274,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const target = focusPane || splitState.primary;
     splitState = null;
     clearSplitPaneAttributes();
-    if (target?.kind === "card" && productCards.some((c) => c.key === target.key)) {
+    if (target?.kind === "subtab" && isFunctionAllowed(target.fnKey)) {
+      focusFunctionTab(target.fnKey, { pushHistory: false });
+      if (target.fnKey === "purchasing") activateDesktopSupplierOrder(target.subKey ?? null);
+      else if (target.fnKey === "receipts") activateDesktopReceipt(target.subKey ?? null);
+    } else if (target?.kind === "card" && productCards.some((c) => c.key === target.key)) {
       focusCardTab(target.key, { pushHistory: false });
     } else if (target?.kind === "order" && repairOrders.some((o) => o.key === target.key)) {
       focusOrderTab(target.key, { pushHistory: false });
@@ -1303,6 +1433,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (functionKey === "nomenclature") {
       items.push({
         kind: "list",
+        paneRef: { kind: "function", key: "nomenclature" },
         title: "Номенклатура (список)",
         subtitle: display.tag || "Справочник товаров и остатки",
         icon: "warehouse",
@@ -1313,6 +1444,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         items.push({
           kind: "card",
           cardKey: card.key,
+          paneRef: { kind: "card", key: card.key },
           title: card.title,
           subtitle: card.badge?.text || card.subtitle || "Карточка номенклатуры",
           icon: "card",
@@ -1329,6 +1461,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (repairOrders.length) {
         items.push({
           kind: "list",
+          paneRef: { kind: "function", key: "repairs" },
           title: "Заказ-наряды (список)",
           subtitle: "Активные, заказы покупателя, архив",
           icon: "works",
@@ -1339,6 +1472,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           items.push({
             kind: "order",
             orderKey: ord.key,
+            paneRef: { kind: "order", key: ord.key },
             title: ord.title,
             subtitle: ord.isDirty
               ? `Не сохранено · ${ord.subtitle || ord.number}`
@@ -1358,6 +1492,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (receiptState.tabs.length) {
         items.push({
           kind: "list",
+          paneRef: { kind: "subtab", fnKey: "receipts", subKey: null },
           title: "Приходные накладные (список)",
           subtitle: "Журнал поступлений из 1С",
           icon: "purchasing",
@@ -1370,6 +1505,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         for (const tab of receiptState.tabs) {
           items.push({
             kind: "sub",
+            paneRef: { kind: "subtab", fnKey: "receipts", subKey: tab.key },
             title: tab.title,
             subtitle: tab.isDirty ? `Не сохранено · ${tab.subtitle}` : tab.subtitle,
             icon: "document",
@@ -1422,6 +1558,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (supplierOrderState.tabs.length) {
         items.push({
           kind: "list",
+          paneRef: { kind: "subtab", fnKey: "purchasing", subKey: null },
           title: "Заказы поставщикам (список)",
           subtitle: "Журнал заказов поставщикам 1С",
           icon: "purchasing",
@@ -1434,6 +1571,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         for (const tab of supplierOrderState.tabs) {
           items.push({
             kind: "sub",
+            paneRef: { kind: "subtab", fnKey: "purchasing", subKey: tab.key },
             title: tab.title,
             subtitle: tab.subtitle || (tab.isDirty ? "Не сохранено" : (tab.posted ? "Проведён" : "Черновик")),
             icon: "document",
@@ -1634,6 +1772,21 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         hideGroupPopover();
         item.onSelect();
       });
+      if (item.paneRef) {
+        row.dataset.dwGroupPaneKind = item.paneRef.kind;
+        if (item.paneRef.kind === "subtab") {
+          row.dataset.dwGroupFnKey = item.paneRef.fnKey;
+          row.dataset.dwGroupSubKey = item.paneRef.subKey ?? "";
+        } else if (item.paneRef.key) {
+          row.dataset.dwGroupPaneKey = item.paneRef.key;
+        }
+        row.addEventListener("contextmenu", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          hideGroupPopover();
+          openContextMenu(item.paneRef, event.clientX, event.clientY, item);
+        });
+      }
       row.append(btn);
 
       if (typeof item.onClose === "function") {
@@ -1684,22 +1837,78 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderedKeys.push("repairs");
     }
 
-    const splitFnSlot = (fnKey) => {
-      if (!splitState) return null;
-      const matchesPane = (pane) => (
-        (pane.kind === "function" && pane.key === fnKey)
-        || (fnKey === "nomenclature" && pane.kind === "card")
-        || (fnKey === "repairs" && pane.kind === "order")
-      );
-      if (matchesPane(splitState.primary)) return "primary";
-      if (matchesPane(splitState.secondary)) return "secondary";
-      return null;
-    };
-
     const splitSlotLabel = (slot) => {
       if (!splitState || !slot) return "";
       if (splitState.direction === "vertical") return slot === "primary" ? "Слева" : "Справа";
       return slot === "primary" ? "Сверху" : "Снизу";
+    };
+
+    const buildSplitPaneRow = (pane, slot) => {
+      if (pane.kind === "function") {
+        return buildFunctionTabRow(pane.key, slot);
+      }
+      const title = getPaneTitle(pane);
+      let subtitleText = "";
+      let hasDraft = false;
+      if (pane.kind === "subtab") {
+        subtitleText = FUNCTION_META[pane.fnKey]?.title || "";
+        if (pane.subKey) {
+          const tabs = pane.fnKey === "purchasing" ? supplierOrderState.tabs : receiptState.tabs;
+          const sub = tabs.find((t) => t.key === pane.subKey);
+          if (sub?.isDirty) hasDraft = true;
+        }
+      } else if (pane.kind === "card") {
+        const card = productCards.find((c) => c.key === pane.key);
+        subtitleText = card?.subtitle || "Номенклатура";
+        hasDraft = Boolean(card?.hasDraft);
+      } else if (pane.kind === "order") {
+        const ord = repairOrders.find((o) => o.key === pane.key);
+        subtitleText = ord?.subtitle || "Заказ-наряды";
+        hasDraft = Boolean(ord?.isDirty);
+      }
+
+      const row = el("div", `dw-open-tab is-active is-split-pane${hasDraft ? " has-draft" : ""}`);
+      row.dataset.dwTabKind = pane.kind;
+      row.dataset.dwSplitSlot = slot;
+      if (pane.kind === "subtab") {
+        row.dataset.dwTabKey = pane.fnKey;
+        row.dataset.dwSubKey = pane.subKey ?? "";
+      } else if (pane.kind === "card") {
+        row.dataset.dwCardKey = pane.key;
+        row.dataset.dwTabKey = "nomenclature";
+      } else if (pane.kind === "order") {
+        row.dataset.dwOrderKey = pane.key;
+        row.dataset.dwTabKey = "repairs";
+      }
+      row.setAttribute("role", "tab");
+      row.setAttribute("aria-selected", "true");
+
+      const mainBtn = el("button", "dw-open-tab__main");
+      mainBtn.type = "button";
+      mainBtn.title = subtitleText ? `${title} — ${subtitleText}` : title;
+      mainBtn.dataset.dwTooltip = mainBtn.title;
+      mainBtn.append(createIcon(getPaneIcon(pane), "dw-open-tab__icon"));
+
+      const textCol = el("span", "dw-open-tab__text");
+      const titleLine = el("span", "dw-open-tab__title-line");
+      titleLine.append(
+        el("span", "dw-open-tab__title", title),
+        el("span", "dw-open-tab__slot", splitSlotLabel(slot)),
+      );
+      textCol.append(titleLine);
+      if (subtitleText) {
+        textCol.append(el("span", `dw-open-tab__sub${hasDraft ? " is-draft" : ""}`, subtitleText));
+      }
+      mainBtn.append(textCol);
+
+      const closeBtn = el("button", "dw-open-tab__close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", `Закрыть «${title}»`);
+      closeBtn.title = pane.kind === "subtab" && !pane.subKey ? "Убрать из разделения" : "Закрыть вкладку (СКМ)";
+      closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
+
+      row.append(mainBtn, closeBtn);
+      return row;
     };
 
     const buildFunctionTabRow = (key, splitSlot = null) => {
@@ -1826,15 +2035,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     };
 
     const allowedRenderedKeys = renderedKeys.filter((key) => isFunctionAllowed(key));
-    const splitPrimaryKey = splitState
-      ? (allowedRenderedKeys.find((k) => splitFnSlot(k) === "primary") || null)
-      : null;
-    const splitSecondaryKey = splitState
-      ? (allowedRenderedKeys.find((k) => splitFnSlot(k) === "secondary" && k !== splitPrimaryKey) || null)
-      : null;
-    const splitKeysSet = new Set([splitPrimaryKey, splitSecondaryKey].filter(Boolean));
+    const suppressedSplitFnKey = (pane) => {
+      if (!pane) return null;
+      if (pane.kind === "function") return pane.key;
+      if (pane.kind === "subtab") return pane.fnKey;
+      if (pane.kind === "card") return "nomenclature";
+      if (pane.kind === "order") return "repairs";
+      return null;
+    };
+    const splitKeysSet = splitState
+      ? new Set([suppressedSplitFnKey(splitState.primary), suppressedSplitFnKey(splitState.secondary)].filter(Boolean))
+      : new Set();
 
-    if (splitState && splitPrimaryKey && splitSecondaryKey) {
+    if (splitState) {
       const splitGroup = el("div", "dw-open-split-group");
       splitGroup.id = "dw-open-split-group";
       splitGroup.setAttribute("aria-label", "Вкладки рядом");
@@ -1856,12 +2069,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
       splitGroup.append(
         groupHead,
-        buildFunctionTabRow(splitPrimaryKey, "primary"),
-        buildFunctionTabRow(splitSecondaryKey, "secondary"),
+        buildSplitPaneRow(splitState.primary, "primary"),
+        buildSplitPaneRow(splitState.secondary, "secondary"),
       );
       fragment.append(splitGroup);
 
-      if (allowedRenderedKeys.length > splitKeysSet.size) {
+      const remainingNonSplit = allowedRenderedKeys.filter((key) => !splitKeysSet.has(key));
+      if (remainingNonSplit.length > 0) {
         fragment.append(el("div", "dw-open-tabs-sep"));
       }
     }
@@ -2001,8 +2215,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null } = {}) {
     if (!FUNCTION_META[functionKey] || !isFunctionAllowed(functionKey)) return;
     if (splitState && !splitSyncing) {
-      const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === functionKey)
-        || (splitState.secondary.kind === "function" && splitState.secondary.key === functionKey);
+      const inSplit = isPaneForFunction(splitState.primary, functionKey)
+        || isPaneForFunction(splitState.secondary, functionKey);
       if (!inSplit) {
         splitState = null;
         clearSplitPaneAttributes();
@@ -2179,51 +2393,58 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function closeFunctionTab(functionKey) {
     hideGroupPopover();
     if (splitState) {
-      const isPrimary = splitState.primary.kind === "function" && splitState.primary.key === functionKey;
-      const isSecondary = splitState.secondary.kind === "function" && splitState.secondary.key === functionKey;
-      if (isPrimary || isSecondary) {
+      const isPrimary = isPaneForFunction(splitState.primary, functionKey);
+      const isSecondary = isPaneForFunction(splitState.secondary, functionKey);
+      if (isPrimary && isSecondary) {
+        splitState = null;
+        clearSplitPaneAttributes();
+      } else if (isPrimary || isSecondary) {
         const survivor = isPrimary ? splitState.secondary : splitState.primary;
         splitState = null;
         clearSplitPaneAttributes();
         if (functionKey === "receipts" && receiptState.tabs.length) {
-      void (async () => {
-        for (const tab of [...receiptState.tabs]) {
-          const closed = await closeDesktopReceipt(tab.key);
-          if (!closed) return;
+          void (async () => {
+            for (const tab of [...receiptState.tabs]) {
+              const closed = await closeDesktopReceipt(tab.key);
+              if (!closed) return;
+            }
+            receiptState = getDesktopReceipts();
+            if (receiptState.tabs.length === 0) closeFunctionTab("receipts");
+          })();
+          return;
         }
-        receiptState = getDesktopReceipts();
-        if (receiptState.tabs.length === 0) closeFunctionTab("receipts");
-      })();
-      return;
-    }
-    if (functionKey === "inventory" && inventoryState.tabs.length) {
-      void (async () => {
-        for (const tab of [...inventoryState.tabs]) {
-          const closed = await closeDesktopInventory(tab.key);
-          if (!closed) return;
+        if (functionKey === "inventory" && inventoryState.tabs.length) {
+          void (async () => {
+            for (const tab of [...inventoryState.tabs]) {
+              const closed = await closeDesktopInventory(tab.key);
+              if (!closed) return;
+            }
+            inventoryState = getDesktopInventories();
+            if (inventoryState.tabs.length === 0) closeFunctionTab("inventory");
+          })();
+          return;
         }
-        inventoryState = getDesktopInventories();
-        if (inventoryState.tabs.length === 0) closeFunctionTab("inventory");
-      })();
-      return;
-    }
-    if (functionKey === "purchasing" && supplierOrderState.tabs.length) {
-      void (async () => {
-        for (const tab of [...supplierOrderState.tabs]) {
-          const closed = await closeDesktopSupplierOrder(tab.key);
-          if (!closed) return;
+        if (functionKey === "purchasing" && supplierOrderState.tabs.length) {
+          void (async () => {
+            for (const tab of [...supplierOrderState.tabs]) {
+              const closed = await closeDesktopSupplierOrder(tab.key);
+              if (!closed) return;
+            }
+            supplierOrderState = getDesktopSupplierOrders();
+            if (supplierOrderState.tabs.length === 0) closeFunctionTab("purchasing");
+          })();
+          return;
         }
-        supplierOrderState = getDesktopSupplierOrders();
-        if (supplierOrderState.tabs.length === 0) closeFunctionTab("purchasing");
-      })();
-      return;
-    }
-    const idx = openFunctions.indexOf(functionKey);
+        const idx = openFunctions.indexOf(functionKey);
         if (idx >= 0) openFunctions.splice(idx, 1);
         persistState();
         if (survivor.kind === "card") focusCardTab(survivor.key);
         else if (survivor.kind === "order") focusOrderTab(survivor.key);
-        else focusFunctionTab(survivor.key);
+        else if (survivor.kind === "subtab") {
+          focusFunctionTab(survivor.fnKey);
+          if (survivor.fnKey === "purchasing") activateDesktopSupplierOrder(survivor.subKey ?? null);
+          else if (survivor.fnKey === "receipts") activateDesktopReceipt(survivor.subKey ?? null);
+        } else focusFunctionTab(survivor.key);
         return;
       }
     }
@@ -2293,6 +2514,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function closeCardTab(cardKey) {
+    if (splitState && ((splitState.primary.kind === "card" && splitState.primary.key === cardKey)
+      || (splitState.secondary.kind === "card" && splitState.secondary.key === cardKey))) {
+      const survivor = splitState.primary.kind === "card" && splitState.primary.key === cardKey
+        ? splitState.secondary
+        : splitState.primary;
+      closeDesktopProductCard(cardKey);
+      exitSplit(survivor);
+      return;
+    }
     const wasActive = activeView === "card" && activeCardKey === cardKey;
     closeDesktopProductCard(cardKey);
     if (wasActive) {
@@ -3272,19 +3502,28 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (target.kind === "function") {
       const favId = `fn:${target.key}`;
       actions.push({ id: "fav", label: favorites.has(favId) ? "Убрать из избранного" : "Добавить в избранное", disabled: false });
-      const curPane = getCurrentPaneRef();
-      const canSplit = Boolean(curPane && !(curPane.kind === "function" && curPane.key === target.key));
       actions.push({ id: "sep" });
+    }
+    if (target.kind === "function" || target.kind === "subtab" || target.kind === "card" || target.kind === "order") {
+      const curPane = getCurrentPaneRef();
+      const canSplit = canSplitPanes(curPane, target);
       actions.push({ id: "split-v", label: "Показать рядом (вертикально)", disabled: !canSplit });
       actions.push({ id: "split-h", label: "Показать снизу (горизонтально)", disabled: !canSplit });
       if (splitState) actions.push({ id: "split-exit", label: "Убрать разделение экрана", disabled: false });
       actions.push({ id: "sep" });
     }
-    actions.push(
-      { id: "close", label: "Закрыть вкладку", disabled: false },
-      { id: "close-others", label: "Закрыть другие", disabled: totalCount <= 1 },
-      { id: "close-all", label: "Закрыть все", disabled: totalCount === 0 },
-    );
+    if (target.kind === "subtab") {
+      if (target.subKey) {
+        actions.push({ id: "close", label: "Закрыть вкладку", disabled: false });
+      }
+    } else {
+      actions.push(
+        { id: "close", label: "Закрыть вкладку", disabled: false },
+        { id: "close-others", label: "Закрыть другие", disabled: totalCount <= 1 },
+        { id: "close-all", label: "Закрыть все", disabled: totalCount === 0 },
+      );
+    }
+    if (actions.length && actions[actions.length - 1].id === "sep") actions.pop();
 
     const fragment = document.createDocumentFragment();
     for (const act of actions) {
@@ -3655,6 +3894,34 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       else focusCardTab(cardKey);
       return;
     }
+    if (row.dataset.dwTabKind === "order") {
+      const orderKey = row.dataset.dwOrderKey;
+      if (!orderKey) return;
+      if (closeBtn) closeOrderTab(orderKey);
+      else focusOrderTab(orderKey);
+      return;
+    }
+    if (row.dataset.dwTabKind === "subtab") {
+      const fnKey = row.dataset.dwTabKey;
+      const subKey = row.dataset.dwSubKey || null;
+      if (!fnKey) return;
+      if (closeBtn) {
+        if (subKey) {
+          if (fnKey === "purchasing") { void closeDesktopSupplierOrder(subKey); }
+          else if (fnKey === "receipts") { void closeDesktopReceipt(subKey); }
+        } else if (splitState) {
+          const survivor = row.dataset.dwSplitSlot === "primary" ? splitState.secondary : splitState.primary;
+          exitSplit(survivor);
+        } else {
+          closeFunctionTab(fnKey);
+        }
+      } else if (!splitState) {
+        focusFunctionTab(fnKey);
+        if (fnKey === "purchasing") activateDesktopSupplierOrder(subKey);
+        else if (fnKey === "receipts") activateDesktopReceipt(subKey);
+      }
+      return;
+    }
     if (row.dataset.dwTabKind === "payment") {
       const payKey = row.dataset.dwPaymentKey;
       if (!payKey) return;
@@ -3671,7 +3938,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   // Hover on grouped Open Tab -> show hover-stack popover (list first, then opened docs/cards!)
   openTabsList.addEventListener("pointerover", (event) => {
-    const row = event.target.closest(".dw-open-tab[data-dw-tab-kind='function']");
+    const row = event.target.closest(".dw-open-tab[data-dw-tab-key]");
     if (!row?.dataset.dwTabKey) return;
     if (hoveredGroupKey === row.dataset.dwTabKey && !groupPopover.hidden) {
       if (groupHideTimer !== null) { window.clearTimeout(groupHideTimer); groupHideTimer = null; }
@@ -3712,7 +3979,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (!row) return;
     event.preventDefault();
     if (row.dataset.dwTabKind === "card" && row.dataset.dwCardKey) closeCardTab(row.dataset.dwCardKey);
-    else if (row.dataset.dwTabKind === "payment" && row.dataset.dwPaymentKey) { void closePaymentTab(row.dataset.dwPaymentKey); }
+    else if (row.dataset.dwTabKind === "order" && row.dataset.dwOrderKey) closeOrderTab(row.dataset.dwOrderKey);
+    else if (row.dataset.dwTabKind === "subtab" && row.dataset.dwTabKey) {
+      const subKey = row.dataset.dwSubKey || null;
+      if (subKey) {
+        if (row.dataset.dwTabKey === "purchasing") { void closeDesktopSupplierOrder(subKey); }
+        else if (row.dataset.dwTabKey === "receipts") { void closeDesktopReceipt(subKey); }
+      } else if (splitState) {
+        const survivor = row.dataset.dwSplitSlot === "primary" ? splitState.secondary : splitState.primary;
+        exitSplit(survivor);
+      }
+    } else if (row.dataset.dwTabKind === "payment" && row.dataset.dwPaymentKey) { void closePaymentTab(row.dataset.dwPaymentKey); }
     else if (row.dataset.dwTabKey) closeFunctionTab(row.dataset.dwTabKey);
   });
 
@@ -3723,6 +4000,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     event.preventDefault();
     if (row.dataset.dwTabKind === "card" && row.dataset.dwCardKey) {
       openContextMenu({ kind: "card", key: row.dataset.dwCardKey }, event.clientX, event.clientY);
+    } else if (row.dataset.dwTabKind === "order" && row.dataset.dwOrderKey) {
+      openContextMenu({ kind: "order", key: row.dataset.dwOrderKey }, event.clientX, event.clientY);
+    } else if (row.dataset.dwTabKind === "subtab" && row.dataset.dwTabKey) {
+      openContextMenu({ kind: "subtab", fnKey: row.dataset.dwTabKey, subKey: row.dataset.dwSubKey || null }, event.clientX, event.clientY);
     } else if (row.dataset.dwTabKey) {
       openContextMenu({ kind: "function", key: row.dataset.dwTabKey }, event.clientX, event.clientY);
     }
@@ -3839,16 +4120,22 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const action = btn.dataset.dwContextAction;
     closeContextMenu();
     if (action === "fav" && target.kind === "function") toggleFavorite(`fn:${target.key}`);
-    else if (action === "split-v" && target.kind === "function") {
+    else if (action === "split-v") {
       const curPane = getCurrentPaneRef();
-      if (curPane) enterSplit("vertical", curPane, { kind: "function", key: target.key });
-    } else if (action === "split-h" && target.kind === "function") {
+      if (curPane && canSplitPanes(curPane, target)) enterSplit("vertical", curPane, target);
+    } else if (action === "split-h") {
       const curPane = getCurrentPaneRef();
-      if (curPane) enterSplit("horizontal", curPane, { kind: "function", key: target.key });
+      if (curPane && canSplitPanes(curPane, target)) enterSplit("horizontal", curPane, target);
     } else if (action === "split-exit") exitSplit();
     else if (action === "close") {
       if (target.kind === "card") closeCardTab(target.key);
-      else closeFunctionTab(target.key);
+      else if (target.kind === "order") closeOrderTab(target.key);
+      else if (target.kind === "subtab") {
+        if (target.subKey) {
+          if (target.fnKey === "purchasing") { void closeDesktopSupplierOrder(target.subKey); }
+          else if (target.fnKey === "receipts") { void closeDesktopReceipt(target.subKey); }
+        }
+      } else closeFunctionTab(target.key);
     } else if (action === "close-others") closeOtherTabs(target);
     else if (action === "close-all") closeAllTabs();
   });
@@ -4000,10 +4287,23 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (!homeView.hidden) renderHomeView();
   };
 
+  function syncSubtabSplitState(fnKey, state) {
+    if (!splitState || splitSyncing) return;
+    for (const pane of [splitState.primary, splitState.secondary]) {
+      if (pane.kind === "subtab" && pane.fnKey === fnKey) {
+        pane.subKey = pane.useSubtabHost ? (state.splitKey ?? null) : (state.activeKey ?? null);
+      }
+    }
+    if (samePaneRef(splitState.primary, splitState.secondary)) {
+      exitSplit(splitState.primary);
+    }
+  }
+
   document.addEventListener("aggregator-auth-ready", hydrateUserState);
   document.addEventListener("dw-receipts-changed", () => {
     receiptState = getDesktopReceipts();
     if (activeMode) {
+      syncSubtabSplitState("receipts", receiptState);
       if (splitState) renderSplitBar();
       renderOpenTabs();
       if (!groupPopover.hidden && hoveredGroupKey === "receipts") {
@@ -4028,6 +4328,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   document.addEventListener("dw-supplier-orders-changed", () => {
     supplierOrderState = getDesktopSupplierOrders();
     if (activeMode) {
+      syncSubtabSplitState("purchasing", supplierOrderState);
       if (splitState) renderSplitBar();
       renderOpenTabs();
       if (!groupPopover.hidden && hoveredGroupKey === "purchasing") {
@@ -4109,8 +4410,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
       }
       if (splitState) {
-        const inSplit = (splitState.primary.kind === "function" && splitState.primary.key === effectiveName)
-          || (splitState.secondary.kind === "function" && splitState.secondary.key === effectiveName);
+        const inSplit = isPaneForFunction(splitState.primary, effectiveName)
+          || isPaneForFunction(splitState.secondary, effectiveName);
         if (inSplit) {
           syncSplitDom();
           return;
