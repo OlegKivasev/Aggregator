@@ -156,7 +156,7 @@ function canDirectImportToSupplierOrder() {
 }
 
 async function openDirectSupplierOrderImport(payloads, onDone) {
-  const { openImportFromAggregatorDialog } = await import("./supplier-order-tools.js?v=dg-so-direct-1");
+  const { openImportFromAggregatorDialog } = await import("./supplier-order-tools.js?v=dg-so-5");
   openImportFromAggregatorDialog({
     initialOrders: payloads,
     onImported: onDone,

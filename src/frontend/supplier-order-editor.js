@@ -92,6 +92,18 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
       onSelect(item);
       return;
     }
+    if (key === "customerOrderId" && item.orderKind === "newWorkOrder") {
+      model.customerOrderId = "";
+      model.customerOrder = item.name;
+      model.newWorkOrder = { partyId: item.id, contractId: item.contractId || "" };
+      syncRequired();
+      onPicked?.(item, el);
+      wrap.dispatchEvent(new Event("change", { bubbles: true }));
+      return;
+    }
+    if (key === "customerOrderId") {
+      model.newWorkOrder = null;
+    }
     model[key] = item.id;
     model[nameKey] = item.name;
     syncRequired();
@@ -119,7 +131,7 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
         operation: "lookup",
         field: key === "customerOrderId" ? "supplierOrderId" : key,
         partyId: model.partyId || "",
-        query: !onSelect && model[key] ? "" : typedQuery,
+        query: !onSelect && (model[key] || (key === "customerOrderId" && model.newWorkOrder)) ? "" : typedQuery,
         date: model.date || localDate(),
         barcode: scan,
       }, ctrl.signal);
@@ -141,6 +153,18 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
             item.stock > 0 ? "dg-picker-option__stock is-in" : "dg-picker-option__stock is-out",
           );
           btn.append(main, stockBadge);
+          btn.onclick = () => choose(item);
+          return btn;
+        }
+        if (key === "customerOrderId" && item.orderKind === "newWorkOrder") {
+          const btn = node("button", undefined, "btn dg-picker-option dg-picker-option--new-wo");
+          btn.type = "button";
+          const main = node("span", undefined, "dg-picker-option__main");
+          main.append(
+            node("span", item.name, "dg-picker-option__name"),
+            node("span", "Будет создан новый заказ-наряд автоматически", "dg-picker-option__meta"),
+          );
+          btn.append(main, node("span", "+ Новый З-Н", "dg-picker-new-wo-badge"));
           btn.onclick = () => choose(item);
           return btn;
         }
@@ -181,6 +205,7 @@ function createLookupPicker({ model, key, required = false, placeholder, onSelec
     if (!onSelect) {
       model[key] = "";
       model[nameKey] = "";
+      if (key === "customerOrderId") model.newWorkOrder = null;
       syncRequired();
       onPicked?.(null, el);
       el.setCustomValidity(el.value ? "Выберите значение из списка" : "");
@@ -276,6 +301,7 @@ export function createSupplierOrderTab({
     customerOrderId: initialOrder?.customerOrderId || "",
     customerOrder: initialOrder?.buyer || "",
     customerOrderKind: initialOrder?.customerOrderKind || "",
+    newWorkOrder: null,
     organizationId: initialOrder?.organizationId || newTemplate?.organizationId || "",
     organization: initialOrder?.organization || newTemplate?.organization || "",
     warehouseId: initialOrder?.warehouseId || newTemplate?.warehouseId || "",
@@ -526,13 +552,13 @@ export function createSupplierOrderTab({
     onPicked() { markDirty(); },
   });
 
-  // Заказ покупателя (+ clickable link "Открыть заказ покупателя")
+  // Заказ покупателя (+ clickable link "Открыть заказ-наряд/заказ покупателя" + badge for auto-created new work order)
   const buyerWrap = node("div", undefined, "dg-so-buyer-field");
   const buyerPicker = createLookupPicker({
     model,
     key: "customerOrderId",
     required: false,
-    placeholder: "Номер машины, незавершённый З-Н или З-П",
+    placeholder: "Номер машины, покупатель, незавершённый З-Н или З-П",
     onPicked(item) {
       model.customerOrderKind = item ? (item.orderKind || "customerOrder") : "";
       syncBuyerLink();
@@ -541,8 +567,15 @@ export function createSupplierOrderTab({
   });
   const openBuyerLink = node("button", "Открыть заказ покупателя", "dg-so-buyer-link");
   openBuyerLink.type = "button";
+  const newWorkOrderBadge = node("span", "+ Будет создан новый заказ-наряд", "dg-so-new-wo-note");
+  newWorkOrderBadge.hidden = true;
   const syncBuyerLink = () => {
     openBuyerLink.hidden = !model.customerOrderId;
+    openBuyerLink.textContent = model.customerOrderKind === "workOrder"
+      ? "Открыть заказ-наряд"
+      : "Открыть заказ покупателя";
+    newWorkOrderBadge.hidden = !model.newWorkOrder;
+    buyerPicker.wrap.classList.toggle("is-new-work-order", Boolean(model.newWorkOrder));
   };
   openBuyerLink.onclick = () => {
     if (!model.customerOrderId) return;
@@ -553,7 +586,7 @@ export function createSupplierOrderTab({
     }
   };
   syncBuyerLink();
-  buyerWrap.append(buyerPicker.wrap, openBuyerLink);
+  buyerWrap.append(buyerPicker.wrap, newWorkOrderBadge, openBuyerLink);
 
   // Комментарий
   const commentInput = document.createElement("input");
@@ -1642,7 +1675,13 @@ export function createSupplierOrderTab({
     }
     saving = true;
     syncActionButtons();
-    setFeedback(post ? "Проводим заказ поставщику в 1С…" : "Записываем заказ поставщику в 1С…", "loading");
+    const creatingNewWorkOrder = Boolean(model.newWorkOrder && !model.customerOrderId);
+    setFeedback(
+      creatingNewWorkOrder
+        ? (post ? "Создаём новый заказ-наряд и проводим заказ поставщику в 1С…" : "Создаём новый заказ-наряд и записываем заказ поставщику в 1С…")
+        : (post ? "Проводим заказ поставщику в 1С…" : "Записываем заказ поставщику в 1С…"),
+      "loading",
+    );
     try {
       const res = await fetch(`${ENDPOINT}/save`, {
         method: "POST",
@@ -1655,6 +1694,7 @@ export function createSupplierOrderTab({
           partyId: model.partyId,
           contractId: model.contractId,
           customerOrderId: model.customerOrderId,
+          ...(creatingNewWorkOrder ? { newWorkOrder: model.newWorkOrder } : {}),
           organizationId: model.organizationId,
           warehouseId: model.warehouseId,
           incomingNumber: model.incomingNumber,
@@ -1689,6 +1729,12 @@ export function createSupplierOrderTab({
         model.deletionMark = Boolean(o.deletionMark);
         model.state = o.state || model.state;
         model.stateId = o.stateId || model.stateId;
+        model.customerOrderId = o.customerOrderId || "";
+        model.customerOrder = o.buyer || "";
+        model.customerOrderKind = o.customerOrderKind || "";
+        model.newWorkOrder = null;
+        buyerPicker.input.value = model.customerOrder;
+        syncBuyerLink();
         model.rows = Array.isArray(o.products) ? o.products.map(normalizeRow) : model.rows;
         syncProofs();
       } else {
@@ -1704,7 +1750,12 @@ export function createSupplierOrderTab({
         await onCloseTab?.(true);
         return;
       }
-      setFeedback(post ? "Заказ поставщику проведён." : "Заказ поставщику записан.", "success");
+      setFeedback(
+        creatingNewWorkOrder
+          ? (post ? "Создан новый заказ-наряд, заказ поставщику проведён." : "Создан новый заказ-наряд, заказ поставщику записан.")
+          : (post ? "Заказ поставщику проведён." : "Заказ поставщику записан."),
+        "success",
+      );
     } catch (error) {
       setFeedback(error?.message || "Не удалось сохранить заказ поставщику.", "error");
     } finally {

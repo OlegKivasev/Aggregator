@@ -7638,3 +7638,40 @@ html.desktop-workspace #customers-card-pc-mount {
   max-height: 240px;
   overflow: auto;
 }
+
+.dg-picker-option--new-wo {
+  border-top: 1px dashed var(--dg-rule, #d8e1dc);
+  background: rgba(13, 122, 67, 0.04);
+}
+.dg-picker-option--new-wo:hover {
+  background: rgba(13, 122, 67, 0.11);
+}
+.dg-picker-new-wo-badge {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #0d7a43;
+  background: #e6f6ed;
+  border: 1px solid #b5e2ca;
+}
+.dg-so-new-wo-note {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0d7a43;
+  background: #e6f6ed;
+  border: 1px solid #b5e2ca;
+}
+.doc-picker.is-new-work-order > input {
+  border-color: #169a55;
+  background: #f5fcf8;
+}

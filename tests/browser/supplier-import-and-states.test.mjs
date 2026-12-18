@@ -17,6 +17,9 @@ const whId = randomUUID();
 const cpPartkomId = randomUUID();
 const cpAutopiterId = randomUUID();
 const customerOrderId = randomUUID();
+const newWoPartyId = randomUUID();
+const newWoContractId = randomUUID();
+const createdWoId = randomUUID();
 const productFoundId = randomUUID();
 const order1 = {
   id: randomUUID(),
@@ -424,7 +427,7 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
       await page.screenshot({ path: join(process.env.CAPTURE_SCREENSHOT_DIR, "supplier-import-step2.png") });
     }
 
-    // Link Customer Order via lookup picker
+    // Link Customer Order via lookup picker — verify BOTH existing order AND "+ Новый З-Н" option!
     const coInput = importDialog.locator("input[aria-label='Заказ покупателя']");
     const coFocus = coInput.focus();
     const lookupJob = await claimFor((j) => j.options?.orderEdit?.operation === "lookup");
@@ -432,19 +435,35 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     await replyDoc(lookupJob, {
       view: "documents",
       operation: "lookup",
-      items: [{ id: customerOrderId, name: "Заказ-наряд 000412 · А777АА63 · Иванов И.И.", orderKind: "customerOrder" }],
+      items: [
+        { id: customerOrderId, name: "Заказ-наряд 000412 · А777АА63 · Иванов И.И.", orderKind: "workOrder" },
+        { id: newWoPartyId, name: "Петров П.П. · ВАЗ 2110 · К123АВ34", contractId: newWoContractId, contract: "ВАЗ 2110", orderKind: "newWorkOrder" },
+      ],
     });
     await coFocus;
-    await importDialog.locator(".doc-choices button", { hasText: "А777АА63" }).click();
-    assert.match(await coInput.inputValue(), /А777АА63/);
 
-    // Commit import -> verify organizationId, warehouseId, customerOrderId are forwarded!
+    // First verify selecting "+ Новый З-Н" option displays the explicit "Будет создан новый заказ-наряд" note
+    const newWoOption = importDialog.locator(".doc-choices button.dg-picker-option--new-wo", { hasText: "К123АВ34" });
+    await newWoOption.waitFor({ state: "visible" });
+    assert.match(await newWoOption.textContent(), /\+ Новый З-Н/);
+    assert.match(await newWoOption.textContent(), /Будет создан новый заказ-наряд/);
+    await newWoOption.click();
+    assert.match(await coInput.inputValue(), /К123АВ34/);
+    await importDialog.locator(".dg-so-new-wo-note").waitFor({ state: "visible" });
+    assert.match(await importDialog.locator(".dg-so-new-wo-note").textContent(), /Будет создан новый заказ-наряд/);
+
+    if (process.env.CAPTURE_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.CAPTURE_SCREENSHOT_DIR, "supplier-import-new-wo.png") });
+    }
+
+    // Commit import -> verify organizationId, warehouseId, and newWorkOrder (partyId + contractId) are forwarded!
     const commitClick = primaryBtn.click();
     const commitJob = await claimFor((j) => j.options?.supplierOrders?.view === "importCommit");
     const committedOrd = commitJob.options.supplierOrders.orders[0];
     assert.equal(committedOrd.organizationId, orgId);
     assert.equal(committedOrd.warehouseId, whId);
-    assert.equal(committedOrd.customerOrderId, customerOrderId);
+    assert.equal(committedOrd.customerOrderId, "");
+    assert.deepEqual(committedOrd.newWorkOrder, { partyId: newWoPartyId, contractId: newWoContractId });
     await reply(commitJob, {
       view: "importCommit",
       created: [{ id: committedOrd.id, number: "НФНФ-000888" }],
@@ -456,6 +475,137 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     await reply(reloadJob, { view: "listPage", orders: [], hasMore: false });
     await commitClick;
     await importDialog.waitFor({ state: "hidden" });
+
+    // =========================================================================
+    // TEST 3: Supplier Order Editor ("+ Создать") with automatic "+ Новый З-Н" creation on save
+    // =========================================================================
+    const createClick = page.locator("#purchasing-function .dg-toolbar").getByRole("button", { name: "Создать" }).click();
+    const newOrderJob = await claimFor((j) => j.options?.supplierOrders?.view === "newOrder");
+    await reply(newOrderJob, {
+      view: "newOrder",
+      date: "2026-12-18T12:00:00",
+      organizationId: orgId,
+      organization: "ИП КИВАСЁВ",
+      warehouseId: whId,
+      warehouse: "Основной склад (ИП КИВАСЁВ)",
+      stateId: "",
+      state: "В работе",
+      states: [],
+      vatRates: [],
+    });
+    await createClick;
+    const editorForm = page.locator(".dg-supplier-order-form");
+    await editorForm.waitFor({ state: "visible" });
+
+    // Pick supplier
+    const supplierInput = editorForm.locator("label.doc-field", { hasText: "Поставщик" }).locator("input");
+    const supFocus = supplierInput.focus();
+    const supLookup = await claimFor((j) => j.options?.orderEdit?.operation === "lookup" && j.options?.orderEdit?.field === "partyId");
+    await replyDoc(supLookup, {
+      view: "documents",
+      operation: "lookup",
+      items: [{ id: cpPartkomId, name: "«Автоконтракты» ООО" }],
+    });
+    await supFocus;
+    await editorForm.locator("label.doc-field", { hasText: "Поставщик" }).locator(".doc-choices button").first().click();
+
+    // Add a product row via quick picker
+    const quickInput = editorForm.locator(".dg-doc-addbar input");
+    const prodFocus = quickInput.focus();
+    const prodLookup = await claimFor((j) => j.options?.orderEdit?.operation === "lookup" && j.options?.orderEdit?.field === "productId");
+    await replyDoc(prodLookup, {
+      view: "documents",
+      operation: "lookup",
+      items: [{ id: productFoundId, name: "Фильтр масляный OC90", article: "OC90", stock: 2 }],
+    });
+    await prodFocus;
+    await editorForm.locator(".dg-doc-addbar .doc-choices button").first().click();
+    // Set row price > 0 so post succeeds
+    const priceCell = editorForm.locator("tbody tr td[data-ed-col='price']").first();
+    await priceCell.click();
+    const priceInput = priceCell.locator("input");
+    await priceInput.fill("450");
+    await priceInput.press("Enter");
+
+    // Pick "+ Новый З-Н" in "Заказ покупателя" field
+    const buyerInput = editorForm.locator("label.doc-field", { hasText: "Заказ покупателя" }).locator("input");
+    const buyerFocus = buyerInput.focus();
+    const buyerLookup = await claimFor((j) => j.options?.orderEdit?.operation === "lookup" && j.options?.orderEdit?.field === "supplierOrderId");
+    await replyDoc(buyerLookup, {
+      view: "documents",
+      operation: "lookup",
+      items: [
+        { id: newWoPartyId, name: "Петров П.П. · ВАЗ 2110 · К123АВ34", contractId: newWoContractId, contract: "ВАЗ 2110", orderKind: "newWorkOrder" },
+      ],
+    });
+    await buyerFocus;
+    const editorNewWoBtn = editorForm.locator(".dg-so-buyer-field .doc-choices button.dg-picker-option--new-wo");
+    await editorNewWoBtn.waitFor({ state: "visible" });
+    await editorNewWoBtn.click();
+    await editorForm.locator(".dg-so-new-wo-note").waitFor({ state: "visible" });
+    assert.match(await editorForm.locator(".dg-so-new-wo-note").textContent(), /Будет создан новый заказ-наряд/);
+
+    if (process.env.CAPTURE_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.CAPTURE_SCREENSHOT_DIR, "supplier-editor-new-wo.png") });
+    }
+
+    // Click "Провести" -> verify saveOrder receives newWorkOrder and updates link to "Открыть заказ-наряд"
+    const postBtn = editorForm.getByRole("button", { name: "Провести", exact: true });
+    const postClick = postBtn.click();
+    const saveJob = await claimFor((j) => j.options?.supplierOrders?.view === "saveOrder");
+    assert.equal(saveJob.options.supplierOrders.customerOrderId, "");
+    assert.deepEqual(saveJob.options.supplierOrders.newWorkOrder, { partyId: newWoPartyId, contractId: newWoContractId });
+    const savedId = randomUUID();
+    await reply(saveJob, {
+      view: "saveOrder",
+      orderId: savedId,
+      ok: true,
+      posted: true,
+      warning: "",
+      error: "",
+      order: {
+        id: savedId,
+        version: "v1",
+        number: "НФНФ-000900",
+        date: "2026-12-18T12:00:00",
+        supplier: "«Автоконтракты» ООО",
+        buyer: "Петров П.П.",
+        amount: 450,
+        currency: "643",
+        market: false,
+        contract: "",
+        partyId: cpPartkomId,
+        customerOrderId: createdWoId,
+        customerOrderKind: "workOrder",
+        organizationId: orgId,
+        organization: "ИП КИВАСЁВ",
+        warehouseId: whId,
+        warehouse: "Основной склад (ИП КИВАСЁВ)",
+        posted: true,
+        deletionMark: false,
+        state: "В работе",
+        editable: true,
+        products: [
+          {
+            lineNumber: 1,
+            productId: productFoundId,
+            name: "Фильтр масляный OC90",
+            article: "OC90",
+            quantity: 1,
+            stock: 2,
+            receipt: "Не пришёл",
+            price: 450,
+            amount: 450,
+            total: 450,
+            returnDays: 14,
+            expectedDate: "2026-12-18",
+          },
+        ],
+      },
+    });
+    await postClick;
+    await editorForm.locator(".dg-so-buyer-link", { hasText: "Открыть заказ-наряд" }).waitFor({ state: "visible" });
+    assert.equal(await editorForm.locator(".dg-so-new-wo-note").isVisible(), false, "New work order badge hides once created");
 
     assert.deepEqual(jsErrors, [], `Expected 0 JS errors, got: ${JSON.stringify(jsErrors)}`);
   } finally {

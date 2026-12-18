@@ -25,6 +25,11 @@ export interface SaveSupplierOrderRowInput {
   cancelled?: boolean;
 }
 
+export interface NewWorkOrderInput {
+  partyId: string;
+  contractId: string;
+}
+
 export interface SaveSupplierOrderInput {
   orderId: string;
   version: string;
@@ -33,6 +38,7 @@ export interface SaveSupplierOrderInput {
   partyId: string;
   contractId: string;
   customerOrderId: string;
+  newWorkOrder?: NewWorkOrderInput;
   organizationId: string;
   warehouseId: string;
   incomingNumber: string;
@@ -72,6 +78,7 @@ export interface SupplierOrderImportCommitOrder {
   supplier: string;
   counterpartyId: string;
   customerOrderId: string;
+  newWorkOrder?: NewWorkOrderInput;
   organizationId?: string;
   warehouseId?: string;
   items: SupplierOrderImportCommitItem[];
@@ -552,9 +559,18 @@ const freeText = (v: unknown, max: number) => {
   return v;
 };
 
+const parseOptionalNewWorkOrder = (value: unknown): NewWorkOrderInput | undefined => {
+  if (value === undefined || value === null) return undefined;
+  const f = objectFields(value, ["partyId", "contractId"]);
+  return {
+    partyId: parseUuid(f.partyId),
+    contractId: optUuid(f.contractId),
+  };
+};
+
 export function parseSaveSupplierOrderInput(value: unknown): SaveSupplierOrderInput {
   const d = objectFields(value, [
-    "orderId", "version", "date", "stateId", "partyId", "contractId", "customerOrderId",
+    "orderId", "version", "date", "stateId", "partyId", "contractId", "customerOrderId", "newWorkOrder",
     "organizationId", "warehouseId", "incomingNumber", "incomingDate", "comment",
     "vat", "vatIncluded", "post", "rows",
   ]);
@@ -585,6 +601,8 @@ export function parseSaveSupplierOrderInput(value: unknown): SaveSupplierOrderIn
   });
   const incomingDate = typeof d.incomingDate === "string" && d.incomingDate.trim() ? d.incomingDate.trim() : "";
   if (incomingDate && !validCalendarDate(incomingDate)) throw invalid();
+  const customerOrderId = optUuid(d.customerOrderId);
+  const newWorkOrder = customerOrderId ? undefined : parseOptionalNewWorkOrder(d.newWorkOrder);
   return {
     orderId: optUuid(d.orderId),
     version: d.version === undefined ? "" : text(d.version, 100),
@@ -592,7 +610,8 @@ export function parseSaveSupplierOrderInput(value: unknown): SaveSupplierOrderIn
     stateId: optUuid(d.stateId),
     partyId: parseUuid(d.partyId),
     contractId: optUuid(d.contractId),
-    customerOrderId: optUuid(d.customerOrderId),
+    customerOrderId,
+    ...(newWorkOrder ? { newWorkOrder } : {}),
     organizationId: optUuid(d.organizationId),
     warehouseId: optUuid(d.warehouseId),
     incomingNumber: d.incomingNumber === undefined ? "" : text(d.incomingNumber, 60),
@@ -644,7 +663,7 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
   const d = objectFields(value, ["orders"]);
   if (!Array.isArray(d.orders) || d.orders.length === 0 || d.orders.length > 100) throw invalid();
   const orders: SupplierOrderImportCommitOrder[] = d.orders.map((entry) => {
-    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "organizationId", "warehouseId", "items"]);
+    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "newWorkOrder", "organizationId", "warehouseId", "items"]);
     if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > 500) throw invalid();
     const items: SupplierOrderImportCommitItem[] = o.items.map((it) => {
       const x = objectFields(it, ["article", "brand", "title", "name", "productId", "quantity", "price", "deliveryDate", "returnDays"]);
@@ -667,13 +686,16 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
     });
     const organizationId = optUuid(o.organizationId);
     const warehouseId = optUuid(o.warehouseId);
+    const customerOrderId = optUuid(o.customerOrderId);
+    const newWorkOrder = customerOrderId ? undefined : parseOptionalNewWorkOrder(o.newWorkOrder);
     return {
       id: parseUuid(o.id),
       number: text(o.number ?? "", 100),
       sourceOrderNumber: text(o.sourceOrderNumber ?? o.number ?? "", 100),
       supplier: text(o.supplier ?? "", 60),
       counterpartyId: parseUuid(o.counterpartyId),
-      customerOrderId: optUuid(o.customerOrderId),
+      customerOrderId,
+      ...(newWorkOrder ? { newWorkOrder } : {}),
       ...(organizationId ? { organizationId } : {}),
       ...(warehouseId ? { warehouseId } : {}),
       items,

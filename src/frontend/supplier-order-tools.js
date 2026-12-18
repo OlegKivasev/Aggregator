@@ -418,7 +418,12 @@ function createImportLookupPicker({
     curName = item?.name || "";
     input.value = curName;
     syncClear();
-    onPick?.({ id: curId, name: curName });
+    onPick?.({
+      id: curId,
+      name: curName,
+      orderKind: item?.orderKind || "",
+      contractId: item?.contractId || "",
+    });
   };
 
   const search = async () => {
@@ -447,11 +452,25 @@ function createImportLookupPicker({
       } else {
         const frag = document.createDocumentFragment();
         for (const it of items) {
-          const btn = node("button", it.name, "btn dg-picker-option");
-          btn.type = "button";
-          btn.onmousedown = (e) => e.preventDefault();
-          btn.onclick = () => choose(it);
-          frag.append(btn);
+          if (field === "supplierOrderId" && it.orderKind === "newWorkOrder") {
+            const btn = node("button", undefined, "btn dg-picker-option dg-picker-option--new-wo");
+            btn.type = "button";
+            const main = node("span", undefined, "dg-picker-option__main");
+            main.append(
+              node("span", it.name, "dg-picker-option__name"),
+              node("span", "Будет создан новый заказ-наряд автоматически", "dg-picker-option__meta"),
+            );
+            btn.append(main, node("span", "+ Новый З-Н", "dg-picker-new-wo-badge"));
+            btn.onmousedown = (e) => e.preventDefault();
+            btn.onclick = () => choose(it);
+            frag.append(btn);
+          } else {
+            const btn = node("button", it.name, "btn dg-picker-option");
+            btn.type = "button";
+            btn.onmousedown = (e) => e.preventDefault();
+            btn.onclick = () => choose(it);
+            frag.append(btn);
+          }
         }
         list.replaceChildren(frag);
       }
@@ -1275,6 +1294,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     const ord = preparedOrders[previewOrderIndex];
     ord.customerOrderId = ord.customerOrderId || "";
     ord.customerOrderLabel = ord.customerOrderLabel || "";
+    ord.newWorkOrder = ord.newWorkOrder || null;
     ord.organizationId = ord.organizationId || "";
     ord.organization = ord.organization || "";
     ord.warehouseId = ord.warehouseId || "";
@@ -1357,18 +1377,32 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         ord.warehouse = name;
       },
     });
+    const customerOrderWrap = node("div", undefined, "dg-so-buyer-field");
+    const importNewWoNote = node("span", "+ Будет создан новый заказ-наряд автоматически", "dg-so-new-wo-note");
+    importNewWoNote.hidden = !ord.newWorkOrder;
     const customerOrderPicker = createImportLookupPicker({
       field: "supplierOrderId",
-      valueId: ord.customerOrderId,
+      valueId: ord.customerOrderId || ord.newWorkOrder?.partyId || "",
       valueName: ord.customerOrderLabel,
       placeholder: "Введите госномер автомобиля, номер или покупателя",
       ariaLabel: "Заказ покупателя",
       clearable: true,
-      onPick: ({ id, name }) => {
-        ord.customerOrderId = id;
-        ord.customerOrderLabel = name;
+      onPick: ({ id, name, orderKind, contractId }) => {
+        if (orderKind === "newWorkOrder" && id) {
+          ord.customerOrderId = "";
+          ord.newWorkOrder = { partyId: id, contractId: contractId || "" };
+          ord.customerOrderLabel = name;
+        } else {
+          ord.customerOrderId = id;
+          ord.newWorkOrder = null;
+          ord.customerOrderLabel = name;
+        }
+        importNewWoNote.hidden = !ord.newWorkOrder;
+        customerOrderPicker.el.classList.toggle("is-new-work-order", Boolean(ord.newWorkOrder));
       },
     });
+    customerOrderPicker.el.classList.toggle("is-new-work-order", Boolean(ord.newWorkOrder));
+    customerOrderWrap.append(customerOrderPicker.el, importNewWoNote);
     previewCleanups.push(() => orgPicker.destroy(), () => whPicker.destroy(), () => customerOrderPicker.destroy());
 
     const cpReadonly = node("div", ord.counterpartyName || supName, "dg-field__readonly");
@@ -1414,7 +1448,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     const linkGroup = createDocHeaderGroup({
       title: "Заказ покупателя и итог",
       fields: [
-        makeFieldRow("Заказ покупателя", customerOrderPicker.el, "dg-field--span2"),
+        makeFieldRow("Заказ покупателя", customerOrderWrap, "dg-field--span2"),
         makeFieldRow("Сводка", summaryStatsEl, "dg-field--span2"),
       ],
     });
@@ -1868,6 +1902,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
           supplier: ord.supplier || "",
           counterpartyId: ord.counterpartyId,
           customerOrderId: ord.customerOrderId || "",
+          ...(ord.newWorkOrder && !ord.customerOrderId ? { newWorkOrder: ord.newWorkOrder } : {}),
           ...(ord.organizationId ? { organizationId: ord.organizationId } : {}),
           ...(ord.warehouseId ? { warehouseId: ord.warehouseId } : {}),
           items: (ord.items || []).map((it) => ({
