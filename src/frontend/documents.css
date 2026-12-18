@@ -5162,6 +5162,26 @@ html.desktop-workspace #repairs-pc-mount .dg-repairs-journal .dg-table-wrap {
   color: #991b1b;
   border-color: #fca5a5;
 }
+.dg-payment-pill.is-paid {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}
+.dg-payment-pill.is-partial {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+.dg-payment-pill.is-unpaid {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fca5a5;
+}
+.repair-order-paid-item dd {
+  color: #15803d;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 
 .dg-draft-badge {
   display: inline-flex;

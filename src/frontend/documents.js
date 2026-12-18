@@ -4769,7 +4769,7 @@ export function bootstrapReceipts(section) {
       } else if (it.kind === "customerOrder") {
         window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
       } else if (it.kind === "cashReceipt" || it.kind === "bankReceipt") {
-        void import("./payment-documents-ui.js?v=pay-3").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
+        void import("./payment-documents-ui.js?v=pay-4").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
       }
     };
 
@@ -4789,12 +4789,16 @@ export function bootstrapReceipts(section) {
         if (!dialog.isConnected) return;
         const updatedMap = new Map((res.updated || []).map(u => [u.id, u]));
         let priceStatusChanged = false;
+        let paymentOrOrderChanged = false;
         for (const it of relItems) {
           const u = updatedMap.get(it.id);
           if (!u) continue;
           it.posted = u.posted;
           it.deletionMark = u.deletionMark;
           if (it.kind === "priceSetting") priceStatusChanged = true;
+          if (it.kind === "cashReceipt" || it.kind === "bankReceipt" || it.kind === "workOrder" || it.kind === "order") {
+            paymentOrOrderChanged = true;
+          }
           if (it.kind === "receipt") {
             const listItem = loadedItems.find(x => x.id === it.id);
             if (listItem) {
@@ -4846,6 +4850,21 @@ export function bootstrapReceipts(section) {
             }
             if (activePreviewId === receiptId) renderInspector(listItem);
           }
+        }
+        if (paymentOrOrderChanged) {
+          const orderIdsToRefresh = new Set();
+          if (!purchasing && receiptId) orderIdsToRefresh.add(String(receiptId));
+          for (const it of relItems) {
+            if ((it.kind === "workOrder" || it.kind === "order") && it.id) {
+              orderIdsToRefresh.add(String(it.id));
+            }
+          }
+          for (const oid of orderIdsToRefresh) {
+            document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", {
+              detail: { documentId: oid, source: "relatedAction" },
+            }));
+          }
+          document.dispatchEvent(new Event("orders-updated"));
         }
         const errs = res.errors || [];
         if (errs.length) {

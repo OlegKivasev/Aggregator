@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-12";
+} from "./repair-order-view.js?v=dg-ro-13";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -37,7 +37,7 @@ import {
   exitDesktopPaymentDocHost,
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
-} from "./payment-documents-ui.js?v=pay-3";
+} from "./payment-documents-ui.js?v=pay-4";
 import { getPricingAccess } from "./pricing-access.js";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
@@ -3785,16 +3785,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     } else if (activeView === "payment") {
       activePaymentKey = null;
       paymentHost.hidden = true;
+      const returnTarget = lastViewBeforePayment;
+      lastViewBeforePayment = null;
+      if (returnTarget?.view === "order" && repairOrders.some((o) => o.key === returnTarget.key)) {
+        focusOrderTab(returnTarget.key, { pushHistory: false });
+        return;
+      }
+      if (returnTarget?.view === "function" && openFunctions.includes(returnTarget.key)) {
+        focusFunctionTab(returnTarget.key, { pushHistory: false });
+        return;
+      }
       if (paymentDocs.length) {
         focusPaymentTab(paymentDocs[paymentDocs.length - 1].key, { pushHistory: false });
-        return;
-      }
-      if (lastViewBeforePayment?.view === "order" && repairOrders.some((o) => o.key === lastViewBeforePayment.key)) {
-        focusOrderTab(lastViewBeforePayment.key, { pushHistory: false });
-        return;
-      }
-      if (lastViewBeforePayment?.view === "function" && openFunctions.includes(lastViewBeforePayment.key)) {
-        focusFunctionTab(lastViewBeforePayment.key, { pushHistory: false });
         return;
       }
       if (repairOrders.length) {

@@ -477,6 +477,11 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
 
     saving = true;
     feedback = null;
+    const prevAffectedOrderIds = new Set();
+    if (model.baseDocumentId) prevAffectedOrderIds.add(String(model.baseDocumentId));
+    for (const r of (model.rows || [])) {
+      if (r?.orderId) prevAffectedOrderIds.add(String(r.orderId));
+    }
     render();
     try {
       const wasNew = !documentId;
@@ -519,6 +524,16 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       };
       if (wasNew && documentId) {
         void acquireLockIfExisting();
+      }
+      const affectedOrderIds = new Set(prevAffectedOrderIds);
+      if (model.baseDocumentId) affectedOrderIds.add(String(model.baseDocumentId));
+      for (const r of (model.rows || [])) {
+        if (r?.orderId) affectedOrderIds.add(String(r.orderId));
+      }
+      for (const orderId of affectedOrderIds) {
+        document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", {
+          detail: { documentId: orderId, source: "payment", paymentKind: model.kind, posted: Boolean(model.posted) },
+        }));
       }
       document.dispatchEvent(new Event("orders-updated"));
       notifyTabsChanged();
