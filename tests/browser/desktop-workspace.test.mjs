@@ -568,7 +568,12 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await page.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
     const nomCtx = (await page.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").allTextContents()).map((s) => s.trim());
     assert.ok(nomCtx.some((t) => t.includes("Открыть карточку")), `Expected Открыть карточку in nomenclature context menu: ${nomCtx.join(", ")}`);
-    await page.keyboard.press("Escape");
+    assert.ok(nomCtx.some((t) => t.includes("Найти в Проценке")), `Expected Найти в Проценке in nomenclature context menu: ${nomCtx.join(", ")}`);
+    await page.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item", { hasText: "Найти в Проценке" }).click();
+    await page.waitForFunction(() => Boolean(document.querySelector("#article-input")?.value?.trim()));
+    assert.equal(await page.locator("#markup-function").isVisible(), true, "Clicking Найти в Проценке must open Проценка");
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="nomenclature"] .dw-open-tab__main').click();
+    await page.locator("#nomenclature-stock-rows tr").first().waitFor({ state: "visible" });
     // Dragging right Categories rail handle by 40px right on a wide viewport MUST resize (not immediately close!)
     await page.setViewportSize({ width: 1920, height: 900 });
     const nomResizeHandle = page.locator("#nomenclature-navigation-resize");

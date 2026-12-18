@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
-import { createStockTable } from "./nomenclature-stock-table.js?v=dw-split-7";
+import { createStockTable } from "./nomenclature-stock-table.js?v=dw-split-8";
 import { createListNavCluster, createMoreMenuButton } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
@@ -16,7 +16,7 @@ const readPeriod = (prefix) => Object.fromEntries(["enabled", "values", "from", 
   (key) => [key, document.querySelector(`#nomenclature-${prefix}-${key}`)],
 ));
 
-export function bootstrapNomenclatureStock() {
+export function bootstrapNomenclatureStock({ productPricing } = {}) {
   const status = document.querySelector("#nomenclature-stock-status");
   const table = document.querySelector("#nomenclature-stock-table");
   const refresh = document.querySelector("#nomenclature-stock-refresh");
@@ -118,6 +118,7 @@ export function bootstrapNomenclatureStock() {
     (products) => interchangeableDialog?.open(products),
     (products) => mergeDialog?.open(products),
     (products) => bulkEditDialog?.open(products),
+    productPricing,
   );
   if (stockBar) {
     const navCluster = createListNavCluster({

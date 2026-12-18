@@ -49,9 +49,10 @@ export function createNomenclatureAddOrder(callbacks = {}) {
     sharedAddOrderController._mergeCallbacks(callbacks);
     return sharedAddOrderController;
   }
-  let { onAdded, onMakeInterchangeable, onMergeProducts, canCheckStockAnalogs, onCheckStockAnalogs } = callbacks;
+  let { onAdded, onMakeInterchangeable, onMergeProducts, canCheckStockAnalogs, onCheckStockAnalogs, canFindInPricing, onFindInPricing } = callbacks;
   const menu = document.getElementById("nomenclature-context-menu");
   const menuButton = document.getElementById("nomenclature-context-add-order");
+  const findPricingMenuButton = document.getElementById("nomenclature-context-find-pricing");
   const checkAnalogsMenuButton = document.getElementById("nomenclature-context-check-analogs");
   const linkMenuButton = document.getElementById("nomenclature-context-make-interchangeable");
   const mergeMenuButton = document.getElementById("nomenclature-context-merge-products");
@@ -373,6 +374,10 @@ export function createNomenclatureAddOrder(callbacks = {}) {
     event.preventDefault();
     menuProduct = product;
     menuSelectedProducts = Array.isArray(selectedProducts) ? selectedProducts : [];
+    if (findPricingMenuButton) {
+      const allowed = typeof canFindInPricing === "function" ? canFindInPricing() : false;
+      findPricingMenuButton.hidden = !(allowed && typeof onFindInPricing === "function" && product.article?.trim());
+    }
     if (checkAnalogsMenuButton) {
       const allowed = typeof canCheckStockAnalogs === "function" ? canCheckStockAnalogs() : true;
       checkAnalogsMenuButton.hidden = !(allowed && typeof onCheckStockAnalogs === "function" && product.article?.trim());
@@ -643,6 +648,12 @@ export function createNomenclatureAddOrder(callbacks = {}) {
     const product = menuProduct;
     closeMenu();
     if (product) openDialog(product);
+  });
+
+  findPricingMenuButton?.addEventListener("click", () => {
+    const product = menuProduct;
+    closeMenu();
+    if (product && product.article?.trim()) onFindInPricing?.(product.article.trim());
   });
 
   checkAnalogsMenuButton?.addEventListener("click", () => {
@@ -917,6 +928,8 @@ export function createNomenclatureAddOrder(callbacks = {}) {
       if (typeof next.onMergeProducts === "function") onMergeProducts = next.onMergeProducts;
       if (typeof next.canCheckStockAnalogs === "function") canCheckStockAnalogs = next.canCheckStockAnalogs;
       if (typeof next.onCheckStockAnalogs === "function") onCheckStockAnalogs = next.onCheckStockAnalogs;
+      if (typeof next.canFindInPricing === "function") canFindInPricing = next.canFindInPricing;
+      if (typeof next.onFindInPricing === "function") onFindInPricing = next.onFindInPricing;
     },
     openMenu,
     closeMenu,

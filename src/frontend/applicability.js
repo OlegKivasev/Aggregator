@@ -6,7 +6,7 @@ import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js"
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=dg-rep-9";
-import { bootstrapNomenclature } from "./nomenclature-ui.js?v=dw-7";
+import { bootstrapNomenclature } from "./nomenclature-ui.js?v=dw-8";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-14";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
@@ -51,9 +51,9 @@ customersUi = bootstrapCustomers(customersFunction, {
 });
 const nomenclatureFunction = document.querySelector("#nomenclature-function");
 const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
-const nomenclatureUi = bootstrapNomenclature();
+const nomenclatureUi = bootstrapNomenclature({ productPricing });
 import { bootstrapReceipts } from "./documents.js";
-import { bootstrapInventory } from "./inventory-ui.js?v=inv-6";
+import { bootstrapInventory } from "./inventory-ui.js?v=inv-7";
 import { bootstrapRmk } from "./rmk-ui.js?v=rmk-2";
 import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 import { catalogueUrl, openProductCard } from "./product-card.js?v=dw-2";
