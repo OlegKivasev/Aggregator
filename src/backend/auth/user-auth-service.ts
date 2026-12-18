@@ -46,6 +46,8 @@ export interface AuthenticatedUser {
   repairSettings?: RepairPositionSettings;
   pricingSettings?: PricingPositionSettings;
   oneCUser?: { id: string; name: string };
+  lastSeenAt?: string | null;
+  online?: boolean;
 }
 
 export function resolvePricingAccess(user: AuthenticatedUser | null | undefined): PricingPositionSettings {
@@ -73,6 +75,7 @@ export interface UserInput {
 interface StoredUser extends AuthenticatedUser {
   passwordHash: string;
   passwordSalt: string;
+  lastSeenMs: number | null;
 }
 
 const sessionCookie = "aggregator_session";
@@ -81,6 +84,8 @@ const sessionCookie = "aggregator_session";
 // so regular users stay signed in indefinitely while idle devices still expire cleanly.
 const sessionLifetimeMs = 400 * 24 * 60 * 60 * 1000;
 const sessionRenewIntervalMs = 24 * 60 * 60 * 1000;
+const userOnlineWindowMs = 2 * 60 * 1000;
+const lastSeenPersistIntervalMs = 60 * 1000;
 const maxFioLength = 256;
 const maxPasswordLength = 4096;
 const loginWindowMs = 15 * 60 * 1000;
@@ -232,13 +237,14 @@ function storedUser(row: Record<string, unknown>): StoredUser {
       ...storedPricingSettings(row.pricing_settings),
     } : {}),
     ...(oneCUser ? { oneCUser } : {}),
+    lastSeenMs: typeof row.last_seen_at === "number" && Number.isFinite(row.last_seen_at) ? row.last_seen_at : null,
     passwordHash: row.password_hash,
     passwordSalt: row.password_salt,
   };
 }
 
 function publicUser(user: StoredUser): AuthenticatedUser {
-  const { passwordHash, passwordSalt, ...visible } = user;
+  const { passwordHash, passwordSalt, lastSeenMs, ...visible } = user;
   return visible;
 }
 
@@ -255,7 +261,13 @@ export class UserAuthService {
   private readonly deleteSessionStatement: StatementSync;
   private readonly deleteExpiredSessionsStatement: StatementSync;
   private readonly deleteUserSessionsStatement: StatementSync;
+  private readonly countActiveUserSessionsStatement: StatementSync;
+  private readonly listActiveSessionUsersStatement: StatementSync;
+  private readonly updateLastSeenStatement: StatementSync;
   private readonly loginFailures = new Map<string, RateLimitBucket>();
+  private readonly lastSeenInMemory = new Map<string, number>();
+  private readonly lastSeenPersistedAt = new Map<string, number>();
+  private readonly loggedOutUsers = new Set<string>();
   private readonly now: () => number;
 
   constructor(path: string, adminFio: string, adminPassword: string | null, now: () => number = () => Date.now()) {
@@ -292,6 +304,7 @@ export class UserAuthService {
     const userColumns = new Set(this.database.prepare("PRAGMA table_info(aggregator_users)").all().map((column) => column.name));
     if (!userColumns.has("onec_user_id")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_id TEXT");
     if (!userColumns.has("onec_user_name")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_name TEXT");
+    if (!userColumns.has("last_seen_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN last_seen_at INTEGER");
     // Strip removed testRepairs permission from existing users so stored records stay readable.
     this.database.exec("BEGIN IMMEDIATE");
     try {
@@ -308,7 +321,7 @@ export class UserAuthService {
       throw error;
     }
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
-      u.position_id, u.onec_user_id, u.onec_user_name, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
+      u.position_id, u.onec_user_id, u.onec_user_name, u.last_seen_at, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);
@@ -321,6 +334,9 @@ export class UserAuthService {
     this.deleteSessionStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE token_hash = ?");
     this.deleteExpiredSessionsStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE expires_at <= ?");
     this.deleteUserSessionsStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE user_id = ?");
+    this.countActiveUserSessionsStatement = this.database.prepare("SELECT 1 FROM aggregator_sessions WHERE user_id = ? AND expires_at > ? LIMIT 1");
+    this.listActiveSessionUsersStatement = this.database.prepare("SELECT DISTINCT user_id FROM aggregator_sessions WHERE expires_at > ?");
+    this.updateLastSeenStatement = this.database.prepare("UPDATE aggregator_users SET last_seen_at = ? WHERE id = ?");
     this.deleteExpiredSessionsStatement.run(this.now());
     if (this.enabled) {
       const existingAdmin = this.database.prepare("SELECT id FROM aggregator_users WHERE is_admin = 1 LIMIT 1").get();
@@ -335,6 +351,38 @@ export class UserAuthService {
 
   close(): void {
     this.database.close();
+  }
+
+  private recordUserActivity(userId: string, now: number, forcePersist = false): void {
+    this.loggedOutUsers.delete(userId);
+    const previousMemory = this.lastSeenInMemory.get(userId);
+    if (previousMemory === undefined || now > previousMemory) {
+      this.lastSeenInMemory.set(userId, now);
+    }
+    const previousPersisted = this.lastSeenPersistedAt.get(userId);
+    if (forcePersist || previousPersisted === undefined || now - previousPersisted >= lastSeenPersistIntervalMs) {
+      this.updateLastSeenStatement.run(now, userId);
+      this.lastSeenPersistedAt.set(userId, now);
+    }
+  }
+
+  private userWithPresence(user: StoredUser, now: number, activeSessionUsers?: Set<string>): AuthenticatedUser {
+    const memorySeen = this.lastSeenInMemory.get(user.id);
+    const effectiveLastSeenMs = memorySeen !== undefined && (user.lastSeenMs === null || memorySeen > user.lastSeenMs)
+      ? memorySeen
+      : user.lastSeenMs;
+    const hasActiveSession = activeSessionUsers
+      ? activeSessionUsers.has(user.id)
+      : Boolean(this.countActiveUserSessionsStatement.get(user.id, now));
+    const online = !this.loggedOutUsers.has(user.id)
+      && effectiveLastSeenMs !== null
+      && now - effectiveLastSeenMs <= userOnlineWindowMs
+      && hasActiveSession;
+    return {
+      ...publicUser(user),
+      lastSeenAt: effectiveLastSeenMs !== null ? new Date(effectiveLastSeenMs).toISOString() : null,
+      online,
+    };
   }
 
   currentUser(request: IncomingMessage, response?: ServerResponse): AuthenticatedUser | null {
@@ -353,9 +401,12 @@ export class UserAuthService {
       this.deleteSessionStatement.run(tokenHash);
       return null;
     }
-    if (response && !response.headersSent && session.expires_at <= now + sessionLifetimeMs - sessionRenewIntervalMs) {
-      this.extendSessionStatement.run(now + sessionLifetimeMs, tokenHash);
-      setSessionCookie(response, token);
+    if (response) {
+      this.recordUserActivity(session.user_id, now);
+      if (!response.headersSent && session.expires_at <= now + sessionLifetimeMs - sessionRenewIntervalMs) {
+        this.extendSessionStatement.run(now + sessionLifetimeMs, tokenHash);
+        setSessionCookie(response, token);
+      }
     }
     return publicUser(storedUser(row));
   }
@@ -437,6 +488,15 @@ export class UserAuthService {
       serveJson(response, 200, { enabled: this.enabled, user: this.currentUser(request, response) });
       return true;
     }
+    if (url.pathname === "/api/auth/ping" && request.method === "POST") {
+      const user = this.currentUser(request, response);
+      if (!user) {
+        serveJson(response, 401, { message: "Требуется авторизация." });
+        return true;
+      }
+      serveJson(response, 200, { ok: true });
+      return true;
+    }
     if (url.pathname === "/api/auth/login" && request.method === "POST") {
       try {
         const payload = await readJsonBody(request);
@@ -472,6 +532,7 @@ export class UserAuthService {
         const expiresAt = issuedAt + sessionLifetimeMs;
         this.deleteExpiredSessionsStatement.run(issuedAt);
         this.createSessionStatement.run(sessionTokenHash(token), user.id, expiresAt, new Date(issuedAt).toISOString());
+        this.recordUserActivity(user.id, issuedAt, true);
         setSessionCookie(response, token);
         serveJson(response, 200, { user: publicUser(user) });
       } catch (error) {
@@ -481,7 +542,17 @@ export class UserAuthService {
     }
     if (url.pathname === "/api/auth/logout" && request.method === "POST") {
       const token = cookieValue(request);
-      if (token) this.deleteSessionStatement.run(sessionTokenHash(token));
+      if (token) {
+        const tokenHash = sessionTokenHash(token);
+        const session = this.findSessionStatement.get(tokenHash) as Record<string, unknown> | undefined;
+        this.deleteSessionStatement.run(tokenHash);
+        if (session && typeof session.user_id === "string") {
+          const now = this.now();
+          if (!this.countActiveUserSessionsStatement.get(session.user_id, now)) {
+            this.loggedOutUsers.add(session.user_id);
+          }
+        }
+      }
       clearSessionCookie(response);
       serveJson(response, 200, { ok: true });
       return true;
@@ -520,7 +591,7 @@ export class UserAuthService {
             serveJson(response, 200, { ok: true });
           }
         } else if (request.method === "GET") {
-          serveJson(response, 200, { users: this.listUsers(), positions: this.positions.list() });
+          serveJson(response, 200, { users: this.listUsers(true), positions: this.positions.list() });
         } else if (request.method === "POST") {
           const payload = await readJsonBody(request);
           const input = this.parseUserInput(payload, true);
@@ -567,8 +638,19 @@ export class UserAuthService {
     };
   }
 
-  private listUsers(): AuthenticatedUser[] {
-    return this.listStatement.all().map((row) => publicUser(storedUser(row as Record<string, unknown>)));
+  private listUsers(includePresence = false): AuthenticatedUser[] {
+    const now = includePresence ? this.now() : 0;
+    const activeSessionUsers = includePresence
+      ? new Set(
+        this.listActiveSessionUsersStatement.all(now)
+          .map((row) => row.user_id)
+          .filter((id): id is string => typeof id === "string"),
+      )
+      : undefined;
+    return this.listStatement.all().map((row) => {
+      const user = storedUser(row as Record<string, unknown>);
+      return includePresence ? this.userWithPresence(user, now, activeSessionUsers) : publicUser(user);
+    });
   }
 
   private reorderUsers(payload: unknown): void {
@@ -623,8 +705,9 @@ export class UserAuthService {
         Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null, id);
     if (input.password) {
       this.deleteUserSessionsStatement.run(id);
+      this.loggedOutUsers.add(id);
     }
-    return publicUser(storedUser(this.findByIdStatement.get(id)!));
+    return this.userWithPresence(storedUser(this.findByIdStatement.get(id)!), this.now());
   }
 
   private deleteUser(id: string, currentUserId: string): void {
@@ -635,5 +718,8 @@ export class UserAuthService {
     this.database.prepare("DELETE FROM aggregator_users WHERE id = ?").run(id);
     this.database.prepare("DELETE FROM aggregator_user_order WHERE user_id = ?").run(id);
     this.deleteUserSessionsStatement.run(id);
+    this.loggedOutUsers.delete(id);
+    this.lastSeenInMemory.delete(id);
+    this.lastSeenPersistedAt.delete(id);
   }
 }

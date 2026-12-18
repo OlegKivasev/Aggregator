@@ -14,6 +14,7 @@ const loginFeedback = document.querySelector("#auth-login-feedback");
 const authToolbar = document.querySelector("#auth-toolbar");
 const userBadge = document.querySelector("#auth-user-badge");
 const logoutButton = document.querySelector("#auth-logout-button");
+const settingsDrawer = document.querySelector("#settings-drawer");
 const usersSettings = document.querySelector("#users-settings");
 const usersList = document.querySelector("#users-list");
 const usersFeedback = document.querySelector("#users-feedback");
@@ -42,6 +43,89 @@ const positionsUi = setupUserPositions(messageFor);
 const accessLabel = (user) => user.isAdmin ? "Администратор" : user.permissions.map((permission) => ({
   markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи", customers: "Покупатели", personnel: "Персонал",
 }[permission] ?? permission)).join(", ") || "Нет доступа";
+
+const SHORT_MONTHS_RU = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+const pad2 = (value) => String(value).padStart(2, "0");
+
+const formatExactDateTime = (date) => `${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}.${date.getFullYear()}, ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+
+const formatUserPresence = (user, nowMs = Date.now()) => {
+  const seenDate = typeof user?.lastSeenAt === "string" && user.lastSeenAt ? new Date(user.lastSeenAt) : null;
+  const validSeen = seenDate && !Number.isNaN(seenDate.getTime()) ? seenDate : null;
+  if (user?.online === true) {
+    return {
+      state: "online",
+      label: "В сети",
+      title: validSeen ? `Сейчас в сети · активность: ${formatExactDateTime(validSeen)}` : "Сейчас в сети",
+    };
+  }
+  if (!validSeen) {
+    return {
+      state: "never",
+      label: "Ещё не заходил",
+      title: "Пользователь ещё не входил в агрегатор",
+    };
+  }
+  const diffMs = Math.max(0, nowMs - validSeen.getTime());
+  const timeText = `${pad2(validSeen.getHours())}:${pad2(validSeen.getMinutes())}`;
+  const nowDate = new Date(nowMs);
+  const startOfToday = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  let label;
+  if (diffMs < 60_000) {
+    label = "Был в сети только что";
+  } else if (diffMs < 60 * 60_000) {
+    label = `Был в сети ${Math.floor(diffMs / 60_000)} мин назад`;
+  } else if (validSeen.getTime() >= startOfToday) {
+    label = `Был в сети сегодня в ${timeText}`;
+  } else if (validSeen.getTime() >= startOfYesterday) {
+    label = `Был в сети вчера в ${timeText}`;
+  } else if (validSeen.getFullYear() === nowDate.getFullYear()) {
+    label = `Был в сети ${validSeen.getDate()} ${SHORT_MONTHS_RU[validSeen.getMonth()]} в ${timeText}`;
+  } else {
+    label = `Был в сети ${pad2(validSeen.getDate())}.${pad2(validSeen.getMonth() + 1)}.${validSeen.getFullYear()} в ${timeText}`;
+  }
+  return {
+    state: "offline",
+    label,
+    title: `Последняя активность: ${formatExactDateTime(validSeen)}`,
+  };
+};
+
+const applyPresenceElement = (badge, textNode, user) => {
+  const presence = formatUserPresence(user);
+  badge.dataset.presenceState = presence.state;
+  badge.className = `users-list__presence users-list__presence--${presence.state}`;
+  badge.title = presence.title;
+  textNode.textContent = presence.label;
+};
+
+let presenceHeartbeatTimer = null;
+let lastPresencePingAt = 0;
+
+const sendPresencePing = () => {
+  if (document.visibilityState !== "visible") return;
+  const now = Date.now();
+  if (now - lastPresencePingAt < 30_000) return;
+  lastPresencePingAt = now;
+  fetch("/api/auth/ping", { method: "POST", cache: "no-store" }).catch(() => {});
+};
+
+const startPresenceHeartbeat = () => {
+  if (presenceHeartbeatTimer !== null) return;
+  lastPresencePingAt = Date.now();
+  presenceHeartbeatTimer = window.setInterval(sendPresencePing, 60_000);
+  document.addEventListener("visibilitychange", sendPresencePing);
+};
+
+const stopPresenceHeartbeat = () => {
+  if (presenceHeartbeatTimer !== null) {
+    window.clearInterval(presenceHeartbeatTimer);
+    presenceHeartbeatTimer = null;
+  }
+  document.removeEventListener("visibilitychange", sendPresencePing);
+};
 
 const applyAccess = (user) => {
   window.aggregatorAuthState = { ready: true, user };
@@ -126,6 +210,8 @@ const applyAccess = (user) => {
   }
   if (logoutButton) logoutButton.hidden = !isAuthenticated;
   if (authToolbar) authToolbar.hidden = !isAuthenticated && !user?.isAdmin;
+  if (isAuthenticated) startPresenceHeartbeat();
+  else stopPresenceHeartbeat();
   document.dispatchEvent(new CustomEvent("aggregator-auth-ready", { detail: user }));
   const activeTab = document.querySelector(".function-tab.active");
   (activeTab && !activeTab.hidden ? activeTab : document.querySelector(".function-tab:not([hidden])"))?.click();
@@ -163,12 +249,42 @@ const fillOneCUserSelect = (select, users, current) => {
   select.value = current?.id ?? "";
 };
 
+const userPresenceBindings = new Map();
+let usersOnlineSummaryEl = null;
+
+const updateOnlineSummary = (users) => {
+  if (!usersOnlineSummaryEl) return;
+  const total = Array.isArray(users) ? users.length : 0;
+  const onlineCount = Array.isArray(users) ? users.filter((item) => item?.online === true).length : 0;
+  usersOnlineSummaryEl.textContent = "";
+  if (!total) {
+    usersOnlineSummaryEl.hidden = true;
+    return;
+  }
+  const dot = document.createElement("span");
+  dot.className = "users-list__presence-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.textContent = `В сети: ${onlineCount} из ${total}`;
+  usersOnlineSummaryEl.dataset.hasOnline = onlineCount > 0 ? "true" : "false";
+  usersOnlineSummaryEl.hidden = false;
+  usersOnlineSummaryEl.append(dot, label);
+};
+
 const renderUsers = (users) => {
   if (!usersList) return;
   usersList.replaceChildren();
+  userPresenceBindings.clear();
+  const headingRow = document.createElement("div");
+  headingRow.className = "users-list__heading";
   const heading = document.createElement("h3");
   heading.textContent = "Учетные записи";
-  usersList.append(heading);
+  usersOnlineSummaryEl = document.createElement("span");
+  usersOnlineSummaryEl.className = "users-list__online-summary";
+  usersOnlineSummaryEl.id = "users-online-summary";
+  updateOnlineSummary(users);
+  headingRow.append(heading, usersOnlineSummaryEl);
+  usersList.append(headingRow);
   for (const user of users) {
     const row = document.createElement("details");
     row.className = "users-list__row";
@@ -176,8 +292,20 @@ const renderUsers = (users) => {
     const summary = document.createElement("summary");
     summary.className = "users-list__summary";
     const info = document.createElement("div");
+    const titleRow = document.createElement("div");
+    titleRow.className = "users-list__title-row";
     const fio = document.createElement("strong");
     fio.textContent = user.fio;
+    const presenceBadge = document.createElement("span");
+    const presenceDot = document.createElement("span");
+    presenceDot.className = "users-list__presence-dot";
+    presenceDot.setAttribute("aria-hidden", "true");
+    const presenceText = document.createElement("span");
+    presenceText.className = "users-list__presence-text";
+    presenceBadge.append(presenceDot, presenceText);
+    applyPresenceElement(presenceBadge, presenceText, user);
+    userPresenceBindings.set(user.id, { user, badge: presenceBadge, text: presenceText });
+    titleRow.append(fio, presenceBadge);
     const permissions = document.createElement("span");
     permissions.textContent = accessLabel(user);
     permissions.className = "panel__meta";
@@ -191,7 +319,7 @@ const renderUsers = (users) => {
       oneCSummary.hidden = !oneCSummary.textContent;
     };
     updateOneCSummary();
-    info.append(fio, positionSummary, oneCSummary, permissions);
+    info.append(titleRow, positionSummary, oneCSummary, permissions);
     summary.append(info);
     const handle = document.createElement("button");
     handle.type = "button";
@@ -304,7 +432,11 @@ const renderUsers = (users) => {
         user.repairSettings = payload.user.repairSettings;
         user.pricingSettings = payload.user.pricingSettings;
         user.oneCUser = payload.user.oneCUser;
+        user.lastSeenAt = payload.user.lastSeenAt;
+        user.online = payload.user.online;
         fio.textContent = user.fio;
+        applyPresenceElement(presenceBadge, presenceText, user);
+        updateOnlineSummary([...userPresenceBindings.values()].map((entry) => entry.user));
         handle.setAttribute("aria-label", `Переместить пользователя ${user.fio}`);
         fioInput.value = user.fio;
         permissions.textContent = accessLabel(user);
@@ -342,6 +474,8 @@ const renderUsers = (users) => {
           const response = await fetch("/api/users", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: user.id }) });
           if (!response.ok) throw new Error(await messageFor(response, "Не удалось удалить пользователя."));
           row.remove();
+          userPresenceBindings.delete(user.id);
+          updateOnlineSummary([...userPresenceBindings.values()].map((entry) => entry.user));
           usersFeedback.textContent = "Пользователь удалён.";
           usersFeedback.dataset.state = "success";
         } catch (error) {
@@ -444,14 +578,70 @@ document.addEventListener("pointerdown", (event) => {
   if (fioPicker && !fioPicker.contains(event.target)) closeLoginUsers();
 });
 
-const loadUsers = async () => {
+let refreshingUsersPresence = false;
+let lastUsersPresenceRefreshAt = 0;
+let usersPresenceTimer = null;
+
+const loadUsers = async ({ presenceOnly = false } = {}) => {
   const response = await fetch("/api/users", { cache: "no-store" });
   if (!response.ok) throw new Error(await messageFor(response, "Не удалось загрузить пользователей."));
   const payload = await response.json();
   if (!Array.isArray(payload?.users)) throw new Error("Некорректный список пользователей.");
+  lastUsersPresenceRefreshAt = Date.now();
+  if (presenceOnly && userPresenceBindings.size === payload.users.length
+    && payload.users.every((item) => userPresenceBindings.has(item.id))) {
+    for (const item of payload.users) {
+      const binding = userPresenceBindings.get(item.id);
+      if (!binding) continue;
+      binding.user.lastSeenAt = item.lastSeenAt;
+      binding.user.online = item.online;
+      applyPresenceElement(binding.badge, binding.text, item);
+    }
+    updateOnlineSummary(payload.users);
+    return;
+  }
   positionsUi.setPositions(payload.positions ?? []);
   renderUsers(payload.users);
 };
+
+const refreshUsersPresence = async (force = false) => {
+  if (refreshingUsersPresence || !window.aggregatorAuthState?.user?.isAdmin) return;
+  if (!usersSettings?.open || settingsDrawer?.hidden) return;
+  if (!force && Date.now() - lastUsersPresenceRefreshAt < 2_000) return;
+  refreshingUsersPresence = true;
+  try {
+    await loadUsers({ presenceOnly: true });
+  } catch {
+    /* Keep existing list visible if a background presence refresh fails. */
+  } finally {
+    refreshingUsersPresence = false;
+  }
+};
+
+const syncUsersPresencePolling = () => {
+  const isUsersPaneVisible = Boolean(
+    window.aggregatorAuthState?.user?.isAdmin
+    && usersSettings?.open
+    && !usersSettings.hidden
+    && (!settingsDrawer || !settingsDrawer.hidden),
+  );
+  if (isUsersPaneVisible) {
+    void refreshUsersPresence();
+    if (usersPresenceTimer === null) {
+      usersPresenceTimer = window.setInterval(() => {
+        if (document.visibilityState === "visible") void refreshUsersPresence(true);
+      }, 30_000);
+    }
+  } else if (usersPresenceTimer !== null) {
+    window.clearInterval(usersPresenceTimer);
+    usersPresenceTimer = null;
+  }
+};
+
+usersSettings?.addEventListener("toggle", syncUsersPresencePolling);
+if (settingsDrawer) {
+  new MutationObserver(syncUsersPresencePolling).observe(settingsDrawer, { attributes: true, attributeFilter: ["hidden"] });
+}
 
 setupUserListOrder({
   list: usersList,
@@ -546,6 +736,7 @@ userCreateForm?.addEventListener("submit", async (event) => {
 });
 
 logoutButton?.addEventListener("click", async () => {
+  stopPresenceHeartbeat();
   await fetch("/api/auth/logout", { method: "POST" });
   window.location.reload();
 });
