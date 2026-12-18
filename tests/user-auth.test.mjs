@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
@@ -366,4 +368,92 @@ test("position pricingSettings control cart, real ordering, order history, notif
       prepare: async () => async () => { orderGatewayCalls += 1; return { confirmed: [], rejected: [] }; },
     },
   });
+});
+
+test("sessions use 400-day sliding expiration, upgrade legacy 30-day sessions, throttle rewrites to 24h, and expire only after inactivity", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "aggregator-sliding-session-"));
+  const previousPath = process.env.GARAGE_DB_PATH;
+  const previousSecret = process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  const dbPath = join(directory, "garage.sqlite");
+  process.env.GARAGE_DB_PATH = dbPath;
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = integrationSecret;
+
+  const dayMs = 24 * 60 * 60 * 1000;
+  let now = Date.UTC(2026, 10, 9, 10, 0, 0);
+  const auth = new UserAuthService(dbPath, "Администратор", "admin-password-123", () => now);
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  await new Promise((resolvePromise, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolvePromise); });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Администратор", password: "admin-password-123" }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginSetCookie = loginRes.headers.get("set-cookie") ?? "";
+    assert.match(loginSetCookie, /Max-Age=34560000\b/);
+    const adminCookie = loginSetCookie.split(";", 1)[0];
+    const tokenValue = adminCookie.split("=")[1];
+    const tokenHash = createHash("sha256").update(tokenValue).digest("hex");
+
+    // Within 24h throttle window: authenticated, no redundant Set-Cookie
+    now += 12 * 60 * 60 * 1000;
+    const withinWindow = await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: adminCookie } });
+    assert.equal(withinWindow.status, 200);
+    assert.equal((await withinWindow.json()).user?.fio, "Администратор");
+    assert.equal(withinWindow.headers.get("set-cookie"), null);
+
+    // After 25 days: /api/auth/session slides expiration forward and refreshes cookie
+    now += 25 * dayMs;
+    const renewedSession = await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: adminCookie } });
+    assert.equal(renewedSession.status, 200);
+    assert.equal((await renewedSession.json()).user?.fio, "Администратор");
+    assert.match(renewedSession.headers.get("set-cookie") ?? "", new RegExp(`^${adminCookie};.*Max-Age=34560000\\b`));
+
+    // After 390 more days (415 days since original login, still within 400d of last renewal):
+    // an API request via authorize() also slides expiration forward without requiring /api/auth/session
+    now += 390 * dayMs;
+    const renewedApi = await fetch(`${baseUrl}/api/suppliers/sessions`, { headers: { Cookie: adminCookie } });
+    assert.equal(renewedApi.status, 200);
+    assert.match(renewedApi.headers.get("set-cookie") ?? "", new RegExp(`^${adminCookie};.*Max-Age=34560000\\b`));
+
+    // Simulate a legacy 30-day session already stored in SQLite (only 10 days left)
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare("UPDATE aggregator_sessions SET expires_at = ? WHERE token_hash = ?").run(now + 10 * dayMs, tokenHash);
+    } finally {
+      db.close();
+    }
+
+    // Immediate next request upgrades the legacy 30-day session to +400 days
+    const upgraded = await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: adminCookie } });
+    assert.equal(upgraded.status, 200);
+    assert.equal((await upgraded.json()).user?.fio, "Администратор");
+    assert.match(upgraded.headers.get("set-cookie") ?? "", /Max-Age=34560000\b/);
+
+    // 35 days later (past the old 10-day remaining TTL), upgraded session is still valid
+    now += 35 * dayMs;
+    const stillValid = await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: adminCookie } });
+    assert.equal(stillValid.status, 200);
+    assert.equal((await stillValid.json()).user?.fio, "Администратор");
+
+    // After >400 days of complete inactivity, session expires
+    now += 401 * dayMs;
+    const expired = await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: adminCookie } });
+    assert.equal(expired.status, 200);
+    assert.equal((await expired.json()).user, null);
+    assert.equal(expired.headers.get("set-cookie"), null);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolvePromise) => server.close(resolvePromise));
+    if (previousPath === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previousPath;
+    if (previousSecret === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previousSecret;
+    await rm(directory, { recursive: true, force: true });
+  }
 });

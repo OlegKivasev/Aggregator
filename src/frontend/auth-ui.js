@@ -215,7 +215,7 @@ const renderUsers = (users) => {
       <label class="field"><span>Должность</span><select name="positionId" data-user-position></select></label>
       <label class="field"><span>Пользователь 1С</span><select name="oneCUserId" data-onec-user-select></select></label>
       <p class="settings-drawer__hint" data-onec-user-hint>${oneCUserDefaultHint}</p>
-      <label class="field"><span>Новый пароль</span><span class="password-field"><input name="password" type="password" autocomplete="new-password" minlength="3" maxlength="4096"><button class="password-toggle" type="button" aria-label="Показать пароль" aria-pressed="false"><span aria-hidden="true">&#128065;</span></button></span></label>
+      <label class="field"><span>Новый пароль</span><span class="password-field"><input name="password" type="password" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" minlength="3" maxlength="4096"><button class="password-toggle" type="button" aria-label="Показать пароль" aria-pressed="false"><span aria-hidden="true">&#128065;</span></button></span></label>
       <p class="settings-drawer__hint">Оставьте пароль пустым, чтобы сохранить текущий.</p>
       <fieldset class="supplier-options__list"><legend>Доступные формы</legend></fieldset>
       <div class="auth-actions"><button class="btn btn-primary" type="submit">Сохранить</button></div>
@@ -278,7 +278,8 @@ const renderUsers = (users) => {
       if (deleteButton) deleteButton.disabled = true;
       try {
         const body = {
-          id: user.id, fio: fioInput.value, password: passwordInput.value,
+          id: user.id, fio: fioInput.value,
+          ...(passwordInput.value ? { password: passwordInput.value } : {}),
           positionId: positionInput.value || null,
           permissions: [...fieldset.querySelectorAll("input:checked")].map((input) => input.value),
         };
@@ -569,11 +570,48 @@ loginForm?.addEventListener("submit", async (event) => {
   }
 });
 
+const SESSION_RETRY_DELAYS_MS = [400, 800, 1500];
+
+const fetchSessionWithRetry = async () => {
+  for (let attempt = 0; attempt <= SESSION_RETRY_DELAYS_MS.length; attempt += 1) {
+    let response;
+    try {
+      response = await fetch("/api/auth/session", { cache: "no-store" });
+    } catch (error) {
+      if (attempt < SESSION_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, SESSION_RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw error;
+    }
+    if (!response.ok) {
+      if (response.status >= 500 && attempt < SESSION_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, SESSION_RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw new Error(`HTTP ${response.status}`);
+    }
+    try {
+      const payload = await response.json();
+      if (!payload || typeof payload !== "object" || typeof payload.enabled !== "boolean") {
+        throw new Error("Invalid session payload");
+      }
+      return payload;
+    } catch (error) {
+      if (attempt < SESSION_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, SESSION_RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("Session fetch exhausted");
+};
+
 const bootstrap = async () => {
   try {
-    const response = await fetch("/api/auth/session", { cache: "no-store" });
-    const payload = await response.json();
-    if (!payload?.enabled) {
+    const payload = await fetchSessionWithRetry();
+    if (!payload.enabled) {
       applyAccess({ isAdmin: true, permissions: ["markup", "applicability", "repairs"] });
       return;
     }
@@ -589,6 +627,7 @@ const bootstrap = async () => {
     }
   } catch {
     authScreen.hidden = false;
+    document.body.classList.add("auth-required");
     loginFeedback.textContent = "Сервер авторизации недоступен.";
   }
 };

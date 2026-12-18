@@ -302,6 +302,21 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await ready();
     assert.equal(await page.locator("#auth-user-badge").textContent(), "Главный администратор");
     assert.equal(await page.locator(".function-tabs").isVisible(), true);
+
+    // Transient 502 during a server restart retries /api/auth/session without showing the login screen.
+    let transientFailures = 0;
+    await page.route("**/api/auth/session", async (route) => {
+      if (transientFailures === 0) {
+        transientFailures += 1;
+        return route.fulfill({ status: 502, contentType: "text/plain", body: "Bad Gateway" });
+      }
+      return route.continue();
+    });
+    await page.reload();
+    await ready();
+    assert.equal(transientFailures, 1);
+    assert.equal(await page.locator("#auth-screen").isVisible(), false);
+    assert.equal(await page.locator("#auth-user-badge").textContent(), "Главный администратор");
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

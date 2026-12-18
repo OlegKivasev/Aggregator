@@ -76,7 +76,11 @@ interface StoredUser extends AuthenticatedUser {
 }
 
 const sessionCookie = "aggregator_session";
-const sessionLifetimeMs = 30 * 24 * 60 * 60 * 1000;
+// 400 days is the maximum persistent cookie Max-Age honored by modern browsers (RFC 6265bis).
+// Active sessions slide forward whenever remaining lifetime drops below (400d - 24h),
+// so regular users stay signed in indefinitely while idle devices still expire cleanly.
+const sessionLifetimeMs = 400 * 24 * 60 * 60 * 1000;
+const sessionRenewIntervalMs = 24 * 60 * 60 * 1000;
 const maxFioLength = 256;
 const maxPasswordLength = 4096;
 const loginWindowMs = 15 * 60 * 1000;
@@ -247,17 +251,21 @@ export class UserAuthService {
   private readonly listStatement: StatementSync;
   private readonly findSessionStatement: StatementSync;
   private readonly createSessionStatement: StatementSync;
+  private readonly extendSessionStatement: StatementSync;
   private readonly deleteSessionStatement: StatementSync;
   private readonly deleteExpiredSessionsStatement: StatementSync;
   private readonly deleteUserSessionsStatement: StatementSync;
   private readonly loginFailures = new Map<string, RateLimitBucket>();
+  private readonly now: () => number;
 
-  constructor(path: string, adminFio: string, adminPassword: string | null) {
+  constructor(path: string, adminFio: string, adminPassword: string | null, now: () => number = () => Date.now()) {
     this.enabled = adminPassword !== null;
+    this.now = now;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.database = new DatabaseSync(path);
     this.database.exec(`
       PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS aggregator_users (
         id TEXT PRIMARY KEY NOT NULL,
         fio TEXT NOT NULL,
@@ -309,10 +317,11 @@ export class UserAuthService {
       ORDER BY o.position IS NULL, o.position, u.is_admin DESC, u.fio_key ASC`);
     this.findSessionStatement = this.database.prepare("SELECT user_id, expires_at FROM aggregator_sessions WHERE token_hash = ?");
     this.createSessionStatement = this.database.prepare("INSERT INTO aggregator_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)");
+    this.extendSessionStatement = this.database.prepare("UPDATE aggregator_sessions SET expires_at = ? WHERE token_hash = ?");
     this.deleteSessionStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE token_hash = ?");
     this.deleteExpiredSessionsStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE expires_at <= ?");
     this.deleteUserSessionsStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE user_id = ?");
-    this.deleteExpiredSessionsStatement.run(Date.now());
+    this.deleteExpiredSessionsStatement.run(this.now());
     if (this.enabled) {
       const existingAdmin = this.database.prepare("SELECT id FROM aggregator_users WHERE is_admin = 1 LIMIT 1").get();
       if (!existingAdmin) {
@@ -328,22 +337,31 @@ export class UserAuthService {
     this.database.close();
   }
 
-  currentUser(request: IncomingMessage): AuthenticatedUser | null {
+  currentUser(request: IncomingMessage, response?: ServerResponse): AuthenticatedUser | null {
     if (!this.enabled) return null;
     const token = cookieValue(request);
     if (!token) return null;
-    const session = this.findSessionStatement.get(sessionTokenHash(token)) as Record<string, unknown> | undefined;
-    if (!session || typeof session.user_id !== "string" || typeof session.expires_at !== "number" || session.expires_at <= Date.now()) {
-      this.deleteSessionStatement.run(sessionTokenHash(token));
+    const tokenHash = sessionTokenHash(token);
+    const now = this.now();
+    const session = this.findSessionStatement.get(tokenHash) as Record<string, unknown> | undefined;
+    if (!session || typeof session.user_id !== "string" || typeof session.expires_at !== "number" || session.expires_at <= now) {
+      this.deleteSessionStatement.run(tokenHash);
       return null;
     }
     const row = this.findByIdStatement.get(session.user_id) as Record<string, unknown> | undefined;
-    if (!row) this.deleteSessionStatement.run(sessionTokenHash(token));
-    return row ? publicUser(storedUser(row)) : null;
+    if (!row) {
+      this.deleteSessionStatement.run(tokenHash);
+      return null;
+    }
+    if (response && !response.headersSent && session.expires_at <= now + sessionLifetimeMs - sessionRenewIntervalMs) {
+      this.extendSessionStatement.run(now + sessionLifetimeMs, tokenHash);
+      setSessionCookie(response, token);
+    }
+    return publicUser(storedUser(row));
   }
 
   private requireAdmin(request: IncomingMessage, response: ServerResponse): AuthenticatedUser | null {
-    const user = this.currentUser(request);
+    const user = this.currentUser(request, response);
     if (!user || !user.isAdmin) {
       serveJson(response, user ? 403 : 401, { message: user ? "Недостаточно прав." : "Требуется авторизация." });
       return null;
@@ -353,7 +371,7 @@ export class UserAuthService {
 
   authorize(request: IncomingMessage, response: ServerResponse, permission: UserPermission | "admin" | null): AuthenticatedUser | null {
     if (!this.enabled) return null;
-    const user = this.currentUser(request);
+    const user = this.currentUser(request, response);
     if (!user) {
       serveJson(response, 401, { message: "Требуется авторизация." });
       return null;
@@ -416,7 +434,7 @@ export class UserAuthService {
       return true;
     }
     if (url.pathname === "/api/auth/session" && request.method === "GET") {
-      serveJson(response, 200, { enabled: this.enabled, user: this.currentUser(request) });
+      serveJson(response, 200, { enabled: this.enabled, user: this.currentUser(request, response) });
       return true;
     }
     if (url.pathname === "/api/auth/login" && request.method === "POST") {
@@ -427,7 +445,7 @@ export class UserAuthService {
         const password = validatePassword((payload as Record<string, unknown>).password, true)!;
         const ip = clientIp(request);
         const accountKey = fioKey(fio);
-        const now = Date.now();
+        const now = this.now();
         const retryAfter = this.loginRetryAfterSeconds(ip, accountKey, now);
         if (retryAfter !== null) {
           response.setHeader("Retry-After", String(retryAfter));
@@ -444,15 +462,16 @@ export class UserAuthService {
           timingSafeEqual(dummy, dummyHash);
         }
         if (!this.enabled || !user || !verified) {
-          this.recordLoginFailure(ip, accountKey, Date.now());
+          this.recordLoginFailure(ip, accountKey, this.now());
           serveJson(response, 401, { message: "Неверные ФИО или пароль." });
           return true;
         }
         this.clearAccountLoginFailures(ip, accountKey);
         const token = randomBytes(32).toString("base64url");
-        const expiresAt = Date.now() + sessionLifetimeMs;
-        this.deleteExpiredSessionsStatement.run(Date.now());
-        this.createSessionStatement.run(sessionTokenHash(token), user.id, expiresAt, new Date().toISOString());
+        const issuedAt = this.now();
+        const expiresAt = issuedAt + sessionLifetimeMs;
+        this.deleteExpiredSessionsStatement.run(issuedAt);
+        this.createSessionStatement.run(sessionTokenHash(token), user.id, expiresAt, new Date(issuedAt).toISOString());
         setSessionCookie(response, token);
         serveJson(response, 200, { user: publicUser(user) });
       } catch (error) {
