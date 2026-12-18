@@ -3434,11 +3434,14 @@ export function createOrderEditorController({
     return box;
   };
 
-  const buildCommittedBulkBar = (panelItemType, allCommittedRows) => {
+  const buildCommittedBulkBar = (panelItemType, allCommittedRows, { pcCompact = false } = {}) => {
     if (!isAdmin) return null;
     const selectedSet = selectedCommittedKeys[panelItemType];
     const selectedCount = selectedSet ? selectedSet.size : 0;
-    const showFeedback = Boolean(clipboardFeedback);
+    const showFeedback = !pcCompact && Boolean(clipboardFeedback);
+    if (pcCompact && (documentType !== "workOrder" || panelItemType !== "goods" || performers.length === 0 || selectedCount === 0)) {
+      return null;
+    }
     if (selectedCount === 0 && !showFeedback) return null;
 
     const wrap = el("div", undefined, "order-committed-bars");
@@ -3449,16 +3452,6 @@ export function createOrderEditorController({
       bar.append(el("span", `Выбрано позиций: ${selectedCount}`, "order-committed-bulk-bar__count"));
 
       const actions = el("div", undefined, "order-committed-bulk-bar__actions");
-      const copyBtn = el("button", `Копировать (${selectedCount})`, "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
-      copyBtn.type = "button";
-      copyBtn.dataset.orderCopySelected = panelItemType;
-      copyBtn.addEventListener("click", () => copySelectedCommitted(panelItemType, allCommittedRows));
-
-      const deleteBtn = el("button", `Удалить выбранные (${selectedCount})`, "order-edit-btn order-edit-btn--danger order-edit-btn--sm");
-      deleteBtn.type = "button";
-      deleteBtn.dataset.orderDeleteSelected = panelItemType;
-      deleteBtn.addEventListener("click", () => deleteSelectedCommitted(panelItemType, allCommittedRows));
-
       const clearBtn = el("button", "Снять выбор", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
       clearBtn.type = "button";
       clearBtn.addEventListener("click", () => {
@@ -3466,7 +3459,44 @@ export function createOrderEditorController({
         notify();
       });
 
-      actions.append(copyBtn, deleteBtn, clearBtn);
+      if (documentType === "workOrder" && panelItemType === "goods" && performers.length > 0) {
+        let bulkPerfId = "";
+        let bulkPerfName = "";
+        const perfGroup = el("div", undefined, "order-committed-bulk-bar__performer");
+        const perfCombo = buildPerformerCombobox("", (val, labelName) => {
+          bulkPerfId = val || "";
+          bulkPerfName = labelName || "";
+          applyPerfBtn.disabled = !bulkPerfId;
+        }, { panelItemType: "goods" });
+        const applyPerfBtn = el("button", `Назначить механика (${selectedCount})`, "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+        applyPerfBtn.type = "button";
+        applyPerfBtn.dataset.orderBulkAssignPerformer = "goods";
+        applyPerfBtn.disabled = true;
+        applyPerfBtn.addEventListener("click", () => {
+          if (!bulkPerfId) return;
+          assignPerformerToCommittedKeys("goods", allCommittedRows, [...selectedSet], bulkPerfId, bulkPerfName);
+          selectedSet.clear();
+          notify();
+        });
+        perfGroup.append(perfCombo, applyPerfBtn);
+        actions.append(perfGroup);
+      }
+
+      if (!pcCompact) {
+        const copyBtn = el("button", `Копировать (${selectedCount})`, "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+        copyBtn.type = "button";
+        copyBtn.dataset.orderCopySelected = panelItemType;
+        copyBtn.addEventListener("click", () => copySelectedCommitted(panelItemType, allCommittedRows));
+
+        const deleteBtn = el("button", `Удалить выбранные (${selectedCount})`, "order-edit-btn order-edit-btn--danger order-edit-btn--sm");
+        deleteBtn.type = "button";
+        deleteBtn.dataset.orderDeleteSelected = panelItemType;
+        deleteBtn.addEventListener("click", () => deleteSelectedCommitted(panelItemType, allCommittedRows));
+
+        actions.append(copyBtn, deleteBtn);
+      }
+
+      actions.append(clearBtn);
       bar.append(actions);
       wrap.append(bar);
     }
@@ -5493,10 +5523,31 @@ export function createOrderEditorController({
     if (!silent) notify();
   };
 
-  const assignPerformerToAllUndistributed = (perfId, perfName) => {
+  const assignPerformerToCommittedKeys = (panelItemType, allCommittedRows, keys, perfId, perfName) => {
+    if (!perfId || !Array.isArray(keys) || !keys.length) return 0;
+    const keySet = new Set(keys);
+    const labelName = perfName || performerNameById(perfId) || "";
+    let count = 0;
+    allCommittedRows.forEach((row, fullIndex) => {
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (!keySet.has(key) || stagedCommittedDeletions.has(key)) return;
+      const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+      p.performerId = perfId;
+      p.performerName = labelName;
+      pruneUnchangedCommittedPatch(key);
+      count += 1;
+    });
+    if (count > 0) clearFeedback();
+    return count;
+  };
+
+  const assignPerformerToAllUndistributed = (perfId, perfName, targetKeys = null) => {
     if (!perfId) return 0;
     const labelName = perfName || performerNameById(perfId) || "";
-    const items = getUndistributedGoods();
+    const keySet = targetKeys instanceof Set
+      ? (targetKeys.size > 0 ? targetKeys : null)
+      : (Array.isArray(targetKeys) && targetKeys.length > 0 ? new Set(targetKeys) : null);
+    const items = getUndistributedGoods().filter((item) => !keySet || keySet.has(item.key));
     if (!items.length) return 0;
     for (const item of items) {
       assignPerformerToUndistributedRow(item, perfId, labelName, { silent: true });

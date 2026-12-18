@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-7";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-8";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -1826,7 +1826,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const barcodeBanner = editor?.buildBarcodeBanner({ onOpenCamera: openCameraScan });
     const discountBar = isDesktopRepair() ? null : editor?.buildDiscountBar("goods");
     const pastePromptBar = editor?.buildPastePromptBar("goods");
-    const committedBulkBar = pcMode ? null : editor?.buildCommittedBulkBar("goods", data.goods);
+    const committedBulkBar = editor?.buildCommittedBulkBar("goods", data.goods, { pcCompact: pcMode });
     const bulkBar = editor?.buildDraftsBulkBar("goods");
     paintGoodsTable();
     panel.replaceChildren(
@@ -2147,34 +2147,87 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const { editor } = view;
     const pcMode = isPcTab();
     if (!editor || !undistributed.length) {
+      view.undistributedSelected?.clear?.();
       panel.replaceChildren();
       return;
     }
     const quickPerformers = collectQuickPerformers(view);
     const bulkState = view.undistributedBulk ?? (view.undistributedBulk = { performerId: "", performerName: "" });
+    const selectedSet = view.undistributedSelected ?? (view.undistributedSelected = new Set());
+    const validKeys = new Set(undistributed.map((item) => item.key));
+    for (const key of [...selectedSet]) {
+      if (!validKeys.has(key)) selectedSet.delete(key);
+    }
 
     const wrap = element("div", undefined, "repair-order-undistributed");
     const intro = element("div", undefined, "repair-order-undistributed__intro");
     intro.append(
       element("strong", `Нераспределённых товаров: ${undistributed.length}`, "repair-order-undistributed__title"),
-      element("span", "Укажите механика для каждой позиции или назначьте всем одним нажатием — без этого заказ-наряд нельзя провести.", "repair-order-undistributed__hint"),
+      element("span", "Отметьте нужные позиции для группового назначения, выберите механика в строке или назначьте всем сразу — без этого заказ-наряд нельзя провести.", "repair-order-undistributed__hint"),
     );
     wrap.append(intro);
+
+    let chipsLabel = null;
+    let clearSelBtn = null;
+    let assignSelectedBtn = null;
+    let assignAllBtn = null;
+    let selectAllCb = null;
+    const rowCheckboxes = new Map();
+
+    const syncSelectionUi = () => {
+      const selCount = selectedSet.size;
+      const allSelected = selCount > 0 && selCount === undistributed.length;
+      if (selectAllCb) {
+        selectAllCb.checked = allSelected;
+        selectAllCb.indeterminate = selCount > 0 && selCount < undistributed.length;
+      }
+      if (chipsLabel) {
+        chipsLabel.textContent = selCount > 0 ? `Назначить выбранным (${selCount}):` : "Назначить всем:";
+        chipsLabel.classList.toggle("is-selected-mode", selCount > 0);
+      }
+      if (clearSelBtn) {
+        clearSelBtn.hidden = selCount === 0;
+      }
+      if (assignSelectedBtn) {
+        assignSelectedBtn.hidden = selCount === 0;
+        assignSelectedBtn.textContent = `Назначить выбранным (${selCount})`;
+        assignSelectedBtn.disabled = !bulkState.performerId || selCount === 0;
+      }
+      if (assignAllBtn) {
+        assignAllBtn.disabled = !bulkState.performerId;
+      }
+      for (const [key, { cb, tr }] of rowCheckboxes) {
+        const checked = selectedSet.has(key);
+        cb.checked = checked;
+        tr.classList.toggle("is-selected", checked);
+      }
+    };
 
     if (editor.isAdmin) {
       const bar = element("div", undefined, "repair-order-undistributed__bar");
       if (quickPerformers.length > 0) {
         const chipsWrap = element("div", undefined, "repair-order-undistributed__chips");
-        chipsWrap.append(element("span", "Назначить всем:", "repair-order-undistributed__chips-label"));
+        chipsLabel = element("span", "Назначить всем:", "repair-order-undistributed__chips-label");
+        chipsWrap.append(chipsLabel);
         for (const p of quickPerformers) {
           const chip = element("button", p.isResponsible ? `${p.name} (отв.)` : p.name, pcMode ? "dg-btn dg-btn--outline repair-order-undistributed__chip" : "repair-order-performer-chip repair-order-undistributed__chip");
           chip.type = "button";
           chip.dataset.orderAssignAllPerformer = p.id;
           chip.addEventListener("click", () => {
-            editor.assignPerformerToAllUndistributed(p.id, p.name);
+            const targetKeys = selectedSet.size > 0 ? [...selectedSet] : null;
+            selectedSet.clear();
+            editor.assignPerformerToAllUndistributed(p.id, p.name, targetKeys);
           });
           chipsWrap.append(chip);
         }
+        clearSelBtn = element("button", "Снять выбор", pcMode ? "dg-btn dg-btn--ghost repair-order-undistributed__clear-sel" : "order-edit-btn order-edit-btn--ghost order-edit-btn--sm repair-order-undistributed__clear-sel");
+        clearSelBtn.type = "button";
+        clearSelBtn.hidden = true;
+        clearSelBtn.addEventListener("click", () => {
+          selectedSet.clear();
+          syncSelectionUi();
+        });
+        chipsWrap.append(clearSelBtn);
         bar.append(chipsWrap);
       }
 
@@ -2182,16 +2235,28 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const combo = editor.buildPerformerCombobox(bulkState.performerId, (val, labelName) => {
         bulkState.performerId = val || "";
         bulkState.performerName = labelName || "";
-        assignAllBtn.disabled = !bulkState.performerId;
+        syncSelectionUi();
       }, { panelItemType: "goods", fallbackName: bulkState.performerName });
       combo.classList.add("repair-order-undistributed__combo");
 
-      const assignAllBtn = element("button", "Назначить всем", pcMode ? "dg-btn dg-btn--outline" : "order-edit-btn order-edit-btn--secondary");
+      assignSelectedBtn = element("button", "Назначить выбранным (0)", pcMode ? "dg-btn dg-btn--outline repair-order-undistributed__assign-selected" : "order-edit-btn order-edit-btn--secondary repair-order-undistributed__assign-selected");
+      assignSelectedBtn.type = "button";
+      assignSelectedBtn.dataset.orderAssignSelectedBtn = "true";
+      assignSelectedBtn.hidden = true;
+      assignSelectedBtn.addEventListener("click", () => {
+        if (!bulkState.performerId || selectedSet.size === 0) return;
+        const targetKeys = [...selectedSet];
+        selectedSet.clear();
+        editor.assignPerformerToAllUndistributed(bulkState.performerId, bulkState.performerName, targetKeys);
+      });
+
+      assignAllBtn = element("button", "Назначить всем", pcMode ? "dg-btn dg-btn--outline" : "order-edit-btn order-edit-btn--secondary");
       assignAllBtn.type = "button";
       assignAllBtn.dataset.orderAssignAllBtn = "true";
       assignAllBtn.disabled = !bulkState.performerId;
       assignAllBtn.addEventListener("click", () => {
         if (!bulkState.performerId) return;
+        selectedSet.clear();
         editor.assignPerformerToAllUndistributed(bulkState.performerId, bulkState.performerName);
       });
 
@@ -2200,12 +2265,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       assignPostBtn.dataset.orderAssignAndPost = "true";
       assignPostBtn.addEventListener("click", async () => {
         if (bulkState.performerId) {
+          selectedSet.clear();
           editor.assignPerformerToAllUndistributed(bulkState.performerId, bulkState.performerName);
         }
         await editor.save({ post: true, forcePost: true });
       });
 
-      controls.append(combo, assignAllBtn, assignPostBtn);
+      controls.append(combo, assignSelectedBtn, assignAllBtn, assignPostBtn);
       bar.append(controls);
       wrap.append(bar);
     }
@@ -2214,6 +2280,24 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const table = element("table", undefined, pcMode ? "dg-table dg-table--editor repair-order-undistributed__table" : "repair-order-table repair-order-undistributed__table");
     const thead = element("thead");
     const headRow = element("tr");
+    if (editor.isAdmin) {
+      const thCheck = element("th", undefined, "repair-order-undistributed__check-col");
+      thCheck.scope = "col";
+      selectAllCb = element("input", undefined, "order-committed-check");
+      selectAllCb.type = "checkbox";
+      selectAllCb.dataset.orderUndistributedCheckAll = "true";
+      selectAllCb.setAttribute("aria-label", "Выбрать все нераспределённые товары");
+      selectAllCb.addEventListener("change", () => {
+        if (selectAllCb.checked) {
+          for (const item of undistributed) selectedSet.add(item.key);
+        } else {
+          selectedSet.clear();
+        }
+        syncSelectionUi();
+      });
+      thCheck.append(selectAllCb);
+      headRow.append(thCheck);
+    }
     for (const [label, cls] of [
       ["№", "repair-order-numeric dg-ro-line-col"],
       ["Наименование", ""],
@@ -2231,6 +2315,22 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     for (const item of undistributed) {
       const tr = element("tr", undefined, "repair-order-undistributed__row");
       tr.dataset.undistributedKey = item.key;
+
+      if (editor.isAdmin) {
+        const tdCheck = element("td", undefined, "repair-order-undistributed__check-col");
+        const cb = element("input", undefined, "order-committed-check");
+        cb.type = "checkbox";
+        cb.dataset.orderUndistributedCheck = item.key;
+        cb.setAttribute("aria-label", `Выбрать ${item.name}`);
+        cb.addEventListener("change", () => {
+          if (cb.checked) selectedSet.add(item.key);
+          else selectedSet.delete(item.key);
+          syncSelectionUi();
+        });
+        rowCheckboxes.set(item.key, { cb, tr });
+        tdCheck.append(cb);
+        tr.append(tdCheck);
+      }
 
       const tdNum = element("td", String(item.lineNumber), "repair-order-numeric dg-ro-line-col");
       tdNum.dataset.label = "№";
@@ -2256,6 +2356,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (editor.isAdmin) {
         const rowCombo = editor.buildPerformerCombobox("", (val, labelName) => {
           if (!val) return;
+          selectedSet.delete(item.key);
           editor.assignPerformerToUndistributedRow(item, val, labelName);
         }, { panelItemType: "goods" });
         tdPerf.append(rowCombo);
@@ -2270,6 +2371,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     tableHost.append(table);
     wrap.append(tableHost);
     panel.replaceChildren(wrap);
+    syncSelectionUi();
   };
 
   const paintTabsAndSaveBar = (view) => {

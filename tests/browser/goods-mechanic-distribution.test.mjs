@@ -318,16 +318,29 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       await page.screenshot({ path: join(screenshotDir, "undistributed-pc.png") });
     }
 
-    // Assign only the first undistributed row via per-row combobox, then test "Записать" (save without posting)
-    const firstRowCombo = page.locator("#repair-order-undistributed tbody tr").first().locator(".order-performer-combo__input");
-    await firstRowCombo.click();
-    await page.locator(".order-performer-combo__option", { hasText: "Сидоров Моторист" }).first().click();
+    // Check ONLY the first undistributed row via checkbox -> label & button switch to selective mode ("Назначить выбранным (1)")
+    await page.locator("#repair-order-undistributed tbody tr").first().locator('input[data-order-undistributed-check]').check();
+    await page.waitForFunction(
+      () => document.querySelector(".repair-order-undistributed__chips-label")?.textContent?.includes("Назначить выбранным (1)"),
+      { timeout: 5000 },
+    );
+    assert.equal(await page.locator("[data-order-assign-selected-btn='true']").isVisible(), true);
+    assert.match(await page.locator("[data-order-assign-selected-btn='true']").innerText(), /Назначить выбранным \(1\)/);
 
-    // Tab counter should drop from 2 to 1
+    if (screenshotDir) {
+      await mkdir(screenshotDir, { recursive: true });
+      await page.screenshot({ path: join(screenshotDir, "undistributed-selected-pc.png") });
+    }
+
+    // Assign ONLY the 1 checked row via 1-click chip (Иванов Электрик) -> 2nd row must still remain undistributed!
+    await page.click(`[data-order-assign-all-performer="${perfElectricId}"]`);
+
+    // Tab counter should drop from 2 to 1 (only row3 left undistributed), and label resets to "Назначить всем:"
     await page.waitForFunction(
       () => document.querySelector("[data-order-undistributed-tab='true']")?.textContent?.includes("1"),
       { timeout: 5000 },
     );
+    assert.match(await page.locator(".repair-order-undistributed__chips-label").innerText(), /Назначить всем:/);
 
     // "Записать" (without posting) MUST succeed even though 1 row is still undistributed
     await page.click("[data-order-pc-save='write']");
@@ -339,14 +352,14 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
     assert.equal(applyCalls[0].post, false, "Write button must send post=false");
     assert.equal(applyCalls[0].updateItems.length, 1);
     assert.equal(applyCalls[0].updateItems[0].rowId, row2Id);
-    assert.equal(applyCalls[0].updateItems[0].performerId, perfEngineId);
+    assert.equal(applyCalls[0].updateItems[0].performerId, perfElectricId);
 
     // Trying to post while 1 undistributed row remains must still block client-side
     await page.click("[data-order-pc-save='post']");
     await page.waitForSelector("#repair-order-undistributed:not([hidden])", { timeout: 5000 });
     assert.equal(applyCalls.length, 1, "Should still block posting while 1 row is undistributed");
 
-    // 1-click assign remaining undistributed row to Петров Ходовщик
+    // 1-click assign remaining undistributed row (with nothing checked -> assigns to all remaining) to Петров Ходовщик
     await page.click(`[data-order-assign-all-performer="${perfChassisId}"]`);
 
     // Tab should disappear once 0 undistributed remain, and view switches back to Goods
@@ -367,6 +380,25 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
     assert.deepEqual(
       postUpdates.map((u) => [u.rowId, u.performerId]),
       [[row3Id, perfChassisId]],
+    );
+
+    // Also verify bulk mechanic reassignment on main "Товары" tab using row checkboxes
+    const committedGoods = page.locator("#repair-order-goods tr.order-committed-row");
+    await committedGoods.nth(1).locator("input[data-order-committed-check]").check();
+    await committedGoods.nth(2).locator("input[data-order-committed-check]").check();
+    const bulkPerfInput = page.locator('[data-order-committed-bulk-bar="goods"] .order-performer-combo__input');
+    await bulkPerfInput.click();
+    await page.locator(".order-performer-combo__option", { hasText: "Сидоров Моторист" }).first().click();
+    await page.click('[data-order-bulk-assign-performer="goods"]');
+    await page.click("[data-order-pc-save='post']");
+    await page.waitForFunction(
+      () => document.querySelector("[data-order-pc-save='post']")?.disabled,
+      { timeout: 10000 },
+    );
+    assert.equal(applyCalls.length, 3);
+    assert.deepEqual(
+      (applyCalls[2].updateItems ?? []).map((u) => [u.rowId, u.performerId]).sort(),
+      [[row2Id, perfEngineId], [row3Id, perfEngineId]].sort(),
     );
 
     // Close PC dialog cleanly so document lock is released before tablet/mobile checks
