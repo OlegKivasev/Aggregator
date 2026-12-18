@@ -22,6 +22,7 @@ import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=positions-sections-2";
+import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-1";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -361,7 +362,7 @@ function createView() {
     return tabMode;
   };
 
-  const hasAnyDraft = (page) => Boolean(page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit || page.drafts.receipt || page.drafts.writeOff || page.drafts.serviceExpense));
+  const hasAnyDraft = (page) => Boolean(page?.pcHasUnsavedEdits || (page?.drafts && (page.drafts.split || page.drafts.merge || page.drafts.edit || page.drafts.receipt || page.drafts.writeOff || page.drafts.serviceExpense)));
   const computePageBadge = (page) => {
     if (!page) return null;
     if (page.activeView === "writeOff" || page.drafts?.writeOff) {
@@ -409,34 +410,42 @@ function createView() {
       : { directQty: 0, replacementQty: 0, replacementMatches: [] };
     const inCart = directQty > 0;
     const replacementInCart = !inCart && replacementQty > 0;
-    cartStatusBadge.classList.toggle("product-card-cart-badge--replacement", replacementInCart);
-    cartStatusBadge.hidden = !inCart && !replacementInCart;
-    if (inCart) {
-      cartStatusBadge.textContent = `В корзине: ${quantity.format(directQty)} шт.`;
-      const extra = replacementQty > 0 ? ` • Замена в корзине: ${quantity.format(replacementQty)} шт.` : "";
-      cartStatusBadge.title = `Товар добавлен в корзину: ${quantity.format(directQty)} шт.${extra}`;
-    } else if (replacementInCart) {
-      cartStatusBadge.textContent = `Замена в корзине: ${quantity.format(replacementQty)} шт.`;
-      const details = replacementMatches
-        .map((m) => `${m.name || m.article}${m.name && m.article ? ` (${m.article})` : ""} — ${quantity.format(m.quantity)} шт.`)
-        .join("; ");
-      cartStatusBadge.title = details ? `В корзине взаимозаменяемый товар: ${details}` : `В корзине взаимозаменяемый товар: ${quantity.format(replacementQty)} шт.`;
-    } else {
-      cartStatusBadge.textContent = "";
-      cartStatusBadge.title = "";
-    }
+    const applyCartBadge = (el) => {
+      if (!el) return;
+      el.classList.toggle("product-card-cart-badge--replacement", replacementInCart);
+      el.hidden = !inCart && !replacementInCart;
+      if (inCart) {
+        el.textContent = `В корзине: ${quantity.format(directQty)} шт.`;
+        const extra = replacementQty > 0 ? ` • Замена в корзине: ${quantity.format(replacementQty)} шт.` : "";
+        el.title = `Товар добавлен в корзину: ${quantity.format(directQty)} шт.${extra}`;
+      } else if (replacementInCart) {
+        el.textContent = `Замена в корзине: ${quantity.format(replacementQty)} шт.`;
+        const details = replacementMatches
+          .map((m) => `${m.name || m.article}${m.name && m.article ? ` (${m.article})` : ""} — ${quantity.format(m.quantity)} шт.`)
+          .join("; ");
+        el.title = details ? `В корзине взаимозаменяемый товар: ${details}` : `В корзине взаимозаменяемый товар: ${quantity.format(replacementQty)} шт.`;
+      } else {
+        el.textContent = "";
+        el.title = "";
+      }
+    };
+    applyCartBadge(cartStatusBadge);
+    applyCartBadge(page?.pcCartBadgeEl);
   };
   document.addEventListener("aggregator-cart-changed", () => {
     if (current) syncCartBadge(current);
   });
   const syncHeaderUtility = (page) => {
     syncCartBadge(page);
-    const show = Boolean(page && page.activeView === "main" && page.headerUtilityNodes?.length);
+    const usePcMain = Boolean(page && page.pcView && page.activeView === "main" && document.documentElement.classList.contains("desktop-workspace"));
+    dialog.classList.toggle("product-card--pc-ui", usePcMain);
+    const show = Boolean(!usePcMain && page && page.activeView === "main" && page.headerUtilityNodes?.length);
     headerUtility.hidden = !show;
     if (show) headerUtility.replaceChildren(...page.headerUtilityNodes);
     else headerUtility.replaceChildren();
   };
   const syncToolbarDraftBadges = (page) => {
+    page?.pcView?.syncOpsDraftIndicator?.();
     const root = page?.main;
     if (!root) return;
     const sync = (selector, active, label) => {
@@ -460,6 +469,9 @@ function createView() {
   };
   const destroyPage = (page, { flushIfClosed = false } = {}) => {
     if (!page) return;
+    page.pcView?.destroy?.();
+    page.pcView = null;
+    page.pcCartBadgeEl = null;
     page.disarmHidScan?.();
     page.closeQuickPricing?.();
     if (page === current) {
@@ -2057,6 +2069,67 @@ function createView() {
       && Boolean(productId);
     page.canSplit = page.canEdit && card.canEditReplacements === true;
     page.canMerge = page.canSplit;
+
+    if (document.documentElement.classList.contains("desktop-workspace")) {
+      page.pcView?.destroy?.();
+      page.pcView = null;
+      page.pcCartBadgeEl = null;
+      const pcView = renderProductCardPc({
+        page,
+        card,
+        productId,
+        dialog,
+        incomingPopover,
+        noticeText,
+        helpers: {
+          read,
+          loadCategories,
+          loadCategoryRules,
+          setCachedCategoryRules: (rules) => { cachedCategoryRules = rules; },
+          formatNameWithBrand,
+          applyBrandRenameToCard,
+          cardPriceSelection,
+          hasNomenclatureAccess,
+          productCardButton,
+          openProductCard,
+          catalogueUrl,
+          showHistory,
+          showProductReceipt,
+          showProductWriteOff,
+          showProductServiceExpense,
+          showProductSplit,
+          showProductMerge,
+          showAllPrices: (p, c, trig) => {
+            const body = subview(p, "Все цены", trig);
+            body.append(table("Все цены", [...priceColumns, ["Характеристика", (row) => row.characteristic]], c.prices));
+          },
+          minimizeCurrent,
+          reloadCard: (p) => load(p),
+          requestCloseDialog: () => { if (dialog.open) dialog.close(); },
+          loadDetails,
+          loadProgressiveDetails,
+          notifyCardsChange,
+          onTitleChange: (nextTitle) => {
+            if (current === page) heading.textContent = nextTitle;
+            notifyCardsChange();
+          },
+          onCartBadgeMount: (badgeEl) => {
+            page.pcCartBadgeEl = badgeEl;
+            syncCartBadge(page);
+          },
+        },
+      });
+      page.pcView = pcView;
+      page.main = pcView.element;
+      page.activeView = "main";
+      page.headerUtilityNodes = [];
+      syncHeaderUtility(page);
+      syncToolbarDraftBadges(page);
+      if (current === page) changeContent(pcView.element);
+      else page.suspendedNodes = [pcView.element];
+      return;
+    }
+
     const authState = window.aggregatorAuthState;
     const canQuickPrice = Boolean(card.article) && (!authState?.enabled || authState.user?.isAdmin || (Array.isArray(authState.user?.permissions) && authState.user.permissions.includes("markup")));
     const canGooglePhoto = Boolean(card.article && card.article.trim());

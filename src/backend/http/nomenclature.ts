@@ -165,7 +165,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[0-4])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[0-5])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -177,7 +177,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[0-4])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[0-5])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -1158,6 +1158,18 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       return true;
     }
 
+    const productDocumentsRoute = /^\/api\/nomenclature\/products\/([^/]+)\/documents$/.exec(url.pathname);
+    if (productDocumentsRoute) {
+      onlyMethod("GET");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureNomenclatureAccess();
+      await serveProductCard(response, service, { id: parseUuid(productDocumentsRoute[1]), view: "documents" }, (result) => {
+        ensureNomenclatureAccess();
+        return result;
+      });
+      return true;
+    }
+
     const productRoute = /^\/api\/nomenclature\/products\/([^/]+)$/.exec(url.pathname);
     if (productRoute) {
       if (request.method === "PATCH") {
@@ -1177,6 +1189,10 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
             brandId: input.brandId,
             categoryId: input.categoryId,
             applyNameToReplacements: input.applyNameToReplacements,
+            ...(input.printName === undefined ? {} : { printName: input.printName }),
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: input.noFractionalQuantity }),
+            ...(input.invalid === undefined ? {} : { invalid: input.invalid }),
             ...(input.oilSpecs === undefined ? {} : { oilSpecs: input.oilSpecs }),
             actionId: randomUUID(),
           }, controller.signal);
@@ -1195,6 +1211,10 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
               brandId: result.brandId,
               category: result.category,
               categoryId: result.categoryId,
+              ...(result.printName === undefined ? {} : { printName: result.printName }),
+              ...(result.description === undefined ? {} : { description: result.description }),
+              ...(result.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: result.noFractionalQuantity }),
+              ...(result.invalid === undefined ? {} : { invalid: result.invalid }),
               ...(result.isOilCategory === undefined ? {} : { isOilCategory: result.isOilCategory }),
               ...(result.oilSpecs === undefined ? {} : { oilSpecs: result.oilSpecs }),
               renamedReplacementsCount: result.renamedReplacementsCount,

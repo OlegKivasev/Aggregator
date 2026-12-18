@@ -197,6 +197,10 @@ export type ProductEditRequest =
     brandId: string | null;
     categoryId: string | null;
     applyNameToReplacements: boolean;
+    printName?: string;
+    description?: string;
+    noFractionalQuantity?: boolean;
+    invalid?: boolean;
     oilSpecs?: OilSpecs;
     actionId: string;
   }
@@ -433,6 +437,10 @@ export type ProductEditResult =
     brandId?: string | null;
     category?: string;
     categoryId?: string | null;
+    printName?: string;
+    description?: string;
+    noFractionalQuantity?: boolean;
+    invalid?: boolean;
     isOilCategory?: boolean;
     oilSpecs?: OilSpecs;
     renamedReplacementsCount?: number;
@@ -707,10 +715,17 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
   brandId: string | null;
   categoryId: string | null;
   applyNameToReplacements: boolean;
+  printName?: string;
+  description?: string;
+  noFractionalQuantity?: boolean;
+  invalid?: boolean;
   oilSpecs?: OilSpecs;
 } {
   const normalizedId = parseUuid(productId);
-  const fields = objectFields(body, ["name", "article", "brandId", "categoryId", "applyNameToReplacements", "oilSpecs"]);
+  const fields = objectFields(body, [
+    "name", "article", "brandId", "categoryId", "applyNameToReplacements",
+    "printName", "description", "noFractionalQuantity", "invalid", "oilSpecs",
+  ]);
   if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
     throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 100 символов.");
   }
@@ -734,8 +749,48 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
   if (typeof applyNameToReplacements !== "boolean") {
     throw new NomenclatureError(400, "invalid_product_edit", "Некорректный параметр переименования взаимозаменяемых товаров.");
   }
+  let printName: string | undefined;
+  if (fields.printName !== undefined) {
+    if (typeof fields.printName !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.printName) || fields.printName.trim().length > 1000) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Наименование для печати должно содержать не более 1000 символов.");
+    }
+    printName = fields.printName.trim();
+  }
+  let description: string | undefined;
+  if (fields.description !== undefined) {
+    if (typeof fields.description !== "string" || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(fields.description) || fields.description.trim().length > 4000) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Описание должно содержать не более 4000 символов.");
+    }
+    description = fields.description.trim();
+  }
+  let noFractionalQuantity: boolean | undefined;
+  if (fields.noFractionalQuantity !== undefined) {
+    if (typeof fields.noFractionalQuantity !== "boolean") {
+      throw new NomenclatureError(400, "invalid_product_edit", "Некорректный флаг запрета дробного количества.");
+    }
+    noFractionalQuantity = fields.noFractionalQuantity;
+  }
+  let invalidFlag: boolean | undefined;
+  if (fields.invalid !== undefined) {
+    if (typeof fields.invalid !== "boolean") {
+      throw new NomenclatureError(400, "invalid_product_edit", "Некорректный флаг недействительности номенклатуры.");
+    }
+    invalidFlag = fields.invalid;
+  }
   const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsInput(fields.oilSpecs);
-  return { productId: normalizedId, name, article, brandId, categoryId, applyNameToReplacements, ...(oilSpecs === undefined ? {} : { oilSpecs }) };
+  return {
+    productId: normalizedId,
+    name,
+    article,
+    brandId,
+    categoryId,
+    applyNameToReplacements,
+    ...(printName === undefined ? {} : { printName }),
+    ...(description === undefined ? {} : { description }),
+    ...(noFractionalQuantity === undefined ? {} : { noFractionalQuantity }),
+    ...(invalidFlag === undefined ? {} : { invalid: invalidFlag }),
+    ...(oilSpecs === undefined ? {} : { oilSpecs }),
+  };
 }
 
 export function parseBulkEditProductsInput(body: unknown): {
@@ -1570,7 +1625,8 @@ export function parseBulkOilSpecsApplyInput(value: unknown): { items: BulkOilSpe
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
-    "category", "categoryId", "isOilCategory", "oilSpecs", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
+    "category", "categoryId", "printName", "description", "noFractionalQuantity", "invalid",
+    "isOilCategory", "oilSpecs", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
     "matches", "unchangedCount", "failedCount", "errors",
     "previousName", "updatedProductsCount",
     "product", "barcodes", "locations", "barcode", "status", "candidates",
@@ -1730,6 +1786,16 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     const stock = nonNegativeNumber(fields.stock);
     const stockDetails = parseStockDetails(fields.stockDetails, stock, invalid);
     if (fields.isOilCategory !== undefined && typeof fields.isOilCategory !== "boolean") return invalid();
+    if (fields.noFractionalQuantity !== undefined && typeof fields.noFractionalQuantity !== "boolean") return invalid();
+    if (fields.invalid !== undefined && typeof fields.invalid !== "boolean") return invalid();
+    const printName = fields.printName === undefined ? undefined : text(fields.printName, 1000, true);
+    let description: string | undefined;
+    if (fields.description !== undefined) {
+      if (typeof fields.description !== "string" || fields.description.length > 4000 || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(fields.description)) {
+        return invalid();
+      }
+      description = fields.description.trim();
+    }
     const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsResult(fields.oilSpecs, invalid);
     return {
       action: "update",
@@ -1741,6 +1807,10 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       brandId,
       category,
       categoryId,
+      ...(printName === undefined ? {} : { printName }),
+      ...(description === undefined ? {} : { description }),
+      ...(fields.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: fields.noFractionalQuantity }),
+      ...(fields.invalid === undefined ? {} : { invalid: fields.invalid }),
       ...(fields.isOilCategory === undefined ? {} : { isOilCategory: fields.isOilCategory }),
       ...(oilSpecs === undefined ? {} : { oilSpecs }),
       renamedReplacementsCount: fields.renamedReplacementsCount as number,
