@@ -2530,8 +2530,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   vertical-align: middle;
 }
 
-.repair-order-undistributed__row.is-selected > :is(th, td) {
-  background: #fffbeb;
+.repair-order-undistributed__row.is-selected > :is(th, td):not(.dg-cell-editing) {
+  background: var(--dg-selected-row, #fde68a);
 }
 
 .order-committed-bulk-bar__performer {

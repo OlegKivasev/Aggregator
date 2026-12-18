@@ -2734,7 +2734,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
   border-color: #d6dee8;
   font-size: 13px;
 }
-.dg-table--editor tbody tr[data-dg-row] {
+.dg-table--editor tbody tr {
   cursor: pointer;
 }
 .dg-table--editor tbody tr:hover > :is(td, th) {
@@ -2814,7 +2814,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
   color: #155da2;
 }
 .dg-table--editor :is(td, th).dg-cell-editable {
-  cursor: default;
+  cursor: pointer;
 }
 .dg-table--editor :is(td, th).dg-cell-editable:not(.dg-cell-editing):hover {
   box-shadow: inset 0 0 0 1px rgba(180, 83, 9, 0.25);
@@ -3807,7 +3807,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
   background: #dcf5e4 !important;
 }
 .dg-import-dialog td.dg-cell-editable {
-  cursor: text;
+  cursor: pointer;
 }
 .dg-import-dialog td.dg-cell-editable:hover {
   box-shadow: inset 0 0 0 1px var(--dg-primary-border);
@@ -4708,7 +4708,7 @@ html.desktop-workspace .dg-mobile-scan-btn {
   font-weight: 700;
 }
 .dg-inv-table td.dg-editable {
-  cursor: text;
+  cursor: pointer;
 }
 .dg-inv-table .dg-cell-input {
   width: 100%;
@@ -5715,27 +5715,35 @@ dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbo
   padding: 4px 7px;
   vertical-align: middle;
 }
-dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:nth-child(even) > td,
-dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:nth-child(even) > th {
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr {
+  cursor: pointer;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:nth-child(even):not(.is-selected):not(.order-committed-row--selected) > td,
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:nth-child(even):not(.is-selected):not(.order-committed-row--selected) > th {
   background: var(--dg-zebra);
 }
 /* Exact 1C temporary good highlight: Новый Цвет(237, 230, 255) / Новый Цвет(76, 45, 120) */
-dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.order-committed-row--selected):not(.is-removing) > :is(td, th):not(.dg-cell-editing) {
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.is-selected):not(.order-committed-row--selected):not(.is-removing) > :is(td, th):not(.dg-cell-editing) {
   background: #ede6ff !important;
   color: #4c2d78;
 }
-dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.order-committed-row--selected):not(.is-removing):hover > :is(td, th):not(.dg-cell-editing) {
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.is-selected):not(.order-committed-row--selected):not(.is-removing):hover > :is(td, th):not(.dg-cell-editing) {
   background: #e4d9ff !important;
 }
-dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.order-committed-row--selected):not(.is-removing) :is(.repair-order-seller, .repair-order-added-at, .dg-ro-line-col, .order-draft-row__name) {
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.is-temporary:not(.is-selected):not(.order-committed-row--selected):not(.is-removing) :is(.repair-order-seller, .repair-order-added-at, .dg-ro-line-col, .order-draft-row__name) {
   color: #4c2d78;
 }
-dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.order-committed-row--selected > td,
-dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr.order-committed-row--selected > th {
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:is(.is-selected, .order-committed-row--selected) > :is(td, th):not(.dg-cell-editing) {
   background: var(--dg-selected-row) !important;
 }
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:is(.is-selected, .order-committed-row--selected):hover > :is(td, th):not(.dg-cell-editing) {
+  background: var(--dg-selected-hover) !important;
+}
+dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody tr:is(.is-selected, .order-committed-row--selected) > :is(td, th):first-child {
+  box-shadow: inset 3px 0 0 var(--dg-selected-bar);
+}
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editable {
-  cursor: text;
+  cursor: pointer;
 }
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing {
   padding: 0 !important;

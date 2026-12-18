@@ -393,8 +393,26 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       [[row3Id, perfChassisId]],
     );
 
-    // Also verify bulk mechanic reassignment on main "Товары" tab using 1C click + Ctrl+Click row selection (no checkboxes on PC!)
+    // Verify editable PC cells use pointer cursor (not I-beam text cursor) and Shift+Click highlights ALL rows including even rows
     const committedGoods = page.locator("#repair-order-goods tr.order-committed-row");
+    const editableCursor = await committedGoods.nth(0).locator("td[data-dg-edit-cell='price']").evaluate((el) => getComputedStyle(el).cursor);
+    assert.equal(editableCursor, "pointer", "Non-editing PC table cell must show pointer cursor, not text cursor");
+
+    // Shift+Click from row 0 to row 2 must highlight ALL 3 rows (including even row 1!) with #fde68a
+    await committedGoods.nth(0).locator("th.repair-order-line-name").click();
+    await committedGoods.nth(2).locator("th.repair-order-line-name").click({ modifiers: ["Shift"] });
+    await page.mouse.move(0, 0);
+    const shiftBgs = await committedGoods.evaluateAll((rows) => rows.map((r) => ({
+      selected: r.classList.contains("is-selected"),
+      bg: getComputedStyle(r.querySelector("th.repair-order-line-name")).backgroundColor,
+    })));
+    assert.deepEqual(shiftBgs, [
+      { selected: true, bg: "rgb(253, 230, 138)" },
+      { selected: true, bg: "rgb(253, 230, 138)" },
+      { selected: true, bg: "rgb(253, 230, 138)" },
+    ], "Shift+Click must highlight both odd and even rows in #fde68a");
+
+    // Now select rows 1 and 2 via Click + Ctrl+Click and bulk reassign mechanic
     await committedGoods.nth(1).locator("th.repair-order-line-name").click();
     await committedGoods.nth(2).locator("th.repair-order-line-name").click({ modifiers: ["Control"] });
     const bulkPerfInput = page.locator('[data-order-committed-bulk-bar="goods"] .order-performer-combo__input');
