@@ -21,7 +21,7 @@ import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-sto
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
-import { getCartStatusForNomenclature } from "./cart-ui.js?v=history-search-1";
+import { getCartStatusForNomenclature } from "./cart-ui.js?v=positions-sections-2";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;

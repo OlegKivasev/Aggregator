@@ -7,11 +7,11 @@ import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=dg-rep-8";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=dw-6";
-import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-10";
+import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=dg-supplier-11";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-8";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=bat-7";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-split-5";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -2185,9 +2185,27 @@ try {
   // The selected function is a convenience preference.
 }
 
+const syncVisibleFunctions = (names) => {
+  const visible = new Set((Array.isArray(names) ? names : []).filter(Boolean));
+  if (!visible.has("applicability")) oemSidebar?.hide();
+  if (visible.has("applicability")) renderActiveTab();
+  repairsUi.setActive(visible.has("repairs") ? "repairs" : null);
+  nomenclatureUi.setActive(visible.has("nomenclature") ? "nomenclature" : null);
+  supplierOrdersUi.setActive(visible.has("purchasing") ? "purchasing" : null);
+  receiptUi.setActive(visible.has("receipts") ? "receipts" : null);
+  inventoryUi.setActive(visible.has("inventory") ? "inventory" : null);
+  rmkUi.setActive(visible.has("rmk") ? "rmk" : null);
+  batteriesUi.setActive(visible.has("batteries") ? "batteries" : null);
+  if (visible.has("brands")) brandsDirectory.open();
+  personnelUi.setActive(visible.has("personnel") ? "personnel" : null);
+  salesUi.setActive(visible.has("sales") ? "sales" : null);
+  customersUi?.setActive(visible.has("customers"));
+};
+
 desktopWorkspace = bootstrapDesktopWorkspace({
   activateFunction: (name) => setActiveFunction(name),
   getCurrentFunction: () => currentFunctionName,
+  syncVisibleFunctions,
 });
 
 repairsUi.start();

@@ -5402,8 +5402,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
 @media (min-width: 801px) {
   .page:has(#nomenclature-function:not([hidden])) { display: flex; min-height: 100dvh; flex-direction: column; }
   .function-layout:has(#nomenclature-function:not([hidden])) { flex: 1; }
-  .function-content:has(#nomenclature-function:not([hidden])) { display: flex; align-self: stretch; flex-direction: column; }
-  .nomenclature-function { flex: 1; }
+  .function-content:not(.dw-split-active):has(#nomenclature-function:not([hidden])) { display: flex; align-self: stretch; flex-direction: column; }
+  .function-content:not(.dw-split-active) > .nomenclature-function { flex: 1; }
 }
 
 @media (max-width: 800px) {

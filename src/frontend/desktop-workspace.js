@@ -26,7 +26,7 @@ import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
-} from "./supplier-orders-ui.js?v=dg-supplier-10";
+} from "./supplier-orders-ui.js?v=dg-supplier-11";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
@@ -574,7 +574,7 @@ function truncateLabel(text, maxLen = 28) {
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
-export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction }) {
+export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction, syncVisibleFunctions }) {
   const html = document.documentElement;
   const page = document.querySelector(".page");
   const authToolbar = document.getElementById("auth-toolbar");
@@ -967,6 +967,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const ord = repairOrders.find((o) => o.key === pane.key);
       return ord ? ord.fullTitle : "Заказ-наряд";
     }
+    if (pane.kind === "function") {
+      if (pane.key === "purchasing" && supplierOrderState.activeKey) {
+        const sub = supplierOrderState.tabs.find((t) => t.key === supplierOrderState.activeKey);
+        if (sub?.title) return sub.title;
+      }
+      if (pane.key === "receipts" && receiptState.activeKey) {
+        const sub = receiptState.tabs.find((t) => t.key === receiptState.activeKey);
+        if (sub?.fullTitle || sub?.title) return sub.fullTitle || sub.title;
+      }
+      if (pane.key === "inventory" && inventoryState.activeKey) {
+        const sub = inventoryState.tabs.find((t) => t.key === inventoryState.activeKey);
+        if (sub?.title) return sub.title;
+      }
+    }
     return getTabDisplay(pane.key).title;
   }
 
@@ -1021,6 +1035,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (!splitState) return;
       splitState.direction = splitState.direction === "vertical" ? "horizontal" : "vertical";
       syncSplitDom();
+      renderOpenTabs();
     });
 
     const swapBtn = el("button", "dw-split-bar__mode-btn", "⇄");
@@ -1033,6 +1048,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       splitState.primary = splitState.secondary;
       splitState.secondary = tmp;
       syncSplitDom();
+      renderOpenTabs();
     });
 
     actions.append(orientBtn, swapBtn);
@@ -1069,6 +1085,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     functionContent.classList.add("dw-split-active", splitState.direction === "vertical" ? "dw-split--vertical" : "dw-split--horizontal");
     splitResizer.hidden = false;
     splitResizer.setAttribute("aria-orientation", splitState.direction === "vertical" ? "vertical" : "horizontal");
+
+    // Keep BOTH visible function panes active after unhiding so secondary panes (e.g. Nomenclature) load and stay interactive.
+    const visibleFnKeys = [];
+    for (const pane of [splitState.primary, splitState.secondary]) {
+      if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
+        visibleFnKeys.push(baseFunctionKey(pane.key));
+      }
+    }
+    if (typeof syncVisibleFunctions === "function") {
+      syncVisibleFunctions(visibleFnKeys);
+    }
+
     renderSplitBar();
     syncTopbarTitle();
   }
@@ -1085,7 +1113,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       for (const pane of [secondaryPane, primaryPane]) {
         if (pane.kind === "function" && isFunctionAllowed(pane.key)) {
           if (!openFunctions.includes(pane.key)) openFunctions.push(pane.key);
-          activateFunction(baseFunctionKey(pane.key));
+          if (typeof syncVisibleFunctions !== "function") {
+            activateFunction(baseFunctionKey(pane.key));
+          }
           syncNomenclatureModeForTab(pane.key);
         } else if (pane.kind === "card") {
           activateDesktopProductCard(pane.key);
@@ -1654,14 +1684,32 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderedKeys.push("repairs");
     }
 
-    for (const key of renderedKeys) {
-      if (!isFunctionAllowed(key)) continue;
+    const splitFnSlot = (fnKey) => {
+      if (!splitState) return null;
+      const matchesPane = (pane) => (
+        (pane.kind === "function" && pane.key === fnKey)
+        || (fnKey === "nomenclature" && pane.kind === "card")
+        || (fnKey === "repairs" && pane.kind === "order")
+      );
+      if (matchesPane(splitState.primary)) return "primary";
+      if (matchesPane(splitState.secondary)) return "secondary";
+      return null;
+    };
+
+    const splitSlotLabel = (slot) => {
+      if (!splitState || !slot) return "";
+      if (splitState.direction === "vertical") return slot === "primary" ? "Слева" : "Справа";
+      return slot === "primary" ? "Сверху" : "Снизу";
+    };
+
+    const buildFunctionTabRow = (key, splitSlot = null) => {
       const isNomGroup = key === "nomenclature";
       const isRepairsGroup = key === "repairs";
       const isReceiptsGroup = key === "receipts";
       const isInventoryGroup = key === "inventory";
       const isPurchasingGroup = key === "purchasing";
-      const isAct = (activeView === "function" && activeFunctionKey === key)
+      const isAct = Boolean(splitSlot)
+        || (activeView === "function" && activeFunctionKey === key)
         || (isNomGroup && activeView === "card" && Boolean(activeCardKey))
         || (isRepairsGroup && activeView === "order" && Boolean(activeOrderKey));
       const display = getTabDisplay(key);
@@ -1737,9 +1785,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
       }
 
-      const row = el("div", `dw-open-tab${isAct ? " is-active" : ""}${hasDraft ? " has-draft" : ""}`);
+      const row = el("div", `dw-open-tab${isAct ? " is-active" : ""}${splitSlot ? " is-split-pane" : ""}${hasDraft ? " has-draft" : ""}`);
       row.dataset.dwTabKind = "function";
       row.dataset.dwTabKey = key;
+      if (splitSlot) row.dataset.dwSplitSlot = splitSlot;
       if (groupCount > 1) row.dataset.dwGroupCount = String(groupCount);
       row.setAttribute("role", "tab");
       row.setAttribute("aria-selected", String(isAct));
@@ -1754,6 +1803,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const textCol = el("span", "dw-open-tab__text");
       const titleLine = el("span", "dw-open-tab__title-line");
       titleLine.append(el("span", "dw-open-tab__title", display.title));
+      if (splitSlot) {
+        titleLine.append(el("span", "dw-open-tab__slot", splitSlotLabel(splitSlot)));
+      }
       if (groupCount > 1) {
         titleLine.append(el("span", "dw-open-tab__count", String(groupCount)));
       }
@@ -1770,7 +1822,53 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
 
       row.append(mainBtn, closeBtn);
-      fragment.append(row);
+      return row;
+    };
+
+    const allowedRenderedKeys = renderedKeys.filter((key) => isFunctionAllowed(key));
+    const splitPrimaryKey = splitState
+      ? (allowedRenderedKeys.find((k) => splitFnSlot(k) === "primary") || null)
+      : null;
+    const splitSecondaryKey = splitState
+      ? (allowedRenderedKeys.find((k) => splitFnSlot(k) === "secondary" && k !== splitPrimaryKey) || null)
+      : null;
+    const splitKeysSet = new Set([splitPrimaryKey, splitSecondaryKey].filter(Boolean));
+
+    if (splitState && splitPrimaryKey && splitSecondaryKey) {
+      const splitGroup = el("div", "dw-open-split-group");
+      splitGroup.id = "dw-open-split-group";
+      splitGroup.setAttribute("aria-label", "Вкладки рядом");
+
+      const groupHead = el("div", "dw-open-split-group__head");
+      const orientText = splitState.direction === "vertical" ? "Рядом · слева/справа" : "Рядом · сверху/снизу";
+      groupHead.append(el("span", "dw-open-split-group__label", orientText));
+
+      const exitSplitBtn = el("button", "dw-open-split-group__exit");
+      exitSplitBtn.type = "button";
+      exitSplitBtn.title = "Убрать разделение экрана";
+      exitSplitBtn.setAttribute("aria-label", "Убрать разделение экрана");
+      exitSplitBtn.append(createIcon("close"));
+      exitSplitBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        exitSplit(splitState?.primary);
+      });
+      groupHead.append(exitSplitBtn);
+
+      splitGroup.append(
+        groupHead,
+        buildFunctionTabRow(splitPrimaryKey, "primary"),
+        buildFunctionTabRow(splitSecondaryKey, "secondary"),
+      );
+      fragment.append(splitGroup);
+
+      if (allowedRenderedKeys.length > splitKeysSet.size) {
+        fragment.append(el("div", "dw-open-tabs-sep"));
+      }
+    }
+
+    for (const key of allowedRenderedKeys) {
+      if (splitKeysSet.has(key)) continue;
+      fragment.append(buildFunctionTabRow(key, null));
     }
 
     // Fallback: if user does NOT have nomenclature permission (e.g. mechanic opening a card from a work order), show open cards directly
@@ -3906,6 +4004,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   document.addEventListener("dw-receipts-changed", () => {
     receiptState = getDesktopReceipts();
     if (activeMode) {
+      if (splitState) renderSplitBar();
       renderOpenTabs();
       if (!groupPopover.hidden && hoveredGroupKey === "receipts") {
         const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="receipts"]');
@@ -3917,6 +4016,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   document.addEventListener("dw-inventories-changed", () => {
     inventoryState = getDesktopInventories();
     if (activeMode) {
+      if (splitState) renderSplitBar();
       renderOpenTabs();
       if (!groupPopover.hidden && hoveredGroupKey === "inventory") {
         const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="inventory"]');
@@ -3928,6 +4028,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   document.addEventListener("dw-supplier-orders-changed", () => {
     supplierOrderState = getDesktopSupplierOrders();
     if (activeMode) {
+      if (splitState) renderSplitBar();
       renderOpenTabs();
       if (!groupPopover.hidden && hoveredGroupKey === "purchasing") {
         const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="purchasing"]');

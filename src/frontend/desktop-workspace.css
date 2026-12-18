@@ -534,6 +534,99 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     gap: 3px;
   }
 
+  /* Dedicated separate block in sidebar for tabs currently displayed side-by-side (Split View) */
+  html.desktop-workspace .dw-open-split-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-bottom: 5px;
+    padding: 5px;
+    border: 1px solid var(--dw-border-strong);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.72);
+    box-shadow: 0 1px 2px rgba(17, 24, 34, 0.05);
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-split-group {
+    padding: 3px;
+  }
+
+  html.desktop-workspace .dw-open-split-group__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 1px 3px 3px 4px;
+    border-bottom: 1px solid var(--dw-border);
+    margin-bottom: 2px;
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-split-group__head {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-open-split-group__label {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--accent-dark);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .dw-open-split-group__exit {
+    display: inline-grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+    flex: 0 0 18px;
+  }
+
+  html.desktop-workspace .dw-open-split-group__exit svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  html.desktop-workspace .dw-open-split-group__exit:hover,
+  html.desktop-workspace .dw-open-split-group__exit:focus-visible {
+    color: #b42318;
+    background: rgba(180, 35, 24, 0.1);
+    outline: 0;
+  }
+
+  html.desktop-workspace .dw-open-tab__slot {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    height: 16px;
+    border-radius: 4px;
+    background: var(--dw-accent-tint);
+    border: 1px solid rgba(217, 119, 6, 0.22);
+    color: var(--accent-dark);
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .dw-open-tabs-sep {
+    height: 1px;
+    margin: 2px 4px 4px;
+    background: var(--dw-border);
+  }
+
+  html.desktop-workspace .dw-open-tab.is-split-pane {
+    border-color: var(--dw-border-strong);
+    background: var(--surface);
+  }
+
   html.desktop-workspace .dw-open-tab {
     position: relative;
     display: flex;
@@ -2149,9 +2242,10 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
      11. 1C-Style Drag-and-Drop Vertical / Horizontal Split View
      ========================================================================== */
   html.desktop-workspace .function-content.dw-split-active {
-    display: grid;
+    display: grid !important;
     height: 100dvh;
     overflow: hidden;
+    background: var(--dw-open-bg);
   }
 
   html.desktop-workspace .function-content.dw-split--vertical {
@@ -2267,16 +2361,48 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     grid-area: a;
     min-width: 0;
     min-height: 0 !important;
-    height: 100%;
+    height: 100% !important;
+    max-height: 100% !important;
     overflow: auto;
+    background: var(--surface);
   }
 
   html.desktop-workspace .function-content.dw-split-active > [data-dw-pane="secondary"] {
     grid-area: b;
     min-width: 0;
     min-height: 0 !important;
-    height: 100%;
+    height: 100% !important;
+    max-height: 100% !important;
     overflow: auto;
+    background: var(--surface);
+  }
+
+  /* In vertical split view, give Nomenclature full pane width by hiding the right categories rail (like Repairs filters) */
+  html.desktop-workspace .dw-split--vertical > #nomenclature-function[data-dw-pane] {
+    padding: 8px 10px 12px;
+  }
+
+  html.desktop-workspace .dw-split--vertical > #nomenclature-function[data-dw-pane] .nomenclature-workspace,
+  html.desktop-workspace .dw-split--vertical > #nomenclature-function[data-dw-pane] .nomenclature-workspace:has(.nomenclature-navigation-shell[hidden]) {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 8px;
+  }
+
+  html.desktop-workspace .dw-split--vertical > #nomenclature-function[data-dw-pane] .nomenclature-navigation-shell,
+  html.desktop-workspace .dw-split--vertical > #nomenclature-function[data-dw-pane] .nomenclature-navigation-control {
+    display: none !important;
+  }
+
+  html.desktop-workspace .dw-split-active > #nomenclature-function[data-dw-pane] .nomenclature-main {
+    min-width: 0;
+  }
+
+  html.desktop-workspace .dw-split-active > #nomenclature-function[data-dw-pane] #nomenclature-stock-table {
+    overflow-x: auto;
+  }
+
+  html.desktop-workspace .dw-split--vertical > #nomenclature-function[data-dw-pane] #nomenclature-stock-table table {
+    min-width: 520px;
   }
 
   /* Drag-and-drop Split Overlay over Workspace (Top / Left / Right / Bottom zones) */

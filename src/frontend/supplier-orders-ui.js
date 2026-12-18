@@ -188,7 +188,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     asForm: true,
     formId: "supplier-orders-search",
     id: "supplier-orders-query",
-    placeholder: "Номер, поставщик или покупатель…",
+    placeholder: "Номер, артикул, поставщик или покупатель…",
     ariaLabel: "Поиск заказов поставщикам",
   });
   const search = searchCtrl.el;

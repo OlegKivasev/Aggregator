@@ -1,6 +1,6 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
-import { getCartStatusForNomenclature } from "./cart-ui.js?v=history-search-1";
+import { getCartStatusForNomenclature } from "./cart-ui.js?v=positions-sections-2";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
@@ -419,7 +419,11 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     range = `${start}/${end}`;
     if (anchor?.isConnected && anchorTop !== undefined) {
       const difference = anchor.getBoundingClientRect().top - anchorTop;
-      if (Math.abs(difference) > 0.5) window.scrollBy(0, difference);
+      if (Math.abs(difference) > 0.5) {
+        const splitPane = rows.closest("[data-dw-pane]");
+        if (splitPane) splitPane.scrollBy(0, difference);
+        else window.scrollBy(0, difference);
+      }
     }
   };
   const schedule = () => {
@@ -427,6 +431,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     frame = requestAnimationFrame(() => { frame = undefined; render(); });
   };
   window.addEventListener("scroll", schedule, { passive: true });
+  rows.closest("#nomenclature-function")?.addEventListener("scroll", schedule, { passive: true });
   new ResizeObserver(([entry]) => {
     if (entry.contentRect.width <= 0 || entry.contentRect.width === width) return;
     width = entry.contentRect.width;
