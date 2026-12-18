@@ -1,11 +1,11 @@
 import { historyItemRows } from "./order-history-presentation.js";
-import { allCompactArticleKeys } from "./article-variants.js";
+import { allCompactArticleKeys } from "./article-variants.js?v=art-var-2";
 
 const expectedDatePattern = /^(\d{4}-\d{2}-\d{2})(?:[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$/;
 const calendarDayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const nonAlphaNumPattern = /[^\p{L}\p{N}]+/gu;
-const separatorOnlyPattern = /^[\-–—/_.,\\]+$/;
-const compactQueryAllowedPattern = /^[\p{L}\p{N}\s\-–—/\\._№#,]+$/u;
+const separatorOnlyPattern = /^[^\p{L}\p{N}]+$/u;
+const compactQueryAllowedPattern = /^[\p{L}\p{N}\s\-–—/\\._№#,:'"()[\]]+$/u;
 
 export function normalizeHistorySearchText(value) {
   return typeof value === "string"
@@ -28,16 +28,22 @@ function validCalendarDay(value) {
 export function compileHistorySearchQuery(rawQuery) {
   const normalized = normalizeHistorySearchText(typeof rawQuery === "string" ? rawQuery.trim() : "");
   if (!normalized) return null;
-  const terms = normalized.split(/\s+/).filter(Boolean).map((raw) => ({
-    raw,
-    compact: compactHistorySearchText(raw),
-    separatorOnly: separatorOnlyPattern.test(raw),
-  }));
+  const terms = normalized.split(/\s+/).filter(Boolean).map((raw) => {
+    const compact = compactHistorySearchText(raw);
+    return {
+      raw,
+      compact,
+      compactVariants: compact ? allCompactArticleKeys(raw) : [],
+      separatorOnly: separatorOnlyPattern.test(raw),
+    };
+  });
   const compactNormalized = compactHistorySearchText(normalized);
+  const compactQuery = compactQueryAllowedPattern.test(normalized) ? compactNormalized : "";
   return {
     terms,
     hasAlphaNum: compactNormalized.length > 0,
-    compactQuery: compactQueryAllowedPattern.test(normalized) ? compactNormalized : "",
+    compactQuery,
+    compactQueryVariants: compactQuery ? allCompactArticleKeys(normalized) : [],
   };
 }
 
@@ -116,11 +122,16 @@ export function prepareHistoryOrderEntry(order, supplier, name, limited) {
 
 export function matchesHistorySearchQuery(entry, compiledQuery) {
   if (!compiledQuery) return true;
-  if (compiledQuery.compactQuery && entry.compactIdentifiers.includes(compiledQuery.compactQuery)) {
+  if (compiledQuery.compactQueryVariants?.length) {
+    for (const variant of compiledQuery.compactQueryVariants) {
+      if (entry.compactIdentifiers.includes(variant)) return true;
+    }
+  } else if (compiledQuery.compactQuery && entry.compactIdentifiers.includes(compiledQuery.compactQuery)) {
     return true;
   }
   for (const term of compiledQuery.terms) {
     if (entry.searchText.includes(term.raw)) continue;
+    if (term.compactVariants?.length && term.compactVariants.some((v) => entry.compactSearchText.includes(v))) continue;
     if (term.compact && entry.compactSearchText.includes(term.compact)) continue;
     if (compiledQuery.hasAlphaNum && term.separatorOnly) continue;
     return false;

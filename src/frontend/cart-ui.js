@@ -9,7 +9,7 @@ import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
 import { latestDeliveryDay } from "./order-date-formatting.js";
 import { confirmAutopiterCartAdd } from "./autopiter-return-memo.js?v=edit-scan-2";
 import { matchProductWarnings, renderWarningBadgeHtml } from "./product-warnings.js";
-import { canonicalArticleKey, compactArticleKey } from "./article-variants.js";
+import { canonicalArticleKey, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import { getPricingAccess } from "./pricing-access.js";
 
 const maximumQuantity = (result) => Number.isFinite(result.quantity) ? Math.min(1_000_000, Math.floor(result.quantity)) : 0;

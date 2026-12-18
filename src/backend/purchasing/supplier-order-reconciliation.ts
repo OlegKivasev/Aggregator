@@ -1,4 +1,4 @@
-import { additionalArticleVariants } from "../article-search-variants.ts";
+import { canonicalArticleKey, compactArticleKey } from "../article-search-variants.ts";
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import { ambiguousOrderPosition, type OrderHistoryItem, type OrderHistoryOrder } from "./order-history-contract.ts";
 import { historyDate } from "./order-history-values.ts";
@@ -67,19 +67,9 @@ export function parseReconciliation(value: unknown): ReconciliationInput {
   return { all: true, from, to, counterparties, scopeIds };
 }
 
-const compact = (value: string) => value.toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
-const trimNonAlphanumeric = (value: string) => value.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+const compact = (value: string) => compactArticleKey(value);
 
-function articleKey(article: string, exactArticle: string): string {
-  let key = exactArticle;
-  for (const variant of additionalArticleVariants(trimNonAlphanumeric(article))) {
-    const alternative = compact(variant.article);
-    if (alternative < key) key = alternative;
-  }
-  return key;
-}
-
-export const reconciliationArticleKey = (article: string): string => articleKey(article, compact(article));
+export const reconciliationArticleKey = (article: string): string => canonicalArticleKey(article);
 
 interface ReconciliationRow {
   status: "shortage" | "extra" | "unverified" | "received" | "cancelled";
@@ -197,7 +187,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         onec: item.quantity, confirmed: 0, possible: 0, cancelled: 0, received: 0, reason: "В строке 1С нет артикула." });
       continue;
     }
-    const group = groupFor(articleKey(item.article, exactArticle), exactArticle, compact(item.brand), item);
+    const group = groupFor(reconciliationArticleKey(item.article), exactArticle, compact(item.brand), item);
     group.hasOnecItem = true;
     group.onec += item.quantity;
   }
@@ -215,7 +205,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         reason: ambiguous ? ambiguousPositionReason : "Поставщик не указал артикул." });
       continue;
     }
-    const article = articleKey(item.article, exactArticle);
+    const article = reconciliationArticleKey(item.article);
     const targets = aliases.get(brand);
     let alias: string | undefined;
     if (targets?.size === 1) {
