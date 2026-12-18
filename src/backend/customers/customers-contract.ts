@@ -280,6 +280,7 @@ export interface ArchiveOrderItem {
   contractName: string;
   vehicleName: string;
   responsibleFio: string;
+  goodsPerformers?: string[];
   contactName: string;
   contactPhone: string;
   mileage: number;
@@ -337,6 +338,7 @@ export interface CustomerDocumentDetails {
   keySlot: number;
   cashPayment: boolean;
   responsibleFio: string;
+  goodsPerformers?: string[];
   contactName: string;
   contactPhone: string;
   comment: string;
@@ -807,14 +809,26 @@ function parseHistoryWork(value: unknown): CustomerHistoryWorkRow {
   };
 }
 
+function parseGoodsPerformersList(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 200) invalid();
+  const list: string[] = [];
+  for (const entry of value) {
+    const fio = text(entry, 256);
+    if (fio && !list.includes(fio)) list.push(fio);
+  }
+  return list.length > 0 ? list : undefined;
+}
+
 function parseArchiveOrderItem(value: unknown): ArchiveOrderItem {
   const item = objectFields(value, [
     "documentId", "documentType", "number", "date", "status", "cancelled", "unposted",
     "isLegalEntity", "customerId", "customerName", "contractId", "contractName", "vehicleName",
-    "responsibleFio", "contactName", "contactPhone", "mileage", "total", "paidAmount",
+    "responsibleFio", "goodsPerformers", "contactName", "contactPhone", "mileage", "total", "paidAmount",
     "amountDue", "paymentStatus", "goodsCount", "worksCount",
   ]);
   if (item.documentType !== "workOrder" && item.documentType !== "order") invalid();
+  const goodsPerformers = parseGoodsPerformersList(item.goodsPerformers);
   return {
     documentId: parseUuid(item.documentId),
     documentType: item.documentType,
@@ -830,6 +844,7 @@ function parseArchiveOrderItem(value: unknown): ArchiveOrderItem {
     contractName: text(item.contractName, 300),
     vehicleName: text(item.vehicleName, 300),
     responsibleFio: text(item.responsibleFio, 200),
+    ...(goodsPerformers ? { goodsPerformers } : {}),
     contactName: text(item.contactName, 200),
     contactPhone: text(item.contactPhone, 100),
     mileage: num(item.mileage),
@@ -887,10 +902,11 @@ function parseDocumentDetails(value: unknown): CustomerDocumentDetails {
   const item = objectFields(value, [
     "documentId", "documentType", "number", "date", "status", "cancelled", "unposted",
     "isLegalEntity", "customerId", "customerName", "contractId", "contractName",
-    "mileage", "vin", "keySlot", "cashPayment", "responsibleFio", "contactName", "contactPhone",
+    "mileage", "vin", "keySlot", "cashPayment", "responsibleFio", "goodsPerformers", "contactName", "contactPhone",
     "comment", "goods", "works", "goodsTotal", "worksTotal", "total", "paidAmount", "amountDue", "paymentStatus",
   ]);
   if (!Array.isArray(item.goods) || !Array.isArray(item.works)) invalid();
+  const goodsPerformers = parseGoodsPerformersList(item.goodsPerformers);
   return {
     documentId: parseUuid(item.documentId),
     documentType: docType(item.documentType),
@@ -909,6 +925,7 @@ function parseDocumentDetails(value: unknown): CustomerDocumentDetails {
     keySlot: num(item.keySlot),
     cashPayment: bool(item.cashPayment),
     responsibleFio: text(item.responsibleFio, 200),
+    ...(goodsPerformers ? { goodsPerformers } : {}),
     contactName: text(item.contactName, 200),
     contactPhone: text(item.contactPhone, 100),
     comment: text(item.comment, 1000),

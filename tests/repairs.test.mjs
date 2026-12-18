@@ -655,3 +655,54 @@ for (const schema of ["original", "regressed", "mixed"]) {
     }
   });
 }
+
+test("mechanics assigned on work-order goods see the work order with its overall total, while unrelated mechanics do not", async () => {
+  const sharedOrder = parseRepairCard({
+    ...card,
+    responsibleFio: "Мусин Максим Владимирович",
+    goodsPerformers: [" Белякин Сергей Александрович ", "Мусин Максим Владимирович", "белякин сергей александрович"],
+    paymentStatus: "payment_required",
+    amountDue: 15128,
+    total: 15128,
+    paidAmount: 0,
+  });
+  assert.deepEqual(sharedOrder.goodsPerformers, ["Белякин Сергей Александрович", "Мусин Максим Владимирович"]);
+  for (const bad of [null, "Белякин", [42], [""], ["ok\nbad"]]) {
+    assert.throws(() => parseRepairCard({ ...card, goodsPerformers: bad }), /goodsPerformers:/);
+  }
+
+  const directory = await mkdtemp(join(tmpdir(), "aggregator-goods-performers-"));
+  const path = join(directory, "repairs.sqlite");
+  let repository;
+  try {
+    repository = new SqliteRepairRepository(path);
+    repository.save(sharedOrder);
+    repository.close();
+    repository = new SqliteRepairRepository(path);
+
+    const belyakinAccess = { responsibleFio: "белякин сергей александрович" };
+    const musinAccess = { responsibleFio: "мусин максим владимирович" };
+    const otherAccess = { responsibleFio: "иванов иван иванович" };
+
+    const belyakinList = repository.list(false, belyakinAccess);
+    assert.equal(belyakinList.length, 1);
+    assert.equal(belyakinList[0].documentId, sharedOrder.documentId);
+    assert.equal(belyakinList[0].total, 15128);
+    assert.equal(belyakinList[0].amountDue, 15128);
+    assert.equal(repository.readableIds([sharedOrder.documentId], belyakinAccess).has(sharedOrder.documentId), true);
+
+    assert.equal(repository.list(false, musinAccess).length, 1);
+    assert.equal(repository.list(false, otherAccess).length, 0);
+    assert.equal(repository.readableIds([sharedOrder.documentId], otherAccess).has(sharedOrder.documentId), false);
+
+    // Reassigning all goods back to Musin hides the order from Belyakin
+    const reassigned = parseRepairCard({ ...sharedOrder, goodsPerformers: ["Мусин Максим Владимирович"] });
+    repository.save(reassigned);
+    assert.equal(repository.list(false, belyakinAccess).length, 0);
+    assert.equal(repository.readableIds([sharedOrder.documentId], belyakinAccess).has(sharedOrder.documentId), false);
+    assert.equal(repository.list(false, musinAccess).length, 1);
+  } finally {
+    repository?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

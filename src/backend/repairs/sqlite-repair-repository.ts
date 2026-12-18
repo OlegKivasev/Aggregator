@@ -67,6 +67,9 @@ export class SqliteRepairRepository {
         if (!columns.some((column) => column.name === "responsible_fio")) {
           this.database.exec(`ALTER TABLE ${table} ADD COLUMN responsible_fio TEXT`);
         }
+        if (!columns.some((column) => column.name === "goods_performers")) {
+          this.database.exec(`ALTER TABLE ${table} ADD COLUMN goods_performers TEXT`);
+        }
         if (!columns.some((column) => column.name === "payment_status")) {
           this.database.exec(`ALTER TABLE ${table} ADD COLUMN payment_status TEXT CHECK (payment_status IN ('paid', 'payment_required', 'partially_paid'))`);
         } else {
@@ -126,10 +129,11 @@ export class SqliteRepairRepository {
         throw error;
       }
       this.saveStatement = this.database.prepare(`
-        INSERT INTO repair_cards (document_id, number, date, vehicle_name, status, responsible_fio, counterparty_id, counterparty_name, contract_id, contact_name, contact_phone, goods_total_positions, goods_available_positions, payment_status, amount_due_minor, total_minor, paid_amount_minor, discount_hundredths, card_amount_due_minor, cash_amount_due_minor, cash_discount_hundredths, urgent_return_days, unposted, drafts_count, missing_drafts_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO repair_cards (document_id, number, date, vehicle_name, status, responsible_fio, goods_performers, counterparty_id, counterparty_name, contract_id, contact_name, contact_phone, goods_total_positions, goods_available_positions, payment_status, amount_due_minor, total_minor, paid_amount_minor, discount_hundredths, card_amount_due_minor, cash_amount_due_minor, cash_discount_hundredths, urgent_return_days, unposted, drafts_count, missing_drafts_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(document_id) DO UPDATE SET
           number = excluded.number, date = excluded.date,
           vehicle_name = excluded.vehicle_name, status = excluded.status, responsible_fio = excluded.responsible_fio,
+          goods_performers = excluded.goods_performers,
           counterparty_id = excluded.counterparty_id, counterparty_name = excluded.counterparty_name, contract_id = excluded.contract_id,
           contact_name = excluded.contact_name, contact_phone = excluded.contact_phone,
           goods_total_positions = excluded.goods_total_positions, goods_available_positions = excluded.goods_available_positions, payment_status = excluded.payment_status, amount_due_minor = excluded.amount_due_minor,
@@ -139,7 +143,7 @@ export class SqliteRepairRepository {
           drafts_count = excluded.drafts_count, missing_drafts_count = excluded.missing_drafts_count
       `);
       this.readableStatement = this.database.prepare(
-        "SELECT document_id, status, responsible_fio, unposted FROM repair_cards WHERE document_id IN (SELECT value FROM json_each(?))");
+        "SELECT document_id, status, responsible_fio, goods_performers, unposted FROM repair_cards WHERE document_id IN (SELECT value FROM json_each(?))");
       this.refreshes = new RepairRefreshService(this.database, () => this.list(true), (id) => {
         return JSON.stringify(this.database.prepare("SELECT * FROM repair_cards WHERE document_id=?").get(id) ?? null);
       }, (result) => {
@@ -147,7 +151,7 @@ export class SqliteRepairRepository {
         for (const id of result.removedDocumentIds) this.remove(id);
       }, Date.now, (ids, access, allowInactive) => this.readableIds(ids, access, allowInactive));
       const prepareList = (whereClause: string) => this.database.prepare(`
-        SELECT document_id AS documentId, number, date, vehicle_name AS vehicleName, status, responsible_fio AS responsibleFio, counterparty_id AS counterpartyId, counterparty_name AS counterpartyName, contract_id AS contractId, contact_name AS contactName, contact_phone AS contactPhone, goods_total_positions AS goodsTotalPositions, goods_available_positions AS goodsAvailablePositions, payment_status AS paymentStatus, amount_due_minor AS amountDueMinor, total_minor AS totalMinor, paid_amount_minor AS paidAmountMinor, discount_hundredths AS discountHundredths, card_amount_due_minor AS cardAmountDueMinor, cash_amount_due_minor AS cashAmountDueMinor, cash_discount_hundredths AS cashDiscountHundredths, urgent_return_days AS urgentReturnDays, unposted, drafts_count AS draftsCount, missing_drafts_count AS missingDraftsCount
+        SELECT document_id AS documentId, number, date, vehicle_name AS vehicleName, status, responsible_fio AS responsibleFio, goods_performers AS goodsPerformers, counterparty_id AS counterpartyId, counterparty_name AS counterpartyName, contract_id AS contractId, contact_name AS contactName, contact_phone AS contactPhone, goods_total_positions AS goodsTotalPositions, goods_available_positions AS goodsAvailablePositions, payment_status AS paymentStatus, amount_due_minor AS amountDueMinor, total_minor AS totalMinor, paid_amount_minor AS paidAmountMinor, discount_hundredths AS discountHundredths, card_amount_due_minor AS cardAmountDueMinor, cash_amount_due_minor AS cashAmountDueMinor, cash_discount_hundredths AS cashDiscountHundredths, urgent_return_days AS urgentReturnDays, unposted, drafts_count AS draftsCount, missing_drafts_count AS missingDraftsCount
         FROM repair_cards ${whereClause}
         ORDER BY date DESC, documentId ASC
       `);
@@ -161,7 +165,8 @@ export class SqliteRepairRepository {
   }
 
   save(card: RepairCard): void {
-    this.saveStatement.run(card.documentId, card.number, card.date, card.vehicleName, card.status, card.responsibleFio ?? null, card.counterpartyId ?? null, card.counterpartyName ?? null, card.contractId ?? null, card.contactName ?? null, card.contactPhone ?? null, card.goodsReadiness?.totalPositions ?? null, card.goodsReadiness?.availablePositions ?? null, card.paymentStatus ?? null,
+    const serializedPerformers = card.goodsPerformers?.length ? JSON.stringify(card.goodsPerformers) : null;
+    this.saveStatement.run(card.documentId, card.number, card.date, card.vehicleName, card.status, card.responsibleFio ?? null, serializedPerformers, card.counterpartyId ?? null, card.counterpartyName ?? null, card.contractId ?? null, card.contactName ?? null, card.contactPhone ?? null, card.goodsReadiness?.totalPositions ?? null, card.goodsReadiness?.availablePositions ?? null, card.paymentStatus ?? null,
       card.amountDue !== undefined ? Math.round(card.amountDue * 100) : null,
       card.total !== undefined ? Math.round(card.total * 100) : null,
       card.paidAmount !== undefined ? Math.round(card.paidAmount * 100) : null,
@@ -181,10 +186,26 @@ export class SqliteRepairRepository {
     return Boolean(this.database.prepare("SELECT 1 FROM repair_cards WHERE document_id = ?").get(documentId));
   }
 
+  private parseStoredPerformers(raw: unknown): string[] | undefined {
+    if (raw === null || raw === undefined) return undefined;
+    if (typeof raw !== "string") throw new Error("Invalid SQLite repair goods performers");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("Invalid SQLite repair goods performers JSON");
+    }
+    if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string" || !item.trim())) {
+      throw new Error("Invalid SQLite repair goods performers list");
+    }
+    return parsed.length > 0 ? parsed : undefined;
+  }
+
   readableIds(ids: string[], access: RepairAccess, allowInactive = false): Set<string> {
     const readable = new Set<string>();
     for (const row of this.readableStatement.iterate(JSON.stringify(ids))) {
-      if (canReadRepair(row.status as string, (row.responsible_fio as string | null) ?? undefined, access, row.unposted === 1, allowInactive)) {
+      const goodsPerformers = this.parseStoredPerformers(row.goods_performers);
+      if (canReadRepair(row.status as string, (row.responsible_fio as string | null) ?? undefined, access, row.unposted === 1, allowInactive, goodsPerformers)) {
         readable.add(row.document_id as string);
       }
     }
@@ -199,7 +220,8 @@ export class SqliteRepairRepository {
         .iterate();
     for (const row of rows) {
       const { documentId, number, date, vehicleName, status, responsibleFio, counterpartyId, counterpartyName, contractId, contactName, contactPhone, paymentStatus, unposted } = row;
-      if (!includeInactive && !canReadRepair(status as string, (responsibleFio as string | null) ?? undefined, access, unposted === 1)) continue;
+      const goodsPerformers = this.parseStoredPerformers(row.goodsPerformers);
+      if (!includeInactive && !canReadRepair(status as string, (responsibleFio as string | null) ?? undefined, access, unposted === 1, false, goodsPerformers)) continue;
       if (typeof documentId !== "string" || typeof number !== "string" || typeof date !== "string"
         || typeof vehicleName !== "string" || typeof status !== "string") {
         throw new Error("Invalid SQLite repair card");
@@ -239,6 +261,7 @@ export class SqliteRepairRepository {
       const missingDraftsCount = typeof row.missingDraftsCount === "number" ? row.missingDraftsCount : 0;
       repairs.push({ documentId, number, date, vehicleName, status,
         ...(responsibleFio !== null ? { responsibleFio } : {}),
+        ...(goodsPerformers !== undefined ? { goodsPerformers } : {}),
         ...(unposted === 1 ? { unposted: true } : {}),
         ...(typeof counterpartyId === "string" && counterpartyId ? { counterpartyId } : {}),
         ...(counterpartyName !== null ? { counterpartyName } : {}),
