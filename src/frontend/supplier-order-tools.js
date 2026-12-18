@@ -18,6 +18,7 @@ import {
   compareGridValues,
   createToolbarSearch,
   createMoreMenuButton,
+  createFormCloseButton,
   createTableSectionTabs,
   createTableToolbar,
   createDocHeaderGroup,
@@ -70,15 +71,8 @@ function parseLocaleNumber(raw) {
 // ============================================================================
 // 1. "Выполнить проверку" (1C АС_ПроверитьЗаказПоставщику)
 // ============================================================================
-export function openSupplierOrderReconcileDialog() {
-  const dialog = node("dialog", undefined, "dg-confirm-dialog dg-reconcile-dialog");
-  const head = node("header", undefined, "dg-confirm-dialog__head");
-  const closeBtn = node("button", "×", "dg-confirm-dialog__close");
-  closeBtn.type = "button";
-  closeBtn.setAttribute("aria-label", "Закрыть");
-  head.append(node("h3", "Сверка заказов поставщикам", "dg-confirm-dialog__title"), closeBtn);
-
-  const toolbar = node("div", undefined, "dg-modal-toolbar");
+function createReconcileBody({ onRunMeta } = {}) {
+  const toolbar = node("div", undefined, "dg-modal-toolbar dg-reconcile-tab__controls");
   const fromInput = document.createElement("input");
   fromInput.type = "date";
   fromInput.className = "dg-date-input";
@@ -110,34 +104,133 @@ export function openSupplierOrderReconcileDialog() {
   runBtn.type = "button";
   runBtn.append(svgIcon(ICONS.checkCircle, "dg-btn__icon"), node("span", "Выполнить проверку"));
 
-  toolbar.append(fromLabel, toLabel, presets, runBtn);
+  let searchQuery = "";
+  let loadedRows = [];
+  let sortKey = "";
+  let sortDirection = "asc";
+  const searchCtrl = createToolbarSearch({
+    id: `supplier-orders-reconcile-search-${Math.random().toString(36).slice(2, 8)}`,
+    placeholder: "Фильтр по поставщику, артикулу, бренду или товару…",
+    ariaLabel: "Фильтр результатов сверки",
+    onInput: (val) => {
+      searchQuery = String(val || "").trim().toLowerCase();
+      renderRows();
+    },
+    onClear: () => {
+      searchQuery = "";
+      renderRows();
+    },
+  });
+
+  toolbar.append(fromLabel, toLabel, presets, runBtn, searchCtrl.el);
 
   const summaryBar = node("div", undefined, "dg-modal-summary");
   summaryBar.hidden = true;
-  const warnBox = node("div");
-  const body = node("div", undefined, "dg-modal-body");
+  const warnBox = node("div", undefined, "dg-reconcile-tab__warnings");
+  const body = node("div", undefined, "dg-scroll dg-doc-scroll dg-reconcile-tab__body");
   body.append(node("div", "Выберите период сверки (до 93 дней) и нажмите «Выполнить проверку».", "dg-related-state"));
 
-  const actions = node("footer", undefined, "dg-confirm-dialog__actions");
-  const closeFootBtn = node("button", "Закрыть", "dg-btn dg-btn--outline");
-  closeFootBtn.type = "button";
-  actions.append(closeFootBtn);
-
   let pendingAbort = null;
-  const finish = () => {
-    pendingAbort?.abort();
-    if (dialog.open) dialog.close();
-    dialog.remove();
-  };
-  closeBtn.onclick = finish;
-  closeFootBtn.onclick = finish;
-  dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
-  dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
+  let lastData = null;
+
+  function rowSortValue(row, key) {
+    if (key === "status") return RECONCILE_STATUS_LABELS[row.status] || "Требует уточнения";
+    if (key === "supplier") return row.supplier || "";
+    if (key === "article") return row.article || "";
+    if (key === "brand") return row.brand || "";
+    if (key === "title") return row.title || "";
+    if (key === "onec") return Number(row.onec ?? 0);
+    if (key === "remote") return Number(row.confirmed ?? 0);
+    if (key === "cancelled") return Number(row.cancelled ?? 0);
+    if (key === "reason") return row.reason || "";
+    return "";
+  }
+
+  function renderRows() {
+    if (!lastData) return;
+    if (!loadedRows.length) {
+      const okMsg = !(lastData.sources || []).length
+        ? "Нет поставщиков с настроенным соответствием и доступной историей."
+        : lastData.sourcesRead === 0
+          ? "Не удалось получить данные поставщиков для сверки."
+          : (lastData.warnings || []).length
+            ? "В полученных данных расхождений нет (сверка неполная)."
+            : "Расхождений между 1С и поставщиками не обнаружено.";
+      body.replaceChildren(node("div", okMsg, "dg-related-state"));
+      return;
+    }
+
+    const filtered = searchQuery
+      ? loadedRows.filter((row) => {
+          const statusLabel = RECONCILE_STATUS_LABELS[row.status] || "Требует уточнения";
+          const haystack = `${statusLabel} ${row.supplier || ""} ${row.article || ""} ${row.brand || ""} ${row.title || ""} ${row.reason || ""}`.toLowerCase();
+          return haystack.includes(searchQuery);
+        })
+      : loadedRows;
+
+    if (!filtered.length) {
+      body.replaceChildren(node("div", "По фильтру расхождений не найдено.", "dg-related-state"));
+      return;
+    }
+
+    const sorted = sortKey
+      ? [...filtered].sort((a, b) => compareGridValues(rowSortValue(a, sortKey), rowSortValue(b, sortKey), sortDirection))
+      : filtered;
+
+    const { tableEl, tbody } = createDataGridTable("supplier-orders-reconcile", [
+      { key: "status", label: "Результат", width: 170, sortable: true },
+      { key: "supplier", label: "Поставщик", width: 175, sortable: true },
+      { key: "article", label: "Артикул", width: 126, sortable: true },
+      { key: "brand", label: "Бренд", width: 112, sortable: true },
+      { key: "title", label: "Товар", sortable: true },
+      { key: "onec", label: "В 1С", width: 74, align: "right", sortable: true },
+      { key: "remote", label: "У пост.", width: 84, align: "right", sortable: true },
+      { key: "cancelled", label: "Отм.", width: 70, align: "right", sortable: true },
+      { key: "reason", label: "Пояснение", width: 240, sortable: true },
+    ], "", {
+      sortKey,
+      sortDirection,
+      onSort(nextKey, nextDir) {
+        sortKey = nextKey;
+        sortDirection = nextDir;
+        renderRows();
+      },
+    });
+    const frag = document.createDocumentFragment();
+    for (const row of sorted) {
+      const tr = node("tr", undefined, `dg-reconcile-row${row.highlight === "cancelled" ? " is-cancelled" : ""}`);
+      const statusLabel = RECONCILE_STATUS_LABELS[row.status] || "Требует уточнения";
+      const remoteQty = row.possible > row.confirmed
+        ? `${qtyFmt.format(row.confirmed)}–${qtyFmt.format(row.possible)}`
+        : qtyFmt.format(row.confirmed ?? 0);
+      const cells = [
+        [statusLabel, ""],
+        [row.supplier || "—", ""],
+        [row.article || "—", ""],
+        [row.brand || "—", ""],
+        [row.title || "—", ""],
+        [qtyFmt.format(row.onec ?? 0), "dg-align-right"],
+        [remoteQty, "dg-align-right"],
+        [qtyFmt.format(row.cancelled ?? 0), "dg-align-right"],
+        [row.reason || "", ""],
+      ];
+      for (const [txt, cls] of cells) {
+        const td = node("td", txt, cls);
+        td.title = txt;
+        tr.append(td);
+      }
+      frag.append(tr);
+    }
+    tbody.append(frag);
+    body.replaceChildren(tableEl);
+  }
 
   const runCheck = async () => {
     pendingAbort?.abort();
     const ctrl = pendingAbort = new AbortController();
     runBtn.disabled = true;
+    lastData = null;
+    loadedRows = [];
     summaryBar.hidden = true;
     warnBox.replaceChildren();
     body.replaceChildren(node("div", "Загружаем незавершённые заказы из 1С и сверяем с историей поставщиков…", "dg-related-state"));
@@ -148,68 +241,21 @@ export function openSupplierOrderReconcileDialog() {
       }, ctrl.signal);
       if (ctrl.signal.aborted) return;
 
+      lastData = data;
+      loadedRows = Array.isArray(data.rows) ? data.rows : [];
       summaryBar.hidden = false;
       summaryBar.replaceChildren(
         node("span", `Незавершённых заказов в 1С: ${data.documentCount ?? 0}`),
         node("span", `Период: ${formatShortDate(data.from)} — ${formatShortDate(data.to)}`),
         node("span", `Поставщики: ${(data.sources || []).join(", ") || "нет привязанных"}`),
+        node("span", `Расхождений: ${loadedRows.length}`),
       );
 
       for (const w of data.warnings || []) {
         warnBox.append(node("div", w, "dg-modal-warn"));
       }
-
-      const rows = Array.isArray(data.rows) ? data.rows : [];
-      if (!rows.length) {
-        const okMsg = !(data.sources || []).length
-          ? "Нет поставщиков с настроенным соответствием и доступной историей."
-          : data.sourcesRead === 0
-            ? "Не удалось получить данные поставщиков для сверки."
-            : (data.warnings || []).length
-              ? "В полученных данных расхождений нет (сверка неполная)."
-              : "Расхождений между 1С и поставщиками не обнаружено.";
-        body.replaceChildren(node("div", okMsg, "dg-related-state"));
-        return;
-      }
-
-      const { tableEl, tbody } = createDataGridTable("supplier-orders-reconcile", [
-        { key: "status", label: "Результат", width: 156 },
-        { key: "supplier", label: "Поставщик", width: 170 },
-        { key: "article", label: "Артикул", width: 118 },
-        { key: "brand", label: "Бренд", width: 100 },
-        { key: "title", label: "Товар" },
-        { key: "onec", label: "В 1С", width: 68, align: "right" },
-        { key: "remote", label: "У пост.", width: 78, align: "right" },
-        { key: "cancelled", label: "Отм.", width: 62, align: "right" },
-        { key: "reason", label: "Пояснение", width: 220 },
-      ]);
-      const frag = document.createDocumentFragment();
-      for (const row of rows) {
-        const tr = node("tr", undefined, `dg-reconcile-row${row.highlight === "cancelled" ? " is-cancelled" : ""}`);
-        const statusLabel = RECONCILE_STATUS_LABELS[row.status] || "Требует уточнения";
-        const remoteQty = row.possible > row.confirmed
-          ? `${qtyFmt.format(row.confirmed)}–${qtyFmt.format(row.possible)}`
-          : qtyFmt.format(row.confirmed ?? 0);
-        const cells = [
-          [statusLabel, ""],
-          [row.supplier || "—", ""],
-          [row.article || "—", ""],
-          [row.brand || "—", ""],
-          [row.title || "—", ""],
-          [qtyFmt.format(row.onec ?? 0), "dg-align-right"],
-          [remoteQty, "dg-align-right"],
-          [qtyFmt.format(row.cancelled ?? 0), "dg-align-right"],
-          [row.reason || "", ""],
-        ];
-        for (const [txt, cls] of cells) {
-          const td = node("td", txt, cls);
-          td.title = txt;
-          tr.append(td);
-        }
-        frag.append(tr);
-      }
-      tbody.append(frag);
-      body.replaceChildren(tableEl);
+      renderRows();
+      onRunMeta?.({ count: loadedRows.length, from: data.from, to: data.to });
     } catch (error) {
       if (!ctrl.signal.aborted) {
         body.replaceChildren(node("div", error?.message || "Не удалось выполнить сверку.", "dg-related-state is-error"));
@@ -221,10 +267,108 @@ export function openSupplierOrderReconcileDialog() {
   };
 
   runBtn.onclick = () => void runCheck();
-  dialog.append(head, toolbar, summaryBar, warnBox, body, actions);
+
+  return {
+    toolbar,
+    summaryBar,
+    warnBox,
+    body,
+    runCheck,
+    abort() {
+      pendingAbort?.abort();
+      pendingAbort = null;
+    },
+  };
+}
+
+export function createSupplierOrderReconcileTab({ tabKey, onBackToList, onCloseTab, onMetaChanged } = {}) {
+  const form = node("div", undefined, "dg-shell dg-supplier-order-form dg-reconcile-tab");
+
+  const headerBar = node("header", undefined, "dg-toolbar");
+  const leftGroup = node("div", undefined, "dg-toolbar__left");
+  const rightGroup = node("div", undefined, "dg-toolbar__right");
+
+  const backBtn = node("button", undefined, "dg-btn dg-btn--ghost");
+  backBtn.type = "button";
+  backBtn.append(svgIcon(["M10.5 3.5 5.5 8l5 4.5"], "dg-btn__icon"), node("span", "К списку"));
+  backBtn.addEventListener("click", () => onBackToList?.());
+
+  const titleEl = node("h3", "Сверка заказов поставщикам", "dg-doc-title");
+  leftGroup.append(backBtn, titleEl);
+
+  const closeBtn = createFormCloseButton({
+    title: "Закрыть сверку",
+    ariaLabel: "Закрыть сверку заказов поставщикам",
+    onClick: () => onCloseTab?.(true),
+  });
+  rightGroup.append(closeBtn);
+  headerBar.append(leftGroup, rightGroup);
+
+  let subtitle = "Сверка с поставщиками";
+  const reconcile = createReconcileBody({
+    onRunMeta({ count }) {
+      subtitle = count > 0 ? `Расхождений: ${count}` : "Расхождений нет";
+      onMetaChanged?.();
+    },
+  });
+
+  form.append(headerBar, reconcile.toolbar, reconcile.summaryBar, reconcile.warnBox, reconcile.body);
+  void reconcile.runCheck();
+
+  return {
+    key: tabKey,
+    form,
+    getId: () => tabKey,
+    isDirty: () => false,
+    getMeta() {
+      return {
+        key: tabKey,
+        id: tabKey,
+        title: "Сверка заказов поставщикам",
+        subtitle,
+        isDirty: false,
+        posted: false,
+      };
+    },
+    activate() {},
+    deactivate() {},
+    runCheck: reconcile.runCheck,
+    destroy() {
+      reconcile.abort();
+    },
+  };
+}
+
+export function openSupplierOrderReconcileDialog() {
+  const dialog = node("dialog", undefined, "dg-confirm-dialog dg-reconcile-dialog");
+  const head = node("header", undefined, "dg-confirm-dialog__head");
+  const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Закрыть");
+  head.append(node("h3", "Сверка заказов поставщикам", "dg-confirm-dialog__title"), closeBtn);
+
+  const reconcile = createReconcileBody();
+  reconcile.body.className = "dg-modal-body";
+
+  const actions = node("footer", undefined, "dg-confirm-dialog__actions");
+  const closeFootBtn = node("button", "Закрыть", "dg-btn dg-btn--outline");
+  closeFootBtn.type = "button";
+  actions.append(closeFootBtn);
+
+  const finish = () => {
+    reconcile.abort();
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  };
+  closeBtn.onclick = finish;
+  closeFootBtn.onclick = finish;
+  dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
+
+  dialog.append(head, reconcile.toolbar, reconcile.summaryBar, reconcile.warnBox, reconcile.body, actions);
   document.body.append(dialog);
   dialog.showModal();
-  void runCheck();
+  void reconcile.runCheck();
 }
 
 // ============================================================================

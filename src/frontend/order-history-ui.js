@@ -303,7 +303,7 @@ export function bootstrapOrderHistory() {
     bulkCopy.textContent = count > 0 ? `Скопировать (${count})` : "Скопировать";
     bulkClear.hidden = count === 0;
   };
-  const views = [...suppliers, ["all", "Все поставщики"]];
+  const views = [["all", "Все поставщики"], ...suppliers];
   const defaultPeriod = (end = new Date()) => {
     const start = new Date(end);
     start.setDate(start.getDate() - 29);
@@ -314,7 +314,7 @@ export function bootstrapOrderHistory() {
   };
   const defaults = new Map(views.map(([supplier]) => [supplier, defaultFilters(supplier)]));
   const filters = new Map([...defaults].map(([supplier, values]) => [supplier, { ...values }]));
-  let selected = "part-kom";
+  let selected = "all";
   let histories = new Map();
   let cancellationPage = { notices: [], total: 0 };
   let cancellationController = null;

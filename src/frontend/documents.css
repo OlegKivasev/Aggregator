@@ -3459,6 +3459,26 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-reconcile-row.is-cancelled > td {
   background: #fbd4d4 !important;
 }
+.dg-reconcile-tab {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.dg-reconcile-tab__controls .dg-search {
+  margin-left: auto;
+  min-width: 240px;
+  max-width: 360px;
+  flex: 1 1 240px;
+}
+.dg-reconcile-tab__warnings:empty {
+  display: none;
+}
+.dg-reconcile-tab__body {
+  flex: 1 1 auto;
+  min-height: min(340px, 46dvh);
+  background: var(--dg-canvas);
+}
 
 /* Unified UI Kit Date Input & Checkbox inside Modals */
 .dg-inline-date {

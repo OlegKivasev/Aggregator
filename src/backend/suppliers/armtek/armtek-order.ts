@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PurchaseLine } from "../../purchasing/purchase-offer.ts";
 import type { ArmtekOrderReceipt, OrderGroupResult } from "../../purchasing/order-contract.ts";
@@ -182,6 +183,49 @@ function applyArmtekReturn(item: OrderHistoryItem, returned: number) {
 const defaultArmtekHistoryRetryDelaysMs = [120, 180, 250, 350, 450, 600, 750, 900, 1050, 1200, 1400];
 const defaultArmtekHistoryAuthRetryDelaysMs = [200, 350, 500, 750, 1000];
 const maxArmtekHistoryAuthRetries = defaultArmtekHistoryAuthRetryDelaysMs.length;
+const armtekHistoryCacheTtlMs = 15 * 60_000;
+const maxArmtekInvoiceCacheEntries = 500;
+const maxArmtekOrderInvoicesCacheEntries = 2_000;
+const armtekSettledFulfillments = new Set(["delivered", "cancelled", "partially_cancelled", "returned"]);
+const armtekNonReturnableFulfillments = new Set(["cancelled", "processing", "in_transit", "ready"]);
+
+interface ArmtekCachedInvoice {
+  items: Array<Record<string, unknown>>;
+  returnSignature: string;
+  expiresAt: number;
+}
+
+interface ArmtekCachedOrderInvoices {
+  invoices: string[];
+  expiresAt: number;
+}
+
+const armtekInvoiceCache = new Map<string, ArmtekCachedInvoice>();
+const armtekSettledOrderInvoicesCache = new Map<string, ArmtekCachedOrderInvoices>();
+
+export function clearArmtekHistoryCache(): void {
+  armtekInvoiceCache.clear();
+  armtekSettledOrderInvoicesCache.clear();
+}
+
+function setBoundedCacheEntry<T>(cache: Map<string, T>, key: string, value: T, maxEntries: number): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > maxEntries) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+function armtekHistoryAccountKey(credentials: ArmtekCredentials, vkorg: string, kunnrRg: string): string {
+  return createHash("sha256")
+    .update(credentials.login).update("\0")
+    .update(credentials.password).update("\0")
+    .update(vkorg).update("\0")
+    .update(kunnrRg)
+    .digest("hex");
+}
 
 function isRetryableArmtekHistoryError(error: unknown): boolean {
   return error instanceof SupplierIntegrationError
@@ -275,48 +319,149 @@ async function loadArmtekOrderHistoryAttempt(
     const parsedRows = armtekReportRows(envelope.resp, envelope.messages);
     return { rows: parsedRows, history: parseArmtekHistoryRows(parsedRows) };
   }, signal, retryDelaysMs, authRetryDelaysMs);
-  const returnParts = new Set(rows.filter(armtekReturnDocument).map((row) => armtekPartKey(row.PIN, row.BRAND)));
-  if (!returnParts.size) return history;
+  const returnDocsByPart = new Map<string, { latestDay: string | null; hasUnknownDate: boolean; signatures: string[] }>();
+  for (const row of rows) {
+    if (!armtekReturnDocument(row)) continue;
+    const partKey = armtekPartKey(row.PIN, row.BRAND);
+    const day = historyDate(row.ORDER_DATE, "compact")?.slice(0, 10) ?? null;
+    const signature = JSON.stringify([
+      historyText(row.ORDER, 100),
+      armtekPosition(row.POSNR) ?? null,
+      historyNumber(row.ZZKWMENG ?? row.KWMENG),
+      historyText(row.ORDER_STATUS, 300),
+      historyText(row.STATUS, 300),
+      day,
+    ]);
+    let entry = returnDocsByPart.get(partKey);
+    if (!entry) {
+      entry = { latestDay: day, hasUnknownDate: day === null, signatures: [] };
+      returnDocsByPart.set(partKey, entry);
+    } else if (day === null) {
+      entry.hasUnknownDate = true;
+    } else if (!entry.latestDay || day > entry.latestDay) {
+      entry.latestDay = day;
+    }
+    entry.signatures.push(signature);
+  }
+  if (!returnDocsByPart.size) return history;
+  for (const entry of returnDocsByPart.values()) entry.signatures.sort();
 
-  // The positions report has no link to the original sale. It narrows the invoice lookup by part only.
+  // The positions report has no link to the original sale. It narrows the invoice lookup by part,
+  // excluding items that were never delivered or were ordered after the latest return for that part.
   const candidates = new Map<string, Map<string, OrderHistoryItem | null>>();
+  const candidateSettled = new Map<string, boolean>();
   for (const order of history.orders) {
     const number = armtekPosition(order.number);
     if (!number) continue;
+    const orderDay = order.date?.slice(0, 10) ?? null;
     const positions = new Map<string, OrderHistoryItem | null>();
     for (const item of order.items) {
       if (!item.positionId) continue;
       positions.set(item.positionId, positions.has(item.positionId) ? null : item);
     }
     for (const [position, item] of positions) {
-      if (!item || !returnParts.has(armtekPartKey(item.article, item.brand))) positions.delete(position);
+      if (!item || armtekNonReturnableFulfillments.has(item.fulfillment)) {
+        positions.delete(position);
+        continue;
+      }
+      const partReturn = returnDocsByPart.get(armtekPartKey(item.article, item.brand));
+      if (!partReturn || (!partReturn.hasUnknownDate && partReturn.latestDay && orderDay && orderDay > partReturn.latestDay)) {
+        positions.delete(position);
+      }
     }
-    if (positions.size) candidates.set(number, positions);
+    if (positions.size) {
+      candidates.set(number, positions);
+      candidateSettled.set(number, order.items.every((item) => armtekSettledFulfillments.has(item.fulfillment)));
+    }
   }
   if (!candidates.size) return history;
 
-  const invoiceNumbers = new Set<string>();
-  const orderReportRows = await withArmtekHistoryRetry(async () => {
-    const envelope = await report("getOrderReportByDate", "0");
-    return armtekReportRows(envelope.resp, envelope.messages);
-  }, signal, retryDelaysMs, authRetryDelaysMs);
-  for (const row of orderReportRows) {
-    const number = armtekPosition(row.ORDER);
-    const invoice = historyText(row.INVOICE, 10);
-    if (number && candidates.has(number) && invoice && /^\d{1,10}$/.test(invoice) && Number(invoice) > 0) invoiceNumbers.add(invoice.padStart(10, "0"));
+  const accountKey = armtekHistoryAccountKey(credentials, vkorg, kunnrRg);
+  const now = Date.now();
+  const invoiceToCandidateOrders = new Map<string, Set<string>>();
+  let allCandidateInvoicesCached = true;
+  for (const [number, settled] of candidateSettled) {
+    const cached = settled ? armtekSettledOrderInvoicesCache.get(`${accountKey}\0${number}`) : undefined;
+    if (!cached || cached.expiresAt <= now) {
+      allCandidateInvoicesCached = false;
+      break;
+    }
+    for (const invoice of cached.invoices) {
+      let orders = invoiceToCandidateOrders.get(invoice);
+      if (!orders) { orders = new Set(); invoiceToCandidateOrders.set(invoice, orders); }
+      orders.add(number);
+    }
   }
-  const returnedByItem = new Map<OrderHistoryItem, number>();
-  // Read relevant invoices sequentially to avoid triggering Armtek per-login concurrent request limits.
-  for (const invoice of invoiceNumbers) {
-    signal.throwIfAborted();
-    const items = await withArmtekHistoryRetry(async () => {
-      const response = await requestArmtek<{ ITEMS?: unknown }>("ws_invoice/getInvoice", credentials, { method: "GET", signal,
-        params: new URLSearchParams({ VKORG: vkorg, KUNRG: kunnrRg, INVOICE: invoice, REFLAG: "1" }) });
-      if (!response || typeof response !== "object" || Array.isArray(response) || response.ITEMS === undefined || response.ITEMS === null) {
-        throw new SupplierIntegrationError("Armtek invoice items are invalid", { diagnosticCode: "armtek_invoice_invalid" });
-      }
-      return array(response.ITEMS) as Array<Record<string, unknown>>;
+
+  if (!allCandidateInvoicesCached) {
+    invoiceToCandidateOrders.clear();
+    const orderInvoices = new Map<string, Set<string>>();
+    const orderReportRows = await withArmtekHistoryRetry(async () => {
+      const envelope = await report("getOrderReportByDate", "0");
+      return armtekReportRows(envelope.resp, envelope.messages);
     }, signal, retryDelaysMs, authRetryDelaysMs);
+    for (const row of orderReportRows) {
+      const number = armtekPosition(row.ORDER);
+      const invoice = historyText(row.INVOICE, 10);
+      if (number && candidates.has(number) && invoice && /^\d{1,10}$/.test(invoice) && Number(invoice) > 0) {
+        const padded = invoice.padStart(10, "0");
+        let orders = invoiceToCandidateOrders.get(padded);
+        if (!orders) { orders = new Set(); invoiceToCandidateOrders.set(padded, orders); }
+        orders.add(number);
+        let invoices = orderInvoices.get(number);
+        if (!invoices) { invoices = new Set(); orderInvoices.set(number, invoices); }
+        invoices.add(padded);
+      }
+    }
+    const expiresAt = Date.now() + armtekHistoryCacheTtlMs;
+    for (const [number, invoices] of orderInvoices) {
+      if (candidateSettled.get(number) && invoices.size) {
+        setBoundedCacheEntry(
+          armtekSettledOrderInvoicesCache,
+          `${accountKey}\0${number}`,
+          { invoices: [...invoices].sort(), expiresAt },
+          maxArmtekOrderInvoicesCacheEntries,
+        );
+      }
+    }
+  }
+
+  const returnedByItem = new Map<OrderHistoryItem, number>();
+  // Read uncached relevant invoices sequentially to avoid triggering Armtek per-login concurrent request limits.
+  for (const [invoice, orderNumbers] of invoiceToCandidateOrders) {
+    signal.throwIfAborted();
+    const relevantPartKeys = new Set<string>();
+    for (const number of orderNumbers) {
+      const positions = candidates.get(number);
+      if (!positions) continue;
+      for (const item of positions.values()) {
+        if (item) relevantPartKeys.add(armtekPartKey(item.article, item.brand));
+      }
+    }
+    const returnSignature = JSON.stringify(
+      [...relevantPartKeys].sort().map((partKey) => [partKey, returnDocsByPart.get(partKey)?.signatures ?? []]),
+    );
+    const cacheKey = `${accountKey}\0${invoice}`;
+    const cached = armtekInvoiceCache.get(cacheKey);
+    let items: Array<Record<string, unknown>>;
+    if (cached && cached.expiresAt > Date.now() && cached.returnSignature === returnSignature) {
+      items = cached.items;
+    } else {
+      items = await withArmtekHistoryRetry(async () => {
+        const response = await requestArmtek<{ ITEMS?: unknown }>("ws_invoice/getInvoice", credentials, { method: "GET", signal,
+          params: new URLSearchParams({ VKORG: vkorg, KUNRG: kunnrRg, INVOICE: invoice, REFLAG: "1" }) });
+        if (!response || typeof response !== "object" || Array.isArray(response) || response.ITEMS === undefined || response.ITEMS === null) {
+          throw new SupplierIntegrationError("Armtek invoice items are invalid", { diagnosticCode: "armtek_invoice_invalid" });
+        }
+        return array(response.ITEMS) as Array<Record<string, unknown>>;
+      }, signal, retryDelaysMs, authRetryDelaysMs);
+      setBoundedCacheEntry(
+        armtekInvoiceCache,
+        cacheKey,
+        { items, returnSignature, expiresAt: Date.now() + armtekHistoryCacheTtlMs },
+        maxArmtekInvoiceCacheEntries,
+      );
+    }
     const seen = new Map<string, { item: OrderHistoryItem; returned: number }>();
     for (const row of items) {
       const number = armtekPosition(row?.ORDER);

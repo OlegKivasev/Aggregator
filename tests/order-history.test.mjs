@@ -15,7 +15,7 @@ import { armtekRequestTimeoutMs, rosskoConfig } from "../src/backend/config.ts";
 const stateDirectory = mkdtempSync(join(tmpdir(), "aggregator-order-history-"));
 const previousStateDirectory = process.env.STATE_DIR;
 process.env.STATE_DIR = stateDirectory;
-const { listArmtekOrderHistory, parseArmtekOrderHistory, placeArmtekOrder } = await import("../src/backend/suppliers/armtek/armtek-order.ts");
+const { clearArmtekHistoryCache, listArmtekOrderHistory, parseArmtekOrderHistory, placeArmtekOrder } = await import("../src/backend/suppliers/armtek/armtek-order.ts");
 const { RealOrderApplicationService } = await import("../src/backend/application/real-order-application-service.ts");
 after(() => {
   if (previousStateDirectory === undefined) delete process.env.STATE_DIR; else process.env.STATE_DIR = previousStateDirectory;
@@ -544,8 +544,75 @@ test("Armtek joins returns to exact sale positions and only reads each relevant 
   assert.deepEqual([partialDifference.status, partialDifference.confirmed, partialDifference.possible,
     partialDifference.received, partialDifference.cancelled], ["unverified", 1, 2, 1, 2]);
 
+  // Warm cache reuses the settled/matching invoice without re-fetching getInvoice.
+  calls.length = 0;
+  const cachedHistory = await load();
+  assert.deepEqual(calls, ["getOrderPositionsReportByDate2", "getOrderReportByDate"]);
+  assert.equal(cachedHistory.orders[0].items[0].fulfillment, "returned");
+
+  clearArmtekHistoryCache();
   failInvoice = true;
   await assert.rejects(load(), SupplierIntegrationError);
+});
+
+test("Armtek history caches settled invoice lookups, invalidates on return changes and prunes non-returnable orders", async (t) => {
+  clearArmtekHistoryCache();
+  const sale = { ...armtekRow, BRAND: "LADA", ORDER: "0000000301", POSNR: 10, PIN: "CACHE-1",
+    ORDER_DATE: "20261120", KWMENG: "1", Issued: "1" };
+  const inTransitSamePart = { ...sale, ORDER: "0000000302", ORDER_DATE: "20261121", Issued: "0", STATUS: "В работе" };
+  const laterSaleSamePart = { ...sale, ORDER: "0000000303", ORDER_DATE: "20261128", Issued: "1" };
+  let returnDocs = [{ ...sale, ORDER: "0000000901", ORDER_DATE: "20261125", ORDER_TYPE: "Возврат", Issued: "0" }];
+  let returnedQty = "1";
+  const calls = [];
+  const invoiceRequests = [];
+
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    const { pathname, searchParams } = new URL(url);
+    const method = pathname.split("/").at(-1);
+    request.signal.throwIfAborted();
+    if (method === "getUserVkorgList") return Response.json({ STATUS: 200, RESP: { ARRAY: [{ VKORG: "4000" }] } });
+    if (method === "getUserInfo") return Response.json({ STATUS: 200, RESP: { STRUCTURE: { RG_TAB: [{ KUNNR: "fixture" }] } } });
+    calls.push(method);
+    if (method === "getOrderPositionsReportByDate2") {
+      return Response.json({ STATUS: 200, RESP: { DATA: [sale, inTransitSamePart, laterSaleSamePart, ...returnDocs] } });
+    }
+    if (method === "getOrderReportByDate") {
+      return Response.json({ STATUS: 200, RESP: { DATA: [
+        { ORDER: sale.ORDER, INVOICE: "0000000701" },
+        { ORDER: inTransitSamePart.ORDER, INVOICE: "0000000702" },
+        { ORDER: laterSaleSamePart.ORDER, INVOICE: "0000000703" },
+      ] } });
+    }
+    assert.equal(method, "getInvoice");
+    const invoice = searchParams.get("INVOICE");
+    invoiceRequests.push(invoice);
+    assert.equal(invoice, "0000000701", "in-transit and post-return orders must not trigger getInvoice");
+    return Response.json({ STATUS: 200, RESP: { ITEMS: [
+      { ORDER: "301", ORDER_POS: "10", POSNR: "10", PIN: sale.PIN, BRAND: "LADA", RETMG: returnedQty },
+    ] } });
+  });
+
+  const credentials = { login: "cache-perf-fixture", password: "fixture" };
+  const first = await listArmtekOrderHistory(credentials, "2026-11-19", "2026-12-18", new AbortController().signal);
+  assert.deepEqual(calls, ["getOrderPositionsReportByDate2", "getOrderReportByDate", "getInvoice"]);
+  assert.deepEqual(invoiceRequests, ["0000000701"]);
+  assert.equal(first.orders.find((o) => o.number === sale.ORDER).items[0].fulfillment, "returned");
+
+  // Second read with unchanged return docs skips both getOrderReportByDate and getInvoice (3 -> 1 HTTP call).
+  calls.length = 0;
+  invoiceRequests.length = 0;
+  const second = await listArmtekOrderHistory(credentials, "2026-11-19", "2026-12-18", new AbortController().signal);
+  assert.deepEqual(calls, ["getOrderPositionsReportByDate2"]);
+  assert.deepEqual(invoiceRequests, []);
+  assert.equal(second.orders.find((o) => o.number === sale.ORDER).items[0].fulfillment, "returned");
+
+  // A new return doc changes the return fingerprint and immediately re-fetches getInvoice.
+  calls.length = 0;
+  returnDocs = [...returnDocs, { ...sale, ORDER: "0000000902", ORDER_DATE: "20261126", ORDER_TYPE: "Возврат", Issued: "0" }];
+  returnedQty = "1";
+  const third = await listArmtekOrderHistory(credentials, "2026-11-19", "2026-12-18", new AbortController().signal);
+  assert.deepEqual(calls, ["getOrderPositionsReportByDate2", "getInvoice"]);
+  assert.equal(third.orders.find((o) => o.number === sale.ORDER).items[0].fulfillment, "returned");
 });
 
 test("history application requires supplier authorization and rejects aborted work", async () => {

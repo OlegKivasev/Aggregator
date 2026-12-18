@@ -5081,7 +5081,7 @@ test("history sorts every supplier newest first regardless of item status and al
   await withCartPage(async (page) => {
     await page.locator("#history-toggle").click();
     for (const supplier of ["part-kom", "armtek", "forum-auto", "rossko"]) {
-      if (supplier !== "part-kom") await page.locator(`#history-tab-${supplier}`).click();
+      await page.locator(`#history-tab-${supplier}`).click();
       await page.locator(".history-card").first().waitFor();
       assert.deepEqual(await page.locator(".history-card h3").allTextContents(), supplier === "armtek"
         ? expected.filter((heading) => heading !== "Заказ № UNPRICED") : expected);

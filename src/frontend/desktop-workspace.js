@@ -26,7 +26,7 @@ import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
-} from "./supplier-orders-ui.js?v=dg-supplier-9";
+} from "./supplier-orders-ui.js?v=dg-supplier-10";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
@@ -1405,7 +1405,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           items.push({
             kind: "sub",
             title: tab.title,
-            subtitle: tab.isDirty ? "Не сохранено" : (tab.posted ? "Проведён" : "Черновик"),
+            subtitle: tab.subtitle || (tab.isDirty ? "Не сохранено" : (tab.posted ? "Проведён" : "Черновик")),
             icon: "document",
             hasDraft: tab.isDirty,
             isActive: activeView === "function" && activeFunctionKey === "purchasing" && supplierOrderState.activeKey === tab.key,
@@ -1731,9 +1731,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         if (activeOrd) {
           subtitleText = activeOrd.title;
         } else if (supplierOrderState.tabs.length === 1) {
-          subtitleText = `Открыт: ${truncateLabel(supplierOrderState.tabs[0].title, 22)}`;
+          subtitleText = `Открыто: ${truncateLabel(supplierOrderState.tabs[0].title, 22)}`;
         } else {
-          subtitleText = `Открыто заказов: ${supplierOrderState.tabs.length}`;
+          subtitleText = `Открыто вкладок: ${supplierOrderState.tabs.length}`;
         }
       }
 

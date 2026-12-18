@@ -5,7 +5,7 @@
 
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
-import { openSupplierOrderReconcileDialog, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-3";
+import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-4";
 import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-5";
 import {
   money,
@@ -1474,9 +1474,28 @@ export function bootstrapSupplierOrders(section, productPricing) {
     noteEditor.close();
   }
 
+  const RECONCILE_TAB_KEY = "reconcile:supplier-orders";
+  function openReconcileTab() {
+    ctxMenu.close();
+    closeGoodsPopover();
+    const existing = openTabs.get(RECONCILE_TAB_KEY);
+    if (existing) {
+      activateTab(RECONCILE_TAB_KEY);
+      return;
+    }
+    const tab = createSupplierOrderReconcileTab({
+      tabKey: RECONCILE_TAB_KEY,
+      onBackToList: () => showList(),
+      onCloseTab: (force) => void closeTab(RECONCILE_TAB_KEY, Boolean(force)),
+      onMetaChanged: () => notifyTabsChanged(),
+    });
+    openTabs.set(RECONCILE_TAB_KEY, tab);
+    activateTab(RECONCILE_TAB_KEY);
+  }
+
   // --- Event Wiring ---
   createBtn.addEventListener("click", () => void openNewOrderTab());
-  reconcileBtn.addEventListener("click", () => openSupplierOrderReconcileDialog());
+  reconcileBtn.addEventListener("click", () => openReconcileTab());
   importBtn.addEventListener("click", () => {
     openImportFromAggregatorDialog({
       onImported({ created, alreadyExistedCount }) {

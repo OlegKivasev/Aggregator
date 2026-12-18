@@ -376,7 +376,7 @@ body:has(.cart-modal[open]) { overflow: hidden; }
 .history-status-tab:hover, .history-status-tab[aria-selected="true"] { border-color: var(--tab-ink); color: var(--tab-ink); background: var(--tab-bg); }
 .history-status-tab--cancelled.has-cancellations { border-color: #b83c3c; color: #a12e35; background: #fdebec; }
 .history-status-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#history-tabs .history-tab--all { margin-left: 8px; border-radius: 8px 8px 0 0; color: var(--ink); background: #edf1f5; }
+#history-tabs .history-tab--all { margin-right: 8px; border-radius: 8px 8px 0 0; color: var(--ink); background: #edf1f5; }
 #history-tabs .history-tab--all[aria-selected="true"] { color: var(--accent-dark); background: #ffe6db; }
 .history-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .history-toolbar button[hidden] { display: none; }
