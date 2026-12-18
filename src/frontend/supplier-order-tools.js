@@ -26,11 +26,36 @@ import {
   createPickerCreateProductAction,
 } from "./onec-ui-kit.js?v=dg-kit-14";
 import { orderImportPayload } from "./order-copy.js?v=dg-so-1";
+import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import {
   compileHistorySearchQuery,
   matchesHistorySearchQuery,
   prepareHistoryOrderEntry,
-} from "./order-history-search.js?v=history-search-1";
+} from "./order-history-search.js?v=history-search-2";
+
+function matchesCompactSearchItem(rawQuery, fields, articleValue) {
+  const qNorm = String(rawQuery || "").trim().toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+  if (!qNorm) return true;
+  const text = fields.filter(Boolean).join(" ").toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+  if (text.includes(qNorm)) return true;
+  const qCompact = compactArticleKey(qNorm);
+  if (!qCompact) return false;
+  const qVariants = allCompactArticleKeys(qNorm);
+  const articleKeys = articleValue ? allCompactArticleKeys(articleValue) : [];
+  const compactFields = fields.map((f) => compactArticleKey(f || "")).filter(Boolean);
+  const haystackCompact = [...articleKeys, ...compactFields].join(" ");
+  if (qVariants.some((v) => haystackCompact.includes(v))) return true;
+  const terms = qNorm.split(/\s+/).filter(Boolean);
+  if (terms.length > 1) {
+    return terms.every((term) => {
+      if (text.includes(term)) return true;
+      const tCompact = compactArticleKey(term);
+      if (!tCompact) return true;
+      return allCompactArticleKeys(term).some((v) => haystackCompact.includes(v));
+    });
+  }
+  return false;
+}
 
 const SUPPLIERS = [
   ["part-kom", "PartKOM"],
@@ -163,8 +188,11 @@ function createReconcileBody({ onRunMeta } = {}) {
     const filtered = searchQuery
       ? loadedRows.filter((row) => {
           const statusLabel = RECONCILE_STATUS_LABELS[row.status] || "Требует уточнения";
-          const haystack = `${statusLabel} ${row.supplier || ""} ${row.article || ""} ${row.brand || ""} ${row.title || ""} ${row.reason || ""}`.toLowerCase();
-          return haystack.includes(searchQuery);
+          return matchesCompactSearchItem(
+            searchQuery,
+            [statusLabel, row.supplier, row.article, row.brand, row.title, row.reason],
+            row.article,
+          );
         })
       : loadedRows;
 
@@ -1872,10 +1900,14 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
 
     const rowItemMap = new WeakMap();
     const renderPreviewRows = () => {
-      const q = previewRowSearch.trim().toLocaleLowerCase("ru-RU");
+      const q = previewRowSearch.trim();
       const items = ord.items || [];
       const filtered = q
-        ? items.filter((it) => `${it.name || it.matchedName || it.title || ""} ${it.article || ""} ${it.brand || ""}`.toLocaleLowerCase("ru-RU").includes(q))
+        ? items.filter((it) => matchesCompactSearchItem(
+            q,
+            [it.name || it.matchedName || it.title || "", it.article || "", it.brand || ""],
+            it.article || "",
+          ))
         : items;
       const frag = document.createDocumentFragment();
       for (const item of filtered) {

@@ -1746,6 +1746,13 @@ export function createSupplierOrderTab({
       renderRows();
       onMetaChanged?.();
       onSaved?.(payload.order || null, { wasNew: isNew });
+      window.dispatchEvent(new CustomEvent("aggregator-supplier-orders-changed", {
+        detail: {
+          source: "supplier-order-editor",
+          orderId: model.id,
+          posted: Boolean(model.posted),
+        },
+      }));
       if (closeAfter) {
         await onCloseTab?.(true);
         return;
@@ -1868,6 +1875,10 @@ export function createSupplierOrderTab({
     form,
     getId: () => model.id,
     isDirty: () => tabDirty,
+    reloadFromServer() {
+      if (!model.id || tabDirty || saving) return;
+      void onReloadWithLock?.(model.id, lockSession);
+    },
     getMeta() {
       return {
         key: tabKey,

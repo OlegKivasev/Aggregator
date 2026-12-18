@@ -1949,7 +1949,33 @@ export function createCustomerCardPcView({
       switchTab("main");
       requestAnimationFrame(() => brandInput.focus());
     },
-    setCard({ customer, contracts, returnLabel = "" }) {
+    prepareOpen({ tab = "main", customerId = "", customerName = "", contractId = "", contractName = "", returnLabel = "" } = {}) {
+      const switchedCustomer = Boolean(customerId && currentCustomer?.id !== customerId);
+      if (switchedCustomer) {
+        releaseLock();
+        currentCustomer = customerName ? { id: customerId, name: customerName } : null;
+        currentContracts = [];
+        currentHistory = null;
+        resetDraftFromCustomer(currentCustomer);
+        paintMainForm();
+      }
+      isNewCustomer = false;
+      contractOpen = false;
+      contractMode = false;
+      contractDirty = false;
+      isNewContract = false;
+      editingContractId = "";
+      activeContractId = contractId || "";
+      activeContractName = contractName || "";
+      contractsSearchVal = "";
+      historySearchVal = "";
+      if (tab === "history") currentHistory = null;
+      returnRepairBtn.textContent = returnLabel || "← Вернуться к заказ-наряду";
+      returnRepairBtn.hidden = !returnLabel;
+      switchTab(tab);
+      setBanner(tab === "history" ? "Загружаем товары и работы из 1С…" : "Загружаем карточку покупателя из 1С…", "info");
+    },
+    setCard({ customer, contracts, returnLabel = "", preserveHistoryLoadingBanner = false }) {
       const switchedCustomer = Boolean(customer?.id && currentCustomer?.id && customer.id !== currentCustomer.id);
       if (switchedCustomer) {
         contractOpen = false;
@@ -1963,7 +1989,7 @@ export function createCustomerCardPcView({
       currentContracts = Array.isArray(contracts) ? contracts : [];
       returnRepairBtn.textContent = returnLabel || "← Вернуться к заказ-наряду";
       returnRepairBtn.hidden = !returnLabel;
-      setBanner("");
+      if (!preserveHistoryLoadingBanner) setBanner("");
       resetDraftFromCustomer(currentCustomer);
       paintMainForm();
       if (contractMode && editingContractId && !contractDirty) {
@@ -1979,6 +2005,7 @@ export function createCustomerCardPcView({
       notifyTabsChanged();
     },
     setHistory(historyData, { contractId = "", contractName = "" } = {}) {
+      setBanner("");
       currentHistory = historyData || null;
       activeContractId = contractId || "";
       activeContractName = contractName || "";

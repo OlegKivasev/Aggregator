@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-11";
+} from "./repair-order-view.js?v=dg-ro-13";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -30,14 +30,14 @@ import {
   getDesktopSupplierOrders,
   mountDesktopSupplierOrderInto,
   unmountDesktopSupplierOrderSplit,
-} from "./supplier-orders-ui.js?v=dg-supplier-12";
+} from "./supplier-orders-ui.js?v=dg-supplier-14";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
   exitDesktopPaymentDocHost,
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
-} from "./payment-documents-ui.js?v=pay-3";
+} from "./payment-documents-ui.js?v=pay-4";
 import { getPricingAccess } from "./pricing-access.js";
 
 const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
@@ -3785,16 +3785,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     } else if (activeView === "payment") {
       activePaymentKey = null;
       paymentHost.hidden = true;
+      const returnTarget = lastViewBeforePayment;
+      lastViewBeforePayment = null;
+      if (returnTarget?.view === "order" && repairOrders.some((o) => o.key === returnTarget.key)) {
+        focusOrderTab(returnTarget.key, { pushHistory: false });
+        return;
+      }
+      if (returnTarget?.view === "function" && openFunctions.includes(returnTarget.key)) {
+        focusFunctionTab(returnTarget.key, { pushHistory: false });
+        return;
+      }
       if (paymentDocs.length) {
         focusPaymentTab(paymentDocs[paymentDocs.length - 1].key, { pushHistory: false });
-        return;
-      }
-      if (lastViewBeforePayment?.view === "order" && repairOrders.some((o) => o.key === lastViewBeforePayment.key)) {
-        focusOrderTab(lastViewBeforePayment.key, { pushHistory: false });
-        return;
-      }
-      if (lastViewBeforePayment?.view === "function" && openFunctions.includes(lastViewBeforePayment.key)) {
-        focusFunctionTab(lastViewBeforePayment.key, { pushHistory: false });
         return;
       }
       if (repairOrders.length) {
@@ -4419,20 +4421,27 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         splitState = null;
         clearSplitPaneAttributes();
       }
-      if (activeMode && activeView === "card") {
-        suspendActiveDesktopProductCard();
-      }
-      if (activeMode && activeView === "order") {
-        suspendActiveDesktopRepairOrder();
-      }
+      const wasCard = activeView === "card";
+      const wasOrder = activeView === "order";
+      const wasPayment = activeView === "payment";
       activeFunctionKey = effectiveName;
       lastFunctionKey = effectiveName;
       activeView = "function";
       activeCardKey = null;
       activeOrderKey = null;
+      activePaymentKey = null;
       homeView.hidden = true;
       productCardHost.hidden = true;
       orderHost.hidden = true;
+      paymentHost.hidden = true;
+      if (activeMode) {
+        if (wasCard) suspendActiveDesktopProductCard();
+        if (wasOrder) suspendActiveDesktopRepairOrder();
+        if (wasPayment) suspendActiveDesktopPaymentDoc();
+      }
+      const targetMeta = FUNCTION_META[baseFunctionKey(effectiveName)];
+      const targetSection = targetMeta?.sectionId ? document.getElementById(targetMeta.sectionId) : null;
+      if (targetSection) targetSection.hidden = false;
       if (!openFunctions.includes(effectiveName) && isFunctionAllowed(effectiveName)) {
         openFunctions.push(effectiveName);
       }

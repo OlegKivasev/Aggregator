@@ -38,7 +38,7 @@ import {
   createInlineBrandEditor,
 } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName, renderCategoryRulesEditor } from "./category-rules.js?v=auto-cat-1";
-import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js";
+import { openAddToSupplierOrderDialog } from "./nomenclature-add-order-dialog.js?v=split-5";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
@@ -485,8 +485,12 @@ export function renderProductCardPc({
     addOrderBtn.addEventListener("click", () => openAddToSupplierOrderDialog(
       { id: productId, name: card.name || "", article: card.article || "" },
       {
+        source: "product-card-add-order",
         onAdded: () => {
           page.dirtyList = true;
+          docsLoaded = false;
+          page.documentsCache = null;
+          if (activeTab === "documents") void loadDocuments(true);
           if (card.progressiveDetails) loadProgressiveDetails(page);
           else void loadDetails(page);
         },
@@ -2860,6 +2864,24 @@ export function renderProductCardPc({
     opsMenuBtn.classList.toggle("has-draft", anySubDraft);
   };
   syncOpsDraftIndicator();
+
+  const onExternalOrderOrStockChange = (event) => {
+    const detail = event?.detail || {};
+    page.dirtyList = true;
+    docsLoaded = false;
+    page.documentsCache = null;
+    if (!shell.isConnected || shell.closest("[hidden]")) return;
+    if (activeTab === "documents") void loadDocuments(true);
+    if (detail.source === "product-card-add-order" && detail.productId === productId) return;
+    if (card.progressiveDetails) loadProgressiveDetails(page);
+    else void loadDetails(page);
+  };
+  window.addEventListener("aggregator-supplier-orders-changed", onExternalOrderOrStockChange);
+  window.addEventListener("aggregator-nomenclature-stock-changed", onExternalOrderOrStockChange);
+  cleanups.push(() => {
+    window.removeEventListener("aggregator-supplier-orders-changed", onExternalOrderOrStockChange);
+    window.removeEventListener("aggregator-nomenclature-stock-changed", onExternalOrderOrStockChange);
+  });
 
   shell.append(tabsBar, mainPane, docsPane);
   if (activeTab === "documents") {

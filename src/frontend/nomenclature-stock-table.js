@@ -1,5 +1,5 @@
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
-import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-3";
+import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-5";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=positions-sections-2";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
@@ -50,6 +50,18 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     }
     incoming.replaceChildren(pair);
   };
+  const applyIncomingDelta = (productId, deltaQty) => {
+    if (!productId || !Number.isFinite(deltaQty) || deltaQty <= 0) return;
+    incomingPopover.close();
+    const current = productsById.get(productId);
+    if (!current?.incoming) return;
+    current.incoming.original = (Number(current.incoming.original) || 0) + deltaQty;
+    for (const elements of rendered.values()) {
+      const row = elements.find((item) => item.dataset.productId === productId);
+      const cell = row?.querySelector("td.nomenclature-incoming");
+      if (cell) { fillIncomingCell(cell, current); break; }
+    }
+  };
   const addOrder = createNomenclatureAddOrder({
     onMakeInterchangeable,
     onMergeProducts,
@@ -57,17 +69,6 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     onCheckStockAnalogs: (product) => openStockAnalogsDialog(product, {
       onOpenProduct: (item) => void openProductCard(item, catalogueUrl(item)),
     }),
-    onAdded(product, payload) {
-      if (!product || !payload?.posted || !Number.isFinite(payload.quantity) || payload.quantity <= 0) return;
-      const current = productsById.get(product.id);
-      if (!current?.incoming) return;
-      current.incoming.original = (Number(current.incoming.original) || 0) + payload.quantity;
-      for (const elements of rendered.values()) {
-        const row = elements.find((item) => item.dataset.productId === product.id);
-        const cell = row?.querySelector("td.nomenclature-incoming");
-        if (cell) { fillIncomingCell(cell, current); break; }
-      }
-    },
   });
   let selectionAnchor;
   let showPrice = false;
@@ -511,6 +512,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       selectionAnchor = undefined;
       paintSelection();
     },
+    applyIncomingDelta,
     sync() { render(); },
     navigate,
   };

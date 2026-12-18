@@ -6,8 +6,10 @@ import { test } from "node:test";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { supplierOrderReconciliationPath } from "../src/backend/http/supplier-order-reconciliation.ts";
 import { NomenclatureService } from "../src/backend/nomenclature/nomenclature-service.ts";
-import { autopiterItemsForReconciliation, compareReconciliation } from "../src/backend/purchasing/supplier-order-reconciliation.ts";
+import { autopiterItemsForReconciliation, compareReconciliation, reconciliationArticleKey } from "../src/backend/purchasing/supplier-order-reconciliation.ts";
 import { matchOrdersAgainstOnecReconcile } from "../src/backend/purchasing/import-existing-matcher.ts";
+import { samePurchaseArticle, samePurchaseOffer } from "../src/backend/purchasing/purchase-offer.ts";
+import { compileHistorySearchQuery, matchesHistorySearchQuery, prepareHistoryOrderEntry } from "../src/frontend/order-history-search.js";
 import { SupplierCounterparties } from "../src/backend/purchasing/supplier-counterparties.ts";
 import { parseArmtekOrderHistory } from "../src/backend/suppliers/armtek/armtek-order.ts";
 import { parseAutopiterInvoiceItems } from "../src/backend/suppliers/autopiter/autopiter-history.ts";
@@ -364,4 +366,97 @@ test("import existing-order matcher detects manually created 1C orders without f
     "2026-12-19",
   );
   assert.deepEqual(matchedWithRegistry, [ordPartkomIn1C]);
+});
+
+test("auto-import and reconciliation normalize symbols, case, ё/е, and VAZ full/short articles identically", () => {
+  // 1. Canonical VAZ & symbol/case/ё normalization
+  const vazForms = [
+    "2108-1006040",
+    "21080-1006040",
+    "2108-1006040-00",
+    "21080-1006040-00",
+    "2108/1006040",
+    "'21080_1006040_00",
+    "21080–1006040–00",
+    " 2108 1006040 ",
+  ];
+  const canonical = reconciliationArticleKey("2108-1006040");
+  assert.equal(canonical, "21080100604000");
+  for (const form of vazForms) {
+    assert.equal(reconciliationArticleKey(form), canonical, `Expected ${form} -> ${canonical}`);
+  }
+  // Distinct VAZ 5th digit and non-zero suffix must NOT collide with 21080100604000
+  assert.equal(reconciliationArticleKey("21083-1006040"), "21083100604000");
+  assert.notEqual(reconciliationArticleKey("21083-1006040"), canonical);
+  assert.equal(reconciliationArticleKey("2108-1006040-10"), "21080100604010");
+  assert.equal(reconciliationArticleKey("21080/1006040/10"), "21080100604010");
+  assert.notEqual(reconciliationArticleKey("2108-1006040-10"), canonical);
+
+  // Lowercase + ё->е + symbol stripping for alphanumeric Cyrillic/Latin articles
+  assert.equal(reconciliationArticleKey("ЁЖ-12/34.AB_5"), "еж1234ab5");
+  assert.equal(reconciliationArticleKey("еж 1234-ab5"), "еж1234ab5");
+
+  // 2. Existing-order matcher in auto-import matches VAZ full/short + slashes/underscores + lowercase + ё/е brands
+  const cpId = "33333333-3333-4333-8333-333333333333";
+  const ordVazId = "ffffffff-1111-4111-8111-111111111111";
+  const ordVazDistinctId = "ffffffff-2222-4222-8222-222222222222";
+  const onec = [{
+    id: cpId,
+    name: "ПартКом",
+    items: [
+      { article: "2108-1006040", brand: "АВТОВАЗ", title: "Шестерня", quantity: 1, brandAliases: "Лада, L.A.D.A." },
+      { article: "Ёж-100/20", brand: "Корё-Партс", title: "Втулка", quantity: 2, brandAliases: "" },
+    ],
+  }];
+  const matched = matchOrdersAgainstOnecReconcile([
+    {
+      id: ordVazId,
+      counterpartyId: cpId,
+      date: "2026-12-18",
+      items: [
+        { article: "'21080/1006040_00", brand: "l a d a", quantity: 1 },
+        { article: "ЕЖ 100.20", brand: "КОРЕ ПАРТС", quantity: 2 },
+      ],
+    },
+    {
+      id: ordVazDistinctId,
+      counterpartyId: cpId,
+      date: "2026-12-18",
+      items: [{ article: "21083-1006040", brand: "LADA", quantity: 1 }],
+    },
+  ], new Set(), onec, "2026-12-16", "2026-12-19");
+  assert.deepEqual(matched, [ordVazId]);
+
+  // 3. Reconciliation compares VAZ with slash/underscore + lowercase + ё/е without discrepancies
+  assert.deepEqual(
+    compareReconciliation(
+      [localItem("2108/1006040", 1, { brand: "Берёза-Авто", brandAliases: "Berezа" })],
+      [supplierItem("'21080_1006040_00", 1, { brand: "БЕРЕЗА АВТО" })],
+      true,
+    ),
+    [],
+  );
+
+  // 4. Purchase offer matching handles non-standard separators, lowercase, and ё/е
+  assert.equal(samePurchaseArticle("2108/1006040", "21080-1006040"), true);
+  assert.equal(samePurchaseArticle("ЁЖ-100", "еж 100"), true);
+  assert.equal(
+    samePurchaseOffer(
+      { result: { article: "2108/1006040", brand: "Берёза-Авто" }, reference: { supplier: "armtek", keyzak: "k1" } },
+      { result: { article: "21080-1006040", brand: "береза авто" }, reference: { supplier: "armtek", keyzak: "k1" } },
+    ),
+    true,
+  );
+
+  // 5. Auto-import / order history live search matches across VAZ variants, arbitrary symbols, case, and ё/е
+  const entry = prepareHistoryOrderEntry({
+    number: "ORD-1",
+    date: "2026-12-18",
+    items: [{ article: "2108-1006040", brand: "Берёза", title: "Ремень ГРМ", quantity: 1, fulfillment: "in_transit" }],
+  }, "part-kom", "PartKOM", false);
+  for (const query of ["'21080/1006040_00", "21080-1006040-00", "21080 1006040", "береза 21080100604000", "БЕРЁЗА 2108/1006040"]) {
+    assert.equal(matchesHistorySearchQuery(entry, compileHistorySearchQuery(query)), true, `Search query "${query}" must match`);
+  }
+  assert.equal(matchesHistorySearchQuery(entry, compileHistorySearchQuery("21083-1006040")), false);
+  assert.equal(matchesHistorySearchQuery(entry, compileHistorySearchQuery("2108-1006040-10")), false);
 });

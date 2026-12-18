@@ -1,3 +1,4 @@
+import { compactArticleKey } from "../article-search-variants.ts";
 import { reconciliationArticleKey } from "./supplier-order-reconciliation.ts";
 
 export interface ImportCheckItem {
@@ -25,7 +26,7 @@ export interface OnecReconcileCounterparty {
   }[];
 }
 
-const compact = (value: string) => value.toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
+const compact = (value: string) => compactArticleKey(value);
 const EPSILON = 1e-8;
 
 interface CounterpartyPool {

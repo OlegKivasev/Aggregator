@@ -7,7 +7,7 @@ import {
   compileHistorySearchQuery,
   entryMatchesHistoryFilters,
   prepareHistoryOrderEntry,
-} from "./order-history-search.js?v=history-search-1";
+} from "./order-history-search.js?v=history-search-2";
 import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
 import { getPricingAccess } from "./pricing-access.js";
 

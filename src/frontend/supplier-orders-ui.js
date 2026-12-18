@@ -5,8 +5,8 @@
 
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
-import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-6";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-6";
+import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=dg-so-7";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-7";
 import {
   money,
   qtyFmt,
@@ -637,7 +637,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     }
   }
 
-  function mountEditorTab(tabKey, initialOrder, newTemplate, lockSession = null) {
+  function mountEditorTab(tabKey, initialOrder, newTemplate, lockSession = null, { skipActivate = false } = {}) {
     const tab = createSupplierOrderTab({
       tabKey,
       initialOrder,
@@ -647,11 +647,22 @@ export function bootstrapSupplierOrders(section, productPricing) {
         const fresh = await read(`${endpoint}/${encodeURIComponent(docId)}`);
         if (Array.isArray(fresh?.products)) orderPreviewCache.set(docId, fresh.products);
         const prev = openTabs.get(tabKey);
+        const wasMainActive = activeTabKey === tabKey;
+        const wasSplitActive = splitHost?.key === tabKey;
         if (prev) {
           prev.destroy({ keepLock: true });
           openTabs.delete(tabKey);
         }
-        mountEditorTab(tabKey, fresh, null, existingLock);
+        mountEditorTab(tabKey, fresh, null, existingLock, { skipActivate: !wasMainActive && !wasSplitActive });
+        if (wasSplitActive && splitHost) {
+          const reloaded = openTabs.get(tabKey);
+          if (reloaded) {
+            splitHost.hostEl.replaceChildren(reloaded.form);
+            if (active) reloaded.activate();
+          }
+        } else if (wasMainActive && !active) {
+          openTabs.get(tabKey)?.deactivate();
+        }
       },
       noteEditor,
       productPricing,
@@ -691,7 +702,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
       onMetaChanged: () => notifyTabsChanged(),
     });
     openTabs.set(tabKey, tab);
-    activateTab(tabKey);
+    if (!skipActivate) activateTab(tabKey);
+    else notifyTabsChanged();
   }
 
   async function openOrderTab(orderOrId) {
@@ -1102,6 +1114,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
         renderFilteredRows();
         syncSelectionUI();
       }
+      if (updatedList.length) {
+        window.dispatchEvent(new CustomEvent("aggregator-supplier-orders-changed", {
+          detail: { source: "supplier-orders-batch", orderIds: updatedList.map((u) => u.id) },
+        }));
+      }
       if (errList.length) {
         const firstErr = errList[0];
         const prefix = updatedList.length ? `Обновлено: ${updatedList.length}. ` : "";
@@ -1157,6 +1174,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
         const tr = rowById.get(u.id);
         if (tr && item) updateOrderRowVisuals(tr, item);
         if (activePreviewId === u.id && item) renderInspector(item);
+      }
+      if (updatedList.length) {
+        window.dispatchEvent(new CustomEvent("aggregator-supplier-orders-changed", {
+          detail: { source: "supplier-orders-batch", orderIds: updatedList.map((u) => u.id) },
+        }));
       }
       if (errList.length) {
         const firstErr = errList[0];
@@ -1843,9 +1865,28 @@ export function bootstrapSupplierOrders(section, productPricing) {
     active = true;
     void openOrderTab(id);
   });
-  window.addEventListener("aggregator-supplier-orders-changed", () => {
+  window.addEventListener("aggregator-supplier-orders-changed", (event) => {
+    const detail = event?.detail || {};
     orderPreviewCache.clear();
-    if (!section.hidden) void loadList();
+    if (detail.source !== "supplier-orders-batch") {
+      if (!section.hidden && !activeTabKey) void loadList();
+      else stale = true;
+    }
+    if (detail.source !== "supplier-order-editor") {
+      const targetIds = new Set();
+      if (typeof detail.orderId === "string" && detail.orderId) targetIds.add(detail.orderId);
+      if (Array.isArray(detail.orderIds)) {
+        for (const id of detail.orderIds) {
+          if (typeof id === "string" && id) targetIds.add(id);
+        }
+      }
+      for (const id of targetIds) {
+        const openTab = openTabs.get(id);
+        if (openTab && !openTab.isDirty?.()) {
+          openTab.reloadFromServer?.();
+        }
+      }
+    }
   });
 
   search.addEventListener("submit", (event) => {

@@ -5666,9 +5666,46 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 
 .nomenclature-add-order__product {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-weight: 600;
   color: var(--ink);
+}
+
+.nomenclature-add-order__mode-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 12px;
+  border-radius: 9px;
+  background: #f1f5f9;
+  border: 1px solid var(--line);
+}
+
+.nomenclature-add-order__mode-tabs[hidden] {
+  display: none;
+}
+
+.nomenclature-add-order__mode-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted, #475569);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.nomenclature-add-order__mode-tab:hover:not(.is-active) {
+  color: var(--ink);
+}
+
+.nomenclature-add-order__mode-tab.is-active {
+  background: var(--surface, #fff);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
 }
 
 .nomenclature-add-order__controls {
@@ -5676,6 +5713,128 @@ th[aria-sort="descending"] .analogs-sort span::after {
   grid-template-columns: 120px minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 12px;
+}
+
+.nomenclature-add-order__search[hidden],
+.nomenclature-add-order__party-field[hidden],
+.nomenclature-add-order__create-fields[hidden],
+.nomenclature-add-order__list[hidden] {
+  display: none !important;
+}
+
+.nomenclature-add-order__create-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.nomenclature-add-order__create-fields .field,
+.nomenclature-add-order__party-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.nomenclature-add-order__create-fields input,
+.nomenclature-add-order__party-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--surface, #fff);
+}
+
+.nomenclature-add-order__picker {
+  position: relative;
+}
+
+.nomenclature-add-order__choices {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.nomenclature-add-order__choices[hidden] {
+  display: none;
+}
+
+.nomenclature-add-order__choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nomenclature-add-order__choices button:hover,
+.nomenclature-add-order__choices button:focus-visible {
+  background: #f1f5f9;
+  outline: none;
+}
+
+.nomenclature-add-order__choices-empty {
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--muted, #64748b);
+}
+
+.nomenclature-add-order__choice-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #dcfce7;
+  color: #166534;
+}
+
+.nomenclature-add-order__new-wo-note {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #15803d;
+}
+
+.nomenclature-add-order__empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 6px;
+}
+
+.nomenclature-add-order__empty-create-btn {
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .nomenclature-add-order__extra {
@@ -5793,6 +5952,7 @@ th[aria-sort="descending"] .analogs-sort span::after {
 
 @media (max-width: 520px) {
   .nomenclature-add-order__controls,
+  .nomenclature-add-order__create-fields,
   .nomenclature-add-order__extra {
     grid-template-columns: minmax(0, 1fr);
   }

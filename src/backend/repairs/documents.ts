@@ -25,6 +25,29 @@ function date(v: unknown, time = false) {
   if (s < "0001" || !Number.isFinite(+d) || d.toISOString().slice(0, time ? 19 : 10) !== s) fail("Проверьте дату.");
   return s;
 }
+function isoDateTimeOptional(v: unknown) {
+  const s = str(v, 24);
+  if (!s) return "";
+  const isUtc = s.endsWith("Z");
+  const core = isUtc ? s.slice(0, -1) : s;
+  date(core, true);
+  return isUtc ? `${core}Z` : core;
+}
+function parseReceiptFileEntry(entry: unknown) {
+  const f = objectFields(entry, ["id", "name", "extension", "fileName", "size", "modifiedAt", "editor", "description", "encrypted", "signed"]);
+  return {
+    id: parseUuid(f.id),
+    name: str(f.name, 250),
+    extension: str(f.extension, 20),
+    fileName: str(f.fileName, 260),
+    size: num(f.size, 0, 1e12),
+    modifiedAt: isoDateTimeOptional(f.modifiedAt ?? ""),
+    editor: str(f.editor ?? "", 200),
+    description: str(f.description ?? "", 500),
+    encrypted: f.encrypted === undefined ? false : flag(f.encrypted),
+    signed: f.signed === undefined ? false : flag(f.signed),
+  };
+}
 function entries(v: unknown, limit: number) {
   if (!Array.isArray(v) || v.length > limit) fail("Превышено число строк документа.");
   return v as unknown[];
@@ -127,6 +150,11 @@ export function documentInput(body: unknown, purchasing: boolean) {
       ...(d.tail === undefined ? {} : { tail: flag(d.tail) }) };
   }
   if (purchasing && operation === "get") return { operation, documentId: parseUuid(fields("documentId").documentId) };
+  if (purchasing && operation === "receiptFiles") return { operation, documentId: parseUuid(fields("documentId").documentId) };
+  if (purchasing && operation === "receiptFileDownload") {
+    const d = fields("documentId", "fileId");
+    return { operation, documentId: parseUuid(d.documentId), fileId: parseUuid(d.fileId) };
+  }
   if (operation === "relatedDocs") return { operation, documentId: parseUuid(fields("documentId").documentId) };
   if (purchasing && operation === "pricePrepare") {
     const d = objectFields(body, ["operation", "receiptId", "priceDocId", "mode"]);
@@ -310,10 +338,33 @@ export function documentResult(value: unknown) {
     "needsModeChoice", "shopCount", "orderCount", "totalCount", "baseReceiptId", "baseReceiptTitle",
     "priceDocId", "priceDoc", "cells",
     "paymentDoc", "accountBalanceText", "accountBalance", "partyBalanceText", "partyBalance",
+    "file",
   ]);
-  const operation = str(data.operation, 20, true);
+  const operation = str(data.operation, 25, true);
   const base = { view: "documents" as const, operation };
   if (data.error) return { ...base, error: str(data.error, 1500, true) };
+  if (operation === "receiptFiles") {
+    return { ...base, documentId: parseUuid(data.documentId), items: entries(data.items ?? [], 200).map(parseReceiptFileEntry) };
+  }
+  if (operation === "receiptFileDownload") {
+    const f = objectFields(data.file, ["id", "name", "extension", "fileName", "size", "dataBase64"]);
+    const rawBase64 = typeof f.dataBase64 === "string" ? f.dataBase64 : fail("Некорректные данные файла.");
+    if (!rawBase64 || rawBase64.length > 14_500_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(rawBase64)) {
+      fail("Некорректный формат содержимого файла.");
+    }
+    return {
+      ...base,
+      documentId: parseUuid(data.documentId),
+      file: {
+        id: parseUuid(f.id),
+        name: str(f.name, 250),
+        extension: str(f.extension, 20),
+        fileName: str(f.fileName, 260),
+        size: num(f.size, 1, 10_485_760),
+        dataBase64: rawBase64,
+      },
+    };
+  }
   if (operation === "relatedDocs") {
     const items = entries(data.items ?? [], 100).map((entry) => {
       const x = objectFields(entry, ["id", "kind", "title", "date", "sum", "party", "organization", "comment", "posted", "deletionMark", "level", "openable", "current"]);
@@ -572,7 +623,7 @@ export function documentResult(value: unknown) {
   if (operation !== "get" && operation !== "save") fail();
   const doc = objectFields(data.document, [...receiptFields, "number", "posted", "operationName", "party", "contract", "organization",
     "warehouse", "supplierOrder", "customerOrder", "total", "vat", "vatIncluded", "vatRates", "editable",
-    "pricesSet", "needsPrices", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted", "batterySerials"]);
+    "pricesSet", "needsPrices", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted", "batterySerials", "files"]);
   const rows = entries(doc.rows, 1000).map(entry => {
     const x = objectFields(entry, [
       "name","article","line","productId","service","quantity","price","discount","sum","total","tax","rate",
@@ -604,6 +655,7 @@ export function documentResult(value: unknown) {
   });
   const vatRates = doc.vatRates === undefined ? undefined : parseVatRates(doc.vatRates);
   const batterySerials = doc.batterySerials === undefined ? undefined : parseBatteryDocumentContext(doc.batterySerials);
+  const files = doc.files === undefined ? undefined : entries(doc.files, 200).map(parseReceiptFileEntry);
   for (const key of ["partyId","contractId","organizationId","warehouseId","supplierOrderId"]) optId(doc[key]);
   if (doc.customerOrderId !== undefined) optId(doc.customerOrderId);
   if (doc.priceDocId !== undefined) optId(doc.priceDocId);
@@ -619,7 +671,7 @@ export function documentResult(value: unknown) {
     ...base,
     documentId,
     version: str(data.version, 100, true),
-    document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), ...(vatRates ? { vatRates } : {}), ...(batterySerials ? { batterySerials } : {}), rows },
+    document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), ...(vatRates ? { vatRates } : {}), ...(batterySerials ? { batterySerials } : {}), ...(files ? { files } : {}), rows },
     ...(data.customerOrderUpdated === undefined ? {} : { customerOrderUpdated: flag(data.customerOrderUpdated) }),
     ...(data.customerOrderAddedCount === undefined ? {} : { customerOrderAddedCount: num(data.customerOrderAddedCount, 0, 10000) }),
   };

@@ -1,5 +1,5 @@
 import type { NormalizedSearchResult } from "../types.ts";
-import { additionalArticleVariants } from "../article-search-variants.ts";
+import { allCompactArticleKeys, compactArticleKey } from "../article-search-variants.ts";
 
 export type PurchaseReference =
   | { supplier: "part-kom"; makerId: string; providerId: string }
@@ -29,10 +29,9 @@ export function getPurchaseReference(result: NormalizedSearchResult): PurchaseRe
 }
 
 export function samePurchaseArticle(left: string, right: string): boolean {
-  const key = (article: string): string => article.replace(/[^\p{L}\p{N}]/gu, "").toLocaleUpperCase();
-  const rightKey = key(right);
-  return key(left) === rightKey || additionalArticleVariants(left, { preserveArticleSuffix: true })
-    .some((variant) => key(variant.article) === rightKey);
+  const rightKey = compactArticleKey(right);
+  if (!rightKey) return false;
+  return allCompactArticleKeys(left, { preserveArticleSuffix: true }).includes(rightKey);
 }
 
 export function samePurchaseOffer(
@@ -40,7 +39,7 @@ export function samePurchaseOffer(
   fresh: { result: Pick<NormalizedSearchResult, "article" | "brand">; reference: PurchaseReference },
 ): boolean {
   if (!samePurchaseArticle(current.result.article, fresh.result.article)
-    || current.result.brand.trim().toLocaleUpperCase() !== fresh.result.brand.trim().toLocaleUpperCase()
+    || compactArticleKey(current.result.brand) !== compactArticleKey(fresh.result.brand)
     || current.reference.supplier !== fresh.reference.supplier) return false;
   const old = current.reference;
   const next = fresh.reference;

@@ -64,6 +64,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
       || options.productEdit.description !== undefined
       || options.productEdit.noFractionalQuantity !== undefined
       || options.productEdit.invalid !== undefined);
+  if (edit?.action === "documents" && (edit.operation === "receiptFiles" || edit.operation === "receiptFileDownload")) return 46;
   if (view === "documents" || extendedProductEdit) return 45;
   if (options?.batteries) return 44;
   if (options?.replacements?.action === "stockMatches") return 43;

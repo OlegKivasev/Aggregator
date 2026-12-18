@@ -1,5 +1,5 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-3";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-4";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
@@ -118,7 +118,7 @@ function statusTone(text) {
 
 function paymentAmounts(card, data) {
   const selected = data.cashPayment ? "cash" : "card";
-  const paid = data.paidAmount ?? (card.amountDue > 0 ? data.total - card.amountDue : undefined);
+  const paid = data.paidAmount ?? card.paidAmount ?? (card.amountDue > 0 ? data.total - card.amountDue : undefined);
   // Older replies can only recover the card total when its remaining balance is known and positive.
   const oldCardDue = card.paymentOptions?.cardAmountDue;
   const oldCardTotal = paid !== undefined && oldCardDue > 0 ? paid + oldCardDue : null;
@@ -639,7 +639,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         }
       }
       const due = amounts.balance(mode);
-      const showDue = !isOrder && due != null && (card.paymentStatus === "partially_paid" || amounts.paid > 0 && due > 0);
+      const paid = typeof amounts.paid === "number" && Number.isFinite(amounts.paid) ? amounts.paid : 0;
+      const showPaid = paid > 0;
+      const showDue = due != null && due > 0 && (card.paymentStatus === "partially_paid" || paid > 0);
       const showBreakdown = isLegal || mode === amounts.selected;
       const breakdown = showBreakdown && !isOrder
         ? [
@@ -651,6 +653,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       facts(totals, [
         ...breakdown,
         ...(reduction && !discountBar ? [["Ручная скидка", reduction, "repair-order-meta-item"]] : []),
+        ...(showPaid ? [["Оплачено", money.format(paid), "repair-order-paid-item"]] : []),
         ...(showDue ? [[dueLabel, money.format(due), "repair-order-due-item"]] : []),
         ["Всего", money.format(amounts.totals[mode] ?? data.total ?? 0), "repair-order-total-item"],
       ]);
@@ -683,8 +686,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             ? { type: "archiveOrder", documentId: card.documentId, number: card.number, documentType: current?.documentType || "workOrder" }
             : { type: "activeRepair", documentId: card.documentId, number: card.number },
         };
-        if (dialog.classList.contains("repair-order--workspace-tab")) suspendActiveForTabSwitch();
-        else close();
+        if (!dialog.classList.contains("repair-order--workspace-tab")) close();
         onOpenCustomerHistory(target);
         return;
       }
@@ -828,7 +830,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       variant: "ghost",
       title: "Вернуться к списку заказ-нарядов (вкладка останется открытой)",
       onClick: () => {
-        suspendActiveForTabSwitch();
         document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "repairs" } }));
       },
     });
@@ -838,6 +839,39 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
     const statusText = (card.status || "").trim();
     const statusPill = statusText ? dgNode("span", statusText, `dg-status-pill is-${statusTone(statusText)}`) : null;
+    const isCancelled = /^отмен[её]н/iu.test(statusText);
+    const paidVal = typeof data?.paidAmount === "number"
+      ? data.paidAmount
+      : (typeof card.paidAmount === "number" ? card.paidAmount : null);
+    const totalVal = typeof data?.total === "number"
+      ? data.total
+      : (typeof card.total === "number" ? card.total : null);
+    const dueVal = typeof card.amountDue === "number"
+      ? card.amountDue
+      : (paidVal != null && totalVal != null ? Math.max(0, Math.round((totalVal - paidVal) * 100) / 100) : null);
+    let effectivePayStatus = card.paymentStatus || "";
+    if (!effectivePayStatus && paidVal != null && totalVal != null && totalVal > 0) {
+      effectivePayStatus = paidVal >= totalVal - 0.005 ? "paid" : (paidVal > 0 ? "partially_paid" : "payment_required");
+    }
+    let paymentPill = null;
+    if (!isCancelled && (effectivePayStatus === "paid" || effectivePayStatus === "partially_paid" || effectivePayStatus === "payment_required")) {
+      const pillLabel = effectivePayStatus === "paid"
+        ? "Оплачен"
+        : effectivePayStatus === "partially_paid"
+          ? "Частично оплачен"
+          : "Не оплачен";
+      const pillTone = effectivePayStatus === "paid"
+        ? "is-paid"
+        : effectivePayStatus === "partially_paid"
+          ? "is-partial"
+          : "is-unpaid";
+      paymentPill = dgNode("span", pillLabel, `dg-status-pill dg-payment-pill ${pillTone}`);
+      paymentPill.dataset.paymentStatus = effectivePayStatus;
+      const tipParts = [];
+      if (paidVal != null && paidVal > 0) tipParts.push(`Оплачено: ${money.format(paidVal)}`);
+      if (dueVal != null && dueVal > 0) tipParts.push(`Осталось: ${money.format(dueVal)}`);
+      paymentPill.title = tipParts.length ? `${pillLabel} · ${tipParts.join(" · ")}` : pillLabel;
+    }
 
     // "Создать на основании ▾" (Поступление в кассу / Поступление на счёт)
     const baseWrap = dgNode("div", undefined, "dg-dropdown");
@@ -921,7 +955,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
     // Status is edited directly inside the unified PC document header ("Состояние"),
     // so no separate "Изменить статус" button is shown in the PC command toolbar.
-    left.append(backBtn, postIcon, titleEl, ...(statusPill ? [statusPill] : []), baseWrap, relatedBtn);
+    left.append(backBtn, postIcon, titleEl, ...(statusPill ? [statusPill] : []), ...(paymentPill ? [paymentPill] : []), baseWrap, relatedBtn);
 
     if (ed?.isAdmin) {
       const postCloseBtn = createTableActionButton({
@@ -1005,7 +1039,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           if (!customerId) return;
           if (view.canOpenCustomers && typeof onOpenCustomerHistory === "function") {
             const isArch = Boolean(view.isArchive || isArchivedStatus(card.status));
-            suspendActiveForTabSwitch();
             onOpenCustomerHistory({
               customerId,
               contractId: scope === "contract" && hasContract ? contractId : "",
@@ -1437,7 +1470,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           label: "Найти в Проценке",
           icon: ICONS.search,
           run: () => {
-            suspendActiveForTabSwitch();
+            if (!dialog.classList.contains("repair-order--workspace-tab")) close();
             productPricing.open(row.article);
           },
         });
@@ -2441,9 +2474,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const cancel = (route) => {
     if (route) void fetch(route, { method: "DELETE", keepalive: true }).catch(() => {});
   };
+  const hasUnsavedOrderChanges = (view) => Boolean(view?.editor?.isDirty?.() || view?.headerDraft);
+
   const load = async (view) => {
+    const seq = (view.reloadSeq || 0) + 1;
+    view.reloadSeq = seq;
+    const isReload = Boolean(view.data);
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(63_000)]);
-    view.statusText = "Загружается заказ-наряд из 1С…";
+    view.statusText = isReload ? "Обновляется заказ-наряд из 1С…" : "Загружается заказ-наряд из 1С…";
     view.retryVisible = false;
     if (current === view) {
       retry.hidden = true;
@@ -2462,13 +2500,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         }),
         lockPromise,
       ]);
-      if (!isViewAlive(view)) {
+      if (!isViewAlive(view) || view.reloadSeq !== seq) {
         if (!view.lockSession) lockSession.release();
         return;
       }
       view.lockSession = lockSession;
       lockSession.setCallbacks?.({
-        getEditing: () => Boolean(view.editor?.isDirty?.() || view.headerDraft),
+        getEditing: () => hasUnsavedOrderChanges(view),
         onOthersChanged: () => { if (current === view) paintLockBanner(view); },
       });
       if (current === view) paintLockBanner(view);
@@ -2482,7 +2520,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (!/^[a-f0-9-]{36}$/i.test(refresh?.id ?? "")) throw new TypeError("Invalid refresh ID");
       const requestId = refresh.id;
       const route = `/api/repairs/refresh/${requestId}`;
-      if (!isViewAlive(view)) { cancel(route); return; }
+      if (!isViewAlive(view) || view.reloadSeq !== seq) { cancel(route); return; }
       view.route = route;
       while (refresh.status === "pending") {
         if (Date.now() >= Date.parse(refresh.expiresAt)) throw new Error("1С не ответила вовремя.");
@@ -2491,7 +2529,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         ({ refresh } = await response.json());
         if (refresh?.id !== requestId) throw new TypeError("Unrelated refresh reply");
       }
-      if (!isViewAlive(view)) return;
+      if (!isViewAlive(view) || view.reloadSeq !== seq) return;
       if (refresh.status !== "completed") throw new TypeError("Incomplete refresh");
       view.route = undefined;
       const card = refresh.repairs?.find((repair) => repair.documentId === view.card.documentId);
@@ -2529,9 +2567,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const loadDirectOrder = async (view) => {
+    const seq = (view.reloadSeq || 0) + 1;
+    view.reloadSeq = seq;
+    const isReload = Boolean(view.data);
     const isOrder = view.documentType === "order";
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(40_000)]);
-    view.statusText = isOrder ? "Загружается заказ покупателя из 1С…" : "Загружается заказ-наряд из 1С…";
+    view.statusText = isReload
+      ? (isOrder ? "Обновляется заказ покупателя из 1С…" : "Обновляется заказ-наряд из 1С…")
+      : (isOrder ? "Загружается заказ покупателя из 1С…" : "Загружается заказ-наряд из 1С…");
     view.retryVisible = false;
     if (current === view) {
       retry.hidden = true;
@@ -2554,13 +2597,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         lockPromise,
       ]);
       const payload = await response.json().catch(() => null);
-      if (!isViewAlive(view)) {
+      if (!isViewAlive(view) || view.reloadSeq !== seq) {
         if (!view.lockSession) lockSession.release();
         return;
       }
       view.lockSession = lockSession;
       lockSession.setCallbacks?.({
-        getEditing: () => Boolean(view.editor?.isDirty?.() || view.headerDraft),
+        getEditing: () => hasUnsavedOrderChanges(view),
         onOthersChanged: () => { if (current === view) paintLockBanner(view); },
       });
       if (current === view) paintLockBanner(view);
@@ -2756,6 +2799,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       activeDraftKey = null;
     }
     if (current?.card?.documentId === documentId) {
+      if (current.stale && !hasUnsavedOrderChanges(current)) {
+        current.stale = false;
+        if (useDirectLoad(current)) void loadDirectOrder(current);
+        else void load(current);
+      }
       if (!dialog.open) showDialogForCurrentMode();
       else notifyOrdersChange();
       return true;
@@ -2772,7 +2820,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     current = view;
     mountDialogForCurrentMode();
     hydrateDialogFromView(view);
-    if (view.stale && !view.editor?.hasUnsavedChanges?.()) {
+    if (view.stale && !hasUnsavedOrderChanges(view)) {
       view.stale = false;
       if (useDirectLoad(view)) void loadDirectOrder(view);
       else void load(view);
@@ -2888,9 +2936,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const docId = event?.detail?.documentId;
     if (!docId) return;
     if (current?.card?.documentId === docId) {
-      if (!current.editor?.hasUnsavedChanges?.()) {
+      if (!hasUnsavedOrderChanges(current)) {
+        current.stale = false;
         if (useDirectLoad(current)) void loadDirectOrder(current);
         else void load(current);
+      } else {
+        current.stale = true;
       }
       return;
     }

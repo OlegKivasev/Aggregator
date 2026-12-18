@@ -12,12 +12,44 @@ import {
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createMoreMenuButton, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
-  createTableActionButton, createClipboardButtons, createTableToolbar,
+  createTableActionButton, createClipboardButtons, createTableToolbar, createTableSectionTabs,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
   createStockReplacementsPopover, createStockReplacementTrigger,
   attachPcListKeyboardNav,
 } from "./onec-ui-kit.js?v=dg-kit-15";
+
+const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
+const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
+  day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+
+function formatReceiptFileSize(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  if (n < 1024) return `${Math.round(n)} Б`;
+  if (n < 1024 * 1024) return `${(n / 1024).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} КБ`;
+  return `${(n / (1024 * 1024)).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} МБ`;
+}
+
+function formatReceiptFileDateTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return FILE_DATE_FMT.format(d).replace(",", "");
+}
+
+function receiptFileBadgeKind(ext) {
+  const e = String(ext || "").trim().toLowerCase().replace(/^\.+/, "");
+  if (e === "pdf") return { label: "PDF", cls: "is-pdf" };
+  if (["png", "jpg", "jpeg", "gif", "webp", "bmp"].includes(e)) return { label: e.toUpperCase(), cls: "is-img" };
+  if (["xls", "xlsx", "ods", "csv"].includes(e)) return { label: e.toUpperCase(), cls: "is-sheet" };
+  if (["doc", "docx", "rtf", "odt", "txt"].includes(e)) return { label: e.toUpperCase(), cls: "is-doc" };
+  if (["zip", "rar", "7z"].includes(e)) return { label: e.toUpperCase(), cls: "is-arc" };
+  if (["xml", "sig", "p7s"].includes(e)) return { label: e.toUpperCase(), cls: "is-xml" };
+  return { label: e ? e.slice(0, 5).toUpperCase() : "ФАЙЛ", cls: "is-other" };
+}
 
 function button(label, action, primary = false) {
   const el = node("button", label, primary ? "btn btn-primary" : "btn btn-light");
@@ -1798,6 +1830,11 @@ export function bootstrapReceipts(section) {
         if (tr && item) updateReceiptRowVisuals(tr, item);
         if (activePreviewId === u.id && item) renderInspector(item);
       }
+      if (updatedList.length) {
+        window.dispatchEvent(new CustomEvent("aggregator-nomenclature-stock-changed", {
+          detail: { source: "receipt-batch", documentIds: updatedList.map((u) => u.id) },
+        }));
+      }
       if (errList.length) {
         const firstErr = errList[0];
         const prefix = updatedList.length ? `Выполнено: ${updatedList.length}. ` : "";
@@ -3295,7 +3332,7 @@ export function bootstrapReceipts(section) {
     const armScanner = () => {
       if (!model.editable || tabScanner) return;
       tabScanner = createHidBarcodeScanner({
-        isActive: () => activeTabKey === targetKey && form.isConnected && !form.inert && model.editable && !document.querySelector("dialog[open]"),
+        isActive: () => activeTabKey === targetKey && activeFormSection === "main" && form.isConnected && !form.inert && model.editable && !document.querySelector("dialog[open]"),
         searchInput: () => rowFilterInput,
         isScannableInput: (el) => form.contains(el) && el.classList?.contains("dg-cell-input"),
         canScanWhenDialogOpen: () => false,
@@ -4145,10 +4182,396 @@ export function bootstrapReceipts(section) {
       onOthersChanged: () => renderReceiptPresenceBanner(),
     });
     renderReceiptPresenceBanner();
-    form.append(commands, lockBannerHost, batteryBanner.element, priceAlertBar, message, fields, rowCtxMenu);
+    let activeFormSection = "main"; // "main" | "files"
+    let formNavBar = null;
+    let filesPane = null;
+    let filesKbNav = null;
+    let filesAbort = null;
+
+    if (saved.documentId) {
+      let filesList = Array.isArray(model.files) ? [...model.files] : [];
+      let filesLoaded = Array.isArray(model.files);
+      let filesLoading = false;
+      let filesQuery = "";
+      let filesSortKey = "modifiedAt";
+      let filesSortDir = "desc";
+      let selectedFileId = "";
+      let visibleFiles = [];
+      let fileRowEls = [];
+
+      const filesTabLabel = () => (filesList.length > 0 ? `Файлы (${filesList.length})` : "Файлы");
+      const PAPERCLIP_ICON = ["M12.2 6.3 6.8 11.7a2 2 0 1 1-2.8-2.8l6.2-6.2a3.2 3.2 0 1 1 4.5 4.5l-6.4 6.4a4.4 4.4 0 0 1-6.2-6.2l5.6-5.6"];
+      const DOWNLOAD_ICON = ["M8 2.5v7.5", "M5.2 7.4 8 10.2l2.8-2.8", "M3 12.8h10"];
+
+      const sectionTabs = createTableSectionTabs([
+        {
+          id: "main",
+          label: "Основное",
+          icon: DOC_ICON_PATHS,
+          active: true,
+          onClick: () => switchFormSection("main"),
+        },
+        {
+          id: "files",
+          label: filesTabLabel(),
+          icon: PAPERCLIP_ICON,
+          active: false,
+          onClick: () => switchFormSection("files"),
+        },
+      ]);
+      formNavBar = node("div", undefined, "dg-receipt-nav-bar");
+      formNavBar.append(sectionTabs.el);
+
+      filesPane = node("div", undefined, "dg-receipt-files-pane");
+      filesPane.hidden = true;
+
+      const filesSubtitleText = `Присоединенные файлы: Приходная накладная № ${model.number || "—"}`
+        + (model.incomingNumber ? ` (вх. ${model.incomingNumber})` : "");
+      const filesHead = node("div", filesSubtitleText, "dg-receipt-files-head");
+
+      const filesBanner = node("div", "", "dg-banner");
+      filesBanner.setAttribute("role", "status");
+      filesBanner.setAttribute("aria-live", "polite");
+      filesBanner.hidden = true;
+      const setFilesBanner = (text, tone = "info") => {
+        filesBanner.textContent = text || "";
+        filesBanner.dataset.tone = tone;
+        filesBanner.hidden = !text;
+      };
+
+      const openFileRecord = (file, forceDownload = false) => {
+        if (!file || !saved.documentId) return;
+        if (file.encrypted) {
+          setFilesBanner(`Файл «${file.fileName || file.name}» зашифрован. Откройте его в 1С.`, "error");
+          return;
+        }
+        setFilesBanner("");
+        const ext = String(file.extension || "").trim().toLowerCase().replace(/^\.+/, "");
+        const canPreview = !forceDownload && PREVIEWABLE_FILE_EXTS.has(ext);
+        const baseUrl = `/api/purchasing/receipts/${encodeURIComponent(saved.documentId)}/files/${encodeURIComponent(file.id)}`;
+        if (canPreview) {
+          window.open(baseUrl, "_blank", "noopener,noreferrer");
+        } else {
+          const a = document.createElement("a");
+          a.href = `${baseUrl}?download=1`;
+          a.download = file.fileName || file.name || "file";
+          a.rel = "noopener noreferrer";
+          a.style.display = "none";
+          document.body.append(a);
+          a.click();
+          a.remove();
+        }
+      };
+
+      const openFileBtn = createTableActionButton({
+        label: "Открыть",
+        icon: ICONS.openDoc,
+        variant: "primary",
+        title: "Открыть выбранный файл (Enter)",
+        onClick: () => {
+          const chosen = visibleFiles.find((f) => f.id === selectedFileId) || visibleFiles[0];
+          if (chosen) openFileRecord(chosen, false);
+        },
+      });
+      const downloadFileBtn = createTableActionButton({
+        label: "Скачать",
+        icon: DOWNLOAD_ICON,
+        variant: "outline",
+        title: "Скачать выбранный файл",
+        onClick: () => {
+          const chosen = visibleFiles.find((f) => f.id === selectedFileId) || visibleFiles[0];
+          if (chosen) openFileRecord(chosen, true);
+        },
+      });
+      openFileBtn.disabled = true;
+      downloadFileBtn.disabled = true;
+
+      const filesSearchCtrl = createToolbarSearch({
+        placeholder: "Поиск по файлам…",
+        ariaLabel: "Поиск по прикреплённым файлам",
+        onInput: (val) => {
+          filesQuery = val.trim().toLowerCase();
+          renderFilesTable();
+        },
+        onClear: () => {
+          filesQuery = "";
+          renderFilesTable();
+        },
+      });
+      const filesMoreBtn = createMoreMenuButton({
+        onRefresh: () => void loadReceiptFiles(true),
+      });
+      const filesToolbar = createTableToolbar({
+        left: [openFileBtn, downloadFileBtn],
+        right: [filesSearchCtrl.el, filesMoreBtn],
+        className: "dg-receipt-files-toolbar",
+      });
+
+      const filesScroll = node("div", undefined, "dg-scroll dg-doc-scroll dg-receipt-files-scroll");
+      const filesTableHost = node("div", undefined, "dg-receipt-files-table-host");
+      filesScroll.append(filesTableHost);
+
+      const filesFooter = node("footer", undefined, "dg-footer");
+      const filesFooterLeft = node("div", undefined, "dg-footer__left");
+      const filesCountMeta = node("span", "Всего файлов: 0", "dg-footer__meta");
+      filesFooterLeft.append(filesCountMeta);
+      const filesFooterRight = node("div", undefined, "dg-footer__right");
+      const moveFilesSel = (dir) => {
+        if (!visibleFiles.length) return;
+        const curIdx = visibleFiles.findIndex((f) => f.id === selectedFileId);
+        let nextIdx = 0;
+        if (dir === "top") nextIdx = 0;
+        else if (dir === "end") nextIdx = visibleFiles.length - 1;
+        else if (dir === "up") nextIdx = curIdx <= 0 ? 0 : curIdx - 1;
+        else if (dir === "down") nextIdx = curIdx < 0 ? 0 : Math.min(visibleFiles.length - 1, curIdx + 1);
+        selectedFileId = visibleFiles[nextIdx].id;
+        syncFilesSelection();
+        fileRowEls[nextIdx]?.scrollIntoView({ block: "nearest" });
+      };
+      const filesNavCluster = createListNavCluster({
+        onTop: () => moveFilesSel("top"),
+        onUp: () => moveFilesSel("up"),
+        onDown: () => moveFilesSel("down"),
+        onEnd: () => moveFilesSel("end"),
+      });
+      filesFooterRight.append(filesNavCluster.el);
+      filesFooter.append(filesFooterLeft, filesFooterRight);
+
+      const filesSection = node("div", undefined, "dg-doc-section dg-receipt-files-section");
+      filesSection.append(filesHead, filesToolbar.el, filesScroll);
+      filesPane.append(filesBanner, filesSection, filesFooter);
+
+      const syncFilesSelection = () => {
+        const hasSel = visibleFiles.some((f) => f.id === selectedFileId);
+        openFileBtn.disabled = !hasSel;
+        downloadFileBtn.disabled = !hasSel;
+        for (const tr of fileRowEls) {
+          tr.classList.toggle("is-selected", tr.dataset.fileId === selectedFileId);
+        }
+      };
+
+      const FILES_COLS = [
+        { key: "extension", label: "Тип", width: 68, align: "center", resizable: false, sortable: true },
+        { key: "name", label: "Наименование", minWidth: 240, sortable: true },
+        { key: "size", label: "Размер", width: 96, align: "right", sortable: true },
+        { key: "modifiedAt", label: "Дата изменения", width: 162, sortable: true, defaultSortDir: "desc" },
+        { key: "editor", label: "Отредактировал", width: 185, sortable: true },
+        { key: "actions", label: "Действия", width: 176, align: "right", resizable: false, sortable: false },
+      ];
+
+      const renderFilesTable = () => {
+        sectionTabs.tabs.get("files")?.setLabel(filesTabLabel());
+        const q = filesQuery;
+        const filtered = q
+          ? filesList.filter((f) => (
+            `${f.name || ""} ${f.fileName || ""} ${f.extension || ""} ${f.editor || ""} ${f.description || ""}`
+              .toLowerCase()
+              .includes(q)
+          ))
+          : [...filesList];
+
+        filtered.sort((a, b) => {
+          const av = filesSortKey === "size" ? (Number(a.size) || 0) : (a[filesSortKey] ?? "");
+          const bv = filesSortKey === "size" ? (Number(b.size) || 0) : (b[filesSortKey] ?? "");
+          return compareGridValues(av, bv, filesSortDir);
+        });
+        visibleFiles = filtered;
+        if (!visibleFiles.some((f) => f.id === selectedFileId)) {
+          selectedFileId = visibleFiles[0]?.id || "";
+        }
+
+        const grid = createDataGridTable("receipt-files", FILES_COLS, "dg-receipt-files-table", {
+          sortKey: filesSortKey,
+          sortDir: filesSortDir,
+          onSort: (key, dir) => {
+            filesSortKey = key;
+            filesSortDir = dir;
+            renderFilesTable();
+          },
+        });
+
+        fileRowEls = [];
+        if (!visibleFiles.length) {
+          const tr = document.createElement("tr");
+          tr.className = "dg-empty-row";
+          const td = document.createElement("td");
+          td.colSpan = FILES_COLS.length;
+          td.textContent = filesLoading
+            ? "Загружаем список прикреплённых файлов из 1С…"
+            : (q ? "По запросу файлы не найдены." : "К этой приходной накладной файлы не прикреплены.");
+          tr.append(td);
+          grid.tbody.append(tr);
+        } else {
+          const frag = document.createDocumentFragment();
+          for (const file of visibleFiles) {
+            const tr = document.createElement("tr");
+            tr.dataset.fileId = file.id;
+            if (file.id === selectedFileId) tr.classList.add("is-selected");
+
+            const tdType = document.createElement("td");
+            tdType.className = "dg-align-center";
+            const badge = receiptFileBadgeKind(file.extension);
+            tdType.append(node("span", badge.label, `dg-file-ext-badge ${badge.cls}`));
+
+            const tdName = document.createElement("td");
+            const nameWrap = node("div", undefined, "dg-file-name-cell");
+            const nameLink = node("button", file.name || file.fileName || "Файл", "dg-file-open-link");
+            nameLink.type = "button";
+            nameLink.title = file.fileName ? `Открыть ${file.fileName}` : "Открыть файл";
+            nameLink.addEventListener("click", (e) => {
+              e.stopPropagation();
+              selectedFileId = file.id;
+              syncFilesSelection();
+              openFileRecord(file, false);
+            });
+            nameWrap.append(nameLink);
+            if (file.extension) {
+              nameWrap.append(node("span", `.${file.extension}`, "dg-file-name-ext"));
+            }
+            if (file.encrypted) {
+              nameWrap.append(node("span", "Зашифрован", "dg-badge--muted"));
+            }
+            if (file.signed) {
+              nameWrap.append(node("span", "ЭП", "dg-badge--muted"));
+            }
+            tdName.append(nameWrap);
+            if (file.description) {
+              tdName.append(node("div", file.description, "dg-file-desc"));
+            }
+
+            const tdSize = node("td", formatReceiptFileSize(file.size), "dg-align-right dg-num");
+            const tdDate = node("td", formatReceiptFileDateTime(file.modifiedAt), "dg-num");
+            const tdEditor = node("td", file.editor || "—");
+
+            const tdAct = document.createElement("td");
+            tdAct.className = "dg-align-right";
+            const actWrap = node("div", undefined, "dg-file-actions-cell");
+            const ext = String(file.extension || "").trim().toLowerCase().replace(/^\.+/, "");
+            const previewable = PREVIEWABLE_FILE_EXTS.has(ext);
+            const rowOpenBtn = node("button", previewable ? "Открыть" : "Скачать", "dg-btn dg-btn--outline dg-btn--sm");
+            rowOpenBtn.type = "button";
+            rowOpenBtn.disabled = Boolean(file.encrypted);
+            rowOpenBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              selectedFileId = file.id;
+              syncFilesSelection();
+              openFileRecord(file, !previewable);
+            });
+            actWrap.append(rowOpenBtn);
+            if (previewable) {
+              const rowDlBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-btn--sm dg-file-dl-btn");
+              rowDlBtn.type = "button";
+              rowDlBtn.title = "Скачать файл";
+              rowDlBtn.setAttribute("aria-label", `Скачать ${file.fileName || file.name}`);
+              rowDlBtn.disabled = Boolean(file.encrypted);
+              rowDlBtn.append(svgIcon(DOWNLOAD_ICON, "dg-btn__icon"));
+              rowDlBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                selectedFileId = file.id;
+                syncFilesSelection();
+                openFileRecord(file, true);
+              });
+              actWrap.append(rowDlBtn);
+            }
+            tdAct.append(actWrap);
+
+            tr.append(tdType, tdName, tdSize, tdDate, tdEditor, tdAct);
+            fileRowEls.push(tr);
+            frag.append(tr);
+          }
+          grid.tbody.append(frag);
+
+          grid.tbody.addEventListener("click", (e) => {
+            const tr = e.target.closest("tr[data-file-id]");
+            if (!tr) return;
+            selectedFileId = tr.dataset.fileId;
+            syncFilesSelection();
+          });
+          grid.tbody.addEventListener("dblclick", (e) => {
+            if (e.target.closest("button")) return;
+            const tr = e.target.closest("tr[data-file-id]");
+            if (!tr) return;
+            const file = visibleFiles.find((f) => f.id === tr.dataset.fileId);
+            if (file) openFileRecord(file, false);
+          });
+        }
+
+        filesTableHost.replaceChildren(grid.tableEl);
+        filesCountMeta.textContent = q
+          ? `Показано: ${visibleFiles.length} из ${filesList.length}`
+          : `Всего файлов: ${filesList.length}`;
+        syncFilesSelection();
+      };
+
+      const loadReceiptFiles = async (force = false) => {
+        if (!saved.documentId) return;
+        if (filesLoaded && !force) {
+          renderFilesTable();
+          return;
+        }
+        filesAbort?.abort();
+        const ctrl = new AbortController();
+        filesAbort = ctrl;
+        filesLoading = true;
+        setFilesBanner("Загружаем список прикреплённых файлов из 1С…", "loading");
+        renderFilesTable();
+        try {
+          const res = await api(true, { operation: "receiptFiles", documentId: saved.documentId }, ctrl.signal);
+          if (filesAbort !== ctrl) return;
+          filesList = Array.isArray(res?.items) ? res.items : [];
+          model.files = [...filesList];
+          filesLoaded = true;
+          setFilesBanner("");
+        } catch (err) {
+          if (err?.name === "AbortError" || filesAbort !== ctrl) return;
+          setFilesBanner(err?.message || "Не удалось загрузить прикреплённые файлы из 1С.", "error");
+        } finally {
+          if (filesAbort === ctrl) {
+            filesLoading = false;
+            renderFilesTable();
+          }
+        }
+      };
+
+      const switchFormSection = (next) => {
+        activeFormSection = next === "files" ? "files" : "main";
+        const showFiles = activeFormSection === "files";
+        sectionTabs.tabs.get("main")?.setActive(!showFiles);
+        sectionTabs.tabs.get("files")?.setActive(showFiles);
+        fields.hidden = showFiles;
+        filesPane.hidden = !showFiles;
+        if (showFiles) {
+          priceAlertBar.hidden = true;
+          batteryBanner.element.hidden = true;
+          void loadReceiptFiles(false);
+        } else {
+          syncReceiptPriceBanner();
+          syncReceiptBatteryBanner();
+        }
+      };
+
+      filesKbNav = attachPcListKeyboardNav({
+        isActive: () => activeFormSection === "files" && activeTabKey === targetKey
+          && filesPane.isConnected && !filesPane.hidden && !filesPane.closest("[hidden]"),
+        moveSelection: moveFilesSel,
+        openSelected: () => {
+          const chosen = visibleFiles.find((f) => f.id === selectedFileId);
+          if (!chosen) return false;
+          openFileRecord(chosen, false);
+          return true;
+        },
+        openOnF2: false,
+      });
+
+      renderFilesTable();
+    }
+
+    form.append(commands, ...(formNavBar ? [formNavBar] : []), lockBannerHost, batteryBanner.element, priceAlertBar, message, fields, ...(filesPane ? [filesPane] : []), rowCtxMenu);
     viewport.addEventListener("scroll", closeRowCtxMenu, { passive: true });
     form.oninput = form.onchange = event => {
-      if (rowSearchCtrl.el.contains(event.target) || event.target.closest?.(".dg-inline-add-row")) return;
+      if (rowSearchCtrl.el.contains(event.target)
+        || (filesPane && filesPane.contains(event.target))
+        || event.target.closest?.(".dg-inline-add-row")) return;
       markDirty();
       message.textContent = "";
       delete message.dataset.tone;
@@ -4210,6 +4633,11 @@ export function bootstrapReceipts(section) {
         if (result.customerOrderUpdated) {
           document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", { detail: { documentId: customerOrderId } }));
         }
+        if (result.document?.posted || action !== "Записать") {
+          window.dispatchEvent(new CustomEvent("aggregator-nomenclature-stock-changed", {
+            detail: { source: "receipt", documentId: result.documentId },
+          }));
+        }
         if (action === "Провести и закрыть") {
           await closeTab(targetKey, true);
           if (orderSyncSuffix) {
@@ -4255,6 +4683,8 @@ export function bootstrapReceipts(section) {
       destroy: () => {
         disarmScanner();
         detachEditorShortcuts();
+        filesKbNav?.destroy?.();
+        filesAbort?.abort();
         receiptStockPopover.destroy();
         batteryBanner.destroy();
         clearTimeout(lastScannedTimer);
@@ -4339,7 +4769,7 @@ export function bootstrapReceipts(section) {
       } else if (it.kind === "customerOrder") {
         window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
       } else if (it.kind === "cashReceipt" || it.kind === "bankReceipt") {
-        void import("./payment-documents-ui.js?v=pay-3").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
+        void import("./payment-documents-ui.js?v=pay-4").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
       }
     };
 
@@ -4359,12 +4789,16 @@ export function bootstrapReceipts(section) {
         if (!dialog.isConnected) return;
         const updatedMap = new Map((res.updated || []).map(u => [u.id, u]));
         let priceStatusChanged = false;
+        let paymentOrOrderChanged = false;
         for (const it of relItems) {
           const u = updatedMap.get(it.id);
           if (!u) continue;
           it.posted = u.posted;
           it.deletionMark = u.deletionMark;
           if (it.kind === "priceSetting") priceStatusChanged = true;
+          if (it.kind === "cashReceipt" || it.kind === "bankReceipt" || it.kind === "workOrder" || it.kind === "order") {
+            paymentOrOrderChanged = true;
+          }
           if (it.kind === "receipt") {
             const listItem = loadedItems.find(x => x.id === it.id);
             if (listItem) {
@@ -4416,6 +4850,21 @@ export function bootstrapReceipts(section) {
             }
             if (activePreviewId === receiptId) renderInspector(listItem);
           }
+        }
+        if (paymentOrOrderChanged) {
+          const orderIdsToRefresh = new Set();
+          if (!purchasing && receiptId) orderIdsToRefresh.add(String(receiptId));
+          for (const it of relItems) {
+            if ((it.kind === "workOrder" || it.kind === "order") && it.id) {
+              orderIdsToRefresh.add(String(it.id));
+            }
+          }
+          for (const oid of orderIdsToRefresh) {
+            document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", {
+              detail: { documentId: oid, source: "relatedAction" },
+            }));
+          }
+          document.dispatchEvent(new Event("orders-updated"));
         }
         const errs = res.errors || [];
         if (errs.length) {
