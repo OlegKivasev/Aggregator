@@ -59,6 +59,12 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
   const headerEdit = options?.orderEdit?.action === "headerOptions"
     || (options?.orderEdit?.action === "applyAdminChanges" && options.orderEdit.header !== undefined);
   const edit = options?.orderEdit;
+  const extendedProductEdit = options?.productEdit?.action === "update"
+    && (options.productEdit.printName !== undefined
+      || options.productEdit.description !== undefined
+      || options.productEdit.noFractionalQuantity !== undefined
+      || options.productEdit.invalid !== undefined);
+  if (view === "documents" || extendedProductEdit) return 45;
   if (options?.batteries) return 44;
   if (options?.replacements?.action === "stockMatches") return 43;
   if (purchase?.view === "batchSetState") return 42;

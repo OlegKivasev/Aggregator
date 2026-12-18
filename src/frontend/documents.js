@@ -1053,6 +1053,12 @@ export function openRelatedDocsForDocument(documentId, title, options = {}) {
 export function openNewReceiptFromDraft(receiptDraft) {
   return desktopReceiptsBridge?.openReceiptFromDraft?.(receiptDraft);
 }
+export function openReceiptDocument(receiptId) {
+  return desktopReceiptsBridge?.openReceiptById?.(receiptId);
+}
+export function openPriceSettingDocument(priceDocId) {
+  return desktopReceiptsBridge?.openPriceSettingById?.(priceDocId);
+}
 
 export function bootstrapReceipts(section) {
   const journal = node("div", undefined, "dg-shell dg-receipts");
@@ -1241,6 +1247,22 @@ export function bootstrapReceipts(section) {
         document.getElementById("receipts-function-tab")?.click();
       }
       edit({ document: draft });
+    },
+    openReceiptById(receiptId) {
+      if (!receiptId) return;
+      document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
+      if (section.hidden) {
+        document.getElementById("receipts-function-tab")?.click();
+      }
+      void load(false, receiptId);
+    },
+    openPriceSettingById(priceDocId) {
+      if (!priceDocId) return;
+      document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
+      if (section.hidden) {
+        document.getElementById("receipts-function-tab")?.click();
+      }
+      void openPriceSetting({ priceDocId });
     },
   };
 

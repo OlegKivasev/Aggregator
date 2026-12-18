@@ -7,11 +7,15 @@ import { repairProductForUser } from "../repairs/repair-details.ts";
 
 type Period = { from: string; to: string };
 export type ProductCardRequest = { id: string } & (
-  { view: "card" | "preview" | "details" | "progressive" } | { view: "history"; period: Period });
+  { view: "card" | "preview" | "details" | "progressive" | "documents" } | { view: "history"; period: Period });
 
 const invalid = (): never => { throw new NomenclatureError(400, "invalid_product_card", "Некорректные данные карточки товара."); };
 const label = (value: unknown, max = 500) => {
   if (typeof value !== "string" || value.length > max || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return invalid();
+  return value.trim();
+};
+const multilineLabel = (value: unknown, max = 4000) => {
+  if (typeof value !== "string" || value.length > max || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(value)) return invalid();
   return value.trim();
 };
 const number = (value: unknown, min = -1e15, max = 1e15) => {
@@ -64,7 +68,8 @@ function parseDetails(fields: Record<string, unknown>) {
 }
 
 function parseCard(value: unknown) {
-  const fields = objectFields(value, ["name", "article", "brand", "brandId", "category", "categoryId", "isOilCategory", "oilSpecs", "battery", "unit", "stock", "stockDetails",
+  const fields = objectFields(value, ["code", "type", "typeName", "name", "printName", "description", "noFractionalQuantity", "invalid",
+    "article", "brand", "brandId", "category", "categoryId", "isOilCategory", "oilSpecs", "battery", "unit", "stock", "stockDetails",
     ...detailFields, "period", "prices", "oem", "applicability", "replacements", "canEditReplacements", "canEditProduct", "detailsPending", "priceTypes", "defaultPriceTypes"]);
   const stock = number(fields.stock, 0);
   const dates = objectFields(fields.period, ["from", "to"]);
@@ -72,12 +77,27 @@ function parseCard(value: unknown) {
   if (fields.canEditReplacements !== undefined && typeof fields.canEditReplacements !== "boolean") return invalid();
   if (fields.canEditProduct !== undefined && typeof fields.canEditProduct !== "boolean") return invalid();
   if (fields.isOilCategory !== undefined && typeof fields.isOilCategory !== "boolean") return invalid();
+  if (fields.noFractionalQuantity !== undefined && typeof fields.noFractionalQuantity !== "boolean") return invalid();
+  if (fields.invalid !== undefined && typeof fields.invalid !== "boolean") return invalid();
   const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsResult(fields.oilSpecs, invalid);
   const battery = fields.battery === undefined || fields.battery === null ? undefined : parseBatteryProductSummary(fields.battery);
   const brandId = fields.brandId === undefined ? undefined : fields.brandId === null ? null : parseUuid(fields.brandId);
   const categoryId = fields.categoryId === undefined ? undefined : fields.categoryId === null ? null : parseUuid(fields.categoryId);
+  const code = fields.code === undefined ? undefined : label(fields.code, 50);
+  const type = fields.type === undefined ? undefined : label(fields.type, 40);
+  const typeName = fields.typeName === undefined ? undefined : label(fields.typeName, 100);
+  const printName = fields.printName === undefined ? undefined : label(fields.printName, 1000);
+  const description = fields.description === undefined ? undefined : multilineLabel(fields.description, 4000);
   return {
-    name: label(fields.name), article: label(fields.article, 100), brand: label(fields.brand, 150),
+    ...(code === undefined ? {} : { code }),
+    ...(type === undefined ? {} : { type }),
+    ...(typeName === undefined ? {} : { typeName }),
+    name: label(fields.name),
+    ...(printName === undefined ? {} : { printName }),
+    ...(description === undefined ? {} : { description }),
+    ...(fields.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: fields.noFractionalQuantity }),
+    ...(fields.invalid === undefined ? {} : { invalid: fields.invalid }),
+    article: label(fields.article, 100), brand: label(fields.brand, 150),
     ...(brandId === undefined ? {} : { brandId }),
     category: label(fields.category, 150),
     ...(categoryId === undefined ? {} : { categoryId }),
@@ -133,6 +153,51 @@ function parseHistory(value: unknown) {
   }) };
 }
 
+const documentGroups = new Set(["orders", "invoices", "retail", "other"]);
+const documentKinds = new Set(["receipt", "workOrder", "customerOrder", "supplierOrder", "priceSetting", "inventory", "other"]);
+
+function parseDocuments(value: unknown) {
+  const result = objectFields(value, ["items", "truncated"]);
+  if (typeof result.truncated !== "boolean") return invalid();
+  return {
+    truncated: result.truncated,
+    items: rows(result.items, 1000, (entry) => {
+      const row = objectFields(entry, [
+        "id", "metaName", "docKind", "openable", "group", "number", "date", "documentType",
+        "posted", "deletionMark", "amount", "quantity", "operation", "counterparty", "organization", "comment",
+      ]);
+      const id = parseUuid(row.id);
+      const metaName = label(row.metaName, 120);
+      const docKind = label(row.docKind, 40);
+      const group = label(row.group, 20);
+      if (!documentKinds.has(docKind) || !documentGroups.has(group)) return invalid();
+      if (typeof row.openable !== "boolean" || typeof row.posted !== "boolean" || typeof row.deletionMark !== "boolean") return invalid();
+      const date = label(row.date, 19);
+      if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(date) || !validCalendarDate(date.slice(0, 10))) return invalid();
+      const amount = row.amount === null || row.amount === undefined ? null : number(row.amount);
+      const quantity = row.quantity === null || row.quantity === undefined ? null : number(row.quantity);
+      return {
+        id,
+        metaName,
+        docKind: docKind as "receipt" | "workOrder" | "customerOrder" | "supplierOrder" | "priceSetting" | "inventory" | "other",
+        openable: row.openable,
+        group: group as "orders" | "invoices" | "retail" | "other",
+        number: label(row.number, 50),
+        date,
+        documentType: label(row.documentType, 150),
+        posted: row.posted,
+        deletionMark: row.deletionMark,
+        amount,
+        quantity,
+        operation: label(row.operation, 150),
+        counterparty: label(row.counterparty, 200),
+        organization: label(row.organization, 200),
+        comment: label(row.comment, 500),
+      };
+    }),
+  };
+}
+
 export function parseProductCardResult(value: unknown) {
   const { id, view, data } = objectFields(value, ["id", "view", "data"]);
   if (view === "card" || view === "preview") return { id: parseUuid(id), view, data: data === null ? null : parseCard(data) } as const;
@@ -143,6 +208,7 @@ export function parseProductCardResult(value: unknown) {
     return { id: parseUuid(id), view, data: { recommendation: recommendation === null ? null : number(recommendation, 0) } } as const;
   }
   if (view === "history") return { id: parseUuid(id), view, data: data === null ? null : parseHistory(data) } as const;
+  if (view === "documents") return { id: parseUuid(id), view, data: data === null ? null : parseDocuments(data) } as const;
   return invalid();
 }
 
@@ -150,7 +216,7 @@ export type ProductCardResult = ReturnType<typeof parseProductCardResult>;
 export type ProductCardProgress = Extract<ProductCardResult, { view: "details" }>;
 
 export function productCardForRepair(result: ProductCardResult, visibility: { hideArticle: boolean; hideBrand: boolean }) {
-  if (!result.data || result.view === "history" || result.view === "progressive") return result;
+  if (!result.data || result.view === "history" || result.view === "progressive" || result.view === "documents") return result;
   if (result.view === "details") {
     return !(visibility.hideArticle || visibility.hideBrand) ? result : { ...result, data: { ...result.data, image: null } };
   }
