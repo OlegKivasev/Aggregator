@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-4";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-6";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-7";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
@@ -271,9 +271,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           <div class="repair-order-tabs" role="tablist" aria-label="Позиции заказ-наряда">
             <button type="button" role="tab" id="repair-order-goods-tab" aria-controls="repair-order-goods"></button>
             <button type="button" role="tab" id="repair-order-work-tab" aria-controls="repair-order-work"></button>
+            <button type="button" role="tab" id="repair-order-undistributed-tab" aria-controls="repair-order-undistributed" hidden></button>
           </div>
           <div id="repair-order-goods" role="tabpanel" aria-labelledby="repair-order-goods-tab"></div>
           <div id="repair-order-work" role="tabpanel" aria-labelledby="repair-order-work-tab" hidden></div>
+          <div id="repair-order-undistributed" role="tabpanel" aria-labelledby="repair-order-undistributed-tab" hidden></div>
           <p class="repair-order-empty" hidden>В заказ-наряде нет товаров и работ.</p>
         </div>
       </div>
@@ -560,7 +562,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     tab.addEventListener("keydown", (event) => {
       if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index;
+      const visibleIndices = tabs.map((t, idx) => (!t.hidden ? idx : -1)).filter((idx) => idx >= 0);
+      if (visibleIndices.length < 2) return;
+      const curPos = Math.max(0, visibleIndices.indexOf(index));
+      let nextPos = curPos;
+      if (event.key === "Home") nextPos = 0;
+      else if (event.key === "End") nextPos = visibleIndices.length - 1;
+      else if (event.key === "ArrowRight") nextPos = (curPos + 1) % visibleIndices.length;
+      else if (event.key === "ArrowLeft") nextPos = (curPos - 1 + visibleIndices.length) % visibleIndices.length;
+      const next = visibleIndices[nextPos];
       showTab(next);
       tabs[next].focus();
     });
@@ -958,12 +968,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     left.append(backBtn, postIcon, titleEl, ...(statusPill ? [statusPill] : []), ...(paymentPill ? [paymentPill] : []), baseWrap, relatedBtn);
 
     if (ed?.isAdmin) {
+      const hasUndistributed = view.documentType !== "order" && (ed.getUndistributedGoods?.().length || 0) > 0;
       const postCloseBtn = createTableActionButton({
         label: saving ? "Проводим…" : "Провести и закрыть",
         variant: "primary",
         disabled: saving || !ed.getFeedback().hasOneCUser,
         onClick: async () => {
-          if (!dirty && posted) {
+          if (!dirty && posted && !hasUndistributed) {
             forceClose();
             return;
           }
@@ -983,7 +994,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const postBtn = createTableActionButton({
         label: "Провести",
         variant: "outline",
-        disabled: saving || (!dirty && posted) || !ed.getFeedback().hasOneCUser,
+        disabled: saving || (!dirty && posted && !hasUndistributed) || !ed.getFeedback().hasOneCUser,
         title: "Провести документ в 1С",
         onClick: () => void ed.save({ post: true, forcePost: true }),
       });
@@ -1646,6 +1657,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         value: (row) => tableMoney.format(row.total),
         className: "repair-order-line-total",
       },
+      ...(!isOrder ? [{
+        key: "performer",
+        label: "Механик",
+        value: (row) => row.performer || "",
+        className: "repair-order-performer-col",
+        showOnMobile: (row) => Boolean(row.performer) || Boolean(data.requireGoodsPerformer && editor?.isGoodsRowRequiringPerformer?.(row)),
+      }] : []),
       {
         key: "seller",
         label: hasAddedAt ? "Продавец / Добавлен" : "Продавец",
@@ -1673,7 +1691,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const rawQuery = view.searchQuery.goods || "";
       const needle = rawQuery.trim().toLocaleLowerCase("ru-RU");
       const filteredIndexed = needle
-        ? indexedAllGoods.filter(({ row }) => matchesSearch(needle, row.name, !data.hideArticles ? row.article : "", row.seller))
+        ? indexedAllGoods.filter(({ row }) => matchesSearch(needle, row.name, !data.hideArticles ? row.article : "", row.performer, row.seller))
         : indexedAllGoods;
       const inlineFrag = editor ? editor.buildInlineTableRows("goods", columns, rawQuery) : null;
       const inlineCount = inlineFrag ? inlineFrag.childNodes.length : 0;
@@ -1791,6 +1809,20 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       });
     searchInputRef = searchInput;
 
+    const undistributedList = !isOrder && editor ? editor.getUndistributedGoods() : [];
+    const undistributedNotice = undistributedList.length > 0 ? (() => {
+      const bar = element("div", undefined, "repair-order-undistributed-notice");
+      bar.append(element("span", `Нераспределённых товаров по механикам: ${undistributedList.length} — выберите механика перед проведением.`, "repair-order-undistributed-notice__text"));
+      const goBtn = element("button", "Распределить →", pcMode ? "dg-btn dg-btn--outline repair-order-undistributed-notice__btn" : "order-edit-btn order-edit-btn--secondary repair-order-undistributed-notice__btn");
+      goBtn.type = "button";
+      goBtn.dataset.orderGoUndistributed = "true";
+      goBtn.addEventListener("click", () => {
+        showTab(2);
+        if (pcMode) paintTabsAndSaveBar(view);
+      });
+      bar.append(goBtn);
+      return bar;
+    })() : null;
     const barcodeBanner = editor?.buildBarcodeBanner({ onOpenCamera: openCameraScan });
     const discountBar = isDesktopRepair() ? null : editor?.buildDiscountBar("goods");
     const pastePromptBar = editor?.buildPastePromptBar("goods");
@@ -1799,6 +1831,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     paintGoodsTable();
     panel.replaceChildren(
       ...(useTabs || pcMode ? [] : [buildSectionHead(isOrder ? "Товары и услуги" : "Товары", data.goods.length, goodsTotal)]),
+      ...(undistributedNotice ? [undistributedNotice] : []),
       toolbar,
       ...(barcodeBanner ? [barcodeBanner] : []),
       ...(discountBar ? [discountBar] : []),
@@ -2088,16 +2121,190 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     };
   };
 
+  const collectQuickPerformers = (view) => {
+    const editor = view?.editor;
+    const allPerformers = editor?.getPerformers?.() ?? [];
+    if (!allPerformers.length) return [];
+    const byId = new Map(allPerformers.map((p) => [p.id, p]));
+    const byName = new Map(allPerformers.map((p) => [p.name.trim().toLocaleLowerCase("ru-RU"), p]));
+    const result = [];
+    const seen = new Set();
+    const pushByRef = (id, name, isResponsible = false) => {
+      const found = (id && byId.get(id)) || (name && byName.get(String(name).trim().toLocaleLowerCase("ru-RU")));
+      if (!found || seen.has(found.id)) return;
+      seen.add(found.id);
+      result.push({ id: found.id, name: found.name, isResponsible });
+    };
+    const respId = view.headerDraft?.patch?.responsibleId || "";
+    const respName = view.headerDraft?.names?.responsibleId || view.card?.responsibleFio || "";
+    pushByRef(respId, respName, true);
+    for (const row of view.data?.work ?? []) pushByRef(row.performerId, row.performer, false);
+    for (const row of view.data?.goods ?? []) pushByRef(row.performerId, row.performer, false);
+    return result;
+  };
+
+  const renderUndistributedPanel = (view, panel, undistributed) => {
+    const { editor } = view;
+    const pcMode = isPcTab();
+    if (!editor || !undistributed.length) {
+      panel.replaceChildren();
+      return;
+    }
+    const quickPerformers = collectQuickPerformers(view);
+    const bulkState = view.undistributedBulk ?? (view.undistributedBulk = { performerId: "", performerName: "" });
+
+    const wrap = element("div", undefined, "repair-order-undistributed");
+    const intro = element("div", undefined, "repair-order-undistributed__intro");
+    intro.append(
+      element("strong", `Нераспределённых товаров: ${undistributed.length}`, "repair-order-undistributed__title"),
+      element("span", "Укажите механика для каждой позиции или назначьте всем одним нажатием — без этого заказ-наряд нельзя провести.", "repair-order-undistributed__hint"),
+    );
+    wrap.append(intro);
+
+    if (editor.isAdmin) {
+      const bar = element("div", undefined, "repair-order-undistributed__bar");
+      if (quickPerformers.length > 0) {
+        const chipsWrap = element("div", undefined, "repair-order-undistributed__chips");
+        chipsWrap.append(element("span", "Назначить всем:", "repair-order-undistributed__chips-label"));
+        for (const p of quickPerformers) {
+          const chip = element("button", p.isResponsible ? `${p.name} (отв.)` : p.name, pcMode ? "dg-btn dg-btn--outline repair-order-undistributed__chip" : "repair-order-performer-chip repair-order-undistributed__chip");
+          chip.type = "button";
+          chip.dataset.orderAssignAllPerformer = p.id;
+          chip.addEventListener("click", () => {
+            editor.assignPerformerToAllUndistributed(p.id, p.name);
+          });
+          chipsWrap.append(chip);
+        }
+        bar.append(chipsWrap);
+      }
+
+      const controls = element("div", undefined, "repair-order-undistributed__controls");
+      const combo = editor.buildPerformerCombobox(bulkState.performerId, (val, labelName) => {
+        bulkState.performerId = val || "";
+        bulkState.performerName = labelName || "";
+        assignAllBtn.disabled = !bulkState.performerId;
+      }, { panelItemType: "goods", fallbackName: bulkState.performerName });
+      combo.classList.add("repair-order-undistributed__combo");
+
+      const assignAllBtn = element("button", "Назначить всем", pcMode ? "dg-btn dg-btn--outline" : "order-edit-btn order-edit-btn--secondary");
+      assignAllBtn.type = "button";
+      assignAllBtn.dataset.orderAssignAllBtn = "true";
+      assignAllBtn.disabled = !bulkState.performerId;
+      assignAllBtn.addEventListener("click", () => {
+        if (!bulkState.performerId) return;
+        editor.assignPerformerToAllUndistributed(bulkState.performerId, bulkState.performerName);
+      });
+
+      const assignPostBtn = element("button", "Назначить и провести", pcMode ? "dg-btn dg-btn--primary" : "order-edit-btn order-edit-btn--primary");
+      assignPostBtn.type = "button";
+      assignPostBtn.dataset.orderAssignAndPost = "true";
+      assignPostBtn.addEventListener("click", async () => {
+        if (bulkState.performerId) {
+          editor.assignPerformerToAllUndistributed(bulkState.performerId, bulkState.performerName);
+        }
+        await editor.save({ post: true, forcePost: true });
+      });
+
+      controls.append(combo, assignAllBtn, assignPostBtn);
+      bar.append(controls);
+      wrap.append(bar);
+    }
+
+    const tableHost = element("div", undefined, pcMode ? "repair-order-table-host dg-scroll dg-doc-scroll" : "repair-order-table-host mt-table-host");
+    const table = element("table", undefined, pcMode ? "dg-table dg-table--editor repair-order-undistributed__table" : "repair-order-table repair-order-undistributed__table");
+    const thead = element("thead");
+    const headRow = element("tr");
+    for (const [label, cls] of [
+      ["№", "repair-order-numeric dg-ro-line-col"],
+      ["Наименование", ""],
+      ["Кол-во", "repair-order-numeric repair-order-quantity"],
+      ["Цена", "repair-order-numeric repair-order-price"],
+      ["Сумма", "repair-order-line-total"],
+      ["Механик", "repair-order-performer-col"],
+    ]) {
+      const th = element("th", label, cls);
+      th.scope = "col";
+      headRow.append(th);
+    }
+    thead.append(headRow);
+    const tbody = element("tbody");
+    for (const item of undistributed) {
+      const tr = element("tr", undefined, "repair-order-undistributed__row");
+      tr.dataset.undistributedKey = item.key;
+
+      const tdNum = element("td", String(item.lineNumber), "repair-order-numeric dg-ro-line-col");
+      tdNum.dataset.label = "№";
+
+      const tdName = element("th", undefined, "repair-order-line-name");
+      tdName.scope = "row";
+      tdName.append(element("span", item.name, "repair-order-undistributed__name"));
+      if (item.article && !view.data?.hideArticles) {
+        tdName.append(element("span", item.article, "repair-order-undistributed__article"));
+      }
+
+      const tdQty = element("td", number.format(item.quantity), "repair-order-numeric repair-order-quantity");
+      tdQty.dataset.label = "Кол-во";
+
+      const tdPrice = element("td", tableMoney.format(item.price), "repair-order-numeric repair-order-price");
+      tdPrice.dataset.label = "Цена";
+
+      const tdTotal = element("td", tableMoney.format(item.total), "repair-order-line-total");
+      tdTotal.dataset.label = "Сумма";
+
+      const tdPerf = element("td", undefined, "repair-order-performer-col repair-order-undistributed__perf-cell");
+      tdPerf.dataset.label = "Механик";
+      if (editor.isAdmin) {
+        const rowCombo = editor.buildPerformerCombobox("", (val, labelName) => {
+          if (!val) return;
+          editor.assignPerformerToUndistributedRow(item, val, labelName);
+        }, { panelItemType: "goods" });
+        tdPerf.append(rowCombo);
+      } else {
+        tdPerf.append(element("span", "Не распределён", "order-performer-unassigned"));
+      }
+
+      tr.append(tdNum, tdName, tdQty, tdPrice, tdTotal, tdPerf);
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    tableHost.append(table);
+    wrap.append(tableHost);
+    panel.replaceChildren(wrap);
+  };
+
   const paintTabsAndSaveBar = (view) => {
     const { data, documentType = "workOrder", editor } = view;
     const isOrder = documentType === "order";
     const fin = computeDisplayFinancials(view);
     const goodsDrafts = editor ? editor.tabDraftCounts("goods") : { total: 0, missing: 0 };
     const workDrafts = editor ? editor.tabDraftCounts("work") : { total: 0, missing: 0 };
+    const undistributed = !isOrder && editor ? editor.getUndistributedGoods() : [];
     renderTabContent(tabs[0], isOrder ? "Товары и услуги" : "Товары", data.goods.length, fin.goodsTotal, goodsDrafts);
     renderTabContent(tabs[1], "Работы", data.work.length, fin.workTotal, workDrafts);
+    if (tabs[2]) {
+      if (undistributed.length > 0) {
+        tabs[2].replaceChildren(
+          element("span", "Нераспределённые", "repair-order-tab-label"),
+          element("span", String(undistributed.length), "order-tab-draft-pill order-tab-draft-pill--missing"),
+        );
+      } else {
+        tabs[2].replaceChildren();
+      }
+      if (!isPcTab()) {
+        const hasGoods = data.goods.length > 0 || goodsDrafts.total > 0 || Boolean(editor?.hasEditableRows("goods"));
+        const hasWork = data.work.length > 0 || workDrafts.total > 0 || Boolean(editor?.hasEditableRows("work"));
+        const showTabsBar = !isOrder && ((hasGoods && hasWork) || undistributed.length > 0);
+        tabs[0].hidden = !showTabsBar;
+        tabs[1].hidden = !showTabsBar || !hasWork;
+        tabs[2].hidden = !showTabsBar || undistributed.length === 0;
+        tabList.hidden = !showTabsBar;
+      }
+      if (undistributed.length === 0 && view.activeTab === 2) {
+        showTab(0);
+      }
+    }
     if (isPcTab()) {
-      renderPcSectionTabs(view, fin, goodsDrafts, workDrafts);
+      renderPcSectionTabs(view, fin, goodsDrafts, workDrafts, undistributed.length);
       renderPcCommandToolbar(view);
     }
     renderPayment(view, fin);
@@ -2109,13 +2316,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
   };
 
-  const renderPcSectionTabs = (view, fin, goodsDrafts, workDrafts) => {
+  const renderPcSectionTabs = (view, fin, goodsDrafts, workDrafts, undistributedCount = 0) => {
     if (!isPcTab()) {
       pcTabsHost.hidden = true;
       pcTabsHost.replaceChildren();
       return;
     }
-    const { data, documentType = "workOrder", editor } = view;
+    const { data, documentType = "workOrder" } = view;
     const isOrder = documentType === "order";
     const activeTabIdx = typeof view.activeTab === "number" ? view.activeTab : 0;
     const tabDefs = [
@@ -2124,10 +2331,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         label: `${isOrder ? "Товары и услуги" : "Товары"} (${data.goods.length})`,
         icon: BOX_ICON_PATHS,
         sumText: money.format(fin.goodsTotal),
-        active: activeTabIdx !== 1,
+        active: activeTabIdx === 0 || (activeTabIdx !== 1 && activeTabIdx !== 2),
         onClick: () => {
           showTab(0);
-          renderPcSectionTabs(view, fin, goodsDrafts, workDrafts);
+          renderPcSectionTabs(view, fin, goodsDrafts, workDrafts, undistributedCount);
         },
       },
     ];
@@ -2140,9 +2347,22 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         active: activeTabIdx === 1,
         onClick: () => {
           showTab(1);
-          renderPcSectionTabs(view, fin, goodsDrafts, workDrafts);
+          renderPcSectionTabs(view, fin, goodsDrafts, workDrafts, undistributedCount);
         },
       });
+      if (undistributedCount > 0) {
+        tabDefs.push({
+          id: "undistributed",
+          label: "Нераспределённые",
+          icon: BOX_ICON_PATHS,
+          sumText: "",
+          active: activeTabIdx === 2,
+          onClick: () => {
+            showTab(2);
+            renderPcSectionTabs(view, fin, goodsDrafts, workDrafts, undistributedCount);
+          },
+        });
+      }
     }
     const ctrl = createTableSectionTabs(tabDefs);
     if (goodsDrafts?.total > 0) {
@@ -2152,6 +2372,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!isOrder && workDrafts?.total > 0) {
       const pill = dgNode("span", `Черн. ${workDrafts.total}`, workDrafts.missing > 0 ? "order-tab-draft-pill order-tab-draft-pill--missing" : "order-tab-draft-pill");
       ctrl.tabs.get("work")?.btn.append(pill);
+    }
+    if (!isOrder && undistributedCount > 0) {
+      const pill = dgNode("span", String(undistributedCount), "order-tab-draft-pill order-tab-draft-pill--missing");
+      const uBtn = ctrl.tabs.get("undistributed")?.btn;
+      if (uBtn) {
+        uBtn.dataset.orderUndistributedTab = "true";
+        uBtn.append(pill);
+      }
     }
     pcTabsHost.replaceChildren(ctrl.el);
     pcTabsHost.hidden = false;
@@ -2178,20 +2406,33 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const workTotal = fin.workTotal;
     const goodsDrafts = editor ? editor.tabDraftCounts("goods") : { total: 0, missing: 0 };
     const workDrafts = editor ? editor.tabDraftCounts("work") : { total: 0, missing: 0 };
+    const undistributed = !isOrder && editor ? editor.getUndistributedGoods() : [];
     const hasEditor = Boolean(editor?.canEdit);
 
     renderTabContent(tabs[0], isOrder ? "Товары и услуги" : "Товары", goods, goodsTotal, goodsDrafts);
     renderTabContent(tabs[1], "Работы", work, workTotal, workDrafts);
+    if (tabs[2]) {
+      if (undistributed.length > 0) {
+        tabs[2].replaceChildren(
+          element("span", "Нераспределённые", "repair-order-tab-label"),
+          element("span", String(undistributed.length), "order-tab-draft-pill order-tab-draft-pill--missing"),
+        );
+      } else {
+        tabs[2].replaceChildren();
+      }
+    }
 
     const pcMode = isPcTab();
     const hasGoods = goods > 0 || goodsDrafts.total > 0 || Boolean(editor?.hasEditableRows("goods"));
     const hasWork = work > 0 || workDrafts.total > 0 || Boolean(editor?.hasEditableRows("work"));
-    const useTabs = !isOrder && hasGoods && hasWork;
+    const hasUndistributed = undistributed.length > 0;
+    const useTabs = !isOrder && ((hasGoods && hasWork) || hasUndistributed);
     tabs[0].hidden = pcMode || !useTabs;
-    tabs[1].hidden = pcMode || !useTabs;
+    tabs[1].hidden = pcMode || !useTabs || !hasWork;
+    if (tabs[2]) tabs[2].hidden = pcMode || !useTabs || !hasUndistributed;
     tabList.hidden = pcMode || !useTabs;
     if (pcMode) {
-      renderPcSectionTabs(view, fin, goodsDrafts, workDrafts);
+      renderPcSectionTabs(view, fin, goodsDrafts, workDrafts, undistributed.length);
       renderPcCommandToolbar(view);
     } else {
       pcTabsHost.hidden = true;
@@ -2263,13 +2504,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       panels[1].replaceChildren();
     }
 
+    if (!isOrder && hasUndistributed && panels[2]) {
+      renderUndistributedPanel(view, panels[2], undistributed);
+    } else if (panels[2]) {
+      panels[2].replaceChildren();
+    }
+
     const desiredTab = isOrder
       ? (pcMode || hasGoods ? 0 : -1)
       : (pcMode || useTabs)
-        ? (typeof view.activeTab === "number" && (view.activeTab === 0 || view.activeTab === 1) ? view.activeTab : 0)
+        ? (typeof view.activeTab === "number" && (view.activeTab === 0 || view.activeTab === 1 || (view.activeTab === 2 && hasUndistributed)) ? view.activeTab : 0)
         : (hasGoods ? 0 : hasWork ? 1 : -1);
     showTab(desiredTab);
-    if (pcMode) renderPcSectionTabs(view, fin, goodsDrafts, workDrafts);
+    if (pcMode) renderPcSectionTabs(view, fin, goodsDrafts, workDrafts, undistributed.length);
     renderPayment(view, fin);
     if (editor && !pcMode) {
       editor.renderSaveBar(saveBar);
@@ -2371,6 +2618,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       documentNumber: card.number || "",
       documentType,
       taxSettings: data,
+      requireGoodsPerformer: typeof data.requireGoodsPerformer === "boolean" ? data.requireGoodsPerformer : null,
       hideArticles: data.hideArticles === true,
       canEditPermanent,
       canEditDrafts,
@@ -2392,8 +2640,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       onSwitchTab(tabKey) {
         if (current !== view) return;
         if (view.documentType !== "order") {
-          showTab(tabKey === "work" ? 1 : 0);
+          showTab(tabKey === "work" ? 1 : tabKey === "undistributed" ? 2 : 0);
         }
+      },
+      onUndistributedBlocked() {
+        if (current !== view || view.documentType === "order") return;
+        view.activeTab = 2;
+        paintBody(view);
       },
       onStateChanged() {
         if (current !== view) return;

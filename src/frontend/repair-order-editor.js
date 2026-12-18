@@ -152,6 +152,7 @@ export function createOrderEditorController({
   documentNumber = "",
   documentType = "workOrder",
   taxSettings = {},
+  requireGoodsPerformer = null,
   hideArticles = false,
   canEditPermanent = false,
   canEditDrafts = false,
@@ -162,12 +163,15 @@ export function createOrderEditorController({
   getCommittedRows = () => ({ goods: [], work: [] }),
   isPcClickToEdit = () => false,
   onSwitchTab,
+  onUndistributedBlocked,
   onStateChanged,
   onSaveBarChanged,
   getHeaderChanges = () => null,
   onResetHeader,
   onSaved,
 }) {
+  let goodsPerformerFeatureEnabled = typeof requireGoodsPerformer === "boolean";
+  let goodsPerformerRequired = requireGoodsPerformer === true;
   const isAdmin = canEditPermanent === true;
   const isMechanic = !isAdmin && canEditDrafts === true;
   const canEdit = isAdmin || isMechanic;
@@ -659,9 +663,9 @@ export function createOrderEditorController({
     const input = el("input", undefined, "order-edit-input order-performer-combo__input");
     input.type = "text";
     input.autocomplete = "off";
-    input.placeholder = "Ответственный";
+    input.placeholder = panelItemType === "goods" ? "Выберите механика" : "Ответственный";
     input.dataset.orderPerformerInput = "true";
-    input.setAttribute("aria-label", "Исполнитель работы");
+    input.setAttribute("aria-label", panelItemType === "goods" ? "Механик" : "Исполнитель работы");
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-expanded", "false");
@@ -683,7 +687,7 @@ export function createOrderEditorController({
       const q = String(rawQuery ?? "").trim().toLocaleLowerCase("ru-RU");
       const words = q ? q.split(/\s+/).filter(Boolean) : [];
       const opts = [];
-      const defaultLabel = "Ответственный (по умолчанию)";
+      const defaultLabel = panelItemType === "goods" ? "Не распределён" : "Ответственный (по умолчанию)";
       if (!words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w))) {
         opts.push({ id: "", name: defaultLabel, isDefault: true });
       }
@@ -2068,10 +2072,21 @@ export function createOrderEditorController({
             if (row.editingSearch) {
               tr.append(buildCell(col, index, el("span", row.performerName || missingDash, "dg-empty-cell"), { hideEmptyOnMobile: !canEdit }));
             } else {
-              const perfCell = buildCell(col, index, row.performerName || "Ответственный");
               const paintPerf = () => {
-                perfCell.textContent = row.performerName || "Ответственный";
+                if (panelItemType === "goods") {
+                  if (row.performerName) {
+                    perfCell.textContent = row.performerName;
+                  } else if (isAdmin && goodsPerformerFeatureEnabled && isGoodsRowRequiringPerformer(row)) {
+                    perfCell.replaceChildren(el("span", "Не распределён", "order-performer-unassigned"));
+                  } else {
+                    perfCell.textContent = missingDash;
+                  }
+                } else {
+                  perfCell.textContent = row.performerName || "Ответственный";
+                }
               };
+              const perfCell = buildCell(col, index, "");
+              paintPerf();
               if (canEditField("performer") && performers.length > 0) {
                 attachPcPerformerCellEditor(perfCell, {
                   tr,
@@ -2090,11 +2105,14 @@ export function createOrderEditorController({
             }
           } else {
             const perfContent = canEditField("performer") && performers.length > 0
-              ? buildPerformerCombobox(row.performerId, (val) => {
+              ? buildPerformerCombobox(row.performerId, (val, labelName) => {
                   row.performerId = val;
+                  row.performerName = labelName;
                   notifySaveBar();
                 }, { panelItemType, fallbackName: row.performerName || "" })
-              : (row.performerName || missingDash);
+              : (row.performerName || (panelItemType === "goods" && isAdmin && goodsPerformerFeatureEnabled && isGoodsRowRequiringPerformer(row)
+                ? el("span", "Не распределён", "order-performer-unassigned")
+                : missingDash));
             tr.append(buildCell(col, index, perfContent, { hideEmptyOnMobile: !canEditField("performer") }));
           }
         } else if (col.key === "price") {
@@ -4334,11 +4352,28 @@ export function createOrderEditorController({
           tr.append(cell);
         }
       } else if (col.key === "performer") {
+        const formatGoodsPerfDisplay = (name, rowLike) => {
+          if (name) return name;
+          if (goodsPerformerRequired && isGoodsRowRequiringPerformer(rowLike)) {
+            return el("span", "Не распределён", "order-performer-unassigned");
+          }
+          return missingDash;
+        };
         if (pcInline) {
           const perfCell = buildCell(col, index, "");
           const paintPerf = () => {
             const curPatch = stagedCommittedUpdates.get(key) || null;
-            perfCell.textContent = curPatch ? (curPatch.performerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash);
+            if (panelItemType === "goods") {
+              const curName = curPatch ? (curPatch.performerName || "") : (row.performer || "");
+              const effRowLike = curPatch
+                ? { name: curPatch.name, quantity: curPatch.quantity, temporary: row.temporary, noWriteOff: curPatch.noWriteOff, noAccounting: curPatch.noAccounting }
+                : row;
+              const nodeOrText = formatGoodsPerfDisplay(curName, effRowLike);
+              if (typeof nodeOrText === "string") perfCell.textContent = nodeOrText;
+              else perfCell.replaceChildren(nodeOrText);
+            } else {
+              perfCell.textContent = curPatch ? (curPatch.performerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash);
+            }
           };
           paintPerf();
           if (canEditField("performer") && !isDeleting && performers.length > 0) {
@@ -4371,7 +4406,11 @@ export function createOrderEditorController({
           }, { panelItemType, fallbackName: effPerformerName });
           tr.append(buildCell(col, index, combo));
         } else {
-          const dispPerf = patch ? (effPerformerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash);
+          const dispPerf = panelItemType === "goods"
+            ? formatGoodsPerfDisplay(patch ? (effPerformerName || "") : (row.performer || ""), patch
+              ? { name: patch.name, quantity: patch.quantity, temporary: row.temporary, noWriteOff: patch.noWriteOff, noAccounting: patch.noAccounting }
+              : row)
+            : (patch ? (effPerformerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash));
           tr.append(buildCell(col, index, dispPerf));
         }
       } else if (col.key === "price") {
@@ -4916,6 +4955,19 @@ export function createOrderEditorController({
       }
     }
 
+    const headerPatchCheck = getHeaderChanges();
+    const isCancelling = typeof headerPatchCheck?.status === "string"
+      && headerPatchCheck.status.trim().toLocaleLowerCase("ru-RU").includes("отмен");
+    if (isAdmin && documentType === "workOrder" && post !== false && !isCancelling) {
+      const undistributed = getUndistributedGoods();
+      if (undistributed.length > 0) {
+        saveError = `Нельзя провести заказ-наряд: не распределены товары по механикам (${undistributed.length} шт.). Распределите их на вкладке «Нераспределённые» или нажмите «Записать» без проведения.`;
+        onUndistributedBlocked?.(undistributed.length);
+        notifySaveBar();
+        return false;
+      }
+    }
+
     saving = true;
     clearFeedback();
     notifySaveBar();
@@ -4990,7 +5042,7 @@ export function createOrderEditorController({
               quantity: patch.quantity,
               price: patch.price,
               ...goodsFlags,
-              ...(patch.itemType === "work" && canEditField("performer") && patch.performerId ? { performerId: patch.performerId } : {}),
+              ...(documentType === "workOrder" && canEditField("performer") && patch.performerId ? { performerId: patch.performerId } : {}),
               ...(patch.rowId ? { targetRowId: patch.rowId } : {}),
               ...(patch.lineNumber ? { targetLineNumber: patch.lineNumber } : {}),
             });
@@ -5075,7 +5127,7 @@ export function createOrderEditorController({
             ...(patch.changedProduct && patch.productId ? { productId: patch.productId } : {}),
             ...(Math.abs(patch.quantity - patch.origQuantity) >= 0.0001 ? { quantity: patch.quantity } : {}),
             ...(Math.abs(patch.price - patch.origPrice) >= 0.005 ? { price: patch.price } : {}),
-            ...(patch.itemType === "work" && (patch.performerId || "") !== (patch.origPerformerId || "")
+            ...(documentType === "workOrder" && (patch.performerId || "") !== (patch.origPerformerId || "")
               ? { performerId: patch.performerId || "" }
               : {}),
             ...(patch.noWriteOff !== patch.origNoWriteOff ? { noWriteOff: patch.noWriteOff } : {}),
@@ -5159,7 +5211,13 @@ export function createOrderEditorController({
           : payload.posted
             ? "Изменения сохранены, заказ проведён в 1С."
             : "Изменения сохранены.";
-        if (payload.details) taxSettings = payload.details;
+        if (payload.details) {
+          taxSettings = payload.details;
+          if (typeof payload.details.requireGoodsPerformer === "boolean") {
+            goodsPerformerFeatureEnabled = true;
+            goodsPerformerRequired = payload.details.requireGoodsPerformer;
+          }
+        }
         ok = true;
         saving = false;
         onSaved?.({
@@ -5311,6 +5369,143 @@ export function createOrderEditorController({
     return result;
   };
 
+  const isGoodsRowRequiringPerformer = (item) => {
+    if (documentType !== "workOrder" || !item) return false;
+    if (item.temporary || item.noWriteOff || item.noAccounting) return false;
+    if (!(Number(item.quantity) > 0)) return false;
+    const name = String(item.name || "").toLocaleLowerCase("ru-RU");
+    if (name.includes("временный товар")) return false;
+    return true;
+  };
+
+  const getUndistributedGoods = () => {
+    if (documentType !== "workOrder" || !isAdmin || !goodsPerformerFeatureEnabled) return [];
+    const list = [];
+    for (const row of stagedNewRows) {
+      if (row.itemType !== "goods") continue;
+      if (row.temporary || !row.productId) continue;
+      if (!isGoodsRowRequiringPerformer(row)) continue;
+      if (row.performerId) continue;
+      const qty = Number(row.quantity) || 0;
+      const price = Number(row.price) || 0;
+      list.push({
+        kind: "new",
+        key: row.localId,
+        localId: row.localId,
+        lineNumber: "Нов.",
+        name: row.name || row.query || "",
+        article: row.article || "",
+        quantity: qty,
+        price,
+        total: Math.round(price * qty * 100) / 100,
+        performerId: "",
+        performerName: "",
+      });
+    }
+    for (const draft of serverDrafts) {
+      if (draft.itemType === "work") continue;
+      const dec = adminDraftDecisions.get(draft.id);
+      if (!dec || dec.mode !== "approve") continue;
+      if ((draft.draftAction || "add") === "delete") continue;
+      const name = dec.linkedProduct?.name || draft.name || "";
+      const eff = { name, quantity: dec.quantity, noWriteOff: dec.noWriteOff, noAccounting: dec.noAccounting };
+      if (!isGoodsRowRequiringPerformer(eff)) continue;
+      if (dec.performerId) continue;
+      const qty = Number(dec.quantity) || 0;
+      const price = Number(dec.price) || 0;
+      list.push({
+        kind: "draft",
+        key: draft.id,
+        draftId: draft.id,
+        lineNumber: "Черн.",
+        name,
+        article: dec.linkedProduct?.article || draft.article || "",
+        quantity: qty,
+        price,
+        total: Math.round(price * qty * 100) / 100,
+        performerId: "",
+        performerName: "",
+      });
+    }
+    if (goodsPerformerRequired) {
+      const committed = getCommittedRows()?.goods || [];
+      for (let fullIndex = 0; fullIndex < committed.length; fullIndex += 1) {
+        const row = committed[fullIndex];
+        const key = committedRowKey("goods", row, fullIndex);
+        if (stagedCommittedDeletions.has(key)) continue;
+        const patch = stagedCommittedUpdates.get(key) || null;
+        const effName = patch ? patch.name : row.name;
+        const effArticle = patch ? patch.article : (row.article || "");
+        const effQty = patch ? patch.quantity : (Number(row.quantity) || 0);
+        const effPrice = patch ? patch.price : (Number(row.price) || 0);
+        const effNoWriteOff = patch ? patch.noWriteOff : Boolean(row.noWriteOff);
+        const effNoAccounting = patch ? patch.noAccounting : Boolean(row.noAccounting);
+        const effPerformerId = patch ? (patch.performerId || "") : (row.performerId || "");
+        const effPerformerName = patch ? (patch.performerName || "") : (row.performer || "");
+        if (!isGoodsRowRequiringPerformer({
+          name: effName,
+          quantity: effQty,
+          temporary: row.temporary,
+          noWriteOff: effNoWriteOff,
+          noAccounting: effNoAccounting,
+        })) continue;
+        if (effPerformerId || effPerformerName) continue;
+        list.push({
+          kind: "committed",
+          key,
+          row,
+          fullIndex,
+          lineNumber: row.lineNumber || (fullIndex + 1),
+          name: effName || "",
+          article: effArticle,
+          quantity: effQty,
+          price: effPrice,
+          total: patch ? Math.round(effPrice * effQty * 100) / 100 : (Number(row.total) || 0),
+          performerId: "",
+          performerName: "",
+        });
+      }
+    }
+    return list;
+  };
+
+  const assignPerformerToUndistributedRow = (entry, perfId, perfName, { silent = false } = {}) => {
+    if (!entry) return;
+    clearFeedback();
+    if (entry.kind === "new") {
+      const target = stagedNewRows.find((r) => r.localId === entry.localId);
+      if (target) {
+        target.performerId = perfId || "";
+        target.performerName = perfName || performerNameById(perfId) || "";
+      }
+    } else if (entry.kind === "draft") {
+      const draft = serverDrafts.find((d) => d.id === entry.draftId);
+      if (draft) {
+        const dec = ensureAdminDecision(draft);
+        dec.performerId = perfId || "";
+      }
+    } else if (entry.kind === "committed") {
+      const p = ensureCommittedPatch("goods", entry.row, entry.fullIndex, entry.key);
+      p.performerId = perfId || "";
+      p.performerName = perfName || performerNameById(perfId) || "";
+      pruneUnchangedCommittedPatch(entry.key);
+    }
+    if (!silent) notify();
+  };
+
+  const assignPerformerToAllUndistributed = (perfId, perfName) => {
+    if (!perfId) return 0;
+    const labelName = perfName || performerNameById(perfId) || "";
+    const items = getUndistributedGoods();
+    if (!items.length) return 0;
+    for (const item of items) {
+      assignPerformerToUndistributedRow(item, perfId, labelName, { silent: true });
+    }
+    clearFeedback();
+    notify();
+    return items.length;
+  };
+
   return {
     canEdit,
     isAdmin,
@@ -5321,6 +5516,12 @@ export function createOrderEditorController({
     headerChanged() { clearFeedback(); notifySaveBar(); },
     notifyBatteryChanged() { clearFeedback(); notifySaveBar(); },
     getEffectiveGoodsForBatteries,
+    isGoodsRowRequiringPerformer,
+    getUndistributedGoods,
+    assignPerformerToUndistributedRow,
+    assignPerformerToAllUndistributed,
+    getPerformers: () => performers,
+    buildPerformerCombobox,
     tabDraftCounts,
     hasEditableRows,
     hasGoodsDiscount,
