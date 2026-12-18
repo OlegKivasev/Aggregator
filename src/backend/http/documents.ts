@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
 import type { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
-import { NomenclatureError } from "../nomenclature/contract.ts";
+import { NomenclatureError, parseUuid } from "../nomenclature/contract.ts";
 import { documentInput } from "../repairs/documents.ts";
 import { normalizeRepairOwner } from "../repairs/repair-card.ts";
 import { defaultRepairStatusTargets } from "../repairs/repair-status-contract.ts";
@@ -198,4 +198,133 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
       else serveJson(response, 503, { message: "Не удалось получить подтверждение 1С. Обновите список перед повторной записью." });
     }
   } finally { response.removeListener("close", stop); }
+}
+
+const SAFE_INLINE_MIMES: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  txt: "text/plain; charset=utf-8",
+};
+
+function sanitizeHeaderFilename(rawName: string): { ascii: string; encoded: string } {
+  const cleaned = (rawName || "file")
+    .replace(/[\r\n\0-\x1f\x7f\\/"<>|:*?]/g, "_")
+    .trim() || "file";
+  const ascii = cleaned.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'") || "file";
+  const encoded = encodeURIComponent(cleaned).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+  return { ascii, encoded };
+}
+
+function escapeErrorHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function sendFileError(request: IncomingMessage, response: ServerResponse, statusCode: number, message: string): void {
+  if (response.destroyed) return;
+  const accept = String(request.headers.accept ?? "");
+  if (accept.includes("text/html")) {
+    const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Ошибка открытия файла</title>`
+      + `<style>body{font-family:system-ui,-apple-system,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f8fafc;color:#0f172a}`
+      + `.box{max-width:460px;padding:24px 28px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;box-shadow:0 4px 16px rgba(15,23,42,.06)}`
+      + `h1{margin:0 0 10px;font-size:18px;color:#b91c1c}p{margin:0;line-height:1.5;color:#334155}</style></head>`
+      + `<body><div class="box"><h1>Не удалось открыть файл</h1><p>${escapeErrorHtml(message)}</p></div></body></html>`;
+    response.writeHead(statusCode, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+    });
+    response.end(html);
+    return;
+  }
+  serveJson(response, statusCode, { message });
+}
+
+export async function serveReceiptFileDownload(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  service: NomenclatureService,
+  readUser?: () => AuthenticatedUser | null | undefined,
+): Promise<boolean> {
+  const match = /^\/api\/purchasing\/receipts\/([^/]+)\/files\/([^/]+)$/.exec(url.pathname);
+  if (!match) return false;
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  response.once("close", stop);
+  try {
+    if (request.method !== "GET") {
+      sendFileError(request, response, 405, "Метод не поддерживается.");
+      return true;
+    }
+    const checkUser = () => {
+      const user = readUser?.();
+      if (readUser && (!user || (!user.isAdmin && !user.permissions.includes("purchasing")))) {
+        throw new RequestBodyError(403, "Нет права на просмотр файлов приходной накладной.");
+      }
+      return user;
+    };
+    const user = checkUser();
+    const documentId = parseUuid(decodeURIComponent(match[1]));
+    const fileId = parseUuid(decodeURIComponent(match[2]));
+    const forceDownload = url.searchParams.get("download") === "1";
+
+    const result = await service.loadOrderEdit({
+      action: "documents",
+      operation: "receiptFileDownload",
+      documentId,
+      fileId,
+      actionId: randomUUID(),
+      userId: user?.oneCUser?.id ?? "",
+      userName: user?.oneCUser?.name ?? "",
+    }, controller.signal);
+    if (response.destroyed) return true;
+    checkUser();
+    if (result.view !== "documents" || result.operation !== "receiptFileDownload") {
+      throw new RequestBodyError(503, "Получен некорректный ответ от 1С.");
+    }
+    if ("error" in result && result.error) {
+      sendFileError(request, response, 409, result.error);
+      return true;
+    }
+    if (!("file" in result) || !result.file) {
+      sendFileError(request, response, 404, "Прикреплённый файл не найден.");
+      return true;
+    }
+    const { file } = result;
+    const ext = String(file.extension || "").trim().toLowerCase().replace(/^\.+/, "");
+    const safeInlineMime = SAFE_INLINE_MIMES[ext];
+    const dispositionType = !forceDownload && safeInlineMime ? "inline" : "attachment";
+    const contentType = dispositionType === "inline" && safeInlineMime ? safeInlineMime : "application/octet-stream";
+    const buf = Buffer.from(file.dataBase64, "base64");
+    const { ascii, encoded } = sanitizeHeaderFilename(file.fileName || file.name || "file");
+
+    response.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": String(buf.length),
+      "Content-Disposition": `${dispositionType}; filename="${ascii}"; filename*=UTF-8''${encoded}`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    response.end(buf);
+    return true;
+  } catch (error) {
+    if (!response.destroyed) {
+      if (error instanceof RequestBodyError || error instanceof NomenclatureError) {
+        sendFileError(request, response, error.statusCode, error.message);
+      } else {
+        sendFileError(request, response, 503, "Не удалось получить файл из 1С. Попробуйте ещё раз.");
+      }
+    }
+    return true;
+  } finally {
+    response.removeListener("close", stop);
+  }
 }

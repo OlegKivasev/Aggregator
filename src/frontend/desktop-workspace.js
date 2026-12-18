@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-11";
+} from "./repair-order-view.js?v=dg-ro-12";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -30,7 +30,7 @@ import {
   getDesktopSupplierOrders,
   mountDesktopSupplierOrderInto,
   unmountDesktopSupplierOrderSplit,
-} from "./supplier-orders-ui.js?v=dg-supplier-12";
+} from "./supplier-orders-ui.js?v=dg-supplier-13";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
@@ -4419,20 +4419,27 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         splitState = null;
         clearSplitPaneAttributes();
       }
-      if (activeMode && activeView === "card") {
-        suspendActiveDesktopProductCard();
-      }
-      if (activeMode && activeView === "order") {
-        suspendActiveDesktopRepairOrder();
-      }
+      const wasCard = activeView === "card";
+      const wasOrder = activeView === "order";
+      const wasPayment = activeView === "payment";
       activeFunctionKey = effectiveName;
       lastFunctionKey = effectiveName;
       activeView = "function";
       activeCardKey = null;
       activeOrderKey = null;
+      activePaymentKey = null;
       homeView.hidden = true;
       productCardHost.hidden = true;
       orderHost.hidden = true;
+      paymentHost.hidden = true;
+      if (activeMode) {
+        if (wasCard) suspendActiveDesktopProductCard();
+        if (wasOrder) suspendActiveDesktopRepairOrder();
+        if (wasPayment) suspendActiveDesktopPaymentDoc();
+      }
+      const targetMeta = FUNCTION_META[baseFunctionKey(effectiveName)];
+      const targetSection = targetMeta?.sectionId ? document.getElementById(targetMeta.sectionId) : null;
+      if (targetSection) targetSection.hidden = false;
       if (!openFunctions.includes(effectiveName) && isFunctionAllowed(effectiveName)) {
         openFunctions.push(effectiveName);
       }

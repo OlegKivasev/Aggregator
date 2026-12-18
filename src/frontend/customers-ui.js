@@ -7,7 +7,7 @@ import {
 } from "./customer-history-view.js?v=customers-4";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
-import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-6";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-7";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -755,6 +755,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
           customer: payload.customer,
           contracts: Array.isArray(payload.contracts) ? payload.contracts : [],
           returnLabel: returnRepairBtn.hidden ? "" : returnRepairBtn.textContent,
+          preserveHistoryLoadingBanner: mode === "history" && !currentHistoryData,
         });
       }
       if (mode === "history") renderHistoryHeader();
@@ -775,6 +776,16 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     historyPanel.reset();
     renderHistoryHeader();
     syncMode();
+    if (isDesktopListMode()) {
+      pcCard?.prepareOpen({
+        tab: "history",
+        customerId: currentCustomerId,
+        customerName: currentCard?.customer?.name || currentCustomerFallbackName || "",
+        contractId: currentContractId,
+        contractName: currentContractFallbackName,
+        returnLabel: returnRepairBtn.hidden ? "" : returnRepairBtn.textContent,
+      });
+    }
     void loadHistory(currentCustomerId, currentContractId, "", { resetTab: true, resetSearch: true });
   };
 
@@ -797,6 +808,14 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
     historyPanel.reset();
     syncMode();
+    if (isDesktopListMode()) {
+      pcCard?.prepareOpen({
+        tab: "main",
+        customerId,
+        customerName: fallbackName || "",
+        returnLabel: returnRepairBtn.hidden ? "" : returnRepairBtn.textContent,
+      });
+    }
     // Load ONLY the customer card & contracts list — Goods & Works open in their own separate form.
     void loadCard(customerId);
   };
@@ -818,6 +837,16 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     historyPanel.reset();
     renderHistoryHeader();
     syncMode();
+    if (isDesktopListMode()) {
+      pcCard?.prepareOpen({
+        tab: "history",
+        customerId,
+        customerName: customerName || "",
+        contractId: currentContractId,
+        contractName: currentContractFallbackName,
+        returnLabel: returnRepairBtn.hidden ? "" : returnRepairBtn.textContent,
+      });
+    }
     // Load history immediately and prefetch card in parallel so «← К покупателю» is instant.
     void loadHistory(customerId, currentContractId, "", { resetTab: true, resetSearch: true });
     void loadCard(customerId);

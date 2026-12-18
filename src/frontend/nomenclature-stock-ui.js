@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
-import { createStockTable } from "./nomenclature-stock-table.js?v=dw-split-5";
+import { createStockTable } from "./nomenclature-stock-table.js?v=dw-split-6";
 import { createListNavCluster, createMoreMenuButton } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
@@ -238,6 +238,7 @@ export function bootstrapNomenclatureStock() {
   let active = false;
   let loaded = false;
   let savedScrollY = 0;
+  let pendingRestoreScrollTop = null;
   let controller;
   let generation = 0;
   let query = "";
@@ -470,6 +471,17 @@ export function bootstrapNomenclatureStock() {
       table.hidden = false;
       table.querySelector("table").setAttribute("aria-rowcount", value.hasMore ? "-1" : String(total + 1));
       renderer.append(value.products);
+      if (first && pendingRestoreScrollTop !== null) {
+        const targetTop = pendingRestoreScrollTop;
+        pendingRestoreScrollTop = null;
+        requestAnimationFrame(() => {
+          if (attempt !== generation || !active || document.hidden) return;
+          const splitPane = table.closest("[data-dw-pane]");
+          if (splitPane) splitPane.scrollTop = targetTop;
+          else window.scrollTo(0, targetTop);
+          renderer.sync();
+        });
+      }
       status.textContent = total ? "" : "Товары не найдены.";
       status.dataset.tone = "notice";
       progress.textContent = "";
@@ -497,7 +509,7 @@ export function bootstrapNomenclatureStock() {
       }
     }
   };
-  const restart = () => {
+  const restart = ({ preserveScrollTop = null } = {}) => {
     const today = stockDay.format(new Date());
     if (!defaultDay || receipts.from.value === defaultDay && receipts.to.value === defaultDay) {
       receipts.from.value = today;
@@ -518,7 +530,9 @@ export function bootstrapNomenclatureStock() {
       selectedPrice() ? priceType.selectedOptions[0]?.textContent : "",
     ].filter(Boolean).join(" · ");
     requestNavigation = !navigationLoaded;
-    loaded = false; savedScrollY = 0;
+    loaded = false;
+    savedScrollY = preserveScrollTop !== null ? preserveScrollTop : 0;
+    pendingRestoreScrollTop = preserveScrollTop;
     stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount(), showPurchaseRecommendation(), currentOilHighlightKeys(query)); identities.clear(); cursors.clear();
     total = 0; nextCursor = null; blocked = false; table.hidden = !active;
     progress.textContent = "";
@@ -712,14 +726,32 @@ export function bootstrapNomenclatureStock() {
     }
   });
   window.addEventListener("pagehide", stop);
+  const reloadPreservingScroll = () => {
+    const splitPane = table.closest("[data-dw-pane]");
+    const currentTop = splitPane ? splitPane.scrollTop : window.scrollY;
+    query = normalize(input.value);
+    restart({ preserveScrollTop: currentTop });
+  };
   document.addEventListener("aggregator-replacements-changed", () => {
     if (active && loaded && !document.hidden) {
-      query = normalize(input.value);
-      restart();
+      reloadPreservingScroll();
     } else if (!active) {
       loaded = false;
     }
   });
+  const handleExternalStockOrOrderChange = (event) => {
+    const detail = event?.detail || {};
+    if (detail.productId && detail.posted && Number.isFinite(detail.quantity) && detail.quantity > 0) {
+      renderer.applyIncomingDelta?.(detail.productId, detail.quantity);
+    }
+    if (active && loaded && !document.hidden) {
+      reloadPreservingScroll();
+    } else {
+      loaded = false;
+    }
+  };
+  window.addEventListener("aggregator-supplier-orders-changed", handleExternalStockOrOrderChange);
+  window.addEventListener("aggregator-nomenclature-stock-changed", handleExternalStockOrOrderChange);
   return {
     clear,
     restoreSearchAfterScan(previousValue) {

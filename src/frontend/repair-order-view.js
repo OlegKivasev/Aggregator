@@ -683,8 +683,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             ? { type: "archiveOrder", documentId: card.documentId, number: card.number, documentType: current?.documentType || "workOrder" }
             : { type: "activeRepair", documentId: card.documentId, number: card.number },
         };
-        if (dialog.classList.contains("repair-order--workspace-tab")) suspendActiveForTabSwitch();
-        else close();
+        if (!dialog.classList.contains("repair-order--workspace-tab")) close();
         onOpenCustomerHistory(target);
         return;
       }
@@ -828,7 +827,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       variant: "ghost",
       title: "Вернуться к списку заказ-нарядов (вкладка останется открытой)",
       onClick: () => {
-        suspendActiveForTabSwitch();
         document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "repairs" } }));
       },
     });
@@ -1005,7 +1003,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           if (!customerId) return;
           if (view.canOpenCustomers && typeof onOpenCustomerHistory === "function") {
             const isArch = Boolean(view.isArchive || isArchivedStatus(card.status));
-            suspendActiveForTabSwitch();
             onOpenCustomerHistory({
               customerId,
               contractId: scope === "contract" && hasContract ? contractId : "",
@@ -1437,7 +1434,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           label: "Найти в Проценке",
           icon: ICONS.search,
           run: () => {
-            suspendActiveForTabSwitch();
+            if (!dialog.classList.contains("repair-order--workspace-tab")) close();
             productPricing.open(row.article);
           },
         });

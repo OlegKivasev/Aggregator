@@ -21,17 +21,21 @@ function formatDate(date) {
   return date ? date.slice(0, 10).split("-").reverse().join(".") : "—";
 }
 
-let sharedAddOrderOpener = null;
+let sharedAddOrderController = null;
 
 export function openAddToSupplierOrderDialog(product, options = {}) {
-  if (!sharedAddOrderOpener) {
-    const controller = createNomenclatureAddOrder({});
-    sharedAddOrderOpener = controller.openDialog;
+  if (!sharedAddOrderController) {
+    sharedAddOrderController = createNomenclatureAddOrder({});
   }
-  sharedAddOrderOpener?.(product, options);
+  sharedAddOrderController?.openDialog?.(product, options);
 }
 
-export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onMergeProducts, canCheckStockAnalogs, onCheckStockAnalogs } = {}) {
+export function createNomenclatureAddOrder(callbacks = {}) {
+  if (sharedAddOrderController && sharedAddOrderController._isBound) {
+    sharedAddOrderController._mergeCallbacks(callbacks);
+    return sharedAddOrderController;
+  }
+  let { onAdded, onMakeInterchangeable, onMergeProducts, canCheckStockAnalogs, onCheckStockAnalogs } = callbacks;
   const menu = document.getElementById("nomenclature-context-menu");
   const menuButton = document.getElementById("nomenclature-context-add-order");
   const checkAnalogsMenuButton = document.getElementById("nomenclature-context-check-analogs");
@@ -235,10 +239,12 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
   };
 
   let activeOnAdded = null;
+  let activeSource = "nomenclature-add-order";
 
   const openDialog = (product, options = {}) => {
     dialogProduct = product;
     activeOnAdded = typeof options?.onAdded === "function" ? options.onAdded : null;
+    activeSource = typeof options?.source === "string" && options.source ? options.source : "nomenclature-add-order";
     selectedOrderId = "";
     orders = [];
     nextCursor = null;
@@ -377,16 +383,28 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось добавить товар в заказ поставщику.");
       }
       const addedProduct = dialogProduct;
+      const targetOrderId = payload.orderId || selectedOrderId;
+      const addedQty = payload.quantity ?? quantity;
       const number = payload.orderNumber ? `№ ${payload.orderNumber}` : "";
-      const qtyText = quantityFormat.format(payload.quantity ?? quantity);
+      const qtyText = quantityFormat.format(addedQty);
       const notice = payload.warning
         ? `Товар добавлен в заказ ${number} (${qtyText} шт.), но сохранён без проведения: ${payload.warning}`
         : `Товар добавлен в заказ поставщику ${number} (${qtyText} шт.).`;
+      const eventSource = activeSource;
       dialog.close();
       showToast(notice, Boolean(payload.warning));
       activeOnAdded?.(addedProduct, payload);
       activeOnAdded = null;
       onAdded?.(addedProduct, payload);
+      window.dispatchEvent(new CustomEvent("aggregator-supplier-orders-changed", {
+        detail: {
+          source: eventSource,
+          orderId: targetOrderId,
+          productId: addedProduct.id,
+          quantity: addedQty,
+          posted: Boolean(payload.posted),
+        },
+      }));
     } catch (error) {
       status.textContent = error?.name === "TimeoutError"
         ? "1С не ответила вовремя. Проверьте заказ в 1С перед повтором."
@@ -405,6 +423,19 @@ export function createNomenclatureAddOrder({ onAdded, onMakeInterchangeable, onM
     }
   });
 
-  if (!sharedAddOrderOpener) sharedAddOrderOpener = openDialog;
-  return { openMenu, closeMenu, openDialog };
+  const controller = {
+    _isBound: true,
+    _mergeCallbacks(next = {}) {
+      if (typeof next.onAdded === "function") onAdded = next.onAdded;
+      if (typeof next.onMakeInterchangeable === "function") onMakeInterchangeable = next.onMakeInterchangeable;
+      if (typeof next.onMergeProducts === "function") onMergeProducts = next.onMergeProducts;
+      if (typeof next.canCheckStockAnalogs === "function") canCheckStockAnalogs = next.canCheckStockAnalogs;
+      if (typeof next.onCheckStockAnalogs === "function") onCheckStockAnalogs = next.onCheckStockAnalogs;
+    },
+    openMenu,
+    closeMenu,
+    openDialog,
+  };
+  sharedAddOrderController = controller;
+  return controller;
 }

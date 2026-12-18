@@ -1365,6 +1365,9 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
 }
 
 /* --- Receipt Document Editor (1C Header + Work-Order-Style Goods Section) --- */
+.dg-doc-body[hidden] {
+  display: none !important;
+}
 .dg-doc-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -8487,4 +8490,130 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
   border-top: 1px solid var(--dg-cell-rule);
   background: var(--dg-rail-bg);
 }
+
+/* Receipt Document Form Navigation Strip ("Основное" / "Файлы") & Attached Files Pane */
+.dg-receipt-nav-bar {
+  display: flex;
+  align-items: center;
+  padding: 6px 14px 0;
+  background: var(--dg-chrome);
+  border-bottom: 1px solid var(--dg-rule);
+  flex: 0 0 auto;
+}
+.dg-receipt-nav-bar .dg-tabs {
+  border-bottom: 0;
+  padding: 0;
+  background: transparent;
+}
+.dg-receipt-files-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  background: var(--dg-canvas);
+}
+.dg-receipt-files-pane[hidden] {
+  display: none !important;
+}
+.dg-receipt-files-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px 14px 0;
+}
+.dg-receipt-files-head {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--dg-ink);
+  margin: 0 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-receipt-files-scroll {
+  flex: 1 1 auto;
+  min-height: min(320px, 44dvh);
+}
+.dg-receipt-files-table-host {
+  min-width: 0;
+}
+.dg-file-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: var(--dg-chrome-strong, #e2e8f0);
+  color: var(--dg-ink-secondary, #334155);
+}
+.dg-file-ext-badge.is-pdf {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.dg-file-ext-badge.is-img {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.dg-file-ext-badge.is-sheet {
+  background: #dcfce7;
+  color: #15803d;
+}
+.dg-file-ext-badge.is-doc {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.dg-file-ext-badge.is-arc {
+  background: #fef3c7;
+  color: #b45309;
+}
+.dg-file-ext-badge.is-xml {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+.dg-file-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.dg-file-open-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--dg-link, #0666d6);
+  cursor: pointer;
+  text-align: left;
+}
+.dg-file-open-link:hover {
+  text-decoration: underline;
+}
+.dg-file-name-ext {
+  color: var(--dg-ink-muted, #64748b);
+  font-size: 12px;
+}
+.dg-file-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--dg-ink-secondary, #64748b);
+}
+.dg-file-actions-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dg-file-dl-btn {
+  padding: 3px 6px;
+}
+
 
