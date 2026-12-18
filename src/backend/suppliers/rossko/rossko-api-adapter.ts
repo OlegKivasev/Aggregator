@@ -17,7 +17,7 @@ import type { SupplierAdapter } from "../supplier-adapter.ts";
 import { attachPurchaseReference } from "../../purchasing/purchase-offer.ts";
 import type { CheckoutDetails, OrderGroupResult, RosskoOrderChoices, RosskoOrderReceipt } from "../../purchasing/order-contract.ts";
 import type { PurchaseLine } from "../../purchasing/purchase-offer.ts";
-import type { OrderFulfillment, OrderHistory } from "../../purchasing/order-history-contract.ts";
+import type { OrderFulfillment, OrderHistory, OrderHistoryItem, OrderHistoryOrder } from "../../purchasing/order-history-contract.ts";
 import { finishOrderHistory, historyDate, historyNumber, historyText } from "../../purchasing/order-history-values.ts";
 
 export { parseRosskoXml };
@@ -104,7 +104,9 @@ function findDescendant(element: XmlElement, name: string): XmlElement | null {
 function parseSuccess(result: XmlElement): boolean {
   const success = elementText(result, "success");
   if (!success || !/^(?:true|false)$/i.test(success)) {
-    throw new SupplierIntegrationError("Rossko API response does not contain a valid success flag");
+    throw new SupplierIntegrationError("Rossko API response does not contain a valid success flag", {
+      diagnosticCode: "invalid_success",
+    });
   }
   return success.toLowerCase() === "true";
 }
@@ -356,50 +358,168 @@ export function parseRosskoOrdersDetails(xml: string, result: OrderGroupResult, 
   }
 }
 
-export function parseRosskoOrderHistory(xml: string, fullPeriod = false): OrderHistory {
-  const root = findDescendant(parseRosskoXml(xml), "OrdersResult");
-  if (!root) throw new SupplierIntegrationError("Rossko order history is missing");
+function rosskoHistoryDate(value: string | null): string | null {
+  return historyDate(value, "russian") ?? historyDate(value, "iso");
+}
+
+function isRosskoAuthMessage(message: string | null): boolean {
+  return message !== null && /(?:неверный\s+key1|invalid\s+key)/iu.test(message);
+}
+
+function rosskoHistoryErrorReason(error: SupplierIntegrationError): { code: string; label: string } {
+  if (error.publicMessage) return { code: error.diagnosticCode ?? "unknown", label: error.publicMessage };
+  const code = error.diagnosticCode ?? "unknown";
+  if (code === "content_type") return { code, label: "получен ответ неподдерживаемого типа" };
+  if (code === "response_too_large") return { code, label: "ответ Rossko превысил допустимый размер" };
+  if (code === "empty_response") return { code, label: "сервер Rossko вернул пустой ответ" };
+  if (code === "network") return { code, label: "сетевая ошибка при запросе к серверу Rossko" };
+  if (code === "invalid_success") return { code, label: "некорректный флаг success в ответе" };
+  const httpMatch = /^http_(\d{3})$/.exec(code);
+  if (httpMatch) return { code, label: `сервер Rossko вернул HTTP ${httpMatch[1]}` };
+  return { code, label: "не удалось обработать ответ API" };
+}
+
+export function parseRosskoOrderHistory(xml: string, fullPeriod = false, forceLimited = false): OrderHistory {
+  let document: XmlElement;
+  try {
+    document = parseRosskoXml(xml);
+  } catch (error) {
+    if (error instanceof SupplierIntegrationError) {
+      throw new SupplierIntegrationError(error.message, {
+        cause: error,
+        diagnosticCode: "xml",
+        publicMessage: "повреждённый XML в ответе",
+      });
+    }
+    throw error;
+  }
+  if (findDescendant(document, "Fault")) {
+    throw new SupplierIntegrationError("Rossko API returned a SOAP fault", {
+      diagnosticCode: "soap_fault",
+      publicMessage: "Rossko вернул SOAP Fault",
+    });
+  }
+  const root = findDescendant(document, "OrdersResult");
+  if (!root) {
+    throw new SupplierIntegrationError("Rossko order history is missing", {
+      diagnosticCode: "missing_result",
+      publicMessage: "в ответе отсутствует OrdersResult",
+    });
+  }
   const list = child(root, "OrdersList");
   const rows = list ? children(list, "Order") : [];
   if (!parseSuccess(root)) {
-    if (!rows.length && isRosskoNotFoundMessage(elementText(root, "message"))) return { orders: [], limited: false };
-    throw new SupplierIntegrationError("Rossko order history request was unsuccessful");
+    const message = elementText(root, "message");
+    if (!rows.length && isRosskoNotFoundMessage(message)) return { orders: [], limited: false };
+    if (isRosskoAuthMessage(message)) throw new SupplierAuthError("Rossko API rejected KEY1 or KEY2");
+    throw new SupplierIntegrationError("Rossko order history request was unsuccessful", {
+      diagnosticCode: "unsuccessful",
+      publicMessage: "Rossko отклонил запрос истории заказов",
+    });
   }
-  const orders = rows.map((row) => {
+  const orders: OrderHistoryOrder[] = [];
+  for (const row of rows) {
+    if (row.nil) continue;
     const number = elementText(row, "id");
-    const parts = child(row, "parts");
-    if (!number || !/^[1-9]\d{0,19}$/.test(number) || !parts || !children(parts, "part").length) {
-      throw new SupplierIntegrationError("Rossko history order is incomplete");
+    if (!number || !/^[1-9]\d{0,19}$/.test(number)) {
+      throw new SupplierIntegrationError("Rossko history order is incomplete", {
+        diagnosticCode: "invalid_order_id",
+        publicMessage: "пустой или некорректный номер заказа (id)",
+      });
     }
-    const receipt = rosskoReceiptDetails(row);
-    return { number, date: historyDate(elementText(row, "created_date"), "russian"),
-      ...(Object.keys(receipt).length ? { receipt } : {}), items: children(parts, "part").map((item) => {
-      const article = historyText(elementText(item, "partnumber"), 128);
+    const parts = child(row, "parts");
+    const partRows = parts ? children(parts, "part").filter((item) => !item.nil) : [];
+    if (!partRows.length) continue;
+    const items: OrderHistoryItem[] = [];
+    for (const item of partRows) {
+      const rawArticle = elementText(item, "partnumber");
+      if (rawArticle && rawArticle.length > 200) {
+        throw new SupplierIntegrationError("Rossko history item is incomplete", {
+          diagnosticCode: "invalid_partnumber",
+          publicMessage: "слишком длинный артикул (partnumber)",
+        });
+      }
+      const article = rawArticle ? (historyText(rawArticle, 200) ?? "") : "";
       const quantity = historyNumber(elementText(item, "count"));
-      if (!article || quantity === null || quantity <= 0) throw new SupplierIntegrationError("Rossko history item is incomplete");
+      if (quantity === null) {
+        throw new SupplierIntegrationError("Rossko history item is incomplete", {
+          diagnosticCode: "invalid_count",
+          publicMessage: "некорректное количество товара в заказе (count)",
+        });
+      }
+      if (quantity === 0) continue;
       const code = parseNonNegativeInteger(elementText(item, "status"));
       const total = historyNumber(elementText(item, "total_price"));
-      return { article, brand: historyText(elementText(item, "brand"), 200), title: historyText(elementText(item, "name")), quantity,
-        price: historyNumber(elementText(item, "price")), status: code === null ? null : orderStatuses[code] ?? `Код статуса: ${code}`,
+      items.push({
+        article,
+        brand: historyText(elementText(item, "brand"), 200),
+        title: historyText(elementText(item, "name")),
+        quantity,
+        price: historyNumber(elementText(item, "price")),
+        status: code === null ? null : orderStatuses[code] ?? `Код статуса: ${code}`,
         ...(total === null ? {} : { receipt: { total } }),
         fulfillment: code === null ? "unknown" : historyFulfillment[code] ?? "unknown",
-        expectedDate: historyDate(elementText(row, "delivery_date"), "russian"), guaranteedDate: null,
-        warehouse: historyText(elementText(row, "stock_address"), 200) };
-    }) };
-  });
-  const limited = rows.length >= 500;
+        expectedDate: rosskoHistoryDate(elementText(row, "delivery_date")),
+        guaranteedDate: null,
+        warehouse: historyText(elementText(row, "stock_address"), 200),
+      });
+    }
+    if (!items.length) continue;
+    const receipt = rosskoReceiptDetails(row);
+    orders.push({
+      number,
+      date: rosskoHistoryDate(elementText(row, "created_date")),
+      ...(Object.keys(receipt).length ? { receipt } : {}),
+      items,
+    });
+  }
+  const limited = forceLimited || rows.length >= 500;
   return fullPeriod ? { orders, limited } : finishOrderHistory(orders, limited);
 }
 
 export async function listRosskoOrderHistory(credentials: RosskoApiCredentials, signal: AbortSignal,
   period?: { from: string; to: string }): Promise<OrderHistory> {
-  const envelope = `<?xml version="1.0" encoding="UTF-8"?>`
+  const buildEnvelope = (limit: number) => `<?xml version="1.0" encoding="UTF-8"?>`
     + `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ros="${rosskoApiOrigin}/">`
     + `<soapenv:Body><ros:GetOrders><ros:KEY1>${escapeXml(credentials.key1)}</ros:KEY1><ros:KEY2>${escapeXml(credentials.key2)}</ros:KEY2>`
-    + `<ros:limit>500</ros:limit>`
+    + `<ros:limit>${limit}</ros:limit>`
     + (period ? `<ros:start_date>${escapeXml(period.from)}</ros:start_date><ros:end_date>${escapeXml(period.to)}</ros:end_date>` : "")
     + `</ros:GetOrders></soapenv:Body></soapenv:Envelope>`;
-  return parseRosskoOrderHistory(await callRosskoApi("GetOrders", {}, signal, envelope), Boolean(period));
+  const requestWithLimit = async (limit: number): Promise<OrderHistory> => parseRosskoOrderHistory(
+    await callRosskoApi("GetOrders", {}, signal, buildEnvelope(limit)),
+    Boolean(period),
+    limit < 500,
+  );
+  try {
+    try {
+      return await requestWithLimit(500);
+    } catch (error) {
+      if (period || !(error instanceof SupplierIntegrationError)) throw error;
+      if (error.diagnosticCode === "response_too_large") {
+        for (const fallbackLimit of [150, 50]) {
+          try {
+            return await requestWithLimit(fallbackLimit);
+          } catch (fallbackError) {
+            if (!(fallbackError instanceof SupplierIntegrationError) || fallbackError.diagnosticCode !== "response_too_large" || fallbackLimit === 50) {
+              throw fallbackError;
+            }
+          }
+        }
+      }
+      if (error.diagnosticCode === "http_500") {
+        return await requestWithLimit(100);
+      }
+      throw error;
+    }
+  } catch (error) {
+    if (!(error instanceof SupplierIntegrationError)) throw error;
+    const { code, label } = rosskoHistoryErrorReason(error);
+    throw new SupplierIntegrationError("Rossko order history failed", {
+      cause: error,
+      diagnosticCode: `rossko_history_${code}`,
+      publicMessage: `Ошибка GetOrders — ${label}.`,
+    });
+  }
 }
 
 export async function placeRosskoOrder(lines: PurchaseLine[], credentials: RosskoApiCredentials, details: CheckoutDetails,
@@ -467,7 +587,7 @@ function parseRosskoPart(part: XmlElement, includeNestedCrosses: boolean): Rossk
 }
 
 function isRosskoNotFoundMessage(message: string | null): boolean {
-  return message !== null && /^ничего\s+не\s+найдено$/iu.test(message);
+  return message !== null && /^(?:ничего\s+не\s+найдено|заказы\s+не\s+найдены)\.?$/iu.test(message);
 }
 
 export function parseRosskoSearchParts(xml: string, includeCrosses = true): RosskoPart[] {
@@ -586,16 +706,16 @@ function isXmlContentType(value: string | null): boolean {
 async function readBoundedXmlResponse(response: Response): Promise<string> {
   if (!isXmlContentType(response.headers.get("content-type"))) {
     await response.body?.cancel().catch(() => undefined);
-    throw new SupplierIntegrationError("Rossko API returned an unexpected content type");
+    throw new SupplierIntegrationError("Rossko API returned an unexpected content type", { diagnosticCode: "content_type" });
   }
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > supplierMaxResponseBytes) {
     await response.body?.cancel().catch(() => undefined);
-    throw new SupplierIntegrationError("Rossko API response is too large");
+    throw new SupplierIntegrationError("Rossko API response is too large", { diagnosticCode: "response_too_large" });
   }
   const reader = response.body?.getReader();
   if (!reader) {
-    throw new SupplierIntegrationError("Rossko API returned an empty response");
+    throw new SupplierIntegrationError("Rossko API returned an empty response", { diagnosticCode: "empty_response" });
   }
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
@@ -608,7 +728,7 @@ async function readBoundedXmlResponse(response: Response): Promise<string> {
       totalBytes += value.byteLength;
       if (totalBytes > supplierMaxResponseBytes) {
         await reader.cancel();
-        throw new SupplierIntegrationError("Rossko API response is too large");
+        throw new SupplierIntegrationError("Rossko API response is too large", { diagnosticCode: "response_too_large" });
       }
       chunks.push(value);
     }
@@ -643,7 +763,7 @@ async function callRosskoApi(
       if (bounded.signal.aborted) {
         throw bounded.signal.reason;
       }
-      throw new SupplierIntegrationError("Rossko API request failed", { cause: error });
+      throw new SupplierIntegrationError("Rossko API request failed", { cause: error, diagnosticCode: "network" });
     }
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel().catch(() => undefined);
@@ -651,7 +771,9 @@ async function callRosskoApi(
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      throw new SupplierIntegrationError(`Rossko API returned HTTP ${response.status}`);
+      throw new SupplierIntegrationError(`Rossko API returned HTTP ${response.status}`, {
+        diagnosticCode: `http_${response.status}`,
+      });
     }
     return await readBoundedXmlResponse(response);
   } catch (error) {

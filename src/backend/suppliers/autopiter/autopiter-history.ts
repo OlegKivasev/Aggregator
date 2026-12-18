@@ -24,7 +24,6 @@ const text = (element: XmlElement, key: string, max = 500): string | null => {
   return historyText(item?.text, max);
 };
 const integerErrors = {
-  OrderNumber: ["invalid_order_number", "пустой или некорректный номер счёта (OrderNumber)"],
   Quantity: ["invalid_invoice_quantity", "некорректное количество товаров в счёте (Quantity)"],
   OrderCount: ["invalid_order_count", "некорректное заказанное количество (OrderCount)"],
   GetCount: ["invalid_get_count", "некорректное выданное количество (GetCount)"],
@@ -53,6 +52,23 @@ function positionFingerprint(row: XmlElement): string {
   return JSON.stringify(row, (key, value: unknown) => key === "text" && typeof value === "string" ? value.trim() : value);
 }
 
+const INT64_MIN = -9223372036854775808n;
+const INT64_MAX = 9223372036854775807n;
+
+function parseAutopiterOrderNumber(rawOrderNumber: string | null): string | null {
+  if (rawOrderNumber === null || !/^-?\d{1,19}$/.test(rawOrderNumber)) {
+    return invalid("invalid_order_number", "пустой или некорректный номер счёта (OrderNumber)");
+  }
+  const value = BigInt(rawOrderNumber);
+  if (value < INT64_MIN || value > INT64_MAX) {
+    return invalid("invalid_order_number", "пустой или некорректный номер счёта (OrderNumber)");
+  }
+  // Autopiter may return 0 or a temporary negative OrderNumber for unnumbered, draft or return entries.
+  // The details method GetFullInvoiceOrder requires a concrete positive invoice number.
+  if (value <= 0n) return null;
+  return value.toString();
+}
+
 export function parseAutopiterInvoices(rows: XmlElement[]): AutopiterInvoice[] {
   const invoices = new Map<string, AutopiterInvoice>();
   for (const row of rows) {
@@ -61,12 +77,12 @@ export function parseAutopiterInvoices(rows: XmlElement[]): AutopiterInvoice[] {
     const orderNumber = child(row, "OrderNumber");
     if (!orderNumber) return invalid("missing_order_number", "у счёта отсутствует поле OrderNumber");
     if (orderNumber.children.length) return invalid("nested_field", "поле OrderNumber содержит вложенные элементы вместо номера счёта");
-    // The list schema permits a null OrderNumber. The details method requires a concrete invoice number.
-    const number = emptyNil(orderNumber, "OrderNumber") ? null : String(integer(historyText(orderNumber.text), "OrderNumber", 1, 2147483647));
+    // The list schema permits a null OrderNumber, and Autopiter may also emit 0 or temporary negative numbers.
+    const number = emptyNil(orderNumber, "OrderNumber") ? null : parseAutopiterOrderNumber(historyText(orderNumber.text));
+    if (number === null) continue;
     const date = autopiterHistoryDate(text(row, "DateInvoice", 40));
     const quantity = integer(text(row, "Quantity"), "Quantity");
     if (!date) return invalid("invalid_invoice_date", "пустая или некорректная дата счёта (DateInvoice)");
-    if (number === null) continue;
     const previous = invoices.get(number);
     if (previous && (previous.date !== date || previous.quantity !== quantity)) {
       return invalid("conflicting_invoice", "дата или количество различаются у записей с одним номером счёта (OrderNumber)");
@@ -99,9 +115,6 @@ function removeExcessReturnRows(items: OrderHistoryItem[], invoiceQuantity: numb
   for (const item of retained) delete item[ambiguousOrderPosition];
   return retained;
 }
-
-const INT64_MIN = -9223372036854775808n;
-const INT64_MAX = 9223372036854775807n;
 
 function parseAutopiterPositionId(rawPositionId: string | null): string | null {
   if (rawPositionId === null) return null;

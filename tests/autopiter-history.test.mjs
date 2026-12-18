@@ -40,13 +40,17 @@ const sessions = () => {
   manager.markAuthorized("autopiter"); return manager;
 };
 
-test("Autopiter history validates invoices, removes duplicate numbers and preserves supplier calendar dates", () => {
-  const rows = xmlRows(invoiceXml("10002") + invoiceXml() + invoiceXml());
-  assert.equal(parseAutopiterInvoices(rows).length, 2);
-  assert.equal(parseAutopiterInvoices(rows)[0].date, "2026-11-12 00:30:00");
+test("Autopiter history validates invoices, skips non-positive numbers, accepts Int64 and preserves supplier calendar dates", () => {
+  const skippedZero = invoiceXml("0").replace("2026-11-12T00:30:00+04:00", "0001-01-01T00:00:00").replace("<Quantity>5", "<Quantity>-1");
+  const skippedNegative = invoiceXml("-987654");
+  const int64Invoice = invoiceXml("2147483648");
+  const rows = xmlRows(skippedZero + skippedNegative + int64Invoice + invoiceXml("10002") + invoiceXml() + invoiceXml());
+  const invoices = parseAutopiterInvoices(rows);
+  assert.deepEqual(invoices.map((item) => item.number), ["2147483648", "10002", "10001"]);
+  assert.equal(invoices[0].date, "2026-11-12 00:30:00");
   assert.equal(autopiterHistoryDate("2026-11-12T00:30:00+04:00"), "2026-11-12 00:30:00");
   for (const value of ["0001-01-01T00:00:00", "2026-02-30T12:00:00Z", "2026-01-01T24:00:00", "broken"]) assert.equal(autopiterHistoryDate(value), null);
-  for (const xml of [invoiceXml("0"), invoiceXml("2147483648"), invoiceXml().replace("2026-11-12T00:30:00+04:00", "broken"),
+  for (const xml of [invoiceXml("not-a-number"), invoiceXml("9223372036854775808"), invoiceXml().replace("2026-11-12T00:30:00+04:00", "broken"),
     invoiceXml().replace("<Quantity>5", "<Quantity>-1"), invoiceXml() + invoiceXml().replace("<Quantity>5", "<Quantity>4"),
     invoiceXml("10001", "<OrderNumber>10002</OrderNumber>"),
     invoiceXml().replace("<OrderNumber>", '<OrderNumber xsi:nil="true">'),

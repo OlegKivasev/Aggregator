@@ -848,3 +848,89 @@ test("RealOrderApplicationService deduplicates identical Armtek history requests
   await assert.rejects(pending, /sole caller disconnected/);
   assert.equal(upstreamAborted, true);
 });
+
+test("Rossko history handles nillable entries, empty orders, missing partnumbers, zero counts and safe diagnostics", () => {
+  const xml = `<Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Body><GetOrdersResponse><OrdersResult>
+    <success>true</success>
+    <OrdersList>
+      <Order xsi:nil="true"/>
+      <Order><id>120</id><created_date>15.10.2026 10:00:00</created_date><parts/></Order>
+      <Order><id>121</id><created_date>15.10.2026 11:00:00</created_date><parts>
+        <part xsi:nil="true"/>
+        <part><partnumber>ZERO-1</partnumber><brand>TEST</brand><name>Отменено</name><count>0</count><price>10</price><status>8</status></part>
+      </parts></Order>
+      <Order><id>122</id><created_date>2026-10-15 12:30:00</created_date><delivery_date>2026-10-20</delivery_date><parts>
+        <part xsi:nil="true"/>
+        <part><partnumber/><brand>TEST</brand><name>Позиция без артикула</name><count>1</count><price>50</price><status>1</status></part>
+        <part><partnumber>ZERO-2</partnumber><brand>TEST</brand><name>Нулевая строка</name><count>0</count><price>10</price><status>8</status></part>
+      </parts></Order>
+    </OrdersList>
+  </OrdersResult></GetOrdersResponse></Body></Envelope>`;
+  const history = parseRosskoOrderHistory(xml);
+  assert.equal(history.orders.length, 1);
+  assert.equal(history.orders[0].number, "122");
+  assert.equal(history.orders[0].date, "2026-10-15 12:30:00");
+  assert.equal(history.orders[0].items.length, 1);
+  assert.equal(history.orders[0].items[0].article, "");
+  assert.equal(history.orders[0].items[0].title, "Позиция без артикула");
+  assert.equal(history.orders[0].items[0].expectedDate, "2026-10-20");
+
+  assert.deepEqual(parseRosskoOrderHistory(rosskoXml("", "false", "Заказы не найдены.")), { orders: [], limited: false });
+  assert.throws(() => parseRosskoOrderHistory(rosskoXml("", "false", "Неверный KEY1 и/или KEY2")), SupplierAuthError);
+  assert.throws(() => parseRosskoOrderHistory("<Envelope><Body><Fault><faultstring>private</faultstring></Fault></Body></Envelope>"),
+    (error) => error instanceof SupplierIntegrationError && error.diagnosticCode === "soap_fault" && !error.publicMessage?.includes("private"));
+});
+
+test("Rossko history falls back to smaller limits on oversized response or HTTP 500 without leaking private upstream text", async (t) => {
+  const limits = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const match = /<ros:limit>(\d+)<\/ros:limit>/.exec(options.body);
+    const limit = Number(match?.[1]);
+    limits.push(limit);
+    if (limit === 500) {
+      return new Response("", { status: 200, headers: { "Content-Type": "text/xml", "Content-Length": String(6 * 1024 * 1024) } });
+    }
+    return new Response(rosskoXml(rosskoRow), { headers: { "Content-Type": "text/xml" } });
+  });
+  const sized = await listRosskoOrderHistory({ key1: "fixture", key2: "fixture" }, new AbortController().signal);
+  assert.deepEqual(limits, [500, 150]);
+  assert.equal(sized.orders.length, 1);
+  assert.equal(sized.limited, true);
+
+  // Period queries must not silently drop orders via smaller limit fallback.
+  limits.length = 0;
+  await assert.rejects(
+    listRosskoOrderHistory({ key1: "fixture", key2: "fixture" }, new AbortController().signal, { from: "2026-10-15", to: "2026-10-16" }),
+    (error) => error instanceof SupplierIntegrationError && error.diagnosticCode === "rossko_history_response_too_large"
+      && /Ошибка GetOrders — ответ Rossko превысил допустимый размер/.test(error.publicMessage ?? ""),
+  );
+  assert.deepEqual(limits, [500]);
+
+  // HTTP 500 on limit=500 retries once with limit=100.
+  limits.length = 0;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const limit = Number(/<ros:limit>(\d+)<\/ros:limit>/.exec(options.body)?.[1]);
+    limits.push(limit);
+    if (limit === 500) return new Response("private server stack", { status: 500, headers: { "Content-Type": "text/html" } });
+    return new Response(rosskoXml(rosskoRow), { headers: { "Content-Type": "text/xml" } });
+  });
+  const recovered = await listRosskoOrderHistory({ key1: "fixture", key2: "fixture" }, new AbortController().signal);
+  assert.deepEqual(limits, [500, 100]);
+  assert.equal(recovered.orders.length, 1);
+  assert.equal(recovered.limited, true);
+
+  // Persistent HTTP 500 surfaces safe diagnostic code and message without leaking body.
+  limits.length = 0;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const limit = Number(/<ros:limit>(\d+)<\/ros:limit>/.exec(options.body)?.[1]);
+    limits.push(limit);
+    return new Response("private server stack", { status: 500, headers: { "Content-Type": "text/html" } });
+  });
+  await assert.rejects(
+    listRosskoOrderHistory({ key1: "fixture", key2: "fixture" }, new AbortController().signal),
+    (error) => error instanceof SupplierIntegrationError && error.diagnosticCode === "rossko_history_http_500"
+      && /Ошибка GetOrders — сервер Rossko вернул HTTP 500/.test(error.publicMessage ?? "")
+      && !`${error.message} ${error.publicMessage}`.includes("private"),
+  );
+  assert.deepEqual(limits, [500, 100]);
+});
