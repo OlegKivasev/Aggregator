@@ -405,3 +405,212 @@ test("supplier orders search and sort across pages with one 1C job per action an
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("posting supplier order with selected customer order sends lineNumber, refreshes work order, and surfaces sync warnings", { timeout: 90000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "supplier-orders-sync-"));
+  const original = process.env.GARAGE_DB_PATH;
+  process.env.GARAGE_DB_PATH = join(directory, "garage.sqlite");
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", password);
+  const server = createAggregatorServer({ application: { streamSearch: async () => {}, listSupplierSessions: () => [] }, publicDir: resolve("src/frontend"), auth });
+  let browser;
+  try {
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const request = (url, options) => fetch(origin + url, options);
+    const post = (url, data, headers = {}) => request(url, { method: "POST", body: JSON.stringify(data),
+      headers: { "Content-Type": "application/json", ...headers } });
+    const login = async (fio) => (await post("/api/auth/login", { fio, password })).headers.get("set-cookie").split(";", 1)[0];
+    const admin = await login("Администратор");
+    assert.equal((await post("/api/users", { fio: "Менеджер закупок", password, permissions: ["purchasing"] }, { Cookie: admin })).status, 201);
+    const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: admin })).json()).token;
+    const worker = { Authorization: `Bearer ${token}` };
+    const claim = async (version = 46, waitSeconds = 5) => {
+      const response = await request(`${integration}/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: worker });
+      assert.equal(response.status, 200);
+      return (await response.json()).request;
+    };
+    const reply = (job, payload) => post(integration + "/stock-results", {
+      requestId: job.id,
+      leaseId: job.leaseId,
+      status: "completed",
+      products: [],
+      hasMore: false,
+      lastSortValue: null,
+      ...payload,
+    }, worker);
+
+    const orderId = randomUUID();
+    const partyId = randomUUID();
+    const contractId = randomUUID();
+    const stateId = randomUUID();
+    const orgId = randomUUID();
+    const whId = randomUUID();
+    const prodId = randomUUID();
+    const customerOrderId = randomUUID();
+    const orderSummary = {
+      id: orderId,
+      number: "НФНФ-000777",
+      date: "2026-12-19T12:00:00",
+      supplier: "«Автопитер» ООО",
+      buyer: "",
+      amount: 1500,
+      currency: "643",
+      posted: true,
+      deletionMark: false,
+      state: "В работе",
+      expectedDate: "2026-12-20",
+      completed: false,
+      receiptStatus: "none",
+    };
+    const orderDetails = {
+      ...orderSummary,
+      market: false,
+      contract: "",
+      contractName: "Основной договор",
+      partyId,
+      contractId,
+      stateId,
+      states: [{ id: stateId, name: "В работе", completed: false }],
+      customerOrderId: "",
+      customerOrderKind: "",
+      organizationId: orgId,
+      organization: "ИП Тест",
+      warehouseId: whId,
+      warehouse: "Основной склад",
+      incomingNumber: "",
+      incomingDate: "",
+      comment: "",
+      vat: false,
+      vatIncluded: true,
+      vatRates: [],
+      fixedReturnDays: 14,
+      taxTotal: 0,
+      editable: true,
+      version: "v1",
+      products: [{
+        lineNumber: 3,
+        productId: prodId,
+        name: "Фильтр масляный",
+        article: "OF-101",
+        quantity: 2,
+        stock: 0,
+        receipt: "Не пришёл",
+        price: 750,
+        amount: 1500,
+        total: 1500,
+        returnDays: 14,
+        expectedDate: "2026-12-20",
+        cancelled: false,
+      }],
+    };
+
+    // Prime worker version before opening browser
+    assert.equal(await claim(46, 0), null);
+
+    browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_EXECUTABLE_PATH });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url === "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" && process.env.REPAIRS_BOOTSTRAP_CSS_PATH) {
+        return route.fulfill({ contentType: "text/css", body: await readFile(process.env.REPAIRS_BOOTSTRAP_CSS_PATH) });
+      }
+      return url.startsWith(origin) ? route.continue() : route.abort();
+    });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.request.post(origin + "/api/auth/login", { data: { fio: "Менеджер закупок", password } });
+    await page.goto(origin);
+
+    await page.evaluate(() => {
+      window.__refreshEvents = [];
+      window.__ordersUpdatedCount = 0;
+      document.addEventListener("aggregator-orders-refresh", (e) => window.__refreshEvents.push(e.detail));
+      document.addEventListener("orders-updated", () => { window.__ordersUpdatedCount += 1; });
+    });
+
+    const listJob = await claim(46, 5);
+    assert.equal((await reply(listJob, { supplierOrders: { view: "listPage", orders: [orderSummary], hasMore: false } })).status, 200);
+    const table = page.locator("#supplier-orders-table");
+    await table.locator("tbody tr.dg-row", { hasText: orderSummary.number }).dblclick();
+
+    const openJob = await claim(46, 5);
+    assert.equal((await reply(openJob, { supplierOrders: { view: "order", id: orderId, order: orderDetails } })).status, 200);
+    const orderTab = page.locator("#purchasing-function .dg-supplier-order-form");
+    await orderTab.waitFor({ state: "visible" });
+
+    // Select an existing work order in "Заказ покупателя" picker
+    const buyerInput = orderTab.locator('.dg-so-buyer-field input');
+    await buyerInput.fill("777");
+    const lookupJob = await claim(46, 5);
+    assert.equal(lookupJob.options.orderEdit?.action, "documents");
+    assert.equal(lookupJob.options.orderEdit?.operation, "lookup");
+    assert.equal((await reply(lookupJob, {
+      orderEdit: {
+        view: "documents",
+        operation: "lookup",
+        items: [{ id: customerOrderId, name: "ЗН-000777 · Иванов", orderKind: "workOrder" }],
+      },
+    })).status, 200);
+    const option = orderTab.locator(".dg-so-buyer-field button", { hasText: "ЗН-000777" });
+    await option.waitFor({ state: "visible" });
+    await option.click();
+
+    // First attempt: 1C returns a sync warning (e.g. completed work order) -> tab stays open and displays warning
+    await orderTab.getByRole("button", { name: "Провести и закрыть" }).click();
+    const warnSaveJob = await claim(46, 5);
+    assert.equal(warnSaveJob.options.supplierOrders.view, "saveOrder");
+    assert.equal(warnSaveJob.options.supplierOrders.post, true);
+    assert.equal(warnSaveJob.options.supplierOrders.customerOrderId, customerOrderId);
+    assert.equal(warnSaveJob.options.supplierOrders.rows[0].lineNumber, 3);
+    assert.equal((await reply(warnSaveJob, {
+      supplierOrders: {
+        view: "saveOrder",
+        orderId,
+        ok: true,
+        posted: true,
+        warning: "Заказ поставщику проведён, но не удалось обновить заказ покупателя: Выбранный заказ-наряд завершён.",
+        error: "",
+        order: { ...orderDetails, version: "v2", customerOrderId, customerOrderKind: "workOrder", buyer: "ЗН-000777 · Иванов" },
+      },
+    })).status, 200);
+    await orderTab.locator(".dg-banner[data-tone='error']").waitFor({ state: "visible" });
+    assert.match(await orderTab.locator(".dg-banner").textContent(), /не удалось обновить заказ покупателя/);
+    assert.equal(await orderTab.isVisible(), true, "Tab stays open so user sees sync warning");
+
+    // Second attempt: clean post & close -> dispatches aggregator-orders-refresh + orders-updated and closes tab
+    await orderTab.getByRole("button", { name: "Провести и закрыть" }).click();
+    const okSaveJob = await claim(46, 5);
+    assert.equal(okSaveJob.options.supplierOrders.view, "saveOrder");
+    assert.equal(okSaveJob.options.supplierOrders.customerOrderId, customerOrderId);
+    assert.equal(okSaveJob.options.supplierOrders.rows[0].lineNumber, 3);
+    assert.equal((await reply(okSaveJob, {
+      supplierOrders: {
+        view: "saveOrder",
+        orderId,
+        ok: true,
+        posted: true,
+        warning: "",
+        error: "",
+        order: { ...orderDetails, version: "v3", customerOrderId, customerOrderKind: "workOrder", buyer: "ЗН-000777 · Иванов" },
+      },
+    })).status, 200);
+    // List reloads after closing tab
+    const reloadListJob = await claim(46, 5);
+    assert.equal((await reply(reloadListJob, {
+      supplierOrders: { view: "listPage", orders: [{ ...orderSummary, buyer: "ЗН-000777 · Иванов" }], hasMore: false },
+    })).status, 200);
+    await orderTab.waitFor({ state: "detached" });
+
+    const refreshEvents = await page.evaluate(() => window.__refreshEvents);
+    const updatedCount = await page.evaluate(() => window.__ordersUpdatedCount);
+    assert.ok(refreshEvents.some((e) => e?.documentId === customerOrderId && e?.source === "supplier-order-editor"));
+    assert.ok(updatedCount >= 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    if (original === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = original;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
