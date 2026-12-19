@@ -4,7 +4,7 @@ import { inventoryResult, type InventoryJob } from "../inventory/inventory-contr
 import { rmkResult, type RmkJob } from "../sales/rmk-contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 import { parseRepairDetails, repairDetailsForUser, repairProductForUser, type RepairDetails } from "./repair-details.ts";
-import type { RepairVisibility } from "../auth/user-position-store.ts";
+import type { RepairGoodsColumnSettings, RepairVisibility } from "../auth/user-position-store.ts";
 import { parseBatterySerialSlotsInput, type BatterySerialSlotInput } from "../batteries/batteries-contract.ts";
 
 export type OrderItemType = "goods" | "work";
@@ -495,14 +495,20 @@ export function orderDraftForUser(draft: OrderDraft, visibility?: RepairVisibili
   return { ...draft, name: masked.name, enteredName: maskedEntered, article: masked.article };
 }
 
-export function catalogItemForUser(item: OrderCatalogItem, visibility?: RepairVisibility): OrderCatalogItem {
-  if (!visibility || (!visibility.hideArticle && !visibility.hideBrand)) return item;
-  const masked = repairProductForUser({ name: item.name, article: item.article }, visibility);
+export function catalogItemForUser(
+  item: OrderCatalogItem,
+  visibility?: RepairVisibility,
+  goodsColumns?: RepairGoodsColumnSettings,
+): OrderCatalogItem {
+  const hideStock = goodsColumns?.stock === false;
+  const maskText = Boolean(visibility && (visibility.hideArticle || visibility.hideBrand));
+  if (!maskText && !hideStock) return item;
+  const masked = maskText ? repairProductForUser({ name: item.name, article: item.article }, visibility!) : null;
   return {
     ...item,
-    name: masked.name,
-    article: masked.article,
-    brand: visibility.hideBrand ? "" : item.brand,
+    ...(masked ? { name: masked.name, article: masked.article } : {}),
+    ...(visibility?.hideBrand ? { brand: "" } : {}),
+    ...(hideStock ? { stock: null } : {}),
   };
 }
 
@@ -1106,9 +1112,14 @@ export function parseCreateWorkBody(body: unknown): { name: string; price: numbe
   };
 }
 
-export function projectDetailsAndDrafts(details: RepairDetails, drafts: OrderDraft[], visibility?: RepairVisibility) {
+export function projectDetailsAndDrafts(
+  details: RepairDetails,
+  drafts: OrderDraft[],
+  visibility?: RepairVisibility,
+  goodsColumns?: RepairGoodsColumnSettings,
+) {
   return {
-    details: repairDetailsForUser(details, visibility),
+    details: repairDetailsForUser(details, visibility, goodsColumns),
     drafts: drafts.map((draft) => orderDraftForUser(draft, visibility)),
   };
 }

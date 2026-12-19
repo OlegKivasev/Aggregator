@@ -17,7 +17,13 @@ import {
   projectDetailsAndDrafts,
 } from "../repairs/order-edit-contract.ts";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
-import { DEFAULT_REPAIR_DRAFT_FIELDS, type RepairDraftFieldSettings } from "../auth/user-position-store.ts";
+import {
+  DEFAULT_REPAIR_DRAFT_FIELDS,
+  DEFAULT_REPAIR_GOODS_COLUMNS,
+  hasHiddenGoodsColumns,
+  type RepairDraftFieldSettings,
+  type RepairGoodsColumnSettings,
+} from "../auth/user-position-store.ts";
 import type { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
 import { RepairRefreshError, refreshFailure } from "../repairs/repair-refresh-service.ts";
 import { parseIncomingRequest } from "../nomenclature/incoming-contract.ts";
@@ -64,6 +70,11 @@ const responseStatusTargets = (user: AuthenticatedUser | undefined, repository: 
 };
 const canEditPermanentOrders = (user?: AuthenticatedUser) => !user || user.isAdmin;
 const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || user.canAddOrderDrafts === true;
+const canViewRepairsArchive = (user?: AuthenticatedUser) => !user || user.isAdmin || user.repairSettings?.canViewArchive !== false;
+const resolveGoodsColumns = (user?: AuthenticatedUser): RepairGoodsColumnSettings => {
+  if (!user || user.isAdmin) return DEFAULT_REPAIR_GOODS_COLUMNS;
+  return user.repairSettings?.goodsColumns ?? DEFAULT_REPAIR_GOODS_COLUMNS;
+};
 const resolveDraftFields = (user?: AuthenticatedUser): RepairDraftFieldSettings | undefined => {
   if (!canEditOrderDrafts(user)) return undefined;
   if (!user || user.isAdmin) {
@@ -304,11 +315,15 @@ export async function serveRepairs(
           ];
           const cardStatus = typeof result.card.status === "string" ? result.card.status : "";
           const isArchived = result.documentType === "workOrder" && Boolean(cardStatus) && !isOpenRepair(cardStatus);
+          if (isArchived && !canViewRepairsArchive(current)) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+          }
           if (!isOwnedByRepairUser(current, cardOwner, cardPerformers)
             || (!isArchived && current && !current.isAdmin && statusSet && cardStatus && !statusSet.has(cardStatus))) {
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
           }
-          const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility);
+          const goodsColumns = resolveGoodsColumns(current);
+          const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility, goodsColumns);
           const statusTargets = responseStatusTargets(current, repository);
           serveJson(response, 200, {
             documentType: result.documentType,
@@ -320,6 +335,7 @@ export async function serveRepairs(
             card: result.card,
             details: projected.details,
             drafts: projected.drafts,
+            ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
             canEditPermanent: canEditPermanentOrders(current),
             canEditDrafts: canEditOrderDrafts(current),
             ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
@@ -365,9 +381,10 @@ export async function serveRepairs(
         const refreshedUser = currentRepairsPermissionUser();
         if (result.view !== "searchCatalog") throw new NomenclatureError(503, "stock_failed", "Не удалось выполнить поиск в каталоге 1С.");
         response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="catalog"`);
+        const refreshedGoodsColumns = resolveGoodsColumns(refreshedUser);
         serveJson(response, 200, {
           itemType: result.itemType,
-          items: result.items.map((item) => catalogItemForUser(item, refreshedUser?.repairVisibility)),
+          items: result.items.map((item) => catalogItemForUser(item, refreshedUser?.repairVisibility, refreshedGoodsColumns)),
         });
       } finally { response.removeListener("close", stop); }
     } else if (createWorkRoute) {
@@ -618,7 +635,10 @@ export async function serveRepairs(
         }
       } finally { response.removeListener("close", stop); }
     } else if (archiveListRoute) {
-      currentRepairsPermissionUser();
+      const preArchiveUser = currentRepairsPermissionUser();
+      if (!canViewRepairsArchive(preArchiveUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+      }
       const job = parseArchiveOrdersParams(url.searchParams);
       const started = performance.now();
       const abort = new AbortController();
@@ -628,6 +648,9 @@ export async function serveRepairs(
         const result = await nomenclature.loadCustomers(job, abort.signal);
         if (response.destroyed) return true;
         const current = currentRepairsPermissionUser();
+        if (!canViewRepairsArchive(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+        }
         if (result.view !== "archiveOrders") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить архив заказов.");
         const visibleArchiveItems = isRestrictedRepairUser(current)
           ? result.items.filter((item) => isOwnedByRepairUser(current, item.responsibleFio, item.goodsPerformers))
@@ -642,7 +665,10 @@ export async function serveRepairs(
         });
       } finally { response.removeListener("close", stop); }
     } else if (archiveDocRoute) {
-      currentRepairsPermissionUser();
+      const preArchiveDocUser = currentRepairsPermissionUser();
+      if (!canViewRepairsArchive(preArchiveDocUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+      }
       const documentId = parseUuid(archiveDocRoute[1]);
       const started = performance.now();
       const abort = new AbortController();
@@ -657,6 +683,9 @@ export async function serveRepairs(
         }, abort.signal);
         if (response.destroyed) return true;
         const current = currentRepairsPermissionUser();
+        if (!canViewRepairsArchive(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+        }
         if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ архива.");
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="document"`);
         if (!result.found || !result.document) {
@@ -665,9 +694,11 @@ export async function serveRepairs(
           if (!isOwnedByRepairUser(current, result.document.responsibleFio, result.document.goodsPerformers)) {
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказу из архива.");
           }
+          const goodsColumns = resolveGoodsColumns(current);
           const statusTargets = responseStatusTargets(current, repository);
           serveJson(response, 200, {
-            ...customerDocumentForUser(result, current?.repairVisibility),
+            ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
+            ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
             canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length),
             ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
             canOpenCustomers: canReadCustomers(current),
@@ -676,7 +707,10 @@ export async function serveRepairs(
         }
       } finally { response.removeListener("close", stop); }
     } else if (archiveHistoryRoute) {
-      currentRepairsPermissionUser();
+      const preArchiveHistUser = currentRepairsPermissionUser();
+      if (!canViewRepairsArchive(preArchiveHistUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+      }
       const archiveDocumentId = parseUuid(archiveHistoryRoute[1]);
       const allowed = new Set(["scope", "query", "goodsOffset", "worksOffset", "limit"]);
       for (const key of url.searchParams.keys()) {
@@ -696,6 +730,9 @@ export async function serveRepairs(
       response.once("close", stop);
       try {
         const preHistoryUser = currentRepairsPermissionUser();
+        if (!canViewRepairsArchive(preHistoryUser)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+        }
         if (isRestrictedRepairUser(preHistoryUser)) {
           const ownerDoc = await nomenclature.loadCustomers({
             view: "document",
@@ -720,6 +757,9 @@ export async function serveRepairs(
         }, abort.signal);
         if (response.destroyed) return true;
         const current = currentRepairsPermissionUser();
+        if (!canViewRepairsArchive(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+        }
         if (result.view !== "history") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить историю покупателя.");
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="history"`);
         if (!result.found) {
@@ -739,7 +779,10 @@ export async function serveRepairs(
         }
       } finally { response.removeListener("close", stop); }
     } else if (archiveHistoryDocRoute) {
-      currentRepairsPermissionUser();
+      const preArchiveHistDocUser = currentRepairsPermissionUser();
+      if (!canViewRepairsArchive(preArchiveHistDocUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+      }
       const archiveDocumentId = parseUuid(archiveHistoryDocRoute[1]);
       const targetDocId = parseUuid(archiveHistoryDocRoute[2]);
       const allowed = new Set(["type", "grant"]);
@@ -765,13 +808,18 @@ export async function serveRepairs(
         }, abort.signal);
         if (response.destroyed) return true;
         const current = currentRepairsPermissionUser();
+        if (!canViewRepairsArchive(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+        }
         if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ.");
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="historyDoc"`);
         if (!result.found) {
           serveJson(response, 404, { message: "Документ не найден в 1С." });
         } else {
+          const goodsColumns = resolveGoodsColumns(current);
           serveJson(response, 200, {
-            ...customerDocumentForUser(result, current?.repairVisibility),
+            ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
+            ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
             canOpenProductCards: canReadProductCards(current),
           });
         }
@@ -866,9 +914,11 @@ export async function serveRepairs(
         if (!result.found || !result.document || result.document.customerId !== orderDetails.customerId) {
           serveJson(response, 404, { message: "Документ не найден." });
         } else {
+          const goodsColumns = resolveGoodsColumns(current);
           response.setHeader("Server-Timing", `repairs-history;dur=${(performance.now() - started).toFixed(1)};desc="document"`);
           serveJson(response, 200, {
-            ...customerDocumentForUser(result, current?.repairVisibility),
+            ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
+            ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
             canOpenProductCards: canReadProductCards(current),
           });
         }
@@ -1002,13 +1052,19 @@ export async function serveRepairs(
       params.delete("grant");
       const incoming = parseIncomingRequest(params);
       const refresh = repository.refreshes.get(incomingRoute[1], ownerId, access);
-      const inOrder = refresh.details?.goods.some((row) => row.productId === incoming.productId && row[incoming.side] > 0);
+      const allowIncomingColumn = resolveGoodsColumns(user).incoming !== false;
+      const inOrder = allowIncomingColumn && Boolean(refresh.details?.goods.some((row) => row.productId === incoming.productId && row[incoming.side] > 0));
       if (!refresh.details || !inOrder && !(canReadProductCards(user) && hasProductGrant(incomingRoute[1], incoming.productId, grant))) {
         throw new RepairRefreshError(404, "Поставки недоступны. Откройте заказ-наряд заново.");
       }
       await serveIncoming(response, nomenclature, incoming, (details) => {
         const current = userForVisibleOrder(refresh.repairs![0].documentId);
-        if (!inOrder) requireProductAccess(current);
+        if (!inOrder || resolveGoodsColumns(current).incoming === false) {
+          if (!hasProductGrant(incomingRoute[1], incoming.productId, grant)) {
+            throw new RepairRefreshError(404, "Поставки недоступны. Откройте заказ-наряд заново.");
+          }
+          requireProductAccess(current);
+        }
         const visibility = current?.repairVisibility;
         const canGrant = Boolean(secret) && canReadProductCards(current);
         return { ...details, orders: details.orders.map((row) => {
@@ -1039,8 +1095,11 @@ export async function serveRepairs(
           if (!response.destroyed) {
             const current = currentOrderUser();
             const refreshStatusTargets = responseStatusTargets(current, repository);
+            const goodsColumns = resolveGoodsColumns(current);
             serveJson(response, 200, { refresh: refresh.details
-              ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility), canOpenProductCards: canReadProductCards(current),
+              ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility, goodsColumns),
+                ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
+                canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
                 ...(current?.isAdmin ? { canEditHeader: true } : {}),
                 canEditPermanent: canEditPermanentOrders(current),
@@ -1091,6 +1150,7 @@ export async function serveRepairs(
         ...(canEditOrderDrafts(user) ? { canEditDrafts: true, draftFields: resolveDraftFields(user) } : {}),
         ...(!user || user.oneCUser ? { hasOneCUser: true } : {}),
         ...(canReadCustomers(user) ? { canOpenCustomers: true } : {}),
+        ...(!canViewRepairsArchive(user) ? { canViewArchive: false } : {}),
         ...(repairView ? { repairView } : {}) });
     }
   } catch (error) {

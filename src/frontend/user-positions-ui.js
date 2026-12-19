@@ -46,6 +46,7 @@ export function setupUserPositions(messageFor) {
   const hideArticle = form.elements.namedItem("hideArticle");
   const hideBrand = form.elements.namedItem("hideBrand");
   const showAllOpenRepairs = form.elements.namedItem("showAllOpenRepairs");
+  const canViewArchive = form.elements.namedItem("canViewArchive");
   const canChangeRepairStatus = form.elements.namedItem("canChangeRepairStatus");
   const canAddOrderDrafts = form.elements.namedItem("canAddOrderDrafts");
   const draftFieldsBox = form.querySelector("#user-position-draft-fields-box");
@@ -55,6 +56,28 @@ export function setupUserPositions(messageFor) {
   const draftFieldNoWriteOff = form.elements.namedItem("draftFieldNoWriteOff");
   const draftFieldNoAccounting = form.elements.namedItem("draftFieldNoAccounting");
   const draftFieldPerformer = form.elements.namedItem("draftFieldPerformer");
+  const goodsColumnDefs = [
+    ["quantity", "goodsColQuantity", "Кол-во"],
+    ["price", "goodsColPrice", "Цена"],
+    ["stock", "goodsColStock", "Остаток"],
+    ["incoming", "goodsColIncoming", "К поступлению"],
+    ["returnDays", "goodsColReturnDays", "Возврат, дн."],
+    ["discount", "goodsColDiscount", "Скидка"],
+    ["noWriteOff", "goodsColNoWriteOff", "Не списывать"],
+    ["noAccounting", "goodsColNoAccounting", "Не учитывать"],
+    ["tax", "goodsColTax", "НДС"],
+    ["total", "goodsColTotal", "Сумма"],
+    ["performer", "goodsColPerformer", "Механик"],
+    ["seller", "goodsColSeller", "Продавец"],
+  ];
+  const goodsColumnInputs = goodsColumnDefs.map(([key, inputName, label]) => ({
+    key,
+    label,
+    input: form.elements.namedItem(inputName),
+  }));
+  const goodsColumnsNote = form.querySelector("#user-position-goods-columns-note");
+  const goodsColumnsAll = form.querySelector("#user-position-goods-columns-all");
+  const goodsColumnsNone = form.querySelector("#user-position-goods-columns-none");
   const showStatus = form.elements.namedItem("showStatus");
   const showAssignee = form.elements.namedItem("showAssignee");
   const statusChoices = form.querySelector("#user-position-statuses");
@@ -202,16 +225,70 @@ export function setupUserPositions(messageFor) {
     }
   }
 
+  function normalizeGoodsColumns(raw) {
+    const result = {};
+    for (const { key } of goodsColumnInputs) {
+      result[key] = raw?.[key] !== false;
+    }
+    return result;
+  }
+
+  function applyGoodsColumnsForm(raw) {
+    const normalized = normalizeGoodsColumns(raw);
+    for (const { key, input } of goodsColumnInputs) {
+      if (input) input.checked = normalized[key];
+    }
+    syncGoodsColumnsControls();
+  }
+
+  function readGoodsColumnsForm() {
+    const result = {};
+    for (const { key, input } of goodsColumnInputs) {
+      result[key] = Boolean(input?.checked);
+    }
+    return result;
+  }
+
+  function syncGoodsColumnsControls() {
+    if (goodsColumnsAll) goodsColumnsAll.disabled = saving;
+    if (goodsColumnsNone) goodsColumnsNone.disabled = saving;
+    for (const { input } of goodsColumnInputs) {
+      if (input) input.disabled = saving;
+    }
+    if (!goodsColumnsNote) return;
+    const hiddenLabels = goodsColumnInputs.filter(({ input }) => input && !input.checked).map(({ label }) => label);
+    if (!hiddenLabels.length) {
+      goodsColumnsNote.textContent = "Видны все столбцы. Наименование отображается всегда.";
+    } else if (hiddenLabels.length <= 4) {
+      goodsColumnsNote.textContent = `Скрыто: ${hiddenLabels.join(", ")}. Наименование отображается всегда; скрытие «Остатка» также скрывает его в поиске каталога.`;
+    } else {
+      goodsColumnsNote.textContent = `Скрыто столбцов: ${hiddenLabels.length} из ${goodsColumnInputs.length}. Наименование отображается всегда.`;
+    }
+  }
+
+  function formatGoodsColumnsSummary(raw) {
+    if (!raw || typeof raw !== "object") return "";
+    const hiddenLabels = goodsColumnDefs
+      .filter(([key]) => raw[key] === false)
+      .map(([, , label]) => label);
+    if (!hiddenLabels.length) return "";
+    if (hiddenLabels.length <= 3) return `Скрыты столбцы: ${hiddenLabels.join(", ")}`;
+    return `Скрыто столбцов: ${hiddenLabels.length}`;
+  }
+
   function syncRepairsBadge() {
     if (!repairsBadge) return;
+    const hiddenGoodsCols = goodsColumnInputs.some(({ input }) => input && !input.checked);
     const count = [
       showAllOpenRepairs.checked,
+      Boolean(canViewArchive?.checked),
       canChangeRepairStatus.checked,
       canAddOrderDrafts.checked,
       showStatus.checked,
       showAssignee.checked,
       hideArticle.checked,
       hideBrand.checked,
+      hiddenGoodsCols,
       selectedStatuses.size > 0,
     ].filter(Boolean).length;
     repairsBadge.textContent = count > 0 ? `${count} настр.` : "Базовые";
@@ -302,9 +379,13 @@ export function setupUserPositions(messageFor) {
     hideArticle.checked = item?.hideArticle ?? false;
     hideBrand.checked = item?.hideBrand ?? false;
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
+    if (canViewArchive) {
+      canViewArchive.checked = item ? item.repairSettings?.canViewArchive !== false : false;
+    }
     canChangeRepairStatus.checked = item?.canChangeRepairStatus ?? false;
     canAddOrderDrafts.checked = item?.canAddOrderDrafts ?? false;
     applyDraftFieldsForm(item?.repairSettings?.draftFields ?? defaultDraftFields);
+    applyGoodsColumnsForm(item?.repairSettings?.goodsColumns);
     showStatus.checked = item?.repairSettings?.showStatus ?? showAllOpenRepairs.checked;
     showAssignee.checked = item?.repairSettings?.showAssignee ?? showAllOpenRepairs.checked;
     selectedStatuses = new Set(item?.repairSettings?.statuses);
@@ -389,13 +470,17 @@ export function setupUserPositions(messageFor) {
       const allowedStatusCount = Array.isArray(item.repairSettings?.allowedStatusTargets)
         ? item.repairSettings.allowedStatusTargets.length
         : null;
+      const hiddenColsSummary = formatGoodsColumnsSummary(item.repairSettings?.goodsColumns);
       const repairsText = [
         item.showAllOpenRepairs && "Все ответственные",
+        item.repairSettings?.canViewArchive === true && "Архив",
+        item.repairSettings?.canViewArchive === false && "Архив скрыт",
         item.canChangeRepairStatus && (allowedStatusCount !== null ? `Смена статуса (${allowedStatusCount})` : "Смена статуса"),
         item.canAddOrderDrafts && formatDraftFieldsSummary(item.repairSettings?.draftFields),
         item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "),
         item.hideArticle && "Артикул скрыт",
         item.hideBrand && "Бренд скрыт",
+        hiddenColsSummary,
       ].filter(Boolean).join(" · ") || "Все поля видны";
       const repairsLine = document.createElement("span");
       repairsLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
@@ -446,6 +531,8 @@ export function setupUserPositions(messageFor) {
       if (!form.hidden) {
         syncPricingControls();
         syncAllowedStatusControls();
+        syncDraftFieldControls();
+        syncGoodsColumnsControls();
       }
     }
   }
@@ -515,9 +602,34 @@ export function setupUserPositions(messageFor) {
     syncRepairsBadge();
   });
 
-  for (const input of [showAllOpenRepairs, showStatus, showAssignee, hideArticle, hideBrand]) {
+  for (const input of [showAllOpenRepairs, canViewArchive, showStatus, showAssignee, hideArticle, hideBrand]) {
     input?.addEventListener("change", syncRepairsBadge);
   }
+
+  for (const { input } of goodsColumnInputs) {
+    input?.addEventListener("change", () => {
+      syncGoodsColumnsControls();
+      syncRepairsBadge();
+    });
+  }
+
+  goodsColumnsAll?.addEventListener("click", () => {
+    if (saving) return;
+    for (const { input } of goodsColumnInputs) {
+      if (input) input.checked = true;
+    }
+    syncGoodsColumnsControls();
+    syncRepairsBadge();
+  });
+
+  goodsColumnsNone?.addEventListener("click", () => {
+    if (saving) return;
+    for (const { input } of goodsColumnInputs) {
+      if (input) input.checked = false;
+    }
+    syncGoodsColumnsControls();
+    syncRepairsBadge();
+  });
 
   open.addEventListener("click", () => {
     setFeedback();
@@ -552,8 +664,10 @@ export function setupUserPositions(messageFor) {
         statuses: [...selectedStatuses],
         showStatus: showStatus.checked,
         showAssignee: showAssignee.checked,
+        canViewArchive: Boolean(canViewArchive?.checked),
         allowedStatusTargets: canChangeRepairStatus.checked ? [...selectedAllowedStatusTargets] : [],
         draftFields: canAddOrderDrafts.checked ? readDraftFieldsForm() : defaultDraftFields,
+        goodsColumns: readGoodsColumnsForm(),
       },
       pricingSettings: readPricingForm(),
     });

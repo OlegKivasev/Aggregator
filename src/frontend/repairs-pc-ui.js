@@ -248,6 +248,7 @@ export function createRepairsPcJournal({
   setSearchValue,
   getAuthUser,
   getCanChangeStatus,
+  getCanViewArchive,
   getArchiveFilters,
   onArchiveFiltersChange,
   onCreateWorkOrder,
@@ -657,7 +658,10 @@ export function createRepairsPcJournal({
   };
 
   const syncToolbarUi = () => {
-    const mode = getMode?.() === "archive" ? "archive" : "active";
+    const canArchive = getCanViewArchive ? Boolean(getCanViewArchive()) : true;
+    modeArchiveBtn.hidden = !canArchive;
+    modeGroup.classList.toggle("is-single-mode", !canArchive);
+    const mode = canArchive && getMode?.() === "archive" ? "archive" : "active";
     const isArch = mode === "archive";
     modeActiveBtn.setAttribute("aria-pressed", String(!isArch));
     modeArchiveBtn.setAttribute("aria-pressed", String(isArch));
@@ -1515,7 +1519,10 @@ export function createRepairsPcJournal({
 
   // --- Wire Events ---
   modeActiveBtn.onclick = () => setMode?.("active");
-  modeArchiveBtn.onclick = () => setMode?.("archive");
+  modeArchiveBtn.onclick = () => {
+    if (getCanViewArchive && !getCanViewArchive()) return;
+    setMode?.("archive");
+  };
 
   resetActiveBtn.onclick = () => {
     filters.status = filters.responsible = filters.payment = filters.readiness = filters.docKind = "";

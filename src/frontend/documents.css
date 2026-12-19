@@ -5068,6 +5068,9 @@ html.desktop-workspace #repairs-pc-mount .dg-repairs-journal .dg-table-wrap {
 .dg-repairs-mode-group .dg-repairs-mode-btn:last-child {
   border-radius: 0 5px 5px 0;
 }
+.dg-repairs-mode-group.is-single-mode .dg-repairs-mode-btn:first-child {
+  border-radius: 5px;
+}
 .dg-repairs-mode-group .dg-repairs-mode-btn[aria-pressed="true"] {
   background: var(--dg-primary);
   border-color: var(--dg-primary);

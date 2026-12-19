@@ -11,7 +11,7 @@ import {
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-17";
+} from "./repair-order-view.js?v=dg-ro-18";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -3020,11 +3020,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (clearCache) paletteArchiveCache.clear();
   }
 
+  function canViewRepairsArchive() {
+    const user = window.aggregatorAuthState?.user;
+    if (!user || user.isAdmin) return true;
+    return user.repairSettings?.canViewArchive !== false;
+  }
+
   function schedulePaletteArchiveSearch(rawQuery) {
     window.clearTimeout(paletteArchiveTimer);
     paletteArchiveTimer = null;
     const trimmed = rawQuery.trim();
-    if (!isFunctionAllowed("repairs") || trimmed.length < 2) {
+    if (!isFunctionAllowed("repairs") || !canViewRepairsArchive() || trimmed.length < 2) {
       resetPaletteArchiveSearch();
       return;
     }
@@ -3089,7 +3095,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function openArchiveOrderFromPalette(item) {
-    if (!item?.documentId) return;
+    if (!item?.documentId || !canViewRepairsArchive()) return;
     const bridge = window.__aggregatorRepairsBridge;
     if (bridge?.openArchiveOrder) {
       bridge.openArchiveOrder(item);

@@ -1,6 +1,6 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
-import type { RepairVisibility } from "../auth/user-position-store.ts";
+import type { RepairGoodsColumnSettings, RepairVisibility } from "../auth/user-position-store.ts";
 import { repairProductForUser } from "../repairs/repair-details.ts";
 
 export type CustomerClientType = "all" | "individual" | "legal";
@@ -1102,16 +1102,35 @@ export function customersHistoryForUser(result: CustomersHistoryResult, visibili
   };
 }
 
-export function customerDocumentForUser(result: CustomerDocumentResult, visibility?: RepairVisibility): CustomerDocumentResult {
-  if (!result.found || !result.document || !visibility || (!visibility.hideArticle && !visibility.hideBrand)) {
+export function customerDocumentForUser(
+  result: CustomerDocumentResult,
+  visibility?: RepairVisibility,
+  goodsColumns?: RepairGoodsColumnSettings,
+): CustomerDocumentResult {
+  const hideArticle = visibility?.hideArticle === true;
+  const hideBrand = visibility?.hideBrand === true;
+  const hideDiscount = goodsColumns?.discount === false;
+  const hideSeller = goodsColumns?.seller === false;
+  if (!result.found || !result.document || (!hideArticle && !hideBrand && !hideDiscount && !hideSeller)) {
     return result;
   }
   return {
     ...result,
-    ...(visibility.hideArticle ? { hideArticles: true as const } : {}),
+    ...(hideArticle ? { hideArticles: true as const } : {}),
     document: {
       ...result.document,
-      goods: result.document.goods.map((row) => repairProductForUser(row, visibility)),
+      goods: result.document.goods.map((row) => {
+        const product = (hideArticle || hideBrand) ? repairProductForUser(row, visibility!) : { ...row };
+        if (hideDiscount) {
+          product.discountPercent = 0;
+          product.discountAmount = 0;
+        }
+        if (hideSeller) {
+          product.seller = "";
+          delete product.addedAt;
+        }
+        return product;
+      }),
     },
   };
 }

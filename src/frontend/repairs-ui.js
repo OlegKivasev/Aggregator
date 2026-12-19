@@ -1,15 +1,15 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-17";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-7";
+import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-18";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-8";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
   formatDocumentFullTitle,
   formatShortDocDate,
   formatShortDocNumber,
-} from "./customer-history-view.js?v=customers-4";
+} from "./customer-history-view.js?v=customers-5";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
@@ -90,6 +90,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     showStatus: false,
     showAssignee: false,
     canChangeStatus: false,
+    canViewArchive: true,
     repairs: null,
     failed: false,
     unverified: new Set(),
@@ -768,6 +769,18 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
   let authUser = initialAuthState?.user ?? null;
+  const userAllowsArchive = (user) => !user || user.isAdmin || user.repairSettings?.canViewArchive !== false;
+  view.canViewArchive = userAllowsArchive(authUser);
+  const syncArchiveAccess = () => {
+    const allowed = view.canViewArchive !== false;
+    for (const btn of view.modeButtons) {
+      if (btn.dataset.repairsMode === "archive") btn.hidden = !allowed;
+    }
+    if (!allowed && view.mode === "archive") {
+      setRepairsMode("active");
+    }
+    pcJournal?.sync();
+  };
   syncCreate();
   const verificationKey = () => `autoservice.repairs-unverified.${authUser?.id ?? "shared"}`;
   const rememberVerification = () => {
@@ -808,9 +821,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     rows.replaceChildren(row);
   };
 
-  const setScope = (view, { extendedStatuses = false, showStatus = false, showAssignee = false, canChangeStatus = false } = {}) => {
+  const setScope = (view, { extendedStatuses = false, showStatus = false, showAssignee = false, canChangeStatus = false, canViewArchive } = {}) => {
     view.extendedStatuses = extendedStatuses;
     view.canChangeStatus = canChangeStatus;
+    if (typeof canViewArchive === "boolean") {
+      view.canViewArchive = canViewArchive;
+      syncArchiveAccess();
+    }
     if (view.showStatus === showStatus && view.showAssignee === showAssignee) return;
     view.showStatus = showStatus;
     view.showAssignee = showAssignee;
@@ -994,7 +1011,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     const allOpen = payload.allOpen === true;
     return { repairs, unverified: payload.unverified ?? [], extendedStatuses: allOpen || Boolean(payload.repairView),
       showStatus: payload.repairView?.showStatus ?? allOpen, showAssignee: payload.repairView?.showAssignee ?? allOpen,
-      canChangeStatus: payload.canChangeStatus === true };
+      canChangeStatus: payload.canChangeStatus === true,
+      canViewArchive: payload.canViewArchive !== false };
   };
 
   const dateCell = (isoDate) => {
@@ -1512,6 +1530,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   };
 
   const loadArchive = async ({ append = false } = {}) => {
+    if (view.canViewArchive === false) return;
     if (append && (archiveLoading || !archiveHasMore || archiveDebounce || !archiveItems.length)) return;
     if (!append) {
       clearTimeout(archiveDebounce);
@@ -1602,6 +1621,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   };
 
   const openArchiveOrder = (documentId, item = null, trigger = null) => {
+    if (view.canViewArchive === false) return;
     if (item?.documentType === "workOrder") {
       orderView.openArchivedWorkOrder(item, trigger);
       return;
@@ -1932,6 +1952,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     },
     getAuthUser: () => authUser,
     getCanChangeStatus: () => Boolean(view.canChangeStatus || authUser?.isAdmin),
+    getCanViewArchive: () => view.canViewArchive !== false,
     getArchiveFilters: () => ({
       docType: archiveDocType,
       dateFrom: view.archiveDateFrom?.value || "",
@@ -2049,6 +2070,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   });
 
   const setRepairsMode = (nextMode) => {
+    if (nextMode === "archive" && view.canViewArchive === false) return;
     if (isPcDenseMode() && nextMode === "orders") nextMode = "active";
     if (nextMode !== "active" && nextMode !== "orders" && nextMode !== "archive") return;
     if (view.mode === nextMode) return;
@@ -2167,7 +2189,9 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     view.failed = false; view.repairs = null; view.unverified.clear(); pendingStatusIds.clear(); view.rows.replaceChildren(); updateClientFilterCounts(); paintBusy(false);
     authReady = true;
     authUser = event.detail ?? null;
+    view.canViewArchive = userAllowsArchive(authUser);
     syncCreate();
+    syncArchiveAccess();
     pcJournal?.resetForAuth();
     if (view.mode !== "active") setRepairsMode("active");
     void refresh();
@@ -2247,6 +2271,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     else if (view.mode === "archive") pcJournal?.sync();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   syncPcFilterUi();
+  syncArchiveAccess();
   pcJournal?.sync();
 
   for (const button of view.modeButtons) {
@@ -2376,6 +2401,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   };
 
   const openArchiveById = (documentId, documentType = null) => {
+    if (view.canViewArchive === false) return;
     setRepairsMode("archive");
     const item = archiveItems.find((entry) => entry.documentId === documentId) ?? null;
     if ((item?.documentType || documentType) === "workOrder") {
