@@ -354,3 +354,199 @@ test("position goodsColumns and canViewArchive validate, persist, redact server 
     assert.equal((await empArchiveAfterReq).status, 200);
   });
 });
+
+test("mechanic assigned only on goods rows sees only their own goods, overall total, and ownGoodsScope metadata", async () => {
+  await withServer(async ({ request, login, sendCard }) => {
+    const admin = await login("Администратор");
+    const token = (await (await request("/api/nomenclature/connection", { method: "POST", ...json({}, admin) })).json()).token;
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+
+    const claimStock = async (version = 46, waitSeconds = 1) => {
+      const res = await request(`/api/integration/1c/nomenclature/requests?stock=${version}&waitSeconds=${waitSeconds}`, { headers: workerHeaders });
+      assert.equal(res.status, 200);
+      return (await res.json()).request;
+    };
+    const completeStock = async (job, extra = {}) => {
+      const res = await request("/api/integration/1c/nomenclature/stock-results", {
+        method: "POST",
+        ...json({ requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false, ...extra }, workerHeaders),
+      });
+      assert.equal(res.status, 200);
+    };
+
+    // Restricted position that ALSO hides performer column (must still filter own goods BEFORE redacting performer!)
+    const posRes = await request("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Механик узкий",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: false,
+        repairSettings: {
+          statuses: [],
+          showStatus: false,
+          showAssignee: false,
+          canViewArchive: true,
+          goodsColumns: {
+            quantity: true, price: true, stock: false, incoming: false, returnDays: false,
+            discount: false, noWriteOff: false, noAccounting: false, tax: false, total: true,
+            performer: false, seller: false,
+          },
+        },
+      }, admin),
+    });
+    assert.equal(posRes.status, 201);
+    const posId = (await posRes.json()).position.id;
+
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({ fio: "Белякин Сергей Александрович", password: "mech-password", permissions: ["repairs"], positionId: posId }, admin),
+    })).status, 201);
+    assert.equal((await request("/api/users", {
+      method: "POST",
+      ...json({ fio: "Мусин Максим Владимирович", password: "mech-password", permissions: ["repairs"], positionId: posId }, admin),
+    })).status, 201);
+
+    const belyakin = await login("Белякин Сергей Александрович", "mech-password");
+    const musin = await login("Мусин Максим Владимирович", "mech-password");
+
+    const docId = randomUUID();
+    const ownProductId = randomUUID();
+    const otherProductId = randomUUID();
+    const card = {
+      documentId: docId,
+      number: "ЗН-001050",
+      date: "2026-12-19T12:00:00",
+      vehicleName: "Lada Granta | Е555ЕЕ163",
+      status: "В работе",
+      responsibleFio: "Мусин Максим Владимирович",
+      goodsPerformers: ["Белякин Сергей Александрович", "Мусин Максим Владимирович"],
+      goodsReadiness: { totalPositions: 2, availablePositions: 2 },
+      paymentStatus: "payment_required",
+      amountDue: 15128,
+      total: 15128,
+    };
+    assert.equal((await sendCard(card)).status, 200);
+
+    const fullDetails = {
+      customer: "Иванов П.П.",
+      contract: "Lada Granta | Е555ЕЕ163",
+      mileage: 82000,
+      vin: "",
+      keySlot: 2,
+      cashPayment: true,
+      total: 15128,
+      cashTotal: 14500,
+      cardTotal: 15128,
+      paidAmount: 0,
+      discountAmount: 0,
+      discountPercent: 0,
+      goods: [
+        {
+          rowId: randomUUID(), lineNumber: 1, productId: ownProductId,
+          name: "Тормозные колодки передние", article: "TRW-100",
+          stock: 10, quantity: 1, price: 4200, original: 0, replacement: 0,
+          returnDays: null, discountPercent: 0, discountAmount: 0, total: 4200,
+          seller: "Кладовщик", performer: "Белякин Сергей Александрович",
+        },
+        {
+          rowId: randomUUID(), lineNumber: 2, productId: otherProductId,
+          name: "Масло моторное чужое", article: "OIL-999",
+          stock: 20, quantity: 1, price: 7300, original: 0, replacement: 0,
+          returnDays: null, discountPercent: 0, discountAmount: 0, total: 7300,
+          seller: "Кладовщик", performer: "Мусин Максим Владимирович",
+        },
+      ],
+      work: [
+        {
+          rowId: randomUUID(), lineNumber: 1,
+          name: "Замена масла", performer: "Мусин Максим Владимирович",
+          price: 3628, hours: 1, multiplier: 1, total: 3628, seller: "Мастер",
+        },
+      ],
+    };
+
+    // 1. Active refresh as Belyakin (goods performer only) -> sees ONLY his 1 good + full total 15128 + ownGoodsScope
+    const claimPromise = request("/api/integration/1c/repairs/refresh/requests?waitSeconds=2", {
+      headers: { Authorization: `Bearer ${secret}` },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const refreshCreate = await request("/api/repairs/refresh", {
+      method: "POST",
+      ...json({ documentIds: [docId], includeDetails: true }, belyakin),
+    });
+    assert.equal(refreshCreate.status, 202);
+    const { refresh: jobInfo } = await refreshCreate.json();
+    const claimed = await (await claimPromise).json();
+    assert.equal((await request("/api/integration/1c/repairs/refresh/results", {
+      method: "POST",
+      ...json({
+        requestId: claimed.request.id, leaseId: claimed.request.leaseId, status: "success",
+        repairs: [card], removedDocumentIds: [], details: fullDetails,
+      }, { Authorization: `Bearer ${secret}` }),
+    })).status, 200);
+
+    const belyakinRes = await (await request(`/api/repairs/refresh/${jobInfo.id}`, { headers: belyakin })).json();
+    assert.equal(belyakinRes.refresh.details.goods.length, 1);
+    assert.equal(belyakinRes.refresh.details.goods[0].name, "Тормозные колодки передние");
+    assert.equal(belyakinRes.refresh.details.goods[0].performer, undefined, "performer column still redacted after filtering");
+    assert.equal(belyakinRes.refresh.details.work.length, 0);
+    assert.equal(belyakinRes.refresh.details.total, 15128, "overall work-order total preserved");
+    assert.deepEqual(belyakinRes.refresh.ownGoodsScope, {
+      responsibleFio: "Мусин Максим Владимирович",
+      ownGoodsCount: 1,
+      totalGoodsCount: 2,
+      totalWorkCount: 1,
+    });
+
+    // 2. Direct open-orders/:id (archived work order) as Belyakin -> same own-goods filtering + overall total
+    await claimStock(46, 0);
+    const archId = randomUUID();
+    const archReq = request(`/api/repairs/open-orders/${archId}`, { headers: belyakin });
+    const archJob = await claimStock(46, 2);
+    assert.ok(archJob);
+    await completeStock(archJob, {
+      orderEdit: {
+        view: "getOrder",
+        found: true,
+        documentType: "workOrder",
+        card: { ...card, documentId: archId, status: "Завершен успешно" },
+        details: fullDetails,
+        drafts: [],
+      },
+    });
+    const archBody = await (await archReq).json();
+    assert.equal(archBody.details.goods.length, 1);
+    assert.equal(archBody.details.goods[0].name, "Тормозные колодки передние");
+    assert.equal(archBody.details.work.length, 0);
+    assert.equal(archBody.details.total, 15128);
+    assert.deepEqual(archBody.ownGoodsScope, {
+      responsibleFio: "Мусин Максим Владимирович",
+      ownGoodsCount: 1,
+      totalGoodsCount: 2,
+      totalWorkCount: 1,
+    });
+
+    // 3. Header owner Musin sees ALL goods and works without ownGoodsScope
+    const musinClaim = request("/api/integration/1c/repairs/refresh/requests?waitSeconds=2", {
+      headers: { Authorization: `Bearer ${secret}` },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const musinCreate = await (await request("/api/repairs/refresh", {
+      method: "POST",
+      ...json({ documentIds: [docId], includeDetails: true }, musin),
+    })).json();
+    const musinClaimed = await (await musinClaim).json();
+    assert.equal((await request("/api/integration/1c/repairs/refresh/results", {
+      method: "POST",
+      ...json({
+        requestId: musinClaimed.request.id, leaseId: musinClaimed.request.leaseId, status: "success",
+        repairs: [card], removedDocumentIds: [], details: fullDetails,
+      }, { Authorization: `Bearer ${secret}` }),
+    })).status, 200);
+    const musinRes = await (await request(`/api/repairs/refresh/${musinCreate.refresh.id}`, { headers: musin })).json();
+    assert.equal(musinRes.refresh.details.goods.length, 2);
+    assert.equal(musinRes.refresh.details.work.length, 1);
+    assert.equal(musinRes.refresh.ownGoodsScope, undefined);
+  });
+});

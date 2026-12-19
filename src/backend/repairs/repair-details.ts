@@ -1,4 +1,4 @@
-import { RepairValidationError } from "./repair-card.ts";
+import { normalizeRepairOwner, RepairValidationError } from "./repair-card.ts";
 import type { RepairGoodsColumnSettings, RepairVisibility } from "../auth/user-position-store.ts";
 import { parseStockDetails } from "../nomenclature/stock-details.ts";
 import { orderDraftForUser, parseOrderDraft, type OrderDraft } from "./order-edit-contract.ts";
@@ -185,6 +185,41 @@ export function parseRepairDetails(value: unknown) {
 }
 
 export type RepairDetails = ReturnType<typeof parseRepairDetails>;
+
+export interface OwnGoodsScopeInfo {
+  responsibleFio: string;
+  ownGoodsCount: number;
+  totalGoodsCount: number;
+  totalWorkCount: number;
+}
+
+export function filterRepairDetailsForGoodsPerformer(
+  details: RepairDetails,
+  performerOwnerKey: string,
+  responsibleFio: string,
+): { details: RepairDetails; ownGoodsScope: OwnGoodsScopeInfo } {
+  const filteredGoods = details.goods.filter((row) =>
+    Boolean(row.performer && normalizeRepairOwner(row.performer) === performerOwnerKey));
+  const filteredWork = details.work.filter((row) =>
+    Boolean(row.performer && normalizeRepairOwner(row.performer) === performerOwnerKey));
+  const filteredDrafts = details.drafts?.filter((draft) =>
+    Boolean(draft.performerName && normalizeRepairOwner(draft.performerName) === performerOwnerKey)
+    || Boolean(draft.authorName && normalizeRepairOwner(draft.authorName) === performerOwnerKey));
+  return {
+    details: {
+      ...details,
+      goods: filteredGoods,
+      work: filteredWork,
+      ...(filteredDrafts !== undefined ? { drafts: filteredDrafts } : {}),
+    },
+    ownGoodsScope: {
+      responsibleFio: responsibleFio.trim(),
+      ownGoodsCount: filteredGoods.length,
+      totalGoodsCount: details.goods.length,
+      totalWorkCount: details.work.length,
+    },
+  };
+}
 
 export function repairProductForUser<T extends { name: string; article: string }>(row: T, visibility: RepairVisibility): T {
   const separator = visibility.hideBrand ? row.name.indexOf("|") : -1;

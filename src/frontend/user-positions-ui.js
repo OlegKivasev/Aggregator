@@ -28,6 +28,10 @@ export function setupUserPositions(messageFor) {
 
   const sectionTabs = [...form.querySelectorAll("[data-position-section]")];
   const sectionPanels = [...form.querySelectorAll("[data-position-panel]")];
+  const sectionsNote = form.querySelector("#user-position-sections-note");
+  const showAllSectionsBtn = form.querySelector("#user-position-show-all-sections");
+  const noSectionsBox = form.querySelector("#user-position-no-sections");
+  const noSectionsShowAllBtn = form.querySelector("#user-position-no-sections-show-all");
   const pricingBadge = form.querySelector("#user-position-badge-pricing");
   const repairsBadge = form.querySelector("#user-position-badge-repairs");
   const pricingCustomBadge = form.querySelector("#user-position-pricing-custom");
@@ -89,9 +93,11 @@ export function setupUserPositions(messageFor) {
   const allowedStatusNone = form.querySelector("#user-position-allowed-statuses-none");
 
   let positions = [];
+  let users = [];
   let editing;
   let saving = false;
   let activeSection = "pricing";
+  let showAllSections = false;
   let statuses = [];
   let selectedStatuses = new Set();
   let selectedAllowedStatusTargets = new Set();
@@ -340,16 +346,73 @@ export function setupUserPositions(messageFor) {
     syncAllowedStatusControls();
   }
 
+  const defaultSectionsNote = "Права на открытие разделов выдаются в карточке пользователя. Настройки должности применяются к открытым ему разделам.";
+
+  function getPositionSectionScope(positionId) {
+    if (!positionId) {
+      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs"]) };
+    }
+    const assigned = users.filter((u) => !u.isAdmin && u.positionId === positionId);
+    if (!assigned.length) {
+      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs"]) };
+    }
+    const visibleSections = new Set();
+    if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("markup"))) {
+      visibleSections.add("pricing");
+    }
+    if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("repairs"))) {
+      visibleSections.add("repairs");
+    }
+    return { assignedCount: assigned.length, restricted: true, visibleSections };
+  }
+
   function selectSection(sectionId, focusTab = false) {
     activeSection = sectionId;
     for (const tab of sectionTabs) {
-      const selected = tab.dataset.positionSection === sectionId;
+      const selected = !tab.hidden && tab.dataset.positionSection === sectionId;
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
       if (selected && focusTab) tab.focus();
     }
     for (const panel of sectionPanels) {
-      panel.hidden = panel.dataset.positionPanel !== sectionId;
+      panel.hidden = !sectionId || panel.dataset.positionPanel !== sectionId;
+    }
+  }
+
+  function syncVisibleSections() {
+    const scope = getPositionSectionScope(editing?.id);
+    const hasHiddenSections = scope.restricted && scope.visibleSections.size < sectionTabs.length;
+    const shown = (showAllSections || !scope.restricted)
+      ? new Set(sectionTabs.map((t) => t.dataset.positionSection))
+      : scope.visibleSections;
+
+    for (const tab of sectionTabs) {
+      tab.hidden = !shown.has(tab.dataset.positionSection);
+    }
+
+    if (showAllSectionsBtn) {
+      showAllSectionsBtn.hidden = !hasHiddenSections;
+      showAllSectionsBtn.textContent = showAllSections ? "Только вкладки сотрудников" : "Показать все разделы";
+    }
+    if (sectionsNote) {
+      if (!hasHiddenSections) {
+        sectionsNote.textContent = defaultSectionsNote;
+      } else if (!showAllSections && shown.size === 0) {
+        sectionsNote.textContent = `У сотрудников с этой должностью (${scope.assignedCount} чел.) не включены «Проценка» и «Заказ-наряды».`;
+      } else if (!showAllSections) {
+        sectionsNote.textContent = `Показаны разделы, включённые у сотрудников с этой должностью (${scope.assignedCount} чел.).`;
+      } else {
+        sectionsNote.textContent = `Показаны все разделы. У сотрудников этой должности (${scope.assignedCount} чел.) часть вкладок отключена.`;
+      }
+    }
+
+    if (shown.size === 0) {
+      if (noSectionsBox) noSectionsBox.hidden = false;
+      selectSection("");
+    } else {
+      if (noSectionsBox) noSectionsBox.hidden = true;
+      const target = shown.has(activeSection) ? activeSection : [...shown][0];
+      selectSection(target);
     }
   }
 
@@ -397,7 +460,9 @@ export function setupUserPositions(messageFor) {
     renderStatuses();
     renderAllowedStatusTargets();
     syncRepairsBadge();
-    selectSection("pricing");
+    showAllSections = false;
+    activeSection = "pricing";
+    syncVisibleSections();
     remove.hidden = !item;
     name.focus();
   }
@@ -443,12 +508,7 @@ export function setupUserPositions(messageFor) {
     }
   }
 
-  function setPositions(items) {
-    positions = [...items].sort((a, b) => nameOrder.compare(a.name, b.name));
-    for (const select of document.querySelectorAll("[data-user-position]")) fillSelect(select);
-    for (const summary of document.querySelectorAll("[data-user-position-summary]")) {
-      updateSummary(summary, summary.dataset.userPositionSummary);
-    }
+  function renderPositionsList() {
     empty.hidden = positions.length > 0;
     list.replaceChildren(...positions.map((item) => {
       const row = document.createElement("li");
@@ -461,32 +521,47 @@ export function setupUserPositions(messageFor) {
 
       const sections = document.createElement("div");
       sections.className = "user-positions-list__sections";
+      const scope = getPositionSectionScope(item.id);
+      const showPricingChip = !scope.restricted || scope.visibleSections.has("pricing");
+      const showRepairsChip = !scope.restricted || scope.visibleSections.has("repairs");
 
-      const pricingNormalized = normalizePricingSettings(item.pricingSettings);
-      const pricingLine = document.createElement("span");
-      pricingLine.className = `user-positions-chip user-positions-chip--pricing${pricingNormalized.canOrder ? " is-can-order" : !pricingNormalized.canUseCart ? " is-search-only" : ""}`;
-      pricingLine.textContent = `Проценка: ${formatPricingSummary(pricingNormalized)}`;
+      if (showPricingChip) {
+        const pricingNormalized = normalizePricingSettings(item.pricingSettings);
+        const pricingLine = document.createElement("span");
+        pricingLine.className = `user-positions-chip user-positions-chip--pricing${pricingNormalized.canOrder ? " is-can-order" : !pricingNormalized.canUseCart ? " is-search-only" : ""}`;
+        pricingLine.textContent = `Проценка: ${formatPricingSummary(pricingNormalized)}`;
+        sections.append(pricingLine);
+      }
 
-      const allowedStatusCount = Array.isArray(item.repairSettings?.allowedStatusTargets)
-        ? item.repairSettings.allowedStatusTargets.length
-        : null;
-      const hiddenColsSummary = formatGoodsColumnsSummary(item.repairSettings?.goodsColumns);
-      const repairsText = [
-        item.showAllOpenRepairs && "Все ответственные",
-        item.repairSettings?.canViewArchive === true && "Архив",
-        item.repairSettings?.canViewArchive === false && "Архив скрыт",
-        item.canChangeRepairStatus && (allowedStatusCount !== null ? `Смена статуса (${allowedStatusCount})` : "Смена статуса"),
-        item.canAddOrderDrafts && formatDraftFieldsSummary(item.repairSettings?.draftFields),
-        item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "),
-        item.hideArticle && "Артикул скрыт",
-        item.hideBrand && "Бренд скрыт",
-        hiddenColsSummary,
-      ].filter(Boolean).join(" · ") || "Все поля видны";
-      const repairsLine = document.createElement("span");
-      repairsLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
-      repairsLine.textContent = `Заказ-наряды: ${repairsText}`;
+      if (showRepairsChip) {
+        const allowedStatusCount = Array.isArray(item.repairSettings?.allowedStatusTargets)
+          ? item.repairSettings.allowedStatusTargets.length
+          : null;
+        const hiddenColsSummary = formatGoodsColumnsSummary(item.repairSettings?.goodsColumns);
+        const repairsText = [
+          item.showAllOpenRepairs && "Все ответственные",
+          item.canChangeRepairStatus && (allowedStatusCount !== null ? `Смена статуса (${allowedStatusCount})` : "Смена статуса"),
+          item.canAddOrderDrafts && formatDraftFieldsSummary(item.repairSettings?.draftFields),
+          item.repairSettings?.statuses.length && item.repairSettings.statuses.join(", "),
+          item.hideArticle && "Артикул скрыт",
+          item.hideBrand && "Бренд скрыт",
+          item.repairSettings?.canViewArchive === true && "Архив",
+          item.repairSettings?.canViewArchive === false && "Архив скрыт",
+          hiddenColsSummary,
+        ].filter(Boolean).join(" · ") || "Все поля видны";
+        const repairsLine = document.createElement("span");
+        repairsLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
+        repairsLine.textContent = `Заказ-наряды: ${repairsText}`;
+        sections.append(repairsLine);
+      }
 
-      sections.append(pricingLine, repairsLine);
+      if (!showPricingChip && !showRepairsChip) {
+        const noneLine = document.createElement("span");
+        noneLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
+        noneLine.textContent = "У сотрудников не включены «Проценка» и «Заказ-наряды»";
+        sections.append(noneLine);
+      }
+
       info.append(title, sections);
 
       const edit = document.createElement("button");
@@ -499,6 +574,23 @@ export function setupUserPositions(messageFor) {
       row.append(info, edit);
       return row;
     }));
+  }
+
+  function setPositions(items) {
+    positions = [...items].sort((a, b) => nameOrder.compare(a.name, b.name));
+    for (const select of document.querySelectorAll("[data-user-position]")) fillSelect(select);
+    for (const summary of document.querySelectorAll("[data-user-position-summary]")) {
+      updateSummary(summary, summary.dataset.userPositionSummary);
+    }
+    renderPositionsList();
+  }
+
+  function setUsers(items) {
+    users = Array.isArray(items) ? items : [];
+    renderPositionsList();
+    if (!form.hidden && editing) {
+      syncVisibleSections();
+    }
   }
 
   async function savePosition(method, payload) {
@@ -541,16 +633,28 @@ export function setupUserPositions(messageFor) {
     tab.addEventListener("click", () => selectSection(tab.dataset.positionSection));
     tab.addEventListener("keydown", (event) => {
       if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const visibleTabs = sectionTabs.filter((t) => !t.hidden);
+      if (visibleTabs.length < 2) return;
       event.preventDefault();
-      const current = sectionTabs.indexOf(tab);
+      const current = visibleTabs.indexOf(tab);
       const next = event.key === "Home"
         ? 0
         : event.key === "End"
-          ? sectionTabs.length - 1
-          : (current + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) + sectionTabs.length) % sectionTabs.length;
-      selectSection(sectionTabs[next].dataset.positionSection, true);
+          ? visibleTabs.length - 1
+          : (current + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length;
+      selectSection(visibleTabs[next].dataset.positionSection, true);
     });
   }
+
+  showAllSectionsBtn?.addEventListener("click", () => {
+    showAllSections = !showAllSections;
+    syncVisibleSections();
+  });
+
+  noSectionsShowAllBtn?.addEventListener("click", () => {
+    showAllSections = true;
+    syncVisibleSections();
+  });
 
   for (const button of pricingPresetButtons) {
     button.addEventListener("click", () => {
@@ -673,5 +777,5 @@ export function setupUserPositions(messageFor) {
     });
   });
 
-  return { setPositions, fillSelect, updateSummary };
+  return { setPositions, setUsers, fillSelect, updateSummary };
 }

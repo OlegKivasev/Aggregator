@@ -460,3 +460,292 @@ test("admin configures position goods columns and archive access; enforced on de
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("own-goods mechanic banner + overall total, read-only skips lock warning, and position settings hide unused tabs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "aggregator-own-goods-locks-pos-"));
+  const previousPath = process.env.GARAGE_DB_PATH;
+  const previousSecret = process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = integrationSecret;
+
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", "admin-pass-123");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+
+  let browser;
+  let stopWorker = false;
+  let workerLoop;
+  const lockPostHits = [];
+
+  try {
+    await new Promise((res, rej) => {
+      server.once("error", rej);
+      server.listen(0, "127.0.0.1", res);
+    });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const secretHeaders = { Authorization: `Bearer ${integrationSecret}`, "Content-Type": "application/json" };
+
+    const adminLoginRes = await fetch(`${origin}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Администратор", password: "admin-pass-123" }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const adminCookie = adminLoginRes.headers.get("set-cookie").split(";")[0];
+
+    // Create read-only mechanic position
+    const posRes = await fetch(`${origin}/api/users/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        name: "Механик просмотр",
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: false,
+        canChangeRepairStatus: false,
+        canAddOrderDrafts: false,
+        repairSettings: {
+          statuses: [],
+          showStatus: false,
+          showAssignee: false,
+          canViewArchive: false,
+          goodsColumns: {
+            quantity: true, price: true, stock: false, incoming: false, returnDays: false,
+            discount: false, noWriteOff: false, noAccounting: false, tax: false, total: true,
+            performer: true, seller: false,
+          },
+        },
+      }),
+    });
+    assert.equal(posRes.status, 201);
+    const { position } = await posRes.json();
+
+    // Assign employee with ONLY repairs tab enabled (NO markup tab!)
+    assert.equal((await fetch(`${origin}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        fio: "Белякин Сергей",
+        password: "mech-password-123",
+        permissions: ["repairs"],
+        positionId: position.id,
+      }),
+    })).status, 201);
+
+    const docId = randomUUID();
+    const cardState = {
+      documentId: docId,
+      number: "ЗН-001234",
+      date: "2026-12-19T14:00:00",
+      vehicleName: "Hyundai Solaris | К123МН163",
+      status: "В работе",
+      responsibleFio: "Мусин Максим",
+      goodsPerformers: ["Белякин Сергей", "Мусин Максим"],
+      goodsReadiness: { totalPositions: 2, availablePositions: 2 },
+      paymentStatus: "payment_required",
+      amountDue: 15128,
+      total: 15128,
+    };
+    assert.equal((await fetch(`${origin}/api/integration/1c/repairs`, {
+      method: "POST",
+      headers: secretHeaders,
+      body: JSON.stringify(cardState),
+    })).status, 200);
+
+    // Hold an active document lock as Administrator so concurrent-open warning WOULD fire if read-only didn't skip locks!
+    assert.equal((await fetch(`${origin}/api/document-locks/acquire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ documentType: "workOrder", documentId: docId, tabId: "admin-session-1", editing: true }),
+    })).status, 200);
+
+    const detailsSnapshot = () => ({
+      customer: "Петров Алексей",
+      contract: "Hyundai Solaris | К123МН163",
+      mileage: 95400,
+      vin: "Z94CT41DBGR123456",
+      keySlot: 9,
+      cashPayment: true,
+      total: 15128,
+      cashTotal: 15128,
+      cardTotal: 15128,
+      paidAmount: 0,
+      discountAmount: 0,
+      discountPercent: 0,
+      goods: [
+        {
+          rowId: randomUUID(), lineNumber: 1, productId: randomUUID(),
+          name: "Тормозные колодки TRW", article: "GDB3548",
+          stock: 10, quantity: 1, price: 4200, original: 0, replacement: 0,
+          returnDays: null, discountPercent: 0, discountAmount: 0, total: 4200,
+          seller: "Кладовщик", performer: "Белякин Сергей",
+        },
+        {
+          rowId: randomUUID(), lineNumber: 2, productId: randomUUID(),
+          name: "Масло моторное чужое 5л", article: "OIL-OTHER",
+          stock: 20, quantity: 1, price: 7300, original: 0, replacement: 0,
+          returnDays: null, discountPercent: 0, discountAmount: 0, total: 7300,
+          seller: "Кладовщик", performer: "Мусин Максим",
+        },
+      ],
+      work: [
+        {
+          rowId: randomUUID(), lineNumber: 1,
+          name: "Замена масла ДВС", performer: "Мусин Максим",
+          price: 3628, hours: 1, multiplier: 1, total: 3628, seller: "Мастер",
+        },
+      ],
+    });
+
+    workerLoop = (async () => {
+      while (!stopWorker) {
+        try {
+          const res = await fetch(`${origin}/api/integration/1c/repairs/refresh/requests?waitSeconds=1`, { headers: secretHeaders });
+          if (!res.ok) continue;
+          const { request: job } = await res.json();
+          if (!job) continue;
+          await fetch(`${origin}/api/integration/1c/repairs/refresh/results`, {
+            method: "POST",
+            headers: secretHeaders,
+            body: JSON.stringify({
+              requestId: job.id,
+              leaseId: job.leaseId,
+              status: "success",
+              repairs: [cardState],
+              removedDocumentIds: [],
+              ...(job.includeDetails ? { details: detailsSnapshot() } : {}),
+            }),
+          });
+        } catch {
+          if (stopWorker) break;
+        }
+      }
+    })();
+
+    browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname.startsWith("/api/document-locks")) {
+        lockPostHits.push(req.url());
+      }
+    });
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url === "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" && process.env.REPAIRS_BOOTSTRAP_CSS_PATH) {
+        return route.fulfill({ contentType: "text/css", body: await readFile(process.env.REPAIRS_BOOTSTRAP_CSS_PATH) });
+      }
+      return url.startsWith(origin) ? route.continue() : route.abort();
+    });
+
+    const login = async (fio, password) => {
+      const res = await context.request.post(`${origin}/api/auth/login`, { data: { fio, password } });
+      assert.equal(res.status(), 200);
+    };
+
+    // 1. Read-only mechanic opens work order on DESKTOP (1440x900)
+    await login("Белякин Сергей", "mech-password-123");
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "1"));
+    await page.goto(origin);
+    await page.waitForFunction(() => window.aggregatorAuthState?.ready === true);
+
+    const pcRow = page.locator(".dg-repairs-journal tbody tr.dg-row").first();
+    await pcRow.waitFor({ state: "visible" });
+    assert.match((await pcRow.textContent()) ?? "", /Ваши товары/);
+
+    lockPostHits.length = 0;
+    await pcRow.dblclick();
+
+    const goodsTable = page.locator("#repair-order-goods table.repair-order-table");
+    await goodsTable.waitFor({ state: "visible" });
+    const banner = page.locator(".repair-order-own-goods-banner");
+    await banner.waitFor({ state: "visible" });
+    const bannerText = await banner.textContent();
+    assert.match(bannerText ?? "", /Показаны только ваши товары \(1 из 2\)/);
+    assert.match(bannerText ?? "", /Мусин Максим/);
+    assert.match(bannerText ?? "", /Всего по З-Н/);
+
+    const tableText = await goodsTable.textContent();
+    assert.match(tableText ?? "", /Тормозные колодки TRW/);
+    assert.equal(tableText?.includes("Масло моторное чужое"), false);
+
+    const footerText = await page.locator("dialog.repair-order[open] > .repair-order-footer").textContent();
+    assert.match(footerText ?? "", /Ваши товары/);
+    assert.match(footerText ?? "", /4\s*200/);
+    assert.match(footerText ?? "", /Всего по З-Н/);
+    assert.match(footerText ?? "", /15\s*128/);
+
+    // Read-only mechanic MUST NOT see lock banner and MUST make 0 POST /api/document-locks requests!
+    assert.equal(await page.locator(".dg-doc-lock-banner").count(), 0, "read-only viewer must not see concurrent lock banner");
+    assert.equal(lockPostHits.length, 0, "read-only viewer must not acquire document lock");
+
+    if (process.env.SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, "05-own-goods-no-lock-desktop.png") });
+    }
+
+    // 2. Read-only mechanic on MOBILE (390x844)
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin);
+    await page.waitForFunction(() => window.aggregatorAuthState?.ready === true);
+    await page.locator("#repairs-rows .repairs-own-goods-pill").first().waitFor({ state: "visible" });
+    await page.locator("#repairs-rows .repair-order-link").first().click();
+    await banner.waitFor({ state: "visible" });
+    assert.equal(await page.locator(".dg-doc-lock-banner").count(), 0);
+    assert.equal(lockPostHits.length, 0);
+    const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(mobileOverflow <= 1, `mobile overflow: ${mobileOverflow}`);
+    if (process.env.SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, "06-own-goods-no-lock-mobile.png") });
+    }
+
+    // 3. Admin opens Positions dialog -> "Механик просмотр" shows ONLY Заказ-наряды (NOT Проценка!)
+    await login("Администратор", "admin-pass-123");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin);
+    await page.waitForFunction(() => window.aggregatorAuthState?.ready === true);
+    await page.locator("#settings-toggle").click();
+    await page.locator("#settings-tab-users").click();
+    await page.locator("#users-list .users-list__row").first().waitFor({ state: "visible" });
+    await page.locator("#user-positions-open").click();
+
+    const posDialog = page.locator("#user-positions-dialog[open]");
+    await posDialog.waitFor();
+    const posRow = posDialog.locator("#user-positions-list li", { hasText: "Механик просмотр" });
+    await posRow.waitFor({ state: "visible" });
+    const rowText = await posRow.textContent();
+    assert.match(rowText ?? "", /Заказ-наряды:/);
+    assert.equal(rowText?.includes("Проценка:"), false, "directory chip must hide Проценка when assigned employees don't have markup tab");
+
+    await posRow.getByRole("button", { name: "Изменить" }).click();
+    assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), false, "Проценка tab must be hidden");
+    assert.equal(await posDialog.locator("#user-position-tab-repairs").isVisible(), true, "Заказ-наряды tab must be visible");
+    assert.equal(await posDialog.locator("#user-position-tab-repairs").getAttribute("aria-selected"), "true");
+    assert.equal(await posDialog.locator("#user-position-panel-repairs").isVisible(), true);
+
+    const toggleAllBtn = posDialog.locator("#user-position-show-all-sections");
+    assert.equal(await toggleAllBtn.isVisible(), true);
+    if (process.env.SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, "07-positions-filtered-tabs.png") });
+    }
+    await toggleAllBtn.click();
+    assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), true, "show all sections reveals hidden tabs");
+    await toggleAllBtn.click();
+    assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), false);
+
+    assert.deepEqual(pageErrors, [], "no uncaught JS errors");
+    await context.close();
+  } finally {
+    stopWorker = true;
+    if (browser) await browser.close();
+    await new Promise((done) => server.close(done));
+    if (previousPath === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previousPath;
+    if (previousSecret === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previousSecret;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

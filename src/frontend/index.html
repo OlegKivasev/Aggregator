@@ -14,12 +14,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=dw-split-8" />
+    <link rel="stylesheet" href="/styles.css?v=dw-split-9" />
     <link rel="stylesheet" href="/product-card.css?v=stock-analogs-2" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
-    <link rel="stylesheet" href="/documents.css?v=dg-53" />
+    <link rel="stylesheet" href="/documents.css?v=dg-54" />
     <link rel="stylesheet" href="/mobile-ui-kit.css?v=mt-1" />
-    <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-7" />
+    <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-8" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
     <link rel="stylesheet" href="/personnel.css?v=personnel-2" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
@@ -2416,10 +2416,15 @@
               <span class="user-positions-nav__label">Заказ-наряды</span>
               <span class="user-positions-nav__badge" id="user-position-badge-repairs">Базовые</span>
             </button>
-            <p class="user-positions-nav__note">Права на открытие разделов выдаются в карточке пользователя. Настройки должности применяются к открытым ему разделам.</p>
+            <p class="user-positions-nav__note" id="user-position-sections-note">Права на открытие разделов выдаются в карточке пользователя. Настройки должности применяются к открытым ему разделам.</p>
+            <button type="button" class="pos-link-btn user-positions-nav__toggle-all" id="user-position-show-all-sections" hidden>Показать все разделы</button>
           </nav>
 
           <div class="user-positions-panels">
+            <div class="user-positions-no-sections" id="user-position-no-sections" hidden>
+              <p>У сотрудников с этой должностью не включены вкладки «Проценка» и «Заказ-наряды».</p>
+              <button type="button" class="btn btn-light" id="user-position-no-sections-show-all">Показать все разделы</button>
+            </div>
             <section class="user-positions-panel" id="user-position-panel-pricing" role="tabpanel" aria-labelledby="user-position-tab-pricing" data-position-panel="pricing">
               <div class="pos-section-head">
                 <div>
@@ -2946,7 +2951,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=session-presence-3"></script>
+    <script type="module" src="/auth-ui.js?v=session-presence-4"></script>
     <dialog class="autopiter-return-dialog" id="autopiter-return-dialog" aria-labelledby="autopiter-return-dialog-title">
       <div class="autopiter-return-dialog__header">
         <div>
@@ -3006,7 +3011,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=positions-sections-2"></script>
-    <script type="module" src="/applicability.js?v=bat-9"></script>
+    <script type="module" src="/applicability.js?v=bat-10"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js?v=positions-sections-1"></script>

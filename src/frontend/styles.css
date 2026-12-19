@@ -9797,6 +9797,29 @@ body.pricing-no-garage #garage-sidebar {
   max-height: none;
 }
 
+.user-positions-nav__toggle-all {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 0;
+  text-align: left;
+}
+
+.user-positions-no-sections {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 18px 16px;
+  border: 1px dashed var(--pos-line);
+  border-radius: 10px;
+  color: var(--pos-muted);
+  font-size: 13px;
+}
+
+.user-positions-no-sections p {
+  margin: 0;
+}
+
 .pos-toggle__desc {
   margin: 0 0 0 25px;
   color: var(--pos-muted);

@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-5";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-6";
 import { getPricingAccess } from "./pricing-access.js";
 
 const authScreen = document.querySelector("#auth-screen");
@@ -436,7 +436,9 @@ const renderUsers = (users) => {
         user.online = payload.user.online;
         fio.textContent = user.fio;
         applyPresenceElement(presenceBadge, presenceText, user);
-        updateOnlineSummary([...userPresenceBindings.values()].map((entry) => entry.user));
+        const allUsers = [...userPresenceBindings.values()].map((entry) => entry.user);
+        updateOnlineSummary(allUsers);
+        positionsUi.setUsers(allUsers);
         handle.setAttribute("aria-label", `Переместить пользователя ${user.fio}`);
         fioInput.value = user.fio;
         permissions.textContent = accessLabel(user);
@@ -475,7 +477,9 @@ const renderUsers = (users) => {
           if (!response.ok) throw new Error(await messageFor(response, "Не удалось удалить пользователя."));
           row.remove();
           userPresenceBindings.delete(user.id);
-          updateOnlineSummary([...userPresenceBindings.values()].map((entry) => entry.user));
+          const allUsers = [...userPresenceBindings.values()].map((entry) => entry.user);
+          updateOnlineSummary(allUsers);
+          positionsUi.setUsers(allUsers);
           usersFeedback.textContent = "Пользователь удалён.";
           usersFeedback.dataset.state = "success";
         } catch (error) {
@@ -600,6 +604,7 @@ const loadUsers = async ({ presenceOnly = false } = {}) => {
     updateOnlineSummary(payload.users);
     return;
   }
+  positionsUi.setUsers(payload.users);
   positionsUi.setPositions(payload.positions ?? []);
   renderUsers(payload.users);
 };

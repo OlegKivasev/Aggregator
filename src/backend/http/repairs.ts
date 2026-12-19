@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isOpenRepair, isRepairParticipant, normalizeRepairOwner, parseRepairCard, parseRepairRemoval, parseRepairStatuses, RepairValidationError } from "../repairs/repair-card.ts";
-import { repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
+import { filterRepairDetailsForGoodsPerformer, repairDetailsForUser, repairProductForUser } from "../repairs/repair-details.ts";
 import { defaultRepairStatusTargets, parseRepairStatusTarget } from "../repairs/repair-status-contract.ts";
 import {
   catalogItemForUser,
@@ -83,6 +83,12 @@ const resolveDraftFields = (user?: AuthenticatedUser): RepairDraftFieldSettings 
   return user.repairSettings?.draftFields ?? DEFAULT_REPAIR_DRAFT_FIELDS;
 };
 const isRestrictedRepairUser = (user?: AuthenticatedUser) => Boolean(user && !user.isAdmin && !user.showAllOpenRepairs);
+const isGoodsPerformerOnlyView = (user: AuthenticatedUser | undefined, responsibleFio: string | undefined): boolean => {
+  if (!isRestrictedRepairUser(user)) return false;
+  const userOwner = normalizeRepairOwner(user!.fio);
+  if (!userOwner) return false;
+  return !(responsibleFio && normalizeRepairOwner(responsibleFio) === userOwner);
+};
 const isOwnedByRepairUser = (
   user: AuthenticatedUser | undefined,
   responsibleFio: string | undefined,
@@ -323,11 +329,22 @@ export async function serveRepairs(
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
           }
           const goodsColumns = resolveGoodsColumns(current);
-          const projected = projectDetailsAndDrafts(result.details, result.drafts ?? [], current?.repairVisibility, goodsColumns);
+          const goodsOnlyMode = result.documentType === "workOrder" && isGoodsPerformerOnlyView(current, cardOwner);
+          const ownerKey = goodsOnlyMode ? normalizeRepairOwner(current!.fio) : "";
+          const scoped = goodsOnlyMode
+            ? filterRepairDetailsForGoodsPerformer(result.details, ownerKey, cardOwner ?? "")
+            : null;
+          const scopedDrafts = goodsOnlyMode
+            ? (result.drafts ?? []).filter((draft) =>
+              Boolean(draft.performerName && normalizeRepairOwner(draft.performerName) === ownerKey)
+              || Boolean(draft.authorName && normalizeRepairOwner(draft.authorName) === ownerKey))
+            : (result.drafts ?? []);
+          const projected = projectDetailsAndDrafts(scoped ? scoped.details : result.details, scopedDrafts, current?.repairVisibility, goodsColumns);
           const statusTargets = responseStatusTargets(current, repository);
           serveJson(response, 200, {
             documentType: result.documentType,
             ...(isArchived ? { isArchived: true } : {}),
+            ...(scoped ? { ownGoodsScope: scoped.ownGoodsScope } : {}),
             canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length),
             ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
             statusSource: "oneC",
@@ -1028,7 +1045,12 @@ export async function serveRepairs(
       const card = parseProductCardRequest(productRoute[2], params);
       const refresh = repository.refreshes.get(productRoute[1], ownerId, access);
       const granted = hasProductGrant(productRoute[1], card.id, grant);
-      if (!refresh.details || !granted && !refresh.details.goods.some((row) => row.productId === card.id
+      const visibleGoods = refresh.details
+        ? (isGoodsPerformerOnlyView(user, refresh.repairs?.[0]?.responsibleFio)
+          ? refresh.details.goods.filter((row) => Boolean(row.performer && normalizeRepairOwner(row.performer) === normalizeRepairOwner(user!.fio)))
+          : refresh.details.goods)
+        : [];
+      if (!refresh.details || !granted && !visibleGoods.some((row) => row.productId === card.id
         || row.stockDetails?.replacements.some((item) => item.id === card.id && item.quantity > 0))) {
         throw new RepairRefreshError(404, "Товар недоступен в этом заказ-наряде.");
       }
@@ -1053,7 +1075,12 @@ export async function serveRepairs(
       const incoming = parseIncomingRequest(params);
       const refresh = repository.refreshes.get(incomingRoute[1], ownerId, access);
       const allowIncomingColumn = resolveGoodsColumns(user).incoming !== false;
-      const inOrder = allowIncomingColumn && Boolean(refresh.details?.goods.some((row) => row.productId === incoming.productId && row[incoming.side] > 0));
+      const visibleIncomingGoods = refresh.details
+        ? (isGoodsPerformerOnlyView(user, refresh.repairs?.[0]?.responsibleFio)
+          ? refresh.details.goods.filter((row) => Boolean(row.performer && normalizeRepairOwner(row.performer) === normalizeRepairOwner(user!.fio)))
+          : refresh.details.goods)
+        : [];
+      const inOrder = allowIncomingColumn && visibleIncomingGoods.some((row) => row.productId === incoming.productId && row[incoming.side] > 0);
       if (!refresh.details || !inOrder && !(canReadProductCards(user) && hasProductGrant(incomingRoute[1], incoming.productId, grant))) {
         throw new RepairRefreshError(404, "Поставки недоступны. Откройте заказ-наряд заново.");
       }
@@ -1096,8 +1123,13 @@ export async function serveRepairs(
             const current = currentOrderUser();
             const refreshStatusTargets = responseStatusTargets(current, repository);
             const goodsColumns = resolveGoodsColumns(current);
+            const refreshOwner = refresh.repairs?.[0]?.responsibleFio;
+            const scoped = refresh.details && isGoodsPerformerOnlyView(current, refreshOwner)
+              ? filterRepairDetailsForGoodsPerformer(refresh.details, normalizeRepairOwner(current!.fio), refreshOwner ?? "")
+              : null;
             serveJson(response, 200, { refresh: refresh.details
-              ? { ...refresh, details: repairDetailsForUser(refresh.details, current?.repairVisibility, goodsColumns),
+              ? { ...refresh, details: repairDetailsForUser(scoped ? scoped.details : refresh.details, current?.repairVisibility, goodsColumns),
+                ...(scoped ? { ownGoodsScope: scoped.ownGoodsScope } : {}),
                 ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
                 canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),

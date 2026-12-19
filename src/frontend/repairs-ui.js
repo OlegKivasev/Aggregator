@@ -1,8 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-18";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-8";
+import { createRepairOrderView } from "./repair-order-view.js?v=dg-ro-19";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-9";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -769,6 +769,18 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const initialAuthState = window.aggregatorAuthState;
   let authReady = initialAuthState?.ready === true;
   let authUser = initialAuthState?.user ?? null;
+  const normalizeOwnerName = (s) => String(s || "").replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
+  const isOwnGoodsOnlyItem = (card) => {
+    if (!authUser || authUser.isAdmin || authUser.showAllOpenRepairs) return false;
+    const userFio = normalizeOwnerName(authUser.fio);
+    if (!userFio) return false;
+    return normalizeOwnerName(card?.responsibleFio) !== userFio;
+  };
+  const ownGoodsTooltip = (card) => (
+    card?.responsibleFio
+      ? `Показаны только ваши товары (ответственный: ${card.responsibleFio}). Сумма указана общая по всему заказ-наряду.`
+      : "Показаны только ваши товары в этом заказ-наряде. Сумма указана общая по всему заказ-наряду."
+  );
   const userAllowsArchive = (user) => !user || user.isAdmin || user.repairSettings?.canViewArchive !== false;
   view.canViewArchive = userAllowsArchive(authUser);
   const syncArchiveAccess = () => {
@@ -1102,6 +1114,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         : `Черновики: ${card.draftsCount}`;
       vehicleCell.append(draftPill);
     }
+    if (isOwnGoodsOnlyItem(card)) {
+      const ownPill = document.createElement("span");
+      ownPill.className = "repairs-own-goods-pill";
+      ownPill.textContent = "Ваши товары";
+      ownPill.title = ownGoodsTooltip(card);
+      vehicleCell.append(ownPill);
+    }
     row.append(vehicleCell, dateCell(card.date));
     for (const [field, label] of metaColumns) row.append(orderMetaCell(label, card[field], signal && field === "status", field));
     row.append(readinessCell(card.goodsReadiness, card.urgentReturnDays), paymentCell(card));
@@ -1423,6 +1442,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         cp.textContent = item.customerName;
         nameTd.append(cp);
       }
+      if (item.documentType === "workOrder" && isOwnGoodsOnlyItem(item)) {
+        const ownPill = document.createElement("span");
+        ownPill.className = "repairs-own-goods-pill";
+        ownPill.textContent = "Ваши товары";
+        ownPill.title = ownGoodsTooltip(item);
+        nameTd.append(ownPill);
+      }
 
       // Дата и заказ
       const docTd = document.createElement("td");
@@ -1703,6 +1729,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
         cp.className = "repairs-counterparty panel__meta";
         cp.textContent = item.customerName;
         nameTd.append(cp);
+      }
+      if (item.documentType === "workOrder" && isOwnGoodsOnlyItem(item)) {
+        const ownPill = document.createElement("span");
+        ownPill.className = "repairs-own-goods-pill";
+        ownPill.textContent = "Ваши товары";
+        ownPill.title = ownGoodsTooltip(item);
+        nameTd.append(ownPill);
       }
       if (item.draftsCount > 0) {
         const draftPill = document.createElement("span");
