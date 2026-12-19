@@ -668,7 +668,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       productPricing,
       onBackToList: () => showList(),
       onCloseTab: (force) => closeTab(tab.key, Boolean(force)),
-      onSaved(savedOrder, { wasNew }) {
+      onSaved(savedOrder, { wasNew } = {}) {
         stale = true;
         if (savedOrder?.id) {
           if (Array.isArray(savedOrder.products)) orderPreviewCache.set(savedOrder.id, savedOrder.products);

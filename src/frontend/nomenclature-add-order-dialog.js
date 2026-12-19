@@ -816,7 +816,7 @@ export function createNomenclatureAddOrder(callbacks = {}) {
           ? `Создан заказ поставщику ${orderNumber} (${qtyText} шт.), сохранён без проведения: ${payload.warning}`
           : `Создан заказ поставщику ${orderNumber} (${qtyText} шт.).`;
         const eventSource = activeSource;
-        const linkedCustomerOrderId = createModel.customerOrderId;
+        const linkedCustomerOrderId = createModel.customerOrderId || payload.order?.customerOrderId || "";
         const hadLinkedCustomer = Boolean(linkedCustomerOrderId || creatingNewWo);
         dialog.close();
         showToast(notice, Boolean(payload.warning));

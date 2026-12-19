@@ -255,7 +255,7 @@ export function createSupplierOrderTab({
   const orderCardProofs = new Map();
 
   const normalizeRow = (p) => ({
-    line: p.lineNumber || 0,
+    line: p.cancelled ? 0 : (p.lineNumber || 0),
     productId: p.productId || "",
     name: p.name || "",
     article: p.article || "",
@@ -884,7 +884,7 @@ export function createSupplierOrderTab({
   function addProductRow(item) {
     const defVat = model.vatRates.find((v) => !v.exempt && !v.calc) || model.vatRates[0];
     const newRow = {
-      line: model.rows.length + 1,
+      line: 0,
       productId: item?.id || "",
       name: item?.name || "",
       article: item?.article || "",
@@ -1701,6 +1701,7 @@ export function createSupplierOrderTab({
           vatIncluded: model.vatIncluded,
           post,
           rows: validRows.map((r) => ({
+            lineNumber: r.line > 0 ? r.line : 0,
             productId: r.productId,
             quantity: Number(r.quantity),
             price: model.market ? null : Number(r.price),
@@ -1742,7 +1743,8 @@ export function createSupplierOrderTab({
       syncStatusPill();
       renderRows();
       onMetaChanged?.();
-      onSaved?.(payload.order || null, { wasNew: isNew });
+      const warningText = typeof payload.warning === "string" ? payload.warning.trim() : "";
+      onSaved?.(payload.order || null, { wasNew: isNew, warning: warningText });
       window.dispatchEvent(new CustomEvent("aggregator-supplier-orders-changed", {
         detail: {
           source: "supplier-order-editor",
@@ -1750,6 +1752,16 @@ export function createSupplierOrderTab({
           posted: Boolean(model.posted),
         },
       }));
+      if ((model.posted || creatingNewWorkOrder) && model.customerOrderId) {
+        document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", {
+          detail: { documentId: model.customerOrderId, source: "supplier-order-editor" },
+        }));
+        document.dispatchEvent(new Event("orders-updated"));
+      }
+      if (warningText) {
+        setFeedback(warningText, "error");
+        return;
+      }
       if (closeAfter) {
         await onCloseTab?.(true);
         return;

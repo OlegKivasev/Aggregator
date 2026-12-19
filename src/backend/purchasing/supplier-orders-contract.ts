@@ -16,6 +16,7 @@ export interface SupplierOrderStateOption { id: string; name: string; completed:
 export interface SupplierOrderVatRate { id: string; name: string; rate: number; calc: boolean; exempt: boolean }
 
 export interface SaveSupplierOrderRowInput {
+  lineNumber?: number;
   productId: string;
   quantity: number;
   price?: number | null;
@@ -578,7 +579,13 @@ export function parseSaveSupplierOrderInput(value: unknown): SaveSupplierOrderIn
   const rowsRaw = d.rows;
   if (!Array.isArray(rowsRaw) || rowsRaw.length > 1000) throw invalid();
   const rows: SaveSupplierOrderRowInput[] = rowsRaw.map((entry) => {
-    const r = objectFields(entry, ["productId", "quantity", "price", "vatRateId", "returnDays", "expectedDate", "cancelled"]);
+    const r = objectFields(entry, ["lineNumber", "productId", "quantity", "price", "vatRateId", "returnDays", "expectedDate", "cancelled"]);
+    let lineNumber: number | undefined;
+    if (r.lineNumber !== undefined && r.lineNumber !== null) {
+      const parsedLine = number(r.lineNumber);
+      if (!Number.isSafeInteger(parsedLine) || parsedLine < 0 || parsedLine > 100_000) throw invalid();
+      lineNumber = parsedLine;
+    }
     const qty = number(r.quantity);
     if (qty <= 0 || qty > 1_000_000) throw invalid();
     const price = r.price === undefined || r.price === null ? null : number(r.price);
@@ -591,6 +598,7 @@ export function parseSaveSupplierOrderInput(value: unknown): SaveSupplierOrderIn
       expectedDate = r.expectedDate.trim();
     }
     return {
+      ...(lineNumber === undefined ? {} : { lineNumber }),
       productId: parseUuid(r.productId),
       quantity: qty,
       price,
