@@ -881,8 +881,10 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
     emptyEl.hidden = goodsLen > 0 || worksLen > 0;
 
     if (goodsLen) {
-      const hasDisc = doc.goods.some((r) => r.discountPercent !== 0 || r.discountAmount !== 0);
-      const hasSeller = doc.goods.some((r) => Boolean(r.seller || r.addedAt));
+      const goodsCols = payload.goodsColumns && typeof payload.goodsColumns === "object" ? payload.goodsColumns : null;
+      const showGoodsCol = (key) => goodsCols?.[key] !== false;
+      const hasDisc = showGoodsCol("discount") && doc.goods.some((r) => r.discountPercent !== 0 || r.discountAmount !== 0);
+      const hasSeller = showGoodsCol("seller") && doc.goods.some((r) => Boolean(r.seller || r.addedAt));
       const hasAddedAt = doc.goods.some((r) => Boolean(r.addedAt));
       const goodsTable = buildTable([
         ["Наименование", (r) => {
@@ -901,10 +903,10 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
           return rowBox;
         }],
         ...(!hideArticles ? [["Артикул", (r) => (r.article ? createCopyValueButton(r.article, { label: "артикул", fallbackContainer: dialog }) : ""), "repair-order-article"]] : []),
-        ["Кол-во", (r) => numberFmt.format(r.quantity), "repair-order-numeric"],
-        ["Цена", (r) => tableMoneyFmt.format(r.price), "repair-order-numeric"],
+        ...(showGoodsCol("quantity") ? [["Кол-во", (r) => numberFmt.format(r.quantity), "repair-order-numeric"]] : []),
+        ...(showGoodsCol("price") ? [["Цена", (r) => tableMoneyFmt.format(r.price), "repair-order-numeric"]] : []),
         ...(hasDisc ? [["Скидка", (r) => [r.discountPercent && `${numberFmt.format(r.discountPercent)}%`, r.discountAmount && tableMoneyFmt.format(r.discountAmount)].filter(Boolean).join(" / "), "repair-order-numeric"]] : []),
-        ["Сумма", (r) => tableMoneyFmt.format(r.total), "repair-order-line-total"],
+        ...(showGoodsCol("total") ? [["Сумма", (r) => tableMoneyFmt.format(r.total), "repair-order-line-total"]] : []),
         ...(hasSeller ? [[hasAddedAt ? "Продавец / Добавлен" : "Продавец", sellerWithDate, "repair-order-desktop-only repair-order-seller"]] : []),
       ], doc.goods, "Товары");
       panels[0].replaceChildren(goodsTable);

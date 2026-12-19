@@ -248,6 +248,7 @@ export function createRepairsPcJournal({
   setSearchValue,
   getAuthUser,
   getCanChangeStatus,
+  getCanViewArchive,
   getArchiveFilters,
   onArchiveFiltersChange,
   onCreateWorkOrder,
@@ -657,7 +658,10 @@ export function createRepairsPcJournal({
   };
 
   const syncToolbarUi = () => {
-    const mode = getMode?.() === "archive" ? "archive" : "active";
+    const canArchive = getCanViewArchive ? Boolean(getCanViewArchive()) : true;
+    modeArchiveBtn.hidden = !canArchive;
+    modeGroup.classList.toggle("is-single-mode", !canArchive);
+    const mode = canArchive && getMode?.() === "archive" ? "archive" : "active";
     const isArch = mode === "archive";
     modeActiveBtn.setAttribute("aria-pressed", String(!isArch));
     modeArchiveBtn.setAttribute("aria-pressed", String(isArch));
@@ -1128,6 +1132,20 @@ export function createRepairsPcJournal({
     return tr;
   };
 
+  const normalizeOwnerName = (s) => String(s || "").replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
+  const isOwnGoodsOnlyRow = (item) => {
+    const user = getAuthUser?.();
+    if (!user || user.isAdmin || user.showAllOpenRepairs) return false;
+    const userFio = normalizeOwnerName(user.fio);
+    if (!userFio) return false;
+    return normalizeOwnerName(item?.responsibleFio) !== userFio;
+  };
+  const ownGoodsTitle = (item) => (
+    item?.responsibleFio
+      ? `Показаны только ваши товары (ответственный: ${item.responsibleFio}). Сумма указана общая по всему заказ-наряду.`
+      : "Показаны только ваши товары в этом заказ-наряде. Сумма указана общая по всему заказ-наряду."
+  );
+
   const buildActiveRow = (item, cols, todayIso) => {
     const tr = node("tr", undefined, "dg-row");
     tr.dataset.dgId = item.documentId;
@@ -1190,6 +1208,11 @@ export function createRepairsPcJournal({
               ? `Черновики: ${item.draftsCount} (нет в базе: ${item.missingDraftsCount})`
               : `Черновики: ${item.draftsCount}`;
             wrap.append(db);
+          }
+          if (item._docKind === "workOrder" && isOwnGoodsOnlyRow(item)) {
+            const tag = node("span", "Ваши товары", "dg-own-goods-tag");
+            tag.title = ownGoodsTitle(item);
+            wrap.append(tag);
           }
           td.append(wrap);
           break;
@@ -1286,6 +1309,11 @@ export function createRepairsPcJournal({
           const wrap = node("div", undefined, "dg-repairs-buyer-cell");
           wrap.append(node("span", vName || buyerText, "dg-ellipsis"));
           if (plate) wrap.append(node("span", plate, "dg-plate-tag"));
+          if (item.documentType === "workOrder" && isOwnGoodsOnlyRow(item)) {
+            const tag = node("span", "Ваши товары", "dg-own-goods-tag");
+            tag.title = ownGoodsTitle(item);
+            wrap.append(tag);
+          }
           td.title = buyerText;
           td.append(wrap);
           break;
@@ -1515,7 +1543,10 @@ export function createRepairsPcJournal({
 
   // --- Wire Events ---
   modeActiveBtn.onclick = () => setMode?.("active");
-  modeArchiveBtn.onclick = () => setMode?.("archive");
+  modeArchiveBtn.onclick = () => {
+    if (getCanViewArchive && !getCanViewArchive()) return;
+    setMode?.("archive");
+  };
 
   resetActiveBtn.onclick = () => {
     filters.status = filters.responsible = filters.payment = filters.readiness = filters.docKind = "";

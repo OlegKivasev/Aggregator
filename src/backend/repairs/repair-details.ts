@@ -1,5 +1,5 @@
-import { RepairValidationError } from "./repair-card.ts";
-import type { RepairVisibility } from "../auth/user-position-store.ts";
+import { normalizeRepairOwner, RepairValidationError } from "./repair-card.ts";
+import type { RepairGoodsColumnSettings, RepairVisibility } from "../auth/user-position-store.ts";
 import { parseStockDetails } from "../nomenclature/stock-details.ts";
 import { orderDraftForUser, parseOrderDraft, type OrderDraft } from "./order-edit-contract.ts";
 import { parseBatteryDocumentContext, type BatteryDocumentContext } from "../batteries/batteries-contract.ts";
@@ -186,6 +186,41 @@ export function parseRepairDetails(value: unknown) {
 
 export type RepairDetails = ReturnType<typeof parseRepairDetails>;
 
+export interface OwnGoodsScopeInfo {
+  responsibleFio: string;
+  ownGoodsCount: number;
+  totalGoodsCount: number;
+  totalWorkCount: number;
+}
+
+export function filterRepairDetailsForGoodsPerformer(
+  details: RepairDetails,
+  performerOwnerKey: string,
+  responsibleFio: string,
+): { details: RepairDetails; ownGoodsScope: OwnGoodsScopeInfo } {
+  const filteredGoods = details.goods.filter((row) =>
+    Boolean(row.performer && normalizeRepairOwner(row.performer) === performerOwnerKey));
+  const filteredWork = details.work.filter((row) =>
+    Boolean(row.performer && normalizeRepairOwner(row.performer) === performerOwnerKey));
+  const filteredDrafts = details.drafts?.filter((draft) =>
+    Boolean(draft.performerName && normalizeRepairOwner(draft.performerName) === performerOwnerKey)
+    || Boolean(draft.authorName && normalizeRepairOwner(draft.authorName) === performerOwnerKey));
+  return {
+    details: {
+      ...details,
+      goods: filteredGoods,
+      work: filteredWork,
+      ...(filteredDrafts !== undefined ? { drafts: filteredDrafts } : {}),
+    },
+    ownGoodsScope: {
+      responsibleFio: responsibleFio.trim(),
+      ownGoodsCount: filteredGoods.length,
+      totalGoodsCount: details.goods.length,
+      totalWorkCount: details.work.length,
+    },
+  };
+}
+
 export function repairProductForUser<T extends { name: string; article: string }>(row: T, visibility: RepairVisibility): T {
   const separator = visibility.hideBrand ? row.name.indexOf("|") : -1;
   return {
@@ -195,19 +230,65 @@ export function repairProductForUser<T extends { name: string; article: string }
   };
 }
 
-export function repairDetailsForUser(details: RepairDetails, visibility?: RepairVisibility) {
-  if (!visibility || (!visibility.hideArticle && !visibility.hideBrand)) return details;
+export function repairDetailsForUser(
+  details: RepairDetails,
+  visibility?: RepairVisibility,
+  goodsColumns?: RepairGoodsColumnSettings,
+) {
+  const hideArticle = visibility?.hideArticle === true;
+  const hideBrand = visibility?.hideBrand === true;
+  const hideStock = goodsColumns?.stock === false;
+  const hideIncoming = goodsColumns?.incoming === false;
+  const hideReturnDays = goodsColumns?.returnDays === false;
+  const hideDiscount = goodsColumns?.discount === false;
+  const hideTax = goodsColumns?.tax === false;
+  const hidePerformer = goodsColumns?.performer === false;
+  const hideSeller = goodsColumns?.seller === false;
+  if (!hideArticle && !hideBrand && !hideStock && !hideIncoming && !hideReturnDays && !hideDiscount && !hideTax && !hidePerformer && !hideSeller) {
+    return details;
+  }
   return {
     ...details,
-    ...(visibility.hideArticle ? { hideArticles: true } : {}),
+    ...(hideArticle ? { hideArticles: true } : {}),
     goods: details.goods.map((row) => {
-      const product = repairProductForUser(row, visibility);
-      if (row.stockDetails) product.stockDetails = {
-        ...row.stockDetails,
-        replacements: row.stockDetails.replacements.map((line) => repairProductForUser(line, visibility)),
-      };
+      const product = (hideArticle || hideBrand) ? repairProductForUser(row, visibility!) : { ...row };
+      if (hideStock) {
+        product.stock = null;
+        delete product.stockDetails;
+        delete product.stockColor;
+      } else if (row.stockDetails && (hideArticle || hideBrand)) {
+        product.stockDetails = {
+          ...row.stockDetails,
+          replacements: row.stockDetails.replacements.map((line) => repairProductForUser(line, visibility!)),
+        };
+      }
+      if (hideIncoming) {
+        product.original = 0;
+        product.replacement = 0;
+      }
+      if (hideReturnDays) {
+        product.returnDays = null;
+      }
+      if (hideDiscount) {
+        product.discountPercent = 0;
+        product.discountAmount = 0;
+      }
+      if (hideTax) {
+        delete product.tax;
+        delete product.rate;
+      }
+      if (hidePerformer) {
+        delete product.performer;
+        delete product.performerId;
+      }
+      if (hideSeller) {
+        product.seller = "";
+        delete product.addedAt;
+      }
       return product;
     }),
-    ...(details.drafts ? { drafts: details.drafts.map((draft) => orderDraftForUser(draft, visibility)) } : {}),
+    ...(details.drafts && (hideArticle || hideBrand)
+      ? { drafts: details.drafts.map((draft) => orderDraftForUser(draft, visibility)) }
+      : {}),
   };
 }

@@ -26,12 +26,50 @@ export const DEFAULT_REPAIR_DRAFT_FIELDS: RepairDraftFieldSettings = {
   performer: true,
 };
 
+export interface RepairGoodsColumnSettings {
+  quantity: boolean;
+  price: boolean;
+  stock: boolean;
+  incoming: boolean;
+  returnDays: boolean;
+  discount: boolean;
+  noWriteOff: boolean;
+  noAccounting: boolean;
+  tax: boolean;
+  total: boolean;
+  performer: boolean;
+  seller: boolean;
+}
+
+export const DEFAULT_REPAIR_GOODS_COLUMNS: RepairGoodsColumnSettings = {
+  quantity: true,
+  price: true,
+  stock: true,
+  incoming: true,
+  returnDays: true,
+  discount: true,
+  noWriteOff: true,
+  noAccounting: true,
+  tax: true,
+  total: true,
+  performer: true,
+  seller: true,
+};
+
+export function hasHiddenGoodsColumns(columns?: RepairGoodsColumnSettings): boolean {
+  if (!columns) return false;
+  return (Object.keys(DEFAULT_REPAIR_GOODS_COLUMNS) as (keyof RepairGoodsColumnSettings)[])
+    .some((key) => columns[key] === false);
+}
+
 export interface RepairPositionSettings {
   statuses: string[];
   showStatus: boolean;
   showAssignee: boolean;
+  canViewArchive?: boolean;
   allowedStatusTargets?: string[];
   draftFields?: RepairDraftFieldSettings;
+  goodsColumns?: RepairGoodsColumnSettings;
 }
 
 export interface PricingPositionSettings {
@@ -105,19 +143,51 @@ function parseDraftFields(value: unknown): RepairDraftFieldSettings {
   };
 }
 
+function parseGoodsColumns(value: unknown): RepairGoodsColumnSettings {
+  const raw = positionPayload(value);
+  const readBool = (key: keyof RepairGoodsColumnSettings): boolean => {
+    const entry = raw[key];
+    if (entry === undefined) return DEFAULT_REPAIR_GOODS_COLUMNS[key];
+    if (typeof entry !== "boolean") {
+      throw new RequestBodyError(400, "Укажите корректную видимость столбцов товаров в заказ-наряде.");
+    }
+    return entry;
+  };
+  return {
+    quantity: readBool("quantity"),
+    price: readBool("price"),
+    stock: readBool("stock"),
+    incoming: readBool("incoming"),
+    returnDays: readBool("returnDays"),
+    discount: readBool("discount"),
+    noWriteOff: readBool("noWriteOff"),
+    noAccounting: readBool("noAccounting"),
+    tax: readBool("tax"),
+    total: readBool("total"),
+    performer: readBool("performer"),
+    seller: readBool("seller"),
+  };
+}
+
 function parseRepairSettings(value: unknown): RepairPositionSettings {
-  const { statuses, showStatus, showAssignee, allowedStatusTargets, draftFields } = positionPayload(value);
+  const { statuses, showStatus, showAssignee, canViewArchive, allowedStatusTargets, draftFields, goodsColumns } = positionPayload(value);
   if (typeof showStatus !== "boolean" || typeof showAssignee !== "boolean") {
     throw new RequestBodyError(400, "Укажите видимость статуса и исполнителя заказ-наряда.");
   }
+  if (canViewArchive !== undefined && typeof canViewArchive !== "boolean") {
+    throw new RequestBodyError(400, "Укажите корректный доступ к архиву заказ-нарядов.");
+  }
   const parsedDraftFields = draftFields !== undefined ? parseDraftFields(draftFields) : undefined;
+  const parsedGoodsColumns = goodsColumns !== undefined ? parseGoodsColumns(goodsColumns) : undefined;
   try {
     return {
       statuses: parseRepairStatuses(statuses),
       showStatus,
       showAssignee,
+      ...(canViewArchive !== undefined ? { canViewArchive } : {}),
       ...(allowedStatusTargets !== undefined ? { allowedStatusTargets: parseRepairStatuses(allowedStatusTargets) } : {}),
       ...(parsedDraftFields !== undefined ? { draftFields: parsedDraftFields } : {}),
+      ...(parsedGoodsColumns !== undefined ? { goodsColumns: parsedGoodsColumns } : {}),
     };
   } catch {
     throw new RequestBodyError(400, "Проверьте выбранные статусы заказ-нарядов.");
