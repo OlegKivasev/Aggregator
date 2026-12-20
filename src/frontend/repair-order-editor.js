@@ -762,6 +762,10 @@ export function createOrderEditorController({
     let currentId = selectedId || "";
     let committedText = performerNameById(currentId, fallbackName);
     input.value = committedText;
+    const syncEmptyRequired = () => {
+      input.classList.toggle("dg-required-empty", !disabled && panelItemType === "work" && !currentId && !committedText);
+    };
+    syncEmptyRequired();
 
     const dropdown = el("div", undefined, "order-composer__dropdown order-performer-combo__dropdown");
     dropdown.setAttribute("role", "listbox");
@@ -794,6 +798,7 @@ export function createOrderEditorController({
       input.value = committedText;
       open = false;
       activeIndex = -1;
+      syncEmptyRequired();
       renderList();
       onChange(currentId, committedText);
     };
@@ -803,6 +808,7 @@ export function createOrderEditorController({
       open = false;
       activeIndex = -1;
       input.value = committedText;
+      syncEmptyRequired();
       renderList();
     };
 
@@ -1953,6 +1959,7 @@ export function createOrderEditorController({
     const open = () => {
       if (activeCellEditor?.td === cell) return;
       closeActiveCellEditor(true);
+      cell.classList.remove("dg-cell-required");
       cell.classList.add("dg-cell-editing");
 
       let finished = false;
@@ -2160,7 +2167,11 @@ export function createOrderEditorController({
                     perfCell.textContent = missingDash;
                   }
                 } else {
+                  const missing = !row.performerName && !row.performerId;
                   perfCell.textContent = row.performerName || missingDash;
+                  perfCell.classList.toggle("dg-cell-required", missing);
+                  if (missing) perfCell.title = "Укажите исполнителя работы";
+                  else perfCell.removeAttribute("title");
                 }
               };
               const perfCell = buildCell(col, index, "");
@@ -4559,7 +4570,12 @@ export function createOrderEditorController({
               if (typeof nodeOrText === "string") perfCell.textContent = nodeOrText;
               else perfCell.replaceChildren(nodeOrText);
             } else {
+              const perfText = curPatch ? (curPatch.performerName || "") : (row.performer || "");
+              const missing = !isDeleting && !perfText;
               perfCell.textContent = curPatch ? (curPatch.performerName || missingDash) : (renderDefaultCellValue(col, row) || missingDash);
+              perfCell.classList.toggle("dg-cell-required", missing);
+              if (missing) perfCell.title = "Укажите исполнителя работы";
+              else perfCell.removeAttribute("title");
             }
           };
           paintPerf();
@@ -4598,7 +4614,12 @@ export function createOrderEditorController({
               ? { name: patch.name, quantity: patch.quantity, temporary: row.temporary, noWriteOff: patch.noWriteOff, noAccounting: patch.noAccounting }
               : row)
             : (patch ? (effPerformerName || missingDash) : (renderDefaultCellValue(col, row) || missingDash));
-          tr.append(buildCell(col, index, dispPerf));
+          const perfTd = buildCell(col, index, dispPerf);
+          if (panelItemType === "work" && !isDeleting && !(patch ? effPerformerName : row.performer)) {
+            perfTd.classList.add("dg-cell-required");
+            perfTd.title = "Укажите исполнителя работы";
+          }
+          tr.append(perfTd);
         }
       } else if (col.key === "price") {
         if (pcInline) {

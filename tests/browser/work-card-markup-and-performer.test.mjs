@@ -293,6 +293,8 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     const row1 = page.locator('#repair-order-work tr.order-inline-row').first();
     const perfCell1 = row1.locator('td[data-dg-edit-cell="performer"]');
     assert.equal((await perfCell1.innerText()).trim(), "—", "New work performer must be empty dash, NOT Ответственный");
+    assert.equal(await perfCell1.evaluate((el) => el.classList.contains("dg-cell-required")), true, "Empty work performer cell must be highlighted red as unfilled");
+    assert.equal(await perfCell1.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(254, 242, 242)", "Empty work performer cell must have red tint background");
 
     // Verify dropdown default option is «Не указан» and placeholder is «Выберите исполнителя»
     await perfCell1.dblclick();
@@ -301,6 +303,7 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     const defaultOptText = await perfCell1.locator('.order-performer-combo__option.is-default').innerText();
     assert.equal(defaultOptText.trim(), "Не указан");
     await perfComboInput.press("Escape");
+    assert.equal(await perfCell1.evaluate((el) => el.classList.contains("dg-cell-required")), true, "Closing combobox without picking must keep red empty highlight");
 
     // Enter 100 in Price cell -> must become 105,00 (card +5% markup)
     const priceCell1 = row1.locator('td[data-dg-edit-cell="price"]');
@@ -362,9 +365,11 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     assert.equal((await committedPrice.innerText()).trim(), "420,00");
 
     const committedPerf = committedRow.locator('td[data-dg-edit-cell="performer"]');
+    assert.equal(await committedPerf.evaluate((el) => el.classList.contains("dg-cell-required")), false, "Assigned committed work performer must not have red highlight");
     await committedPerf.dblclick();
     await committedPerf.locator('.order-performer-combo__option.is-default').click();
     assert.equal((await committedPerf.innerText()).trim(), "—", "Cleared committed work performer must display dash, NOT Ответственный");
+    assert.equal(await committedPerf.evaluate((el) => el.classList.contains("dg-cell-required")), true, "Cleared committed work performer must turn red as unfilled");
 
     // Post and check payload sent to 1C
     await page.click("[data-order-pc-save='post']");
@@ -432,7 +437,9 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     await mobPage.locator('#repair-order-work tr.order-inline-row').first().locator('[data-order-row-search="work"]').fill("Диагностика топливных");
     await mobPage.locator('.order-composer__option:visible').first().click();
     const mobWorkRow = mobPage.locator('#repair-order-work tr.order-inline-row').first();
-    assert.equal(await mobWorkRow.locator('[data-order-performer-input="true"]').getAttribute("placeholder"), "Выберите исполнителя");
+    const mobPerfInp = mobWorkRow.locator('[data-order-performer-input="true"]');
+    assert.equal(await mobPerfInp.getAttribute("placeholder"), "Выберите исполнителя");
+    assert.equal(await mobPerfInp.evaluate((el) => el.classList.contains("dg-required-empty")), true, "Mobile empty work performer input must be highlighted red");
     const mobPriceInp = mobWorkRow.locator('[data-order-row-price="true"]');
     await mobPriceInp.fill("100");
     await mobPriceInp.blur();

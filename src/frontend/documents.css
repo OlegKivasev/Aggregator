@@ -2819,10 +2819,12 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-table--editor :is(td, th).dg-cell-editable:not(.dg-cell-editing):hover {
   box-shadow: inset 0 0 0 1px rgba(180, 83, 9, 0.25);
 }
-.dg-table--editor td.dg-cell-required {
+.dg-table--editor td.dg-cell-required,
+.repair-order-table td.dg-cell-required {
   position: relative;
 }
-.dg-table--editor td.dg-cell-required::after {
+.dg-table--editor td.dg-cell-required::after,
+.repair-order-table td.dg-cell-required::after {
   content: "";
   position: absolute;
   left: 10px;
