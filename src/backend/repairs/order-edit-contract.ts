@@ -1056,7 +1056,7 @@ export function parseAdminApplyBody(body: unknown): {
   const approveDrafts: AdminApproveDraftInput[] = approveRaw.map((entry) => {
     const row = objectFields(entry, ["draftId", "productId", "quantity", "price", "performerId", "noWriteOff", "noAccounting"]);
     const productId = optionalUuid(row.productId);
-    const performerId = optionalUuid(row.performerId);
+    const performerId = row.performerId === undefined ? undefined : optionalUuid(row.performerId);
     if (row.noWriteOff !== undefined && typeof row.noWriteOff !== "boolean") invalid();
     if (row.noAccounting !== undefined && typeof row.noAccounting !== "boolean") invalid();
     return {
@@ -1064,7 +1064,7 @@ export function parseAdminApplyBody(body: unknown): {
       ...(productId ? { productId } : {}),
       ...(row.quantity !== undefined ? { quantity: num(row.quantity, 0.001, 1_000_000) } : {}),
       ...(row.price !== undefined ? { price: num(row.price, 0, 1_000_000_000) } : {}),
-      ...(performerId ? { performerId } : {}),
+      ...(performerId !== undefined ? { performerId } : {}),
       ...(row.noWriteOff !== undefined ? { noWriteOff: row.noWriteOff } : {}),
       ...(row.noAccounting !== undefined ? { noAccounting: row.noAccounting } : {}),
     };

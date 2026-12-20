@@ -174,6 +174,7 @@ export function createOrderEditorController({
   onStateChanged,
   onSaveBarChanged,
   getHeaderChanges = () => null,
+  getWorkCardMarkupEnabled = null,
   onResetHeader,
   onSaved,
 }) {
@@ -192,6 +193,24 @@ export function createOrderEditorController({
     performer: draftFields?.performer !== false,
   };
   const canEditField = (field) => isAdmin || (isMechanic && mechFields[field] === true);
+  const WORK_CARD_MARKUP_FACTOR = 1.05;
+  const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
+  const isWorkCardMarkupEnabled = () => {
+    if (typeof getWorkCardMarkupEnabled === "function") return Boolean(getWorkCardMarkupEnabled());
+    if (documentType !== "workOrder" || taxSettings?.isLegalEntity === true) return false;
+    const patch = getHeaderChanges?.();
+    const cash = patch && "cashPayment" in patch ? Boolean(patch.cashPayment) : taxSettings?.cashPayment;
+    return cash === false;
+  };
+  const applyWorkCardMarkup = (basePrice) => {
+    const clean = parseNonNegativeMoney(basePrice, 0);
+    return isWorkCardMarkupEnabled() ? roundMoney(clean * WORK_CARD_MARKUP_FACTOR) : clean;
+  };
+  const unapplyWorkCardMarkup = (finalPrice) => {
+    const clean = parseNonNegativeMoney(finalPrice, 0);
+    return isWorkCardMarkupEnabled() ? clean / WORK_CARD_MARKUP_FACTOR : clean;
+  };
+  let lastWorkCardMarkup = isWorkCardMarkupEnabled();
   const grossTotal = (net, rate = taxSettings.vatRate) => taxSettings.vat && !taxSettings.vatIncluded
     ? Math.round((net + Math.round(net * rate) / 100) * 100) / 100 : net;
   const netPrice = (value, multiplier, rate = taxSettings.vatRate) =>
@@ -539,6 +558,7 @@ export function createOrderEditorController({
     manualScanOpen = false;
     openLinkPickerRowId = null;
     openWorkCreateTarget = null;
+    lastWorkCardMarkup = isWorkCardMarkupEnabled();
     clearFeedback();
     notify();
   };
@@ -562,6 +582,53 @@ export function createOrderEditorController({
     manualScanOpen = false;
     openLinkPickerRowId = null;
     openWorkCreateTarget = null;
+    lastWorkCardMarkup = isWorkCardMarkupEnabled();
+  };
+
+  const recalculateStagedWorkCardMarkup = () => {
+    const nextMarkup = isWorkCardMarkupEnabled();
+    if (nextMarkup === lastWorkCardMarkup) return false;
+    lastWorkCardMarkup = nextMarkup;
+    let changed = false;
+    for (const row of stagedNewRows) {
+      if (row.itemType === "work" && typeof row.basePrice === "number") {
+        const nextPrice = nextMarkup ? roundMoney(row.basePrice * WORK_CARD_MARKUP_FACTOR) : roundMoney(row.basePrice);
+        if (row.price !== nextPrice) {
+          row.price = nextPrice;
+          changed = true;
+        }
+      }
+    }
+    for (const [key, patch] of stagedCommittedUpdates.entries()) {
+      if (patch.itemType === "work" && typeof patch.basePrice === "number") {
+        const nextPrice = nextMarkup ? roundMoney(patch.basePrice * WORK_CARD_MARKUP_FACTOR) : roundMoney(patch.basePrice);
+        if (patch.price !== nextPrice) {
+          patch.price = nextPrice;
+          changed = true;
+        }
+        pruneUnchangedCommittedPatch(key);
+      }
+    }
+    for (const draft of serverDrafts) {
+      if (draft.itemType !== "work") continue;
+      const dec = adminDraftDecisions.get(draft.id);
+      if (dec && typeof dec.basePrice === "number") {
+        const nextPrice = nextMarkup ? roundMoney(dec.basePrice * WORK_CARD_MARKUP_FACTOR) : roundMoney(dec.basePrice);
+        if (dec.price !== nextPrice) {
+          dec.price = nextPrice;
+          changed = true;
+        }
+      }
+      const mechPatch = stagedDraftUpdates.get(draft.id);
+      if (mechPatch && typeof mechPatch.basePrice === "number") {
+        const nextPrice = nextMarkup ? roundMoney(mechPatch.basePrice * WORK_CARD_MARKUP_FACTOR) : roundMoney(mechPatch.basePrice);
+        if (mechPatch.price !== nextPrice) {
+          mechPatch.price = nextPrice;
+          changed = true;
+        }
+      }
+    }
+    return changed;
   };
 
   const addNewRow = (panelItemType) => {
@@ -582,6 +649,7 @@ export function createOrderEditorController({
       stock: null,
       quantity: 1,
       price: 0,
+      ...(itemType === "work" ? { basePrice: 0 } : {}),
       performerId: "",
       comment: "",
       focusPending: true,
@@ -615,7 +683,13 @@ export function createOrderEditorController({
     row.query = item.name;
     row.article = item.article || "";
     row.stock = typeof item.stock === "number" ? item.stock : null;
-    row.price = Number(item.price) || 0;
+    const rawPrice = Number(item.price) || 0;
+    if (row.itemType === "work") {
+      row.basePrice = rawPrice;
+      row.price = applyWorkCardMarkup(rawPrice);
+    } else {
+      row.price = rawPrice;
+    }
     if (openWorkCreateTarget?.kind === "newRow" && openWorkCreateTarget.localId === row.localId) {
       openWorkCreateTarget = null;
     }
@@ -636,6 +710,7 @@ export function createOrderEditorController({
     row.article = "";
     row.stock = null;
     row.price = 0;
+    if (row.itemType === "work") row.basePrice = 0;
     notify();
   };
 
@@ -649,7 +724,12 @@ export function createOrderEditorController({
       price: typeof product.price === "number" ? product.price : dec.price,
     };
     if (dec.price === 0 && typeof product.price === "number" && product.price > 0) {
-      dec.price = product.price;
+      if (draft.itemType === "work") {
+        dec.basePrice = product.price;
+        dec.price = applyWorkCardMarkup(product.price);
+      } else {
+        dec.price = product.price;
+      }
     }
     if (autoApprove) {
       dec.mode = "approve";
@@ -671,7 +751,7 @@ export function createOrderEditorController({
     const input = el("input", undefined, "order-edit-input order-performer-combo__input");
     input.type = "text";
     input.autocomplete = "off";
-    input.placeholder = panelItemType === "goods" ? "Выберите механика" : "Ответственный";
+    input.placeholder = panelItemType === "goods" ? "Выберите механика" : "Выберите исполнителя";
     input.dataset.orderPerformerInput = "true";
     input.setAttribute("aria-label", panelItemType === "goods" ? "Механик" : "Исполнитель работы");
     input.setAttribute("role", "combobox");
@@ -682,6 +762,10 @@ export function createOrderEditorController({
     let currentId = selectedId || "";
     let committedText = performerNameById(currentId, fallbackName);
     input.value = committedText;
+    const syncEmptyRequired = () => {
+      input.classList.toggle("dg-required-empty", !disabled && panelItemType === "work" && !currentId && !committedText);
+    };
+    syncEmptyRequired();
 
     const dropdown = el("div", undefined, "order-composer__dropdown order-performer-combo__dropdown");
     dropdown.setAttribute("role", "listbox");
@@ -695,7 +779,7 @@ export function createOrderEditorController({
       const q = String(rawQuery ?? "").trim().toLocaleLowerCase("ru-RU");
       const words = q ? q.split(/\s+/).filter(Boolean) : [];
       const opts = [];
-      const defaultLabel = panelItemType === "goods" ? "Не распределён" : "Ответственный (по умолчанию)";
+      const defaultLabel = panelItemType === "goods" ? "Не распределён" : "Не указан";
       if (!words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w))) {
         opts.push({ id: "", name: defaultLabel, isDefault: true });
       }
@@ -714,6 +798,7 @@ export function createOrderEditorController({
       input.value = committedText;
       open = false;
       activeIndex = -1;
+      syncEmptyRequired();
       renderList();
       onChange(currentId, committedText);
     };
@@ -723,6 +808,7 @@ export function createOrderEditorController({
       open = false;
       activeIndex = -1;
       input.value = committedText;
+      syncEmptyRequired();
       renderList();
     };
 
@@ -1667,18 +1753,22 @@ export function createOrderEditorController({
       if (dataAttr) input.setAttribute(dataAttr, dataAttrVal);
       input.value = String(getInitialValue());
 
+      let dirtyInput = false;
       let finished = false;
       const finish = (commit = true) => {
         if (finished) return;
         finished = true;
         if (activeCellEditor?.td === cell) activeCellEditor = null;
         cell.classList.remove("dg-cell-editing");
-        if (commit) onCommit?.(input.value);
+        if (commit) onCommit?.(input.value, { changed: dirtyInput });
         else onRevert?.(snapshot);
         paintDisplay();
       };
 
-      input.addEventListener("input", () => onInput?.(input.value));
+      input.addEventListener("input", () => {
+        dirtyInput = true;
+        onInput?.(input.value);
+      });
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -1869,6 +1959,7 @@ export function createOrderEditorController({
     const open = () => {
       if (activeCellEditor?.td === cell) return;
       closeActiveCellEditor(true);
+      cell.classList.remove("dg-cell-required");
       cell.classList.add("dg-cell-editing");
 
       let finished = false;
@@ -2076,7 +2167,11 @@ export function createOrderEditorController({
                     perfCell.textContent = missingDash;
                   }
                 } else {
-                  perfCell.textContent = row.performerName || "Ответственный";
+                  const missing = !row.performerName && !row.performerId;
+                  perfCell.textContent = row.performerName || missingDash;
+                  perfCell.classList.toggle("dg-cell-required", missing);
+                  if (missing) perfCell.title = "Укажите исполнителя работы";
+                  else perfCell.removeAttribute("title");
                 }
               };
               const perfCell = buildCell(col, index, "");
@@ -2137,19 +2232,36 @@ export function createOrderEditorController({
                   step: "0.01",
                   dataAttr: "data-order-row-price",
                   getInitialValue: () => row.price,
-                  captureSnapshot: () => ({ price: row.price, discountAmount: row.discountAmount }),
+                  captureSnapshot: () => ({ price: row.price, basePrice: row.basePrice, discountAmount: row.discountAmount }),
                   onInput(val) {
-                    row.price = parseNonNegativeMoney(val, row.price);
-                    if (!isWorkRow && row.discountPercent > 0 && row.discountMode !== "amount") {
-                      row.discountAmount = Math.round(row.price * row.quantity * row.discountPercent) / 100;
+                    const entered = parseNonNegativeMoney(val, row.price);
+                    if (isWorkRow) {
+                      row.basePrice = entered;
+                      row.price = applyWorkCardMarkup(entered);
+                    } else {
+                      row.price = entered;
+                      if (row.discountPercent > 0 && row.discountMode !== "amount") {
+                        row.discountAmount = Math.round(row.price * row.quantity * row.discountPercent) / 100;
+                      }
                     }
                     syncSumDisplay();
                     notifySaveBar();
                   },
-                  onCommit(val) {
-                    row.price = parseNonNegativeMoney(val, row.price);
-                    if (!isWorkRow && row.discountPercent > 0 && row.discountMode !== "amount") {
-                      row.discountAmount = Math.round(row.price * row.quantity * row.discountPercent) / 100;
+                  onCommit(val, meta) {
+                    if (isWorkRow && !meta?.changed) {
+                      syncSumDisplay();
+                      notifySaveBar();
+                      return;
+                    }
+                    const entered = parseNonNegativeMoney(val, row.price);
+                    if (isWorkRow) {
+                      row.basePrice = entered;
+                      row.price = applyWorkCardMarkup(entered);
+                    } else {
+                      row.price = entered;
+                      if (row.discountPercent > 0 && row.discountMode !== "amount") {
+                        row.discountAmount = Math.round(row.price * row.quantity * row.discountPercent) / 100;
+                      }
                     }
                     syncSumDisplay();
                     notifySaveBar();
@@ -2157,6 +2269,7 @@ export function createOrderEditorController({
                   onRevert(snap) {
                     if (snap) {
                       row.price = snap.price;
+                      if (isWorkRow) row.basePrice = snap.basePrice;
                       row.discountAmount = snap.discountAmount;
                     }
                     syncSumDisplay();
@@ -2183,13 +2296,30 @@ export function createOrderEditorController({
             if (row.priceFromSupplierOrder) priceInput.title = "Цена из заказа поставщика";
             priceInput.value = String(row.price);
             priceInputRef = priceInput;
+            let priceInputDirty = false;
             priceInput.addEventListener("input", () => {
-              row.price = parseNonNegativeMoney(priceInput.value, row.price);
+              priceInputDirty = true;
+              const entered = parseNonNegativeMoney(priceInput.value, row.price);
+              if (isWorkRow) {
+                row.basePrice = entered;
+                row.price = applyWorkCardMarkup(entered);
+              } else {
+                row.price = entered;
+              }
               syncSumDisplay();
               notifySaveBar();
             });
             priceInput.addEventListener("change", () => {
-              row.price = parseNonNegativeMoney(priceInput.value, row.price);
+              if (!isWorkRow || priceInputDirty) {
+                const entered = parseNonNegativeMoney(priceInput.value, row.price);
+                if (isWorkRow) {
+                  row.basePrice = entered;
+                  row.price = applyWorkCardMarkup(entered);
+                } else {
+                  row.price = entered;
+                }
+                priceInputDirty = false;
+              }
               priceInput.value = String(row.price);
               syncSumDisplay();
               notifySaveBar();
@@ -2383,12 +2513,13 @@ export function createOrderEditorController({
                   step: "0.01",
                   dataAttr: "data-order-row-total",
                   getInitialValue: () => calcTotal(),
-                  captureSnapshot: () => ({ price: row.price, discountAmount: row.discountAmount }),
+                  captureSnapshot: () => ({ price: row.price, basePrice: row.basePrice, discountAmount: row.discountAmount }),
                   onInput(val) {
                     const nextTotal = parseNonNegativeMoney(val, calcTotal());
                     const mult = row.quantity > 0 ? row.quantity : 1;
                     if (isWorkRow) {
                       row.price = netPrice(nextTotal, mult);
+                      row.basePrice = unapplyWorkCardMarkup(row.price);
                     } else {
                       row.price = calcGoodsPriceFromTotal(nextTotal, mult, row.discountPercent, row.discountAmount, row.discountMode);
                       if (row.discountPercent > 0 && row.discountMode !== "amount") {
@@ -2405,6 +2536,7 @@ export function createOrderEditorController({
                     const mult = row.quantity > 0 ? row.quantity : 1;
                     if (isWorkRow) {
                       row.price = netPrice(nextTotal, mult);
+                      row.basePrice = unapplyWorkCardMarkup(row.price);
                     } else {
                       row.price = calcGoodsPriceFromTotal(nextTotal, mult, row.discountPercent, row.discountAmount, row.discountMode);
                       if (row.discountPercent > 0 && row.discountMode !== "amount") {
@@ -2419,6 +2551,7 @@ export function createOrderEditorController({
                   onRevert(snap) {
                     if (snap) {
                       row.price = snap.price;
+                      if (isWorkRow) row.basePrice = snap.basePrice;
                       row.discountAmount = snap.discountAmount;
                     }
                     taxSpan.textContent = taxAmount(calcTotal());
@@ -2445,6 +2578,7 @@ export function createOrderEditorController({
               if (normalize) totalInput.value = String(nextTotal);
               const mult = row.quantity > 0 ? row.quantity : 1;
               row.price = netPrice(nextTotal, mult);
+              if (isWorkRow) row.basePrice = unapplyWorkCardMarkup(row.price);
               taxSpan.textContent = taxAmount(nextTotal);
               if (priceInputRef) priceInputRef.value = String(row.price);
               if (priceDisplaySpan) priceDisplaySpan.textContent = row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash;
@@ -2738,7 +2872,7 @@ export function createOrderEditorController({
                   diffParts.push(`Цена: ${tableMoneyFmt.format(orig.price || 0)} → ${tableMoneyFmt.format(getDraftPrice())}`);
                 }
                 if (draft.itemType === "work" && (orig.performer || "") !== (draft.performerName || "")) {
-                  diffParts.push(`Исполнитель: ${orig.performer || "—"} → ${draft.performerName || "Ответственный"}`);
+                  diffParts.push(`Исполнитель: ${orig.performer || "—"} → ${draft.performerName || "—"}`);
                 }
               }
               if (diffParts.length) {
@@ -2852,12 +2986,25 @@ export function createOrderEditorController({
             priceInput.value = String(getDraftPrice());
             priceInput.disabled = isReject || isMarkedRemove;
             draftPriceInputRef = priceInput;
+            let draftPriceDirty = false;
             const applyPrice = (normalize) => {
               clearFeedback();
-              const nextPrice = parseNonNegativeMoney(priceInput.value, getDraftPrice());
-              if (normalize) priceInput.value = String(nextPrice);
-              if (isAdmin) dec.price = nextPrice;
-              else setMechDraftPatch({ price: nextPrice });
+              if (!normalize) draftPriceDirty = true;
+              if (!isWorkDraft || !normalize || draftPriceDirty) {
+                const entered = parseNonNegativeMoney(priceInput.value, getDraftPrice());
+                const nextPrice = isWorkDraft ? applyWorkCardMarkup(entered) : entered;
+                if (isAdmin) {
+                  if (isWorkDraft) dec.basePrice = entered;
+                  dec.price = nextPrice;
+                } else {
+                  setMechDraftPatch({
+                    price: nextPrice,
+                    ...(isWorkDraft ? { basePrice: entered } : {}),
+                  });
+                }
+                if (normalize) draftPriceDirty = false;
+              }
+              if (normalize) priceInput.value = String(getDraftPrice());
               refreshDraftSum();
               notifySaveBar();
             };
@@ -2938,8 +3085,15 @@ export function createOrderEditorController({
               if (normalize) totalInput.value = String(nextTotal);
               const q = getDraftQty() > 0 ? getDraftQty() : 1;
               const nextPrice = Math.round((nextTotal / q) * 100) / 100;
-              if (isAdmin) dec.price = nextPrice;
-              else setMechDraftPatch({ price: nextPrice });
+              if (isAdmin) {
+                if (isWorkDraft) dec.basePrice = unapplyWorkCardMarkup(nextPrice);
+                dec.price = nextPrice;
+              } else {
+                setMechDraftPatch({
+                  price: nextPrice,
+                  ...(isWorkDraft ? { basePrice: unapplyWorkCardMarkup(nextPrice) } : {}),
+                });
+              }
               if (draftPriceInputRef) draftPriceInputRef.value = String(nextPrice);
               if (draftPriceSpanRef) draftPriceSpanRef.textContent = nextPrice > 0 ? tableMoneyFmt.format(nextPrice) : missingDash;
               notifySaveBar();
@@ -3222,9 +3376,11 @@ export function createOrderEditorController({
   const insertPastedItems = (panelItemType, preparedItems, feedbackObj = null) => {
     for (let i = preparedItems.length - 1; i >= 0; i -= 1) {
       const item = preparedItems[i];
+      const pastedItemType = documentType === "order" ? (item.itemType === "work" ? "work" : "goods") : panelItemType;
+      const pastedPrice = Number(item.price) || 0;
       stagedNewRows.unshift({
         localId: `row-${localSeq++}`,
-        itemType: documentType === "order" ? (item.itemType === "work" ? "work" : "goods") : panelItemType,
+        itemType: pastedItemType,
         productId: item.productId,
         existsInBase: true,
         confirmedMissing: false,
@@ -3234,7 +3390,8 @@ export function createOrderEditorController({
         article: item.article || "",
         stock: typeof item.stock === "number" ? item.stock : null,
         quantity: item.quantity > 0 ? item.quantity : 1,
-        price: Number(item.price) || 0,
+        price: pastedPrice,
+        ...(pastedItemType === "work" ? { basePrice: unapplyWorkCardMarkup(pastedPrice) } : {}),
         performerId: item.performerId || "",
         performerName: item.performerName || "",
         discountPercent: Number(item.discountPercent) || 0,
@@ -4259,7 +4416,15 @@ export function createOrderEditorController({
               p.name = item.name;
               p.article = item.article || "";
               p.stock = typeof item.stock === "number" ? item.stock : p.stock;
-              p.price = Number(item.price) || p.price;
+              const pickedPrice = Number(item.price) || 0;
+              if (pickedPrice > 0) {
+                if (isWorkRow) {
+                  p.basePrice = pickedPrice;
+                  p.price = applyWorkCardMarkup(pickedPrice);
+                } else {
+                  p.price = pickedPrice;
+                }
+              }
               p.changedProduct = p.productId !== p.origProductId;
               pruneUnchangedCommittedPatch(key);
               notify();
@@ -4359,7 +4524,15 @@ export function createOrderEditorController({
               p.name = item.name;
               p.article = item.article || "";
               p.stock = typeof item.stock === "number" ? item.stock : p.stock;
-              p.price = Number(item.price) || p.price;
+              const pickedPrice = Number(item.price) || 0;
+              if (pickedPrice > 0) {
+                if (isWorkRow) {
+                  p.basePrice = pickedPrice;
+                  p.price = applyWorkCardMarkup(pickedPrice);
+                } else {
+                  p.price = pickedPrice;
+                }
+              }
               p.changedProduct = p.productId !== p.origProductId;
               pruneUnchangedCommittedPatch(key);
               notify();
@@ -4397,7 +4570,12 @@ export function createOrderEditorController({
               if (typeof nodeOrText === "string") perfCell.textContent = nodeOrText;
               else perfCell.replaceChildren(nodeOrText);
             } else {
-              perfCell.textContent = curPatch ? (curPatch.performerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash);
+              const perfText = curPatch ? (curPatch.performerName || "") : (row.performer || "");
+              const missing = !isDeleting && !perfText;
+              perfCell.textContent = curPatch ? (curPatch.performerName || missingDash) : (renderDefaultCellValue(col, row) || missingDash);
+              perfCell.classList.toggle("dg-cell-required", missing);
+              if (missing) perfCell.title = "Укажите исполнителя работы";
+              else perfCell.removeAttribute("title");
             }
           };
           paintPerf();
@@ -4435,8 +4613,13 @@ export function createOrderEditorController({
             ? formatGoodsPerfDisplay(patch ? (effPerformerName || "") : (row.performer || ""), patch
               ? { name: patch.name, quantity: patch.quantity, temporary: row.temporary, noWriteOff: patch.noWriteOff, noAccounting: patch.noAccounting }
               : row)
-            : (patch ? (effPerformerName || "Ответственный") : (renderDefaultCellValue(col, row) || missingDash));
-          tr.append(buildCell(col, index, dispPerf));
+            : (patch ? (effPerformerName || missingDash) : (renderDefaultCellValue(col, row) || missingDash));
+          const perfTd = buildCell(col, index, dispPerf);
+          if (panelItemType === "work" && !isDeleting && !(patch ? effPerformerName : row.performer)) {
+            perfTd.classList.add("dg-cell-required");
+            perfTd.title = "Укажите исполнителя работы";
+          }
+          tr.append(perfTd);
         }
       } else if (col.key === "price") {
         if (pcInline) {
@@ -4472,20 +4655,37 @@ export function createOrderEditorController({
               onInput(val) {
                 clearFeedback();
                 const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
-                p.price = parseNonNegativeMoney(val, p.price);
-                if (!isWorkRow && p.discountPercent > 0 && p.discountMode !== "amount") {
-                  p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+                const entered = parseNonNegativeMoney(val, p.price);
+                if (isWorkRow) {
+                  p.basePrice = entered;
+                  p.price = applyWorkCardMarkup(entered);
+                } else {
+                  p.price = entered;
+                  if (p.discountPercent > 0 && p.discountMode !== "amount") {
+                    p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+                  }
                 }
                 pruneUnchangedCommittedPatch(key);
                 syncSum();
                 notifySaveBar();
               },
-              onCommit(val) {
+              onCommit(val, meta) {
+                if (isWorkRow && !meta?.changed) {
+                  syncSum();
+                  notifySaveBar();
+                  return;
+                }
                 clearFeedback();
                 const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
-                p.price = parseNonNegativeMoney(val, p.price);
-                if (!isWorkRow && p.discountPercent > 0 && p.discountMode !== "amount") {
-                  p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+                const entered = parseNonNegativeMoney(val, p.price);
+                if (isWorkRow) {
+                  p.basePrice = entered;
+                  p.price = applyWorkCardMarkup(entered);
+                } else {
+                  p.price = entered;
+                  if (p.discountPercent > 0 && p.discountMode !== "amount") {
+                    p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+                  }
                 }
                 pruneUnchangedCommittedPatch(key);
                 syncSum();
@@ -4517,14 +4717,25 @@ export function createOrderEditorController({
           if (isBlue) priceInput.title = "Цена из заказа поставщика";
           priceInput.value = String(effPrice);
           priceInputRef = priceInput;
+          let committedPriceDirty = false;
           const applyPrice = (normalize) => {
             clearFeedback();
+            if (!normalize) committedPriceDirty = true;
             const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
-            p.price = parseNonNegativeMoney(priceInput.value, p.price);
-            if (normalize) priceInput.value = String(p.price);
-            if (!isWorkRow && p.discountPercent > 0 && p.discountMode !== "amount") {
-              p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+            if (!isWorkRow || !normalize || committedPriceDirty) {
+              const entered = parseNonNegativeMoney(priceInput.value, p.price);
+              if (isWorkRow) {
+                p.basePrice = entered;
+                p.price = applyWorkCardMarkup(entered);
+              } else {
+                p.price = entered;
+                if (p.discountPercent > 0 && p.discountMode !== "amount") {
+                  p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+                }
+              }
+              if (normalize) committedPriceDirty = false;
             }
+            if (normalize) priceInput.value = String(p.price);
             pruneUnchangedCommittedPatch(key);
             syncSum();
             notifySaveBar();
@@ -4755,6 +4966,7 @@ export function createOrderEditorController({
                 if (isWorkRow) {
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
                   p.price = netPrice(nextTotal, mult, row.rate);
+                  p.basePrice = unapplyWorkCardMarkup(p.price);
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
                   p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, row.rate);
@@ -4776,6 +4988,7 @@ export function createOrderEditorController({
                 if (isWorkRow) {
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
                   p.price = netPrice(nextTotal, mult, row.rate);
+                  p.basePrice = unapplyWorkCardMarkup(p.price);
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
                   p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, row.rate);
@@ -4819,6 +5032,7 @@ export function createOrderEditorController({
             if (isWorkRow) {
               const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
               p.price = netPrice(nextTotal, mult, row.rate);
+              p.basePrice = unapplyWorkCardMarkup(p.price);
             } else {
               const qty = p.quantity > 0 ? p.quantity : 1;
               p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, row.rate);
@@ -5190,7 +5404,9 @@ export function createOrderEditorController({
               ...(productId ? { productId } : {}),
               quantity: dec.quantity,
               price: dec.price,
-              ...(dec.performerId ? { performerId: dec.performerId } : {}),
+              ...((dec.performerId || (draft.itemType === "work" && (dec.performerId || "") !== (draft.performerId || "")))
+                ? { performerId: dec.performerId || "" }
+                : {}),
               ...(draft.itemType !== "work" && (Boolean(dec.noWriteOff) || Boolean(dec.noWriteOff) !== Boolean(draft.noWriteOff))
                 ? { noWriteOff: Boolean(dec.noWriteOff) }
                 : {}),
@@ -5260,6 +5476,7 @@ export function createOrderEditorController({
           missingDraftsCount: payload.missingDraftsCount,
           card: payload.card,
         });
+        lastWorkCardMarkup = isWorkCardMarkupEnabled();
       }
     } catch (error) {
       if (error?.name === "AbortError") return false;
@@ -5565,7 +5782,11 @@ export function createOrderEditorController({
     isDirty,
     hasItemChanges,
     isSaving: () => saving,
-    headerChanged() { clearFeedback(); notifySaveBar(); },
+    headerChanged() {
+      clearFeedback();
+      if (recalculateStagedWorkCardMarkup()) notify();
+      else notifySaveBar();
+    },
     notifyBatteryChanged() { clearFeedback(); notifySaveBar(); },
     getEffectiveGoodsForBatteries,
     isGoodsRowRequiringPerformer,
