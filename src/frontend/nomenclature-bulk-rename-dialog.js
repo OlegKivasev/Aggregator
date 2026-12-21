@@ -4,6 +4,33 @@ import { matchCategoryByName } from "./category-rules.js";
 
 export const maxBulkRenameItems = 100;
 
+export const BULK_RENAME_AI_PROMPT = [
+  "Задача: заполни поле newBaseName в JSON ниже, приведя все наименования автозапчастей к единому, красивому и понятному стандарту.",
+  "",
+  "Жёсткие правила проверки (ОБЯЗАТЕЛЬНО):",
+  "1. Ничего не выдумывай и не додумывай сам. Если данных нет — не угадывай.",
+  "2. Каждый артикул обязательно проверь минимум у 3 различных независимых крупных поставщиков, официальных каталогов производителей или брендов автозапчастей.",
+  "3. Если по каталогам артикул означает другую деталь или другую машину (расхождение с oldName), либо найден дубль артикула — ставь confidence: \"check\" и подробно опиши расхождение в поле warning.",
+  "4. Если артикул пустой или не удалось подтвердить его в 3 независимых источниках — ставь confidence: \"low\" и напиши причину в warning.",
+  "5. Ставь confidence: \"high\" (warning: \"\") ТОЛЬКО если деталь на 100% подтверждена минимум в 3 источниках и нет противоречий.",
+  "",
+  "Правила форматирования newBaseName:",
+  "- Компактно для печати на ценнике (оптимально 35–58 символов, не длиннее 75).",
+  "- Бренд/производителя в newBaseName НЕ указывать (1С подставит его сама в конце).",
+  "- Убирать мусорные символы прайсов (!\\, \\, |, капслок, дубли артикула в названии).",
+  "- Отечественные авто писать числовыми индексами: ВАЗ 2108-2115, ВАЗ 2110-2112, ВАЗ 1118, ВАЗ 2170, ВАЗ 2190, ВАЗ 2123, ГАЗ 3302, УАЗ 3151, ЗМЗ-405/406/409, УМЗ-4216.",
+  "- Клапанность писать на русском: 8 кл., 16 кл.",
+  "- Иномарки писать латиницей: Hyundai Solaris, Kia Rio, Renault Logan, Opel Astra, BMW E90 и т.д.",
+  "- Примеры эталонов:",
+  "  • Ролик натяжной ГРМ ВАЗ 1118, 2170, 2190 8 кл.",
+  "  • Насос водяной (помпа) ВАЗ 2108-2115, 2110, 1118 8 кл.",
+  "  • Лампа галогеновая H4 12V 60/55W P43t",
+  "",
+  "Требования к ответу:",
+  "1. Верни валидный JSON с сохранением всех исходных id, article, brand, oldName и заполненными newBaseName, confidence, warning.",
+  "2. В конце ответа ОБЯЗАТЕЛЬНО проверь сам себя по каждой позиции и честно оцени, насколько ты уверен и несёшь ответственность за правильность результата: отдельно перечисли все позиции с сомнениями, недостатком подтверждений (меньше 3 источников), пустым артикулом или ошибками в исходной базе.",
+].join("\n");
+
 let cachedCategoryRules = null;
 
 function normalizeCompareName(value) {
@@ -39,9 +66,13 @@ export function formatNameWithBrand(baseName, brand) {
 }
 
 export function parseRenamePayload(rawText) {
-  const trimmed = String(rawText ?? "").trim();
+  let trimmed = String(rawText ?? "").trim();
   if (!trimmed) {
     throw new Error("Вставьте JSON или загрузите файл .json.");
+  }
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  if (fenced && fenced[1]) {
+    trimmed = fenced[1].trim();
   }
   let parsed;
   try {
@@ -339,8 +370,9 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
     } catch { /* Category preview is optional; 1C still applies rules on save. */ }
   };
 
-  const buildExportJson = () => JSON.stringify({
+  const buildExportPayload = () => ({
     version: 1,
+    prompt: BULK_RENAME_AI_PROMPT,
     items: selectedProducts.map((p) => ({
       id: p.id || "",
       article: p.article || "",
@@ -350,7 +382,14 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
       confidence: "high",
       warning: "",
     })),
-  }, null, 2);
+  });
+
+  const buildExportJson = () => JSON.stringify(buildExportPayload(), null, 2);
+
+  const buildCopyTextWithPrompt = () => `${BULK_RENAME_AI_PROMPT}\n\n\`\`\`json\n${JSON.stringify({
+    version: 1,
+    items: buildExportPayload().items,
+  }, null, 2)}\n\`\`\``;
 
   const applyParsedJson = (rawText) => {
     try {
@@ -418,8 +457,8 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
 
   exportCopyBtn?.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(buildExportJson());
-      showToast("JSON скопирован в буфер обмена.");
+      await navigator.clipboard.writeText(buildCopyTextWithPrompt());
+      showToast("Промпт и JSON скопированы в буфер обмена.");
     } catch {
       setStatus("Не удалось скопировать в буфер — воспользуйтесь кнопкой «Скачать JSON».", "error");
     }

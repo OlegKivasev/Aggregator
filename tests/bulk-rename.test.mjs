@@ -5,6 +5,7 @@ import {
   parseProductEditResult,
 } from "../src/backend/nomenclature/product-edit-contract.ts";
 import {
+  BULK_RENAME_AI_PROMPT,
   formatNameWithBrand,
   matchBulkRenameItems,
   parseRenamePayload,
@@ -101,4 +102,15 @@ test("matchBulkRenameItems matches by id, normalized VAZ article, duplicate arti
   assert.equal(rows[4].matched, true);
   assert.equal(rows[4].matchMethod, "id");
   assert.equal(rows[4].checked, false);
+});
+
+test("BULK_RENAME_AI_PROMPT includes verification rules and parseRenamePayload unwraps markdown code fences", () => {
+  assert.match(BULK_RENAME_AI_PROMPT, /минимум у 3/i);
+  assert.match(BULK_RENAME_AI_PROMPT, /ответственность/i);
+  assert.match(BULK_RENAME_AI_PROMPT, /Бренд.*НЕ указывать/i);
+
+  const items = parseRenamePayload("Вот результат:\n```json\n{\"version\":1,\"items\":[{\"id\":\"x\",\"article\":\"64193\",\"oldName\":\"H4\",\"newBaseName\":\"Лампа галогеновая H4 12V 60/55W P43t\",\"confidence\":\"high\",\"warning\":\"\"}]}\n```\nПроверил.");
+  assert.equal(items.length, 1);
+  assert.equal(items[0].article, "64193");
+  assert.equal(items[0].newBaseName, "Лампа галогеновая H4 12V 60/55W P43t");
 });
