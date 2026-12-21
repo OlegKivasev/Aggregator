@@ -10245,3 +10245,24 @@ dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog[open] {
 .bulk-rename-row--unmatched {
   opacity: 0.7;
 }
+
+/* Nomenclature barcode column & Excel export dialog */
+.nomenclature-barcode-cell {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.nomenclature-export-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  max-height: calc(100dvh - 68px);
+}
+
+.nomenclature-export-total-row td {
+  font-weight: 700;
+  background: rgba(148, 163, 184, 0.12);
+}

@@ -1,9 +1,10 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
-import { createStockTable } from "./nomenclature-stock-table.js?v=dw-split-8";
-import { createListNavCluster, createMoreMenuButton, ICONS } from "./onec-ui-kit.js?v=dg-kit-15";
+import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=dw-split-9";
+import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, ICONS } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
-import { createNomenclatureBulkRenameDialog } from "./nomenclature-bulk-rename-dialog.js?v=bulk-rename-2";
+import { createNomenclatureBulkRenameDialog } from "./nomenclature-bulk-rename-dialog.js?v=bulk-rename-3";
+import { createNomenclatureExportDialog, summarizeSelectionStock } from "./nomenclature-export-dialog.js?v=nom-export-1";
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
@@ -84,8 +85,41 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
       ? (selectionCount > 0 ? `Готово (${selectionCount.toLocaleString("ru-RU")})` : "Готово")
       : "Выбрать несколько";
   };
+  const stockColumnsStorageKey = "nomenclature-stock-columns-v1";
+  const stockColumnDefs = [
+    { id: "name", name: "Наименование", locked: true },
+    { id: "article", name: "Артикул" },
+    { id: "barcode", name: "Штрихкод" },
+    { id: "quantity", name: "Остаток" },
+    { id: "incoming", name: "К поступлению" },
+    { id: "price", name: "Цена" },
+    { id: "salesCount", name: "Количество продаж" },
+    { id: "purchaseRecommendation", name: "К закупке" },
+  ];
+  const loadSavedColumnConfig = () => {
+    try {
+      const raw = localStorage.getItem(stockColumnsStorageKey);
+      if (!raw) return { order: [...DEFAULT_STOCK_COLUMN_ORDER], hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS] };
+      const parsed = JSON.parse(raw);
+      return {
+        order: Array.isArray(parsed?.order) ? parsed.order : [...DEFAULT_STOCK_COLUMN_ORDER],
+        hiddenIds: Array.isArray(parsed?.hiddenIds) ? parsed.hiddenIds : [...DEFAULT_STOCK_HIDDEN_COLUMNS],
+      };
+    } catch {
+      return { order: [...DEFAULT_STOCK_COLUMN_ORDER], hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS] };
+    }
+  };
+  const saveColumnConfig = (cfg) => {
+    try { localStorage.setItem(stockColumnsStorageKey, JSON.stringify(cfg)); } catch { /* ignore storage errors */ }
+  };
+  const qtyStatFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
   const paintStatistics = () => {
-    statistics.textContent = `Всего строк: ${totalCount === undefined ? "—" : totalCount.toLocaleString("ru-RU")}; Выделено: ${selectionCount.toLocaleString("ru-RU")}`;
+    let selectedSuffix = "";
+    if (selectionCount > 0 && renderer) {
+      const st = summarizeSelectionStock(renderer.getSelectedProducts());
+      selectedSuffix = ` (на складе: ${qtyStatFormat.format(st.ownStock)}, замен/аналогов: ${qtyStatFormat.format(st.replacementStock)}, всего: ${qtyStatFormat.format(st.totalWithReplacements)})`;
+    }
+    statistics.textContent = `Всего строк: ${totalCount === undefined ? "—" : totalCount.toLocaleString("ru-RU")}; Выделено: ${selectionCount.toLocaleString("ru-RU")}${selectedSuffix}`;
     const canAct = selectionCount >= 2;
     if (stockBar) stockBar.classList.toggle("has-selection", canAct || selectionMode);
     if (selectionActions) selectionActions.hidden = !canAct;
@@ -119,6 +153,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   let mergeDialog;
   let bulkEditDialog;
   let bulkRenameDialog;
+  const exportDialog = createNomenclatureExportDialog();
   const renderer = createStockTable(
     document.querySelector("#nomenclature-stock-rows"),
     document.querySelector("#nomenclature-stock-before"),
@@ -129,7 +164,9 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     (products) => bulkEditDialog?.open(products),
     productPricing,
     (products) => bulkRenameDialog?.open(products),
+    (products) => exportDialog.open(products, { sourceLabel: "Выделенные позиции" }),
   );
+  renderer.setColumnConfig(loadSavedColumnConfig());
   if (stockBar) {
     const navCluster = createListNavCluster({
       onTop: () => renderer.navigate("top"),
@@ -147,16 +184,58 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
       onRefresh: () => { navigationLoaded = false; query = normalize(input.value); restart(); },
       items: () => {
         const selectedProducts = renderer.getSelectedProducts();
-        return [{
-          label: selectedProducts.length > 0
-            ? `Массовое переименование (${selectedProducts.length.toLocaleString("ru-RU")})`
-            : "Массовое переименование (выделите строки)",
-          icon: ICONS.pencil,
-          disabled: selectedProducts.length < 1,
-          onClick: () => {
-            if (selectedProducts.length >= 1) bulkRenameDialog?.open(selectedProducts);
+        const allProducts = renderer.getAllProducts();
+        const exportList = selectedProducts.length > 0 ? selectedProducts : allProducts;
+        return [
+          {
+            label: "Настройка столбцов",
+            icon: ICONS.columns,
+            onClick: () => {
+              const cfg = renderer.getColumnConfig();
+              const defMap = new Map(stockColumnDefs.map((d) => [d.id, d]));
+              const items = cfg.order.map((id) => defMap.get(id)).filter(Boolean);
+              openColumnOrderDialog({
+                title: "Настройка столбцов номенклатуры",
+                items,
+                defaultItems: stockColumnDefs,
+                hiddenIds: cfg.hiddenIds,
+                defaultHiddenIds: DEFAULT_STOCK_HIDDEN_COLUMNS,
+                onApply: (nextItems, nextHiddenIds) => {
+                  const nextCfg = {
+                    order: nextItems.map((it) => it.id),
+                    hiddenIds: Array.isArray(nextHiddenIds) ? nextHiddenIds : [],
+                  };
+                  saveColumnConfig(nextCfg);
+                  renderer.setColumnConfig(nextCfg);
+                },
+              });
+            },
           },
-        }];
+          {
+            label: selectedProducts.length > 0
+              ? `Экспорт в Excel (${selectedProducts.length.toLocaleString("ru-RU")})`
+              : (allProducts.length > 0 ? `Экспорт в Excel (все ${allProducts.length.toLocaleString("ru-RU")})` : "Экспорт в Excel"),
+            icon: ICONS.doc,
+            disabled: exportList.length < 1,
+            onClick: () => {
+              if (exportList.length >= 1) {
+                exportDialog.open(exportList, {
+                  sourceLabel: selectedProducts.length > 0 ? "Выделенные позиции" : "Загруженные позиции",
+                });
+              }
+            },
+          },
+          {
+            label: selectedProducts.length > 0
+              ? `Массовое переименование (${selectedProducts.length.toLocaleString("ru-RU")})`
+              : "Массовое переименование (выделите строки)",
+            icon: ICONS.pencil,
+            disabled: selectedProducts.length < 1,
+            onClick: () => {
+              if (selectedProducts.length >= 1) bulkRenameDialog?.open(selectedProducts);
+            },
+          },
+        ];
       },
     });
     refresh.insertAdjacentElement("afterend", moreBtn);
@@ -587,9 +666,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     if (!showSalesCount() && sortField === "salesCount") { sortField = "id"; sortDirection = "asc"; }
     if (!showPurchaseRecommendation() && sortField === "purchaseRecommendation") { sortField = "id"; sortDirection = "asc"; }
     syncSortHeaders();
-    const columnCount = 4 + Number(!!selectedPrice()) + Number(showSalesCount()) + Number(showPurchaseRecommendation());
-    for (const spacer of table.querySelectorAll(".nomenclature-stock-spacer")) spacer.colSpan = columnCount;
-    loadingCell.colSpan = columnCount;
+    renderer.syncHeaderColumns();
     if (!active) return;
     if ([receipts, sales].some(({ enabled, from, to }) => enabled.checked && (!from.value || !to.value || from.value > to.value))) {
       status.textContent = "Укажите начало и конец периода.";

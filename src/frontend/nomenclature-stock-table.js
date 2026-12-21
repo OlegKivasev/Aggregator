@@ -11,8 +11,11 @@ import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-sto
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
+export const DEFAULT_STOCK_COLUMN_ORDER = ["name", "article", "barcode", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation"];
+export const DEFAULT_STOCK_HIDDEN_COLUMNS = ["barcode"];
+
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
-export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit, productPricing = null, onBulkRename = null) {
+export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit, productPricing = null, onBulkRename = null, onExportExcel = null) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
   const ctxMenu = createContextMenu();
   document.body.append(ctxMenu.el);
@@ -76,6 +79,37 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   let showPrice = false;
   let showSalesCount = false;
   let showPurchaseRecommendation = false;
+  let columnOrder = [...DEFAULT_STOCK_COLUMN_ORDER];
+  let hiddenColumns = new Set(DEFAULT_STOCK_HIDDEN_COLUMNS);
+  const isColumnVisible = (key) => {
+    if (key === "name") return true;
+    if (key === "price") return showPrice && !hiddenColumns.has("price");
+    if (key === "salesCount") return showSalesCount && !hiddenColumns.has("salesCount");
+    if (key === "purchaseRecommendation") return showPurchaseRecommendation && !hiddenColumns.has("purchaseRecommendation");
+    return !hiddenColumns.has(key);
+  };
+  const syncHeaderColumns = () => {
+    const tableEl = rows.closest("table");
+    const headRow = tableEl?.querySelector("thead tr");
+    if (!headRow) return;
+    const byKey = new Map();
+    for (const th of headRow.querySelectorAll("th[data-nomenclature-col]")) {
+      byKey.set(th.dataset.nomenclatureCol, th);
+    }
+    let visibleCount = 0;
+    for (const key of columnOrder) {
+      const th = byKey.get(key);
+      if (!th) continue;
+      const visible = isColumnVisible(key);
+      th.hidden = !visible;
+      if (visible) visibleCount += 1;
+      headRow.append(th);
+    }
+    const span = Math.max(1, visibleCount);
+    for (const spacerCell of tableEl.querySelectorAll(".nomenclature-stock-spacer")) spacerCell.colSpan = span;
+    const loadCell = tableEl.querySelector(".nomenclature-stock-loading-cell");
+    if (loadCell) loadCell.colSpan = span;
+  };
   let preparedHighlightTerms = [];
   let oilMatchedKeys = null;
   const currencyFormats = new Map();
@@ -283,6 +317,13 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
             run: () => onBulkRename(selProducts),
           });
         }
+        if (typeof onExportExcel === "function") {
+          items.push({
+            label: `Экспорт в Excel (${selProducts.length})`,
+            icon: ICONS.doc,
+            run: () => onExportExcel(selProducts),
+          });
+        }
       }
       ctxMenu.open(event, items);
       return;
@@ -376,47 +417,78 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
           row.tabIndex = 0;
           row.setAttribute("aria-selected", String(selected.has(product.id)));
           row.setAttribute("aria-rowindex", String(index * 100 + position + 2));
-          const nameCell = document.createElement("td");
-          const name = productCardButton(product);
-          appendHighlighted(name, product.name, product.nameMatches);
-          nameCell.append(name);
-          if (product.oilSpecs) {
-            const oilBadges = buildOilSpecRowBadges(product.oilSpecs, oilMatchedKeys);
-            if (oilBadges) nameCell.append(oilBadges);
-          }
-          row.append(nameCell);
-          const articleCell = document.createElement("td");
-          const articleValue = document.createElement("span");
-          appendHighlighted(articleValue, product.article);
-          const cartBadge = document.createElement("span");
-          cartBadge.className = "nomenclature-cart-badge";
-          cartBadge.hidden = true;
-          articleCell.append(articleValue, cartBadge);
-          row.append(articleCell);
-          updateRowCartBadge(row, product);
-          const quantityCell = document.createElement("td");
-          quantityCell.className = "nomenclature-stock-split nomenclature-stock-split-values";
-          quantityCell.append(stockQuantity(product, product.quantity, incomingPopover));
-          applyStockIndication(quantityCell, product, product.quantity, { allowZeroFallback: false });
-          row.append(quantityCell);
-          const incoming = document.createElement("td");
-          incoming.className = "nomenclature-incoming nomenclature-incoming-values";
-          fillIncomingCell(incoming, product);
-          row.append(incoming);
-          if (showPrice) { const cell = document.createElement("td"); cell.dataset.stockPrice = ""; cell.textContent = priceText(product.price); row.append(cell); }
-          if (showSalesCount) {
-            const cell = row.insertCell();
-            cell.dataset.salesCount = "";
-            cell.textContent = numberFormat.format(product.salesCount);
-          }
-          if (showPurchaseRecommendation) {
-            const cell = row.insertCell();
-            cell.dataset.purchaseRecommendation = "";
-            if (product.purchaseRecommendation > 0) {
-              cell.textContent = incomingFormat.format(product.purchaseRecommendation);
-              cell.title = "С учётом аналогов. Значения по аналогам могут относиться к одной потребности.";
+          const buildCell = (key) => {
+            if (key === "name") {
+              const nameCell = document.createElement("td");
+              const name = productCardButton(product);
+              appendHighlighted(name, product.name, product.nameMatches);
+              nameCell.append(name);
+              if (product.oilSpecs) {
+                const oilBadges = buildOilSpecRowBadges(product.oilSpecs, oilMatchedKeys);
+                if (oilBadges) nameCell.append(oilBadges);
+              }
+              return nameCell;
             }
+            if (key === "article") {
+              const articleCell = document.createElement("td");
+              const articleValue = document.createElement("span");
+              appendHighlighted(articleValue, product.article);
+              const cartBadge = document.createElement("span");
+              cartBadge.className = "nomenclature-cart-badge";
+              cartBadge.hidden = true;
+              articleCell.append(articleValue, cartBadge);
+              return articleCell;
+            }
+            if (key === "barcode") {
+              const cell = document.createElement("td");
+              cell.className = "nomenclature-barcode-cell";
+              const codes = Array.isArray(product.barcodes) ? product.barcodes : [];
+              cell.textContent = codes.length ? codes.join(", ") : "—";
+              if (codes.length > 1) cell.title = codes.join("\n");
+              return cell;
+            }
+            if (key === "quantity") {
+              const quantityCell = document.createElement("td");
+              quantityCell.className = "nomenclature-stock-split nomenclature-stock-split-values";
+              quantityCell.append(stockQuantity(product, product.quantity, incomingPopover));
+              applyStockIndication(quantityCell, product, product.quantity, { allowZeroFallback: false });
+              return quantityCell;
+            }
+            if (key === "incoming") {
+              const incoming = document.createElement("td");
+              incoming.className = "nomenclature-incoming nomenclature-incoming-values";
+              fillIncomingCell(incoming, product);
+              return incoming;
+            }
+            if (key === "price") {
+              const cell = document.createElement("td");
+              cell.dataset.stockPrice = "";
+              cell.textContent = priceText(product.price);
+              return cell;
+            }
+            if (key === "salesCount") {
+              const cell = document.createElement("td");
+              cell.dataset.salesCount = "";
+              cell.textContent = numberFormat.format(product.salesCount);
+              return cell;
+            }
+            if (key === "purchaseRecommendation") {
+              const cell = document.createElement("td");
+              cell.dataset.purchaseRecommendation = "";
+              if (product.purchaseRecommendation > 0) {
+                cell.textContent = incomingFormat.format(product.purchaseRecommendation);
+                cell.title = "С учётом аналогов. Значения по аналогам могут относиться к одной потребности.";
+              }
+              return cell;
+            }
+            return null;
+          };
+          for (const key of columnOrder) {
+            if (!isColumnVisible(key)) continue;
+            const cell = buildCell(key);
+            if (cell) row.append(cell);
           }
+          updateRowCartBadge(row, product);
           return row;
         }));
       }
@@ -515,7 +587,23 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       rebuildOffsets(); render(true);
     },
     getSelectedProducts,
+    getAllProducts() { return [...productsById.values()]; },
     getProductById(id) { return productsById.get(id) ?? null; },
+    getColumnConfig() { return { order: [...columnOrder], hiddenIds: [...hiddenColumns] }; },
+    setColumnConfig({ order, hiddenIds } = {}) {
+      if (Array.isArray(order) && order.length) {
+        const valid = order.filter((k) => DEFAULT_STOCK_COLUMN_ORDER.includes(k));
+        for (const k of DEFAULT_STOCK_COLUMN_ORDER) if (!valid.includes(k)) valid.push(k);
+        columnOrder = valid;
+      }
+      if (Array.isArray(hiddenIds)) {
+        hiddenColumns = new Set(hiddenIds.filter((k) => k !== "name" && DEFAULT_STOCK_COLUMN_ORDER.includes(k)));
+      }
+      syncHeaderColumns();
+      rendered.clear();
+      render(true);
+    },
+    syncHeaderColumns,
     setSelectionMode(enabled) {
       selectionMode = Boolean(enabled);
       rows.closest("table")?.classList.toggle("is-select-mode", selectionMode);

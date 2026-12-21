@@ -42,6 +42,17 @@ function normalizeCompareName(value) {
     .trim();
 }
 
+export function inferBrandFromProduct(product) {
+  const direct = String(product?.brand ?? "").trim();
+  if (direct) return direct;
+  const name = String(product?.name ?? "").replace(/\u00a0/g, " ").trim();
+  const idx = name.lastIndexOf(" | ");
+  if (idx > 0 && idx + 3 < name.length) {
+    return name.slice(idx + 3).trim();
+  }
+  return "";
+}
+
 export function stripBrandSuffix(name, brand) {
   const cleanName = String(name ?? "").replace(/\u00a0/g, " ").trim();
   const cleanBrand = String(brand ?? "").trim();
@@ -300,7 +311,8 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
       tdCat.className = "bulk-rename-cell--cat";
 
       const updateRowDerived = () => {
-        const full = formatNameWithBrand(row.newBaseName, row.product.brand);
+        const effectiveBrand = inferBrandFromProduct(row.product);
+        const full = formatNameWithBrand(row.newBaseName, effectiveBrand);
         fullPreview.textContent = full
           ? `Итого: ${full} (${full.length}/100)`
           : "Пустое наименование";

@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=dw-split-10" />
+    <link rel="stylesheet" href="/styles.css?v=dw-split-11" />
     <link rel="stylesheet" href="/product-card.css?v=stock-analogs-2" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-55" />
@@ -606,13 +606,14 @@
           <div class="nomenclature-stock-table" id="nomenclature-stock-table" hidden>
             <table aria-label="Номенклатура" aria-multiselectable="true">
               <thead><tr>
-                <th scope="col" aria-sort="none"><button type="button" class="table-sort" data-nomenclature-sort="name"><span>Наименование</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-                <th scope="col" aria-sort="none"><button type="button" class="table-sort" data-nomenclature-sort="article"><span>Артикул</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-                <th scope="col" class="nomenclature-stock-split" aria-sort="none" title="Остаток с учётом заказов: оригинал и замена"><button type="button" class="table-sort" data-nomenclature-sort="quantity" aria-label="Сортировать по остатку"><span class="nomenclature-quantity-label">Остаток</span><span class="nomenclature-quantity-short" aria-hidden="true">Ост.</span><span class="table-sort__icon" aria-hidden="true"></span></button><div class="stock-split-pair stock-split-header" aria-hidden="true"><span>О</span><span>З</span></div></th>
-                <th scope="col" class="nomenclature-incoming" title="К поступлению: оригинал и замена" aria-label="К поступлению: оригинал и замена"><span class="nomenclature-incoming-title">К поступлению</span><div class="nomenclature-incoming-pair" aria-hidden="true"><span>О</span><span>З</span></div></th>
-                <th scope="col" id="nomenclature-stock-price-heading" aria-sort="none" hidden><button type="button" class="table-sort" data-nomenclature-sort="price"><span id="nomenclature-stock-price-label">Цена</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-                <th scope="col" id="nomenclature-sales-count-heading" aria-sort="none" hidden><button type="button" class="table-sort" data-nomenclature-sort="salesCount" aria-label="Сортировать по количеству продаж"><span>Количество продаж</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
-                <th scope="col" id="nomenclature-purchase-recommendation-heading" aria-sort="none" hidden title="С учётом аналогов. Значения по аналогам могут относиться к одной потребности."><button type="button" class="table-sort" data-nomenclature-sort="purchaseRecommendation" aria-label="Сортировать по рекомендации к закупке"><span>К закупке</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
+                <th scope="col" data-nomenclature-col="name" aria-sort="none"><button type="button" class="table-sort" data-nomenclature-sort="name"><span>Наименование</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
+                <th scope="col" data-nomenclature-col="article" aria-sort="none"><button type="button" class="table-sort" data-nomenclature-sort="article"><span>Артикул</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
+                <th scope="col" data-nomenclature-col="barcode" class="nomenclature-barcode-col" hidden>Штрихкод</th>
+                <th scope="col" data-nomenclature-col="quantity" class="nomenclature-stock-split" aria-sort="none" title="Остаток с учётом заказов: оригинал и замена"><button type="button" class="table-sort" data-nomenclature-sort="quantity" aria-label="Сортировать по остатку"><span class="nomenclature-quantity-label">Остаток</span><span class="nomenclature-quantity-short" aria-hidden="true">Ост.</span><span class="table-sort__icon" aria-hidden="true"></span></button><div class="stock-split-pair stock-split-header" aria-hidden="true"><span>О</span><span>З</span></div></th>
+                <th scope="col" data-nomenclature-col="incoming" class="nomenclature-incoming" title="К поступлению: оригинал и замена" aria-label="К поступлению: оригинал и замена"><span class="nomenclature-incoming-title">К поступлению</span><div class="nomenclature-incoming-pair" aria-hidden="true"><span>О</span><span>З</span></div></th>
+                <th scope="col" data-nomenclature-col="price" id="nomenclature-stock-price-heading" aria-sort="none" hidden><button type="button" class="table-sort" data-nomenclature-sort="price"><span id="nomenclature-stock-price-label">Цена</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
+                <th scope="col" data-nomenclature-col="salesCount" id="nomenclature-sales-count-heading" aria-sort="none" hidden><button type="button" class="table-sort" data-nomenclature-sort="salesCount" aria-label="Сортировать по количеству продаж"><span>Количество продаж</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
+                <th scope="col" data-nomenclature-col="purchaseRecommendation" id="nomenclature-purchase-recommendation-heading" aria-sort="none" hidden title="С учётом аналогов. Значения по аналогам могут относиться к одной потребности."><button type="button" class="table-sort" data-nomenclature-sort="purchaseRecommendation" aria-label="Сортировать по рекомендации к закупке"><span>К закупке</span><span class="table-sort__icon" aria-hidden="true"></span></button></th>
               </tr></thead>
               <tbody id="nomenclature-stock-loading-row"><tr><td class="nomenclature-stock-loading-cell" colspan="4"><div class="search-loading nomenclature-loading" id="nomenclature-stock-loading" role="status" aria-live="polite" hidden><div class="search-loading__content"><span class="search-loading__spinner" aria-hidden="true"></span><div><strong>Выполняется поиск</strong></div></div></div></td></tr></tbody>
               <tbody aria-hidden="true"><tr><td class="nomenclature-stock-spacer" id="nomenclature-stock-before" colspan="4"></td></tr></tbody>
@@ -1602,6 +1603,30 @@
           <button type="submit" class="btn btn-primary" id="nomenclature-bulk-rename-submit" disabled>Применить</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog class="supplier-note-dialog nomenclature-bulk-rename-dialog nomenclature-export-dialog" id="nomenclature-export-dialog" aria-labelledby="nomenclature-export-title" aria-describedby="nomenclature-export-summary">
+      <div class="nomenclature-export-dialog__body">
+        <h2 id="nomenclature-export-title">Экспорт номенклатуры</h2>
+        <p id="nomenclature-export-summary" class="nomenclature-interchangeable__summary"></p>
+        <div class="bulk-rename-toolbar">
+          <div id="nomenclature-export-columns" class="bulk-rename-toolbar__group"></div>
+          <div class="bulk-rename-toolbar__group">
+            <button type="button" class="btn btn-light" id="nomenclature-export-copy">Скопировать таблицу</button>
+            <button type="button" class="btn btn-primary" id="nomenclature-export-xlsx">Скачать Excel (.xlsx)</button>
+          </div>
+        </div>
+        <div class="bulk-rename-table-wrap">
+          <table class="bulk-rename-table" aria-label="Предпросмотр экспорта номенклатуры">
+            <thead id="nomenclature-export-thead"></thead>
+            <tbody id="nomenclature-export-tbody"></tbody>
+          </table>
+        </div>
+        <p id="nomenclature-export-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
+        <div class="supplier-note-actions">
+          <button type="button" class="btn btn-light" id="nomenclature-export-close">Закрыть</button>
+        </div>
+      </div>
     </dialog>
 
     <dialog class="nomenclature-merge-dialog" id="nomenclature-merge-dialog" aria-labelledby="nomenclature-merge-title">

@@ -20,7 +20,7 @@ export interface StockPrice { amount: number; currency: string; unit?: string }
 export interface StockPriceType { id: string; name: string }
 export interface StockIncoming { original: number; replacement: number }
 export interface StockReplacementRef { id?: string; name: string; article: string; brand?: string }
-export interface StockProduct { id: string; name: string; article: string; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; replacements?: StockReplacementRef[]; stockColor?: string; oilSpecs?: OilSpecs }
+export interface StockProduct { id: string; name: string; article: string; barcodes?: string[]; quantity: number; incoming?: StockIncoming; price?: StockPrice | null; salesCount?: number; purchaseRecommendation?: number; nameMatches?: string[]; stockDetails?: StockDetails; replacements?: StockReplacementRef[]; stockColor?: string; oilSpecs?: OilSpecs }
 export interface StockPage { products: StockProduct[]; hasMore: boolean; nextCursor: string | null; receivedAt: string; totalCount?: number; priceTypes?: StockPriceType[]; navigation?: StockNavigation; incomingDetails?: IncomingDetails; supplierOrders?: SupplierOrdersResult; productCard?: ProductCardResult; pricingStock?: PricingStockMatch[]; replacements?: ReplacementsResult; productEdit?: ProductEditResult; personnel?: PersonnelResult; certificates?: CertificatesResult; batteries?: BatteriesResult; repairStatus?: RepairStatusChangeResult; customers?: CustomersResult; orderEdit?: OrderEditResult }
 export interface StockResult {
   requestId: string; leaseId: string; status: "completed" | "error";
@@ -68,7 +68,7 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
   }
   const identities = new Set<string>();
   const products = data.products.map((value): StockProduct => {
-    const item = objectFields(value, ["id", "name", "article", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails", "replacements", "stockColor", "oilSpecs"]);
+    const item = objectFields(value, ["id", "name", "article", "barcodes", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation", "nameMatches", "stockDetails", "replacements", "stockColor", "oilSpecs"]);
     const id = parseUuid(item.id);
     if (identities.has(id) || typeof item.name !== "string" || !item.name.trim() || item.name.length > 500
       || typeof item.article !== "string" || item.article.length > 50
@@ -147,7 +147,23 @@ export function parseStockResult(value: unknown, signed = false): StockResult {
         : (() => { throw new NomenclatureError(400, "invalid_stock", "Некорректный цвет индикации остатка."); })());
     const oilSpecs = item.oilSpecs === undefined ? undefined : parseOilSpecsResult(item.oilSpecs,
       () => { throw new NomenclatureError(400, "invalid_stock", "Некорректные допуски масла."); });
+    let barcodes: string[] | undefined;
+    if (item.barcodes !== undefined) {
+      if (!Array.isArray(item.barcodes) || item.barcodes.length > 50) {
+        throw new NomenclatureError(400, "invalid_stock", "Некорректный список штрихкодов.");
+      }
+      const cleanCodes: string[] = [];
+      for (const rawCode of item.barcodes) {
+        if (typeof rawCode !== "string" || rawCode.length > 200 || /[\u0000-\u001f\u007f-\u009f]/.test(rawCode)) {
+          throw new NomenclatureError(400, "invalid_stock", "Некорректный штрихкод товара.");
+        }
+        const trimmed = rawCode.trim();
+        if (trimmed && !cleanCodes.includes(trimmed)) cleanCodes.push(trimmed);
+      }
+      if (cleanCodes.length > 0) barcodes = cleanCodes;
+    }
     return { id, name: item.name.trim(), article: item.article.trim(), quantity: item.quantity,
+      ...(barcodes === undefined ? {} : { barcodes }),
       ...(salesCount === undefined ? {} : { salesCount }),
       ...(purchaseRecommendation === undefined ? {} : { purchaseRecommendation }),
       ...(stockDetails === undefined ? {} : { stockDetails }),

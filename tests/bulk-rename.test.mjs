@@ -7,10 +7,17 @@ import {
 import {
   BULK_RENAME_AI_PROMPT,
   formatNameWithBrand,
+  inferBrandFromProduct,
   matchBulkRenameItems,
   parseRenamePayload,
   stripBrandSuffix,
 } from "../src/frontend/nomenclature-bulk-rename-dialog.js";
+import {
+  buildNomenclatureClipboard,
+  buildNomenclatureXlsx,
+  summarizeSelectionStock,
+} from "../src/frontend/nomenclature-export-dialog.js";
+import { parseStockResult } from "../src/backend/nomenclature/stock-contract.ts";
 
 test("parseBulkRenameProductsInput validates, deduplicates and defaults autoCategory", () => {
   const id1 = "11111111-1111-4111-8111-111111111111";
@@ -113,4 +120,71 @@ test("BULK_RENAME_AI_PROMPT includes verification rules and parseRenamePayload u
   assert.equal(items.length, 1);
   assert.equal(items[0].article, "64193");
   assert.equal(items[0].newBaseName, "Лампа галогеновая H4 12V 60/55W P43t");
+  assert.equal(inferBrandFromProduct({ name: "Комплект 2110 | LADA", brand: "" }), "LADA");
+});
+
+test("summarizeSelectionStock deduplicates replacements and Excel export produces valid zip + totals", () => {
+  const products = [
+    {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Наконечник рулевой | LADA",
+      article: "2110-3414100",
+      barcodes: ["4607123456789"],
+      quantity: 5,
+      stockDetails: {
+        original: 2,
+        replacements: [
+          { id: "22222222-2222-4222-8222-222222222222", name: "Аналог A", article: "A1", quantity: 1 },
+          { id: "33333333-3333-4333-8333-333333333333", name: "Аналог B", article: "B1", quantity: 2 },
+        ],
+      },
+    },
+    {
+      id: "22222222-2222-4222-8222-222222222222",
+      name: "Аналог A",
+      article: "A1",
+      barcodes: ["4607000000001"],
+      quantity: 5,
+      stockDetails: {
+        original: 1,
+        replacements: [
+          { id: "11111111-1111-4111-8111-111111111111", name: "Наконечник рулевой | LADA", article: "2110-3414100", quantity: 2 },
+          { id: "33333333-3333-4333-8333-333333333333", name: "Аналог B", article: "B1", quantity: 2 },
+        ],
+      },
+    },
+  ];
+
+  const summary = summarizeSelectionStock(products);
+  assert.deepEqual(summary, {
+    count: 2,
+    ownStock: 3,
+    replacementStock: 2,
+    totalWithReplacements: 5,
+  });
+
+  const xlsxBytes = buildNomenclatureXlsx(products, ["name", "article", "barcode", "quantity", "replacementQty", "totalQty"]);
+  assert.ok(xlsxBytes instanceof Uint8Array);
+  assert.equal(xlsxBytes[0], 0x50); // 'P'
+  assert.equal(xlsxBytes[1], 0x4b); // 'K'
+
+  const clip = buildNomenclatureClipboard(products, ["name", "barcode", "quantity", "replacementQty", "totalQty"]);
+  assert.match(clip.tsv, /4607123456789/);
+  assert.match(clip.tsv, /Итого \(2\)\t\t3\t2\t5/);
+  assert.match(clip.html, /<tfoot>/);
+
+  const parsedStock = parseStockResult({
+    requestId: "11111111-1111-4111-8111-111111111111",
+    leaseId: "22222222-2222-4222-8222-222222222222",
+    status: "completed",
+    hasMore: false,
+    products: [{
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "Товар со штрихкодом",
+      article: "ART-1",
+      barcodes: ["4607123456789", "4607123456789", "4607999999999"],
+      quantity: 3,
+    }],
+  }, true);
+  assert.deepEqual(parsedStock.products[0].barcodes, ["4607123456789", "4607999999999"]);
 });
