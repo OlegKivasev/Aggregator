@@ -13,6 +13,7 @@ export const brandSearchMaxResults = 50;
 export const categoriesMaxResults = 500;
 export const categoryRulesMaxCount = 500;
 export const bulkEditMaxItems = 50;
+export const bulkRenameMaxItems = 100;
 export const bulkOilSpecsMaxItems = 100;
 export const splitMaxItems = 20;
 export const mergeMaxItems = 20;
@@ -211,6 +212,12 @@ export type ProductEditRequest =
     categoryId?: string;
     actionId: string;
   }
+  | {
+    action: "bulkRename";
+    items: BulkRenameItemInput[];
+    autoCategory: boolean;
+    actionId: string;
+  }
   | { action: "splitContext"; productId: string }
   | { action: "checkSplitBarcode"; sourceId: string; barcode: string }
   | {
@@ -330,6 +337,17 @@ export interface WriteOffReasonOption {
   id: string;
   name: string;
   requiresSupplier: boolean;
+}
+
+export interface BulkRenameItemInput {
+  productId: string;
+  baseName: string;
+}
+
+export interface BulkRenameErrorItem {
+  productId: string;
+  name: string;
+  error: string;
 }
 
 export interface WriteOffOrderItem {
@@ -453,6 +471,16 @@ export type ProductEditResult =
     ok: boolean;
     error?: string;
     updatedCount?: number;
+  }
+  | {
+    action: "bulkRename";
+    ok: boolean;
+    error?: string;
+    updatedCount?: number;
+    categoryUpdatedCount?: number;
+    unchangedCount?: number;
+    failedCount?: number;
+    errors?: BulkRenameErrorItem[];
   }
   | {
     action: "bulkOilSpecsPreview";
@@ -829,6 +857,37 @@ export function parseBulkEditProductsInput(body: unknown): {
     ...(brandId === undefined ? {} : { brandId }),
     ...(categoryId === undefined ? {} : { categoryId }),
   };
+}
+
+export function parseBulkRenameProductsInput(body: unknown): {
+  items: BulkRenameItemInput[];
+  autoCategory: boolean;
+} {
+  const fields = objectFields(body, ["items", "autoCategory"]);
+  if (!Array.isArray(fields.items) || fields.items.length < 1 || fields.items.length > bulkRenameMaxItems) {
+    throw new NomenclatureError(400, "invalid_product_edit", `Укажите от 1 до ${bulkRenameMaxItems} товаров для массового переименования.`);
+  }
+  const autoCategory = fields.autoCategory === undefined ? true : fields.autoCategory;
+  if (typeof autoCategory !== "boolean") {
+    throw new NomenclatureError(400, "invalid_product_edit", "Некорректный флаг автоматического подбора категории.");
+  }
+  const seen = new Set<string>();
+  const items: BulkRenameItemInput[] = [];
+  for (const entry of fields.items) {
+    const row = objectFields(entry, ["productId", "baseName"]);
+    const productId = parseUuid(row.productId);
+    if (seen.has(productId)) continue;
+    const baseName = text(row.baseName, 100, false).trim();
+    if (!baseName) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Укажите новое наименование длиной от 1 до 100 символов для каждого товара.");
+    }
+    seen.add(productId);
+    items.push({ productId, baseName });
+  }
+  if (items.length < 1) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Выберите хотя бы один товар для переименования.");
+  }
+  return { items, autoCategory };
 }
 
 export function parseSaveCategoryRulesInput(body: unknown): { rules: CategoryRuleInput[] } {
@@ -1627,7 +1686,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "action", "items", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
     "category", "categoryId", "printName", "description", "noFractionalQuantity", "invalid",
     "isOilCategory", "oilSpecs", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
-    "matches", "unchangedCount", "failedCount", "errors",
+    "categoryUpdatedCount", "matches", "unchangedCount", "failedCount", "errors",
     "previousName", "updatedProductsCount",
     "product", "barcodes", "locations", "barcode", "status", "candidates",
     "duplicateConflict", "resortingDocumentNumber", "priceDocumentNumber", "movedQuantity", "sourceRemainingStock",
@@ -2371,6 +2430,41 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       action: "bulkOilSpecsApply",
       ok: true,
       updatedCount,
+      unchangedCount,
+      failedCount,
+      errors,
+    };
+  }
+  if (action === "bulkRename") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "bulkRename", ok: false, ...(error ? { error } : {}) };
+    }
+    const updatedCount = Number(fields.updatedCount ?? 0);
+    const categoryUpdatedCount = Number(fields.categoryUpdatedCount ?? 0);
+    const unchangedCount = Number(fields.unchangedCount ?? 0);
+    const failedCount = Number(fields.failedCount ?? 0);
+    if (!Number.isSafeInteger(updatedCount) || updatedCount < 0 || updatedCount > bulkRenameMaxItems
+      || !Number.isSafeInteger(categoryUpdatedCount) || categoryUpdatedCount < 0 || categoryUpdatedCount > bulkRenameMaxItems
+      || !Number.isSafeInteger(unchangedCount) || unchangedCount < 0 || unchangedCount > bulkRenameMaxItems
+      || !Number.isSafeInteger(failedCount) || failedCount < 0 || failedCount > bulkRenameMaxItems
+      || !Array.isArray(fields.errors) || fields.errors.length > bulkRenameMaxItems) {
+      return invalid();
+    }
+    const errors: BulkRenameErrorItem[] = fields.errors.map((entry) => {
+      const row = objectFields(entry, ["productId", "name", "error"]);
+      return {
+        productId: parseUuid(row.productId),
+        name: text(row.name ?? "", 500, true),
+        error: text(row.error ?? "Не удалось переименовать.", 500, false),
+      };
+    });
+    return {
+      action: "bulkRename",
+      ok: true,
+      updatedCount,
+      categoryUpdatedCount,
       unchangedCount,
       failedCount,
       errors,

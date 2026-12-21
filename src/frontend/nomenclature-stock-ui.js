@@ -1,8 +1,9 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
 import { createStockTable } from "./nomenclature-stock-table.js?v=dw-split-8";
-import { createListNavCluster, createMoreMenuButton } from "./onec-ui-kit.js?v=dg-kit-15";
+import { createListNavCluster, createMoreMenuButton, ICONS } from "./onec-ui-kit.js?v=dg-kit-15";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
+import { createNomenclatureBulkRenameDialog } from "./nomenclature-bulk-rename-dialog.js?v=bulk-rename-1";
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
@@ -34,6 +35,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   const mergeProductsButton = document.querySelector("#nomenclature-merge-products");
   const makeInterchangeableButton = document.querySelector("#nomenclature-make-interchangeable");
   const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
+  const bulkRenameButton = document.querySelector("#nomenclature-bulk-rename");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
   const createProductButton = document.querySelector("#nomenclature-create-open");
   const oilImportOpenButton = document.querySelector("#nomenclature-oil-import-open");
@@ -105,11 +107,18 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
         ? `Изменить бренд / категорию (${selectionCount.toLocaleString("ru-RU")})`
         : "Изменить бренд / категорию";
     }
+    if (bulkRenameButton) {
+      bulkRenameButton.disabled = !canAct;
+      bulkRenameButton.textContent = canAct
+        ? `Массово переименовать (${selectionCount.toLocaleString("ru-RU")})`
+        : "Массово переименовать";
+    }
     paintSelectMode();
   };
   let interchangeableDialog;
   let mergeDialog;
   let bulkEditDialog;
+  let bulkRenameDialog;
   const renderer = createStockTable(
     document.querySelector("#nomenclature-stock-rows"),
     document.querySelector("#nomenclature-stock-before"),
@@ -119,6 +128,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     (products) => mergeDialog?.open(products),
     (products) => bulkEditDialog?.open(products),
     productPricing,
+    (products) => bulkRenameDialog?.open(products),
   );
   if (stockBar) {
     const navCluster = createListNavCluster({
@@ -135,6 +145,19 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
       id: "nomenclature-stock-more",
       className: "dg-nom-more-menu",
       onRefresh: () => { navigationLoaded = false; query = normalize(input.value); restart(); },
+      items: () => {
+        const selectedProducts = renderer.getSelectedProducts();
+        return [{
+          label: selectedProducts.length > 0
+            ? `Массовое переименование (${selectedProducts.length.toLocaleString("ru-RU")})`
+            : "Массовое переименование (выделите строки)",
+          icon: ICONS.pencil,
+          disabled: selectedProducts.length < 1,
+          onClick: () => {
+            if (selectedProducts.length >= 1) bulkRenameDialog?.open(selectedProducts);
+          },
+        }];
+      },
     });
     refresh.insertAdjacentElement("afterend", moreBtn);
   }
@@ -165,6 +188,16 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     },
   });
   bulkEditDialog = createNomenclatureBulkEditDialog({
+    onUpdated() {
+      renderer.clearSelection();
+      exitSelectionMode();
+      if (active) {
+        query = normalize(input.value);
+        restart();
+      }
+    },
+  });
+  bulkRenameDialog = createNomenclatureBulkRenameDialog({
     onUpdated() {
       renderer.clearSelection();
       exitSelectionMode();
@@ -231,6 +264,10 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   bulkEditButton?.addEventListener("click", () => {
     const selectedProducts = renderer.getSelectedProducts();
     if (selectedProducts.length >= 2) bulkEditDialog.open(selectedProducts, bulkEditButton);
+  });
+  bulkRenameButton?.addEventListener("click", () => {
+    const selectedProducts = renderer.getSelectedProducts();
+    if (selectedProducts.length >= 1) bulkRenameDialog.open(selectedProducts, bulkRenameButton);
   });
   clearSelectionButton?.addEventListener("click", () => {
     renderer.clearSelection();

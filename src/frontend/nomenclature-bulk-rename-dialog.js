@@ -1,0 +1,526 @@
+import { createCartToast } from "./cart-toast.js";
+import { allCompactArticleKeys } from "./article-variants.js";
+import { matchCategoryByName } from "./category-rules.js";
+
+export const maxBulkRenameItems = 100;
+
+let cachedCategoryRules = null;
+
+function normalizeCompareName(value) {
+  return String(value ?? "")
+    .normalize("NFC")
+    .toLocaleLowerCase("ru-RU")
+    .replaceAll("ё", "е")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function stripBrandSuffix(name, brand) {
+  const cleanName = String(name ?? "").replace(/\u00a0/g, " ").trim();
+  const cleanBrand = String(brand ?? "").trim();
+  if (!cleanBrand) return cleanName;
+  const suffix = ` | ${cleanBrand}`;
+  if (cleanName.endsWith(suffix)) {
+    return cleanName.slice(0, cleanName.length - suffix.length).trim();
+  }
+  return cleanName;
+}
+
+export function formatNameWithBrand(baseName, brand) {
+  const cleanBrand = String(brand ?? "").trim();
+  let base = stripBrandSuffix(baseName, cleanBrand);
+  if (!base) return "";
+  if (!cleanBrand) return base.slice(0, 100).trim();
+  const suffix = ` | ${cleanBrand}`;
+  const maxBaseLen = 100 - suffix.length;
+  if (maxBaseLen < 1) return base.slice(0, 100).trim();
+  base = base.slice(0, maxBaseLen).trim();
+  return `${base}${suffix}`;
+}
+
+export function parseRenamePayload(rawText) {
+  const trimmed = String(rawText ?? "").trim();
+  if (!trimmed) {
+    throw new Error("Вставьте JSON или загрузите файл .json.");
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("Некорректный JSON. Проверьте синтаксис файла.");
+  }
+  const rawItems = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : null;
+  if (!rawItems || rawItems.length === 0) {
+    throw new Error("В JSON не найден непустой массив items.");
+  }
+  return rawItems.map((entry, idx) => {
+    if (!entry || typeof entry !== "object") {
+      throw new Error(`Строка #${idx + 1} в JSON не является объектом.`);
+    }
+    const confidenceRaw = String(entry.confidence ?? "high").toLowerCase();
+    const confidence = confidenceRaw === "check" || confidenceRaw === "low" ? confidenceRaw : "high";
+    return {
+      id: typeof entry.id === "string" ? entry.id.trim().toLowerCase() : "",
+      article: typeof entry.article === "string" ? entry.article.trim() : "",
+      oldName: typeof entry.oldName === "string" ? entry.oldName.trim() : "",
+      newBaseName: typeof entry.newBaseName === "string"
+        ? entry.newBaseName.trim()
+        : (typeof entry.baseName === "string" ? entry.baseName.trim() : ""),
+      confidence,
+      warning: typeof entry.warning === "string" ? entry.warning.trim() : "",
+    };
+  });
+}
+
+export function matchBulkRenameItems(selectedProducts, incomingItems) {
+  const used = new Set();
+
+  const findById = (product) => {
+    const pid = String(product.id ?? "").trim().toLowerCase();
+    if (!pid) return -1;
+    return incomingItems.findIndex((item, idx) => !used.has(idx) && item.id && item.id === pid);
+  };
+
+  const findByArticle = (product) => {
+    const productKeys = new Set(allCompactArticleKeys(product.article));
+    if (productKeys.size === 0) return -1;
+    const candidates = [];
+    incomingItems.forEach((item, idx) => {
+      if (used.has(idx) || !item.article) return;
+      const itemKeys = allCompactArticleKeys(item.article);
+      if (itemKeys.some((k) => productKeys.has(k))) {
+        candidates.push(idx);
+      }
+    });
+    if (candidates.length === 0) return -1;
+    if (candidates.length === 1) return candidates[0];
+    const prodFull = normalizeCompareName(product.name);
+    const prodBase = normalizeCompareName(stripBrandSuffix(product.name, product.brand));
+    const exactNameIdx = candidates.find((idx) => {
+      const itemOld = normalizeCompareName(incomingItems[idx].oldName);
+      return itemOld && (itemOld === prodFull || itemOld === prodBase);
+    });
+    return exactNameIdx !== undefined ? exactNameIdx : candidates[0];
+  };
+
+  const findByName = (product) => {
+    const prodFull = normalizeCompareName(product.name);
+    const prodBase = normalizeCompareName(stripBrandSuffix(product.name, product.brand));
+    if (!prodFull) return -1;
+    return incomingItems.findIndex((item, idx) => {
+      if (used.has(idx) || !item.oldName) return false;
+      const itemOld = normalizeCompareName(item.oldName);
+      return itemOld === prodFull || itemOld === prodBase;
+    });
+  };
+
+  const rows = selectedProducts.map((product) => {
+    let idx = findById(product);
+    let matchMethod = "id";
+    if (idx === -1) {
+      idx = findByArticle(product);
+      matchMethod = "article";
+    }
+    if (idx === -1) {
+      idx = findByName(product);
+      matchMethod = "name";
+    }
+    if (idx === -1) {
+      return {
+        product,
+        matched: false,
+        matchMethod: "none",
+        newBaseName: stripBrandSuffix(product.name, product.brand),
+        confidence: "low",
+        warning: "Не найдено в JSON",
+        checked: false,
+      };
+    }
+    used.add(idx);
+    const item = incomingItems[idx];
+    const newBaseName = stripBrandSuffix(item.newBaseName, product.brand);
+    const hasNewName = Boolean(newBaseName);
+    return {
+      product,
+      matched: true,
+      matchMethod,
+      newBaseName,
+      confidence: item.confidence,
+      warning: item.warning,
+      checked: hasNewName && item.confidence === "high",
+    };
+  });
+
+  const unmatchedIncomingCount = incomingItems.length - used.size;
+  return { rows, unmatchedIncomingCount };
+}
+
+export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
+  const dialog = document.getElementById("nomenclature-bulk-rename-dialog");
+  const form = document.getElementById("nomenclature-bulk-rename-form");
+  const summary = document.getElementById("nomenclature-bulk-rename-summary");
+  const exportDownloadBtn = document.getElementById("nomenclature-bulk-rename-export-download");
+  const exportCopyBtn = document.getElementById("nomenclature-bulk-rename-export-copy");
+  const importFileInput = document.getElementById("nomenclature-bulk-rename-file");
+  const importTextarea = document.getElementById("nomenclature-bulk-rename-json");
+  const parseBtn = document.getElementById("nomenclature-bulk-rename-parse");
+  const autoCategoryCheckbox = document.getElementById("nomenclature-bulk-rename-auto-category");
+  const selectAllCheckbox = document.getElementById("nomenclature-bulk-rename-select-all");
+  const tbody = document.getElementById("nomenclature-bulk-rename-tbody");
+  const status = document.getElementById("nomenclature-bulk-rename-status");
+  const cancelButton = document.getElementById("nomenclature-bulk-rename-cancel");
+  const submitButton = document.getElementById("nomenclature-bulk-rename-submit");
+  const showToast = createCartToast(document.body);
+
+  if (!dialog || !form || !summary || !tbody || !status || !cancelButton || !submitButton) {
+    return { open() {} };
+  }
+
+  let selectedProducts = [];
+  let previewRows = [];
+  let categoryRules = [];
+  let submitting = false;
+  let opener = null;
+  let rulesController = null;
+
+  const setStatus = (text, tone = "") => {
+    status.textContent = text;
+    if (tone) status.dataset.tone = tone;
+    else delete status.dataset.tone;
+  };
+
+  const countChecked = () => previewRows.filter((r) => r.checked && r.newBaseName.trim().length > 0).length;
+
+  const syncSubmitState = () => {
+    const checkedCount = countChecked();
+    submitButton.disabled = submitting
+      || selectedProducts.length < 1
+      || selectedProducts.length > maxBulkRenameItems
+      || checkedCount < 1;
+    submitButton.textContent = checkedCount > 0
+      ? `Применить (${checkedCount.toLocaleString("ru-RU")})`
+      : "Применить";
+    if (selectAllCheckbox) {
+      const validRows = previewRows.filter((r) => r.newBaseName.trim().length > 0);
+      selectAllCheckbox.checked = validRows.length > 0 && validRows.every((r) => r.checked);
+      selectAllCheckbox.indeterminate = checkedCount > 0 && checkedCount < validRows.length;
+    }
+  };
+
+  const setBusy = (busy) => {
+    submitting = busy;
+    if (exportDownloadBtn) exportDownloadBtn.disabled = busy;
+    if (exportCopyBtn) exportCopyBtn.disabled = busy;
+    if (importFileInput) importFileInput.disabled = busy;
+    if (importTextarea) importTextarea.disabled = busy;
+    if (parseBtn) parseBtn.disabled = busy;
+    if (autoCategoryCheckbox) autoCategoryCheckbox.disabled = busy;
+    if (selectAllCheckbox) selectAllCheckbox.disabled = busy;
+    cancelButton.disabled = busy;
+    syncSubmitState();
+  };
+
+  const resolveCategoryPreview = (baseName) => {
+    if (!autoCategoryCheckbox?.checked || !baseName.trim() || !categoryRules.length) return null;
+    return matchCategoryByName(baseName, categoryRules);
+  };
+
+  const renderTable = () => {
+    tbody.replaceChildren();
+    const frag = document.createDocumentFragment();
+    for (const row of previewRows) {
+      const tr = document.createElement("tr");
+      if (!row.matched) tr.className = "bulk-rename-row--unmatched";
+      else if (row.confidence === "check" || row.confidence === "low") tr.className = "bulk-rename-row--warn";
+
+      const tdCheck = document.createElement("td");
+      tdCheck.className = "bulk-rename-cell--check";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = row.checked;
+      cb.setAttribute("aria-label", `Применить для ${row.product.name || row.product.article}`);
+      cb.addEventListener("change", () => {
+        row.checked = cb.checked;
+        syncSubmitState();
+      });
+      tdCheck.append(cb);
+
+      const tdArticle = document.createElement("td");
+      tdArticle.className = "bulk-rename-cell--article";
+      tdArticle.textContent = row.product.article || "—";
+
+      const tdOld = document.createElement("td");
+      tdOld.className = "bulk-rename-cell--old";
+      tdOld.textContent = row.product.name || "";
+
+      const tdNew = document.createElement("td");
+      tdNew.className = "bulk-rename-cell--new";
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "bulk-rename-input";
+      nameInput.maxLength = 100;
+      nameInput.value = row.newBaseName;
+      nameInput.placeholder = "Новое наименование (без бренда)";
+
+      const fullPreview = document.createElement("div");
+      fullPreview.className = "bulk-rename-preview-full";
+
+      const tdCat = document.createElement("td");
+      tdCat.className = "bulk-rename-cell--cat";
+
+      const updateRowDerived = () => {
+        const full = formatNameWithBrand(row.newBaseName, row.product.brand);
+        fullPreview.textContent = full
+          ? `Итого: ${full} (${full.length}/100)`
+          : "Пустое наименование";
+        const matchedRule = resolveCategoryPreview(row.newBaseName);
+        if (!autoCategoryCheckbox?.checked) {
+          tdCat.textContent = "без смены";
+          tdCat.className = "bulk-rename-cell--cat bulk-rename-muted";
+        } else if (matchedRule) {
+          tdCat.textContent = `→ ${matchedRule.categoryName || matchedRule.categoryId}`;
+          tdCat.className = "bulk-rename-cell--cat bulk-rename-cat--matched";
+        } else {
+          tdCat.textContent = "— (не найдена)";
+          tdCat.className = "bulk-rename-cell--cat bulk-rename-muted";
+        }
+      };
+
+      nameInput.addEventListener("input", () => {
+        row.newBaseName = nameInput.value;
+        if (!row.newBaseName.trim()) {
+          row.checked = false;
+          cb.checked = false;
+        }
+        updateRowDerived();
+        syncSubmitState();
+      });
+
+      tdNew.append(nameInput, fullPreview);
+
+      const tdNote = document.createElement("td");
+      tdNote.className = "bulk-rename-cell--note";
+      if (row.warning) {
+        tdNote.textContent = row.warning;
+      } else if (row.matched) {
+        tdNote.textContent = row.matchMethod === "id" ? "OK (ID)" : row.matchMethod === "article" ? "OK (артикул)" : "OK (имя)";
+      } else {
+        tdNote.textContent = "Не найдено";
+      }
+
+      updateRowDerived();
+      tr.append(tdCheck, tdArticle, tdOld, tdNew, tdCat, tdNote);
+      frag.append(tr);
+    }
+    tbody.append(frag);
+    syncSubmitState();
+  };
+
+  const loadCategoryRules = async () => {
+    if (cachedCategoryRules) {
+      categoryRules = cachedCategoryRules;
+      renderTable();
+      return;
+    }
+    rulesController?.abort();
+    const ctrl = new AbortController();
+    rulesController = ctrl;
+    try {
+      const response = await fetch("/api/nomenclature/category-rules", {
+        cache: "no-store",
+        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(25_000)]),
+      });
+      const payload = await response.json().catch(() => null);
+      if (ctrl.signal.aborted) return;
+      if (!response.ok || !Array.isArray(payload?.rules)) return;
+      cachedCategoryRules = payload.rules;
+      categoryRules = payload.rules;
+      renderTable();
+    } catch { /* Category preview is optional; 1C still applies rules on save. */ }
+  };
+
+  const buildExportJson = () => JSON.stringify({
+    version: 1,
+    items: selectedProducts.map((p) => ({
+      id: p.id || "",
+      article: p.article || "",
+      brand: p.brand || "",
+      oldName: p.name || "",
+      newBaseName: "",
+      confidence: "high",
+      warning: "",
+    })),
+  }, null, 2);
+
+  const applyParsedJson = (rawText) => {
+    try {
+      const items = parseRenamePayload(rawText);
+      const { rows, unmatchedIncomingCount } = matchBulkRenameItems(selectedProducts, items);
+      previewRows = rows;
+      renderTable();
+      const matchedCount = rows.filter((r) => r.matched).length;
+      const warnCount = rows.filter((r) => r.matched && r.confidence !== "high").length;
+      const parts = [`Сопоставлено: ${matchedCount} из ${selectedProducts.length}`];
+      if (warnCount > 0) parts.push(`требуют проверки (сняты с галочки): ${warnCount}`);
+      if (unmatchedIncomingCount > 0) parts.push(`лишних строк в JSON: ${unmatchedIncomingCount}`);
+      setStatus(`${parts.join("; ")}.`, matchedCount === 0 ? "error" : "");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Не удалось разобрать JSON.", "error");
+    }
+  };
+
+  const open = (products, trigger = null) => {
+    const unique = [];
+    const seen = new Set();
+    for (const item of products ?? []) {
+      if (!item?.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      unique.push(item);
+    }
+    if (unique.length < 1) return;
+    selectedProducts = unique;
+    previewRows = unique.map((product) => ({
+      product,
+      matched: false,
+      matchMethod: "none",
+      newBaseName: stripBrandSuffix(product.name, product.brand),
+      confidence: "high",
+      warning: "",
+      checked: false,
+    }));
+    opener = trigger;
+    if (importTextarea) importTextarea.value = "";
+    if (importFileInput) importFileInput.value = "";
+    if (autoCategoryCheckbox) autoCategoryCheckbox.checked = true;
+    summary.textContent = `Выбрано товаров: ${unique.length.toLocaleString("ru-RU")}. Бренд в конце наименования (« | Бренд») сохранится автоматически.`;
+    if (unique.length > maxBulkRenameItems) {
+      setStatus(`За один раз можно переименовать не более ${maxBulkRenameItems} товаров. Уменьшите выделение.`, "error");
+    } else {
+      setStatus("Выгрузите JSON для обработки или вставьте готовый JSON для сравнения.");
+    }
+    renderTable();
+    setBusy(false);
+    dialog.showModal();
+    void loadCategoryRules();
+  };
+
+  exportDownloadBtn?.addEventListener("click", () => {
+    const json = buildExportJson();
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `nomenclature-rename-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast("JSON выделенных товаров скачан.");
+  });
+
+  exportCopyBtn?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(buildExportJson());
+      showToast("JSON скопирован в буфер обмена.");
+    } catch {
+      setStatus("Не удалось скопировать в буфер — воспользуйтесь кнопкой «Скачать JSON».", "error");
+    }
+  });
+
+  importFileInput?.addEventListener("change", async () => {
+    const file = importFileInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      if (importTextarea) importTextarea.value = text;
+      applyParsedJson(text);
+    } catch {
+      setStatus("Не удалось прочитать файл.", "error");
+    }
+  });
+
+  parseBtn?.addEventListener("click", () => {
+    applyParsedJson(importTextarea?.value ?? "");
+  });
+
+  autoCategoryCheckbox?.addEventListener("change", () => {
+    renderTable();
+  });
+
+  selectAllCheckbox?.addEventListener("change", () => {
+    const target = selectAllCheckbox.checked;
+    for (const row of previewRows) {
+      if (row.newBaseName.trim().length > 0) row.checked = target;
+    }
+    renderTable();
+  });
+
+  cancelButton.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => {
+    if (submitting) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    rulesController?.abort();
+    selectedProducts = [];
+    previewRows = [];
+    tbody.replaceChildren();
+    setStatus("");
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submitting || selectedProducts.length < 1 || selectedProducts.length > maxBulkRenameItems) return;
+    const toApply = previewRows
+      .filter((r) => r.checked && r.newBaseName.trim().length > 0)
+      .map((r) => ({
+        productId: r.product.id,
+        baseName: stripBrandSuffix(r.newBaseName, r.product.brand).slice(0, 100),
+      }))
+      .filter((item) => item.baseName.length > 0);
+    if (toApply.length < 1) {
+      setStatus("Отметьте хотя бы один товар с заполненным новым наименованием.", "error");
+      return;
+    }
+    setBusy(true);
+    setStatus(`Переименовываем товары в 1С (${toApply.length})…`);
+    try {
+      const response = await fetch("/api/nomenclature/products/bulk-rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: toApply,
+          autoCategory: Boolean(autoCategoryCheckbox?.checked ?? true),
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось переименовать выбранные товары.");
+      }
+      const updatedCount = Number.isSafeInteger(payload.updatedCount) ? payload.updatedCount : 0;
+      const categoryUpdatedCount = Number.isSafeInteger(payload.categoryUpdatedCount) ? payload.categoryUpdatedCount : 0;
+      const failedCount = Number.isSafeInteger(payload.failedCount) ? payload.failedCount : 0;
+      const errors = Array.isArray(payload.errors) ? payload.errors : [];
+      if (failedCount > 0) {
+        const details = errors.slice(0, 3).map((e) => `${e.name || e.productId}: ${e.error}`).join("; ");
+        setStatus(`Обновлено: ${updatedCount}, категорий: ${categoryUpdatedCount}, ошибок: ${failedCount}. ${details}`, "error");
+        onUpdated?.(updatedCount);
+      } else {
+        dialog.close();
+        const msg = updatedCount > 0
+          ? `Переименовано: ${updatedCount.toLocaleString("ru-RU")}${categoryUpdatedCount > 0 ? ` (категорий обновлено: ${categoryUpdatedCount.toLocaleString("ru-RU")})` : ""}.`
+          : "Наименования и категории выбранных товаров уже актуальны.";
+        showToast(msg);
+        onUpdated?.(updatedCount);
+      }
+    } catch (error) {
+      setStatus(error?.name === "TimeoutError"
+        ? "1С не ответила вовремя. Проверьте товары в 1С перед повтором."
+        : error instanceof Error ? error.message : "Не удалось переименовать выбранные товары.", "error");
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  return { open };
+}

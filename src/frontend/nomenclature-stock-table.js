@@ -12,7 +12,7 @@ const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
-export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit, productPricing = null) {
+export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit, productPricing = null, onBulkRename = null) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
   const ctxMenu = createContextMenu();
   document.body.append(ctxMenu.el);
@@ -274,6 +274,13 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
             label: `Изменить бренд / категорию (${selProducts.length})`,
             icon: ICONS.pencil,
             run: () => onBulkEdit(selProducts),
+          });
+        }
+        if (typeof onBulkRename === "function") {
+          items.push({
+            label: `Массово переименовать (${selProducts.length})`,
+            icon: ICONS.pencil,
+            run: () => onBulkRename(selProducts),
           });
         }
       }

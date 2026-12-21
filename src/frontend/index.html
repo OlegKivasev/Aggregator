@@ -598,6 +598,7 @@
               <button type="button" class="btn btn-light nomenclature-merge-button" id="nomenclature-merge-products" disabled>Объединить в одну</button>
               <button type="button" class="btn btn-primary nomenclature-link-button" id="nomenclature-make-interchangeable" disabled>Сделать взаимозаменяемыми</button>
               <button type="button" class="btn btn-light nomenclature-bulk-edit-button" id="nomenclature-bulk-edit" disabled>Изменить бренд / категорию</button>
+              <button type="button" class="btn btn-light nomenclature-bulk-rename-button" id="nomenclature-bulk-rename" disabled>Массово переименовать</button>
               <button type="button" class="btn btn-light nomenclature-clear-selection" id="nomenclature-clear-selection">Снять выделение</button>
             </div>
           </div>
@@ -1551,6 +1552,54 @@
         <div class="supplier-note-actions">
           <button type="button" class="btn btn-light" id="nomenclature-bulk-edit-cancel">Отмена</button>
           <button type="submit" class="btn btn-primary" id="nomenclature-bulk-edit-submit">Применить</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="supplier-note-dialog nomenclature-bulk-rename-dialog" id="nomenclature-bulk-rename-dialog" aria-labelledby="nomenclature-bulk-rename-title" aria-describedby="nomenclature-bulk-rename-summary">
+      <form id="nomenclature-bulk-rename-form">
+        <h2 id="nomenclature-bulk-rename-title">Массовое переименование товаров</h2>
+        <p id="nomenclature-bulk-rename-summary" class="nomenclature-interchangeable__summary"></p>
+        <div class="bulk-rename-toolbar">
+          <div class="bulk-rename-toolbar__group">
+            <button type="button" class="btn btn-light" id="nomenclature-bulk-rename-export-download">Скачать JSON</button>
+            <button type="button" class="btn btn-light" id="nomenclature-bulk-rename-export-copy">Копировать JSON</button>
+            <label class="btn btn-light bulk-rename-file-label">
+              Загрузить JSON
+              <input id="nomenclature-bulk-rename-file" type="file" accept=".json,application/json" hidden>
+            </label>
+          </div>
+          <label class="bulk-rename-auto-cat">
+            <input id="nomenclature-bulk-rename-auto-category" type="checkbox" checked>
+            <span>Обновлять категорию по правилам</span>
+          </label>
+        </div>
+        <details class="bulk-rename-paste-box">
+          <summary>Вставить JSON текстом</summary>
+          <textarea id="nomenclature-bulk-rename-json" class="bulk-rename-textarea" rows="5" placeholder='{"version": 1, "items": [{"article": "...", "oldName": "...", "newBaseName": "..."}]}'></textarea>
+          <div class="bulk-rename-paste-actions">
+            <button type="button" class="btn btn-light" id="nomenclature-bulk-rename-parse">Разобрать и сравнить</button>
+          </div>
+        </details>
+        <div class="bulk-rename-table-wrap">
+          <table class="bulk-rename-table" aria-label="Предпросмотр переименования">
+            <thead>
+              <tr>
+                <th scope="col" class="bulk-rename-cell--check"><input id="nomenclature-bulk-rename-select-all" type="checkbox" aria-label="Выбрать все"></th>
+                <th scope="col">Артикул</th>
+                <th scope="col">Было</th>
+                <th scope="col">Новое наименование (без бренда)</th>
+                <th scope="col">Категория</th>
+                <th scope="col">Статус</th>
+              </tr>
+            </thead>
+            <tbody id="nomenclature-bulk-rename-tbody"></tbody>
+          </table>
+        </div>
+        <p id="nomenclature-bulk-rename-status" class="supplier-orders-feedback" role="status" aria-live="polite"></p>
+        <div class="supplier-note-actions">
+          <button type="button" class="btn btn-light" id="nomenclature-bulk-rename-cancel">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="nomenclature-bulk-rename-submit" disabled>Применить</button>
         </div>
       </form>
     </dialog>

@@ -19,6 +19,7 @@ import {
 import {
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
+  parseBulkRenameProductsInput,
   parseBulkOilSpecsApplyInput,
   parseBulkOilSpecsPreviewInput,
   parseCheckSplitBarcodeRequest,
@@ -678,6 +679,42 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           serveJson(response, 400, { code: "product_edit_failed", message: result.error || "Не удалось изменить выбранные товары." });
         } else {
           serveJson(response, 200, { ok: true, updatedCount: result.updatedCount });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/products/bulk-rename") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureAdminNomenclatureAccess();
+      const input = parseBulkRenameProductsInput(await jsonBody(256 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "bulkRename",
+          items: input.items,
+          autoCategory: input.autoCategory,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureAdminNomenclatureAccess();
+        if (result.action !== "bulkRename") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует массовому переименованию товаров.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="bulkRename"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "product_edit_failed", message: result.error || "Не удалось переименовать выбранные товары." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            updatedCount: result.updatedCount ?? 0,
+            categoryUpdatedCount: result.categoryUpdatedCount ?? 0,
+            unchangedCount: result.unchangedCount ?? 0,
+            failedCount: result.failedCount ?? 0,
+            errors: result.errors ?? [],
+          });
         }
       } finally { response.removeListener("close", abort); }
       return true;
