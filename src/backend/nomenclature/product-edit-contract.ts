@@ -2132,7 +2132,8 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
         };
       });
     }
-    const batterySerials = fields.batterySerials === undefined ? undefined : parseBatteryDocumentContext(fields.batterySerials);
+    const batterySerials = fields.batterySerials === undefined || fields.batterySerials === null
+      ? undefined : parseBatteryDocumentContext(fields.batterySerials);
     return {
       action: "writeOffContext",
       productId,

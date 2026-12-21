@@ -510,12 +510,14 @@ test("HTTP endpoints persist supplier priorities & product warnings and route v2
           brand: "Miles",
           unit: "шт",
           integerOnly: true,
+          isBattery: false,
           canWriteOff: true,
         },
         locations: [sampleLocation],
         reasons: [{ id: reasonId, name: "Брак", requiresSupplier: false }],
         defaultReasonId: reasonId,
         suppliers: [],
+        batterySerials: null,
         orderItems: [
           {
             orderId: customerOrderId1,

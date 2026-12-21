@@ -656,7 +656,8 @@ export function documentResult(value: unknown) {
     };
   });
   const vatRates = doc.vatRates === undefined ? undefined : parseVatRates(doc.vatRates);
-  const batterySerials = doc.batterySerials === undefined ? undefined : parseBatteryDocumentContext(doc.batterySerials);
+  const batterySerials = doc.batterySerials === undefined || doc.batterySerials === null
+    ? undefined : parseBatteryDocumentContext(doc.batterySerials);
   const files = doc.files === undefined ? undefined : entries(doc.files, 200).map(parseReceiptFileEntry);
   for (const key of ["partyId","contractId","organizationId","warehouseId","supplierOrderId"]) optId(doc[key]);
   if (doc.customerOrderId !== undefined) optId(doc.customerOrderId);
