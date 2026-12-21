@@ -10065,13 +10065,13 @@ body.pricing-no-garage #garage-sidebar {
 }
 
 /* Mass nomenclature rename dialog */
-.nomenclature-bulk-rename-dialog {
-  width: min(1120px, calc(100vw - 24px));
-  max-width: none;
+dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog {
+  width: min(1240px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   max-height: calc(100dvh - 32px);
 }
 
-.nomenclature-bulk-rename-dialog[open] {
+dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog[open] {
   display: flex;
   flex-direction: column;
 }
@@ -10081,7 +10081,7 @@ body.pricing-no-garage #garage-sidebar {
   flex-direction: column;
   gap: 10px;
   min-height: 0;
-  max-height: calc(100dvh - 64px);
+  max-height: calc(100dvh - 68px);
 }
 
 .bulk-rename-toolbar {
@@ -10150,8 +10150,8 @@ body.pricing-no-garage #garage-sidebar {
 
 .bulk-rename-table-wrap {
   flex: 1 1 auto;
-  min-height: 180px;
-  max-height: 48dvh;
+  min-height: 200px;
+  max-height: 58dvh;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
