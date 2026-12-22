@@ -6,6 +6,8 @@ import {
   attachPcCellEditTrigger,
   triggerPcCellEdit,
   formatShortFio,
+  readSharedClipboard,
+  writeSharedClipboard,
 } from "./onec-ui-kit.js?v=dg-kit-19";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -21,26 +23,11 @@ const ICON_EDIT_PATHS = ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 
 const CLIPBOARD_STORAGE_KEY = "aggregator_order_clipboard_v1";
 
 function readOrderClipboard() {
-  try {
-    const raw = window.localStorage?.getItem(CLIPBOARD_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
-    if (parsed.itemType !== "goods" && parsed.itemType !== "work") return null;
-    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  return readSharedClipboard();
 }
 
 function writeOrderClipboard(payload) {
-  try {
-    window.localStorage?.setItem(CLIPBOARD_STORAGE_KEY, JSON.stringify(payload));
-    window.dispatchEvent(new CustomEvent("aggregator-clipboard-changed"));
-  } catch {
-    // Ignore storage quota or private mode errors.
-  }
+  writeSharedClipboard(payload);
 }
 
 export function clearOrderClipboard() {

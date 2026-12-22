@@ -49,7 +49,7 @@
 | Интерактивная расшифровка замен в колонке «Остаток» | `createStockReplacementsPopover({ id, resolveCardUrl, onOpenProduct, loadDetails })`, `createStockReplacementTrigger({ product, total, replacement, popover, cardUrl })` | `.dg-stock-repl-trigger`, `.dg-stock-repl-popover`, `.dg-stock-repl-popover__link` |
 | Клавиатурная навигация ПК-списков (`↑`/`↓`/`Home`/`End`/`Enter`/`Del`) | `attachPcListKeyboardNav({ isActive, moveSelection, openSelected, onDelete, openOnF2 })` | `.is-selected` |
 | Выделение строк и редактирование ячеек в ПК-таблицах (1С: клик = строка, двойной клик = ячейка) | `attachPcCellEditTrigger(cell, onEdit, options)`, `triggerPcCellEdit(cell)`, `applyPcRowSelectionClick(event, options)` | `.dg-cell-editable`, `.dg-cell-editing`, `.is-selected` |
-| Междокументный буфер строк | `SHARED_CLIPBOARD_KEY`, `readSharedClipboard()`, `writeSharedClipboard(payload)` | `.dg-clip-btn`, `.dg-clip-badge` |
+| Междокументный буфер строк | `SHARED_CLIPBOARD_KEY`, `SHARED_CLIPBOARD_TTL_MS` (30 мин), `readSharedClipboard()`, `writeSharedClipboard(payload)` | `.dg-clip-btn`, `.dg-clip-badge` (спокойный нейтральный стиль, автоочистка через 30 мин) |
 | Диалог настройки порядка и видимости колонок | `openColumnOrderDialog({ title, items, defaultItems, hiddenIds, onApply })` | `.dg-col-order-dialog` |
 | Копирование текста в буфер ОС | `copyText(text)` | `.dg-copy-article` |
 

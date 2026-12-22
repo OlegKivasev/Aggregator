@@ -34,6 +34,7 @@ export function formatShortFio(raw) {
 
 // --- Shared Cross-Document Clipboard (Receipts <-> Work Orders <-> Customer Orders) ---
 export const SHARED_CLIPBOARD_KEY = "aggregator_order_clipboard_v1";
+export const SHARED_CLIPBOARD_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 export function readSharedClipboard() {
   try {
@@ -43,6 +44,13 @@ export function readSharedClipboard() {
     if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
     if (parsed.itemType !== "goods" && parsed.itemType !== "work") return null;
     if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    const ts = typeof parsed.copiedAt === "number"
+      ? parsed.copiedAt
+      : (typeof parsed.copiedAt === "string" ? Date.parse(parsed.copiedAt) : NaN);
+    if (!Number.isFinite(ts) || (Date.now() - ts) > SHARED_CLIPBOARD_TTL_MS) {
+      window.localStorage?.removeItem(SHARED_CLIPBOARD_KEY);
+      return null;
+    }
     return parsed;
   } catch {
     return null;
@@ -51,7 +59,10 @@ export function readSharedClipboard() {
 
 export function writeSharedClipboard(payload) {
   try {
-    window.localStorage?.setItem(SHARED_CLIPBOARD_KEY, JSON.stringify(payload));
+    const stamped = payload && typeof payload === "object"
+      ? { version: 1, ...payload, copiedAt: Date.now() }
+      : payload;
+    window.localStorage?.setItem(SHARED_CLIPBOARD_KEY, JSON.stringify(stamped));
     window.dispatchEvent(new CustomEvent("aggregator-clipboard-changed"));
   } catch { /* ignore */ }
 }
