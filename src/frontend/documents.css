@@ -6164,10 +6164,12 @@ dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbo
   padding: 0 4px;
   gap: 4px;
 }
+.dg-table--editor :is(td, th).dg-cell-editing .order-performer-combo,
 dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbody :is(td, th).dg-cell-editing .order-performer-combo {
-  display: block;
-  width: 100%;
-  min-width: 0;
+  display: block !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
 }
 dialog.repair-order.repair-order--workspace-tab .dg-ro-name-edit-wrap {
   display: inline-flex;

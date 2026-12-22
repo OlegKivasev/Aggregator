@@ -839,8 +839,9 @@ export function createOrderEditorController({
         });
       }
       dropdown.replaceChildren(frag);
-      const anchorWidth = Math.round(wrap.getBoundingClientRect().width) || 240;
-      positionFloatingDropdown(dropdown, wrap, {
+      const anchorEl = wrap.closest("td, th") || wrap;
+      const anchorWidth = Math.round(anchorEl.getBoundingClientRect().width) || 240;
+      positionFloatingDropdown(dropdown, anchorEl, {
         minWidth: Math.max(240, anchorWidth),
         maxWidth: Math.max(anchorWidth, window.innerWidth - 16),
         preferredMaxHeight: 280,
@@ -894,8 +895,9 @@ export function createOrderEditorController({
       dropdown.hidden = false;
       input.setAttribute("aria-expanded", "true");
       dropdown.replaceChildren(frag);
-      const anchorWidth = Math.round(wrap.getBoundingClientRect().width) || 240;
-      positionFloatingDropdown(dropdown, wrap, {
+      const anchorEl = wrap.closest("td, th") || wrap;
+      const anchorWidth = Math.round(anchorEl.getBoundingClientRect().width) || 240;
+      positionFloatingDropdown(dropdown, anchorEl, {
         minWidth: Math.max(240, anchorWidth),
         maxWidth: Math.max(anchorWidth, window.innerWidth - 16),
         preferredMaxHeight: 280,
@@ -962,7 +964,13 @@ export function createOrderEditorController({
 
     const syncDropdownPos = () => {
       if (open && !dropdown.hidden) {
-        positionFloatingDropdown(dropdown, input, { minWidth: 240, maxWidth: 340, preferredMaxHeight: 260 });
+        const anchorEl = wrap.closest("td, th") || wrap;
+        const anchorWidth = Math.round(anchorEl.getBoundingClientRect().width) || 240;
+        positionFloatingDropdown(dropdown, anchorEl, {
+          minWidth: Math.max(240, anchorWidth),
+          maxWidth: Math.max(anchorWidth, window.innerWidth - 16),
+          preferredMaxHeight: 280,
+        });
       }
     };
     window.addEventListener("scroll", syncDropdownPos, { capture: true, passive: true, signal: comboSignal });
