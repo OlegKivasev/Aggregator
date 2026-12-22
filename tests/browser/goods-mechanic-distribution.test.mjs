@@ -412,13 +412,27 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
       { selected: true, bg: "rgb(253, 230, 138)" },
     ], "Shift+Click must highlight both odd and even rows in #fde68a");
 
-    // Now select rows 1 and 2 via Click + Ctrl+Click and bulk reassign mechanic
+    // Now select rows 1 and 2 via Click + Ctrl+Click, toggle interactive "Изменить" bar, and bulk reassign mechanic
     await committedGoods.nth(1).locator("th.repair-order-line-name").click();
     await committedGoods.nth(2).locator("th.repair-order-line-name").click({ modifiers: ["Control"] });
-    const bulkPerfInput = page.locator('[data-order-committed-bulk-bar="goods"] .order-performer-combo__input');
+    assert.equal(await page.locator('[data-order-committed-bulk-bar="goods"]').count(), 0, "Selecting rows on PC must not auto-show bulk bar");
+    await page.click('[data-order-batch-toggle="goods"]');
+    const batchBar = page.locator(".dg-batch-bar");
+    await batchBar.waitFor({ state: "visible" });
+    assert.equal(await page.locator('#repair-order-goods input[data-dg-batch-row-key]:checked').count(), 2, "Opening Изменить pre-checks currently selected rows");
+    // Toggling Изменить again hides the bar and checkboxes
+    await page.click('[data-order-batch-toggle="goods"]');
+    assert.equal(await batchBar.count(), 0, "Clicking Изменить again must hide batch bar");
+    assert.equal(await page.locator('#repair-order-goods input[data-dg-batch-row-key]').count(), 0, "Closing Изменить must remove row checkboxes");
+    // Open Изменить again, pick mechanic by text, and execute
+    await page.click('[data-order-batch-toggle="goods"]');
+    await batchBar.waitFor({ state: "visible" });
+    const bulkPerfInput = batchBar.locator(".order-performer-combo__input");
     await bulkPerfInput.click();
+    await bulkPerfInput.fill("Сидоров");
     await page.locator(".order-performer-combo__option", { hasText: "Сидоров Моторист" }).first().click();
-    await page.click('[data-order-bulk-assign-performer="goods"]');
+    await batchBar.locator('[data-dg-batch-execute="true"]').click();
+    assert.equal(await batchBar.count(), 0, "Executing batch action closes batch mode");
     await page.click("[data-order-pc-save='post']");
     await page.waitForFunction(
       () => document.querySelector("[data-order-pc-save='post']")?.disabled,

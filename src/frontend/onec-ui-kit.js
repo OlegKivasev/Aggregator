@@ -2226,6 +2226,100 @@ export function createTableToolbar({ left = [], right = [], className = "" } = {
   return { el: bar, left: leftGroup, right: rightGroup };
 }
 
+/**
+ * Unified 1C Group Row Modification Bar (".dg-batch-bar") — shown below table toolbar
+ * when the interactive "Изменить" toggle button is active.
+ * Contains: toggle-all checkboxes button, "Что сделать:" UI Kit select, parameter slot,
+ * "Выполнить" (primary) and "Отмена" (outline).
+ */
+export function createBatchModifyBar({
+  actions = [],
+  initialAction = "",
+  allChecked = false,
+  renderParam,
+  onToggleAll,
+  onExecute,
+  onCancel,
+  className = "",
+} = {}) {
+  const bar = node("div", undefined, `dg-batch-bar${className ? ` ${className}` : ""}`);
+  bar.setAttribute("role", "region");
+  bar.setAttribute("aria-label", "Групповое изменение строк");
+
+  let isAllChecked = Boolean(allChecked);
+  const toggleAllBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--icon-only dg-batch-bar__toggle-all");
+  toggleAllBtn.type = "button";
+  toggleAllBtn.dataset.dgBatchToggleAll = "true";
+  const syncToggleAllIcon = () => {
+    toggleAllBtn.title = isAllChecked ? "Снять выделение со всех строк" : "Выделить все строки";
+    toggleAllBtn.setAttribute("aria-label", toggleAllBtn.title);
+    toggleAllBtn.replaceChildren(svgIcon(isAllChecked ? ICONS.uncheckAll : ICONS.checkAll, "dg-btn__icon"));
+  };
+  syncToggleAllIcon();
+  toggleAllBtn.addEventListener("click", () => {
+    isAllChecked = !isAllChecked;
+    syncToggleAllIcon();
+    onToggleAll?.(isAllChecked);
+  });
+
+  let activeAction = initialAction || actions[0]?.value || "";
+  const actionLabel = node("span", "Что сделать:", "dg-batch-bar__label");
+  const actionSelect = createUiKitSelect({
+    ariaLabel: "Что сделать",
+    options: actions,
+    value: activeAction,
+    onChange: (nextVal) => {
+      activeAction = nextVal;
+      paintParam();
+    },
+  });
+  actionSelect.el.classList.add("dg-batch-bar__action-select");
+
+  const paramHost = node("div", undefined, "dg-batch-bar__param");
+
+  const execBtn = node("button", "Выполнить", "dg-btn dg-btn--primary dg-batch-bar__exec");
+  execBtn.type = "button";
+  execBtn.dataset.dgBatchExecute = "true";
+  execBtn.addEventListener("click", () => {
+    if (execBtn.disabled) return;
+    onExecute?.(activeAction);
+  });
+
+  const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline dg-batch-bar__cancel");
+  cancelBtn.type = "button";
+  cancelBtn.dataset.dgBatchCancel = "true";
+  cancelBtn.addEventListener("click", () => onCancel?.());
+
+  const setCanExecute = (can) => {
+    execBtn.disabled = !can;
+  };
+
+  const paintParam = () => {
+    paramHost.replaceChildren();
+    if (typeof renderParam === "function") {
+      const content = renderParam(activeAction, { setCanExecute });
+      if (content) paramHost.append(content);
+    }
+  };
+  paintParam();
+
+  bar.append(toggleAllBtn, actionLabel, actionSelect.el, paramHost, execBtn, cancelBtn);
+
+  return {
+    el: bar,
+    execBtn,
+    cancelBtn,
+    setCanExecute,
+    setAllChecked(checked) {
+      isAllChecked = Boolean(checked);
+      syncToggleAllIcon();
+    },
+    destroy() {
+      actionSelect.destroy?.();
+    },
+  };
+}
+
 /** Unified right-aligned search control for UI Kit toolbars. */
 export function createToolbarSearch({
   id = "",

@@ -3633,12 +3633,10 @@ export function createOrderEditorController({
 
   const buildCommittedBulkBar = (panelItemType, allCommittedRows, { pcCompact = false } = {}) => {
     if (!isAdmin) return null;
+    if (pcCompact) return null;
     const selectedSet = selectedCommittedKeys[panelItemType];
     const selectedCount = selectedSet ? selectedSet.size : 0;
-    const showFeedback = !pcCompact && Boolean(clipboardFeedback);
-    if (pcCompact && (documentType !== "workOrder" || panelItemType !== "goods" || performers.length === 0 || selectedCount === 0)) {
-      return null;
-    }
+    const showFeedback = Boolean(clipboardFeedback);
     if (selectedCount === 0 && !showFeedback) return null;
 
     const wrap = el("div", undefined, "order-committed-bars");
@@ -5874,6 +5872,7 @@ export function createOrderEditorController({
     getEffectiveGoodsForBatteries,
     isGoodsRowRequiringPerformer,
     getUndistributedGoods,
+    assignPerformerToCommittedKeys,
     assignPerformerToUndistributedRow,
     assignPerformerToAllUndistributed,
     getPerformers: () => performers,

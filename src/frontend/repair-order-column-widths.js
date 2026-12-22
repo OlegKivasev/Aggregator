@@ -106,7 +106,7 @@ export function attachRepairOrderColumnResizers(table, columns) {
   let lastResizeAt = 0;
   headerCells.forEach((th, index) => {
     const col = columns[index];
-    if (!col || col.key === "actions") return;
+    if (!col || col.key === "actions" || col.key === "batchCheck" || col.resizable === false) return;
     th.dataset.colKey = col.key;
     th.classList.add("ro-col-resizable");
 
@@ -201,7 +201,7 @@ export function attachRepairOrderColumnResizers(table, columns) {
 
   attachTableColumnWidthControls({
     tableEl: table,
-    columns: columns.filter((c) => c && c.key !== "actions").map((c) => ({
+    columns: columns.filter((c) => c && c.key !== "actions" && c.key !== "batchCheck" && c.resizable !== false).map((c) => ({
       key: c.key,
       label: c.label || c.key,
       stretch: c.key === "name",

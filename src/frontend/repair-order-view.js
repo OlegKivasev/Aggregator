@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-16";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-17";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-2";
@@ -29,12 +29,13 @@ import {
   createClipboardButtons,
   createToolbarSearch,
   createMoreMenuButton,
+  createBatchModifyBar,
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-17";
+} from "./onec-ui-kit.js?v=dg-kit-18";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1371,7 +1372,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const buildPcPanelToolbar = ({
     panelKey, itemType, searchPlaceholder, addLabel, queryValue, canEdit, isAdmin,
-    pasteInfo, selectedCount, onSearchInput, onAddClick, onCopyClick, onPasteClick, onDeleteClick, onColsClick,
+    pasteInfo, selectedCount, batchEditActive = false, onBatchToggle = null,
+    onSearchInput, onAddClick, onCopyClick, onPasteClick, onDeleteClick, onColsClick,
   }) => {
     const leftItems = [];
     if (canEdit) {
@@ -1412,6 +1414,18 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         onClick: onDeleteClick,
       });
       leftItems.push(delBtn);
+    }
+    if (typeof onBatchToggle === "function") {
+      const batchBtn = createTableActionButton({
+        label: "Изменить",
+        variant: "outline",
+        className: batchEditActive ? "is-active" : "",
+        title: batchEditActive ? "Скрыть панель группового изменения строк" : "Групповое изменение строк",
+        onClick: onBatchToggle,
+      });
+      batchBtn.setAttribute("aria-pressed", String(Boolean(batchEditActive)));
+      batchBtn.dataset.orderBatchToggle = panelKey;
+      leftItems.push(batchBtn);
     }
     const searchCtrl = createToolbarSearch({
       placeholder: searchPlaceholder,
@@ -1645,7 +1659,41 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const panelKey = isOrder ? "order" : "goods";
     const goodsCols = view.goodsColumns && typeof view.goodsColumns === "object" ? view.goodsColumns : null;
     const showGoodsCol = (key) => goodsCols?.[key] !== false;
+    const canBatchGoods = Boolean(pcMode && !isOrder && editor?.isAdmin && (editor.getPerformers?.()?.length > 0));
+    if (!view.batchCheckedGoods) view.batchCheckedGoods = new Set();
+    const batchActive = Boolean(canBatchGoods && view.batchEditGoods);
+    let batchBarCtrl = null;
+    let batchPerfId = "";
+    let batchPerfName = "";
+    const syncBatchBarState = () => {
+      if (!batchBarCtrl) return;
+      const allKeys = data.goods.map((r, i) => committedRowKey("goods", r, i));
+      const checkedCount = allKeys.filter((k) => view.batchCheckedGoods.has(k)).length;
+      batchBarCtrl.setAllChecked(allKeys.length > 0 && checkedCount === allKeys.length);
+      batchBarCtrl.setCanExecute(checkedCount > 0 && Boolean(batchPerfId));
+    };
     const allColumns = [
+      ...(batchActive ? [{
+        key: "batchCheck",
+        label: "",
+        className: "dg-batch-check-col",
+        resizable: false,
+        value: (row) => {
+          const k = committedRowKey("goods", row, row._fullIndex ?? 0);
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = view.batchCheckedGoods.has(k);
+          cb.dataset.dgBatchRowKey = k;
+          cb.setAttribute("aria-label", `Отметить строку ${row.name || ""}`);
+          cb.addEventListener("click", (ev) => ev.stopPropagation());
+          cb.addEventListener("change", () => {
+            if (cb.checked) view.batchCheckedGoods.add(k);
+            else view.batchCheckedGoods.delete(k);
+            syncBatchBarState();
+          });
+          return cb;
+        },
+      }] : []),
       ...(pcMode ? [{
         key: "line",
         label: "№",
@@ -1803,13 +1851,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         showOnMobile: () => false,
       }] : []),
     ];
-    const lockedGoodsCols = ["line", "name", "quantity", "price", "total"]
-      .filter((k) => k === "line" || k === "name" || showGoodsCol(k));
+    const lockedGoodsCols = ["batchCheck", "line", "name", "quantity", "price", "total"]
+      .filter((k) => k === "batchCheck" || k === "line" || k === "name" || showGoodsCol(k));
     const columns = pcMode
       ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY, lockedGoodsCols)
       : allColumns;
 
-    const indexedAllGoods = data.goods.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1) }, fullIndex }));
+    const indexedAllGoods = data.goods.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1), _fullIndex: fullIndex }, fullIndex }));
     const tableHost = element("div", undefined, pcMode ? "repair-order-table-host dg-scroll dg-doc-scroll" : "repair-order-table-host");
     let searchInputRef = null;
 
@@ -1905,6 +1953,23 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         isAdmin: Boolean(editor?.isAdmin),
         pasteInfo: editor?.getClipboardInfo("goods"),
         selectedCount: selectedGoodsCount,
+        batchEditActive: batchActive,
+        onBatchToggle: canBatchGoods ? () => {
+          if (view.batchEditGoods) {
+            view.batchEditGoods = false;
+            view.batchCheckedGoods.clear();
+          } else {
+            view.batchEditGoods = true;
+            view.batchCheckedGoods.clear();
+            const preSel = editor?.getSelectedCommittedKeys?.("goods") || [];
+            if (preSel.length > 0) {
+              for (const k of preSel) view.batchCheckedGoods.add(k);
+            } else {
+              data.goods.forEach((r, i) => view.batchCheckedGoods.add(committedRowKey("goods", r, i)));
+            }
+          }
+          renderGoodsPanel(view, panel, data, goodsTotal, useTabs, isOrder, supplySource, cardUrl, showAddWorkButton);
+        } : null,
         onSearchInput(val) { view.searchQuery.goods = val; paintGoodsTable(); },
         onAddClick() { editor?.addNewRow("goods"); },
         onCopyClick() { editor?.copySelectedCommitted("goods", data.goods); },
@@ -1978,12 +2043,57 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
     };
     syncPcGoodsSelectionUi(selectedGoodsCount);
+    if (batchActive) {
+      const allKeys = data.goods.map((r, i) => committedRowKey("goods", r, i));
+      batchBarCtrl = createBatchModifyBar({
+        actions: [{ value: "assignPerformer", label: "Назначить механика" }],
+        initialAction: "assignPerformer",
+        allChecked: allKeys.length > 0 && allKeys.every((k) => view.batchCheckedGoods.has(k)),
+        renderParam: (actionId) => {
+          if (actionId !== "assignPerformer") return null;
+          const frag = document.createDocumentFragment();
+          frag.append(dgNode("span", "Механик:", "dg-batch-bar__label"));
+          const combo = editor.buildPerformerCombobox("", (val, labelName) => {
+            batchPerfId = val || "";
+            batchPerfName = labelName || "";
+            syncBatchBarState();
+          }, { panelItemType: "goods" });
+          frag.append(combo);
+          return frag;
+        },
+        onToggleAll: (checked) => {
+          view.batchCheckedGoods.clear();
+          if (checked) {
+            for (const k of allKeys) view.batchCheckedGoods.add(k);
+          }
+          for (const cb of tableHost.querySelectorAll("input[data-dg-batch-row-key]")) {
+            cb.checked = checked;
+          }
+          syncBatchBarState();
+        },
+        onExecute: (actionId) => {
+          if (actionId === "assignPerformer" && batchPerfId && view.batchCheckedGoods.size > 0) {
+            editor.assignPerformerToCommittedKeys("goods", data.goods, [...view.batchCheckedGoods], batchPerfId, batchPerfName);
+            view.batchEditGoods = false;
+            view.batchCheckedGoods.clear();
+            paintBody(view);
+          }
+        },
+        onCancel: () => {
+          view.batchEditGoods = false;
+          view.batchCheckedGoods.clear();
+          renderGoodsPanel(view, panel, data, goodsTotal, useTabs, isOrder, supplySource, cardUrl, showAddWorkButton);
+        },
+      });
+      syncBatchBarState();
+    }
     const bulkBar = editor?.buildDraftsBulkBar("goods");
     paintGoodsTable();
     panel.replaceChildren(
       ...(useTabs || pcMode ? [] : [buildSectionHead(isOrder ? "Товары и услуги" : (view.ownGoodsScope ? "Ваши товары" : "Товары"), data.goods.length, goodsTotal)]),
       ...(undistributedNotice ? [undistributedNotice] : []),
       toolbar,
+      ...(batchBarCtrl ? [batchBarCtrl.el] : []),
       ...(barcodeBanner ? [barcodeBanner] : []),
       ...(discountBar ? [discountBar] : []),
       ...(pastePromptBar ? [pastePromptBar] : []),
