@@ -26,7 +26,9 @@ import {
   attachPcCellEditTrigger,
   triggerPcCellEdit,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-16";
+  createContextMenu,
+  attachManualTableColumnResizers,
+} from "./onec-ui-kit.js?v=dg-kit-17";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController
@@ -1020,28 +1022,38 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       className: "dg-ro-panel-toolbar",
     });
 
+    const payRowCtx = createContextMenu();
+    form.append(payRowCtx.el);
+    document.addEventListener("pointerdown", (e) => {
+      if (payRowCtx.isOpen() && !payRowCtx.el.contains(e.target)) payRowCtx.close();
+    }, true);
+
     const paintBreakdownTable = () => {
       closeActiveCell(false);
       const table = node("table", undefined, "dg-table dg-table--editor dg-pay-table");
       const thead = table.createTHead();
       const hr = thead.insertRow();
       const colDefs = [
-        { key: "idx", label: "№", cls: "dg-align-center", w: "42px" },
-        { key: "method", label: "Способ", cls: "", w: "90px" },
-        { key: "sum", label: "Сумма", cls: "dg-align-right", w: "120px" },
-        { key: "advance", label: "Тип оплаты", cls: "", w: "115px" },
-        { key: "contract", label: "Договор", cls: "", w: "190px" },
-        { key: "order", label: "Заказ", cls: "", w: "220px" },
-        { key: "doc", label: "Документ", cls: "", w: "150px" },
-        { key: "invoice", label: "Счёт на оплату", cls: "", w: "140px" },
-        { key: "cf", label: "Статья ДДС", cls: "", w: "180px" },
-        ...(canEdit ? [{ key: "act", label: "", cls: "dg-align-center", w: "38px" }] : []),
+        { key: "idx", label: "№", cls: "dg-align-center", w: 42, resizable: false },
+        { key: "method", label: "Способ", cls: "", w: 90 },
+        { key: "sum", label: "Сумма", cls: "dg-align-right", w: 120 },
+        { key: "advance", label: "Тип оплаты", cls: "", w: 115 },
+        { key: "contract", label: "Договор", cls: "", w: 190 },
+        { key: "order", label: "Заказ", cls: "", w: 220 },
+        { key: "doc", label: "Документ", cls: "", w: 150 },
+        { key: "invoice", label: "Счёт на оплату", cls: "", w: 140 },
+        { key: "cf", label: "Статья ДДС", cls: "", w: 180 },
       ];
+      const payLeafCols = [];
       for (const c of colDefs) {
         const th = node("th", c.label, c.cls);
-        if (c.w) th.style.minWidth = c.w;
+        if (c.w) th.style.width = `${c.w}px`;
         hr.append(th);
+        payLeafCols.push({ th, key: c.key, label: c.label, width: c.w, resizable: c.resizable !== false });
       }
+      attachManualTableColumnResizers(table, "payment-breakdown", payLeafCols, {
+        title: "Ширина столбцов: Расшифровка платежа",
+      });
 
       const tbody = table.createTBody();
       const selectedRowIdxs = new Set();
@@ -1072,6 +1084,38 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           anchorIdx = res.anchorKey;
           syncPaySelDom();
         });
+        if (canEdit) {
+          tbody.addEventListener("contextmenu", (e) => {
+            const tr = e.target instanceof Element ? e.target.closest("tr[data-pay-row-idx]") : null;
+            if (!tr) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const rowIdx = Number(tr.dataset.payRowIdx);
+            if (!selectedRowIdxs.has(rowIdx)) {
+              selectedRowIdxs.clear();
+              selectedRowIdxs.add(rowIdx);
+              anchorIdx = rowIdx;
+              syncPaySelDom();
+            }
+            payRowCtx.open(e, [{
+              label: "Удалить строку",
+              icon: ICONS.trash,
+              kbd: "Del",
+              danger: true,
+              run: () => {
+                closeActiveCell(false);
+                const toDelete = [...selectedRowIdxs].sort((a, b) => b - a);
+                for (const i of toDelete) {
+                  if (i >= 0 && i < model.rows.length) model.rows.splice(i, 1);
+                }
+                syncHeaderSumFromRows();
+                markDirty();
+                paintBreakdownTable();
+                syncTableTotals();
+              },
+            }]);
+          });
+        }
         model.rows.forEach((row, idx) => {
           const tr = tbody.insertRow();
           tr.dataset.payRowIdx = String(idx);
@@ -1242,24 +1286,6 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           cInv.textContent = row.invoiceTitle || "—";
 
           makeLookupCell("cf", "cashFlowItemId", "cashFlowItemId", "cashFlowItem", "Статья ДДС…", () => "");
-
-          if (canEdit) {
-            const cAct = tr.insertCell();
-            cAct.className = "dg-align-center";
-            const rm = node("button", "×", "dg-row-remove");
-            rm.type = "button";
-            rm.title = "Удалить строку";
-            rm.setAttribute("aria-label", "Удалить строку");
-            rm.onclick = () => {
-              closeActiveCell(false);
-              model.rows.splice(idx, 1);
-              syncHeaderSumFromRows();
-              markDirty();
-              paintBreakdownTable();
-              syncTableTotals();
-            };
-            cAct.append(rm);
-          }
         });
       }
       tableHost.replaceChildren(table);

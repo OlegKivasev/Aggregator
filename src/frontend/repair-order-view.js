@@ -8,10 +8,10 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-12";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-14";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
-import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js";
+import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   node as dgNode,
@@ -33,7 +33,7 @@ import {
   applyDocumentLockState,
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-16";
+} from "./onec-ui-kit.js?v=dg-kit-17";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1469,14 +1469,69 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     });
 
     tbody.addEventListener("contextmenu", (event) => {
+      if (!current) return;
+      const ed = current.editor;
+
+      // 1. Newly added inline row (including right-click directly inside <input> while filling it in)
+      const newTr = event.target.closest("tr.order-inline-row.is-new");
+      if (newTr) {
+        const localId = newTr.dataset.inlineNewId;
+        if (!localId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const newRow = ed?.getNewRowById?.(localId);
+        const items = [];
+        if (panelItemType === "goods" && newRow?.productId && cardUrl) {
+          const url = cardUrl({ id: newRow.productId });
+          if (url) {
+            items.push({
+              label: "Карточка товара",
+              icon: ICONS.externalLink,
+              run: () => { void openProductCard({ id: newRow.productId, name: newRow.name, article: newRow.article || "" }, url); },
+            });
+          }
+        }
+        items.push({
+          label: "Удалить строку",
+          icon: ICONS.trash,
+          kbd: "Del",
+          danger: true,
+          run: () => ed?.removeNewRow?.(localId),
+        });
+        pcRowCtx.open(event, items);
+        return;
+      }
+
+      // 2. Saved draft row (mechanic drafts)
+      const draftTr = event.target.closest("tr.order-inline-row[data-draft-id]");
+      if (draftTr) {
+        const draftId = draftTr.dataset.draftId;
+        if (!draftId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const items = [];
+        if (ed?.canEdit && !ed?.isAdmin) {
+          const marked = ed.isDraftMarkedRemove?.(draftId);
+          items.push({
+            label: marked ? "Вернуть черновик" : "Удалить черновик",
+            icon: marked ? ICONS.refresh : ICONS.trash,
+            danger: !marked,
+            run: () => ed.toggleDraftRemoval?.(draftId),
+          });
+        }
+        if (items.length) pcRowCtx.open(event, items);
+        return;
+      }
+
+      // 3. Committed row
       const tr = event.target.closest("tr.order-committed-row");
-      if (!tr || !current) return;
+      if (!tr) return;
       event.preventDefault();
+      event.stopPropagation();
       const idx = [...tbody.querySelectorAll("tr.order-committed-row")].indexOf(tr);
       const entry = rowsList[idx];
       if (!entry) return;
       const { row, fullIndex } = entry;
-      const ed = current.editor;
       const key = committedRowKey(panelItemType, row, fullIndex);
       if (ed?.isAdmin) {
         const curSel = ed.getSelectedCommittedKeys(panelItemType);
@@ -1488,14 +1543,30 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           onSelectionChanged?.(1);
         }
       }
+      const isDeleting = Boolean(ed?.isCommittedDeleting?.(key));
+      const hasPatch = Boolean(ed?.hasCommittedPatch?.(key));
       const items = [];
-      if (ed?.canEdit) {
+      if (ed?.canEdit && isDeleting) {
+        items.push({
+          label: "Отменить удаление",
+          icon: ICONS.refresh,
+          run: () => ed.restoreCommittedDeletion?.(key),
+        });
+      }
+      if (ed?.canEdit && !isDeleting) {
         items.push({
           label: "Изменить строку",
           icon: ICONS.pencil,
           kbd: "Enter",
           run: () => ed.startEditCommittedRow(panelItemType, row, fullIndex),
         });
+        if (hasPatch) {
+          items.push({
+            label: "Отменить правки строки",
+            icon: ICONS.refresh,
+            run: () => ed.revertCommittedPatch?.(key),
+          });
+        }
       }
       if (panelItemType === "goods" && row.productId && cardUrl) {
         const url = cardUrl({ id: row.productId });
@@ -1548,6 +1619,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             kbd: "Del",
             danger: true,
             run: () => ed.deleteSelectedCommitted(panelItemType, allCommittedRows),
+          },
+        );
+      } else if (ed?.canEdit && !isDeleting) {
+        items.push(
+          { divider: true },
+          {
+            label: "Предложить удаление строки",
+            icon: ICONS.trash,
+            kbd: "Del",
+            danger: true,
+            run: () => ed.markCommittedDeletion?.(panelItemType, row, fullIndex),
           },
         );
       }
@@ -1712,7 +1794,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         value: sellerWithDate,
         className: "repair-order-desktop-only repair-order-seller",
       }] : []),
-      ...(editor?.canEdit ? [{
+      ...(!pcMode && editor?.canEdit ? [{
         key: "actions",
         label: "",
         value: () => "",
@@ -1720,8 +1802,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         showOnMobile: () => false,
       }] : []),
     ];
-    const lockedGoodsCols = ["line", "name", "quantity", "price", "total", "actions"]
-      .filter((k) => k === "line" || k === "name" || k === "actions" || showGoodsCol(k));
+    const lockedGoodsCols = ["line", "name", "quantity", "price", "total"]
+      .filter((k) => k === "line" || k === "name" || showGoodsCol(k));
     const columns = pcMode
       ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY, lockedGoodsCols)
       : allColumns;
@@ -1946,7 +2028,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         value: sellerWithDate,
         className: "repair-order-desktop-only repair-order-seller",
       },
-      ...(editor?.canEdit ? [{
+      ...(!pcMode && editor?.canEdit ? [{
         key: "actions",
         label: "",
         value: () => "",
@@ -1955,7 +2037,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }] : []),
     ];
     const columns = pcMode
-      ? applyRoColPrefs(allColumns, RO_WORK_COLS_KEY, ["line", "name", "price", "total", "actions"])
+      ? applyRoColPrefs(allColumns, RO_WORK_COLS_KEY, ["line", "name", "price", "total"])
       : allColumns;
 
     const indexedAllWork = workRows.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1) }, fullIndex }));

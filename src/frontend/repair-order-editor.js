@@ -839,7 +839,12 @@ export function createOrderEditorController({
         });
       }
       dropdown.replaceChildren(frag);
-      positionFloatingDropdown(dropdown, input, { minWidth: 240, maxWidth: 340, preferredMaxHeight: 260 });
+      const anchorWidth = Math.round(wrap.getBoundingClientRect().width) || 240;
+      positionFloatingDropdown(dropdown, wrap, {
+        minWidth: Math.max(240, anchorWidth),
+        maxWidth: Math.min(620, Math.max(360, window.innerWidth - 16)),
+        preferredMaxHeight: 280,
+      });
     };
 
     input.addEventListener("focus", () => {
@@ -889,6 +894,12 @@ export function createOrderEditorController({
       dropdown.hidden = false;
       input.setAttribute("aria-expanded", "true");
       dropdown.replaceChildren(frag);
+      const anchorWidth = Math.round(wrap.getBoundingClientRect().width) || 240;
+      positionFloatingDropdown(dropdown, wrap, {
+        minWidth: Math.max(240, anchorWidth),
+        maxWidth: Math.min(620, Math.max(360, window.innerWidth - 16)),
+        preferredMaxHeight: 280,
+      });
     });
 
     input.addEventListener("keydown", (event) => {
@@ -1170,7 +1181,7 @@ export function createOrderEditorController({
   };
 
   // --- Inline catalog search control inside a table row (new row or mechanic editing saved draft) ---
-  const buildRowCatalogSearch = (row, tr, { onPickCatalog, onPickMissing, onQueryInput, showTypeSwitch = true } = {}) => {
+  const buildRowCatalogSearch = (row, tr, { onPickCatalog, onPickTemporary, onPickMissing, onQueryInput, showTypeSwitch = true } = {}) => {
     const container = el("div", undefined, "order-inline-search-cell");
 
     if (showTypeSwitch && documentType === "order") {
@@ -1302,7 +1313,7 @@ export function createOrderEditorController({
           footerWrap.append(customBtn);
         } else if (isAdmin) {
           if (row.itemType === "goods") {
-            if (!onPickCatalog && q.length >= 2 && q.length <= 150) {
+            if ((!onPickCatalog || typeof onPickTemporary === "function") && q.length >= 2 && q.length <= 150) {
               const temporary = el(
                 "button",
                 undefined,
@@ -1316,6 +1327,12 @@ export function createOrderEditorController({
               );
               temporary.onmousedown = event => event.preventDefault();
               temporary.onclick = () => {
+                if (typeof onPickTemporary === "function") {
+                  open = false;
+                  renderDropdown();
+                  onPickTemporary(q);
+                  return;
+                }
                 row.temporary = true;
                 row.noWriteOff = true;
                 handlePickMissing(q);
@@ -1798,6 +1815,7 @@ export function createOrderEditorController({
     tr,
     buildEditProxy,
     onPickCatalog,
+    onPickTemporary = null,
     paintDisplay,
   }) => {
     cell.classList.add("dg-cell-editable");
@@ -1829,6 +1847,14 @@ export function createOrderEditorController({
           cell.classList.remove("dg-cell-editing", "dg-inline-add-cell");
           onPickCatalog(item);
         },
+        onPickTemporary: typeof onPickTemporary === "function" ? (tempName) => {
+          finished = true;
+          if (activeCellEditor?.td === cell) activeCellEditor = null;
+          cleanupRowSearch(editProxy.localId);
+          cleanupRowUi(editProxy.localId);
+          cell.classList.remove("dg-cell-editing", "dg-inline-add-cell");
+          onPickTemporary(tempName);
+        } : null,
         onQueryInput() {},
       });
 
@@ -2140,6 +2166,18 @@ export function createOrderEditorController({
                   focusPending: false,
                 }),
                 onPickCatalog: (item) => applyCatalogItemToRow(row, item),
+                onPickTemporary: row.itemType === "goods" ? (tempName) => {
+                  clearFeedback();
+                  row.temporary = true;
+                  row.noWriteOff = true;
+                  row.productId = null;
+                  row.name = tempName;
+                  row.query = tempName;
+                  row.article = "";
+                  row.existsInBase = false;
+                  row.editingSearch = false;
+                  notify();
+                } : null,
                 paintDisplay: () => nameCell.replaceChildren(buildNameDisplay()),
               });
             }
@@ -3600,7 +3638,9 @@ export function createOrderEditorController({
     if (selectedCount > 0) {
       const bar = el("div", undefined, "order-committed-bulk-bar");
       bar.dataset.orderCommittedBulkBar = panelItemType;
-      bar.append(el("span", `Выбрано позиций: ${selectedCount}`, "order-committed-bulk-bar__count"));
+      if (!pcCompact) {
+        bar.append(el("span", `Выбрано позиций: ${selectedCount}`, "order-committed-bulk-bar__count"));
+      }
 
       const actions = el("div", undefined, "order-committed-bulk-bar__actions");
       const clearBtn = el("button", "Снять выбор", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
@@ -3619,7 +3659,7 @@ export function createOrderEditorController({
           bulkPerfName = labelName || "";
           applyPerfBtn.disabled = !bulkPerfId;
         }, { panelItemType: "goods" });
-        const applyPerfBtn = el("button", `Назначить механика (${selectedCount})`, "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
+        const applyPerfBtn = el("button", pcCompact ? "Назначить механика" : `Назначить механика (${selectedCount})`, "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
         applyPerfBtn.type = "button";
         applyPerfBtn.dataset.orderBulkAssignPerformer = "goods";
         applyPerfBtn.disabled = true;
@@ -4281,7 +4321,7 @@ export function createOrderEditorController({
     if (row.article) tr.dataset.orderProductArticle = row.article;
     if (row.returnDays != null && row.returnDays <= 5) tr.classList.add("repair-order-return-urgent");
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
-    const isEffTemporary = Boolean((row.temporary || row.isTemporary) && !(patch && patch.changedProduct));
+    const isEffTemporary = Boolean(patch?.temporary || ((row.temporary || row.isTemporary) && !(patch && patch.changedProduct)));
     const isEffNoAccounting = Boolean(patch ? patch.noAccounting : row.noAccounting);
     if (isEffTemporary && !isEffNoAccounting && !isDeleting) tr.classList.add("is-temporary");
     if (isDeleting) tr.classList.add("is-removing");
@@ -4350,7 +4390,7 @@ export function createOrderEditorController({
     const syncPcRowState = () => {
       if (!pcInline || isDeleting) return;
       const curPatch = stagedCommittedUpdates.get(key) || null;
-      const curEffTemporary = Boolean((row.temporary || row.isTemporary) && !(curPatch && curPatch.changedProduct));
+      const curEffTemporary = Boolean(curPatch?.temporary || ((row.temporary || row.isTemporary) && !(curPatch && curPatch.changedProduct)));
       const curEffNoAccounting = Boolean(curPatch ? curPatch.noAccounting : row.noAccounting);
       tr.classList.toggle("is-temporary", curEffTemporary && !curEffNoAccounting);
       tr.classList.toggle("is-edited", !isMechanic && Boolean(curPatch));
@@ -4534,9 +4574,21 @@ export function createOrderEditorController({
                 }
               }
               p.changedProduct = p.productId !== p.origProductId;
+              p.temporary = false;
               pruneUnchangedCommittedPatch(key);
               notify();
             },
+            onPickTemporary: panelItemType === "goods" ? (tempName) => {
+              clearFeedback();
+              const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+              p.productId = "";
+              p.name = tempName;
+              p.article = "";
+              p.temporary = true;
+              p.noWriteOff = true;
+              p.changedProduct = true;
+              notify();
+            } : null,
             paintDisplay: paintNameCell,
           });
         }
@@ -5353,8 +5405,28 @@ export function createOrderEditorController({
           ...(item.preserveOriginalPrice ? { preserveOriginalPrice: true } : {}),
         }));
         const updateItems = [];
+        const convertedTempDeletes = [];
         for (const [key, patch] of stagedCommittedUpdates.entries()) {
           if (stagedCommittedDeletions.has(key)) continue;
+          if (patch.changedProduct && patch.temporary && patch.itemType === "goods") {
+            convertedTempDeletes.push({
+              itemType: patch.itemType,
+              ...(patch.rowId ? { rowId: patch.rowId } : {}),
+              ...(patch.lineNumber ? { lineNumber: patch.lineNumber } : {}),
+            });
+            addItems.push({
+              itemType: patch.itemType,
+              temporaryName: patch.name,
+              noWriteOff: true,
+              ...(patch.noAccounting ? { noAccounting: true } : {}),
+              quantity: patch.quantity,
+              price: patch.price,
+              ...(patch.performerId ? { performerId: patch.performerId } : {}),
+              ...(patch.discountPercent > 0 ? { discountPercent: patch.discountPercent } : {}),
+              ...(patch.discountAmount > 0 ? { discountAmount: patch.discountAmount } : {}),
+            });
+            continue;
+          }
           const discChanged = patch.itemType !== "work" && (
             Math.abs((patch.discountPercent || 0) - (patch.origDiscountPercent || 0)) >= 0.005
             || Math.abs((patch.discountAmount || 0) - (patch.origDiscountAmount || 0)) >= 0.005
@@ -5382,11 +5454,14 @@ export function createOrderEditorController({
             updateItems.push(entry);
           }
         }
-        const deleteItems = [...stagedCommittedDeletions.values()].map((item) => ({
-          itemType: item.itemType,
-          ...(item.rowId ? { rowId: item.rowId } : {}),
-          ...(item.lineNumber ? { lineNumber: item.lineNumber } : {}),
-        }));
+        const deleteItems = [
+          ...convertedTempDeletes,
+          ...[...stagedCommittedDeletions.values()].map((item) => ({
+            itemType: item.itemType,
+            ...(item.rowId ? { rowId: item.rowId } : {}),
+            ...(item.lineNumber ? { lineNumber: item.lineNumber } : {}),
+          })),
+        ];
         const approveDrafts = [];
         const rejectDraftIds = [];
         const linkDrafts = [];
@@ -5799,6 +5874,67 @@ export function createOrderEditorController({
     hasEditableRows,
     hasGoodsDiscount,
     addNewRow,
+    removeNewRow,
+    getNewRowById: (localId) => stagedNewRows.find((r) => r.localId === localId) || null,
+    getDraftById: (draftId) => savedDrafts.find((d) => d.id === draftId) || null,
+    isDraftMarkedRemove: (draftId) => stagedDraftRemovals.has(draftId),
+    toggleDraftRemoval: (draftId) => {
+      clearFeedback();
+      closeActiveCellEditor(false);
+      if (stagedDraftRemovals.has(draftId)) {
+        stagedDraftRemovals.delete(draftId);
+      } else {
+        if (editingDraftId === draftId) {
+          cleanupRowSearch(`draft-edit-${draftId}`);
+          cleanupRowUi(`draft-edit-${draftId}`);
+          editingDraftId = null;
+        }
+        stagedDraftRemovals.add(draftId);
+      }
+      notify();
+    },
+    isCommittedDeleting: (key) => stagedCommittedDeletions.has(key),
+    hasCommittedPatch: (key) => stagedCommittedUpdates.has(key),
+    restoreCommittedDeletion: (key) => {
+      clearFeedback();
+      stagedCommittedDeletions.delete(key);
+      notify();
+    },
+    revertCommittedPatch: (key) => {
+      clearFeedback();
+      closeActiveCellEditor(false);
+      if (editingCommittedKey === key) {
+        cleanupRowSearch(`committed-edit-${key}`);
+        cleanupRowUi(`committed-edit-${key}`);
+        editingCommittedKey = null;
+      }
+      stagedCommittedUpdates.delete(key);
+      notify();
+    },
+    markCommittedDeletion: (panelItemType, row, fullIndex) => {
+      if (!canEdit) return;
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      const isWorkRow = panelItemType === "work";
+      clearFeedback();
+      closeActiveCellEditor(false);
+      if (editingCommittedKey === key) {
+        cleanupRowSearch(`committed-edit-${key}`);
+        cleanupRowUi(`committed-edit-${key}`);
+        editingCommittedKey = null;
+      }
+      selectedCommittedKeys[panelItemType]?.delete(key);
+      stagedCommittedDeletions.set(key, {
+        itemType: panelItemType,
+        rowId: row.rowId || "",
+        lineNumber: row.lineNumber || (fullIndex + 1),
+        productId: row.productId || "",
+        name: row.name,
+        article: row.article || "",
+        quantity: isWorkRow ? (row.multiplier || row.hours || 1) : (Number(row.quantity) || 1),
+        price: Number(row.price) || 0,
+      });
+      notify();
+    },
     getClipboardInfo,
     startPaste,
     handleBarcodeScan,

@@ -565,6 +565,9 @@ export function createContextMenu() {
       if (!isSub) {
         btn.addEventListener("pointerenter", () => closeSub());
       }
+      btn.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+      });
       btn.onclick = () => {
         close();
         entry.run?.();
@@ -637,6 +640,504 @@ const DG_WIDTHS_PREFIX = "autoservice.dgWidths.v1";
 const DG_MIN_WIDTH = 44;
 const DG_MAX_WIDTH = 720;
 
+let sharedColWidthMenu = null;
+function getSharedColWidthMenu() {
+  if (sharedColWidthMenu && sharedColWidthMenu.el.isConnected) return sharedColWidthMenu;
+  sharedColWidthMenu = createContextMenu();
+  sharedColWidthMenu.el.classList.add("dg-col-width-ctx-menu");
+  document.body.append(sharedColWidthMenu.el);
+  const closeIfOpen = () => {
+    if (sharedColWidthMenu?.isOpen()) sharedColWidthMenu.close();
+  };
+  document.addEventListener("pointerdown", (e) => {
+    if (sharedColWidthMenu?.isOpen() && !sharedColWidthMenu.el.contains(e.target)) sharedColWidthMenu.close();
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sharedColWidthMenu?.isOpen()) {
+      e.preventDefault();
+      sharedColWidthMenu.close();
+    }
+  }, true);
+  window.addEventListener("resize", closeIfOpen);
+  document.addEventListener("scroll", closeIfOpen, true);
+  return sharedColWidthMenu;
+}
+
+/**
+ * Unified PC UI Kit Column Widths Dialog ("Ширина столбцов").
+ * Allows precise pixel & slider adjustment for any column with live table preview.
+ */
+export function openColumnWidthsDialog({
+  title = "Ширина столбцов",
+  columns = [],
+  initialWidths = {},
+  savedWidths = {},
+  minWidth = DG_MIN_WIDTH,
+  maxWidth = DG_MAX_WIDTH,
+  focusKey = "",
+  onPreview,
+  onApply,
+  onReset,
+}) {
+  const resizableCols = columns.filter((c) => c && c.key && c.resizable !== false);
+  if (!resizableCols.length) return;
+
+  const dialog = node("dialog", undefined, "dg-confirm-dialog dg-col-widths-dialog");
+  const head = node("header", undefined, "dg-confirm-dialog__head");
+  const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Закрыть");
+  head.append(node("h3", title, "dg-confirm-dialog__title"), closeBtn);
+
+  const hint = node(
+    "p",
+    `Введите ширину (${minWidth}–${maxWidth} px) или переместите ползунок — изменения сразу видны в таблице.`,
+    "dg-col-widths-hint",
+  );
+
+  const originalSaved = { ...savedWidths };
+  const working = { ...savedWidths };
+  const listWrap = node("div", undefined, "dg-col-widths-list");
+  const errorEl = node("p", "", "dg-col-widths-error");
+  errorEl.setAttribute("role", "alert");
+  errorEl.hidden = true;
+
+  const inputsByKey = new Map();
+  let focusedInput = null;
+  let focusedRow = null;
+
+  for (const col of resizableCols) {
+    const isFocused = Boolean(focusKey) && col.key === focusKey;
+    const row = node("div", undefined, `dg-col-widths-item${isFocused ? " is-focused" : ""}`);
+    row.dataset.dgWidthRow = col.key;
+
+    const labelText = col.label || col.key;
+    const nameEl = node("span", labelText, "dg-col-widths-item__name");
+    nameEl.title = labelText;
+
+    const startVal = Math.min(
+      maxWidth,
+      Math.max(minWidth, Math.round(Number(working[col.key] ?? initialWidths[col.key] ?? col.width) || 120)),
+    );
+
+    const rangeEl = document.createElement("input");
+    rangeEl.type = "range";
+    rangeEl.className = "dg-col-widths-item__range";
+    rangeEl.min = String(minWidth);
+    rangeEl.max = String(maxWidth);
+    rangeEl.step = "2";
+    rangeEl.value = String(startVal);
+    rangeEl.setAttribute("aria-label", `Ползунок ширины: ${labelText}`);
+
+    const numEl = document.createElement("input");
+    numEl.type = "number";
+    numEl.className = "dg-col-widths-item__input";
+    numEl.min = String(minWidth);
+    numEl.max = String(maxWidth);
+    numEl.step = "1";
+    numEl.inputMode = "numeric";
+    numEl.value = String(startVal);
+    numEl.dataset.dgWidthCol = col.key;
+    numEl.setAttribute("aria-label", `Ширина: ${labelText}`);
+
+    const unitEl = node("span", "px", "dg-col-widths-item__unit");
+
+    const resetColBtn = node("button", "↺", "dg-btn dg-btn--ghost dg-col-widths-item__reset");
+    resetColBtn.type = "button";
+    resetColBtn.title = `Сбросить ширину «${labelText}»`;
+    resetColBtn.setAttribute("aria-label", `Сбросить ширину: ${labelText}`);
+    resetColBtn.dataset.dgWidthReset = col.key;
+
+    const applyLive = (val) => {
+      const clamped = Math.min(maxWidth, Math.max(minWidth, Math.round(val)));
+      working[col.key] = clamped;
+      rangeEl.value = String(clamped);
+      if (document.activeElement !== numEl) numEl.value = String(clamped);
+      errorEl.hidden = true;
+      onPreview?.(col.key, clamped, working);
+    };
+
+    rangeEl.addEventListener("input", () => {
+      const val = Number(rangeEl.value);
+      if (Number.isFinite(val)) {
+        numEl.value = String(Math.round(val));
+        applyLive(val);
+      }
+    });
+    numEl.addEventListener("input", () => {
+      const raw = numEl.value.trim();
+      if (!raw) return;
+      const val = Number(raw);
+      if (Number.isFinite(val) && val >= minWidth && val <= maxWidth) {
+        applyLive(val);
+      }
+    });
+    numEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commit();
+      }
+    });
+    resetColBtn.addEventListener("click", () => {
+      delete working[col.key];
+      const defVal = Math.min(
+        maxWidth,
+        Math.max(minWidth, Math.round(Number(col.width || initialWidths[col.key]) || 120)),
+      );
+      rangeEl.value = String(defVal);
+      numEl.value = String(defVal);
+      errorEl.hidden = true;
+      onPreview?.(col.key, null, working);
+    });
+
+    inputsByKey.set(col.key, { rangeEl, numEl, col });
+    if (isFocused) {
+      focusedInput = numEl;
+      focusedRow = row;
+    }
+
+    row.append(nameEl, rangeEl, numEl, unitEl, resetColBtn);
+    listWrap.append(row);
+  }
+
+  let committed = false;
+  const finish = () => {
+    if (!committed) {
+      onReset?.(originalSaved);
+    }
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  };
+
+  const commit = () => {
+    const next = { ...working };
+    for (const [key, { numEl }] of inputsByKey) {
+      const raw = numEl.value.trim();
+      const val = Number(raw);
+      if (!raw || !Number.isFinite(val) || val < minWidth || val > maxWidth) {
+        errorEl.textContent = `Укажите ширину от ${minWidth} до ${maxWidth} px.`;
+        errorEl.hidden = false;
+        numEl.focus();
+        numEl.select();
+        return;
+      }
+      const rounded = Math.round(val);
+      const origInitial = Math.round(Number(initialWidths[key] ?? 0));
+      if (key in working || rounded !== origInitial) {
+        next[key] = rounded;
+      }
+    }
+    committed = true;
+    onApply?.(next);
+    finish();
+  };
+
+  const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-col-order-footer");
+  const resetAllBtn = node("button", "По умолчанию", "dg-btn dg-btn--ghost");
+  resetAllBtn.type = "button";
+  resetAllBtn.dataset.dgWidthsResetAll = "true";
+  resetAllBtn.onclick = () => {
+    for (const key of Object.keys(working)) delete working[key];
+    onReset?.({});
+    for (const [key, { rangeEl, numEl, col }] of inputsByKey) {
+      const defVal = Math.min(
+        maxWidth,
+        Math.max(minWidth, Math.round(Number(col.width || initialWidths[key]) || 120)),
+      );
+      rangeEl.value = String(defVal);
+      numEl.value = String(defVal);
+    }
+    errorEl.hidden = true;
+  };
+  const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
+  cancelBtn.type = "button";
+  const okBtn = node("button", "Применить", "dg-btn dg-btn--primary");
+  okBtn.type = "button";
+  okBtn.dataset.dgWidthsApply = "true";
+
+  okBtn.onclick = commit;
+  closeBtn.onclick = finish;
+  cancelBtn.onclick = finish;
+  dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
+
+  actions.append(resetAllBtn, cancelBtn, okBtn);
+  dialog.append(head, hint, listWrap, errorEl, actions);
+  document.body.append(dialog);
+  dialog.showModal();
+
+  const targetInput = focusedInput || listWrap.querySelector("input[type='number']");
+  if (focusedRow) focusedRow.scrollIntoView({ block: "nearest" });
+  if (targetInput) {
+    targetInput.focus();
+    targetInput.select();
+  }
+}
+
+/**
+ * Attaches unified PC UI Kit column width adjustment controls to any table:
+ * - Right-click (ПКМ) on any resizable <th> opens a UI Kit menu to adjust/reset column widths
+ * - Left-click (ЛКМ) on non-sortable resizable <th> directly opens the width dialog for that column
+ */
+export function attachTableColumnWidthControls({
+  tableEl,
+  columns = [],
+  colMap,
+  loadWidths,
+  saveWidths,
+  minWidth = DG_MIN_WIDTH,
+  maxWidth = DG_MAX_WIDTH,
+  onAfterChange,
+  title = "Ширина столбцов",
+  getLastResizeAt = () => 0,
+}) {
+  const thead = tableEl?.tHead;
+  if (!thead || !Array.isArray(columns) || !columns.length) return;
+  const colByKey = new Map();
+  for (const col of columns) {
+    if (col && col.key && col.resizable !== false) colByKey.set(col.key, col);
+  }
+  if (!colByKey.size) return;
+
+  const findThKey = (th) => th?.dataset?.dgCol || th?.dataset?.colKey || "";
+
+  // Mark non-sortable resizable headers as click-to-adjust triggers
+  for (const th of thead.querySelectorAll("th")) {
+    const key = findThKey(th);
+    if (!key || !colByKey.has(key)) continue;
+    const isInteractiveHeader = Boolean(th.querySelector(".dg-th-sort-btn, button, input, select, a"));
+    if (!isInteractiveHeader) {
+      th.classList.add("dg-th-width-trigger");
+      if (!th.title) th.title = "Нажмите или ПКМ — настроить ширину столбца";
+    }
+  }
+
+  const measureCurrentWidths = () => {
+    const measured = {};
+    for (const th of thead.querySelectorAll("th")) {
+      const key = findThKey(th);
+      if (!key || !colByKey.has(key)) continue;
+      const w = Math.round(th.getBoundingClientRect().width);
+      if (w > 0) measured[key] = Math.min(maxWidth, Math.max(minWidth, w));
+    }
+    return measured;
+  };
+
+  const applyWidthMap = (widthMap) => {
+    for (const [key, col] of colByKey) {
+      const colEl = colMap.get(key);
+      if (!colEl) continue;
+      const w = widthMap?.[key];
+      if (w && Number.isFinite(Number(w))) {
+        colEl.style.width = `${Math.round(Number(w))}px`;
+      } else {
+        colEl.style.width = col.width ? `${col.width}px` : "";
+      }
+    }
+    onAfterChange?.(widthMap || {});
+  };
+
+  const openWidthsFor = (focusKey = "") => {
+    const saved = loadWidths();
+    const initialWidths = measureCurrentWidths();
+    const scopedSaved = {};
+    for (const key of colByKey.keys()) {
+      if (saved[key]) scopedSaved[key] = saved[key];
+    }
+    openColumnWidthsDialog({
+      title,
+      columns: [...colByKey.values()],
+      initialWidths,
+      savedWidths: scopedSaved,
+      minWidth,
+      maxWidth,
+      focusKey,
+      onPreview: (key, width) => {
+        const colEl = colMap.get(key);
+        const col = colByKey.get(key);
+        if (colEl) {
+          colEl.style.width = width ? `${width}px` : (col?.width ? `${col.width}px` : "");
+        }
+        onAfterChange?.({ ...loadWidths(), ...(width ? { [key]: width } : {}) });
+      },
+      onApply: (nextScoped) => {
+        const stored = { ...loadWidths() };
+        for (const key of colByKey.keys()) {
+          if (nextScoped[key]) stored[key] = nextScoped[key];
+          else delete stored[key];
+        }
+        saveWidths(stored);
+        applyWidthMap(stored);
+      },
+      onReset: (restoreScoped) => {
+        const stored = { ...loadWidths() };
+        for (const key of colByKey.keys()) {
+          if (restoreScoped?.[key]) stored[key] = restoreScoped[key];
+          else delete stored[key];
+        }
+        applyWidthMap(stored);
+      },
+    });
+  };
+
+  const resetColumnWidth = (key) => {
+    const stored = { ...loadWidths() };
+    delete stored[key];
+    saveWidths(stored);
+    applyWidthMap(stored);
+  };
+
+  const resetAllWidths = () => {
+    const stored = { ...loadWidths() };
+    for (const key of colByKey.keys()) delete stored[key];
+    saveWidths(stored);
+    applyWidthMap(stored);
+  };
+
+  thead.addEventListener("contextmenu", (event) => {
+    const th = event.target.closest("th");
+    if (!th || !thead.contains(th)) return;
+    const key = findThKey(th);
+    const col = colByKey.get(key);
+    if (!col) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const label = col.label || col.key;
+    const menu = getSharedColWidthMenu();
+    menu.open(event, [
+      {
+        label: `Ширина столбца «${label}»…`,
+        icon: ICONS.columns,
+        run: () => openWidthsFor(key),
+      },
+      {
+        label: "Настроить ширину всех столбцов…",
+        icon: ICONS.settings,
+        run: () => openWidthsFor(""),
+      },
+      { divider: true },
+      {
+        label: `Сбросить ширину «${label}»`,
+        run: () => resetColumnWidth(key),
+      },
+      {
+        label: "Сбросить ширину всех столбцов",
+        run: () => resetAllWidths(),
+      },
+    ]);
+  });
+
+  thead.addEventListener("click", (event) => {
+    if (Date.now() - getLastResizeAt() < 260) return;
+    if (event.target.closest(".dg-col-resizer, .ro-col-resizer, button, input, select, a, label")) return;
+    const th = event.target.closest("th.dg-th-width-trigger");
+    if (!th || !thead.contains(th)) return;
+    const key = findThKey(th);
+    if (!key || !colByKey.has(key)) return;
+    event.preventDefault();
+    openWidthsFor(key);
+  });
+}
+
+/**
+ * Enhances a manually constructed .dg-table (e.g. grouped multi-row headers) with
+ * drag column resizers + click/ПКМ UI Kit column width adjustment.
+ * Each entry in leafCols: { th, key, label, width?, resizable? }
+ */
+export function attachManualTableColumnResizers(tableEl, tableId, leafCols, { title = "Ширина столбцов" } = {}) {
+  if (!tableEl || !Array.isArray(leafCols) || !leafCols.length) return;
+  const saved = loadDgWidths(tableId);
+  const colgroup = document.createElement("colgroup");
+  const colMap = new Map();
+  let lastResizeAt = 0;
+
+  for (const col of leafCols) {
+    const colEl = document.createElement("col");
+    colEl.dataset.dgCol = col.key;
+    const w = saved[col.key] ?? col.width;
+    if (w) colEl.style.width = `${w}px`;
+    colgroup.append(colEl);
+    colMap.set(col.key, colEl);
+  }
+  const existingCg = tableEl.querySelector(":scope > colgroup");
+  if (existingCg) existingCg.replaceWith(colgroup);
+  else tableEl.prepend(colgroup);
+
+  for (const col of leafCols) {
+    const th = col.th;
+    if (!th) continue;
+    th.dataset.dgCol = col.key;
+    if (col.resizable === false) continue;
+    th.classList.add("dg-th-resizable");
+    if (th.querySelector(".dg-col-resizer")) continue;
+    const handle = node("span", undefined, "dg-col-resizer");
+    handle.setAttribute("aria-hidden", "true");
+    handle.title = "Потяните, чтобы изменить ширину. Двойной клик — сбросить.";
+    handle.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      lastResizeAt = Date.now();
+      const cur = loadDgWidths(tableId);
+      delete cur[col.key];
+      saveDgWidths(tableId, cur);
+      const c = colMap.get(col.key);
+      if (c) c.style.width = col.width ? `${col.width}px` : "";
+    });
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startW = Math.max(DG_MIN_WIDTH, Math.round(th.getBoundingClientRect().width));
+      let curW = startW;
+      handle.classList.add("is-active");
+      tableEl.classList.add("is-resizing");
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      const onMove = (me) => {
+        curW = Math.min(DG_MAX_WIDTH, Math.max(DG_MIN_WIDTH, Math.round(startW + (me.clientX - startX))));
+        const c = colMap.get(col.key);
+        if (c) c.style.width = `${curW}px`;
+      };
+      const finish = () => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", finish);
+        handle.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        handle.classList.remove("is-active");
+        tableEl.classList.remove("is-resizing");
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        try { handle.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+        lastResizeAt = Date.now();
+        const stored = loadDgWidths(tableId);
+        stored[col.key] = curW;
+        saveDgWidths(tableId, stored);
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", finish);
+      handle.addEventListener("pointercancel", finish);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+    });
+    th.append(handle);
+  }
+
+  attachTableColumnWidthControls({
+    tableEl,
+    columns: leafCols,
+    colMap,
+    loadWidths: () => loadDgWidths(tableId),
+    saveWidths: (map) => saveDgWidths(tableId, map),
+    minWidth: DG_MIN_WIDTH,
+    maxWidth: DG_MAX_WIDTH,
+    title,
+    getLastResizeAt: () => lastResizeAt,
+  });
+}
+
 function dgStorageKey(tableId) {
   const userId = window.aggregatorAuthState?.user?.id || "default";
   return `${DG_WIDTHS_PREFIX}.${tableId}.${userId}`;
@@ -684,6 +1185,7 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
   const colMap = new Map();
   let activeSortKey = options.sortKey || "";
   let activeSortDir = options.sortDirection === "asc" ? "asc" : "desc";
+  let lastResizeAt = 0;
   const sortControls = new Map();
   for (const col of columns) {
     const colEl = document.createElement("col");
@@ -834,6 +1336,7 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
           document.body.style.cursor = "";
           document.body.style.userSelect = "";
           try { handle.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+          lastResizeAt = Date.now();
           const stored = loadDgWidths(tableId);
           stored[col.key] = curW;
           saveDgWidths(tableId, stored);
@@ -861,6 +1364,19 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
     }
   }
   if (sortControls.size) setSort(activeSortKey, activeSortDir);
+
+  attachTableColumnWidthControls({
+    tableEl,
+    columns,
+    colMap,
+    loadWidths: () => loadDgWidths(tableId),
+    saveWidths: (map) => saveDgWidths(tableId, map),
+    minWidth: DG_MIN_WIDTH,
+    maxWidth: DG_MAX_WIDTH,
+    onAfterChange: () => syncTableMinWidth(),
+    title: options.widthDialogTitle || "Ширина столбцов",
+    getLastResizeAt: () => lastResizeAt,
+  });
 
   const tbody = tableEl.createTBody();
   return { tableEl, tbody, syncOptionalCols, setSort };

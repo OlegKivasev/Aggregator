@@ -907,17 +907,43 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
       await page.screenshot({ path: join(screenshotDir, "08a-desktop-work-order-picker-open-1440.png") });
     }
     await page.keyboard.press("Escape");
-    await form.locator('#repair-order-goods [data-order-row-remove="true"]').first().click();
-    // Single click selects row (1C standard); double click on Наименование cell opens clean UI Kit picker
+    // PC UI Kit: no right-edge × delete buttons; right-clicking directly on the new row's input opens UI Kit menu with "Удалить строку"
+    assert.equal(await form.locator('#repair-order-goods [data-order-row-remove="true"]').count(), 0, "PC table must not render × delete buttons on rows");
+    await form.locator('#repair-order-goods tr.order-inline-row.is-new input[data-order-row-search="goods"]').first().click({ button: "right" });
+    const newRowCtx = form.locator(".dg-ctx-menu:not([hidden])");
+    await newRowCtx.waitFor({ state: "visible" });
+    await newRowCtx.getByRole("menuitem", { name: /Удалить строку/ }).click();
+    assert.equal(await form.locator("#repair-order-goods tr.order-inline-row.is-new").count(), 0, "Right-click 'Удалить строку' must remove newly added draft row");
+    // PC UI Kit: clicking a column header in Товары opens column width adjustment dialog
+    await form.locator('#repair-order-goods thead th[data-col-key="article"]').click();
+    const widthsDlg = page.locator("dialog.dg-col-widths-dialog[open]");
+    await widthsDlg.waitFor({ state: "visible" });
+    const artWidthInput = widthsDlg.locator('input[data-dg-width-col="article"]');
+    await artWidthInput.fill("185");
+    await widthsDlg.locator('[data-dg-widths-apply="true"]').click();
+    assert.equal(await widthsDlg.count(), 0);
+    const appliedArtWidth = await form.locator('#repair-order-goods col[data-col-key="article"]').evaluate((c) => c.style.width);
+    assert.equal(appliedArtWidth, "185px", "Column width dialog must apply and persist custom column width");
+    // Reset column widths via dialog "По умолчанию" so dense default layout is restored
+    await form.locator('#repair-order-goods thead th[data-col-key="article"]').click();
+    await widthsDlg.waitFor({ state: "visible" });
+    await widthsDlg.locator('[data-dg-widths-reset-all="true"]').click();
+    await widthsDlg.locator('[data-dg-widths-apply="true"]').click();
+    assert.equal(await widthsDlg.count(), 0);
+    const resetArtWidth = await form.locator('#repair-order-goods col[data-col-key="article"]').evaluate((c) => c.style.width);
+    assert.equal(resetArtWidth, "", "Resetting column widths must clear custom width");
+    // Single click selects row (1C standard) without "Выбрано позиций" text; double click on Наименование cell opens clean UI Kit picker
     const firstNameCell = form.locator('#repair-order-goods tbody tr.order-committed-row th[data-dg-edit-cell="name"]').first();
     await firstNameCell.click();
     assert.equal(await firstNameCell.locator("input.dg-cell-input--name").count(), 0, "Single click selects row and must not open inline editor");
+    assert.equal(await form.locator(".order-committed-bulk-bar__count").count(), 0, "PC UI Kit must not display 'Выбрано позиций' count label");
     await firstNameCell.dblclick();
     const editNameInput = firstNameCell.locator("input.dg-cell-input--name");
     await editNameInput.waitFor({ state: "visible" });
     const editNameDrop = firstNameCell.locator(".order-inline-search-dropdown:not([hidden])");
     await editNameDrop.waitFor({ state: "visible" });
     await editNameDrop.locator('[data-dg-picker-create-product="true"]').waitFor({ state: "visible" });
+    await editNameDrop.locator('[data-order-temporary="true"]').waitFor({ state: "visible" });
     const editNameGeom = await editNameInput.evaluate((inp) => {
       const ir = inp.getBoundingClientRect();
       const dr = inp.closest(".order-inline-search-wrap")?.querySelector(".order-inline-search-dropdown")?.getBoundingClientRect();
@@ -947,12 +973,16 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await firstQtyCell.dblclick();
     const qtyInlineInput = firstQtyCell.locator("input.dg-cell-input--inline");
     await qtyInlineInput.waitFor({ state: "visible" });
+    const qtyInputStyle = await qtyInlineInput.evaluate((inp) => {
+      const cs = getComputedStyle(inp);
+      return { borderTopWidth: cs.borderTopWidth, borderRadius: cs.borderRadius };
+    });
+    assert.equal(qtyInputStyle.borderTopWidth, "0px", "Inline numeric cell editor must be borderless (no box-in-box)");
+    assert.equal(qtyInputStyle.borderRadius, "0px", "Inline numeric cell editor must have 0px border-radius");
     await qtyInlineInput.fill("3");
     await qtyInlineInput.press("Enter");
     assert.equal((await firstQtyCell.textContent()).trim(), "3");
     assert.equal(await firstQtyCell.locator("input").count(), 0, "Committed cell returns to clean text after Enter");
-    const firstRevertBtn = form.locator("#repair-order-goods tbody tr.order-committed-row [data-order-committed-revert]").first();
-    assert.equal(await firstRevertBtn.isVisible(), true, "Revert button appears when row is edited");
     const firstPriceCell = form.locator('#repair-order-goods tbody tr.order-committed-row td[data-dg-edit-cell="price"]').first();
     const origPriceText = (await firstPriceCell.textContent()).trim();
     await firstPriceCell.dblclick();
@@ -961,8 +991,9 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await priceInlineInput.fill("9999");
     await priceInlineInput.press("Escape");
     assert.equal((await firstPriceCell.textContent()).trim(), origPriceText, "Escape reverts cell value");
-    await firstRevertBtn.click();
-    assert.equal((await firstQtyCell.textContent()).trim(), origQtyText, "Revert restores original quantity");
+    await firstQtyCell.click({ button: "right" });
+    await form.locator(".dg-ctx-menu:not([hidden])").getByRole("menuitem", { name: /Отменить правки строки/ }).click();
+    assert.equal((await firstQtyCell.textContent()).trim(), origQtyText, "Context menu revert restores original quantity");
 
     const orderGeom = await page.evaluate(() => {
       const dlg = document.querySelector("dialog.repair-order.repair-order--workspace-tab[open]");
@@ -1021,9 +1052,11 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(committedTempStyle.bg, "rgb(237, 230, 255)", "Committed temporary row in З-Н must match 1C purple bg");
     assert.equal(committedTempStyle.color, "rgb(76, 45, 120)", "Committed temporary row in З-Н must match 1C purple text");
     // Toggling «Не учитывать» suppresses temporary purple highlight just like 1C
+    const tempRowKey = await committedTempRow.getAttribute("data-committed-row-key");
     await committedTempRow.locator('input[aria-label="Не учитывать"]').click();
     assert.equal(await form.locator("#repair-order-goods tbody tr.order-committed-row.is-temporary").count(), 0, "Checking Не учитывать must suppress temporary purple highlight");
-    await form.locator("#repair-order-goods tbody tr.order-committed-row [data-order-committed-revert]:not([hidden])").first().click();
+    await form.locator(`#repair-order-goods tbody tr.order-committed-row[data-committed-row-key="${tempRowKey}"]`).click({ button: "right" });
+    await form.locator(".dg-ctx-menu:not([hidden])").getByRole("menuitem", { name: /Отменить правки строки/ }).click();
     assert.equal(await form.locator("#repair-order-goods tbody tr.order-committed-row.is-temporary").count(), 1, "Reverting restores temporary purple highlight");
     // Verify temporary highlight also works for З-П (Заказ покупателя) — both committed and newly added temporary rows
     await form.locator(".dg-ro-toolbar").getByText("← К списку").click();
@@ -1048,7 +1081,8 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     if (screenshotDir) {
       await page.screenshot({ path: join(screenshotDir, "08d-desktop-zp-temporary-1440.png") });
     }
-    await zpForm.locator('#repair-order-goods [data-order-row-remove="true"]').first().click();
+    await zpForm.locator("#repair-order-goods tbody tr.order-inline-row.is-new").first().click({ button: "right" });
+    await zpForm.locator(".dg-ctx-menu:not([hidden])").getByRole("menuitem", { name: /Удалить строку/ }).click();
     await zpForm.locator(".dg-ro-toolbar .dg-btn--icon-only").last().click();
     await form.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
 

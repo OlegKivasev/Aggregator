@@ -347,10 +347,12 @@ test("Приходные накладные, создание заказов и 
     });
     assert.deepEqual(receiptToolbarCheck.heights, [30, 30, 30], "Receipt table toolbar buttons must share uniform 30px height");
     assert.equal(receiptToolbarCheck.actionsLeftOfSearch, true, "Add/Copy/Paste buttons must sit on the left side of the table");
-    // + Добавить товар inserts inline picker row inside table
+    // + Добавить товар inserts inline picker row inside table; no × button — delete via ПКМ even inside input
     await form.getByRole("button", { name: "+ Добавить товар" }).click();
     await form.locator(".dg-inline-add-row input").waitFor();
-    await form.locator(".dg-inline-add-row .dg-row-remove").click();
+    assert.equal(await form.locator(".dg-row-remove").count(), 0, "PC receipt table must not render × delete buttons");
+    await form.locator(".dg-inline-add-row input").click({ button: "right" });
+    await form.locator(".dg-ctx-menu:not([hidden])").getByRole("menuitem", { name: /Удалить строку/ }).click();
     assert.equal(await form.locator(".dg-inline-add-row").count(), 0);
     // Empty "Услуги (0)" tab is hidden until user clicks "+ Добавить услугу"
     assert.equal(await form.locator(".dg-tab", { hasText: "Услуги" }).count(), 0);
@@ -364,8 +366,9 @@ test("Приходные накладные, создание заказов и 
     assert.equal(await form.locator(".dg-clip-badge").textContent(), "1");
     await form.getByRole("button", { name: "Вставить строки" }).click();
     assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 2);
-    // Remove pasted row so count is back to 1 before saving
-    await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).locator(".dg-row-remove").click();
+    // Remove pasted row via ПКМ so count is back to 1 before saving
+    await form.locator(".dg-table--editor tbody tr[data-dg-row]").nth(1).click({ button: "right" });
+    await form.locator(".dg-ctx-menu:not([hidden])").getByRole("menuitem", { name: /Удалить/ }).click();
     assert.equal(await form.locator(".dg-table--editor tbody tr[data-dg-row]").count(), 1);
     await form.getByText("Записать", { exact: true }).click();
     await form.getByText("Записано в 1С").waitFor();

@@ -680,7 +680,8 @@ export function createRepairsPcJournal({
       tr.classList.toggle("is-selected", sel);
       tr.setAttribute("aria-selected", String(sel));
     }
-    selMeta.textContent = selectedIds.size > 0 ? `Выделено: ${selectedIds.size}` : "";
+    selMeta.textContent = "";
+    selMeta.hidden = true;
     const mode = getMode?.() === "archive" ? "archive" : "active";
     if (mode !== "archive") {
       const primaryId = lastSelectedId && selectedIds.has(lastSelectedId)

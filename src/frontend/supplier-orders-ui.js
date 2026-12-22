@@ -865,12 +865,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       tr.classList.toggle("is-selected", sel);
       tr.setAttribute("aria-selected", String(sel));
     }
-    if (selectedIds.size > 0) {
-      selChip.hidden = false;
-      selCountText.textContent = `Выделено: ${selectedIds.size}`;
-    } else {
-      selChip.hidden = true;
-    }
+    selChip.hidden = true;
   }
 
   function clearSelection() {

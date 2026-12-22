@@ -10,6 +10,7 @@ import {
   node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
   postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
+  attachManualTableColumnResizers,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createMoreMenuButton, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableToolbar, createTableSectionTabs,
@@ -19,7 +20,7 @@ import {
   attachPcListKeyboardNav,
   attachPcCellEditTrigger,
   triggerPcCellEdit,
-} from "./onec-ui-kit.js?v=dg-kit-16";
+} from "./onec-ui-kit.js?v=dg-kit-17";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -1790,12 +1791,7 @@ export function bootstrapReceipts(section) {
       tr.classList.toggle("is-selected", selectedIds.has(id));
       tr.setAttribute("aria-selected", String(selectedIds.has(id)));
     }
-    if (selectedIds.size > 0) {
-      selChip.hidden = false;
-      selCountText.textContent = `Выделено: ${selectedIds.size}`;
-    } else {
-      selChip.hidden = true;
-    }
+    selChip.hidden = true;
   }
 
   function clearSelection() {
@@ -3456,18 +3452,20 @@ export function bootstrapReceipts(section) {
       const thead = document.createElement("thead");
       const r1 = document.createElement("tr");
       const r2 = showStock ? document.createElement("tr") : null;
-      const addTh = (label, cls, widthPx) => {
+      const leafCols = [];
+      const addTh = (key, label, cls, widthPx, resizable = true) => {
         const th = node("th", label, cls);
         if (showStock) th.rowSpan = 2;
         if (widthPx) th.style.width = `${widthPx}px`;
         r1.append(th);
+        leafCols.push({ th, key, label, width: widthPx, resizable });
       };
-      addTh("№", "dg-ed-index dg-align-center", 40);
-      addTh("Наименование", "dg-ed-name dg-ed-col-name");
-      addTh("Артикул", "dg-ed-article", 148);
-      addTh("Кол-во", "dg-ed-num dg-align-right", 80);
-      addTh("Цена", "dg-ed-num dg-align-right", 96);
-      if (showDiscount) addTh("Скидка, %", "dg-ed-num dg-align-right", 82);
+      addTh("index", "№", "dg-ed-index dg-align-center", 40, false);
+      addTh("name", "Наименование", "dg-ed-name dg-ed-col-name");
+      addTh("article", "Артикул", "dg-ed-article", 148);
+      addTh("quantity", "Кол-во", "dg-ed-num dg-align-right", 80);
+      addTh("price", "Цена", "dg-ed-num dg-align-right", 96);
+      if (showDiscount) addTh("discount", "Скидка, %", "dg-ed-num dg-align-right", 82);
       if (showStock) {
         const thStock = node("th", "Остаток", "dg-ed-stock-group");
         thStock.colSpan = 2;
@@ -3479,19 +3477,28 @@ export function bootstrapReceipts(section) {
         thZ.style.width = "44px";
         thZ.title = "Свободный остаток взаимозаменяемых товаров с учётом заказов";
         r2.append(thO, thZ);
+        leafCols.push(
+          { th: thO, key: "stockO", label: "Остаток (О)", width: 44 },
+          { th: thZ, key: "stockZ", label: "Остаток (З)", width: 44 },
+        );
       }
-      addTh("Сумма", "dg-ed-sum dg-align-right", 104);
+      addTh("sum", "Сумма", "dg-ed-sum dg-align-right", 104);
       if (showVatCols) {
-        addTh("% НДС", "dg-ed-vat-rate dg-align-center", 92);
-        addTh("Сумма НДС", "dg-ed-sum dg-align-right", 96);
-        addTh("Всего", "dg-ed-sum dg-align-right", 104);
+        addTh("vatRate", "% НДС", "dg-ed-vat-rate dg-align-center", 92);
+        addTh("vatSum", "Сумма НДС", "dg-ed-sum dg-align-right", 96);
+        addTh("total", "Всего", "dg-ed-sum dg-align-right", 104);
       }
-      if (showBuyer) addTh("Контрагент заказа покупателя", "dg-ed-buyer", 210);
-      if (model.editable) addTh("", "dg-ed-act dg-align-center", 36);
+      if (showBuyer) addTh("buyer", "Контрагент заказа покупателя", "dg-ed-buyer", 210);
       thead.append(r1);
       if (r2) thead.append(r2);
       const body = document.createElement("tbody");
       t.append(thead, body);
+      attachManualTableColumnResizers(
+        t,
+        service ? "receipt-editor-services" : "receipt-editor-goods",
+        leafCols,
+        { title: service ? "Ширина столбцов: Услуги" : "Ширина столбцов: Товары" },
+      );
 
       editorRowMap = new Map();
       const frag = document.createDocumentFragment();
@@ -3559,14 +3566,17 @@ export function bootstrapReceipts(section) {
           dBuyer.className = "dg-ed-buyer";
           dBuyer.append(node("span", "—", "dg-empty-cell"));
         }
-        const dAct = draftTr.insertCell();
-        dAct.className = "dg-ed-act dg-align-center";
-        const cancelAdd = node("button", "×", "dg-row-remove");
-        cancelAdd.type = "button";
-        cancelAdd.title = "Отменить добавление";
-        cancelAdd.setAttribute("aria-label", "Отменить добавление");
-        cancelAdd.onclick = () => { addingInlineRow = false; paintEditorTable(); };
-        dAct.append(cancelAdd);
+        draftTr.addEventListener("contextmenu", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          rowCtxCtrl.open(event, [{
+            label: "Удалить строку",
+            icon: ICONS.trash,
+            kbd: "Del",
+            danger: true,
+            run: () => { addingInlineRow = false; paintEditorTable(); },
+          }]);
+        });
         frag.append(draftTr);
       }
 
@@ -4026,16 +4036,6 @@ export function bootstrapReceipts(section) {
           }
         }
 
-        if (model.editable) {
-          const remove = node("button", "×", "dg-row-remove");
-          remove.type = "button";
-          remove.title = "Удалить строку";
-          remove.setAttribute("aria-label", "Удалить " + row.name);
-          remove.onclick = () => { model.rows.splice(model.rows.indexOf(row), 1); markDirty(); renderRows(); };
-          const cAct = tr.insertCell();
-          cAct.className = "dg-ed-act dg-align-center";
-          cAct.append(remove);
-        }
         frag.append(tr);
       });
       body.append(frag);
@@ -4740,11 +4740,7 @@ export function bootstrapReceipts(section) {
       for (const [id, tr] of relRowById) {
         tr.classList.toggle("is-selected", relSelected.has(id));
       }
-      if (relSelected.size > 0) {
-        selHint.textContent = `Выделено документов: ${relSelected.size} · ПКМ для действий, Del — пометка на удаление`;
-      } else {
-        selHint.textContent = "ПКМ — провести / отменить / пометить на удаление · двойной клик — открыть";
-      }
+      selHint.textContent = "ПКМ — провести / отменить / пометить на удаление · двойной клик — открыть";
     };
 
     const openRelItem = (it) => {
@@ -5406,6 +5402,12 @@ export function bootstrapReceipts(section) {
     let priceRowMap = new Map();
     let selectedPriceRowRef = null;
     let activePriceCell = null;
+    const priceRowCtx = createContextMenu();
+    form.append(priceRowCtx.el);
+    const onPriceDocPointerDown = (ev) => {
+      if (priceRowCtx.isOpen() && !priceRowCtx.el.contains(ev.target)) priceRowCtx.close();
+    };
+    document.addEventListener("pointerdown", onPriceDocPointerDown, true);
     const closeActivePriceCell = (commit = true) => {
       if (!activePriceCell) return;
       const ed = activePriceCell;
@@ -5499,15 +5501,17 @@ export function bootstrapReceipts(section) {
       const r1 = document.createElement("tr");
       const r2 = document.createElement("tr");
 
-      const addFixedTh = (label, cls, w) => {
+      const priceLeafCols = [];
+      const addFixedTh = (key, label, cls, w, resizable = true) => {
         const th = node("th", label, cls);
         th.rowSpan = 2;
         if (w) th.style.width = `${w}px`;
         r1.append(th);
+        priceLeafCols.push({ th, key, label, width: w, resizable });
       };
-      addFixedTh("№", "dg-ed-index dg-align-center", 40);
-      addFixedTh("Номенклатура", "dg-ed-name dg-price-col-name");
-      addFixedTh("Артикул", "dg-ed-article", 136);
+      addFixedTh("index", "№", "dg-ed-index dg-align-center", 40, false);
+      addFixedTh("name", "Номенклатура", "dg-ed-name dg-price-col-name");
+      addFixedTh("article", "Артикул", "dg-ed-article", 136);
 
       for (const pt of visiblePriceTypes) {
         const thGroup = node("th", pt.name, `dg-price-th-group${pt.isPurchase ? " is-purchase" : ""}`);
@@ -5521,8 +5525,12 @@ export function bootstrapReceipts(section) {
         const thNew = node("th", "Цена новая", `dg-price-th-sub dg-align-right${pt.isPurchase ? " is-purchase" : ""}`);
         thNew.style.width = "92px";
         r2.append(thOld, thPct, thNew);
+        priceLeafCols.push(
+          { th: thOld, key: `${pt.id}_old`, label: `${pt.name} — Старая`, width: 76 },
+          { th: thPct, key: `${pt.id}_pct`, label: `${pt.name} — % изм.`, width: 66 },
+          { th: thNew, key: `${pt.id}_new`, label: `${pt.name} — Цена новая`, width: 92 },
+        );
       }
-      if (model.editable) addFixedTh("", "dg-ed-act", 36);
       thead.append(r1, r2);
 
       const body = document.createElement("tbody");
@@ -5546,6 +5554,47 @@ export function bootstrapReceipts(section) {
             selectedPriceRowRef = row;
           }
           syncPriceRowSelection();
+        });
+        tr.addEventListener("contextmenu", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (!selectedPriceRows.has(row)) {
+            selectedPriceRows.clear();
+            selectedPriceRows.add(row);
+            selectedPriceRowRef = row;
+            syncPriceRowSelection();
+          }
+          const items = [];
+          if (row.productId) {
+            items.push({
+              label: "Карточка товара",
+              icon: ICONS.externalLink,
+              run: () => {
+                const btn = productCardButton({ id: row.productId, name: row.name, article: row.article || "" }, catalogueUrl({ id: row.productId }));
+                btn.click();
+              },
+            });
+          }
+          if (model.editable) {
+            if (items.length) items.push({ divider: true });
+            items.push({
+              label: "Удалить строку",
+              icon: ICONS.trash,
+              kbd: "Del",
+              danger: true,
+              run: () => {
+                const toDelete = selectedPriceRows.size ? [...selectedPriceRows] : [row];
+                for (const item of toDelete) {
+                  const pos = model.rows.indexOf(item);
+                  if (pos >= 0) model.rows.splice(pos, 1);
+                }
+                selectedPriceRows.clear();
+                markDirty();
+                paintPriceTable();
+              },
+            });
+          }
+          if (items.length) priceRowCtx.open(ev, items);
         });
 
         const cIdx = tr.insertCell();
@@ -5760,25 +5809,13 @@ export function bootstrapReceipts(section) {
           }
         }
 
-        if (model.editable) {
-          const remove = node("button", "×", "dg-row-remove");
-          remove.type = "button";
-          remove.title = "Удалить товар из установки цен";
-          remove.setAttribute("aria-label", "Удалить " + row.name);
-          remove.onclick = () => {
-            model.rows.splice(model.rows.indexOf(row), 1);
-            markDirty();
-            paintPriceTable();
-          };
-          const cAct = tr.insertCell();
-          cAct.className = "dg-ed-act dg-align-center";
-          cAct.append(remove);
-        }
-
         frag.append(tr);
       });
       body.append(frag);
       table.append(thead, body);
+      attachManualTableColumnResizers(table, "price-setting-editor", priceLeafCols, {
+        title: "Ширина столбцов: Установка цен",
+      });
       if (!visible.length) {
         viewport.replaceChildren(table, node("div", "Нет товаров для установки цен.", "dg-empty-table"));
       } else {

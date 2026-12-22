@@ -1,3 +1,5 @@
+import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-17";
+
 const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
 const MIN_COL_WIDTH = 44;
 const MAX_COL_WIDTH = 900;
@@ -72,6 +74,7 @@ export function attachRepairOrderColumnResizers(table, columns) {
   table.classList.toggle("has-custom-col-widths", hasSavedForTable);
 
   const headerCells = [...table.querySelectorAll(":scope > thead > tr > th")];
+  let lastResizeAt = 0;
   headerCells.forEach((th, index) => {
     const col = columns[index];
     if (!col || col.key === "actions") return;
@@ -87,6 +90,7 @@ export function attachRepairOrderColumnResizers(table, columns) {
     handle.addEventListener("dblclick", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      lastResizeAt = Date.now();
       const current = loadRepairOrderColumnWidths();
       delete current[col.key];
       saveRepairOrderColumnWidths(current);
@@ -150,6 +154,7 @@ export function attachRepairOrderColumnResizers(table, columns) {
         } catch {
           // Ignore.
         }
+        lastResizeAt = Date.now();
         const stored = loadRepairOrderColumnWidths();
         stored[col.key] = currentWidth;
         saveRepairOrderColumnWidths(stored);
@@ -163,5 +168,27 @@ export function attachRepairOrderColumnResizers(table, columns) {
     });
 
     th.append(handle);
+  });
+
+  attachTableColumnWidthControls({
+    tableEl: table,
+    columns: columns.filter((c) => c && c.key !== "actions").map((c) => ({
+      key: c.key,
+      label: c.label || c.key,
+      resizable: true,
+    })),
+    colMap: colElements,
+    loadWidths: loadRepairOrderColumnWidths,
+    saveWidths: saveRepairOrderColumnWidths,
+    minWidth: MIN_COL_WIDTH,
+    maxWidth: MAX_COL_WIDTH,
+    onAfterChange: (widthMap) => {
+      const stillHasAny = columns.some((c) => Boolean(widthMap?.[c.key]));
+      table.classList.toggle("has-custom-col-widths", stillHasAny);
+    },
+    title: table.getAttribute("aria-label")
+      ? `Ширина столбцов: ${table.getAttribute("aria-label")}`
+      : "Ширина столбцов",
+    getLastResizeAt: () => lastResizeAt,
   });
 }
