@@ -1,4 +1,28 @@
 const MAX_FILTER_SIDE = 960;
+const MAX_UPSCALE_SIDE = 1360;
+
+/**
+ * Smooth bicubic upscaling (~1.5x) for small/dense thermal-printer barcodes.
+ * Increases narrow bar width from ~2px to ~3.5-4.5px so ZXing's integer run-length
+ * binarizer achieves much lower quantization error on small auto-parts stickers.
+ */
+export function upscaleForScan(sourceCanvas, targetCanvas, targetCtx, factor = 1.5) {
+  const sw = sourceCanvas.width;
+  const sh = sourceCanvas.height;
+  if (sw <= 1 || sh <= 1) return false;
+  const maxSide = Math.max(sw, sh);
+  const clampedFactor = maxSide * factor > MAX_UPSCALE_SIDE ? MAX_UPSCALE_SIDE / maxSide : factor;
+  if (clampedFactor <= 1.05) return false;
+  const w = Math.max(2, Math.round(sw * clampedFactor));
+  const h = Math.max(2, Math.round(sh * clampedFactor));
+  if (targetCanvas.width !== w) targetCanvas.width = w;
+  if (targetCanvas.height !== h) targetCanvas.height = h;
+  targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+  targetCtx.imageSmoothingEnabled = true;
+  targetCtx.imageSmoothingQuality = "high";
+  targetCtx.drawImage(sourceCanvas, 0, 0, sw, sh, 0, 0, w, h);
+  return true;
+}
 
 const NATIVE_FORMATS = [
   "ean_13",

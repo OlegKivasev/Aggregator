@@ -3,7 +3,8 @@ import {
   adaptiveLocalThreshold,
   enhanceContrastAndSharpen,
   getNativeBarcodeDetector,
-} from "./barcode-filters.js?v=flow-scan-3";
+  upscaleForScan,
+} from "./barcode-filters.js?v=flow-scan-4";
 
 let decoderModule;
 
@@ -93,7 +94,7 @@ export function decodeCanvasWithFilters(canvas, decode, {
   rotatedDrawing,
   filterCanvas,
   filterDrawing,
-  filterMode = "both", // "contrast" | "adaptive" | "both"
+  filterMode = "all", // "upscale" | "contrast" | "adaptive" | "all"
 } = {}) {
   try {
     return decodeCanvasWithRotation(canvas, decode, rotatedCanvas, rotatedDrawing);
@@ -101,11 +102,13 @@ export function decodeCanvasWithFilters(canvas, decode, {
     if (!isRetryableScanError(rawError) || !filterCanvas || !filterDrawing || canvas.width <= 1 || canvas.height <= 1) {
       throw rawError;
     }
-    const passes = filterMode === "contrast"
-      ? [enhanceContrastAndSharpen]
-      : filterMode === "adaptive"
-        ? [adaptiveLocalThreshold]
-        : [enhanceContrastAndSharpen, adaptiveLocalThreshold];
+    const passes = filterMode === "upscale"
+      ? [upscaleForScan]
+      : filterMode === "contrast"
+        ? [enhanceContrastAndSharpen]
+        : filterMode === "adaptive"
+          ? [adaptiveLocalThreshold]
+          : [upscaleForScan, enhanceContrastAndSharpen, adaptiveLocalThreshold];
 
     let lastError = rawError;
     for (const applyFilter of passes) {
@@ -178,9 +181,12 @@ const restrictReaderToViewfinder = (reader, video, viewfinder, { isPaused, nativ
         });
     }
 
-    // Alternate contrast+sharpen (faded/blurry) and adaptive local threshold (glare/shadows)
-    // across frames so each scan tick stays fast while covering all warehouse lighting conditions.
-    const filterMode = (frameTick++ & 1) === 0 ? "contrast" : "adaptive";
+    // Rotate through 3 complementary enhancement passes across frames:
+    // 0: 1.5x bicubic upscale (small dense thermal-printer labels)
+    // 1: contrast stretch + sharpen (faded / slightly blurry labels)
+    // 2: adaptive local threshold (flashlight glare / uneven shadows)
+    const FILTER_MODES = ["upscale", "contrast", "adaptive"];
+    const filterMode = FILTER_MODES[frameTick++ % FILTER_MODES.length];
     return decodeCanvasWithFilters(canvas, decode, {
       rotatedCanvas,
       rotatedDrawing,
