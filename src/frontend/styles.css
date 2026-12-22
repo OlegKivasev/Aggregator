@@ -1165,11 +1165,12 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .nomenclature-camera-back:hover { background: #0009; }
 .nomenclature-camera-torch[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: #fff; }
 .nomenclature-camera-torch:disabled { opacity: .45; cursor: default; }
-.nomenclature-viewfinder { position: absolute; z-index: 1; top: 50%; left: 50%; width: min(84%, 640px); height: clamp(120px, 24dvh, 240px); max-height: 40%; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 18px; box-shadow: 0 0 0 100vmax #0006; pointer-events: none; }
+.nomenclature-viewfinder { position: absolute; z-index: 1; top: 50%; left: 50%; width: min(84%, 560px); height: clamp(220px, 38dvh, 340px); max-height: 46%; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 18px; box-shadow: 0 0 0 100vmax #0006; pointer-events: none; }
 .nomenclature-camera-footer { position: absolute; z-index: 2; inset: auto 0 0; display: grid; gap: 12px; padding: 40px max(24px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); background: linear-gradient(transparent, #000b); text-align: center; pointer-events: none; }
 .nomenclature-camera-footer p { margin: 0; color: #fff; font-size: 16px; line-height: 1.5; }
 #nomenclature-camera-feedback { color: #ffffffc4; font-size: 13px; }
 @media (max-height: 480px) {
+  .nomenclature-viewfinder { height: clamp(120px, 42dvh, 200px); }
   .nomenclature-camera-header { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: 12px; }
   .nomenclature-camera-footer { gap: 4px; padding-top: 12px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .nomenclature-camera-footer p { font-size: 13px; }

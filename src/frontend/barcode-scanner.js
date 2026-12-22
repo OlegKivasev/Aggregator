@@ -49,17 +49,38 @@ const stopControls = (controls) => {
   try { void Promise.resolve(controls?.stop()).catch(() => {}); } catch { /* Tracks are also stopped directly. */ }
 };
 
+const RETRYABLE_SCAN_ERRORS = new Set(["NotFoundException", "ChecksumException", "FormatException"]);
+
+export function decodeCanvasWithRotation(canvas, decode, rotatedCanvas, rotatedDrawing) {
+  try {
+    return decode(canvas);
+  } catch (error) {
+    const kind = error?.getKind?.() || error?.name || "";
+    if (!RETRYABLE_SCAN_ERRORS.has(kind) || !rotatedCanvas || !rotatedDrawing || canvas.width <= 1 || canvas.height <= 1) {
+      throw error;
+    }
+    // @zxing/browser 0.2.1 HTMLCanvasElementLuminanceSource.rotate() swaps pixel buffer
+    // dimensions without updating LuminanceSource width/height, breaking vertical 1D barcodes
+    // on rectangular frames. Rotating the canvas explicitly gives ZXing exact swapped dimensions.
+    if (rotatedCanvas.width !== canvas.height) rotatedCanvas.width = canvas.height;
+    if (rotatedCanvas.height !== canvas.width) rotatedCanvas.height = canvas.width;
+    rotatedDrawing.setTransform(1, 0, 0, 1, 0, 0);
+    rotatedDrawing.translate(rotatedCanvas.width, 0);
+    rotatedDrawing.rotate(Math.PI / 2);
+    rotatedDrawing.drawImage(canvas, 0, 0);
+    return decode(rotatedCanvas);
+  }
+}
+
 const restrictReaderToViewfinder = (reader, video, viewfinder, isPaused) => {
   const canvas = document.createElement("canvas");
   const drawing = canvas.getContext("2d", { willReadFrequently: true });
   if (!drawing) throw new Error("Scanner canvas is unavailable");
+  const rotatedCanvas = document.createElement("canvas");
+  const rotatedDrawing = rotatedCanvas.getContext("2d", { willReadFrequently: true });
   const decode = reader.decodeFromCanvas.bind(reader);
   reader.decodeFromCanvas = () => {
-    if (isPaused?.()) {
-      const notFound = new Error("Scanner paused");
-      notFound.getKind = () => "NotFoundException";
-      throw notFound;
-    }
+    if (isPaused?.()) return undefined;
     const frame = viewfinder.getBoundingClientRect();
     const style = getComputedStyle(viewfinder);
     const left = parseFloat(style.borderLeftWidth) || 0;
@@ -81,7 +102,7 @@ const restrictReaderToViewfinder = (reader, video, viewfinder, isPaused) => {
       drawing.fillStyle = "white";
       drawing.fillRect(0, 0, canvas.width, canvas.height);
     }
-    return decode(canvas);
+    return decodeCanvasWithRotation(canvas, decode, rotatedCanvas, rotatedDrawing);
   };
 };
 

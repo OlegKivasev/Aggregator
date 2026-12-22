@@ -361,6 +361,73 @@ test("Continuous mobile brand & category flow works on phone (390x844), tablet (
       return getComputedStyle(btn).display === "none";
     });
     assert.equal(desktopHidden, true, "Mobile flow button must be hidden on desktop workspace");
+
+    // === 4. Vertical (90° and 270°) 1D EAN-13 barcode decoding on rectangular canvas ===
+    const verticalDecode = await dPage.evaluate(async () => {
+      await new Promise((resolveScript, rejectScript) => {
+        const s = document.createElement("script");
+        s.src = "/vendor/zxing-browser.min.js?v=0.2.1";
+        s.onload = () => resolveScript();
+        s.onerror = () => rejectScript(new Error("ZXing load failed"));
+        document.head.append(s);
+      });
+      const { decodeCanvasWithRotation } = await import("/barcode-scanner.js?v=flow-scan-2");
+      const reader = new window.ZXingBrowser.BrowserMultiFormatReader(new Map([[3, true]]));
+
+      // EAN-13 bit pattern for "4607001770015" (valid checksum)
+      const L = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+      const G = ["0100111", "0110011", "0011011", "0100001", "0011101", "0111001", "0000101", "0010001", "0001001", "0010111"];
+      const R = ["1110010", "1100110", "1101100", "1000010", "1011100", "1001110", "1010000", "1000100", "1001000", "1110100"];
+      const PARITY = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
+      const code = "4607001770015";
+      const parity = PARITY[Number(code[0])];
+      let bits = "101";
+      for (let i = 1; i <= 6; i++) bits += (parity[i - 1] === "L" ? L : G)[Number(code[i])];
+      bits += "01010";
+      for (let i = 7; i <= 12; i++) bits += R[Number(code[i])];
+      bits += "101";
+
+      const makeBarcodeCanvas = (angleDeg) => {
+        const horiz = document.createElement("canvas");
+        const moduleW = 3;
+        const quiet = 24;
+        horiz.width = bits.length * moduleW + quiet * 2;
+        horiz.height = 120;
+        const hctx = horiz.getContext("2d");
+        hctx.fillStyle = "#fff";
+        hctx.fillRect(0, 0, horiz.width, horiz.height);
+        hctx.fillStyle = "#000";
+        for (let i = 0; i < bits.length; i++) {
+          if (bits[i] === "1") hctx.fillRect(quiet + i * moduleW, 12, moduleW, 96);
+        }
+
+        // Place onto a rectangular 520x380 frame rotated by angleDeg
+        const frame = document.createElement("canvas");
+        frame.width = 520;
+        frame.height = 380;
+        const fctx = frame.getContext("2d");
+        fctx.fillStyle = "#fff";
+        fctx.fillRect(0, 0, frame.width, frame.height);
+        fctx.translate(frame.width / 2, frame.height / 2);
+        fctx.rotate((angleDeg * Math.PI) / 180);
+        fctx.drawImage(horiz, -horiz.width / 2, -horiz.height / 2);
+        return frame;
+      };
+
+      const rotCanvas = document.createElement("canvas");
+      const rotCtx = rotCanvas.getContext("2d", { willReadFrequently: true });
+      const decode = reader.decodeFromCanvas.bind(reader);
+
+      return {
+        deg0: decodeCanvasWithRotation(makeBarcodeCanvas(0), decode, rotCanvas, rotCtx).getText(),
+        deg90: decodeCanvasWithRotation(makeBarcodeCanvas(90), decode, rotCanvas, rotCtx).getText(),
+        deg270: decodeCanvasWithRotation(makeBarcodeCanvas(270), decode, rotCanvas, rotCtx).getText(),
+      };
+    });
+    assert.equal(verticalDecode.deg0, "4607001770015", "Horizontal EAN-13 must decode");
+    assert.equal(verticalDecode.deg90, "4607001770015", "Vertical 90° EAN-13 must decode on rectangular frame");
+    assert.equal(verticalDecode.deg270, "4607001770015", "Vertical 270° EAN-13 must decode on rectangular frame");
+
     await desktopCtx.close();
   } finally {
     await browser.close();
