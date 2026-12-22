@@ -98,7 +98,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
       ...header.slice(1),
       ...(purchasing
         ? ["supplierOrderId", "supplierOrderStateId", "productId", "serviceId"]
-        : ["responsibleId", "kindId", "cashboxId", "bankAccountId", "cashFlowItemId", "customerOrderId"]),
+        : ["responsibleId", "kindId", "cashboxId", "bankAccountId", "cashFlowItemId", "customerOrderId", "productId", "serviceId"]),
     ];
     if (!allowedFields.includes(field)) fail();
     return { operation, field, query: str(d.query, 100), purchasing, barcode: flag(d.barcode ?? false),
@@ -300,7 +300,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
         if (raw === undefined || raw === null) return [];
         return entries(raw, 500).map((entry) => {
           const r = objectFields(entry, ["productId", "quantity", "price", "performerId"]);
-          const performerId = optId(r.performerId);
+          const performerId = optId(r.performerId ?? "");
           return {
             productId: parseUuid(r.productId),
             quantity: num(r.quantity, 0.001, 1e6),
@@ -313,7 +313,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
         ...common,
         workOrder: flag(d.workOrder),
         responsibleId: parseUuid(d.responsibleId),
-        kindId: optId(d.kindId),
+        kindId: optId(d.kindId ?? ""),
         mechanic: str(d.mechanic, 100),
         phone: str(d.phone, 50),
         ...(d.mileage !== undefined && d.mileage !== null && d.mileage !== "" ? { mileage: num(d.mileage, 0, 1e8) } : {}),

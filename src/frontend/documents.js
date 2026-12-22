@@ -146,10 +146,12 @@ export function stateButton(documentId, workOrder, archive, onSuccess, isBusy = 
 }
 
 // Справочник читается при обращении к полю. Текст сам по себе не является ссылкой 1С.
-function picker({ purchasing, model, key, required = false, onSelect, placeholder, barcode = false, onPicked, onCreateCustomer }) {
+function picker({ purchasing, model, key, lookupField = key, required = false, onSelect, placeholder, barcode = false, onPicked, onCreateCustomer }) {
   const wrap = node("div", undefined, "doc-picker");
   const list = node("div", undefined, "doc-choices");
   const name = key.slice(0, -2);
+  const isCatalogPicker = lookupField === "productId" || lookupField === "serviceId";
+  const isProductLookup = lookupField === "productId";
   let timer, pending;
   const syncRequired = () => {
     if (required && !onSelect) wrap.classList.toggle("dg-required-empty", !model[key]);
@@ -201,16 +203,16 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
     const controller = new AbortController();
     pending = controller;
     list.textContent = "Поиск…";
-    if (key === "productId") {
+    if (isCatalogPicker) {
       positionFloatingDropdown(list, el, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
     }
     try {
       const typedQuery = el.value.trim();
-      const { items } = await api(purchasing, { operation: "lookup", field: key, partyId: model.partyId || "",
+      const { items } = await api(purchasing, { operation: "lookup", field: lookupField, partyId: model.partyId || "",
         query: model[key] ? "" : typedQuery, date: model.date || localDate(), barcode: scan }, controller.signal);
       if (controller.signal.aborted || !wrap.isConnected) return;
       if (scan && items.length === 1) { choose(items[0]); return; }
-      const ordered = key === "productId"
+      const ordered = isProductLookup
         ? [...items].sort((a, b) => {
           const aIn = typeof a?.stock === "number" && a.stock > 0 ? 0 : 1;
           const bIn = typeof b?.stock === "number" && b.stock > 0 ? 0 : 1;
@@ -218,7 +220,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
         })
         : items;
       const rendered = ordered.map(item => {
-        if (key === "productId" && typeof item.stock === "number") {
+        if (isProductLookup && typeof item.stock === "number") {
           const btn = node("button", undefined, "btn dg-picker-option");
           btn.type = "button";
           const main = node("span", undefined, "dg-picker-option__main");
@@ -236,7 +238,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
         return button([item.name, item.article].filter(Boolean).join(" · "), () => choose(item));
       });
       if (!rendered.length) rendered.push(node("div", "Ничего не найдено", "dg-picker-empty"));
-      if (key === "productId") {
+      if (isProductLookup) {
         const createAction = createPickerCreateProductAction({
           query: typedQuery,
           trigger: el,
@@ -255,7 +257,7 @@ function picker({ purchasing, model, key, required = false, onSelect, placeholde
         rendered.push(createBtn);
       }
       list.replaceChildren(...rendered);
-      if (key === "productId") {
+      if (isCatalogPicker) {
         positionFloatingDropdown(list, el, { minWidth: 380, maxWidth: 580, preferredMaxHeight: 320 });
       }
     } catch (error) { if (!controller.signal.aborted) list.textContent = error.message; }
@@ -885,6 +887,7 @@ export function createOrder(workOrder, onCreated) {
           purchasing: false,
           model: rowObj,
           key: "productId",
+          lookupField: activeLinesTab === "works" ? "serviceId" : "productId",
           required: true,
           placeholder: activeLinesTab === "works" ? "Найти работу в 1С" : "Найти товар в 1С",
           onPicked: (item) => {

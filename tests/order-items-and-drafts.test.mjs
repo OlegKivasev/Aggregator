@@ -790,6 +790,22 @@ test("Документы версии 38: права, выбор состоян�
       return res.json();
     };
     assert.equal((await exchange(create, { documentId })).documentId, documentId);
+    await exchange({
+      ...create,
+      goods: [{ productId: randomUUID(), quantity: 2, price: 1500 }],
+      works: [{ productId: randomUUID(), quantity: 1, price: 800 }],
+      post: true,
+    }, { documentId });
+    const prodLookup = await exchange(
+      { operation: "lookup", field: "productId", partyId: "", query: "фильтр", date: header.date, barcode: false },
+      { items: [{ id: randomUUID(), name: "Фильтр масляный", article: "OC90", stock: 3 }] },
+    );
+    assert.equal(prodLookup.items.length, 1);
+    const svcLookup = await exchange(
+      { operation: "lookup", field: "serviceId", partyId: "", query: "замена", date: header.date, barcode: false },
+      { items: [{ id: randomUUID(), name: "Замена масла", article: "" }] },
+    );
+    assert.equal(svcLookup.items.length, 1);
     await exchange({ ...create, workOrder: false }, { documentId });
     await exchange(status, { documentId, version: "v1", items: [{ id: stateId, name: "На согласовании" }] });
     await exchange({ ...status, operation: "setState", stateId, version: "v1" }, { documentId, state: "На согласовании", completed: false });
