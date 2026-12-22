@@ -49,12 +49,17 @@ const stopControls = (controls) => {
   try { void Promise.resolve(controls?.stop()).catch(() => {}); } catch { /* Tracks are also stopped directly. */ }
 };
 
-const restrictReaderToViewfinder = (reader, video, viewfinder) => {
+const restrictReaderToViewfinder = (reader, video, viewfinder, isPaused) => {
   const canvas = document.createElement("canvas");
   const drawing = canvas.getContext("2d", { willReadFrequently: true });
   if (!drawing) throw new Error("Scanner canvas is unavailable");
   const decode = reader.decodeFromCanvas.bind(reader);
   reader.decodeFromCanvas = () => {
+    if (isPaused?.()) {
+      const notFound = new Error("Scanner paused");
+      notFound.getKind = () => "NotFoundException";
+      throw notFound;
+    }
     const frame = viewfinder.getBoundingClientRect();
     const style = getComputedStyle(viewfinder);
     const left = parseFloat(style.borderLeftWidth) || 0;
@@ -108,8 +113,12 @@ function getController() {
   const torchButton = document.querySelector("#nomenclature-torch");
   const stage = preview?.querySelector(".nomenclature-camera-stage");
   const viewfinder = preview?.querySelector(".nomenclature-viewfinder");
+  const cameraTitle = document.querySelector("#nomenclature-camera-title");
+  const cameraHint = document.querySelector("#nomenclature-camera-hint");
   const cameraFeedback = document.querySelector("#nomenclature-camera-feedback");
   let video = document.querySelector("#nomenclature-video");
+  const defaultTitle = cameraTitle?.textContent ?? "Сканирование";
+  const defaultHintHtml = cameraHint?.innerHTML ?? "";
 
   if (!preview || !stopButton || !torchButton || !stage || !viewfinder || !cameraFeedback || !video) {
     return {
@@ -126,10 +135,29 @@ function getController() {
   let stream;
   let controls;
   let cameraMode = false;
+  let continuousMode = false;
+  let paused = false;
+  let wakeLock = null;
   let torchEnabled = false;
   let torchChanging = false;
   let orientationSession;
   let session = null;
+
+  const acquireWakeLock = async () => {
+    try {
+      if (navigator.wakeLock?.request) {
+        wakeLock = await navigator.wakeLock.request("screen");
+      }
+    } catch { /* Wake Lock may be unavailable or denied. */ }
+  };
+
+  const releaseWakeLock = () => {
+    const lock = wakeLock;
+    wakeLock = null;
+    if (lock) {
+      try { void lock.release().catch(() => {}); } catch { /* Ignore */ }
+    }
+  };
 
   const leaveScannerFullscreen = () => {
     if (document.fullscreenElement === stage) void document.exitFullscreen().catch(() => {});
@@ -195,16 +223,23 @@ function getController() {
     controls = undefined;
     stopTracks(stream);
     stream = undefined;
+    releaseWakeLock();
     torchEnabled = false;
     torchChanging = false;
     paintTorch(false);
     video.pause();
     video.srcObject = null;
     session = null;
+    paused = false;
+    continuousMode = false;
+    preview.classList.remove("is-continuous", "is-paused");
+    if (cameraTitle) cameraTitle.textContent = defaultTitle;
+    if (cameraHint) cameraHint.innerHTML = defaultHintHtml;
     setBusy(false, activeSession);
     cameraMode = false;
     if (preview.open) preview.close();
     cameraFeedback.textContent = "";
+    activeSession?.onStop?.();
     if (returnFocus && focusTarget?.isConnected) focusTarget.focus({ preventScroll: true });
   };
 
@@ -250,9 +285,38 @@ function getController() {
     }
     stop();
     session = options;
+    continuousMode = Boolean(options.continuous);
+    paused = false;
+    preview.classList.toggle("is-continuous", continuousMode);
+    preview.classList.remove("is-paused");
+    if (cameraTitle && options.title) cameraTitle.textContent = options.title;
+    if (cameraHint && typeof options.hint === "string") cameraHint.textContent = options.hint;
     options.onBeforeStart?.();
     setBusy(true, session);
     const attempt = generation;
+    const handle = {
+      stage,
+      preview,
+      isPaused: () => paused,
+      pause: () => {
+        if (!current(attempt)) return;
+        paused = true;
+        preview.classList.add("is-paused");
+      },
+      resume: () => {
+        if (!current(attempt)) return;
+        paused = false;
+        preview.classList.remove("is-paused");
+      },
+      setFeedback: (msg, tone = "notice") => {
+        if (!current(attempt)) return;
+        setFeedback(msg, tone);
+      },
+      stop: () => {
+        if (attempt === generation) cancel();
+      },
+    };
+    options.onOpen?.(handle);
     // Late cleanup from a cancelled camera startup must not detach a newer stream.
     const cameraVideo = video.cloneNode();
     video.replaceWith(cameraVideo);
@@ -263,8 +327,17 @@ function getController() {
     cameraVideo.autoplay = true;
     cameraMode = true;
     preview.showModal();
-    void lockOrientation();
+    if (continuousMode) {
+      void acquireWakeLock();
+    } else {
+      void lockOrientation();
+    }
     stopButton.focus({ preventScroll: true });
+    if (options.skipCamera) {
+      setFeedback("Режим без камеры активен.");
+      options.onReady?.(handle);
+      return;
+    }
     setFeedback("Запускаем камеру. Разрешите доступ, если браузер его запросит.");
     try {
       const acquired = await navigator.mediaDevices.getUserMedia({
@@ -296,19 +369,25 @@ function getController() {
       setFeedback("Камера включена. Подготавливаем сканирование…");
       const reader = await createReader();
       if (!current(attempt)) return;
-      restrictReaderToViewfinder(reader, cameraVideo, viewfinder);
+      restrictReaderToViewfinder(reader, cameraVideo, viewfinder, () => paused);
       const started = await reader.decodeFromStream(acquired, cameraVideo, (result, error, scannerControls) => {
         if (!current(attempt)) {
           stopControls(scannerControls);
           return;
         }
+        if (paused) return;
         if (result) {
-          stopControls(scannerControls);
           const activeSession = session;
           const text = result.getText();
-          stop();
-          activeSession?.onResult?.(text);
+          if (continuousMode) {
+            activeSession?.onResult?.(text, handle);
+          } else {
+            stopControls(scannerControls);
+            stop();
+            activeSession?.onResult?.(text);
+          }
         } else if (error && !["NotFoundException", "ChecksumException", "FormatException"].includes(error.getKind?.())) {
+          if (continuousMode) return;
           stopControls(scannerControls);
           const activeSession = session;
           stop();
@@ -320,12 +399,22 @@ function getController() {
         return;
       }
       controls = started;
-      setFeedback("Наведите камеру на код и держите телефон неподвижно до распознавания.");
+      setFeedback(
+        continuousMode
+          ? "Наведите камеру на штрихкод — камера останется включённой."
+          : "Наведите камеру на код и держите телефон неподвижно до распознавания.",
+      );
       paintTorch(typeof started.switchTorch === "function");
       await changeTorch(true, attempt, started);
+      if (current(attempt)) options.onReady?.(handle);
     } catch (error) {
       if (!current(attempt)) return;
       const activeSession = session;
+      if (continuousMode && activeSession?.allowManualOnCameraError) {
+        setFeedback(`${cameraErrorMessage(error)} Можно ввести штрихкод вручную.`, "error");
+        activeSession?.onCameraError?.(error, handle);
+        return;
+      }
       stop();
       activeSession?.onFeedback?.(cameraErrorMessage(error), "error");
     }

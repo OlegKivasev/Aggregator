@@ -1,8 +1,9 @@
-import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-1";
+import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=flow-scan-1";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { consumeProductCardHidScan, isProductCardHidScanArmed, isProductCardIdleDialog } from "./product-card.js?v=dw-2";
 import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=hid-scan-1";
 import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=dw-split-7";
+import { bootstrapNomenclatureBrandFlow } from "./nomenclature-brand-flow.js?v=flow-scan-1";
 
 export function bootstrapNomenclature({ productPricing } = {}) {
   const lookup = bootstrapNomenclatureLookup();
@@ -16,6 +17,9 @@ export function bootstrapNomenclature({ productPricing } = {}) {
   const code = document.querySelector("#nomenclature-code");
   const copyButton = document.querySelector("#nomenclature-copy");
   let active = false;
+  const brandFlow = bootstrapNomenclatureBrandFlow({
+    isSectionActive: () => active && !section.hidden,
+  });
 
   const setFeedback = (message, tone = "notice") => {
     feedback.textContent = message;
@@ -23,6 +27,10 @@ export function bootstrapNomenclature({ productPricing } = {}) {
   };
 
   const handleScannedBarcode = (barcode) => {
+    if (brandFlow.isOpen()) {
+      brandFlow.handleBarcode(barcode);
+      return;
+    }
     if (consumeProductCardHidScan(barcode)) return;
     code.value = barcode;
     resultPanel.hidden = false;
@@ -31,9 +39,9 @@ export function bootstrapNomenclature({ productPricing } = {}) {
   };
 
   const hidScanner = createHidBarcodeScanner({
-    isActive: () => (active && !section.hidden) || isProductCardHidScanArmed(),
+    isActive: () => (active && !section.hidden) || isProductCardHidScanArmed() || brandFlow.isOpen(),
     searchInput,
-    canScanWhenDialogOpen: (dialogEl) => isProductCardIdleDialog(dialogEl),
+    canScanWhenDialogOpen: (dialogEl) => isProductCardIdleDialog(dialogEl) || (brandFlow.isOpen() && dialogEl?.id === "nomenclature-preview"),
     onCancelSearchInput: (previousValue) => stock.restoreSearchAfterScan(previousValue),
     onScan: handleScannedBarcode,
   });
@@ -84,6 +92,7 @@ export function bootstrapNomenclature({ productPricing } = {}) {
       stock.setActive(null);
       lookup.clear();
       stock.clear();
+      brandFlow.close();
       cancelBarcodeScanner();
       code.value = "";
       resultPanel.hidden = true;
@@ -96,7 +105,10 @@ export function bootstrapNomenclature({ productPricing } = {}) {
       if (!active) hidScanner.reset();
       lookup.setActive(active ? name : null);
       stock.setActive(active ? name : null);
-      if (!active) cancelBarcodeScanner();
+      if (!active) {
+        brandFlow.close();
+        cancelBarcodeScanner();
+      }
     },
   };
 }
