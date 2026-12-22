@@ -34,7 +34,7 @@ export function formatShortFio(raw) {
 
 // --- Shared Cross-Document Clipboard (Receipts <-> Work Orders <-> Customer Orders) ---
 export const SHARED_CLIPBOARD_KEY = "aggregator_order_clipboard_v1";
-export const SHARED_CLIPBOARD_TTL_MS = 30 * 60 * 1000; // 30 minutes
+export const SHARED_CLIPBOARD_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 export function readSharedClipboard() {
   try {
