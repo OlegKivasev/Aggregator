@@ -2085,8 +2085,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         onExecute: (actionId) => {
           if (actionId === "assignPerformer" && batchPerfId && view.batchCheckedGoods.size > 0) {
             editor.assignPerformerToCommittedKeys("goods", data.goods, [...view.batchCheckedGoods], batchPerfId, batchPerfName);
-            view.batchEditGoods = false;
-            view.batchCheckedGoods.clear();
             paintBody(view);
           }
         },

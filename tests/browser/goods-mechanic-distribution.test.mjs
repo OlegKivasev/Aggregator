@@ -442,7 +442,9 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
     await bulkPerfInput.fill("Сидоров");
     await page.locator(".order-performer-combo__option", { hasText: "Сидоров Моторист" }).first().click();
     await batchBar.locator('[data-dg-batch-execute="true"]').click();
-    assert.equal(await batchBar.count(), 0, "Executing batch action closes batch mode");
+    assert.equal(await batchBar.isVisible(), true, "Executing batch action keeps batch mode open until user closes it");
+    await batchBar.locator('[data-dg-batch-cancel="true"]').click();
+    assert.equal(await batchBar.count(), 0, "Clicking Отмена closes batch mode");
     await page.click("[data-order-pc-save='post']");
     await page.waitForFunction(
       () => document.querySelector("[data-order-pc-save='post']")?.disabled,
