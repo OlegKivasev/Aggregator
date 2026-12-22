@@ -12,6 +12,26 @@ export const qtyFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 
 export const pctFmt = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
 export const amount = (value) => Math.round(value * 100) / 100;
 
+/**
+ * Compact Russian FIO formatter for PC UI Kit tables:
+ * "Захаров Павел Анатольевич" -> "Захаров П.А."
+ * "Петров Алексей" -> "Петров А."
+ * "Администратор" -> "Администратор"
+ */
+export function formatShortFio(raw) {
+  const text = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!text) return "";
+  const parts = text.split(" ");
+  if (parts.length < 2) return text;
+  const surname = parts[0];
+  const initials = parts.slice(1, 3)
+    .map((p) => p.replace(/\.+$/, ""))
+    .filter(Boolean)
+    .map((p) => `${p[0].toLocaleUpperCase("ru-RU")}.`)
+    .join("");
+  return initials ? `${surname} ${initials}` : text;
+}
+
 // --- Shared Cross-Document Clipboard (Receipts <-> Work Orders <-> Customer Orders) ---
 export const SHARED_CLIPBOARD_KEY = "aggregator_order_clipboard_v1";
 

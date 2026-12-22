@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-17";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-18";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-2";
@@ -35,7 +35,8 @@ import {
   applyDocumentLockState,
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-18";
+  formatShortFio,
+} from "./onec-ui-kit.js?v=dg-kit-19";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -74,11 +75,20 @@ function formatAddedAt(iso) {
 
 function sellerWithDate(row) {
   const seller = row.seller || "";
+  const shortSeller = formatShortFio(seller);
   const added = formatAddedAt(row.addedAt);
   if (!seller && !added) return "";
-  if (!added) return seller;
+  if (!added) {
+    const span = element("span", shortSeller, "repair-order-seller-name");
+    if (seller && shortSeller !== seller) span.title = seller;
+    return span;
+  }
   const stack = element("div", undefined, "repair-order-seller-stack");
-  if (seller) stack.append(element("span", seller, "repair-order-seller-name"));
+  if (seller) {
+    const nameEl = element("span", shortSeller, "repair-order-seller-name");
+    if (shortSeller !== seller) nameEl.title = seller;
+    stack.append(nameEl);
+  }
   stack.append(element("span", added, "repair-order-added-at"));
   return stack;
 }
@@ -1832,7 +1842,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       ...(!isOrder && showGoodsCol("performer") ? [{
         key: "performer",
         label: "Механик",
-        value: (row) => row.performer || "",
+        value: (row) => (pcMode ? formatShortFio(row.performer) : (row.performer || "")),
         className: "repair-order-performer-col",
         showOnMobile: (row) => Boolean(row.performer) || Boolean(data.requireGoodsPerformer && editor?.isGoodsRowRequiringPerformer?.(row)),
       }] : []),
@@ -2117,7 +2127,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-numeric dg-ro-line-col",
       }] : []),
       { key: "name", label: "Наименование", value: (row) => row.name },
-      { key: "performer", label: "Исполнитель", value: (row) => row.performer, className: "repair-order-performer-col" },
+      { key: "performer", label: "Исполнитель", value: (row) => (pcMode ? formatShortFio(row.performer) : row.performer), className: "repair-order-performer-col" },
       { key: "price", label: "Цена", value: (row) => tableMoney.format(row.price), className: "repair-order-numeric repair-order-price" },
       ...(hasHours ? [{
         key: "hours",

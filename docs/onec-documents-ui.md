@@ -27,7 +27,7 @@
 
 | Задача | Экспорт из `onec-ui-kit.js` | CSS-классы из `documents.css` |
 |---|---|---|
-| Форматирование чисел, сумм, процентов, дат | `money`, `qtyFmt`, `pctFmt`, `amount`, `localDate`, `localDay`, `monthStartDay`, `formatShortDate`, `formatLedgerDate` | `font-variant-numeric: tabular-nums` |
+| Форматирование чисел, сумм, процентов, дат и ФИО | `money`, `qtyFmt`, `pctFmt`, `amount`, `localDate`, `localDay`, `monthStartDay`, `formatShortDate`, `formatLedgerDate`, `formatShortFio` | `font-variant-numeric: tabular-nums` (в таблицах Механик/Исполнитель/Продавец выводятся как «Фамилия И.О.», полное ФИО в `title`) |
 | Иконки и статусы документа | `svgIcon`, `ICONS`, `BOX_ICON_PATHS`, `DOC_ICON_PATHS`, `WRENCH_ICON_PATHS`, `postedStatusIcon(posted, deletionMark)`, `receiptStatusIcon(status)`, `paymentStatusIcon(status, customTitle)`, `inventoryDeviationIcon(status)` | `.dg-icon`, `.dg-status-icon`, `.dg-receipt-status`, `.dg-payment-status`, `.dg-inv-dev-icon` |
 | Звуковое оповещение ошибки сканера | `playScanErrorSound()` | — |
 | Предупреждение об одновременном открытии документа (неблокирующее) | `acquireDocumentLock({ documentType, documentId, getEditing, onOthersChanged })`, `createDocumentLockBanner({ others, documentLabel, onRetry })`, `applyDocumentLockState(containerEl, hasWarning)` | `.dg-doc-lock-host`, `.dg-doc-lock-banner`, `.dg-doc-lock-banner__pill` |

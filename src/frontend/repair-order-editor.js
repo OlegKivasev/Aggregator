@@ -5,7 +5,8 @@ import {
   createPickerCreateProductAction,
   attachPcCellEditTrigger,
   triggerPcCellEdit,
-} from "./onec-ui-kit.js?v=dg-kit-16";
+  formatShortFio,
+} from "./onec-ui-kit.js?v=dg-kit-19";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -2201,22 +2202,26 @@ export function createOrderEditorController({
         } else if (col.key === "performer") {
           if (pcInline) {
             if (row.editingSearch) {
-              tr.append(buildCell(col, index, el("span", row.performerName || missingDash, "dg-empty-cell"), { hideEmptyOnMobile: !canEdit }));
+              tr.append(buildCell(col, index, el("span", formatShortFio(row.performerName) || missingDash, "dg-empty-cell"), { hideEmptyOnMobile: !canEdit }));
             } else {
               const paintPerf = () => {
                 if (panelItemType === "goods") {
                   if (row.performerName) {
-                    perfCell.textContent = row.performerName;
+                    perfCell.textContent = formatShortFio(row.performerName);
+                    perfCell.title = row.performerName;
                   } else if (isAdmin && goodsPerformerFeatureEnabled && isGoodsRowRequiringPerformer(row)) {
                     perfCell.replaceChildren(el("span", "Не распределён", "order-performer-unassigned"));
+                    perfCell.removeAttribute("title");
                   } else {
                     perfCell.textContent = missingDash;
+                    perfCell.removeAttribute("title");
                   }
                 } else {
                   const missing = !row.performerName && !row.performerId;
-                  perfCell.textContent = row.performerName || missingDash;
+                  perfCell.textContent = formatShortFio(row.performerName) || missingDash;
                   perfCell.classList.toggle("dg-cell-required", missing);
                   if (missing) perfCell.title = "Укажите исполнителя работы";
+                  else if (row.performerName) perfCell.title = row.performerName;
                   else perfCell.removeAttribute("title");
                 }
               };
@@ -4609,7 +4614,7 @@ export function createOrderEditorController({
         }
       } else if (col.key === "performer") {
         const formatGoodsPerfDisplay = (name, rowLike) => {
-          if (name) return name;
+          if (name) return pcInline ? formatShortFio(name) : name;
           if (goodsPerformerRequired && isGoodsRowRequiringPerformer(rowLike)) {
             return el("span", "Не распределён", "order-performer-unassigned");
           }
@@ -4627,12 +4632,15 @@ export function createOrderEditorController({
               const nodeOrText = formatGoodsPerfDisplay(curName, effRowLike);
               if (typeof nodeOrText === "string") perfCell.textContent = nodeOrText;
               else perfCell.replaceChildren(nodeOrText);
+              if (curName) perfCell.title = curName;
+              else perfCell.removeAttribute("title");
             } else {
               const perfText = curPatch ? (curPatch.performerName || "") : (row.performer || "");
               const missing = !isDeleting && !perfText;
-              perfCell.textContent = curPatch ? (curPatch.performerName || missingDash) : (renderDefaultCellValue(col, row) || missingDash);
+              perfCell.textContent = perfText ? formatShortFio(perfText) : missingDash;
               perfCell.classList.toggle("dg-cell-required", missing);
               if (missing) perfCell.title = "Укажите исполнителя работы";
+              else if (perfText) perfCell.title = perfText;
               else perfCell.removeAttribute("title");
             }
           };

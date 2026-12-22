@@ -22,7 +22,8 @@ import {
   attachPcCellEditTrigger,
   triggerPcCellEdit,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-17";
+  formatShortFio,
+} from "./onec-ui-kit.js?v=dg-kit-19";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -1296,7 +1297,9 @@ export function createOrder(workOrder, onCreated) {
             tdPerf.dataset.dgEditCell = "performer";
             const paintPerf = () => {
               tdPerf.classList.remove("dg-cell-editing");
-              tdPerf.textContent = rowObj.performerName || "—";
+              tdPerf.textContent = rowObj.performerName ? formatShortFio(rowObj.performerName) : "—";
+              if (rowObj.performerName) tdPerf.title = rowObj.performerName;
+              else tdPerf.removeAttribute("title");
             };
             paintPerf();
             attachPcCellEditTrigger(tdPerf, () => {
@@ -1358,7 +1361,9 @@ export function createOrder(workOrder, onCreated) {
             });
             tr.append(tdPerf);
           } else if (col.key === "seller") {
-            tr.append(node("td", currentUserSeller, "repair-order-seller"));
+            const tdSel = node("td", formatShortFio(currentUserSeller) || "—", "repair-order-seller");
+            if (currentUserSeller && currentUserSeller !== "—") tdSel.title = currentUserSeller;
+            tr.append(tdSel);
           }
         }
         paintNums();
