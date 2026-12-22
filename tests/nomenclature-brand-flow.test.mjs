@@ -205,11 +205,20 @@ test("Continuous mobile brand & category flow works on phone (390x844), tablet (
     await page.waitForSelector("#nbf-sheet.is-open");
     await page.waitForSelector(".nbf-product-name");
 
-    // Check product name + auto-matched category
+    // Check product name + auto-matched category in searchable input
     const productName = await page.textContent(".nbf-product-name");
     assert.equal(productName, "Фильтр масляный W712");
-    const selectedCategory = await page.$eval("#nbf-category-select", (el) => el.value);
-    assert.equal(selectedCategory, "cat-filters", "Category must be auto-matched by rule");
+    const selectedCategory = await page.$eval("#nbf-category-input", (el) => el.value);
+    assert.equal(selectedCategory, "Фильтры", "Category input must be auto-filled by rule");
+
+    // Verify typing/searching category works identically to brand
+    await page.fill("#nbf-category-input", "свеч");
+    await page.waitForSelector(".nbf-brand-option");
+    assert.equal(await page.textContent(".nbf-brand-option"), "Свечи");
+    // Restore to Фильтры via search & tap
+    await page.fill("#nbf-category-input", "фильтр");
+    await page.click(".nbf-brand-option");
+    assert.equal(await page.$eval("#nbf-category-input", (el) => el.value), "Фильтры");
 
     // Check layout geometry on 390x844 (zero horizontal overflow, buttons >= 40px, inside viewport)
     const phoneGeometry = await page.evaluate(() => {

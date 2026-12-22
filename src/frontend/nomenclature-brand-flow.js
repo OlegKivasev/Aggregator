@@ -65,6 +65,22 @@ const compactBrandKey = (value) => String(value ?? "")
   .replace(/Ё/g, "Е")
   .replace(/[^0-9A-ZА-Я]/g, "");
 
+function filterCategoriesByQuery(categories, rawQuery) {
+  const list = Array.isArray(categories) ? categories : [];
+  const q = String(rawQuery ?? "").trim().toLowerCase().replace(/ё/g, "е");
+  if (!q) return list.slice(0, 25);
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const starts = [];
+  const contains = [];
+  for (const cat of list) {
+    const norm = String(cat?.name ?? "").toLowerCase().replace(/ё/g, "е");
+    if (!tokens.every((t) => norm.includes(t))) continue;
+    if (norm.startsWith(q)) starts.push(cat);
+    else contains.push(cat);
+  }
+  return [...starts, ...contains].slice(0, 25);
+}
+
 export function formatNameWithBrand(rawName, nextBrand, previousBrand = "", maxLength = 100) {
   const brand = String(nextBrand ?? "").trim();
   const prev = String(previousBrand ?? "").trim();
@@ -559,7 +575,7 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
       catBadge.textContent = selectedCategoryName ? selectedCategoryName : "Без категории";
     };
 
-    // === CATEGORY SECTION (top, so user can tap category first then tap brand to auto-save) ===
+    // === CATEGORY SECTION (1-tap chips + instant search, identical UX to Brand) ===
     const catSection = document.createElement("div");
     catSection.className = "nbf-section";
 
@@ -567,7 +583,7 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     catLabelRow.className = "nbf-section-head";
     const catLabel = document.createElement("label");
     catLabel.className = "nbf-section-label";
-    catLabel.htmlFor = "nbf-category-select";
+    catLabel.htmlFor = "nbf-category-input";
     catLabel.textContent = "Категория";
     const catHint = document.createElement("span");
     catHint.className = "nbf-section-hint";
@@ -575,27 +591,55 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     catLabelRow.append(catLabel, catHint);
     catSection.append(catLabelRow);
 
-    const catSelect = document.createElement("select");
-    catSelect.id = "nbf-category-select";
-    catSelect.className = "mt-select nbf-select";
-
-    const populateCategoryOptions = (list) => {
-      catSelect.replaceChildren(new Option("Без категории", ""));
-      let foundSelected = !selectedCategoryId;
-      for (const cat of list) {
-        if (cat.id === selectedCategoryId) foundSelected = true;
-        catSelect.append(new Option(cat.name, cat.id));
-      }
-      if (selectedCategoryId && !foundSelected) {
-        catSelect.append(new Option(selectedCategoryName || "Текущая категория", selectedCategoryId));
-      }
-      catSelect.value = selectedCategoryId || "";
-    };
-    populateCategoryOptions(categories);
-    catSection.append(catSelect);
-
     const catChipsWrap = document.createElement("div");
     catChipsWrap.className = "mt-chips nbf-chips";
+
+    const catInputRow = document.createElement("div");
+    catInputRow.className = "nbf-brand-input-row";
+
+    const catInput = document.createElement("input");
+    catInput.id = "nbf-category-input";
+    catInput.type = "search";
+    catInput.className = "mt-input";
+    catInput.maxLength = 150;
+    catInput.autocomplete = "off";
+    catInput.placeholder = "Поиск категории…";
+    catInput.value = selectedCategoryName;
+
+    const catClearBtn = document.createElement("button");
+    catClearBtn.type = "button";
+    catClearBtn.className = "mt-btn mt-btn--ghost nbf-brand-clear";
+    catClearBtn.textContent = "×";
+    catClearBtn.title = "Очистить категорию";
+    catClearBtn.setAttribute("aria-label", "Очистить категорию");
+    catClearBtn.hidden = !selectedCategoryId && !selectedCategoryName;
+
+    catInputRow.append(catInput, catClearBtn);
+
+    const catStatus = document.createElement("p");
+    catStatus.className = "nbf-brand-status";
+
+    const catList = document.createElement("div");
+    catList.className = "nbf-brand-list";
+
+    const syncCategoryInput = () => {
+      catInput.value = selectedCategoryName;
+      catClearBtn.hidden = !selectedCategoryId && !selectedCategoryName;
+    };
+
+    const applyCategorySelection = (cat) => {
+      userPickedCategoryManually = true;
+      autoMatchedCategoryName = "";
+      catHint.textContent = "";
+      selectedCategoryId = cat ? cat.id : "";
+      selectedCategoryName = cat ? cat.name : "";
+      syncCategoryInput();
+      catList.replaceChildren();
+      catStatus.textContent = "";
+      syncBadges();
+      paintCategoryChips();
+    };
+
     const paintCategoryChips = () => {
       catChipsWrap.replaceChildren();
       if (!recentCategories.length) {
@@ -608,35 +652,47 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
         chip.type = "button";
         chip.className = "mt-chip" + (item.id === selectedCategoryId ? " is-active" : "");
         chip.textContent = item.name;
-        chip.addEventListener("click", () => {
-          userPickedCategoryManually = true;
-          autoMatchedCategoryName = "";
-          catHint.textContent = "";
-          selectedCategoryId = item.id;
-          selectedCategoryName = item.name;
-          if (![...catSelect.options].some((o) => o.value === item.id)) {
-            catSelect.append(new Option(item.name, item.id));
-          }
-          catSelect.value = item.id;
-          syncBadges();
-          paintCategoryChips();
-        });
+        chip.addEventListener("click", () => applyCategorySelection(item));
         catChipsWrap.append(chip);
       }
     };
-    paintCategoryChips();
-    catSection.append(catChipsWrap);
 
-    catSelect.addEventListener("change", () => {
-      userPickedCategoryManually = true;
-      autoMatchedCategoryName = "";
-      catHint.textContent = "";
-      selectedCategoryId = catSelect.value || "";
-      selectedCategoryName = selectedCategoryId ? (catSelect.selectedOptions[0]?.textContent || "") : "";
-      syncBadges();
-      paintCategoryChips();
+    const renderCategorySearchList = (rawQuery) => {
+      const source = cachedCategories || categories;
+      const items = filterCategoriesByQuery(source, rawQuery);
+      catList.replaceChildren();
+      if (!source.length) {
+        catStatus.textContent = "Загружаем категории из 1С…";
+        return;
+      }
+      catStatus.textContent = items.length ? `Найдено: ${items.length}` : "Категории не найдены";
+      const frag = document.createDocumentFragment();
+      for (const item of items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nbf-brand-option" + (item.id === selectedCategoryId ? " is-selected" : "");
+        btn.textContent = item.name;
+        btn.addEventListener("click", () => applyCategorySelection(item));
+        frag.append(btn);
+      }
+      catList.append(frag);
+    };
+
+    catInput.addEventListener("input", () => {
+      renderCategorySearchList(catInput.value);
+    });
+    catInput.addEventListener("focus", () => {
+      const q = catInput.value.trim();
+      renderCategorySearchList(q === selectedCategoryName ? "" : q);
+    });
+    catClearBtn.addEventListener("click", () => {
+      applyCategorySelection(null);
+      catStatus.textContent = "Категория очищена";
+      catInput.focus();
     });
 
+    paintCategoryChips();
+    catSection.append(catChipsWrap, catInputRow, catStatus, catList);
     sheetBodyEl.append(catSection);
 
     // === BRAND SECTION (1-tap chips + instant search + inline creator) ===
@@ -672,7 +728,7 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
           const found = (cachedCategories || []).find((c) => c.id === matched.categoryId);
           selectedCategoryName = found?.name || matched.categoryName || "";
           autoMatchedCategoryName = selectedCategoryName;
-          populateCategoryOptions(cachedCategories || []);
+          syncCategoryInput();
           catHint.textContent = `Автоподбор: ${selectedCategoryName}`;
           syncBadges();
         }
@@ -815,12 +871,14 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
 
     sheetFooterEl.append(skipBtn, saveBtn);
 
-    // If categories weren't loaded yet, load in background and refresh dropdown
+    // If categories weren't loaded yet, load in background and refresh search list if focused
     if (!cachedCategories) {
       const ctrl = new AbortController();
       void loadCategories(AbortSignal.any([ctrl.signal, AbortSignal.timeout(15_000)]))
-        .then((list) => {
-          if (currentProduct?.id === product.id) populateCategoryOptions(list);
+        .then(() => {
+          if (currentProduct?.id === product.id && document.activeElement === catInput) {
+            renderCategorySearchList(catInput.value);
+          }
         })
         .catch(() => {});
     }
@@ -1109,26 +1167,85 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     });
     sheetBodyEl.append(brandSection);
 
-    // Category selector for stamp
+    // Category selector for stamp (searchable input + recent chips, same UX as brand)
     const catSection = document.createElement("div");
     catSection.className = "nbf-section";
     const catLabel = document.createElement("label");
     catLabel.className = "nbf-section-label";
     catLabel.htmlFor = "nbf-stamp-category";
     catLabel.textContent = "Закрепить категорию (необязательно)";
-    const catSelect = document.createElement("select");
-    catSelect.id = "nbf-stamp-category";
-    catSelect.className = "mt-select nbf-select";
-    catSelect.append(new Option("Не менять категорию", ""));
-    for (const cat of cachedCategories || []) {
-      catSelect.append(new Option(cat.name, cat.id));
-    }
-    catSelect.value = draftCategoryId;
-    catSelect.addEventListener("change", () => {
-      draftCategoryId = catSelect.value || "";
-      draftCategoryName = draftCategoryId ? (catSelect.selectedOptions[0]?.textContent || "") : "";
+
+    const stampCatChips = document.createElement("div");
+    stampCatChips.className = "mt-chips nbf-chips";
+    const paintStampCatChips = () => {
+      stampCatChips.replaceChildren();
+      for (const item of recentCategories) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "mt-chip" + (item.id === draftCategoryId ? " is-active" : "");
+        chip.textContent = item.name;
+        chip.addEventListener("click", () => {
+          draftCategoryId = item.id;
+          draftCategoryName = item.name;
+          catInput.value = item.name;
+          catList.replaceChildren();
+          paintStampCatChips();
+        });
+        stampCatChips.append(chip);
+      }
+      stampCatChips.hidden = recentCategories.length === 0;
+    };
+    paintStampCatChips();
+
+    const catInputRow = document.createElement("div");
+    catInputRow.className = "nbf-brand-input-row";
+    const catInput = document.createElement("input");
+    catInput.id = "nbf-stamp-category";
+    catInput.type = "search";
+    catInput.className = "mt-input";
+    catInput.placeholder = "Поиск категории…";
+    catInput.value = draftCategoryName;
+
+    const catClear = document.createElement("button");
+    catClear.type = "button";
+    catClear.className = "mt-btn mt-btn--ghost nbf-brand-clear";
+    catClear.textContent = "×";
+    catClear.addEventListener("click", () => {
+      draftCategoryId = "";
+      draftCategoryName = "";
+      catInput.value = "";
+      catList.replaceChildren();
+      paintStampCatChips();
     });
-    catSection.append(catLabel, catSelect);
+    catInputRow.append(catInput, catClear);
+
+    const catList = document.createElement("div");
+    catList.className = "nbf-brand-list";
+    const renderStampCatList = (rawQuery) => {
+      const items = filterCategoriesByQuery(cachedCategories || [], rawQuery);
+      catList.replaceChildren();
+      for (const item of items.slice(0, 15)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nbf-brand-option" + (item.id === draftCategoryId ? " is-selected" : "");
+        btn.textContent = item.name;
+        btn.addEventListener("click", () => {
+          draftCategoryId = item.id;
+          draftCategoryName = item.name;
+          catInput.value = item.name;
+          catList.replaceChildren();
+          paintStampCatChips();
+        });
+        catList.append(btn);
+      }
+    };
+    catInput.addEventListener("input", () => renderStampCatList(catInput.value));
+    catInput.addEventListener("focus", () => {
+      const q = catInput.value.trim();
+      renderStampCatList(q === draftCategoryName ? "" : q);
+    });
+
+    catSection.append(catLabel, stampCatChips, catInputRow, catList);
     sheetBodyEl.append(catSection);
 
     // Only-empty-brand checkbox
