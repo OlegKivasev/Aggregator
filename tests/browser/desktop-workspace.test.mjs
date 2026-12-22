@@ -914,24 +914,35 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await newRowCtx.waitFor({ state: "visible" });
     await newRowCtx.getByRole("menuitem", { name: /Удалить строку/ }).click();
     assert.equal(await form.locator("#repair-order-goods tr.order-inline-row.is-new").count(), 0, "Right-click 'Удалить строку' must remove newly added draft row");
-    // PC UI Kit: clicking a column header in Товары opens column width adjustment dialog
+    // PC UI Kit: clicking a column header in Товары opens floating non-blocking column width panel with live table editing + stretch toggle
     await form.locator('#repair-order-goods thead th[data-col-key="article"]').click();
-    const widthsDlg = page.locator("dialog.dg-col-widths-dialog[open]");
-    await widthsDlg.waitFor({ state: "visible" });
-    const artWidthInput = widthsDlg.locator('input[data-dg-width-col="article"]');
+    const widthsPanel = page.locator("aside.dg-col-widths-panel");
+    await widthsPanel.waitFor({ state: "visible" });
+    assert.equal(await form.locator("#repair-order-goods .repair-order-table.dg-table--col-editing").count(), 1, "Target table must enter live column-editing mode");
+    const artStretchChk = widthsPanel.locator('input[data-dg-width-stretch="article"]');
+    assert.equal(await artStretchChk.isChecked(), false, "Fixed column article defaults to stretch=false");
+    const artWidthInput = widthsPanel.locator('input[data-dg-width-col="article"]');
     await artWidthInput.fill("185");
-    await widthsDlg.locator('[data-dg-widths-apply="true"]').click();
-    assert.equal(await widthsDlg.count(), 0);
+    // Live preview updates table immediately before clicking Сохранить
+    const liveArtWidth = await form.locator('#repair-order-goods col[data-col-key="article"]').evaluate((c) => c.style.width);
+    assert.equal(liveArtWidth, "185px", "Live preview must update table column width immediately");
+    await widthsPanel.locator('[data-dg-widths-apply="true"]').click();
+    assert.equal(await widthsPanel.count(), 0);
+    assert.equal(await form.locator("#repair-order-goods .repair-order-table.dg-table--col-editing").count(), 0, "Saving exits dynamic column-editing mode");
     const appliedArtWidth = await form.locator('#repair-order-goods col[data-col-key="article"]').evaluate((c) => c.style.width);
-    assert.equal(appliedArtWidth, "185px", "Column width dialog must apply and persist custom column width");
-    // Reset column widths via dialog "По умолчанию" so dense default layout is restored
+    assert.equal(appliedArtWidth, "185px", "Column width panel must persist custom column width");
+    // Reset column widths via panel "По умолчанию" so dense default layout is restored
     await form.locator('#repair-order-goods thead th[data-col-key="article"]').click();
-    await widthsDlg.waitFor({ state: "visible" });
-    await widthsDlg.locator('[data-dg-widths-reset-all="true"]').click();
-    await widthsDlg.locator('[data-dg-widths-apply="true"]').click();
-    assert.equal(await widthsDlg.count(), 0);
+    await widthsPanel.waitFor({ state: "visible" });
+    await widthsPanel.locator('[data-dg-widths-reset-all="true"]').click();
+    await widthsPanel.locator('[data-dg-widths-apply="true"]').click();
+    assert.equal(await widthsPanel.count(), 0);
     const resetArtWidth = await form.locator('#repair-order-goods col[data-col-key="article"]').evaluate((c) => c.style.width);
     assert.equal(resetArtWidth, "", "Resetting column widths must clear custom width");
+    // PC UI Kit: "Порядок и видимость колонок" lives inside "Ещё" menu to the right of search
+    await form.locator("#repair-order-goods .dg-panel-toolbar__right .dg-more-menu__btn").click();
+    assert.equal(await form.locator("#repair-order-goods .dg-more-menu__list").getByText("Порядок и видимость колонок").isVisible(), true);
+    await page.keyboard.press("Escape");
     // Single click selects row (1C standard) without "Выбрано позиций" text; double click on Наименование cell opens clean UI Kit picker
     const firstNameCell = form.locator('#repair-order-goods tbody tr.order-committed-row th[data-dg-edit-cell="name"]').first();
     await firstNameCell.click();

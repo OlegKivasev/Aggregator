@@ -20,6 +20,7 @@ import {
   attachPcListKeyboardNav,
   attachPcCellEditTrigger,
   triggerPcCellEdit,
+  applyPcRowSelectionClick,
 } from "./onec-ui-kit.js?v=dg-kit-17";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
@@ -785,25 +786,90 @@ export function createOrder(workOrder, onCreated) {
     updateExtraSummary();
     headerWrap.append(primaryGrid, extraBar, extraFields);
 
-    // --- Table Section (Товары / Работы) right below header, matching Новая приходная накладная ---
+    // --- Table Section (Товары / Работы) built 100% on Unified PC UI Kit ---
     const sectionWrap = node("section", undefined, "dg-doc-section");
-    const tabsBar = node("div", undefined, "dg-doc-tabs-bar");
+    const tabsHost = node("div", undefined, "dg-new-order-tabs-host");
     let activeLinesTab = "goods"; // "goods" | "works"
     let lineSearchQuery = "";
+    const selectedRows = new Set();
+    let anchorRow = null;
+    let activeCell = null;
+    const closeActiveCell = (commit = true) => {
+      if (!activeCell) return;
+      const ed = activeCell;
+      activeCell = null;
+      ed.finish(commit);
+    };
 
-    const goodsTabBtn = node("button", "", "dg-doc-tab is-active");
-    goodsTabBtn.type = "button";
-    const worksTabBtn = node("button", "", "dg-doc-tab");
-    worksTabBtn.type = "button";
-    tabsBar.append(goodsTabBtn);
-    if (workOrder) tabsBar.append(worksTabBtn);
+    const rowCtx = createContextMenu();
+    form.append(rowCtx.el);
+    const onOrderDocPointerDown = (e) => {
+      if (rowCtx.isOpen() && !rowCtx.el.contains(e.target)) rowCtx.close();
+    };
+    document.addEventListener("pointerdown", onOrderDocPointerDown, true);
 
-    const tableBar = node("div", undefined, "dg-table-bar");
-    const tableBarLeft = node("div", undefined, "dg-toolbar__left");
-    const tableBarRight = node("div", undefined, "dg-toolbar__right");
-    const addRowBtn = node("button", "+ Добавить товар", "dg-btn dg-btn--primary");
-    addRowBtn.type = "button";
-    tableBarLeft.append(addRowBtn);
+    const addRowBtn = createTableActionButton({
+      label: "Добавить товар",
+      icon: ICONS.plus,
+      variant: "primary",
+      onClick: () => {
+        const list = activeLinesTab === "works" ? model.works : model.goods;
+        const fresh = { productId: "", product: "", article: "", quantity: 1, price: 0, _openPicker: true };
+        list.push(fresh);
+        selectedRows.clear();
+        selectedRows.add(fresh);
+        anchorRow = fresh;
+        renderRows();
+      },
+    });
+
+    const copySelectedOrderRows = () => {
+      const list = activeLinesTab === "works" ? model.works : model.goods;
+      const picked = list.filter((r) => selectedRows.has(r) && (r.productId || r.product));
+      if (!picked.length) return;
+      writeSharedClipboard({
+        itemType: activeLinesTab === "works" ? "work" : "goods",
+        items: picked.map((r) => ({
+          productId: r.productId || "",
+          name: r.product || "",
+          article: r.article || "",
+          quantity: Number(r.quantity) || 1,
+          price: Number(r.price) || 0,
+        })),
+      });
+      syncClipboardButtons();
+    };
+
+    const pasteOrderRows = () => {
+      const clip = readSharedClipboard();
+      if (!clip?.items?.length) return;
+      const list = activeLinesTab === "works" ? model.works : model.goods;
+      for (const it of clip.items) {
+        list.push({
+          productId: it.productId || "",
+          product: it.name || "",
+          article: it.article || "",
+          quantity: Number(it.quantity) || 1,
+          price: Number(it.price) || 0,
+        });
+      }
+      renderRows();
+    };
+
+    const clipButtons = createClipboardButtons({
+      onCopy: copySelectedOrderRows,
+      onPaste: pasteOrderRows,
+    });
+    const syncClipboardButtons = () => {
+      const list = activeLinesTab === "works" ? model.works : model.goods;
+      const selCount = list.filter((r) => selectedRows.has(r)).length;
+      clipButtons.copyBtn.disabled = selCount === 0;
+      clipButtons.setCopyActive(selCount > 0);
+      const clip = readSharedClipboard();
+      const pasteCount = clip?.items?.length || 0;
+      clipButtons.setPasteState({ count: pasteCount, disabled: pasteCount === 0 });
+    };
+
     const lineSearchCtrl = createToolbarSearch({
       id: `dg-new-order-search-${draftOrderSeq}`,
       placeholder: "Поиск по товарам…",
@@ -811,29 +877,29 @@ export function createOrder(workOrder, onCreated) {
       onInput: (val) => { lineSearchQuery = val.trim().toLowerCase(); renderRows(); },
       onClear: () => { lineSearchQuery = ""; renderRows(); },
     });
-    tableBarRight.append(lineSearchCtrl.el);
-    tableBar.append(tableBarLeft, tableBarRight);
+
+    const tableBar = createTableToolbar({
+      left: [addRowBtn, clipButtons.el],
+      right: [lineSearchCtrl.el],
+      className: "dg-ro-panel-toolbar",
+    }).el;
 
     const scroll = node("div", undefined, "dg-scroll dg-doc-scroll");
-    const table = node("table", undefined, "dg-table dg-table--doc");
-    const thead = node("thead");
-    const trHead = node("tr");
-    for (const [label, cls] of [
-      ["№", "dg-col-num"],
-      ["Наименование", ""],
-      ["Артикул", "dg-col-article"],
-      ["Кол-во", "dg-align-right"],
-      ["Цена", "dg-align-right"],
-      ["Сумма", "dg-align-right"],
-      ["", "dg-col-actions"],
-    ]) {
-      const th = node("th", label, cls);
-      trHead.append(th);
-    }
-    thead.append(trHead);
-    const tbody = node("tbody");
-    table.append(thead, tbody);
-    scroll.append(table);
+    const grid = createDataGridTable(
+      workOrder ? "new-work-order-lines" : "new-customer-order-lines",
+      [
+        { key: "idx", label: "№", width: 44, align: "center", resizable: false },
+        { key: "name", label: "Наименование", minWidth: 260, stretch: true },
+        { key: "article", label: "Артикул", width: 148 },
+        { key: "quantity", label: "Кол-во", width: 88, align: "right" },
+        { key: "price", label: "Цена", width: 112, align: "right" },
+        { key: "sum", label: "Сумма", width: 116, align: "right" },
+      ],
+      "dg-table--editor",
+      { widthDialogTitle: workOrder ? "Ширина столбцов: Новый заказ-наряд" : "Ширина столбцов: Новый заказ покупателя" },
+    );
+    const tbody = grid.tbody;
+    scroll.append(grid.tableEl);
 
     const footer = node("footer", undefined, "dg-footer");
     const footerLeft = node("div", undefined, "dg-footer__left");
@@ -845,123 +911,276 @@ export function createOrder(workOrder, onCreated) {
     footer.append(footerLeft, footerRight);
 
     const calcSum = (arr) => arr.reduce((acc, r) => acc + amount((Number(r.quantity) || 0) * (Number(r.price) || 0)), 0);
+    const paintTabs = () => {
+      const gSum = calcSum(model.goods);
+      const wSum = calcSum(model.works);
+      const tabSpecs = [
+        {
+          id: "goods",
+          label: `Товары (${model.goods.length})`,
+          icon: BOX_ICON_PATHS,
+          sumText: `${money.format(gSum)} ₽`,
+          active: activeLinesTab === "goods",
+          onClick: () => { activeLinesTab = "goods"; selectedRows.clear(); renderRows(); },
+        },
+      ];
+      if (workOrder) {
+        tabSpecs.push({
+          id: "works",
+          label: `Работы (${model.works.length})`,
+          icon: WRENCH_ICON_PATHS,
+          sumText: `${money.format(wSum)} ₽`,
+          active: activeLinesTab === "works",
+          onClick: () => { activeLinesTab = "works"; selectedRows.clear(); renderRows(); },
+        });
+      }
+      tabsHost.replaceChildren(createTableSectionTabs(tabSpecs).el);
+    };
     const syncTotals = () => {
       const gSum = calcSum(model.goods);
       const wSum = calcSum(model.works);
-      goodsTabBtn.textContent = `Товары (${model.goods.length})  ${money.format(gSum)} ₽`;
-      worksTabBtn.textContent = `Работы (${model.works.length})  ${money.format(wSum)} ₽`;
+      paintTabs();
       footerCount.textContent = `Позиций: ${model.goods.length + model.works.length}`;
       footerTotal.textContent = `Всего: ${money.format(gSum + wSum)} ₽`;
+      syncClipboardButtons();
     };
 
-    const renderRows = ({ focusLast = false } = {}) => {
+    const deleteOrderRows = (targets) => {
       const list = activeLinesTab === "works" ? model.works : model.goods;
-      goodsTabBtn.classList.toggle("is-active", activeLinesTab === "goods");
-      worksTabBtn.classList.toggle("is-active", activeLinesTab === "works");
-      addRowBtn.textContent = activeLinesTab === "works" ? "+ Добавить работу" : "+ Добавить товар";
+      closeActiveCell(false);
+      for (const r of targets) {
+        const pos = list.indexOf(r);
+        if (pos >= 0) list.splice(pos, 1);
+        selectedRows.delete(r);
+      }
+      renderRows();
+    };
+
+    const rowMap = new Map();
+    const syncSelDom = () => {
+      for (const [trEl, r] of rowMap) {
+        trEl.classList.toggle("is-selected", selectedRows.has(r));
+      }
+      syncClipboardButtons();
+    };
+
+    const renderRows = () => {
+      closeActiveCell(true);
+      const list = activeLinesTab === "works" ? model.works : model.goods;
+      const addLabelSpan = addRowBtn.querySelector(".dg-btn__label");
+      if (addLabelSpan) addLabelSpan.textContent = activeLinesTab === "works" ? "Добавить работу" : "Добавить товар";
       lineSearchCtrl.input.placeholder = activeLinesTab === "works" ? "Поиск по работам…" : "Поиск по товарам…";
 
       tbody.replaceChildren();
+      rowMap.clear();
       const filtered = lineSearchQuery
         ? list.filter((r) => `${r.product || ""} ${r.article || ""}`.toLowerCase().includes(lineSearchQuery))
         : list;
 
       if (!filtered.length) {
-        const emptyTr = node("tr");
+        const emptyTr = node("tr", undefined, "dg-empty-row");
         const emptyTd = node("td", activeLinesTab === "works"
-          ? "В заказ-наряде пока нет работ — нажмите «+ Добавить работу»."
-          : "В заказ-наряде пока нет товаров — нажмите «+ Добавить товар».", "dg-empty-table-cell");
-        emptyTd.colSpan = 7;
+          ? "В заказ-наряде пока нет работ — нажмите «Добавить работу»."
+          : "В заказ-наряде пока нет товаров — нажмите «Добавить товар».", "dg-empty-table-cell");
+        emptyTd.colSpan = 6;
         emptyTr.append(emptyTd);
         tbody.append(emptyTr);
         syncTotals();
         return;
       }
 
-      let lastPickerInput = null;
+      let openPickerFn = null;
       filtered.forEach((rowObj, idx) => {
         const tr = node("tr", undefined, "dg-row");
-        tr.append(node("td", String(idx + 1), "dg-col-num dg-num"));
+        if (selectedRows.has(rowObj)) tr.classList.add("is-selected");
+        rowMap.set(tr, rowObj);
 
-        const tdName = node("td");
-        const prodPicker = picker({
-          purchasing: false,
-          model: rowObj,
-          key: "productId",
-          lookupField: activeLinesTab === "works" ? "serviceId" : "productId",
-          required: true,
-          placeholder: activeLinesTab === "works" ? "Найти работу в 1С" : "Найти товар в 1С",
-          onPicked: (item) => {
-            if (!item) return;
-            rowObj.article = item.article || "";
-            tdArt.textContent = rowObj.article;
-            if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
-              rowObj.price = item.price;
-              priceInp.value = String(item.price);
-            }
-            updateRowSum();
-          },
+        tr.addEventListener("click", (ev) => {
+          if (ev.target instanceof Element && ev.target.closest("input, button, a, .dg-cell-editing")) return;
+          const res = applyPcRowSelectionClick(ev, {
+            key: rowObj,
+            orderedKeys: filtered,
+            selectedSet: selectedRows,
+            anchorKey: anchorRow,
+          });
+          anchorRow = res.anchorKey;
+          syncSelDom();
         });
-        lastPickerInput = prodPicker.querySelector("input");
-        tdName.append(prodPicker);
 
-        const tdArt = node("td", rowObj.article || "", "dg-col-article dg-num");
+        tr.addEventListener("contextmenu", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (!selectedRows.has(rowObj)) {
+            selectedRows.clear();
+            selectedRows.add(rowObj);
+            anchorRow = rowObj;
+            syncSelDom();
+          }
+          const targets = filtered.filter((r) => selectedRows.has(r));
+          rowCtx.open(ev, [
+            { label: "Копировать", icon: ICONS.copy, kbd: "F9", run: copySelectedOrderRows },
+            { label: "Вставить", icon: ICONS.paste, disabled: !(readSharedClipboard()?.items?.length > 0), run: pasteOrderRows },
+            { divider: true },
+            {
+              label: targets.length > 1 ? "Удалить выбранные" : "Удалить строку",
+              icon: ICONS.trash,
+              kbd: "Del",
+              danger: true,
+              run: () => deleteOrderRows(targets.length ? targets : [rowObj]),
+            },
+          ]);
+        });
 
-        const tdQty = node("td", undefined, "dg-align-right");
-        const qtyInp = input("number", rowObj.quantity ?? 1, (v) => {
-          rowObj.quantity = Number(v) || 0;
-          updateRowSum();
-        }, true);
-        qtyInp.step = "any";
-        qtyInp.min = "0.001";
-        qtyInp.className = "dg-cell-num-input";
-        tdQty.append(qtyInp);
+        const tdIdx = node("td", String(idx + 1), "dg-align-center dg-num");
+        const tdName = node("td", undefined, "dg-ed-name dg-cell-editable");
+        tdName.dataset.dgEditCell = "name";
+        const tdArt = node("td", rowObj.article || "—", "dg-ed-article dg-num");
+        const tdQty = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
+        tdQty.dataset.dgEditCell = "quantity";
+        const tdPrice = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
+        tdPrice.dataset.dgEditCell = "price";
+        const tdSum = node("td", undefined, "dg-ed-sum dg-align-right dg-num dg-cell-editable");
+        tdSum.dataset.dgEditCell = "sum";
 
-        const tdPrice = node("td", undefined, "dg-align-right");
-        const priceInp = input("number", rowObj.price ?? 0, (v) => {
-          rowObj.price = Number(v) || 0;
-          updateRowSum();
-        }, true);
-        priceInp.step = "0.01";
-        priceInp.min = "0";
-        priceInp.className = "dg-cell-num-input";
-        tdPrice.append(priceInp);
-
-        const tdSum = node("td", "", "dg-align-right dg-num");
-        const updateRowSum = () => {
-          const s = amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0));
-          tdSum.textContent = money.format(s);
-          syncTotals();
+        const paintName = () => {
+          tdName.classList.remove("dg-cell-editing");
+          tdName.replaceChildren(node("span", rowObj.product || (activeLinesTab === "works" ? "Выберите работу…" : "Выберите товар…"), rowObj.product ? "dg-ed-name-text" : "dg-empty-cell"));
+          tdName.title = rowObj.product || "";
         };
-        updateRowSum();
-
-        const tdDel = node("td", undefined, "dg-col-actions dg-align-center");
-        const delBtn = node("button", "×", "dg-btn dg-btn--ghost dg-btn--sm");
-        delBtn.type = "button";
-        delBtn.title = "Удалить строку";
-        delBtn.onclick = () => {
-          const pos = list.indexOf(rowObj);
-          if (pos >= 0) list.splice(pos, 1);
-          renderRows();
+        const paintNums = () => {
+          if (activeCell?.td !== tdQty) tdQty.textContent = qtyFmt.format(Number(rowObj.quantity) || 0);
+          if (activeCell?.td !== tdPrice) {
+            tdPrice.textContent = money.format(Number(rowObj.price) || 0);
+            tdPrice.classList.toggle("dg-cell-required", !(Number(rowObj.price) > 0));
+          }
+          if (activeCell?.td !== tdSum) {
+            const s = amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0));
+            tdSum.textContent = money.format(s);
+          }
         };
-        tdDel.append(delBtn);
+        paintName();
+        paintNums();
 
-        tr.append(tdName, tdArt, tdQty, tdPrice, tdSum, tdDel);
+        const openNameEditor = () => {
+          if (activeCell?.td === tdName) return;
+          closeActiveCell(true);
+          tdName.classList.add("dg-cell-editing");
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            if (activeCell?.td === tdName) activeCell = null;
+            tdName.classList.remove("dg-cell-editing");
+            paintName();
+          };
+          const prodPicker = picker({
+            purchasing: false,
+            model: rowObj,
+            key: "productId",
+            lookupField: activeLinesTab === "works" ? "serviceId" : "productId",
+            required: true,
+            placeholder: activeLinesTab === "works" ? "Найти работу в 1С…" : "Найти товар в 1С…",
+            onPicked: (item) => {
+              if (!item) return;
+              rowObj.article = item.article || "";
+              tdArt.textContent = rowObj.article || "—";
+              if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
+                rowObj.price = item.price;
+              }
+              finish();
+              paintNums();
+              syncTotals();
+            },
+          });
+          const pInp = prodPicker.querySelector("input");
+          if (pInp) {
+            pInp.classList.add("dg-cell-input", "dg-cell-input--name");
+            pInp.addEventListener("keydown", (ke) => {
+              if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(); }
+            });
+          }
+          prodPicker.addEventListener("focusout", () => {
+            setTimeout(() => { if (!done && !tdName.contains(document.activeElement)) finish(); }, 150);
+          });
+          activeCell = { td: tdName, finish };
+          tdName.replaceChildren(prodPicker);
+          if (pInp) { pInp.focus(); pInp.select(); }
+        };
+        attachPcCellEditTrigger(tdName, openNameEditor);
+
+        const bindNumCell = (td, getVal, setVal, step, min) => {
+          attachPcCellEditTrigger(td, () => {
+            if (activeCell?.td === td) return;
+            closeActiveCell(true);
+            td.classList.add("dg-cell-editing");
+            const prev = getVal();
+            const inp = input("number", prev, (v) => {
+              const parsed = Number(v);
+              if (Number.isFinite(parsed) && parsed >= 0) {
+                setVal(parsed);
+                paintNums();
+                syncTotals();
+              }
+            }, true);
+            inp.className = "dg-cell-input dg-cell-input--inline";
+            inp.step = step;
+            inp.min = min;
+            let done = false;
+            const finish = (commit = true) => {
+              if (done) return;
+              done = true;
+              if (activeCell?.td === td) activeCell = null;
+              if (!commit) setVal(prev);
+              td.classList.remove("dg-cell-editing");
+              paintNums();
+              syncTotals();
+            };
+            inp.addEventListener("keydown", (ke) => {
+              if (ke.key === "Enter") { ke.preventDefault(); finish(true); }
+              else if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(false); }
+            });
+            inp.addEventListener("blur", () => finish(true));
+            activeCell = { td, finish };
+            td.replaceChildren(inp);
+            inp.focus();
+            inp.select();
+          });
+        };
+
+        bindNumCell(tdQty, () => Number(rowObj.quantity) || 1, (v) => { rowObj.quantity = v > 0 ? v : 1; }, "any", "0.001");
+        bindNumCell(tdPrice, () => Number(rowObj.price) || 0, (v) => { rowObj.price = amount(v); }, "0.01", "0");
+        bindNumCell(
+          tdSum,
+          () => amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0)),
+          (v) => {
+            const q = Number(rowObj.quantity) || 1;
+            rowObj.price = amount(v / q);
+          },
+          "0.01",
+          "0",
+        );
+
+        tr.append(tdIdx, tdName, tdArt, tdQty, tdPrice, tdSum);
         tbody.append(tr);
+
+        if (rowObj._openPicker) {
+          delete rowObj._openPicker;
+          openPickerFn = openNameEditor;
+        }
       });
       syncTotals();
-      if (focusLast && lastPickerInput) requestAnimationFrame(() => lastPickerInput.focus());
+      if (openPickerFn) requestAnimationFrame(() => openPickerFn());
     };
 
-    goodsTabBtn.onclick = () => { activeLinesTab = "goods"; renderRows(); };
-    worksTabBtn.onclick = () => { activeLinesTab = "works"; renderRows(); };
-    addRowBtn.onclick = () => {
-      const list = activeLinesTab === "works" ? model.works : model.goods;
-      list.push({ productId: "", product: "", article: "", quantity: 1, price: 0 });
-      renderRows({ focusLast: true });
-    };
+    form.addEventListener("keydown", (ev) => {
+      if (ev.key === "Delete" && selectedRows.size > 0 && !(ev.target instanceof Element && ev.target.closest("input, textarea, select"))) {
+        ev.preventDefault();
+        const list = activeLinesTab === "works" ? model.works : model.goods;
+        deleteOrderRows(list.filter((r) => selectedRows.has(r)));
+      }
+    });
 
-    sectionWrap.append(tabsBar, tableBar, scroll, footer);
+    sectionWrap.append(tabsHost, tableBar, scroll, footer);
     form.append(commands, banner, headerWrap, sectionWrap);
     renderRows();
 
@@ -5376,15 +5595,16 @@ export function bootstrapReceipts(section) {
       },
     });
 
-    const colOrderBtn = createTableActionButton({
-      label: "Порядок колонок",
-      icon: ICONS.columns,
-      variant: "outline",
-      onClick: openPriceColumnOrder,
+    const priceMoreBtn = createMoreMenuButton({
+      items: [{
+        label: "Порядок и видимость колонок",
+        icon: ICONS.columns,
+        onClick: openPriceColumnOrder,
+      }],
     });
     const panelToolbar = createTableToolbar({
-      left: [colOrderBtn],
-      right: [priceSearchCtrl.el],
+      left: [],
+      right: [priceSearchCtrl.el, priceMoreBtn],
     }).el;
 
     const viewport = node("div", undefined, "dg-scroll dg-doc-scroll");

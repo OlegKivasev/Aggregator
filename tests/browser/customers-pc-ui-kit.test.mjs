@@ -769,9 +769,11 @@ test("ПК UI Kit форма списка покупателей: Наимено
     await newOrderTab.getByRole("button", { name: "Провести и закрыть" }).waitFor({ state: "visible" });
     await newOrderTab.getByRole("button", { name: "Записать", exact: true }).waitFor({ state: "visible" });
     await newOrderTab.getByRole("button", { name: "Провести", exact: true }).waitFor({ state: "visible" });
-    await newOrderTab.locator(".dg-doc-tab", { hasText: /Товары \(0\)/ }).waitFor({ state: "visible" });
-    await newOrderTab.locator(".dg-doc-tab", { hasText: /Работы \(0\)/ }).waitFor({ state: "visible" });
-    await newOrderTab.getByRole("button", { name: "+ Добавить товар" }).waitFor({ state: "visible" });
+    await newOrderTab.locator(".dg-tab", { hasText: /Товары \(0\)/ }).waitFor({ state: "visible" });
+    await newOrderTab.locator(".dg-tab", { hasText: /Работы \(0\)/ }).waitFor({ state: "visible" });
+    await newOrderTab.getByRole("button", { name: "Добавить товар" }).waitFor({ state: "visible" });
+    const newOrderHeight = await newOrderTab.evaluate((el) => ({ h: el.getBoundingClientRect().height, vh: window.innerHeight }));
+    assert.ok(newOrderHeight.h >= newOrderHeight.vh - 60, `New work order tab must stretch full height (${newOrderHeight.h}/${newOrderHeight.vh})`);
 
     // Type unknown phone into Покупатель -> click "+ Создать нового покупателя" -> save -> returns & auto-fills Buyer + Contract!
     const buyerInput = newOrderTab.locator(".doc-field", { hasText: "Покупатель" }).locator("input");

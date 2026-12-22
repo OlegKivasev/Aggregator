@@ -28,6 +28,7 @@ import {
   createTableActionButton,
   createClipboardButtons,
   createToolbarSearch,
+  createMoreMenuButton,
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
@@ -1412,18 +1413,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       });
       leftItems.push(delBtn);
     }
-    if (typeof onColsClick === "function") {
-      const colsBtn = createTableActionButton({
-        icon: ICONS.columns,
-        variant: "outline",
-        iconOnly: true,
-        title: "Порядок и видимость колонок",
-        ariaLabel: "Порядок колонок",
-        onClick: onColsClick,
-      });
-      leftItems.push(colsBtn);
-    }
-
     const searchCtrl = createToolbarSearch({
       placeholder: searchPlaceholder,
       ariaLabel: searchPlaceholder,
@@ -1433,7 +1422,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     searchCtrl.input.dataset.orderTableSearch = panelKey;
     searchCtrl.setValue(queryValue || "");
 
-    const tb = createTableToolbar({ left: leftItems, right: [searchCtrl.el], className: "dg-ro-panel-toolbar" });
+    const rightItems = [searchCtrl.el];
+    if (typeof onColsClick === "function") {
+      const moreBtn = createMoreMenuButton({
+        items: [{
+          label: "Порядок и видимость колонок",
+          icon: ICONS.columns,
+          onClick: onColsClick,
+        }],
+      });
+      rightItems.push(moreBtn);
+    }
+
+    const tb = createTableToolbar({ left: leftItems, right: rightItems, className: "dg-ro-panel-toolbar" });
     return { toolbar: tb.el, searchInput: searchCtrl.input };
   };
 

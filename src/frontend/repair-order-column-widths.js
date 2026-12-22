@@ -1,12 +1,41 @@
 import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-17";
 
 const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
+const STRETCH_PREFIX = "autoservice.repairOrderColumnStretch.v1";
 const MIN_COL_WIDTH = 44;
 const MAX_COL_WIDTH = 900;
 
 function getStorageKey() {
   const userId = window.aggregatorAuthState?.user?.id || "default";
   return `${STORAGE_PREFIX}.${userId}`;
+}
+
+function getStretchStorageKey() {
+  const userId = window.aggregatorAuthState?.user?.id || "default";
+  return `${STRETCH_PREFIX}.${userId}`;
+}
+
+export function loadRepairOrderColumnStretch() {
+  try {
+    const raw = localStorage.getItem(getStretchStorageKey());
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const clean = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "boolean") clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRepairOrderColumnStretch(map) {
+  try {
+    if (!map || !Object.keys(map).length) localStorage.removeItem(getStretchStorageKey());
+    else localStorage.setItem(getStretchStorageKey(), JSON.stringify(map));
+  } catch { /* ignore */ }
 }
 
 export function loadRepairOrderColumnWidths() {
@@ -175,20 +204,23 @@ export function attachRepairOrderColumnResizers(table, columns) {
     columns: columns.filter((c) => c && c.key !== "actions").map((c) => ({
       key: c.key,
       label: c.label || c.key,
+      stretch: c.key === "name",
       resizable: true,
     })),
     colMap: colElements,
     loadWidths: loadRepairOrderColumnWidths,
     saveWidths: saveRepairOrderColumnWidths,
+    loadStretch: loadRepairOrderColumnStretch,
+    saveStretch: saveRepairOrderColumnStretch,
     minWidth: MIN_COL_WIDTH,
     maxWidth: MAX_COL_WIDTH,
-    onAfterChange: (widthMap) => {
-      const stillHasAny = columns.some((c) => Boolean(widthMap?.[c.key]));
+    onAfterChange: (widthMap, stretchMap) => {
+      const stillHasAny = columns.some((c) => Boolean(widthMap?.[c.key]) || typeof stretchMap?.[c.key] === "boolean");
       table.classList.toggle("has-custom-col-widths", stillHasAny);
     },
     title: table.getAttribute("aria-label")
-      ? `Ширина столбцов: ${table.getAttribute("aria-label")}`
-      : "Ширина столбцов",
+      ? `Настройка столбцов: ${table.getAttribute("aria-label")}`
+      : "Настройка ширины столбцов",
     getLastResizeAt: () => lastResizeAt,
   });
 }

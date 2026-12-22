@@ -1564,27 +1564,25 @@ export function bootstrapInventory(section) {
     });
     const tableSearchInput = tableSearchCtrl.input;
 
-    // Column settings button
-    const colSettingsBtn = createTableActionButton({
-      icon: ICONS.columns,
-      variant: "outline",
-      iconOnly: true,
-      title: "Настроить порядок и видимость колонок",
-      ariaLabel: "Настроить колонки",
-      onClick: () => {
-        const items = colPrefs.order.map((id) => DEFAULT_ROW_COLUMNS.find((c) => c.id === id)).filter(Boolean);
-        openColumnOrderDialog({
-          title: "Колонки таблицы «Запасы»",
-          items,
-          defaultItems: DEFAULT_ROW_COLUMNS,
-          hiddenIds: colPrefs.hidden,
-          onApply: (newOrder, newHidden) => {
-            colPrefs = { order: newOrder.map((x) => x.id), hidden: newHidden };
-            saveRowColumnPrefs(colPrefs);
-            rebuildRowsGrid();
-          },
-        });
-      },
+    const tableMoreBtn = createMoreMenuButton({
+      items: [{
+        label: "Порядок и видимость колонок",
+        icon: ICONS.columns,
+        onClick: () => {
+          const items = colPrefs.order.map((id) => DEFAULT_ROW_COLUMNS.find((c) => c.id === id)).filter(Boolean);
+          openColumnOrderDialog({
+            title: "Колонки таблицы «Запасы»",
+            items,
+            defaultItems: DEFAULT_ROW_COLUMNS,
+            hiddenIds: colPrefs.hidden,
+            onApply: (newOrder, newHidden) => {
+              colPrefs = { order: newOrder.map((x) => x.id), hidden: newHidden };
+              saveRowColumnPrefs(colPrefs);
+              rebuildRowsGrid();
+            },
+          });
+        },
+      }],
     });
 
     const sectionTabs = createTableSectionTabs([
@@ -1595,7 +1593,7 @@ export function bootstrapInventory(section) {
     const tblBar = createTableToolbar({
       className: "dg-inv-tblbar",
       left: [addRowBtn, barcodeBtn, clipCtrl.el, fillDrop, editRowsBtn, filterDrop],
-      right: [tableSearchCtrl.el, refreshMetricsBtn, colSettingsBtn],
+      right: [tableSearchCtrl.el, refreshMetricsBtn, tableMoreBtn],
     }).el;
 
     // --- Group Row Modification Bar (shown when Изменить clicked, 1-to-1 with 1C) ---
