@@ -2416,49 +2416,59 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
 .dg-col-order-footer > button:first-child {
   margin-right: auto;
 }
-/* Unified 1C Group Row Modification Bar (interactive "Изменить" mode) */
+/* Unified 1C Group Row Modification Bar (interactive "Изменить" mode, 1C layout) */
 .dg-batch-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  background: #f8fafc;
+  padding: 5px 10px;
+  background: #ffffff;
   border-bottom: 1px solid var(--dg-rule, #cbd5e1);
   font-size: 13px;
   color: var(--dg-ink);
+  overflow-x: auto;
 }
 .dg-batch-bar__toggle-all {
-  width: 30px;
-  height: 30px;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
   padding: 0;
   justify-content: center;
 }
 .dg-batch-bar__label {
+  flex: 0 0 auto;
   font-size: 12.5px;
-  font-weight: 600;
-  color: var(--dg-ink-secondary, #475569);
+  font-weight: 500;
+  color: var(--dg-ink);
   white-space: nowrap;
 }
 .dg-batch-bar__action-select {
-  min-width: 196px;
+  flex: 0 0 auto;
+  min-width: 210px;
+}
+.dg-batch-bar__action-select .dg-select-btn {
+  height: 28px;
+  min-height: 28px;
 }
 .dg-batch-bar__param {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex: 0 1 auto;
   min-width: 0;
 }
 .dg-batch-bar__param .order-performer-combo {
   min-width: 220px;
-  max-width: 320px;
-  width: 260px;
+  max-width: 280px;
+  width: 240px;
 }
 .dg-batch-bar__param .order-performer-combo__input {
-  height: 30px;
+  width: 100%;
+  height: 28px;
   padding: 2px 8px;
   border: 1px solid #cbd5e1;
-  border-radius: 5px;
+  border-radius: 4px;
   background: #ffffff;
   font: inherit;
   font-size: 13px;
@@ -2466,7 +2476,9 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
 }
 .dg-batch-bar__exec,
 .dg-batch-bar__cancel {
-  height: 30px;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
 }
 .dg-batch-check-col {
   width: 34px;

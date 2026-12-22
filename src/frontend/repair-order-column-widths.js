@@ -113,21 +113,8 @@ export function attachRepairOrderColumnResizers(table, columns) {
     const handle = document.createElement("span");
     handle.className = "ro-col-resizer";
     handle.setAttribute("aria-hidden", "true");
-    handle.title = "Потяните, чтобы изменить ширину столбца. Двойной клик — сбросить.";
+    handle.title = "Потяните, чтобы изменить ширину столбца (ПКМ по заголовку — точная настройка)";
     handle.dataset.colResizer = col.key;
-
-    handle.addEventListener("dblclick", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      lastResizeAt = Date.now();
-      const current = loadRepairOrderColumnWidths();
-      delete current[col.key];
-      saveRepairOrderColumnWidths(current);
-      const colEl = colElements.get(col.key);
-      if (colEl) colEl.style.width = "";
-      const stillHasAny = columns.some((c) => Boolean(current[c.key]));
-      table.classList.toggle("has-custom-col-widths", stillHasAny);
-    });
 
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;

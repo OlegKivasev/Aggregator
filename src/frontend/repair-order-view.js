@@ -1683,6 +1683,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       batchBarCtrl.setCanExecute(checkedCount > 0 && Boolean(batchPerfId));
     };
     const allColumns = [
+      ...(pcMode ? [{
+        key: "line",
+        label: "№",
+        value: (row) => String(row.lineNumber || ""),
+        className: "repair-order-numeric dg-ro-line-col",
+      }] : []),
       ...(batchActive ? [{
         key: "batchCheck",
         label: "",
@@ -1703,12 +1709,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           });
           return cb;
         },
-      }] : []),
-      ...(pcMode ? [{
-        key: "line",
-        label: "№",
-        value: (row) => String(row.lineNumber || ""),
-        className: "repair-order-numeric dg-ro-line-col",
       }] : []),
       {
         key: "name",
@@ -1861,8 +1861,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         showOnMobile: () => false,
       }] : []),
     ];
-    const lockedGoodsCols = ["batchCheck", "line", "name", "quantity", "price", "total"]
-      .filter((k) => k === "batchCheck" || k === "line" || k === "name" || showGoodsCol(k));
+    const lockedGoodsCols = ["line", "batchCheck", "name", "quantity", "price", "total"]
+      .filter((k) => k === "line" || k === "batchCheck" || k === "name" || showGoodsCol(k));
     const columns = pcMode
       ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY, lockedGoodsCols)
       : allColumns;

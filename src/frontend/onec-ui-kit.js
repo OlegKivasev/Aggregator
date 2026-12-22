@@ -1060,17 +1060,6 @@ export function attachTableColumnWidthControls({
   const findThKey = (th) => th?.dataset?.dgCol || th?.dataset?.colKey || "";
   const defaultStretchFor = (col) => (typeof col.stretch === "boolean" ? col.stretch : !col.width);
 
-  // Mark non-sortable resizable headers as click-to-adjust triggers
-  for (const th of thead.querySelectorAll("th")) {
-    const key = findThKey(th);
-    if (!key || !colByKey.has(key)) continue;
-    const isInteractiveHeader = Boolean(th.querySelector(".dg-th-sort-btn, button, input, select, a"));
-    if (!isInteractiveHeader) {
-      th.classList.add("dg-th-width-trigger");
-      if (!th.title) th.title = "Нажмите или ПКМ — настроить ширину столбца";
-    }
-  }
-
   const measureCurrentWidths = () => {
     const measured = {};
     for (const th of thead.querySelectorAll("th")) {
@@ -1220,17 +1209,6 @@ export function attachTableColumnWidthControls({
       },
     ]);
   });
-
-  thead.addEventListener("click", (event) => {
-    if (Date.now() - getLastResizeAt() < 260) return;
-    if (event.target.closest(".dg-col-resizer, .ro-col-resizer, button, input, select, a, label")) return;
-    const th = event.target.closest("th.dg-th-width-trigger");
-    if (!th || !thead.contains(th)) return;
-    const key = findThKey(th);
-    if (!key || !colByKey.has(key)) return;
-    event.preventDefault();
-    openWidthsFor(key);
-  });
 }
 
 /**
@@ -1266,17 +1244,7 @@ export function attachManualTableColumnResizers(tableEl, tableId, leafCols, { ti
     if (th.querySelector(".dg-col-resizer")) continue;
     const handle = node("span", undefined, "dg-col-resizer");
     handle.setAttribute("aria-hidden", "true");
-    handle.title = "Потяните, чтобы изменить ширину. Двойной клик — сбросить.";
-    handle.addEventListener("dblclick", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      lastResizeAt = Date.now();
-      const cur = loadDgWidths(tableId);
-      delete cur[col.key];
-      saveDgWidths(tableId, cur);
-      const c = colMap.get(col.key);
-      if (c) c.style.width = col.width ? `${col.width}px` : "";
-    });
+    handle.title = "Потяните, чтобы изменить ширину (ПКМ по заголовку — точная настройка)";
     handle.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -1493,17 +1461,7 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
       th.classList.add("dg-th-resizable");
       const handle = node("span", undefined, "dg-col-resizer");
       handle.setAttribute("aria-hidden", "true");
-      handle.title = "Потяните, чтобы изменить ширину. Двойной клик — сбросить.";
-      handle.addEventListener("dblclick", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const cur = loadDgWidths(tableId);
-        delete cur[col.key];
-        saveDgWidths(tableId, cur);
-        const c = colMap.get(col.key);
-        if (c) c.style.width = col.width ? `${col.width}px` : "";
-        syncTableMinWidth();
-      });
+      handle.title = "Потяните, чтобы изменить ширину (ПКМ по заголовку — точная настройка)";
       handle.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
         e.preventDefault();

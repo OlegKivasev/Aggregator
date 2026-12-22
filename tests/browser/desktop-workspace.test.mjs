@@ -914,8 +914,11 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     await newRowCtx.waitFor({ state: "visible" });
     await newRowCtx.getByRole("menuitem", { name: /Удалить строку/ }).click();
     assert.equal(await form.locator("#repair-order-goods tr.order-inline-row.is-new").count(), 0, "Right-click 'Удалить строку' must remove newly added draft row");
-    // PC UI Kit: clicking a column header in Товары opens floating non-blocking column width panel with live table editing + stretch toggle
-    await form.locator('#repair-order-goods thead th[data-col-key="article"]').click();
+    // PC UI Kit: left-click / dblclick on column header does NOT open width editor; ПКМ opens menu -> floating panel
+    await form.locator('#repair-order-goods thead th[data-col-key="article"]').dblclick();
+    assert.equal(await page.locator("aside.dg-col-widths-panel").count(), 0, "Double-clicking column header must not open width panel");
+    await form.locator('#repair-order-goods thead th[data-col-key="article"]').click({ button: "right" });
+    await page.locator(".dg-col-width-ctx-menu:not([hidden])").getByRole("menuitem", { name: /Ширина столбца/ }).click();
     const widthsPanel = page.locator("aside.dg-col-widths-panel");
     await widthsPanel.waitFor({ state: "visible" });
     assert.equal(await form.locator("#repair-order-goods .repair-order-table.dg-table--col-editing").count(), 1, "Target table must enter live column-editing mode");
@@ -931,8 +934,9 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await form.locator("#repair-order-goods .repair-order-table.dg-table--col-editing").count(), 0, "Saving exits dynamic column-editing mode");
     const appliedArtWidth = await form.locator('#repair-order-goods col[data-col-key="article"]').evaluate((c) => c.style.width);
     assert.equal(appliedArtWidth, "185px", "Column width panel must persist custom column width");
-    // Reset column widths via panel "По умолчанию" so dense default layout is restored
-    await form.locator('#repair-order-goods thead th[data-col-key="article"]').click();
+    // Reset column widths via ПКМ -> panel "По умолчанию" so dense default layout is restored
+    await form.locator('#repair-order-goods thead th[data-col-key="article"]').click({ button: "right" });
+    await page.locator(".dg-col-width-ctx-menu:not([hidden])").getByRole("menuitem", { name: /Ширина столбца/ }).click();
     await widthsPanel.waitFor({ state: "visible" });
     await widthsPanel.locator('[data-dg-widths-reset-all="true"]').click();
     await widthsPanel.locator('[data-dg-widths-apply="true"]').click();
