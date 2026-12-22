@@ -1682,33 +1682,33 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       batchBarCtrl.setAllChecked(allKeys.length > 0 && checkedCount === allKeys.length);
       batchBarCtrl.setCanExecute(checkedCount > 0 && Boolean(batchPerfId));
     };
+    const batchCheckCol = batchActive ? {
+      key: "batchCheck",
+      label: "",
+      className: "dg-batch-check-col",
+      resizable: false,
+      value: (row) => {
+        const k = committedRowKey("goods", row, row._fullIndex ?? 0);
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = view.batchCheckedGoods.has(k);
+        cb.dataset.dgBatchRowKey = k;
+        cb.setAttribute("aria-label", `Отметить строку ${row.name || ""}`);
+        cb.addEventListener("click", (ev) => ev.stopPropagation());
+        cb.addEventListener("change", () => {
+          if (cb.checked) view.batchCheckedGoods.add(k);
+          else view.batchCheckedGoods.delete(k);
+          syncBatchBarState();
+        });
+        return cb;
+      },
+    } : null;
     const allColumns = [
       ...(pcMode ? [{
         key: "line",
         label: "№",
         value: (row) => String(row.lineNumber || ""),
         className: "repair-order-numeric dg-ro-line-col",
-      }] : []),
-      ...(batchActive ? [{
-        key: "batchCheck",
-        label: "",
-        className: "dg-batch-check-col",
-        resizable: false,
-        value: (row) => {
-          const k = committedRowKey("goods", row, row._fullIndex ?? 0);
-          const cb = document.createElement("input");
-          cb.type = "checkbox";
-          cb.checked = view.batchCheckedGoods.has(k);
-          cb.dataset.dgBatchRowKey = k;
-          cb.setAttribute("aria-label", `Отметить строку ${row.name || ""}`);
-          cb.addEventListener("click", (ev) => ev.stopPropagation());
-          cb.addEventListener("change", () => {
-            if (cb.checked) view.batchCheckedGoods.add(k);
-            else view.batchCheckedGoods.delete(k);
-            syncBatchBarState();
-          });
-          return cb;
-        },
       }] : []),
       {
         key: "name",
@@ -1861,11 +1861,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         showOnMobile: () => false,
       }] : []),
     ];
-    const lockedGoodsCols = ["line", "batchCheck", "name", "quantity", "price", "total"]
-      .filter((k) => k === "line" || k === "batchCheck" || k === "name" || showGoodsCol(k));
-    const columns = pcMode
+    const lockedGoodsCols = ["line", "name", "quantity", "price", "total"]
+      .filter((k) => k === "line" || k === "name" || showGoodsCol(k));
+    const orderedGoodsCols = pcMode
       ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY, lockedGoodsCols)
       : allColumns;
+    const columns = batchCheckCol ? [batchCheckCol, ...orderedGoodsCols] : orderedGoodsCols;
 
     const indexedAllGoods = data.goods.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1), _fullIndex: fullIndex }, fullIndex }));
     const tableHost = element("div", undefined, pcMode ? "repair-order-table-host dg-scroll dg-doc-scroll" : "repair-order-table-host");

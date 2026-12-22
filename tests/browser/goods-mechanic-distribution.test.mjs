@@ -419,6 +419,16 @@ test("undistributed goods tab blocks posting until mechanic assigned, allows wri
     await page.click('[data-order-batch-toggle="goods"]');
     const batchBar = page.locator(".dg-batch-bar");
     await batchBar.waitFor({ state: "visible" });
+    const batchGeom = await page.evaluate(() => {
+      const bar = document.querySelector(".dg-batch-bar");
+      const firstTh = document.querySelector("#repair-order-goods thead th");
+      return {
+        barNoScroll: bar ? bar.scrollWidth <= bar.clientWidth + 2 : false,
+        firstIsCheckbox: Boolean(firstTh?.classList.contains("dg-batch-check-col")),
+      };
+    });
+    assert.equal(batchGeom.barNoScroll, true, "1C batch modify bar must fit cleanly without horizontal scrollbar");
+    assert.equal(batchGeom.firstIsCheckbox, true, "Batch checkbox column must always be leftmost");
     assert.equal(await page.locator('#repair-order-goods input[data-dg-batch-row-key]:checked').count(), 2, "Opening Изменить pre-checks currently selected rows");
     // Toggling Изменить again hides the bar and checkboxes
     await page.click('[data-order-batch-toggle="goods"]');
