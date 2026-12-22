@@ -1,4 +1,9 @@
 import { getVideoScanRegion } from "./nomenclature-scan-region.js";
+import {
+  adaptiveLocalThreshold,
+  enhanceContrastAndSharpen,
+  getNativeBarcodeDetector,
+} from "./barcode-filters.js?v=flow-scan-3";
 
 let decoderModule;
 
@@ -35,11 +40,18 @@ const createReader = async () => {
     throw error;
   });
   const Reader = await decoderModule;
-  // The standalone bundle omits DecodeHintType. TRY_HARDER is 3 in the pinned
-  // @zxing/library 0.23.0; it also enables rotated and more densely sampled scans.
-  return new Reader(new Map([[3, true]]), {
-    delayBetweenScanAttempts: 200,
-    delayBetweenScanSuccess: 500,
+  // DecodeHintType: POSSIBLE_FORMATS = 2, TRY_HARDER = 3 in pinned @zxing/library 0.23.0.
+  // Restricting to warehouse/retail barcode formats speeds up scanning and avoids false reads.
+  const BF = window.ZXingBrowser?.BarcodeFormat;
+  const possibleFormats = BF
+    ? [
+      BF.EAN_13, BF.EAN_8, BF.CODE_128, BF.CODE_39, BF.CODE_93,
+      BF.UPC_A, BF.UPC_E, BF.ITF, BF.QR_CODE, BF.DATA_MATRIX, BF.CODABAR,
+    ].filter((v) => typeof v === "number")
+    : [7, 6, 4, 2, 3, 14, 15, 8, 11, 5, 1];
+  return new Reader(new Map([[2, possibleFormats], [3, true]]), {
+    delayBetweenScanAttempts: 120,
+    delayBetweenScanSuccess: 450,
   });
 };
 
@@ -51,12 +63,16 @@ const stopControls = (controls) => {
 
 const RETRYABLE_SCAN_ERRORS = new Set(["NotFoundException", "ChecksumException", "FormatException"]);
 
+const isRetryableScanError = (error) => {
+  const kind = error?.getKind?.() || error?.name || "";
+  return RETRYABLE_SCAN_ERRORS.has(kind);
+};
+
 export function decodeCanvasWithRotation(canvas, decode, rotatedCanvas, rotatedDrawing) {
   try {
     return decode(canvas);
   } catch (error) {
-    const kind = error?.getKind?.() || error?.name || "";
-    if (!RETRYABLE_SCAN_ERRORS.has(kind) || !rotatedCanvas || !rotatedDrawing || canvas.width <= 1 || canvas.height <= 1) {
+    if (!isRetryableScanError(error) || !rotatedCanvas || !rotatedDrawing || canvas.width <= 1 || canvas.height <= 1) {
       throw error;
     }
     // @zxing/browser 0.2.1 HTMLCanvasElementLuminanceSource.rotate() swaps pixel buffer
@@ -72,12 +88,52 @@ export function decodeCanvasWithRotation(canvas, decode, rotatedCanvas, rotatedD
   }
 }
 
-const restrictReaderToViewfinder = (reader, video, viewfinder, isPaused) => {
+export function decodeCanvasWithFilters(canvas, decode, {
+  rotatedCanvas,
+  rotatedDrawing,
+  filterCanvas,
+  filterDrawing,
+  filterMode = "both", // "contrast" | "adaptive" | "both"
+} = {}) {
+  try {
+    return decodeCanvasWithRotation(canvas, decode, rotatedCanvas, rotatedDrawing);
+  } catch (rawError) {
+    if (!isRetryableScanError(rawError) || !filterCanvas || !filterDrawing || canvas.width <= 1 || canvas.height <= 1) {
+      throw rawError;
+    }
+    const passes = filterMode === "contrast"
+      ? [enhanceContrastAndSharpen]
+      : filterMode === "adaptive"
+        ? [adaptiveLocalThreshold]
+        : [enhanceContrastAndSharpen, adaptiveLocalThreshold];
+
+    let lastError = rawError;
+    for (const applyFilter of passes) {
+      if (!applyFilter(canvas, filterCanvas, filterDrawing)) continue;
+      try {
+        return decodeCanvasWithRotation(filterCanvas, decode, rotatedCanvas, rotatedDrawing);
+      } catch (err) {
+        if (!isRetryableScanError(err)) throw err;
+        lastError = err;
+      }
+    }
+    throw lastError;
+  }
+}
+
+const restrictReaderToViewfinder = (reader, video, viewfinder, { isPaused, nativeDetector, onNativeResult } = {}) => {
   const canvas = document.createElement("canvas");
   const drawing = canvas.getContext("2d", { willReadFrequently: true });
   if (!drawing) throw new Error("Scanner canvas is unavailable");
   const rotatedCanvas = document.createElement("canvas");
   const rotatedDrawing = rotatedCanvas.getContext("2d", { willReadFrequently: true });
+  const filterCanvas = document.createElement("canvas");
+  const filterDrawing = filterCanvas.getContext("2d", { willReadFrequently: true });
+  const nativeCanvas = nativeDetector ? document.createElement("canvas") : null;
+  const nativeDrawing = nativeCanvas?.getContext("2d") || null;
+  let nativeInFlight = false;
+  let frameTick = 0;
+
   const decode = reader.decodeFromCanvas.bind(reader);
   reader.decodeFromCanvas = () => {
     if (isPaused?.()) return undefined;
@@ -101,8 +157,37 @@ const restrictReaderToViewfinder = (reader, video, viewfinder, isPaused) => {
       // During layout changes an empty frame must never fall back to the full image.
       drawing.fillStyle = "white";
       drawing.fillRect(0, 0, canvas.width, canvas.height);
+      return decode(canvas);
     }
-    return decodeCanvasWithRotation(canvas, decode, rotatedCanvas, rotatedDrawing);
+
+    // Parallel native BarcodeDetector fast-path (hardware ML Kit on Android Chrome)
+    if (nativeDetector && nativeCanvas && nativeDrawing && !nativeInFlight && onNativeResult) {
+      nativeInFlight = true;
+      if (nativeCanvas.width !== canvas.width) nativeCanvas.width = canvas.width;
+      if (nativeCanvas.height !== canvas.height) nativeCanvas.height = canvas.height;
+      nativeDrawing.drawImage(canvas, 0, 0);
+      void nativeDetector.detect(nativeCanvas)
+        .then((codes) => {
+          nativeInFlight = false;
+          if (isPaused?.()) return;
+          const rawValue = codes?.find((c) => typeof c?.rawValue === "string" && c.rawValue.trim())?.rawValue;
+          if (rawValue) onNativeResult(rawValue);
+        })
+        .catch(() => {
+          nativeInFlight = false;
+        });
+    }
+
+    // Alternate contrast+sharpen (faded/blurry) and adaptive local threshold (glare/shadows)
+    // across frames so each scan tick stays fast while covering all warehouse lighting conditions.
+    const filterMode = (frameTick++ & 1) === 0 ? "contrast" : "adaptive";
+    return decodeCanvasWithFilters(canvas, decode, {
+      rotatedCanvas,
+      rotatedDrawing,
+      filterCanvas,
+      filterDrawing,
+      filterMode,
+    });
   };
 };
 
@@ -363,14 +448,32 @@ function getController() {
     try {
       const acquired = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
       });
       if (!current(attempt)) {
         stopTracks(acquired);
         return;
       }
       stream = acquired;
+      // Enable continuous autofocus and exposure when supported by the phone camera
       for (const track of acquired.getVideoTracks()) {
+        try {
+          const caps = typeof track.getCapabilities === "function" ? track.getCapabilities() : null;
+          const advanced = [];
+          if (Array.isArray(caps?.focusMode) && caps.focusMode.includes("continuous")) {
+            advanced.push({ focusMode: "continuous" });
+          }
+          if (Array.isArray(caps?.exposureMode) && caps.exposureMode.includes("continuous")) {
+            advanced.push({ exposureMode: "continuous" });
+          }
+          if (advanced.length && typeof track.applyConstraints === "function") {
+            void track.applyConstraints({ advanced }).catch(() => {});
+          }
+        } catch { /* Optional camera enhancements */ }
         track.addEventListener("ended", () => {
           if (!current(attempt)) return;
           const activeSession = session;
@@ -388,9 +491,27 @@ function getController() {
       }
       if (!current(attempt)) return;
       setFeedback("Камера включена. Подготавливаем сканирование…");
-      const reader = await createReader();
+      const [reader, nativeDetector] = await Promise.all([
+        createReader(),
+        getNativeBarcodeDetector(),
+      ]);
       if (!current(attempt)) return;
-      restrictReaderToViewfinder(reader, cameraVideo, viewfinder, () => paused);
+      const deliverDecodedText = (text, scannerControls) => {
+        if (!current(attempt) || paused) return;
+        const activeSession = session;
+        if (continuousMode) {
+          activeSession?.onResult?.(text, handle);
+        } else {
+          stopControls(scannerControls || controls);
+          stop();
+          activeSession?.onResult?.(text);
+        }
+      };
+      restrictReaderToViewfinder(reader, cameraVideo, viewfinder, {
+        isPaused: () => paused,
+        nativeDetector,
+        onNativeResult: (text) => deliverDecodedText(text, controls),
+      });
       const started = await reader.decodeFromStream(acquired, cameraVideo, (result, error, scannerControls) => {
         if (!current(attempt)) {
           stopControls(scannerControls);
@@ -398,15 +519,7 @@ function getController() {
         }
         if (paused) return;
         if (result) {
-          const activeSession = session;
-          const text = result.getText();
-          if (continuousMode) {
-            activeSession?.onResult?.(text, handle);
-          } else {
-            stopControls(scannerControls);
-            stop();
-            activeSession?.onResult?.(text);
-          }
+          deliverDecodedText(result.getText(), scannerControls);
         } else if (error && !["NotFoundException", "ChecksumException", "FormatException"].includes(error.getKind?.())) {
           if (continuousMode) return;
           stopControls(scannerControls);

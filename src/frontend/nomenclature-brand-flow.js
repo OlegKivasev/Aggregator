@@ -1,4 +1,4 @@
-import { openBarcodeScanner } from "./barcode-scanner.js?v=flow-scan-2";
+import { openBarcodeScanner } from "./barcode-scanner.js?v=flow-scan-3";
 import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
 import { canQuickEditNomenclature } from "./nomenclature-quick-edit-dialog.js?v=auto-cat-1";

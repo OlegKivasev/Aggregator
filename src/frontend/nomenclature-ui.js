@@ -1,9 +1,9 @@
-import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=flow-scan-2";
+import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=flow-scan-3";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { consumeProductCardHidScan, isProductCardHidScanArmed, isProductCardIdleDialog } from "./product-card.js?v=dw-2";
 import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=hid-scan-1";
 import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=dw-split-7";
-import { bootstrapNomenclatureBrandFlow } from "./nomenclature-brand-flow.js?v=flow-scan-2";
+import { bootstrapNomenclatureBrandFlow } from "./nomenclature-brand-flow.js?v=flow-scan-3";
 
 export function bootstrapNomenclature({ productPricing } = {}) {
   const lookup = bootstrapNomenclatureLookup();

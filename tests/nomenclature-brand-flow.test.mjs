@@ -371,7 +371,7 @@ test("Continuous mobile brand & category flow works on phone (390x844), tablet (
         s.onerror = () => rejectScript(new Error("ZXing load failed"));
         document.head.append(s);
       });
-      const { decodeCanvasWithRotation } = await import("/barcode-scanner.js?v=flow-scan-2");
+      const { decodeCanvasWithRotation, decodeCanvasWithFilters } = await import("/barcode-scanner.js?v=flow-scan-3");
       const reader = new window.ZXingBrowser.BrowserMultiFormatReader(new Map([[3, true]]));
 
       // EAN-13 bit pattern for "4607001770015" (valid checksum)
@@ -387,16 +387,16 @@ test("Continuous mobile brand & category flow works on phone (390x844), tablet (
       for (let i = 7; i <= 12; i++) bits += R[Number(code[i])];
       bits += "101";
 
-      const makeBarcodeCanvas = (angleDeg) => {
+      const makeBarcodeCanvas = (angleDeg, { bg = "#fff", fg = "#000", blur = "", glare = false } = {}) => {
         const horiz = document.createElement("canvas");
         const moduleW = 3;
         const quiet = 24;
         horiz.width = bits.length * moduleW + quiet * 2;
         horiz.height = 120;
         const hctx = horiz.getContext("2d");
-        hctx.fillStyle = "#fff";
+        hctx.fillStyle = bg;
         hctx.fillRect(0, 0, horiz.width, horiz.height);
-        hctx.fillStyle = "#000";
+        hctx.fillStyle = fg;
         for (let i = 0; i < bits.length; i++) {
           if (bits[i] === "1") hctx.fillRect(quiet + i * moduleW, 12, moduleW, 96);
         }
@@ -406,27 +406,55 @@ test("Continuous mobile brand & category flow works on phone (390x844), tablet (
         frame.width = 520;
         frame.height = 380;
         const fctx = frame.getContext("2d");
-        fctx.fillStyle = "#fff";
+        fctx.fillStyle = bg;
         fctx.fillRect(0, 0, frame.width, frame.height);
+        fctx.save();
+        if (blur) fctx.filter = blur;
         fctx.translate(frame.width / 2, frame.height / 2);
         fctx.rotate((angleDeg * Math.PI) / 180);
         fctx.drawImage(horiz, -horiz.width / 2, -horiz.height / 2);
+        fctx.restore();
+
+        if (glare) {
+          // Strong uneven lighting: dark shadow on left, bright glare on right
+          const grad = fctx.createLinearGradient(0, 0, frame.width, 0);
+          grad.addColorStop(0, "rgba(0,0,0,0.68)");
+          grad.addColorStop(0.5, "rgba(0,0,0,0.05)");
+          grad.addColorStop(1, "rgba(255,255,255,0.55)");
+          fctx.fillStyle = grad;
+          fctx.fillRect(0, 0, frame.width, frame.height);
+        }
         return frame;
       };
 
       const rotCanvas = document.createElement("canvas");
       const rotCtx = rotCanvas.getContext("2d", { willReadFrequently: true });
+      const filterCanvas = document.createElement("canvas");
+      const filterCtx = filterCanvas.getContext("2d", { willReadFrequently: true });
       const decode = reader.decodeFromCanvas.bind(reader);
+      const filterOpts = { rotatedCanvas: rotCanvas, rotatedDrawing: rotCtx, filterCanvas, filterDrawing: filterCtx };
 
       return {
         deg0: decodeCanvasWithRotation(makeBarcodeCanvas(0), decode, rotCanvas, rotCtx).getText(),
         deg90: decodeCanvasWithRotation(makeBarcodeCanvas(90), decode, rotCanvas, rotCtx).getText(),
         deg270: decodeCanvasWithRotation(makeBarcodeCanvas(270), decode, rotCanvas, rotCtx).getText(),
+        lowContrastBlurry: decodeCanvasWithFilters(
+          makeBarcodeCanvas(0, { bg: "#c8c8c8", fg: "#9a9a9a", blur: "blur(0.7px)" }),
+          decode,
+          { ...filterOpts, filterMode: "contrast" },
+        ).getText(),
+        glareVertical: decodeCanvasWithFilters(
+          makeBarcodeCanvas(90, { glare: true }),
+          decode,
+          { ...filterOpts, filterMode: "adaptive" },
+        ).getText(),
       };
     });
     assert.equal(verticalDecode.deg0, "4607001770015", "Horizontal EAN-13 must decode");
     assert.equal(verticalDecode.deg90, "4607001770015", "Vertical 90° EAN-13 must decode on rectangular frame");
     assert.equal(verticalDecode.deg270, "4607001770015", "Vertical 270° EAN-13 must decode on rectangular frame");
+    assert.equal(verticalDecode.lowContrastBlurry, "4607001770015", "Low-contrast + blurry EAN-13 must decode via contrast/sharpen filter");
+    assert.equal(verticalDecode.glareVertical, "4607001770015", "Uneven glare + shadow vertical EAN-13 must decode via adaptive threshold filter");
 
     await desktopCtx.close();
   } finally {
