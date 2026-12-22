@@ -3,6 +3,7 @@ import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v
 import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
+import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-2";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
@@ -870,6 +871,78 @@ export function createOrder(workOrder, onCreated) {
       clipButtons.setPasteState({ count: pasteCount, disabled: pasteCount === 0 });
     };
 
+    const RO_GOODS_COLS_KEY = "autoservice.roGoodsCols.v1";
+    const RO_WORK_COLS_KEY = "autoservice.roWorkCols.v1";
+    const loadRoCols = (prefix) => {
+      try {
+        const uid = window.aggregatorAuthState?.user?.id || "default";
+        const raw = JSON.parse(localStorage.getItem(`${prefix}.${uid}`) || "null");
+        if (raw && Array.isArray(raw.order)) return { order: raw.order, hidden: Array.isArray(raw.hidden) ? raw.hidden : [] };
+      } catch { /* ignore */ }
+      return { order: [], hidden: [] };
+    };
+    const saveRoCols = (prefix, prefs) => {
+      try {
+        const uid = window.aggregatorAuthState?.user?.id || "default";
+        localStorage.setItem(`${prefix}.${uid}`, JSON.stringify(prefs));
+      } catch { /* ignore */ }
+    };
+    const getAllColsForTab = (tabKey) => (tabKey === "works"
+      ? [
+        { key: "line", label: "№", className: "dg-align-center dg-ro-line-col" },
+        { key: "name", label: "Наименование", className: "dg-ed-name" },
+        { key: "performer", label: "Исполнитель", className: "repair-order-performer-col" },
+        { key: "price", label: "Цена", className: "dg-align-right" },
+        { key: "total", label: "Сумма", className: "dg-align-right" },
+        { key: "seller", label: "Продавец", className: "repair-order-seller" },
+      ]
+      : [
+        { key: "line", label: "№", className: "dg-align-center dg-ro-line-col" },
+        { key: "name", label: "Наименование", className: "dg-ed-name" },
+        { key: "article", label: "Артикул", className: "dg-ed-article" },
+        { key: "quantity", label: "Кол-во", className: "dg-align-right" },
+        { key: "price", label: "Цена", className: "dg-align-right" },
+        { key: "stock", label: "Остаток", className: "dg-align-center" },
+        { key: "supply", label: "К поступлению", className: "dg-align-center" },
+        { key: "noWriteOff", label: "Не спис.", className: "dg-align-center" },
+        { key: "noAccounting", label: "Не учит.", className: "dg-align-center" },
+        { key: "total", label: "Сумма", className: "dg-align-right" },
+        ...(workOrder ? [{ key: "performer", label: "Механик", className: "repair-order-performer-col" }] : []),
+        { key: "seller", label: "Продавец", className: "repair-order-seller" },
+      ]);
+    const getVisibleColsForTab = (tabKey) => {
+      const all = getAllColsForTab(tabKey);
+      const prefix = tabKey === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
+      const locked = new Set(tabKey === "works" ? ["line", "name", "price", "total"] : ["line", "name", "quantity", "price", "total"]);
+      const prefs = loadRoCols(prefix);
+      if (!prefs.order.length && !prefs.hidden.length) return all;
+      const hiddenSet = new Set(prefs.hidden.filter((k) => !locked.has(k)));
+      const byKey = new Map(all.map((c) => [c.key, c]));
+      const ordered = [];
+      for (const k of prefs.order) {
+        const c = byKey.get(k);
+        if (c && (locked.has(k) || !hiddenSet.has(k))) {
+          ordered.push(c);
+          byKey.delete(k);
+        }
+      }
+      for (const c of all) {
+        if (byKey.has(c.key) && (locked.has(c.key) || !hiddenSet.has(c.key))) ordered.push(c);
+      }
+      return ordered;
+    };
+
+    let performersList = [];
+    if (workOrder) {
+      fetch("/api/repairs/performers", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (Array.isArray(data?.items)) performersList = data.items;
+          else if (Array.isArray(data?.performers)) performersList = data.performers;
+        })
+        .catch(() => {});
+    }
+
     const lineSearchCtrl = createToolbarSearch({
       id: `dg-new-order-search-${draftOrderSeq}`,
       placeholder: "Поиск по товарам…",
@@ -878,28 +951,40 @@ export function createOrder(workOrder, onCreated) {
       onClear: () => { lineSearchQuery = ""; renderRows(); },
     });
 
+    const newOrderMoreBtn = createMoreMenuButton({
+      items: [{
+        label: "Порядок и видимость колонок",
+        icon: ICONS.columns,
+        onClick: () => {
+          const all = getAllColsForTab(activeLinesTab);
+          const prefix = activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
+          const locked = new Set(activeLinesTab === "works" ? ["line", "name", "price", "total"] : ["line", "name", "quantity", "price", "total"]);
+          const prefs = loadRoCols(prefix);
+          const byKey = new Map(all.map((c) => [c.key, c]));
+          const order = [...prefs.order.filter((k) => byKey.has(k))];
+          for (const c of all) if (!order.includes(c.key)) order.push(c.key);
+          openColumnOrderDialog({
+            title: activeLinesTab === "works" ? "Колонки таблицы «Работы»" : "Колонки таблицы «Товары»",
+            items: order.map((k) => ({ id: k, name: byKey.get(k).label, locked: locked.has(k) })),
+            defaultItems: all.map((c) => ({ id: c.key, name: c.label, locked: locked.has(c.key) })),
+            hiddenIds: prefs.hidden,
+            onApply: (next) => {
+              saveRoCols(prefix, next);
+              renderRows();
+            },
+          });
+        },
+      }],
+    });
+
     const tableBar = createTableToolbar({
       left: [addRowBtn, clipButtons.el],
-      right: [lineSearchCtrl.el],
+      right: [lineSearchCtrl.el, newOrderMoreBtn],
       className: "dg-ro-panel-toolbar",
     }).el;
 
     const scroll = node("div", undefined, "dg-scroll dg-doc-scroll");
-    const grid = createDataGridTable(
-      workOrder ? "new-work-order-lines" : "new-customer-order-lines",
-      [
-        { key: "idx", label: "№", width: 44, align: "center", resizable: false },
-        { key: "name", label: "Наименование", minWidth: 260, stretch: true },
-        { key: "article", label: "Артикул", width: 148 },
-        { key: "quantity", label: "Кол-во", width: 88, align: "right" },
-        { key: "price", label: "Цена", width: 112, align: "right" },
-        { key: "sum", label: "Сумма", width: 116, align: "right" },
-      ],
-      "dg-table--editor",
-      { widthDialogTitle: workOrder ? "Ширина столбцов: Новый заказ-наряд" : "Ширина столбцов: Новый заказ покупателя" },
-    );
-    const tbody = grid.tbody;
-    scroll.append(grid.tableEl);
+    const currentUserSeller = window.aggregatorAuthState?.user?.displayName || window.aggregatorAuthState?.user?.name || "—";
 
     const footer = node("footer", undefined, "dg-footer");
     const footerLeft = node("div", undefined, "dg-footer__left");
@@ -971,10 +1056,20 @@ export function createOrder(workOrder, onCreated) {
       if (addLabelSpan) addLabelSpan.textContent = activeLinesTab === "works" ? "Добавить работу" : "Добавить товар";
       lineSearchCtrl.input.placeholder = activeLinesTab === "works" ? "Поиск по работам…" : "Поиск по товарам…";
 
-      tbody.replaceChildren();
+      const visibleCols = getVisibleColsForTab(activeLinesTab);
+      const tableEl = node("table", undefined, "dg-table dg-table--editor repair-order-table");
+      tableEl.setAttribute("aria-label", activeLinesTab === "works" ? "Работы" : "Товары");
+      const thead = tableEl.createTHead();
+      const headTr = thead.insertRow();
+      for (const col of visibleCols) {
+        const th = node("th", col.label, col.className || "");
+        th.scope = "col";
+        headTr.append(th);
+      }
+      const tbody = tableEl.createTBody();
       rowMap.clear();
       const filtered = lineSearchQuery
-        ? list.filter((r) => `${r.product || ""} ${r.article || ""}`.toLowerCase().includes(lineSearchQuery))
+        ? list.filter((r) => `${r.product || ""} ${r.article || ""} ${r.performerName || ""}`.toLowerCase().includes(lineSearchQuery))
         : list;
 
       if (!filtered.length) {
@@ -982,9 +1077,11 @@ export function createOrder(workOrder, onCreated) {
         const emptyTd = node("td", activeLinesTab === "works"
           ? "В заказ-наряде пока нет работ — нажмите «Добавить работу»."
           : "В заказ-наряде пока нет товаров — нажмите «Добавить товар».", "dg-empty-table-cell");
-        emptyTd.colSpan = 6;
+        emptyTd.colSpan = visibleCols.length;
         emptyTr.append(emptyTd);
         tbody.append(emptyTr);
+        attachRepairOrderColumnResizers(tableEl, visibleCols);
+        scroll.replaceChildren(tableEl);
         syncTotals();
         return;
       }
@@ -1031,82 +1128,23 @@ export function createOrder(workOrder, onCreated) {
           ]);
         });
 
-        const tdIdx = node("td", String(idx + 1), "dg-align-center dg-num");
-        const tdName = node("td", undefined, "dg-ed-name dg-cell-editable");
-        tdName.dataset.dgEditCell = "name";
-        const tdArt = node("td", rowObj.article || "—", "dg-ed-article dg-num");
-        const tdQty = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
-        tdQty.dataset.dgEditCell = "quantity";
-        const tdPrice = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
-        tdPrice.dataset.dgEditCell = "price";
-        const tdSum = node("td", undefined, "dg-ed-sum dg-align-right dg-num dg-cell-editable");
-        tdSum.dataset.dgEditCell = "sum";
+        let tdArt = null;
+        let tdStock = null;
+        let tdQty = null;
+        let tdPrice = null;
+        let tdSum = null;
 
-        const paintName = () => {
-          tdName.classList.remove("dg-cell-editing");
-          tdName.replaceChildren(node("span", rowObj.product || (activeLinesTab === "works" ? "Выберите работу…" : "Выберите товар…"), rowObj.product ? "dg-ed-name-text" : "dg-empty-cell"));
-          tdName.title = rowObj.product || "";
-        };
         const paintNums = () => {
-          if (activeCell?.td !== tdQty) tdQty.textContent = qtyFmt.format(Number(rowObj.quantity) || 0);
-          if (activeCell?.td !== tdPrice) {
+          if (tdQty && activeCell?.td !== tdQty) tdQty.textContent = qtyFmt.format(Number(rowObj.quantity) || 0);
+          if (tdPrice && activeCell?.td !== tdPrice) {
             tdPrice.textContent = money.format(Number(rowObj.price) || 0);
             tdPrice.classList.toggle("dg-cell-required", !(Number(rowObj.price) > 0));
           }
-          if (activeCell?.td !== tdSum) {
+          if (tdSum && activeCell?.td !== tdSum) {
             const s = amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0));
             tdSum.textContent = money.format(s);
           }
         };
-        paintName();
-        paintNums();
-
-        const openNameEditor = () => {
-          if (activeCell?.td === tdName) return;
-          closeActiveCell(true);
-          tdName.classList.add("dg-cell-editing");
-          let done = false;
-          const finish = () => {
-            if (done) return;
-            done = true;
-            if (activeCell?.td === tdName) activeCell = null;
-            tdName.classList.remove("dg-cell-editing");
-            paintName();
-          };
-          const prodPicker = picker({
-            purchasing: false,
-            model: rowObj,
-            key: "productId",
-            lookupField: activeLinesTab === "works" ? "serviceId" : "productId",
-            required: true,
-            placeholder: activeLinesTab === "works" ? "Найти работу в 1С…" : "Найти товар в 1С…",
-            onPicked: (item) => {
-              if (!item) return;
-              rowObj.article = item.article || "";
-              tdArt.textContent = rowObj.article || "—";
-              if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
-                rowObj.price = item.price;
-              }
-              finish();
-              paintNums();
-              syncTotals();
-            },
-          });
-          const pInp = prodPicker.querySelector("input");
-          if (pInp) {
-            pInp.classList.add("dg-cell-input", "dg-cell-input--name");
-            pInp.addEventListener("keydown", (ke) => {
-              if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(); }
-            });
-          }
-          prodPicker.addEventListener("focusout", () => {
-            setTimeout(() => { if (!done && !tdName.contains(document.activeElement)) finish(); }, 150);
-          });
-          activeCell = { td: tdName, finish };
-          tdName.replaceChildren(prodPicker);
-          if (pInp) { pInp.focus(); pInp.select(); }
-        };
-        attachPcCellEditTrigger(tdName, openNameEditor);
 
         const bindNumCell = (td, getVal, setVal, step, min) => {
           attachPcCellEditTrigger(td, () => {
@@ -1147,27 +1185,192 @@ export function createOrder(workOrder, onCreated) {
           });
         };
 
-        bindNumCell(tdQty, () => Number(rowObj.quantity) || 1, (v) => { rowObj.quantity = v > 0 ? v : 1; }, "any", "0.001");
-        bindNumCell(tdPrice, () => Number(rowObj.price) || 0, (v) => { rowObj.price = amount(v); }, "0.01", "0");
-        bindNumCell(
-          tdSum,
-          () => amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0)),
-          (v) => {
-            const q = Number(rowObj.quantity) || 1;
-            rowObj.price = amount(v / q);
-          },
-          "0.01",
-          "0",
-        );
-
-        tr.append(tdIdx, tdName, tdArt, tdQty, tdPrice, tdSum);
+        let openNameEditorForRow = null;
+        for (const col of visibleCols) {
+          if (col.key === "line") {
+            tr.append(node("td", String(idx + 1), "dg-align-center dg-num dg-ro-line-col"));
+          } else if (col.key === "name") {
+            const tdName = node("td", undefined, "dg-ed-name dg-cell-editable");
+            tdName.dataset.dgEditCell = "name";
+            const paintName = () => {
+              tdName.classList.remove("dg-cell-editing");
+              tdName.replaceChildren(node("span", rowObj.product || (activeLinesTab === "works" ? "Выберите работу…" : "Выберите товар…"), rowObj.product ? "dg-ed-name-text" : "dg-empty-cell"));
+              tdName.title = rowObj.product || "";
+            };
+            paintName();
+            const openNameEditor = () => {
+              if (activeCell?.td === tdName) return;
+              closeActiveCell(true);
+              tdName.classList.add("dg-cell-editing");
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                if (activeCell?.td === tdName) activeCell = null;
+                tdName.classList.remove("dg-cell-editing");
+                paintName();
+              };
+              const prodPicker = picker({
+                purchasing: false,
+                model: rowObj,
+                key: "productId",
+                lookupField: activeLinesTab === "works" ? "serviceId" : "productId",
+                required: true,
+                placeholder: activeLinesTab === "works" ? "Найти работу в 1С…" : "Найти товар в 1С…",
+                onPicked: (item) => {
+                  if (!item) return;
+                  rowObj.article = item.article || "";
+                  if (typeof item.stock === "number") rowObj.stock = item.stock;
+                  if (tdArt) tdArt.textContent = rowObj.article || "—";
+                  if (tdStock) tdStock.textContent = typeof rowObj.stock === "number" ? qtyFmt.format(rowObj.stock) : "—";
+                  if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
+                    rowObj.price = item.price;
+                  }
+                  finish();
+                  paintNums();
+                  syncTotals();
+                },
+              });
+              const pInp = prodPicker.querySelector("input");
+              if (pInp) {
+                pInp.classList.add("dg-cell-input", "dg-cell-input--name");
+                pInp.addEventListener("keydown", (ke) => {
+                  if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(); }
+                });
+              }
+              prodPicker.addEventListener("focusout", () => {
+                setTimeout(() => { if (!done && !tdName.contains(document.activeElement)) finish(); }, 150);
+              });
+              activeCell = { td: tdName, finish };
+              tdName.replaceChildren(prodPicker);
+              if (pInp) { pInp.focus(); pInp.select(); }
+            };
+            attachPcCellEditTrigger(tdName, openNameEditor);
+            openNameEditorForRow = openNameEditor;
+            tr.append(tdName);
+          } else if (col.key === "article") {
+            tdArt = node("td", rowObj.article || "—", "dg-ed-article dg-num");
+            tr.append(tdArt);
+          } else if (col.key === "quantity") {
+            tdQty = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
+            tdQty.dataset.dgEditCell = "quantity";
+            bindNumCell(tdQty, () => Number(rowObj.quantity) || 1, (v) => { rowObj.quantity = v > 0 ? v : 1; }, "any", "0.001");
+            tr.append(tdQty);
+          } else if (col.key === "price") {
+            tdPrice = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
+            tdPrice.dataset.dgEditCell = "price";
+            bindNumCell(tdPrice, () => Number(rowObj.price) || 0, (v) => { rowObj.price = amount(v); }, "0.01", "0");
+            tr.append(tdPrice);
+          } else if (col.key === "stock") {
+            tdStock = node("td", typeof rowObj.stock === "number" ? qtyFmt.format(rowObj.stock) : "—", "dg-align-center dg-num");
+            tr.append(tdStock);
+          } else if (col.key === "supply") {
+            tr.append(node("td", "—", "dg-align-center dg-num"));
+          } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
+            const tdChk = node("td", undefined, "dg-align-center");
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.checked = Boolean(rowObj[col.key]);
+            chk.setAttribute("aria-label", col.label);
+            chk.addEventListener("change", () => {
+              rowObj[col.key] = chk.checked;
+            });
+            tdChk.append(chk);
+            tr.append(tdChk);
+          } else if (col.key === "total") {
+            tdSum = node("td", undefined, "dg-ed-sum dg-align-right dg-num dg-cell-editable");
+            tdSum.dataset.dgEditCell = "sum";
+            bindNumCell(
+              tdSum,
+              () => amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0)),
+              (v) => {
+                const q = Number(rowObj.quantity) || 1;
+                rowObj.price = amount(v / q);
+              },
+              "0.01",
+              "0",
+            );
+            tr.append(tdSum);
+          } else if (col.key === "performer") {
+            const tdPerf = node("td", undefined, "repair-order-performer-col dg-cell-editable");
+            tdPerf.dataset.dgEditCell = "performer";
+            const paintPerf = () => {
+              tdPerf.classList.remove("dg-cell-editing");
+              tdPerf.textContent = rowObj.performerName || "—";
+            };
+            paintPerf();
+            attachPcCellEditTrigger(tdPerf, () => {
+              if (activeCell?.td === tdPerf) return;
+              closeActiveCell(true);
+              tdPerf.classList.add("dg-cell-editing");
+              const wrap = node("div", undefined, "order-performer-combo");
+              const inp = document.createElement("input");
+              inp.type = "text";
+              inp.className = "order-performer-combo__input";
+              inp.value = rowObj.performerName || "";
+              inp.placeholder = activeLinesTab === "works" ? "Выберите исполнителя" : "Выберите механика";
+              const drop = node("div", undefined, "order-composer__dropdown order-performer-combo__dropdown");
+              drop.setAttribute("role", "listbox");
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                if (activeCell?.td === tdPerf) activeCell = null;
+                drop.remove();
+                paintPerf();
+              };
+              const renderOpts = (q = "") => {
+                const needle = q.trim().toLowerCase();
+                const opts = [{ id: "", name: activeLinesTab === "works" ? "Не указан" : "Не распределён", isDefault: true }];
+                for (const p of performersList) {
+                  if (!needle || String(p.name || "").toLowerCase().includes(needle)) {
+                    opts.push({ id: p.id, name: p.name, isDefault: false });
+                  }
+                }
+                const frag = document.createDocumentFragment();
+                for (const opt of opts) {
+                  const b = node("button", opt.name, `order-performer-combo__option${opt.isDefault ? " is-default" : ""}${opt.id === (rowObj.performerId || "") ? " is-selected" : ""}`);
+                  b.type = "button";
+                  b.setAttribute("role", "option");
+                  b.addEventListener("mousedown", (me) => me.preventDefault());
+                  b.addEventListener("click", () => {
+                    rowObj.performerId = opt.id;
+                    rowObj.performerName = opt.isDefault ? "" : opt.name;
+                    finish();
+                  });
+                  frag.append(b);
+                }
+                drop.replaceChildren(frag);
+                const w = Math.round(wrap.getBoundingClientRect().width) || 240;
+                positionFloatingDropdown(drop, wrap, { minWidth: Math.max(240, w), maxWidth: Math.max(w, window.innerWidth - 16), preferredMaxHeight: 280 });
+              };
+              inp.addEventListener("input", () => renderOpts(inp.value));
+              inp.addEventListener("keydown", (ke) => {
+                if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(); }
+              });
+              inp.addEventListener("blur", () => setTimeout(() => { if (!done) finish(); }, 140));
+              wrap.append(inp, drop);
+              activeCell = { td: tdPerf, finish };
+              tdPerf.replaceChildren(wrap);
+              inp.focus();
+              inp.select();
+              renderOpts("");
+            });
+            tr.append(tdPerf);
+          } else if (col.key === "seller") {
+            tr.append(node("td", currentUserSeller, "repair-order-seller"));
+          }
+        }
+        paintNums();
         tbody.append(tr);
 
         if (rowObj._openPicker) {
           delete rowObj._openPicker;
-          openPickerFn = openNameEditor;
+          openPickerFn = openNameEditorForRow;
         }
       });
+      attachRepairOrderColumnResizers(tableEl, visibleCols);
+      scroll.replaceChildren(tableEl);
       syncTotals();
       if (openPickerFn) requestAnimationFrame(() => openPickerFn());
     };
@@ -1196,10 +1399,22 @@ export function createOrder(workOrder, onCreated) {
       }
       const goodsPayload = model.goods
         .filter((r) => r.productId)
-        .map((r) => ({ productId: r.productId, quantity: Number(r.quantity) || 1, price: Number(r.price) || 0 }));
+        .map((r) => ({
+          productId: r.productId,
+          quantity: Number(r.quantity) || 1,
+          price: Number(r.price) || 0,
+          ...(r.performerId ? { performerId: r.performerId } : {}),
+          ...(r.noWriteOff ? { noWriteOff: true } : {}),
+          ...(r.noAccounting ? { noAccounting: true } : {}),
+        }));
       const worksPayload = model.works
         .filter((r) => r.productId)
-        .map((r) => ({ productId: r.productId, quantity: Number(r.quantity) || 1, price: Number(r.price) || 0 }));
+        .map((r) => ({
+          productId: r.productId,
+          quantity: Number(r.quantity) || 1,
+          price: Number(r.price) || 0,
+          ...(r.performerId ? { performerId: r.performerId } : {}),
+        }));
 
       const shouldPost = submitMode === "post" || submitMode === "postAndClose";
       setBanner(shouldPost ? "Проводим заказ в 1С…" : "Записываем в 1С…", "info");

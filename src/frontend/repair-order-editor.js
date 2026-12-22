@@ -842,7 +842,7 @@ export function createOrderEditorController({
       const anchorWidth = Math.round(wrap.getBoundingClientRect().width) || 240;
       positionFloatingDropdown(dropdown, wrap, {
         minWidth: Math.max(240, anchorWidth),
-        maxWidth: Math.min(620, Math.max(360, window.innerWidth - 16)),
+        maxWidth: Math.max(anchorWidth, window.innerWidth - 16),
         preferredMaxHeight: 280,
       });
     };
@@ -897,7 +897,7 @@ export function createOrderEditorController({
       const anchorWidth = Math.round(wrap.getBoundingClientRect().width) || 240;
       positionFloatingDropdown(dropdown, wrap, {
         minWidth: Math.max(240, anchorWidth),
-        maxWidth: Math.min(620, Math.max(360, window.innerWidth - 16)),
+        maxWidth: Math.max(anchorWidth, window.innerWidth - 16),
         preferredMaxHeight: 280,
       });
     });

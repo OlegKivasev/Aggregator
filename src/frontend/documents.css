@@ -6038,7 +6038,9 @@ dialog.repair-order.repair-order--workspace-tab .repair-order-table.dg-table tbo
   outline: none !important;
 }
 dialog.repair-order.repair-order--workspace-tab .order-inline-search-dropdown,
-dialog.repair-order.repair-order--workspace-tab .order-performer-combo__dropdown {
+dialog.repair-order.repair-order--workspace-tab .order-performer-combo__dropdown,
+.dg-new-order-tab .order-performer-combo__dropdown {
+  max-width: calc(100vw - 16px) !important;
   background: #ffffff !important;
   border: 1px solid #b8c6d8 !important;
   border-radius: 6px !important;
