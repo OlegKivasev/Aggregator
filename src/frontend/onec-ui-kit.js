@@ -669,7 +669,7 @@ export function createListNavCluster({ onTop, onUp, onDown, onEnd }) {
 // --- Per-User Column Width Persistence & Resizable DataGrid Table ---
 const DG_WIDTHS_PREFIX = "autoservice.dgWidths.v1";
 const DG_STRETCH_PREFIX = "autoservice.dgStretch.v1";
-const DG_MIN_WIDTH = 44;
+const DG_MIN_WIDTH = 12;
 const DG_MAX_WIDTH = 720;
 
 let activeColWidthsPanelCleanup = null;
@@ -1814,9 +1814,9 @@ function canSaveGlobalFormLayout() {
   return Boolean(auth.user?.isAdmin);
 }
 
-// --- Unified 1C Form Settings Dialog ("Изменить форму": order, visibility of ANY column, widths, personal & global defaults) ---
+// --- Unified 1C Form Settings Dialog ("Настройка формы": draggable 2-pane, order, visibility of ANY column, title, width >= 12px, stretch, personal & global defaults) ---
 export function openColumnOrderDialog({
-  title = "Изменить форму",
+  title = "Настройка формы",
   formKey = "",
   items,
   defaultItems,
@@ -1825,23 +1825,62 @@ export function openColumnOrderDialog({
   widths = {},
   defaultWidths = {},
   labels = {},
+  stretch = {},
   searchPlaceholder = "Поиск поля…",
   onPreview,
   onCancel,
   onApply,
   onSaveForAll,
 }) {
-  const dialog = node("dialog", undefined, "dg-confirm-dialog dg-col-order-dialog");
-  const head = node("header", undefined, "dg-confirm-dialog__head");
+  // Close any previously open form settings dialog to avoid duplicates
+  for (const existing of document.querySelectorAll("dialog.dg-col-order-dialog")) {
+    existing.remove();
+  }
+
+  const dialog = node("dialog", undefined, "dg-confirm-dialog dg-col-order-dialog dg-form-settings-dialog");
+  const head = node("header", undefined, "dg-confirm-dialog__head dg-form-settings-head");
+  head.title = "Перетащите окно за заголовок в удобное место";
   const closeBtn = node("button", "×", "dg-confirm-dialog__close");
   closeBtn.type = "button";
   closeBtn.setAttribute("aria-label", "Закрыть");
   head.append(node("h3", title, "dg-confirm-dialog__title"), closeBtn);
 
+  // Draggable header so user can move the dialog anywhere on screen to inspect live changes
+  head.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    event.preventDefault();
+    const rect = dialog.getBoundingClientRect();
+    dialog.style.margin = "0";
+    dialog.style.left = `${rect.left}px`;
+    dialog.style.top = `${rect.top}px`;
+    dialog.style.transform = "none";
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const origLeft = rect.left;
+    const origTop = rect.top;
+    const onMove = (e) => {
+      const maxL = Math.max(0, window.innerWidth - 120);
+      const maxT = Math.max(0, window.innerHeight - 60);
+      const nextL = Math.max(-rect.width + 120, Math.min(maxL, origLeft + (e.clientX - startX)));
+      const nextT = Math.max(0, Math.min(maxT, origTop + (e.clientY - startY)));
+      dialog.style.left = `${nextL}px`;
+      dialog.style.top = `${nextT}px`;
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  });
+
   let working = items.map(it => ({ ...it }));
   const hiddenSet = new Set(hiddenIds);
   let workingWidths = { ...(widths || {}) };
   let workingLabels = { ...(labels || {}) };
+  let workingStretch = { ...(stretch || {}) };
   const defaultNameById = new Map((defaultItems || items).map((it) => [it.id, it.name]));
   let selectedId = working[0]?.id || "";
   let searchVal = "";
@@ -1874,7 +1913,185 @@ export function openColumnOrderDialog({
     hintEl.hidden = !msg;
   };
 
+  const splitBody = node("div", undefined, "dg-form-settings-split");
+  const leftPane = node("div", undefined, "dg-form-settings-pane dg-form-settings-pane--left");
+  leftPane.append(node("div", "Элементы формы", "dg-form-settings-pane__title"));
   const listWrap = node("div", undefined, "dg-col-order-list");
+  leftPane.append(listWrap);
+
+  const rightPane = node("div", undefined, "dg-form-settings-pane dg-form-settings-pane--right");
+  rightPane.append(node("div", "Свойства элемента формы", "dg-form-settings-pane__title"));
+  const propsWrap = node("div", undefined, "dg-form-settings-props");
+  rightPane.append(propsWrap);
+
+  splitBody.append(leftPane, rightPane);
+
+  const buildPayload = () => {
+    const cleanWidths = {};
+    for (const [k, v] of Object.entries(workingWidths)) {
+      const n = Math.round(Number(v));
+      if (Number.isFinite(n) && n >= 12 && n <= 900) cleanWidths[k] = n;
+    }
+    const cleanLabels = {};
+    for (const [k, v] of Object.entries(workingLabels)) {
+      const trimmed = typeof v === "string" ? v.trim().slice(0, 60) : "";
+      const defName = defaultNameById.get(k) || "";
+      if (trimmed && trimmed !== defName) cleanLabels[k] = trimmed;
+    }
+    const cleanStretch = {};
+    for (const [k, v] of Object.entries(workingStretch)) {
+      if (typeof v === "boolean") cleanStretch[k] = v;
+    }
+    return {
+      order: working.map(it => it.id),
+      hidden: [...hiddenSet],
+      widths: cleanWidths,
+      labels: cleanLabels,
+      stretch: cleanStretch,
+    };
+  };
+  const emitPreview = () => {
+    onPreview?.(buildPayload());
+  };
+
+  const renderProps = () => {
+    const it = working.find((x) => x.id === selectedId);
+    if (!it) {
+      propsWrap.replaceChildren(node("div", "Выберите столбец слева для настройки.", "dg-form-settings-empty"));
+      return;
+    }
+    const defaultName = defaultNameById.get(it.id) || it.name;
+    const frag = document.createDocumentFragment();
+
+    // 1. Заголовок
+    const titleField = node("label", undefined, "dg-form-settings-field");
+    titleField.append(node("span", "Заголовок", "dg-form-settings-field__label"));
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.maxLength = 60;
+    labelInput.className = "dg-form-settings-input";
+    labelInput.value = workingLabels[it.id] || defaultName;
+    labelInput.placeholder = defaultName;
+    labelInput.oninput = () => {
+      const val = labelInput.value.trim();
+      if (!val || val === defaultName) delete workingLabels[it.id];
+      else workingLabels[it.id] = val;
+      const nameSpan = listWrap.querySelector(`.dg-col-order-item[data-col-id="${CSS.escape(it.id)}"] .dg-col-order-item__name`);
+      if (nameSpan) nameSpan.textContent = workingLabels[it.id] || defaultName;
+      emitPreview();
+    };
+    titleField.append(labelInput);
+    frag.append(titleField);
+
+    // 2. Отображать в таблице
+    const visField = node("label", undefined, "dg-form-settings-check");
+    const visChk = document.createElement("input");
+    visChk.type = "checkbox";
+    visChk.checked = !hiddenSet.has(it.id);
+    visChk.onchange = () => {
+      if (visChk.checked) {
+        hiddenSet.delete(it.id);
+        setHint("");
+      } else {
+        const visibleAfter = working.filter((col) => col.id !== it.id && !hiddenSet.has(col.id)).length;
+        if (visibleAfter < 1) {
+          visChk.checked = true;
+          setHint("Должна остаться хотя бы одна видимая колонка.", true);
+          return;
+        }
+        hiddenSet.add(it.id);
+        setHint("");
+      }
+      renderList();
+      emitPreview();
+    };
+    visField.append(visChk, node("span", "Отображать в таблице"));
+    frag.append(visField);
+
+    // 3. Ширина, px (от 12 до 900)
+    const widthField = node("div", undefined, "dg-form-settings-field");
+    widthField.append(node("span", "Ширина, px", "dg-form-settings-field__label"));
+    const widthRow = node("div", undefined, "dg-form-settings-width-row");
+    const widthInput = document.createElement("input");
+    widthInput.type = "number";
+    widthInput.min = "12";
+    widthInput.max = "900";
+    widthInput.step = "2";
+    widthInput.className = "dg-form-settings-input dg-form-settings-input--num";
+    const curW = workingWidths[it.id];
+    widthInput.value = Number.isFinite(Number(curW)) && Number(curW) >= 12 ? String(Math.round(Number(curW))) : "";
+    const defW = defaultWidths?.[it.id] || it.width || "";
+    widthInput.placeholder = defW ? String(defW) : "Авто";
+    const clearWidthBtn = node("button", "Авто", "dg-btn dg-btn--ghost dg-btn--xs");
+    clearWidthBtn.type = "button";
+    clearWidthBtn.title = "Сбросить ширину столбца на значение по умолчанию";
+    widthInput.oninput = () => {
+      const raw = widthInput.value.trim();
+      if (!raw) {
+        delete workingWidths[it.id];
+        updateMetaBadge(it.id);
+        emitPreview();
+        return;
+      }
+      const num = Math.round(Number(raw));
+      if (Number.isFinite(num) && num >= 12 && num <= 900) {
+        workingWidths[it.id] = num;
+        updateMetaBadge(it.id);
+        emitPreview();
+      }
+    };
+    clearWidthBtn.onclick = () => {
+      delete workingWidths[it.id];
+      widthInput.value = "";
+      updateMetaBadge(it.id);
+      emitPreview();
+    };
+    widthRow.append(widthInput, clearWidthBtn);
+    widthField.append(widthRow);
+    frag.append(widthField);
+
+    // 4. Растягивать по горизонтали (Нет / Да — как в 1С)
+    const stretchField = node("label", undefined, "dg-form-settings-field");
+    stretchField.append(node("span", "Растягивать по горизонтали", "dg-form-settings-field__label"));
+    const stretchSel = document.createElement("select");
+    stretchSel.className = "dg-form-settings-input";
+    const optNo = document.createElement("option");
+    optNo.value = "false";
+    optNo.textContent = "Нет";
+    const optYes = document.createElement("option");
+    optYes.value = "true";
+    optYes.textContent = "Да";
+    stretchSel.append(optNo, optYes);
+    stretchSel.value = workingStretch[it.id] === true ? "true" : "false";
+    stretchSel.onchange = () => {
+      if (stretchSel.value === "true") workingStretch[it.id] = true;
+      else workingStretch[it.id] = false;
+      updateMetaBadge(it.id);
+      emitPreview();
+    };
+    stretchField.append(stretchSel);
+    frag.append(stretchField);
+
+    // Hint for default name
+    frag.append(node("div", `Исходное имя: ${defaultName}`, "dg-form-settings-subhint"));
+
+    propsWrap.replaceChildren(frag);
+  };
+
+  const formatMetaBadge = (id) => {
+    const parts = [];
+    if (workingStretch[id] === true) parts.push("↔");
+    if (Number.isFinite(Number(workingWidths[id])) && Number(workingWidths[id]) >= 12) {
+      parts.push(`${Math.round(Number(workingWidths[id]))}px`);
+    }
+    return parts.join(" ");
+  };
+
+  const updateMetaBadge = (id) => {
+    const meta = listWrap.querySelector(`.dg-col-order-item[data-col-id="${CSS.escape(id)}"] .dg-col-order-item__meta`);
+    if (meta) meta.textContent = formatMetaBadge(id);
+  };
+
   const renderList = () => {
     const q = searchVal.trim().toLocaleLowerCase("ru-RU");
     const shown = q
@@ -1885,30 +2102,24 @@ export function openColumnOrderDialog({
       : working;
     const frag = document.createDocumentFragment();
     for (const it of shown) {
+      const defaultName = defaultNameById.get(it.id) || it.name;
       const row = node("div", undefined, `dg-col-order-item${it.id === selectedId ? " is-selected" : ""}`);
+      row.dataset.colId = it.id;
       row.onclick = (e) => {
-        if (e.target.tagName === "INPUT") {
-          if (selectedId !== it.id) {
-            selectedId = it.id;
-            for (const el of listWrap.querySelectorAll(".dg-col-order-item.is-selected")) el.classList.remove("is-selected");
-            row.classList.add("is-selected");
-            const curIdx = working.findIndex((x) => x.id === selectedId);
-            upBtn.disabled = Boolean(q) || curIdx <= 0;
-            downBtn.disabled = Boolean(q) || curIdx < 0 || curIdx >= working.length - 1;
-          }
-          return;
-        }
+        if (e.target.tagName === "INPUT") return;
         selectedId = it.id;
         renderList();
+        renderProps();
       };
       const chk = document.createElement("input");
       chk.type = "checkbox";
       chk.checked = !hiddenSet.has(it.id);
-      chk.setAttribute("aria-label", `Показывать колонку ${it.name}`);
+      chk.setAttribute("aria-label", `Показывать колонку ${defaultName}`);
       chk.onchange = () => {
         if (chk.checked) {
           hiddenSet.delete(it.id);
           setHint("");
+          if (selectedId === it.id) renderProps();
           emitPreview();
         } else {
           const visibleAfter = working.filter((col) => col.id !== it.id && !hiddenSet.has(col.id)).length;
@@ -1919,58 +2130,15 @@ export function openColumnOrderDialog({
           }
           hiddenSet.add(it.id);
           setHint("");
+          if (selectedId === it.id) renderProps();
           emitPreview();
         }
       };
-
-      const defaultName = defaultNameById.get(it.id) || it.name;
-      const labelInput = document.createElement("input");
-      labelInput.type = "text";
-      labelInput.maxLength = 60;
-      labelInput.className = "dg-col-order-item__label";
-      labelInput.value = workingLabels[it.id] || defaultName;
-      labelInput.placeholder = defaultName;
-      labelInput.title = `Наименование столбца (по умолчанию: «${defaultName}»)`;
-      labelInput.setAttribute("aria-label", `Наименование столбца ${defaultName}`);
-      labelInput.oninput = () => {
-        const val = labelInput.value.trim();
-        if (!val || val === defaultName) {
-          delete workingLabels[it.id];
-        } else {
-          workingLabels[it.id] = val;
-        }
-        emitPreview();
-      };
-
-      const widthWrap = node("label", undefined, "dg-col-order-item__width-wrap");
-      const widthInput = document.createElement("input");
-      widthInput.type = "number";
-      widthInput.min = "24";
-      widthInput.max = "900";
-      widthInput.step = "2";
-      widthInput.className = "dg-col-order-item__width";
-      const currentW = workingWidths[it.id];
-      widthInput.value = Number.isFinite(Number(currentW)) && Number(currentW) > 0 ? String(Math.round(Number(currentW))) : "";
-      const defW = defaultWidths?.[it.id] || it.width || "";
-      widthInput.placeholder = defW ? String(defW) : "Авто";
-      widthInput.title = `Ширина столбца «${defaultName}» в пикселях (от 24 до 900, пусто — по умолчанию)`;
-      widthInput.setAttribute("aria-label", `Ширина столбца ${defaultName}, px`);
-      widthInput.oninput = () => {
-        const raw = widthInput.value.trim();
-        if (!raw) {
-          delete workingWidths[it.id];
-          emitPreview();
-          return;
-        }
-        const num = Math.round(Number(raw));
-        if (Number.isFinite(num) && num >= 24 && num <= 900) {
-          workingWidths[it.id] = num;
-          emitPreview();
-        }
-      };
-      widthWrap.append(widthInput, node("span", "px", "dg-col-order-item__unit"));
-
-      row.append(chk, labelInput, widthWrap);
+      row.append(
+        chk,
+        node("span", workingLabels[it.id] || defaultName, "dg-col-order-item__name"),
+        node("span", formatMetaBadge(it.id), "dg-col-order-item__meta"),
+      );
       frag.append(row);
     }
     listWrap.replaceChildren(frag);
@@ -1991,25 +2159,15 @@ export function openColumnOrderDialog({
   };
   upBtn.onclick = () => moveSelected(-1);
   downBtn.onclick = () => moveSelected(1);
-  sortAscBtn.onclick = () => { working.sort((a, b) => a.name.localeCompare(b.name, "ru")); renderList(); emitPreview(); };
-  sortDescBtn.onclick = () => { working.sort((a, b) => b.name.localeCompare(a.name, "ru")); renderList(); emitPreview(); };
-
-  const buildPayload = () => {
-    const cleanWidths = {};
-    for (const [k, v] of Object.entries(workingWidths)) {
-      const n = Math.round(Number(v));
-      if (Number.isFinite(n) && n >= 24 && n <= 900) cleanWidths[k] = n;
-    }
-    const cleanLabels = {};
-    for (const [k, v] of Object.entries(workingLabels)) {
-      const trimmed = typeof v === "string" ? v.trim().slice(0, 60) : "";
-      const defName = defaultNameById.get(k) || "";
-      if (trimmed && trimmed !== defName) cleanLabels[k] = trimmed;
-    }
-    return { order: working.map(it => it.id), hidden: [...hiddenSet], widths: cleanWidths, labels: cleanLabels };
+  sortAscBtn.onclick = () => {
+    working.sort((a, b) => (workingLabels[a.id] || a.name).localeCompare(workingLabels[b.id] || b.name, "ru"));
+    renderList();
+    emitPreview();
   };
-  const emitPreview = () => {
-    onPreview?.(buildPayload());
+  sortDescBtn.onclick = () => {
+    working.sort((a, b) => (workingLabels[b.id] || b.name).localeCompare(workingLabels[a.id] || a.name, "ru"));
+    renderList();
+    emitPreview();
   };
 
   const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-col-order-footer");
@@ -2030,21 +2188,31 @@ export function openColumnOrderDialog({
       for (const id of globalDef.hidden || []) hiddenSet.add(id);
       workingWidths = { ...(globalDef.widths || {}) };
       workingLabels = { ...(globalDef.labels || {}) };
+      workingStretch = { ...(globalDef.stretch || {}) };
     } else {
       working = baseItems;
       hiddenSet.clear();
       for (const id of defaultHiddenIds) hiddenSet.add(id);
       workingWidths = {};
       workingLabels = {};
+      workingStretch = {};
     }
     selectedId = working[0]?.id || "";
     setHint("");
     renderList();
+    renderProps();
     emitPreview();
   };
 
   let committed = false;
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      finish(true);
+    }
+  };
   const finish = (wasCancelled = false) => {
+    document.removeEventListener("keydown", onKeyDown);
     if (wasCancelled && !committed) onCancel?.();
     if (dialog.open) dialog.close();
     dialog.remove();
@@ -2058,7 +2226,7 @@ export function openColumnOrderDialog({
   if (showAdminGlobal) {
     saveAllBtn = node("button", "Для всех (по умолчанию)", "dg-btn dg-btn--outline");
     saveAllBtn.type = "button";
-    saveAllBtn.title = "Сохранить этот порядок, видимость и ширину столбцов как настройку по умолчанию для всех пользователей";
+    saveAllBtn.title = "Сохранить этот порядок, видимость, заголовки, ширину и растяжение как настройку по умолчанию для всех пользователей";
     saveAllBtn.onclick = async () => {
       const next = buildPayload();
       saveAllBtn.disabled = true;
@@ -2088,14 +2256,19 @@ export function openColumnOrderDialog({
 
   closeBtn.onclick = () => finish(true);
   cancelBtn.onclick = () => finish(true);
-  dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(true); });
-  dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(true); });
+  document.addEventListener("keydown", onKeyDown);
 
   actions.append(resetBtn, ...(saveAllBtn ? [saveAllBtn] : []), cancelBtn, okBtn);
-  dialog.append(head, tools, hintEl, listWrap, actions);
+  dialog.append(head, tools, hintEl, splitBody, actions);
   document.body.append(dialog);
   renderList();
-  dialog.showModal();
+  renderProps();
+  // Non-modal floating dialog positioned on screen so user can move it freely and see/scroll the table live!
+  dialog.show();
+  const rect = dialog.getBoundingClientRect();
+  dialog.style.margin = "0";
+  dialog.style.left = `${Math.max(16, Math.round((window.innerWidth - rect.width) / 2))}px`;
+  dialog.style.top = `${Math.max(48, Math.round((window.innerHeight - rect.height) / 2))}px`;
 }
 
 /** Unified top-right close button ("×") mandatory on every open form/document. */

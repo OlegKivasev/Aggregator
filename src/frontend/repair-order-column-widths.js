@@ -1,8 +1,8 @@
-import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-22";
+import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-23";
 
 const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
 const STRETCH_PREFIX = "autoservice.repairOrderColumnStretch.v1";
-const MIN_COL_WIDTH = 24;
+const MIN_COL_WIDTH = 12;
 const MAX_COL_WIDTH = 900;
 
 function getStorageKey() {
@@ -105,11 +105,12 @@ const COL_KEY_ALIASES = {
   noAccounting: "doNotAccount",
 };
 
-export function attachRepairOrderColumnResizers(table, columns, { globalWidths = null } = {}) {
+export function attachRepairOrderColumnResizers(table, columns, { globalWidths = null, globalStretch = null } = {}) {
   if (!table || !Array.isArray(columns) || !columns.length) return;
   if (typeof window === "undefined") return;
 
   const saved = loadRepairOrderColumnWidths();
+  const savedStretch = { ...(globalStretch || {}), ...loadRepairOrderColumnStretch() };
   const colgroup = document.createElement("colgroup");
   const colElements = new Map();
 
@@ -117,6 +118,7 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
     const colEl = document.createElement("col");
     colEl.dataset.colKey = col.key;
     const aliasKey = COL_KEY_ALIASES[col.key] || col.key;
+    const isStretched = savedStretch[col.key] === true || savedStretch[aliasKey] === true;
     const explicitW = saved[col.key]
       || saved[aliasKey]
       || (globalWidths && Number.isFinite(Number(globalWidths[col.key])) ? Math.round(Number(globalWidths[col.key])) : 0)
@@ -124,7 +126,10 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
       || (Number.isFinite(Number(col.width)) ? Math.round(Number(col.width)) : 0)
       || DEFAULT_RO_COL_WIDTHS[col.key]
       || 0;
-    if (explicitW >= MIN_COL_WIDTH) {
+    if (isStretched) {
+      colEl.style.width = "";
+      if (explicitW >= MIN_COL_WIDTH) colEl.style.minWidth = `${explicitW}px`;
+    } else if (explicitW >= MIN_COL_WIDTH) {
       colEl.style.width = `${explicitW}px`;
     }
     colgroup.append(colEl);

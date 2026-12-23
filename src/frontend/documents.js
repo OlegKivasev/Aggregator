@@ -3,14 +3,20 @@ import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v
 import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
-import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-4";
+import {
+  attachRepairOrderColumnResizers,
+  loadRepairOrderColumnWidths,
+  saveRepairOrderColumnWidths,
+  loadRepairOrderColumnStretch,
+  saveRepairOrderColumnStretch,
+} from "./repair-order-column-widths.js?v=ro-col-5";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
   localDate, localDay, monthStartDay, formatShortDate, formatLedgerDate,
   node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
   postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
-  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, getCachedGlobalFormLayout,
+  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, getCachedGlobalFormLayout, saveGlobalFormLayout,
   attachManualTableColumnResizers,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createMoreMenuButton, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
@@ -23,7 +29,7 @@ import {
   triggerPcCellEdit,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-22";
+} from "./onec-ui-kit.js?v=dg-kit-23";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -995,25 +1001,93 @@ export function createOrder(workOrder, onCreated) {
 
     const newOrderMoreBtn = createMoreMenuButton({
       items: [{
-        label: "Порядок и видимость колонок",
+        label: "Изменить форму",
         icon: ICONS.columns,
         onClick: () => {
+          const isWorks = activeLinesTab === "works";
           const all = getAllColsForTab(activeLinesTab);
-          const prefix = activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
-          const locked = new Set(activeLinesTab === "works" ? ["line", "name", "price", "total"] : ["line", "name", "quantity", "price", "total"]);
+          const prefix = isWorks ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
+          const widthKey = isWorks ? "works" : "goods";
+          const toCanonical = (k) => (k === "supply" ? "incoming" : k === "noWriteOff" ? "doNotWriteOff" : k === "noAccounting" ? "doNotAccount" : k);
+          const toLocal = (k) => (k === "incoming" ? "supply" : k === "doNotWriteOff" ? "noWriteOff" : k === "doNotAccount" ? "noAccounting" : k);
           const prefs = loadRoCols(prefix);
+          const globalDef = getCachedGlobalFormLayout(prefix) || {};
           const byKey = new Map(all.map((c) => [c.key, c]));
-          const order = [...prefs.order.filter((k) => byKey.has(k))];
+          const order = [];
+          for (const rawKey of prefs.order) {
+            const lk = toLocal(rawKey);
+            if (byKey.has(lk) && !order.includes(lk)) order.push(lk);
+          }
           for (const c of all) if (!order.includes(c.key)) order.push(c.key);
+          const hiddenLocal = prefs.hidden.map(toLocal);
+          const labelsLocal = {};
+          for (const c of all) {
+            const custom = prefs.labels?.[c.key] || prefs.labels?.[toCanonical(c.key)];
+            if (custom) labelsLocal[c.key] = custom;
+          }
+          const savedWidths = loadRepairOrderColumnWidths(widthKey);
+          const savedStretch = loadRepairOrderColumnStretch(widthKey);
+          const initialWidths = {};
+          const initialStretch = {};
+          for (const c of all) {
+            const ck = toCanonical(c.key);
+            const w = savedWidths[c.key] ?? savedWidths[ck] ?? globalDef.widths?.[c.key] ?? globalDef.widths?.[ck];
+            if (Number.isFinite(Number(w)) && Number(w) >= 12) initialWidths[c.key] = Math.round(Number(w));
+            const st = savedStretch[c.key] ?? savedStretch[ck] ?? globalDef.stretch?.[c.key] ?? globalDef.stretch?.[ck];
+            if (st === true) initialStretch[c.key] = true;
+          }
+          const snapshotPrefs = {
+            order: [...prefs.order],
+            hidden: [...prefs.hidden],
+            labels: { ...(prefs.labels || {}) },
+          };
+          const snapshotWidths = { ...savedWidths };
+          const snapshotStretch = { ...savedStretch };
+          const toCanonicalPayload = (next) => {
+            const orderC = (next.order || []).map(toCanonical);
+            const hiddenC = (next.hidden || []).map(toCanonical);
+            const widthsC = {};
+            const labelsC = {};
+            const stretchC = {};
+            for (const [k, v] of Object.entries(next.widths || {})) widthsC[toCanonical(k)] = v;
+            for (const [k, v] of Object.entries(next.labels || {})) labelsC[toCanonical(k)] = v;
+            for (const [k, v] of Object.entries(next.stretch || {})) {
+              if (v === true) stretchC[toCanonical(k)] = true;
+            }
+            return { order: orderC, hidden: hiddenC, widths: widthsC, labels: labelsC, stretch: stretchC };
+          };
+          const applyLocalState = (next) => {
+            const payload = toCanonicalPayload(next);
+            saveRoCols(prefix, { order: payload.order, hidden: payload.hidden, labels: payload.labels });
+            saveRepairOrderColumnWidths(widthKey, payload.widths);
+            saveRepairOrderColumnStretch(widthKey, payload.stretch);
+            renderRows();
+          };
+          const isAdmin = window.aggregatorAuthState?.user?.role === "admin";
           openColumnOrderDialog({
-            title: activeLinesTab === "works" ? "Колонки таблицы «Работы»" : "Колонки таблицы «Товары»",
-            items: order.map((k) => ({ id: k, name: byKey.get(k).label, locked: locked.has(k) })),
-            defaultItems: all.map((c) => ({ id: c.key, name: c.label, locked: locked.has(c.key) })),
-            hiddenIds: prefs.hidden,
-            onApply: (next) => {
-              saveRoCols(prefix, next);
+            title: isWorks ? "Настройка формы: Работы" : "Настройка формы: Товары",
+            items: order.map((k) => ({ id: k, name: byKey.get(k).label })),
+            defaultItems: all.map((c) => ({ id: c.key, name: c.label })),
+            hiddenIds: hiddenLocal,
+            widths: initialWidths,
+            labels: labelsLocal,
+            stretch: initialStretch,
+            minWidth: 12,
+            maxWidth: 900,
+            allowGlobalDefault: isAdmin,
+            onPreview: (next) => applyLocalState(next),
+            onCancel: () => {
+              saveRoCols(prefix, snapshotPrefs);
+              saveRepairOrderColumnWidths(widthKey, snapshotWidths);
+              saveRepairOrderColumnStretch(widthKey, snapshotStretch);
               renderRows();
             },
+            onApply: (next) => applyLocalState(next),
+            onSaveGlobalDefault: isAdmin ? async (next) => {
+              const payload = toCanonicalPayload(next);
+              await saveGlobalFormLayout(prefix, payload);
+              applyLocalState(next);
+            } : undefined,
           });
         },
       }],
@@ -1124,6 +1198,7 @@ export function createOrder(workOrder, onCreated) {
         tbody.append(emptyTr);
         attachRepairOrderColumnResizers(tableEl, visibleCols, {
           globalWidths: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.widths || null,
+          globalStretch: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.stretch || null,
         });
         scroll.replaceChildren(tableEl);
         syncTotals();
@@ -1419,6 +1494,7 @@ export function createOrder(workOrder, onCreated) {
       });
       attachRepairOrderColumnResizers(tableEl, visibleCols, {
           globalWidths: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.widths || null,
+          globalStretch: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.stretch || null,
         });
       scroll.replaceChildren(tableEl);
       syncTotals();

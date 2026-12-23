@@ -15,7 +15,9 @@ import {
   attachRepairOrderColumnResizers,
   loadRepairOrderColumnWidths,
   saveRepairOrderColumnWidths,
-} from "./repair-order-column-widths.js?v=ro-col-4";
+  loadRepairOrderColumnStretch,
+  saveRepairOrderColumnStretch,
+} from "./repair-order-column-widths.js?v=ro-col-5";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   node as dgNode,
@@ -41,7 +43,7 @@ import {
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-22";
+} from "./onec-ui-kit.js?v=dg-kit-23";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -222,7 +224,11 @@ function lines(columns, rows, title, prependFragment = null, renderRow = null) {
     ...(getCachedGlobalFormLayout("autoservice.roWorkCols.v1")?.widths || {}),
     ...(getCachedGlobalFormLayout("autoservice.roGoodsCols.v1")?.widths || {}),
   };
-  attachRepairOrderColumnResizers(table, columns, { globalWidths: mergedGlobalWidths });
+  const mergedGlobalStretch = {
+    ...(getCachedGlobalFormLayout("autoservice.roWorkCols.v1")?.stretch || {}),
+    ...(getCachedGlobalFormLayout("autoservice.roGoodsCols.v1")?.stretch || {}),
+  };
+  attachRepairOrderColumnResizers(table, columns, { globalWidths: mergedGlobalWidths, globalStretch: mergedGlobalStretch });
   return table;
 }
 
@@ -400,6 +406,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const globalDef = getCachedGlobalFormLayout(prefix);
     const personalWidths = loadRepairOrderColumnWidths();
     const mergedWidths = { ...(globalDef?.widths || {}), ...personalWidths };
+    const personalStretch = loadRepairOrderColumnStretch();
+    const mergedStretch = { ...(globalDef?.stretch || {}), ...personalStretch };
     const byKey = new Map(configurable.map((c) => [c.key, c]));
     const order = [...prefs.order.filter((k) => byKey.has(k))];
     for (const c of configurable) if (!order.includes(c.key)) order.push(c.key);
@@ -410,6 +418,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       } catch { return null; }
     })();
     const initialPersonalWidths = { ...personalWidths };
+    const initialPersonalStretch = { ...personalStretch };
     const applyLayoutSnapshot = (next, { scope = "self" } = {}) => {
       if (scope === "all") {
         saveRoColPrefs(prefix, null);
@@ -417,26 +426,31 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         saveRoColPrefs(prefix, { order: next.order, hidden: next.hidden, labels: next.labels || {} });
       }
       const nextWidths = { ...loadRepairOrderColumnWidths() };
+      const nextStretch = { ...loadRepairOrderColumnStretch() };
       for (const c of configurable) {
         if (scope === "all") {
           delete nextWidths[c.key];
-        } else if (next.widths && next.widths[c.key]) {
-          nextWidths[c.key] = next.widths[c.key];
+          delete nextStretch[c.key];
         } else {
-          delete nextWidths[c.key];
+          if (next.widths && next.widths[c.key]) nextWidths[c.key] = next.widths[c.key];
+          else delete nextWidths[c.key];
+          if (next.stretch && typeof next.stretch[c.key] === "boolean") nextStretch[c.key] = next.stretch[c.key];
+          else delete nextStretch[c.key];
         }
       }
       saveRepairOrderColumnWidths(nextWidths);
+      saveRepairOrderColumnStretch(nextStretch);
       onDone?.();
     };
     openColumnOrderDialog({
-      title: `Изменить форму — ${title}`,
+      title: `Настройка формы — ${title}`,
       formKey: prefix,
       items: order.map((k) => ({ id: k, name: byKey.get(k).label, width: byKey.get(k).width })),
       defaultItems: configurable.map((c) => ({ id: c.key, name: c.label, width: c.width })),
       hiddenIds: prefs.hidden,
       widths: mergedWidths,
       labels: prefs.labels || {},
+      stretch: mergedStretch,
       onPreview: (next) => applyLayoutSnapshot(next, { scope: "self" }),
       onCancel: () => {
         try {
@@ -445,6 +459,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           else localStorage.setItem(`${prefix}.${uid}`, initialPersonalPrefsRaw);
         } catch { /* ignore */ }
         saveRepairOrderColumnWidths(initialPersonalWidths);
+        saveRepairOrderColumnStretch(initialPersonalStretch);
         onDone?.();
       },
       onApply: (next, opts) => applyLayoutSnapshot(next, opts),
@@ -1103,18 +1118,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       right.append(saveDraftsBtn);
     }
 
-    const docMoreItems = [{
-      label: "Изменить форму (Товары)",
-      icon: ICONS.columns,
-      onClick: () => activeGoodsColsOpener?.(),
-    }];
-    if (view.documentType !== "order") {
-      docMoreItems.push({
-        label: "Изменить форму (Работы)",
-        icon: ICONS.columns,
-        onClick: () => activeWorksColsOpener?.(),
-      });
-    }
     const docMoreBtn = createMoreMenuButton({
       title: "Ещё команды формы",
       onRefresh: () => {
@@ -1134,7 +1137,6 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         if (useDirectLoad(view)) void loadDirectOrder(view);
         else void load(view);
       },
-      items: docMoreItems,
     });
     right.append(docMoreBtn);
 
