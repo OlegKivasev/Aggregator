@@ -243,10 +243,12 @@ function renderOrder(entry, copyControls, bulkSelection) {
 export function bootstrapOrderHistory() {
   const toggle = document.querySelector("#history-toggle");
   if (!toggle) return;
+  const desktopHost = document.querySelector("#history-function");
   const dialog = element("dialog", "cart-modal history-modal");
   dialog.id = "history-modal";
   dialog.setAttribute("aria-labelledby", "history-title");
-  dialog.innerHTML = `<header class="analogs-modal__header"><h2 id="history-title">История заказов</h2>
+  const historyRoot = element("div", "history-workspace-root");
+  historyRoot.innerHTML = `<header class="analogs-modal__header history-workspace-header"><h2 id="history-title">История заказов</h2>
     <button type="button" class="btn btn-light analogs-modal__close" id="history-close" aria-label="Закрыть историю заказов">×</button></header>
     <div class="cart-tabs" id="history-tabs" role="tablist" aria-label="Поставщики"></div>
     <div class="cart-content history-content">
@@ -272,22 +274,41 @@ export function bootstrapOrderHistory() {
       </div>
       <p class="visually-hidden" id="history-live-status" role="status" aria-live="polite"></p>
       <div id="history-results" role="tabpanel"></div></div>`;
-  const tabs = dialog.querySelector("#history-tabs");
-  const results = dialog.querySelector("#history-results");
-  const liveStatus = dialog.querySelector("#history-live-status");
-  const from = dialog.querySelector("#history-from");
-  const to = dialog.querySelector("#history-to");
-  const search = dialog.querySelector("#history-search");
-  const reset = dialog.querySelector("#history-reset");
-  const statusTabs = dialog.querySelector("#history-status-tabs");
-  const bulkToggle = dialog.querySelector("#history-bulk-import");
-  const bulkBar = dialog.querySelector("#history-bulk-bar");
-  const bulkCount = dialog.querySelector("#history-bulk-count");
-  const bulkDirectImport = dialog.querySelector("#history-bulk-import-direct");
-  const bulkCopy = dialog.querySelector("#history-bulk-copy");
-  const bulkClear = dialog.querySelector("#history-bulk-clear");
-  const bulkCancel = dialog.querySelector("#history-bulk-cancel");
-  const copyControls = createOrderCopyControls(dialog);
+  dialog.append(historyRoot);
+  const isDesktopWorkspace = () => document.documentElement.classList.contains("desktop-workspace");
+  const isHistoryMountedInTab = () => Boolean(desktopHost && desktopHost.contains(historyRoot));
+  const isHistoryOpen = () => dialog.open || Boolean(isHistoryMountedInTab() && !desktopHost.hidden);
+  const mountHistoryToDesktopTab = () => {
+    if (!desktopHost) return false;
+    if (dialog.open) dialog.close();
+    if (!desktopHost.contains(historyRoot)) {
+      desktopHost.append(historyRoot);
+    }
+    historyRoot.classList.add("history-workspace-root--pc");
+    return true;
+  };
+  const unmountHistoryToDialog = () => {
+    if (!dialog.contains(historyRoot)) {
+      dialog.append(historyRoot);
+    }
+    historyRoot.classList.remove("history-workspace-root--pc");
+  };
+  const tabs = historyRoot.querySelector("#history-tabs");
+  const results = historyRoot.querySelector("#history-results");
+  const liveStatus = historyRoot.querySelector("#history-live-status");
+  const from = historyRoot.querySelector("#history-from");
+  const to = historyRoot.querySelector("#history-to");
+  const search = historyRoot.querySelector("#history-search");
+  const reset = historyRoot.querySelector("#history-reset");
+  const statusTabs = historyRoot.querySelector("#history-status-tabs");
+  const bulkToggle = historyRoot.querySelector("#history-bulk-import");
+  const bulkBar = historyRoot.querySelector("#history-bulk-bar");
+  const bulkCount = historyRoot.querySelector("#history-bulk-count");
+  const bulkDirectImport = historyRoot.querySelector("#history-bulk-import-direct");
+  const bulkCopy = historyRoot.querySelector("#history-bulk-copy");
+  const bulkClear = historyRoot.querySelector("#history-bulk-clear");
+  const bulkCancel = historyRoot.querySelector("#history-bulk-cancel");
+  const copyControls = createOrderCopyControls(historyRoot);
   let bulkMode = false;
   const selectedBulkOrders = new Map();
   const updateBulkBar = () => {
@@ -328,14 +349,14 @@ export function bootstrapOrderHistory() {
   let acknowledgingCancellations = false;
   let acknowledgmentController = null;
   const sharedHistoryRequests = new Map();
-  const cancellationMessage = dialog.querySelector("#history-cancellation-error");
+  const cancellationMessage = historyRoot.querySelector("#history-cancellation-error");
   const paintCancellations = () => {
     toggle.classList.toggle("has-cancellations", cancellationPage.total > 0);
     toggle.title = cancellationPage.total ? `История заказов: новые отмены — ${cancellationPage.total}` : "История заказов";
     toggle.setAttribute("aria-label", cancellationPage.total
       ? `Открыть историю заказов. Новые отмены: ${cancellationPage.total}.` : "Открыть историю заказов");
-    if (!dialog.open) return;
-    const status = dialog.querySelector("#history-status-cancelled");
+    if (!isHistoryOpen()) return;
+    const status = historyRoot.querySelector("#history-status-cancelled");
     status.classList.toggle("has-cancellations", cancellationPage.total > 0);
     status.title = cancellationPage.total ? `Новые отмены: ${cancellationPage.total}` : "Отменено";
     status.setAttribute("aria-busy", String(acknowledgingCancellations));
@@ -429,7 +450,7 @@ export function bootstrapOrderHistory() {
     }
   };
   function appendMoreCards() {
-    if (!dialog.open || currentRenderedEntries.length >= currentMatched.length) return;
+    if (!isHistoryOpen() || currentRenderedEntries.length >= currentMatched.length) return;
     const nextBatch = currentMatched.slice(currentRenderedEntries.length, currentRenderedEntries.length + LOAD_MORE_BATCH);
     if (!nextBatch.length) return;
     const fragment = document.createDocumentFragment();
@@ -462,7 +483,7 @@ export function bootstrapOrderHistory() {
       ? "Выберите корректный период заказа: дата начала не должна быть позже даты окончания." : null;
   };
   const render = () => {
-    if (!dialog.open) return;
+    if (!isHistoryOpen()) return;
     paintCancellations();
     const values = filters.get(selected);
     results.setAttribute("aria-labelledby", `history-tab-${selected} history-status-${values.status || "all"}`);
@@ -568,7 +589,7 @@ export function bootstrapOrderHistory() {
       };
       return promise.then(
         () => {
-          if (!dialog.open) release();
+          if (!isHistoryOpen()) release();
           return null;
         },
         () => {
@@ -616,7 +637,7 @@ export function bootstrapOrderHistory() {
       const requestKey = `${supplier}?${params}`;
       const shared = sharedHistoryRequests.get(requestKey);
       const payload = await (shared ?? fetchHistory(supplier, params, controller.signal));
-      if (controller.signal.aborted || histories.get(supplier) !== history || !dialog.open) return;
+      if (controller.signal.aborted || histories.get(supplier) !== history || !isHistoryOpen()) return;
       const supplierName = suppliers.find(([id]) => id === supplier)[1];
       if (!shared) sharedHistoryRequests.set(requestKey, Promise.resolve(payload));
       uncheckedSuppliers = uncheckedSuppliers.filter((item) => item !== supplierName);
@@ -626,7 +647,7 @@ export function bootstrapOrderHistory() {
     } catch (error) {
       if (!controller.signal.aborted) history.error = error.message || "Не удалось получить историю заказов.";
     } finally {
-      if (!controller.signal.aborted && histories.get(supplier) === history && dialog.open) { history.loading = false; render(); }
+      if (!controller.signal.aborted && histories.get(supplier) === history && isHistoryOpen()) { history.loading = false; render(); }
     }
   };
   const abortLoads = () => { for (const history of histories.values()) history.controller?.abort(); };
@@ -680,14 +701,7 @@ export function bootstrapOrderHistory() {
     });
     statusTabs.append(button);
   }
-  toggle.addEventListener("click", () => {
-    if (!getPricingAccess().canViewOrderHistory) return;
-    showFilters(); document.body.append(dialog); dialog.showModal();
-    if (!checkingCancellations) scanCancellations();
-    load();
-  });
-  dialog.querySelector("#history-close").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => {
+  const resetHistorySession = () => {
     abortLoads(); cancellationController?.abort(); acknowledgmentController?.abort();
     checkingCancellations = false;
     disconnectLoadMore();
@@ -695,7 +709,49 @@ export function bootstrapOrderHistory() {
     currentMatched = []; currentRenderedEntries = []; currentStatusKey = null;
     cancellationEpoch++; cancellationRead++;
     bulkMode = false; selectedBulkOrders.clear(); updateBulkBar();
-    histories.clear(); sharedHistoryRequests.clear(); dialog.remove(); toggle.focus();
+    histories.clear(); sharedHistoryRequests.clear();
+  };
+  toggle.addEventListener("click", () => {
+    if (!getPricingAccess().canViewOrderHistory) return;
+    if (isDesktopWorkspace() && desktopHost) {
+      document.dispatchEvent(new CustomEvent("aggregator-dw-open-function", { detail: { functionKey: "history" } }));
+      return;
+    }
+    unmountHistoryToDialog();
+    showFilters(); document.body.append(dialog); dialog.showModal();
+    if (!checkingCancellations) scanCancellations();
+    load();
+  });
+  historyRoot.querySelector("#history-close").addEventListener("click", () => {
+    if (isHistoryMountedInTab()) {
+      document.dispatchEvent(new CustomEvent("aggregator-dw-close-function", { detail: { functionKey: "history" } }));
+    } else {
+      dialog.close();
+    }
+  });
+  dialog.addEventListener("close", () => {
+    resetHistorySession();
+    dialog.remove();
+    toggle.focus();
+  });
+  document.addEventListener("aggregator-history-tab-active", (event) => {
+    const active = Boolean(event.detail?.active);
+    if (!active) return;
+    if (!isDesktopWorkspace() || !desktopHost || !getPricingAccess().canViewOrderHistory) return;
+    mountHistoryToDesktopTab();
+    showFilters();
+    paintCancellations();
+    if (!checkingCancellations) scanCancellations();
+    if (!histories.size) load();
+  });
+  document.addEventListener("aggregator-history-tab-closed", () => {
+    resetHistorySession();
+  });
+  document.addEventListener("aggregator-dw-mode-changed", (event) => {
+    if (!event.detail?.active) {
+      resetHistorySession();
+      unmountHistoryToDialog();
+    }
   });
   bulkToggle.addEventListener("click", () => {
     bulkMode = !bulkMode;
@@ -732,11 +788,11 @@ export function bootstrapOrderHistory() {
       updateBulkBar();
     }
   });
-  dialog.querySelector("#history-toolbar").addEventListener("submit", (event) => { event.preventDefault(); applyFilters(); });
+  historyRoot.querySelector("#history-toolbar").addEventListener("submit", (event) => { event.preventDefault(); applyFilters(); });
   for (const input of [from, to]) input.addEventListener("change", applyFilters);
   search.addEventListener("input", () => { filters.get(selected).query = search.value; updateControls(); render(); });
   search.addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); });
-  dialog.querySelector("#history-reload").addEventListener("click", () => { copyControls.resetChecked(); scanCancellations(); load(); });
+  historyRoot.querySelector("#history-reload").addEventListener("click", () => { copyControls.resetChecked(); scanCancellations(); load(); });
   async function acknowledgeCancellations() {
     if (acknowledgingCancellations || !cancellationPage.notices.length) return;
     let notices = cancellationPage.notices;
@@ -756,7 +812,7 @@ export function bootstrapOrderHistory() {
           body: JSON.stringify({ notices: notices.map(({ id, revision }) => ({ id, revision })) }) });
         const page = await response.json();
         if (!response.ok || !validCancellationPage(page)) throw new Error("Не удалось сохранить просмотр отмен.");
-        if (signal.aborted || epoch !== cancellationEpoch || !dialog.open) return;
+        if (signal.aborted || epoch !== cancellationEpoch || !isHistoryOpen()) return;
         for (const notice of notices) acknowledged.add(notice.id);
         remaining -= notices.length;
         cancellationPage = page;
@@ -765,11 +821,11 @@ export function bootstrapOrderHistory() {
       }
       cancellationError = "";
     } catch {
-      if (!signal.aborted && epoch === cancellationEpoch && dialog.open) cancellationError = "Не удалось сохранить просмотр отмен. Повторите попытку.";
+      if (!signal.aborted && epoch === cancellationEpoch && isHistoryOpen()) cancellationError = "Не удалось сохранить просмотр отмен. Повторите попытку.";
     } finally {
       acknowledgingCancellations = false;
       cancellationMutation++;
-      if (!signal.aborted && epoch === cancellationEpoch && dialog.open) {
+      if (!signal.aborted && epoch === cancellationEpoch && isHistoryOpen()) {
         render();
         if (!cancellationError && cancellationController) void readCancellations(cancellationController.signal);
       }
@@ -784,7 +840,7 @@ export function bootstrapOrderHistory() {
   });
   const checkBackgroundCancellations = () => {
     if (!getPricingAccess().canViewOrderHistory) return;
-    if (dialog.open || document.hidden || Date.now() - lastCancellationScan < 60_000) return;
+    if (isHistoryOpen() || document.hidden || Date.now() - lastCancellationScan < 60_000) return;
     scanCancellations();
   };
   const syncAccess = () => {

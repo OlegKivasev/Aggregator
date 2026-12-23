@@ -51,6 +51,15 @@ import {
   mountProductWarningsEditor,
   renderWarningBadgeHtml,
 } from "./product-warnings.js";
+import {
+  bindDelegatedRecommendControls,
+  getRecommendedBrands,
+  isOfferRecommended,
+  loadRecommendedBrands,
+  matchRecommendedBrands,
+  mountRecommendedBrandsEditor,
+  renderBrandRecommendControlHtml,
+} from "./recommended-brands.js";
 import { bindPartCardLinks } from "./product-card-lookup.js";
 import { bootstrapSupplierCounterpartiesSettings } from "./supplier-counterparties-settings.js";
 import { setupTableColumnSettings } from "./table-column-settings-ui.js";
@@ -520,16 +529,29 @@ const renderFilterValues = (visibleExactResults, filteredResults) => {
     }
 
     const values = [...new Set(candidateResults.map((result) => getFilterValue(result, column)))].sort(resultCollator.compare);
+    const recommendedBrandValues = column === "brand"
+      ? new Set(candidateResults.filter((result) => isOfferRecommended(result)).map((result) => getFilterValue(result, "brand")))
+      : null;
     section.hidden = !isFilterColumnVisible(column) || values.length === 0;
     container.replaceChildren(...values.map((value) => {
       const button = document.createElement("button");
       const selected = getSelectedFilterValues(column).has(value);
+      const isRec = Boolean(recommendedBrandValues?.has(value));
       button.type = "button";
-      button.className = "filters-sidebar__value";
+      button.className = isRec ? "filters-sidebar__value filters-sidebar__value--recommended" : "filters-sidebar__value";
       button.dataset.filterColumn = column;
       button.dataset.filterValue = value;
       button.setAttribute("aria-pressed", String(selected));
-      button.textContent = value;
+      if (isRec) {
+        const star = document.createElement("span");
+        star.className = "filters-sidebar__rec-star";
+        star.setAttribute("aria-hidden", "true");
+        star.textContent = "★";
+        button.title = "Рекомендуемый бренд к закупке";
+        button.append(star, document.createTextNode(value));
+      } else {
+        button.textContent = value;
+      }
       return button;
     }));
   });
@@ -617,16 +639,29 @@ const renderAnalogFilterValues = (visibleResults, filteredResults) => {
     }
 
     const values = [...new Set(candidateResults.map((result) => getFilterValue(result, column)))].sort(resultCollator.compare);
+    const recommendedBrandValues = column === "brand"
+      ? new Set(candidateResults.filter((result) => isOfferRecommended(result)).map((result) => getFilterValue(result, "brand")))
+      : null;
     section.hidden = values.length === 0;
     container.replaceChildren(...values.map((value) => {
       const button = document.createElement("button");
       const selected = getSelectedAnalogFilterValues(column).has(value);
+      const isRec = Boolean(recommendedBrandValues?.has(value));
       button.type = "button";
-      button.className = "filters-sidebar__value";
+      button.className = isRec ? "filters-sidebar__value filters-sidebar__value--recommended" : "filters-sidebar__value";
       button.dataset.analogFilterColumn = column;
       button.dataset.analogFilterValue = value;
       button.setAttribute("aria-pressed", String(selected));
-      button.textContent = value;
+      if (isRec) {
+        const star = document.createElement("span");
+        star.className = "filters-sidebar__rec-star";
+        star.setAttribute("aria-hidden", "true");
+        star.textContent = "★";
+        button.title = "Рекомендуемый бренд к закупке";
+        button.append(star, document.createTextNode(value));
+      } else {
+        button.textContent = value;
+      }
       return button;
     }));
   });
@@ -1313,6 +1348,7 @@ const getVisibleSupplierOffers = (items) => filterVisibleAutopiterReturnable(fil
 const filterOfferWindow = (items, selected, lookup) => {
   if (selected === "soon") return items.filter((result) => isOfferDueSoon(result));
   if (selected === "stock") return items.filter((result) => lookup.get(result));
+  if (selected === "recommended") return items.filter((result) => isOfferRecommended(result));
   return items;
 };
 
@@ -1324,8 +1360,16 @@ const showStockTab = (buttons, items, lookup) => {
 const syncOfferTabs = (buttons, items, lookup, selected, select) => {
   const soon = buttons.find((button) => button.dataset.deliveryWindow === "soon");
   const stock = buttons.find((button) => button.dataset.deliveryWindow === "stock");
+  const recommended = buttons.find((button) => button.dataset.deliveryWindow === "recommended");
   soon.hidden = !items.some((result) => isOfferDueSoon(result));
   stock.hidden = !items.some((result) => lookup.get(result));
+  if (recommended) {
+    let recCount = 0;
+    for (const item of items) if (isOfferRecommended(item)) recCount += 1;
+    recommended.hidden = recCount === 0;
+    const labelEl = recommended.querySelector(".offer-recommended-label");
+    if (labelEl) labelEl.textContent = recCount > 0 ? `Рекомендуем к закупке (${recCount})` : "Рекомендуем к закупке";
+  }
   const current = buttons.find((button) => button.dataset.deliveryWindow === selected);
   if (current.hidden) select("all");
   const active = current.hidden ? buttons[0] : current;
@@ -1431,11 +1475,14 @@ const renderResults = () => {
     const stock = mainStockLookup.get(result);
     const warnings = matchProductWarnings(result);
     const warningMarkup = renderWarningBadgeHtml(warnings);
+    const recommendedMatches = matchRecommendedBrands(result);
+    const canEditRecommended = Boolean(window.aggregatorAuthState?.user?.isAdmin);
+    const brandRecommendMarkup = renderBrandRecommendControlHtml(result, recommendedMatches, canEditRecommended);
 
     return `
-      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}${recommendedMatches.length ? " offer-row--recommended" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-column="supplier" data-label="Поставщик">${escapeHtml(supplierName)}</td>
-        <td data-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
+        <td data-column="brand" data-label="Бренд"><div class="offer-brand-cell"><span class="offer-brand-cell__name">${escapeHtml(formatBrand(result.brand))}</span>${brandRecommendMarkup}</div></td>
         <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, mainStockLookup.getQuantity(result))}</td>
         <td data-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
         <td data-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
@@ -2495,10 +2542,13 @@ const renderAnalogRows = () => {
     const stock = analogStockLookup.get(result);
     const warnings = matchProductWarnings(result);
     const warningMarkup = renderWarningBadgeHtml(warnings);
+    const recommendedMatches = matchRecommendedBrands(result);
+    const canEditRecommended = Boolean(window.aggregatorAuthState?.user?.isAdmin);
+    const brandRecommendMarkup = renderBrandRecommendControlHtml(result, recommendedMatches, canEditRecommended);
     return `
-      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}${recommendedMatches.length ? " offer-row--recommended" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-analog-column="supplier" data-label="Поставщик">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}</td>
-        <td data-analog-column="brand" data-label="Бренд">${escapeHtml(formatBrand(result.brand))}</td>
+        <td data-analog-column="brand" data-label="Бренд"><div class="offer-brand-cell"><span class="offer-brand-cell__name">${escapeHtml(formatBrand(result.brand))}</span>${brandRecommendMarkup}</div></td>
         <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, analogStockLookup.getQuantity(result))}</td>
         <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
         <td data-analog-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? " delivery-date--warning" : ""}">${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
@@ -3396,6 +3446,9 @@ const cartUi = bootstrapCart({
   getMarkupPrice,
   showPurchasePrice: () => showPurchasePrice(markupSettings, true),
   openPricing: (article) => {
+    if (document.documentElement.classList.contains("desktop-workspace")) {
+      document.dispatchEvent(new CustomEvent("aggregator-dw-open-function", { detail: { functionKey: "markup" } }));
+    }
     garageUi?.exitToSearch();
     startSearchForArticle(article);
   },
@@ -3416,21 +3469,33 @@ const syncWarningsSettingsBadge = () => {
   badge.textContent = activeCount > 0 ? String(activeCount) : "";
   badge.hidden = activeCount === 0;
 };
+const syncRecommendedSettingsBadge = () => {
+  const badge = document.querySelector("#settings-badge-recommended");
+  if (!badge) return;
+  const activeCount = getRecommendedBrands().filter((rule) => rule.enabled !== false).length;
+  badge.textContent = activeCount > 0 ? String(activeCount) : "";
+  badge.hidden = activeCount === 0;
+};
 bindDelegatedWarningBadges();
+bindDelegatedRecommendControls();
 bindPartCardLinks();
 const supplierPrioritiesHost = document.querySelector("#supplier-priorities-host");
 if (supplierPrioritiesHost) mountSupplierPrioritiesEditor(supplierPrioritiesHost);
 const productWarningsHost = document.querySelector("#product-warnings-host");
 if (productWarningsHost) mountProductWarningsEditor(productWarningsHost);
+const recommendedBrandsHost = document.querySelector("#recommended-brands-host");
+if (recommendedBrandsHost) mountRecommendedBrandsEditor(recommendedBrandsHost);
 
 const rerenderOffersForPreferences = () => {
   syncWarningsSettingsBadge();
+  syncRecommendedSettingsBadge();
   renderResults();
   if (analogSourceResult) renderAnalogSource(analogSourceResult);
   if (!analogsModal.hidden) renderAnalogRowsNow();
 };
 document.addEventListener("aggregator-supplier-priorities-changed", rerenderOffersForPreferences);
 document.addEventListener("aggregator-product-warnings-changed", rerenderOffersForPreferences);
+document.addEventListener("aggregator-recommended-brands-changed", rerenderOffersForPreferences);
 
 const loadMarkupForUser = (user) => {
   if (user?.isAdmin || user?.permissions?.includes("markup")) void loadSharedMarkupRules();
@@ -3440,6 +3505,9 @@ const loadMarkupForUser = (user) => {
       if (!analogsModal.hidden) renderAnalogRowsNow();
     });
     void loadProductWarnings().then(() => {
+      rerenderOffersForPreferences();
+    });
+    void loadRecommendedBrands().then(() => {
       rerenderOffersForPreferences();
     });
   }

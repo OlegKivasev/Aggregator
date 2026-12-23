@@ -315,11 +315,14 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
   };
   const toggle = document.querySelector("#cart-toggle");
   const badge = document.querySelector("#cart-badge");
+  const desktopHost = document.querySelector("#cart-function");
   const modal = document.createElement("dialog");
   modal.id = "cart-modal";
   modal.className = "cart-modal";
   modal.setAttribute("aria-labelledby", "cart-title");
-  modal.innerHTML = `<header class="analogs-modal__header"><h2 id="cart-title">Корзина</h2>
+  const cartRoot = document.createElement("div");
+  cartRoot.className = "cart-workspace-root";
+  cartRoot.innerHTML = `<header class="analogs-modal__header cart-workspace-header"><h2 id="cart-title">Корзина</h2>
     <div class="cart-header-actions"><button type="button" class="btn btn-light cart-clear-button" id="cart-clear" aria-label="Очистить вкладку «Все»" title="Очистить вкладку «Все»"><img src="/recycle-bin.png" alt="" aria-hidden="true"></button>
       <button type="button" class="btn btn-light analogs-modal__close" id="cart-close" aria-label="Закрыть корзину">×</button></div></header>
     <div class="cart-tabs" id="cart-tabs" role="tablist" aria-label="Вкладки корзины"></div>
@@ -335,7 +338,26 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     <div class="cart-refresh-overlay" id="cart-refresh-overlay" role="status" aria-live="polite" tabindex="-1" hidden>
       <div class="cart-refresh-overlay__message"><span class="cart-refresh-overlay__spinner" aria-hidden="true"></span>
         <strong>Обновляем корзину</strong><span>Проверяем цены, остатки и сроки у поставщиков…</span></div></div>`;
+  modal.append(cartRoot);
   document.body.append(modal);
+  const isDesktopWorkspace = () => document.documentElement.classList.contains("desktop-workspace");
+  const isCartMountedInTab = () => Boolean(desktopHost && desktopHost.contains(cartRoot));
+  const isCartOpen = () => modal.open || Boolean(isCartMountedInTab() && !desktopHost.hidden);
+  const mountCartToDesktopTab = () => {
+    if (!desktopHost) return false;
+    if (modal.open) modal.close();
+    if (!desktopHost.contains(cartRoot)) {
+      desktopHost.append(cartRoot);
+    }
+    cartRoot.classList.add("cart-workspace-root--pc");
+    return true;
+  };
+  const unmountCartToModal = () => {
+    if (!modal.contains(cartRoot)) {
+      modal.append(cartRoot);
+    }
+    cartRoot.classList.remove("cart-workspace-root--pc");
+  };
   const clearDialog = document.createElement("dialog");
   clearDialog.id = "cart-clear-confirm";
   clearDialog.className = "cart-modal cart-clear-confirm";
@@ -376,12 +398,12 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
   document.body.append(orderDialog);
   const copyControls = createOrderCopyControls(orderDialog);
   const notify = createCartToast(document.body);
-  const modalNotify = createCartToast(modal.querySelector(":scope > .cart-footer"));
-  const body = modal.querySelector("#cart-items");
-  const status = modal.querySelector("#cart-status");
-  const refreshOverlay = modal.querySelector("#cart-refresh-overlay");
-  const checkoutButton = modal.querySelector("#cart-checkout");
-  const clearButton = modal.querySelector("#cart-clear");
+  const modalNotify = createCartToast(cartRoot.querySelector(":scope > .cart-footer"));
+  const body = cartRoot.querySelector("#cart-items");
+  const status = cartRoot.querySelector("#cart-status");
+  const refreshOverlay = cartRoot.querySelector("#cart-refresh-overlay");
+  const checkoutButton = cartRoot.querySelector("#cart-checkout");
+  const clearButton = cartRoot.querySelector("#cart-clear");
   const clearCancel = clearDialog.querySelector("#cart-clear-cancel");
   const clearAccept = clearDialog.querySelector("#cart-clear-accept");
   const resolveChecked = resolveDialog.querySelector("#cart-resolve-checked");
@@ -409,14 +431,15 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     const overlayHadFocus = document.activeElement === refreshOverlay;
     refreshOverlay.hidden = !refreshing;
     modal.classList.toggle("is-refreshing", refreshing);
-    for (const section of modal.children) if (section !== refreshOverlay) section.inert = refreshing;
-    if (refreshing && modal.open) refreshOverlay.focus();
-    else if (!refreshing && modal.open && (overlayHadFocus || !modal.contains(document.activeElement))) {
-      modal.querySelector("#cart-close").focus();
+    cartRoot.classList.toggle("is-refreshing", refreshing);
+    for (const section of cartRoot.children) if (section !== refreshOverlay) section.inert = refreshing;
+    if (refreshing && isCartOpen()) refreshOverlay.focus();
+    else if (!refreshing && isCartOpen() && (overlayHadFocus || !cartRoot.contains(document.activeElement))) {
+      cartRoot.querySelector("#cart-close").focus();
     }
   };
 
-  const cartTabs = setupCartTabs({ modal, supplierNames, getCart: () => cart,
+  const cartTabs = setupCartTabs({ modal: cartRoot, supplierNames, getCart: () => cart,
     getSelectedIds: () => selectedIds,
     isLocked: () => busy || checking || Boolean(cart?.testing),
     onChange: (options) => { status.textContent = ""; render(); if (options?.tabActivated) void refreshActiveTab(); }, notify, api });
@@ -458,16 +481,16 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     for (const item of cart.items) if (item.unavailable || pending.has(item.id)) selectedIds.delete(item.id);
     const selected = items.filter((item) => selectedIds.has(item.id));
     const selectable = items.filter((item) => !pending.has(item.id) && !item.unavailable);
-    modal.querySelector("#cart-supplier-column").hidden = supplierView;
-    modal.querySelector(".cart-table").classList.toggle("is-supplier-view", supplierView);
+    cartRoot.querySelector("#cart-supplier-column").hidden = supplierView;
+    cartRoot.querySelector(".cart-table").classList.toggle("is-supplier-view", supplierView);
     badge.textContent = String(indicatorCount);
     badge.hidden = indicatorCount === 0;
     toggle.hidden = cart.count === 0 && !toggle.closest("#garage-tools");
     toggle.setAttribute("aria-label", `Открыть корзину: ${indicatorCount} шт.`);
-    modal.querySelector("#cart-summary").textContent = `Количество: ${count} шт. Выбрано к заказу: ${selected.reduce((sum, item) => sum + item.quantity, 0)} шт.`;
-    modal.querySelector("#cart-total").innerHTML = renderTotals(selected);
-    modal.querySelector("#cart-delivery-date").textContent = formatCartLatestDeliveryDate(selected);
-    const selectAll = modal.querySelector("#cart-select-all");
+    cartRoot.querySelector("#cart-summary").textContent = `Количество: ${count} шт. Выбрано к заказу: ${selected.reduce((sum, item) => sum + item.quantity, 0)} шт.`;
+    cartRoot.querySelector("#cart-total").innerHTML = renderTotals(selected);
+    cartRoot.querySelector("#cart-delivery-date").textContent = formatCartLatestDeliveryDate(selected);
+    const selectAll = cartRoot.querySelector("#cart-select-all");
     selectAll.disabled = locked || !selectable.length;
     selectAll.checked = selectable.length > 0 && selected.length === selectable.length;
     selectAll.indeterminate = selected.length > 0 && selected.length < selectable.length;
@@ -497,10 +520,10 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     const clearLabel = `Очистить вкладку «${cartTabs.getName()}»`;
     clearButton.title = clearLabel;
     clearButton.setAttribute("aria-label", clearLabel);
-    if (modal.open && focusedId) {
+    if (isCartOpen() && focusedId) {
       const replacement = body.querySelector(`[data-cart-item-id="${CSS.escape(focusedId)}"] ${focusedSelector}`);
       if (replacement && !replacement.disabled) replacement.focus();
-      else modal.querySelector("#cart-close").focus();
+      else cartRoot.querySelector("#cart-close").focus();
     }
   };
   const refresh = async () => {
@@ -535,7 +558,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     return cartTabs.getItems().filter((item) => !pending.has(item.id) && !isFresh(item.id)).map((item) => item.id);
   };
   const refreshActiveTab = async () => {
-    if (!modal.open || !cart || busy || checking || cart.testing || cartTabs.isPending()) return;
+    if (!isCartOpen() || !cart || busy || checking || cart.testing || cartTabs.isPending()) return;
     const itemIds = visibleRefreshIds();
     if (!itemIds.length) return;
     busy = true;
@@ -589,12 +612,11 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     } finally { busy = false; if (source) source.disabled = false; render(); }
   };
 
-  toggle.addEventListener("click", async () => {
-    if (!getPricingAccess().canUseCart) return;
-    returnFocus = document.activeElement;
-    cartTabs.reset();
-    selectedIds.clear();
-    if (!modal.open) modal.showModal();
+  const openAndRefreshCart = async ({ resetTabs = true } = {}) => {
+    if (resetTabs) {
+      cartTabs.reset();
+      selectedIds.clear();
+    }
     if (busy || checking) return;
     busy = true;
     setCartRefreshing(true);
@@ -609,8 +631,51 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
       status.textContent = "";
     } catch (error) { refreshedRevision = null; status.textContent = error.message; }
     finally { busy = false; setCartRefreshing(false); render(); }
+  };
+
+  toggle.addEventListener("click", async () => {
+    if (!getPricingAccess().canUseCart) return;
+    if (isDesktopWorkspace() && desktopHost) {
+      document.dispatchEvent(new CustomEvent("aggregator-dw-open-function", { detail: { functionKey: "cart" } }));
+      return;
+    }
+    unmountCartToModal();
+    returnFocus = document.activeElement;
+    if (!modal.open) modal.showModal();
+    await openAndRefreshCart({ resetTabs: true });
   });
-  modal.querySelector("#cart-close").addEventListener("click", () => modal.close());
+  cartRoot.querySelector("#cart-close").addEventListener("click", () => {
+    if (isCartMountedInTab()) {
+      document.dispatchEvent(new CustomEvent("aggregator-dw-close-function", { detail: { functionKey: "cart" } }));
+    } else {
+      modal.close();
+    }
+  });
+  let cartTabInitialized = false;
+  document.addEventListener("aggregator-cart-tab-active", (event) => {
+    const active = Boolean(event.detail?.active);
+    if (!active) return;
+    if (!isDesktopWorkspace() || !desktopHost || !getPricingAccess().canUseCart) return;
+    const wasMounted = isCartMountedInTab();
+    mountCartToDesktopTab();
+    const shouldReset = !cartTabInitialized || !wasMounted;
+    cartTabInitialized = true;
+    void openAndRefreshCart({ resetTabs: shouldReset });
+  });
+  document.addEventListener("aggregator-cart-tab-closed", () => {
+    cartTabInitialized = false;
+    selectedIds.clear();
+    clearTimeout(copiedButtonTimer);
+    copiedButton?.classList.remove("is-copied");
+    copiedButton = null;
+    modalNotify("");
+  });
+  document.addEventListener("aggregator-dw-mode-changed", (event) => {
+    if (!event.detail?.active) {
+      cartTabInitialized = false;
+      unmountCartToModal();
+    }
+  });
   clearButton.addEventListener("click", () => {
     if (busy || checking || cart?.testing || !cart?.items.length) return;
     clearTarget = { supplier: cartTabs.getSupplier(), revision: cart.revision, itemIds: cartTabs.getItems().map((item) => item.id) };
@@ -625,7 +690,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
   });
   clearDialog.addEventListener("close", () => {
     clearTarget = null;
-    if (modal.open) (clearButton.disabled ? modal.querySelector("#cart-close") : clearButton).focus();
+    if (isCartOpen()) (clearButton.disabled ? cartRoot.querySelector("#cart-close") : clearButton).focus();
   });
   clearDialog.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;
@@ -746,8 +811,8 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     if (copyButton) {
       const article = copyButton.dataset.copyArticle;
       if (!article) return;
-      void copyArticleText(article, modal).then((copied) => {
-        if (!modal.open) return;
+      void copyArticleText(article, cartRoot).then((copied) => {
+        if (!isCartOpen()) return;
         if (!copied) {
           modalNotify("Не удалось скопировать артикул. Проверьте доступ к буферу обмена.", true);
           return;
@@ -769,7 +834,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
       const article = pricingButton.dataset.pricingArticle;
       if (!article || busy || checking || cart?.testing || cartTabs.isPending()) return;
       skipReturnFocus = true;
-      modal.close();
+      if (modal.open) modal.close();
       openPricing(article);
     }
   });
@@ -785,7 +850,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     if (!input || !input.reportValidity()) return;
     void mutate(`/api/cart/items/${encodeURIComponent(input.closest("tr").dataset.cartItemId)}`, "PATCH", { quantity: Number(input.value) });
   });
-  modal.querySelector("#cart-select-all").addEventListener("change", (event) => {
+  cartRoot.querySelector("#cart-select-all").addEventListener("change", (event) => {
     const items = cartTabs.getItems();
     const pending = new Set(cart.pendingIds ?? []);
     for (const item of items) if (!pending.has(item.id) && !item.unavailable) {
@@ -811,7 +876,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     render();
     try {
       await refresh();
-      if (!modal.open) return;
+      if (!isCartOpen()) return;
       if (cart.testing) throw new Error("Дождитесь завершения действия в корзине.");
       const itemIds = cartTabs.getItems()
         .filter((item) => selectedIds.has(item.id) && !cart.pendingIds.includes(item.id) && !item.unavailable).map((item) => item.id);
@@ -830,7 +895,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
         .filter((item) => selectedIds.has(item.id) && !cart.pendingIds.includes(item.id) && !item.unavailable);
       if (!items.length) throw new Error("Выберите товары для заказа.");
       const choices = await api("/api/cart/order-options", { method: "POST", body: JSON.stringify({ revision: cart.revision, supplier, itemIds }) });
-      if (!modal.open) return;
+      if (!isCartOpen()) return;
       orderTarget = { supplier, revision: cart.revision, items: structuredClone(items), itemIds, choices };
       orderDialog.classList.remove("is-success");
       orderDialog.querySelector("#cart-order-title").textContent = "Подтверждение заказа";
@@ -871,7 +936,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
   orderDialog.addEventListener("cancel", (event) => { if (checking) event.preventDefault(); });
   orderDialog.addEventListener("close", () => {
     orderTarget = null;
-    if (modal.open) (checkoutButton.disabled ? modal.querySelector("#cart-close") : checkoutButton).focus();
+    if (isCartOpen()) (checkoutButton.disabled ? cartRoot.querySelector("#cart-close") : checkoutButton).focus();
   });
   orderDialog.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;

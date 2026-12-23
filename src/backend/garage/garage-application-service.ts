@@ -14,6 +14,7 @@ const markupRulesPreferenceKey = "customer-markup-rules-v1";
 const siteThemePreferenceKey = "site-theme-settings-v1";
 const supplierPrioritiesPreferenceKey = "supplier-priorities-v1";
 const productWarningsPreferenceKey = "product-warning-rules-v1";
+const recommendedBrandsPreferenceKey = "recommended-brand-rules-v1";
 
 const allowedSupplierPriorityIds = [
   "rossko", "armtek", "part-kom", "stparts", "forum-auto", "autopiter", "motordetal", "mladov",
@@ -29,6 +30,16 @@ export interface ProductWarningRule {
   article: string;
   supplier: string;
   message: string;
+}
+
+export interface RecommendedBrandRule {
+  id: string;
+  enabled: boolean;
+  brand: string;
+  keywords: string;
+  article: string;
+  supplier: string;
+  note: string;
 }
 
 function normalizeSupplierPriorities(value: unknown): SupplierPriorityId[] {
@@ -85,6 +96,32 @@ function normalizeProductWarningRules(value: unknown): ProductWarningRule[] {
       throw new GarageValidationError("specify at least brand, keywords, or article");
     }
     return { id, enabled, brand, keywords, article, supplier, message };
+  });
+}
+
+function normalizeRecommendedBrandRules(value: unknown): RecommendedBrandRule[] {
+  if (!Array.isArray(value) || value.length > 500) {
+    throw new GarageValidationError("recommended brand rules are invalid");
+  }
+  const seen = new Set<string>();
+  return value.map((entry) => {
+    if (!isRecord(entry)) throw new GarageValidationError("recommended brand rule is invalid");
+    const rawId = cleanWarningField(entry.id, 64, "id");
+    const id = rawId || randomUUID();
+    if (seen.has(id)) throw new GarageValidationError("duplicate recommended brand rule id");
+    seen.add(id);
+    const enabled = entry.enabled === undefined ? true : entry.enabled;
+    if (typeof enabled !== "boolean") throw new GarageValidationError("enabled must be boolean");
+    const brand = cleanWarningField(entry.brand, 120, "brand");
+    if (!brand) throw new GarageValidationError("brand is required");
+    const keywords = cleanWarningField(entry.keywords, 300, "keywords");
+    const article = cleanWarningField(entry.article, 120, "article");
+    const supplier = cleanWarningField(entry.supplier, 40, "supplier");
+    if (supplier && !(allowedSupplierPriorityIds as readonly string[]).includes(supplier)) {
+      throw new GarageValidationError("supplier is invalid");
+    }
+    const note = cleanWarningField(entry.note, 500, "note");
+    return { id, enabled, brand, keywords, article, supplier, note };
   });
 }
 
@@ -618,6 +655,23 @@ export class GarageApplicationService {
     const raw = isRecord(value) && "rules" in value ? value.rules : value;
     const rules = normalizeProductWarningRules(raw);
     this.repository.setUiPreference(productWarningsPreferenceKey, JSON.stringify(rules));
+    return rules;
+  }
+
+  getRecommendedBrandRules(): RecommendedBrandRule[] {
+    const saved = this.repository.getUiPreference(recommendedBrandsPreferenceKey);
+    if (saved === null) return [];
+    try {
+      return normalizeRecommendedBrandRules(JSON.parse(saved));
+    } catch {
+      return [];
+    }
+  }
+
+  setRecommendedBrandRules(value: unknown): RecommendedBrandRule[] {
+    const raw = isRecord(value) && "rules" in value ? value.rules : value;
+    const rules = normalizeRecommendedBrandRules(raw);
+    this.repository.setUiPreference(recommendedBrandsPreferenceKey, JSON.stringify(rules));
     return rules;
   }
 

@@ -216,6 +216,24 @@ const FUNCTION_META = {
     icon: "battery",
     ephemeral: true,
   },
+  cart: {
+    key: "cart",
+    title: "Корзина поставщиков",
+    tabButtonId: "cart-function-tab",
+    permissionTabButtonId: "markup-function-tab",
+    sectionId: "cart-function",
+    icon: "cart",
+    isAllowed: () => getPricingAccess().canUseCart,
+  },
+  history: {
+    key: "history",
+    title: "История заказов",
+    tabButtonId: "history-function-tab",
+    permissionTabButtonId: "markup-function-tab",
+    sectionId: "history-function",
+    icon: "history",
+    isAllowed: () => getPricingAccess().canViewOrderHistory,
+  },
   sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
   personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
@@ -245,33 +263,21 @@ const FORM_ITEMS = {
   },
   "act:cart": {
     id: "act:cart",
-    functionKey: "markup",
+    functionKey: "cart",
     title: "Корзина поставщиков",
     description: "Оформление заказов у поставщиков",
     icon: "cart",
     keywords: "корзина заказ оформить поставщик",
-    isAction: true,
-    isAvailable: () => {
-      if (!getPricingAccess().canUseCart) return false;
-      const btn = document.getElementById("cart-toggle");
-      return Boolean(btn && !btn.hidden);
-    },
-    run: () => document.getElementById("cart-toggle")?.click(),
+    isAvailable: () => getPricingAccess().canUseCart,
   },
   "act:history": {
     id: "act:history",
-    functionKey: "markup",
+    functionKey: "history",
     title: "История заказов",
     description: "Ранее оформленные заказы на сайтах поставщиков",
     icon: "history",
     keywords: "история заказов отмены сверка поставщики",
-    isAction: true,
-    isAvailable: () => {
-      if (!getPricingAccess().canViewOrderHistory) return false;
-      const btn = document.getElementById("history-toggle");
-      return Boolean(btn && !btn.hidden);
-    },
-    run: () => document.getElementById("history-toggle")?.click(),
+    isAvailable: () => getPricingAccess().canViewOrderHistory,
   },
   "fn:nomenclature": {
     id: "fn:nomenclature",
@@ -611,6 +617,7 @@ function isFunctionAllowed(functionKey) {
   if (!functionKey) return true;
   const meta = FUNCTION_META[functionKey];
   if (!meta) return false;
+  if (typeof meta.isAllowed === "function" && !meta.isAllowed()) return false;
   const tabBtn = document.getElementById(meta.permissionTabButtonId || meta.tabButtonId);
   return Boolean(tabBtn && !tabBtn.hidden);
 }
@@ -2726,6 +2733,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const idx = openFunctions.indexOf(functionKey);
     if (idx >= 0) openFunctions.splice(idx, 1);
     scrollByFunction.delete(functionKey);
+    if (functionKey === "cart") document.dispatchEvent(new CustomEvent("aggregator-cart-tab-closed"));
+    if (functionKey === "history") document.dispatchEvent(new CustomEvent("aggregator-history-tab-closed"));
     persistState();
 
     if (
@@ -4727,13 +4736,27 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         activeView = "function";
         activeCardKey = null;
         activeOrderKey = null;
-        const fallback = (lastFunctionKey && isFunctionAllowed(lastFunctionKey))
-          ? lastFunctionKey
-          : Object.keys(FUNCTION_META).find(isFunctionAllowed);
+        const fallbackKey = (lastFunctionKey === "cart" || lastFunctionKey === "history") ? "markup" : lastFunctionKey;
+        const fallback = (fallbackKey && isFunctionAllowed(fallbackKey))
+          ? fallbackKey
+          : Object.keys(FUNCTION_META).find((k) => k !== "cart" && k !== "history" && isFunctionAllowed(k));
         if (fallback) activateFunction(baseFunctionKey(fallback));
+        document.dispatchEvent(new CustomEvent("aggregator-dw-mode-changed", { detail: { active: false } }));
       }
     }
   }
+
+  document.addEventListener("aggregator-dw-open-function", (event) => {
+    const key = event.detail?.functionKey;
+    if (!activeMode || !key || !FUNCTION_META[key]) return;
+    focusFunctionTab(key);
+  });
+
+  document.addEventListener("aggregator-dw-close-function", (event) => {
+    const key = event.detail?.functionKey;
+    if (!activeMode || !key || !FUNCTION_META[key]) return;
+    closeFunctionTab(key);
+  });
 
   mql.addEventListener("change", syncEnabledState);
 

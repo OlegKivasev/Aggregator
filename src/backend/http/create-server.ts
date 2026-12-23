@@ -161,6 +161,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
     || pathname === "/api/ui-preferences/form-layouts"
     || pathname === "/api/ui-preferences/supplier-priorities"
     || pathname === "/api/ui-preferences/product-warnings"
+    || pathname === "/api/ui-preferences/recommended-brands"
     || pathname === "/api/applicability/api-key"
     || pathname === "/api/applicability/proxies"
     || pathname.startsWith("/api/applicability/proxies/")
@@ -924,6 +925,21 @@ export function createAggregatorServer({
           serveJson(response, 405, { message: "Method not allowed" });
         }
       } catch (error) { serveGarageError(response, error, reportError, "product-warnings"); }
+      return;
+    }
+
+    if (url.pathname === "/api/ui-preferences/recommended-brands") {
+      response.setHeader("Cache-Control", "no-store");
+      try {
+        if (request.method === "GET") {
+          serveJson(response, 200, { rules: garage.getRecommendedBrandRules() });
+        } else if (request.method === "PUT") {
+          serveJson(response, 200, { rules: garage.setRecommendedBrandRules(await readJsonBody(request, 256 * 1024)) });
+        } else {
+          response.setHeader("Allow", "GET, PUT");
+          serveJson(response, 405, { message: "Method not allowed" });
+        }
+      } catch (error) { serveGarageError(response, error, reportError, "recommended-brands"); }
       return;
     }
 

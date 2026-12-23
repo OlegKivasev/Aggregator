@@ -964,7 +964,9 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #customers-function,
   html.desktop-workspace #repairs-function,
   html.desktop-workspace #sales-function,
-  html.desktop-workspace #personnel-function {
+  html.desktop-workspace #personnel-function,
+  html.desktop-workspace #cart-function,
+  html.desktop-workspace #history-function {
     min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
     margin: 0 !important;
     border: 0 !important;
@@ -3462,5 +3464,273 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     border-radius: 6px;
     background: #fbf8f1;
     color: #8a621c;
+  }
+
+  /* ========================================================================
+     Standalone PC Workspace Tabs: Cart & Order History (Strict 1C PC UI Kit)
+     ======================================================================== */
+  html.desktop-workspace #cart-function,
+  html.desktop-workspace #history-function {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+
+  html.desktop-workspace #cart-function[hidden],
+  html.desktop-workspace #history-function[hidden] {
+    display: none !important;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc,
+  html.desktop-workspace .history-workspace-root--pc {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
+    background: var(--dg-surface, var(--surface, #fff));
+    color: var(--dg-ink, var(--ink, #1e293b));
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-workspace-header,
+  html.desktop-workspace .history-workspace-root--pc .history-workspace-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 40px;
+    padding: 6px 14px;
+    background: var(--dg-head-bg, #f4f6f9);
+    border-bottom: 1px solid var(--dg-border, #d5dde6);
+    border-radius: 0;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc #cart-title,
+  html.desktop-workspace .history-workspace-root--pc #history-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--dg-ink, var(--ink, #1e293b));
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc #cart-close,
+  html.desktop-workspace .history-workspace-root--pc #history-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--dg-border, #cfd8e3);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--dg-muted, #475569);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc #cart-close:hover,
+  html.desktop-workspace .history-workspace-root--pc #history-close:hover {
+    border-color: #ef4444;
+    background: #fef2f2;
+    color: #b91c1c;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-clear-button {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--dg-border, #cfd8e3);
+    border-radius: 5px;
+    background: #fff;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-tabs,
+  html.desktop-workspace .history-workspace-root--pc .cart-tabs {
+    padding: 6px 14px 0;
+    background: var(--dg-head-bg, #f4f6f9);
+    border-bottom: 1px solid var(--dg-border, #d5dde6);
+    gap: 2px;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-tab,
+  html.desktop-workspace .history-workspace-root--pc .cart-tab {
+    border-radius: 6px 6px 0 0;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--dg-muted, #475569);
+    background: transparent;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-tab[aria-selected="true"],
+  html.desktop-workspace .history-workspace-root--pc .cart-tab[aria-selected="true"] {
+    background: #fff;
+    border-color: var(--dg-border, #d5dde6);
+    color: var(--dg-ink, #0f172a);
+    box-shadow: inset 0 2px 0 var(--dg-primary, #1f7a4c);
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-content {
+    flex: 1 1 auto;
+    padding: 10px 14px 16px;
+    overflow: auto;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-table-scroll {
+    border: 1px solid var(--dg-border, #d5dde6);
+    border-radius: 4px;
+    overflow: auto;
+    background: #fff;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--dg-head-bg, #f4f6f9);
+    color: var(--dg-ink, #1e293b);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--dg-border, #d5dde6);
+    border-right: 1px solid var(--dg-border-soft, #e5ebf2);
+    white-space: nowrap;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-table tbody td {
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--dg-border-soft, #e5ebf2);
+    border-right: 1px solid var(--dg-border-soft, #eef2f6);
+    vertical-align: middle;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-table tbody tr:hover > td {
+    background: var(--dg-hover-row, #f8fafc);
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-table tbody tr.is-selected > td {
+    background: var(--dg-selected-row, #fde68a);
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-table tbody tr.is-selected > td:first-child {
+    box-shadow: inset 3px 0 0 var(--dg-selected-bar, #b45309);
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: 10px 14px;
+    background: var(--dg-head-bg, #f4f6f9);
+    border-top: 1px solid var(--dg-border, #d5dde6);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc #cart-checkout {
+    background: var(--dg-primary, #1f7a4c);
+    border-color: var(--dg-primary-dark, #166534);
+    color: #fff;
+    font-weight: 700;
+    border-radius: 6px;
+    padding: 8px 18px;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc #cart-checkout:hover:not(:disabled) {
+    background: var(--dg-primary-dark, #166534);
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc #cart-checkout:disabled {
+    opacity: 0.55;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-content {
+    flex: 1 1 auto;
+    padding: 10px 14px 18px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 10px;
+    background: var(--dg-head-bg, #f4f6f9);
+    border: 1px solid var(--dg-border, #d5dde6);
+    border-radius: 6px;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-actions button {
+    height: 30px;
+    padding: 0 11px;
+    border: 1px solid var(--dg-border, #cfd8e3);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--dg-ink, #1e293b);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-actions button:hover {
+    border-color: var(--dg-primary, #1f7a4c);
+    background: #f0fdf4;
+    color: var(--dg-primary-dark, #166534);
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-actions button.is-active {
+    background: var(--dg-primary, #1f7a4c);
+    border-color: var(--dg-primary-dark, #166534);
+    color: #fff;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-search {
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--dg-border, #cfd8e3);
+    border-radius: 5px;
+    background: #fff;
+    font-family: inherit;
+    font-size: 12.5px;
+    min-width: 240px;
+    flex: 1 1 260px;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-search::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-card {
+    border: 1px solid var(--dg-border, #d5dde6);
+    border-radius: 6px;
+    box-shadow: none;
+    background: #fff;
+  }
+
+  html.desktop-workspace .history-workspace-root--pc .history-bulk-bar #history-bulk-import-direct {
+    background: var(--dg-primary, #1f7a4c);
+    border-color: var(--dg-primary-dark, #166534);
+    color: #fff;
   }
 }

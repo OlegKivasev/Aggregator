@@ -117,6 +117,8 @@
         <button type="button" class="function-tab" id="sales-function-tab" aria-controls="sales-function" aria-selected="false" hidden>Продажи</button>
         <button type="button" class="function-tab" id="rmk-function-tab" aria-controls="rmk-function" aria-selected="false" hidden>РМК (Касса)</button>
         <button type="button" class="function-tab" id="batteries-function-tab" aria-controls="batteries-function" aria-selected="false" hidden>Аккумуляторы</button>
+        <button type="button" class="function-tab" id="cart-function-tab" aria-controls="cart-function" aria-selected="false" hidden>Корзина</button>
+        <button type="button" class="function-tab" id="history-function-tab" aria-controls="history-function" aria-selected="false" hidden>История заказов</button>
         <button type="button" class="function-tab" id="customers-function-tab" aria-controls="customers-function" aria-selected="false" hidden>Покупатели</button>
         <button type="button" class="function-tab" id="personnel-function-tab" aria-controls="personnel-function" aria-selected="false" hidden>Персонал</button>
         <button type="button" class="function-tab" id="repairs-function-tab" aria-controls="repairs-function" aria-selected="false" hidden>Заказ-наряды</button>
@@ -254,6 +256,7 @@
               <button type="button" role="tab" data-delivery-window="all" aria-selected="true" aria-controls="results-table">Все предложения</button>
               <button type="button" role="tab" data-delivery-window="soon" aria-selected="false" aria-controls="results-table" tabindex="-1" hidden>В ближайшие дни</button>
               <button type="button" role="tab" data-delivery-window="stock" aria-selected="false" aria-controls="results-table" tabindex="-1" hidden>На складе</button>
+              <button type="button" role="tab" class="offer-delivery-tab--recommended" data-delivery-window="recommended" aria-selected="false" aria-controls="results-table" tabindex="-1" hidden><span class="offer-recommended-stars" aria-hidden="true">★★★★★</span><span class="offer-recommended-label">Рекомендуем к закупке</span></button>
             </div>
             <div class="mobile-offer-tools">
               <label class="mobile-offer-sort" for="results-mobile-sort"><span>Сортировка</span><select id="results-mobile-sort"></select></label>
@@ -1424,6 +1427,8 @@
       <section hidden id="inventory-function" class="business-document card dg-ledger-section" aria-label="Инвентаризации запасов"></section>
       <section hidden id="rmk-function" class="business-document card rmk-section" aria-label="РМК (Касса)"></section>
       <section hidden id="batteries-function" class="business-document card dg-ledger-section" aria-label="Аккумуляторы (серийные номера)"></section>
+      <section hidden id="cart-function" class="business-document card dg-ledger-section dw-cart-section" aria-label="Корзина поставщиков"></section>
+      <section hidden id="history-function" class="business-document card dg-ledger-section dw-history-section" aria-label="История заказов"></section>
       </div>
       </div>
     </main>
@@ -1821,6 +1826,11 @@
               <span class="settings-nav__label">Предупреждения</span>
               <span class="settings-nav__badge" id="settings-badge-warnings" aria-label="Правил предупреждений" hidden></span>
             </button>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-recommended-brands" data-settings-tab="recommended-brands-settings" aria-controls="recommended-brands-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="m10 3.1 2.1 4.3 4.7.7-3.4 3.3.8 4.7L10 13.9l-4.2 2.2.8-4.7-3.4-3.3 4.7-.7L10 3.1Z" /></svg>
+              <span class="settings-nav__label">Рекомендуемые бренды</span>
+              <span class="settings-nav__badge" id="settings-badge-recommended" aria-label="Правил рекомендуемых брендов" hidden></span>
+            </button>
             <button type="button" class="settings-nav__item" role="tab" id="settings-tab-nomenclature" data-settings-tab="nomenclature-settings" aria-controls="nomenclature-settings" aria-selected="false">
               <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><ellipse cx="10" cy="5.5" rx="6" ry="2.5" /><path d="M4 5.5v9c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5v-9M4 10c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5" /></svg>
               <span class="settings-nav__label">Номенклатура</span>
@@ -2124,6 +2134,10 @@
         <details class="suppliers-panel product-warnings-settings" id="product-warnings-settings" role="tabpanel" aria-labelledby="settings-tab-product-warnings" data-admin-only>
           <summary class="suppliers-panel__summary">Предупреждения по товарам</summary>
           <div id="product-warnings-host"></div>
+        </details>
+        <details class="suppliers-panel recommended-brands-settings" id="recommended-brands-settings" role="tabpanel" aria-labelledby="settings-tab-recommended-brands" data-admin-only>
+          <summary class="suppliers-panel__summary">Рекомендуемые бренды</summary>
+          <div id="recommended-brands-host"></div>
         </details>
 
         <details class="suppliers-panel" id="suppliers-settings" role="tabpanel" aria-labelledby="settings-tab-suppliers" data-admin-only>
@@ -2801,6 +2815,7 @@
               <button type="button" role="tab" data-delivery-window="all" aria-selected="true" aria-controls="analogs-results">Все предложения</button>
               <button type="button" role="tab" data-delivery-window="soon" aria-selected="false" aria-controls="analogs-results" tabindex="-1" hidden>В ближайшие дни</button>
               <button type="button" role="tab" data-delivery-window="stock" aria-selected="false" aria-controls="analogs-results" tabindex="-1" hidden>На складе</button>
+              <button type="button" role="tab" class="offer-delivery-tab--recommended" data-delivery-window="recommended" aria-selected="false" aria-controls="analogs-results" tabindex="-1" hidden><span class="offer-recommended-stars" aria-hidden="true">★★★★★</span><span class="offer-recommended-label">Рекомендуем к закупке</span></button>
             </div>
             <div class="mobile-offer-tools">
               <label class="mobile-offer-sort" for="analogs-mobile-sort"><span>Сортировка</span><select id="analogs-mobile-sort"></select></label>

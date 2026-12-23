@@ -83,7 +83,7 @@ const batteriesUi = bootstrapBatteries(document.getElementById("batteries-functi
 document.getElementById("nomenclature-batteries-open")?.addEventListener("click", () => {
   openBatteriesForProduct({});
 });
-const extraFunctions = ["brands", "receipts", "inventory", "rmk", "batteries"].map((key) => {
+const extraFunctions = ["brands", "receipts", "inventory", "rmk", "batteries", "cart", "history"].map((key) => {
   const section = document.getElementById(key + "-function");
   const tab = document.getElementById(key + "-function-tab");
   tab.onclick = () => setActiveFunction(key);
@@ -273,7 +273,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", customers: "customers", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", personnel: "personnel" };
   const hasFnPerm = (key) => {
     const req = permissionFor[key];
     if (!req) return false;
@@ -322,6 +322,8 @@ const setActiveFunction = (name) => {
   personnelUi.setActive(name);
   salesUi.setActive(name);
   customersUi?.setActive(name === "customers");
+  document.dispatchEvent(new CustomEvent("aggregator-cart-tab-active", { detail: { active: name === "cart" } }));
+  document.dispatchEvent(new CustomEvent("aggregator-history-tab-active", { detail: { active: name === "history" } }));
   desktopWorkspace?.onFunctionActivated(name);
 };
 
@@ -2180,7 +2182,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "cart", "history", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }
@@ -2200,6 +2202,8 @@ const syncVisibleFunctions = (names) => {
   personnelUi.setActive(visible.has("personnel") ? "personnel" : null);
   salesUi.setActive(visible.has("sales") ? "sales" : null);
   customersUi?.setActive(visible.has("customers"));
+  document.dispatchEvent(new CustomEvent("aggregator-cart-tab-active", { detail: { active: visible.has("cart") } }));
+  document.dispatchEvent(new CustomEvent("aggregator-history-tab-active", { detail: { active: visible.has("history") } }));
 };
 
 desktopWorkspace = bootstrapDesktopWorkspace({

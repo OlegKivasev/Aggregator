@@ -175,8 +175,12 @@ const applyAccess = (user) => {
   document.querySelector("#brands-function-tab").hidden = !user?.isAdmin || document.querySelector("#brands-function").hidden;
   if (salesTab) salesTab.hidden = !canSales;
   if (rmkTab) rmkTab.hidden = !canSales;
-  // "Аккумуляторы" никогда не показывается отдельной вкладкой — открывается только из «Номенклатуры».
+  // "Аккумуляторы", "Корзина" и "История заказов" не показываются в классической верхней панели вкладок (в ПК-режиме открываются отдельными вкладками рабочей области).
   if (batteriesTab) batteriesTab.hidden = true;
+  const cartTab = document.querySelector("#cart-function-tab");
+  const historyTab = document.querySelector("#history-function-tab");
+  if (cartTab) cartTab.hidden = true;
+  if (historyTab) historyTab.hidden = true;
   if (customersTab) customersTab.hidden = !canCustomers;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
   if (markupSection) markupSection.hidden = !canMarkup;
@@ -187,10 +191,14 @@ const applyAccess = (user) => {
   if (salesSection) salesSection.hidden = !canSales;
   if (rmkSection && !canSales) rmkSection.hidden = true;
   if (batteriesSection && !canNomenclature) batteriesSection.hidden = true;
+  const cartSection = document.querySelector("#cart-function");
+  const historySection = document.querySelector("#history-function");
   if (customersSection) customersSection.hidden = !canCustomers;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
   const pricingAccess = getPricingAccess(user);
+  if (cartSection && !pricingAccess.canUseCart) cartSection.hidden = true;
+  if (historySection && !pricingAccess.canViewOrderHistory) historySection.hidden = true;
   document.body.classList.toggle("pricing-no-cart", !pricingAccess.canUseCart);
   document.body.classList.toggle("pricing-no-garage", !pricingAccess.canUseGarage);
   const historyToggle = document.querySelector("#history-toggle");
