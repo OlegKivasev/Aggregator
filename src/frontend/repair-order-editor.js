@@ -8,7 +8,7 @@ import {
   formatShortFio,
   readSharedClipboard,
   writeSharedClipboard,
-} from "./onec-ui-kit.js?v=dg-kit-23";
+} from "./onec-ui-kit.js?v=dg-kit-24";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -199,11 +199,78 @@ export function createOrderEditorController({
     return isWorkCardMarkupEnabled() ? clean / WORK_CARD_MARKUP_FACTOR : clean;
   };
   let lastWorkCardMarkup = isWorkCardMarkupEnabled();
-  const grossTotal = (net, rate = taxSettings.vatRate) => taxSettings.vat && !taxSettings.vatIncluded
-    ? Math.round((net + Math.round(net * rate) / 100) * 100) / 100 : net;
+  const initialVatState = {
+    vat: Boolean(taxSettings?.vat),
+    vatIncluded: Boolean(taxSettings?.vatIncluded),
+  };
+  const isHeaderVatChanged = () => (
+    Boolean(taxSettings?.vat) !== initialVatState.vat
+    || Boolean(taxSettings?.vatIncluded) !== initialVatState.vatIncluded
+  );
+  const getVatRates = () => (Array.isArray(taxSettings?.vatRates) ? taxSettings.vatRates : []);
+  const findVatRateById = (id) => {
+    if (!id) return null;
+    return getVatRates().find((v) => v && v.id === id) || null;
+  };
+  const getDefaultVatRateOption = () => {
+    const list = getVatRates();
+    if (!list.length) return null;
+    const defRate = Number(taxSettings?.vatRate);
+    if (Number.isFinite(defRate) && defRate > 0) {
+      return list.find((v) => Number(v.rate) === defRate && !v.calc)
+        || list.find((v) => Number(v.rate) === defRate)
+        || list[0];
+    }
+    return list[0];
+  };
+  const resolveRowVat = (row, patch = null) => {
+    const id = (patch && patch.vatRateId !== undefined)
+      ? (patch.vatRateId || "")
+      : (row?.vatRateId || "");
+    const matched = id ? findVatRateById(id) : null;
+    if (matched) {
+      return {
+        id: matched.id,
+        name: matched.name,
+        rate: Number(matched.rate) || 0,
+        calc: Boolean(matched.calc),
+        exempt: Boolean(matched.exempt),
+      };
+    }
+    const rawRate = (patch && typeof patch.rate === "number")
+      ? patch.rate
+      : (typeof row?.rate === "number" ? row.rate : (Number(taxSettings?.vatRate) || 0));
+    const rate = Number.isFinite(rawRate) && rawRate >= 0 ? rawRate : 0;
+    const explicitName = (patch && patch.vatRateName) || row?.vatRateName || "";
+    const calc = Boolean((patch && patch.vatCalc !== undefined) ? patch.vatCalc : row?.vatCalc);
+    const name = explicitName || (rate > 0 ? `${rate}%` : "Без НДС");
+    return {
+      id,
+      name,
+      rate,
+      calc,
+      exempt: rate <= 0 && !/0%/u.test(name),
+    };
+  };
+  const calcLineTax = (lineSum, rate = taxSettings.vatRate || 0, vatEnabled = Boolean(taxSettings?.vat), vatIncluded = Boolean(taxSettings?.vatIncluded)) => {
+    const cleanSum = Number(lineSum) || 0;
+    const cleanRate = Number(rate) || 0;
+    if (!vatEnabled || cleanRate <= 0 || cleanSum <= 0) return 0;
+    if (vatIncluded) return roundMoney(cleanSum * cleanRate / (100 + cleanRate));
+    return roundMoney(cleanSum * cleanRate / 100);
+  };
+  const calcLineTotal = (lineSum, lineTax, vatEnabled = Boolean(taxSettings?.vat), vatIncluded = Boolean(taxSettings?.vatIncluded)) => {
+    const cleanSum = roundMoney(lineSum);
+    if (vatEnabled && !vatIncluded) return roundMoney(cleanSum + (Number(lineTax) || 0));
+    return cleanSum;
+  };
+  const grossTotal = (net, rate = taxSettings.vatRate) => {
+    const tax = calcLineTax(net, rate);
+    return calcLineTotal(net, tax);
+  };
   const netPrice = (value, multiplier, rate = taxSettings.vatRate) =>
-    Math.round(value * 100 / multiplier / (taxSettings.vat && !taxSettings.vatIncluded ? 1 + rate / 100 : 1)) / 100;
-  const taxAmount = (total, rate = taxSettings.vatRate || 0) => tableMoneyFmt.format(Math.round(total * rate * 100 / (100 + rate)) / 100);
+    Math.round(value * 100 / multiplier / (taxSettings.vat && !taxSettings.vatIncluded && (Number(rate) || 0) > 0 ? 1 + (Number(rate) || 0) / 100 : 1)) / 100;
+  const taxAmount = (lineSum, rate = taxSettings.vatRate || 0) => tableMoneyFmt.format(calcLineTax(lineSum, rate));
   function flagControl(col, row, locked, update) {
     const input = el("input");
     input.type = "checkbox";
@@ -529,6 +596,7 @@ export function createOrderEditorController({
 
   const resetChanges = () => {
     onResetHeader?.();
+    taxSettings = { ...taxSettings, vat: initialVatState.vat, vatIncluded: initialVatState.vatIncluded };
     cleanupAllRowSearches();
     stagedNewRows = [];
     stagedDraftUpdates.clear();
@@ -1724,15 +1792,19 @@ export function createOrderEditorController({
     }
   };
 
-  const calcGoodsPriceFromTotal = (nextTotal, qty, discountPercent, discountAmount, discountMode, rate = taxSettings.vatRate) => {
+  const calcGoodsPriceFromSum = (nextSum, qty, discountPercent, discountAmount, discountMode) => {
     const safeQty = qty > 0 ? qty : 1;
-    const vatFactor = taxSettings.vat && !taxSettings.vatIncluded ? (1 + (rate || 0) / 100) : 1;
-    const netAfterDisc = nextTotal / vatFactor;
     if (discountMode === "amount" && discountAmount > 0) {
-      return Math.max(0, Math.round(((netAfterDisc + discountAmount) / safeQty) * 100) / 100);
+      return Math.max(0, Math.round(((nextSum + discountAmount) / safeQty) * 100) / 100);
     }
     const discFactor = Math.max(0.0001, 1 - (discountPercent || 0) / 100);
-    return Math.max(0, Math.round((netAfterDisc / (safeQty * discFactor)) * 100) / 100);
+    return Math.max(0, Math.round((nextSum / (safeQty * discFactor)) * 100) / 100);
+  };
+
+  const calcGoodsPriceFromTotal = (nextTotal, qty, discountPercent, discountAmount, discountMode, rate = taxSettings.vatRate) => {
+    const vatFactor = taxSettings.vat && !taxSettings.vatIncluded && (Number(rate) || 0) > 0 ? (1 + (Number(rate) || 0) / 100) : 1;
+    const netAfterDisc = nextTotal / vatFactor;
+    return calcGoodsPriceFromSum(netAfterDisc, qty, discountPercent, discountAmount, discountMode);
   };
 
   const attachPcNumericCellEditor = (cell, {
@@ -2030,6 +2102,98 @@ export function createOrderEditorController({
     return open;
   };
 
+  const attachPcVatRateCellEditor = (cell, {
+    tr,
+    getCurrentVat,
+    onSelect,
+    paintDisplay,
+  }) => {
+    cell.classList.add("dg-cell-editable", "dg-ro-vat-rate-cell");
+    cell.dataset.dgEditCell = "vatRate";
+    cell.title = "Двойной клик — выбрать ставку НДС";
+    const open = () => {
+      if (activeCellEditor?.td === cell) return;
+      const rates = getVatRates();
+      if (!rates.length) return;
+      closeActiveCellEditor(true);
+      cell.classList.add("dg-cell-editing");
+
+      const menu = el("div", undefined, "dg-dropdown__menu dg-select-menu dg-ro-vat-rate-menu");
+      menu.setAttribute("role", "listbox");
+      menu.setAttribute("aria-label", "Выбор ставки НДС");
+      const currentVat = getCurrentVat();
+      const currentId = currentVat?.id || "";
+      const currentName = (currentVat?.name || "").trim();
+
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        if (activeCellEditor?.td === cell) activeCellEditor = null;
+        document.removeEventListener("pointerdown", onOutside, true);
+        document.removeEventListener("keydown", onKey, true);
+        menu.remove();
+        cell.classList.remove("dg-cell-editing");
+        paintDisplay();
+      };
+
+      const onOutside = (ev) => {
+        if (!menu.contains(ev.target) && !cell.contains(ev.target)) finish();
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish();
+        } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          const opts = [...menu.querySelectorAll('button[role="option"]')];
+          if (!opts.length) return;
+          ev.preventDefault();
+          const idx = opts.indexOf(document.activeElement);
+          const next = ev.key === "ArrowDown"
+            ? (idx < 0 || idx >= opts.length - 1 ? 0 : idx + 1)
+            : (idx <= 0 ? opts.length - 1 : idx - 1);
+          opts[next]?.focus();
+        } else if (ev.key === "Tab") {
+          ev.preventDefault();
+          finish();
+          stepRowCellEditor(tr, "vatRate", ev.shiftKey ? -1 : 1);
+        }
+      };
+
+      let activeBtn = null;
+      for (const opt of rates) {
+        const isSelected = currentId ? opt.id === currentId : (currentName && opt.name === currentName);
+        const btn = el("button", undefined, `dg-ctx-menu__item dg-select-menu__opt${isSelected ? " is-current is-selected" : ""}`);
+        btn.type = "button";
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(Boolean(isSelected)));
+        btn.dataset.vatRateId = opt.id;
+        btn.append(
+          el("span", isSelected ? "✓" : "", "dg-select-menu__check"),
+          el("span", opt.name, "dg-ctx-menu__label"),
+        );
+        btn.addEventListener("pointerdown", (ev) => ev.preventDefault());
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          onSelect(opt);
+          finish();
+        });
+        if (isSelected) activeBtn = btn;
+        menu.append(btn);
+      }
+
+      document.body.append(menu);
+      positionFloatingDropdown(menu, cell, { minWidth: 150, maxWidth: 260, preferredMaxHeight: 320 });
+      document.addEventListener("pointerdown", onOutside, true);
+      document.addEventListener("keydown", onKey, true);
+      activeCellEditor = { td: cell, finish };
+      queueMicrotask(() => (activeBtn || menu.querySelector('button[role="option"]'))?.focus());
+    };
+    attachPcCellEditTrigger(cell, open);
+    return open;
+  };
+
   // --- Build unified table <tr> elements (New inline rows at top + Saved draft rows) ---
   const buildInlineTableRows = (panelItemType, columnSpecs, filterQuery = "") => {
     closeActiveCellEditor(false);
@@ -2074,8 +2238,26 @@ export function createOrderEditorController({
       let totalInputRef = null;
       let paintPcPrice = null;
       let paintPcDiscount = null;
+      let paintPcSum = null;
+      let paintPcVatRate = null;
       let paintPcTotal = null;
-      const calcTotal = () => {
+      const getNewRowVat = () => {
+        if (row.vatRateId || row.vatRateName || typeof row.rate === "number") {
+          return resolveRowVat(row);
+        }
+        const defOpt = getDefaultVatRateOption();
+        if (defOpt) {
+          return {
+            id: defOpt.id,
+            name: defOpt.name,
+            rate: Number(defOpt.rate) || 0,
+            calc: Boolean(defOpt.calc),
+            exempt: Boolean(defOpt.exempt),
+          };
+        }
+        return resolveRowVat(row);
+      };
+      const calcLineSum = () => {
         if (row.noAccounting) return 0;
         const gross = Math.round(row.quantity * row.price * 100) / 100;
         let disc = 0;
@@ -2086,16 +2268,24 @@ export function createOrderEditorController({
         } else if (row.discountAmount > 0) {
           disc = Math.min(row.discountAmount, gross);
         }
-        return grossTotal(Math.max(0, Math.round((gross - disc) * 100) / 100));
+        return Math.max(0, Math.round((gross - disc) * 100) / 100);
       };
-      const taxSpan = el("span", taxAmount(calcTotal()));
+      const calcTax = () => calcLineTax(calcLineSum(), getNewRowVat().rate);
+      const calcTotal = () => calcLineTotal(calcLineSum(), calcTax());
+      const lineSumSpan = el("span", tableMoneyFmt.format(calcLineSum()));
+      const taxSpan = el("span", tableMoneyFmt.format(calcTax()));
       const sumSpan = el("span", tableMoneyFmt.format(calcTotal()));
       const syncSumDisplay = () => {
-        const total = calcTotal();
-        taxSpan.textContent = taxAmount(total);
+        const lineSum = calcLineSum();
+        const tax = calcTax();
+        const total = calcLineTotal(lineSum, tax);
+        taxSpan.textContent = tableMoneyFmt.format(tax);
+        if (paintPcSum) paintPcSum();
+        else lineSumSpan.textContent = tableMoneyFmt.format(lineSum);
         if (totalInputRef) totalInputRef.value = String(total);
         else if (paintPcTotal) paintPcTotal();
         else sumSpan.textContent = tableMoneyFmt.format(total);
+        if (paintPcVatRate) paintPcVatRate();
         if (paintPcDiscount) paintPcDiscount();
       };
 
@@ -2448,6 +2638,129 @@ export function createOrderEditorController({
         } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
           tr.append(buildCell(col, index, isWorkRow || !canEditField(col.key) ? "" :
             flagControl(col, row, row.editingSearch, value => row[col.key] = value)));
+        } else if (col.key === "sum") {
+          const isVatActive = Boolean(taxSettings?.vat);
+          if (pcInline) {
+            if (row.editingSearch) {
+              tr.append(buildCell(col, index, el("span", tableMoneyFmt.format(calcLineSum()), "dg-empty-cell")));
+            } else {
+              const sumCell = buildCell(col, index, "");
+              paintPcSum = () => {
+                if (activeCellEditor?.td === sumCell) return;
+                sumCell.textContent = tableMoneyFmt.format(calcLineSum());
+              };
+              paintPcSum();
+              if (canEditPrice && !row.noAccounting) {
+                attachPcNumericCellEditor(sumCell, {
+                  cellKey: isVatActive ? "sum" : "total",
+                  tr,
+                  ariaLabel: "Сумма",
+                  min: "0",
+                  step: "0.01",
+                  dataAttr: isVatActive ? "data-order-row-sum" : "data-order-row-total",
+                  getInitialValue: () => calcLineSum(),
+                  captureSnapshot: () => ({ price: row.price, basePrice: row.basePrice, discountAmount: row.discountAmount }),
+                  onInput(val) {
+                    const nextSum = parseNonNegativeMoney(val, calcLineSum());
+                    const mult = row.quantity > 0 ? row.quantity : 1;
+                    if (isWorkRow) {
+                      row.price = roundMoney(nextSum / mult);
+                      row.basePrice = unapplyWorkCardMarkup(row.price);
+                    } else {
+                      row.price = calcGoodsPriceFromSum(nextSum, mult, row.discountPercent, row.discountAmount, row.discountMode);
+                      if (row.discountPercent > 0 && row.discountMode !== "amount") {
+                        row.discountAmount = Math.round(row.price * mult * row.discountPercent) / 100;
+                      }
+                    }
+                    syncSumDisplay();
+                    paintPcPrice?.();
+                    notifySaveBar();
+                  },
+                  onCommit(val) {
+                    const nextSum = parseNonNegativeMoney(val, calcLineSum());
+                    const mult = row.quantity > 0 ? row.quantity : 1;
+                    if (isWorkRow) {
+                      row.price = roundMoney(nextSum / mult);
+                      row.basePrice = unapplyWorkCardMarkup(row.price);
+                    } else {
+                      row.price = calcGoodsPriceFromSum(nextSum, mult, row.discountPercent, row.discountAmount, row.discountMode);
+                      if (row.discountPercent > 0 && row.discountMode !== "amount") {
+                        row.discountAmount = Math.round(row.price * mult * row.discountPercent) / 100;
+                      }
+                    }
+                    syncSumDisplay();
+                    paintPcPrice?.();
+                    notifySaveBar();
+                  },
+                  onRevert(snap) {
+                    if (snap) {
+                      row.price = snap.price;
+                      if (isWorkRow) row.basePrice = snap.basePrice;
+                      row.discountAmount = snap.discountAmount;
+                    }
+                    syncSumDisplay();
+                    paintPcPrice?.();
+                    notifySaveBar();
+                  },
+                  paintDisplay: paintPcSum,
+                });
+              }
+              tr.append(sumCell);
+            }
+          } else if (!isVatActive && canEditTotal && !row.noAccounting) {
+            const sumInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+            sumInput.type = "number";
+            sumInput.min = "0";
+            sumInput.step = "0.01";
+            sumInput.dataset.orderRowTotal = "true";
+            sumInput.setAttribute("aria-label", "Сумма");
+            sumInput.value = String(calcLineSum());
+            totalInputRef = sumInput;
+            const applySum = (normalize) => {
+              const nextSum = parseNonNegativeMoney(sumInput.value, calcLineSum());
+              if (normalize) sumInput.value = String(nextSum);
+              const mult = row.quantity > 0 ? row.quantity : 1;
+              row.price = isWorkRow
+                ? roundMoney(nextSum / mult)
+                : calcGoodsPriceFromSum(nextSum, mult, row.discountPercent, row.discountAmount, row.discountMode);
+              if (isWorkRow) row.basePrice = unapplyWorkCardMarkup(row.price);
+              if (priceInputRef) priceInputRef.value = String(row.price);
+              if (priceDisplaySpan) priceDisplaySpan.textContent = row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash;
+              notifySaveBar();
+            };
+            sumInput.addEventListener("input", () => applySum(false));
+            sumInput.addEventListener("change", () => applySum(true));
+            tr.append(buildCell(col, index, sumInput));
+          } else {
+            tr.append(buildCell(col, index, lineSumSpan));
+          }
+        } else if (col.key === "vatRate") {
+          const vatCell = buildCell(col, index, "");
+          paintPcVatRate = () => {
+            if (!taxSettings?.vat) {
+              vatCell.textContent = missingDash;
+              return;
+            }
+            const info = getNewRowVat();
+            vatCell.textContent = info.name || missingDash;
+          };
+          paintPcVatRate();
+          if (pcInline && isAdmin && !row.editingSearch && getVatRates().length > 0) {
+            attachPcVatRateCellEditor(vatCell, {
+              tr,
+              getCurrentVat: getNewRowVat,
+              onSelect(opt) {
+                row.vatRateId = opt.id;
+                row.vatRateName = opt.name;
+                row.rate = Number(opt.rate) || 0;
+                row.vatCalc = Boolean(opt.calc);
+                syncSumDisplay();
+                notifySaveBar();
+              },
+              paintDisplay: paintPcVatRate,
+            });
+          }
+          tr.append(vatCell);
         } else if (col.key === "tax") {
           tr.append(buildCell(col, index, taxSpan));
         } else if (col.key === "discount") {
@@ -2555,16 +2868,18 @@ export function createOrderEditorController({
                   onInput(val) {
                     const nextTotal = parseNonNegativeMoney(val, calcTotal());
                     const mult = row.quantity > 0 ? row.quantity : 1;
+                    const rowRate = getNewRowVat().rate;
                     if (isWorkRow) {
-                      row.price = netPrice(nextTotal, mult);
+                      row.price = netPrice(nextTotal, mult, rowRate);
                       row.basePrice = unapplyWorkCardMarkup(row.price);
                     } else {
-                      row.price = calcGoodsPriceFromTotal(nextTotal, mult, row.discountPercent, row.discountAmount, row.discountMode);
+                      row.price = calcGoodsPriceFromTotal(nextTotal, mult, row.discountPercent, row.discountAmount, row.discountMode, rowRate);
                       if (row.discountPercent > 0 && row.discountMode !== "amount") {
                         row.discountAmount = Math.round(row.price * mult * row.discountPercent) / 100;
                       }
                     }
-                    taxSpan.textContent = taxAmount(nextTotal);
+                    taxSpan.textContent = tableMoneyFmt.format(calcTax());
+                    paintPcSum?.();
                     paintPcPrice?.();
                     paintPcDiscount?.();
                     notifySaveBar();
@@ -2572,16 +2887,18 @@ export function createOrderEditorController({
                   onCommit(val) {
                     const nextTotal = parseNonNegativeMoney(val, calcTotal());
                     const mult = row.quantity > 0 ? row.quantity : 1;
+                    const rowRate = getNewRowVat().rate;
                     if (isWorkRow) {
-                      row.price = netPrice(nextTotal, mult);
+                      row.price = netPrice(nextTotal, mult, rowRate);
                       row.basePrice = unapplyWorkCardMarkup(row.price);
                     } else {
-                      row.price = calcGoodsPriceFromTotal(nextTotal, mult, row.discountPercent, row.discountAmount, row.discountMode);
+                      row.price = calcGoodsPriceFromTotal(nextTotal, mult, row.discountPercent, row.discountAmount, row.discountMode, rowRate);
                       if (row.discountPercent > 0 && row.discountMode !== "amount") {
                         row.discountAmount = Math.round(row.price * mult * row.discountPercent) / 100;
                       }
                     }
-                    taxSpan.textContent = taxAmount(nextTotal);
+                    taxSpan.textContent = tableMoneyFmt.format(calcTax());
+                    paintPcSum?.();
                     paintPcPrice?.();
                     paintPcDiscount?.();
                     notifySaveBar();
@@ -2592,7 +2909,8 @@ export function createOrderEditorController({
                       if (isWorkRow) row.basePrice = snap.basePrice;
                       row.discountAmount = snap.discountAmount;
                     }
-                    taxSpan.textContent = taxAmount(calcTotal());
+                    taxSpan.textContent = tableMoneyFmt.format(calcTax());
+                    paintPcSum?.();
                     paintPcPrice?.();
                     paintPcDiscount?.();
                     notifySaveBar();
@@ -2615,9 +2933,10 @@ export function createOrderEditorController({
               const nextTotal = parseNonNegativeMoney(totalInput.value, calcTotal());
               if (normalize) totalInput.value = String(nextTotal);
               const mult = row.quantity > 0 ? row.quantity : 1;
-              row.price = netPrice(nextTotal, mult);
+              row.price = netPrice(nextTotal, mult, getNewRowVat().rate);
               if (isWorkRow) row.basePrice = unapplyWorkCardMarkup(row.price);
-              taxSpan.textContent = taxAmount(nextTotal);
+              taxSpan.textContent = tableMoneyFmt.format(calcTax());
+              lineSumSpan.textContent = tableMoneyFmt.format(calcLineSum());
               if (priceInputRef) priceInputRef.value = String(row.price);
               if (priceDisplaySpan) priceDisplaySpan.textContent = row.price > 0 ? tableMoneyFmt.format(row.price) : missingDash;
               notifySaveBar();
@@ -2768,10 +3087,18 @@ export function createOrderEditorController({
       let draftPriceInputRef = null;
       let draftPriceSpanRef = null;
       let draftTotalInputRef = null;
-      const calcDraftTotal = () => (getDraftNoAccounting() ? 0 : Math.round(getDraftQty() * getDraftPrice() * 100) / 100);
+      const calcDraftLineSum = () => (getDraftNoAccounting() ? 0 : Math.round(getDraftQty() * getDraftPrice() * 100) / 100);
+      const calcDraftTax = () => calcLineTax(calcDraftLineSum(), Number(taxSettings?.vatRate) || 0);
+      const calcDraftTotal = () => calcLineTotal(calcDraftLineSum(), calcDraftTax());
+      const draftLineSumSpan = el("span", tableMoneyFmt.format(calcDraftLineSum()));
+      const draftTaxSpan = el("span", tableMoneyFmt.format(calcDraftTax()));
       const sumSpan = el("span", tableMoneyFmt.format(calcDraftTotal()));
       const refreshDraftSum = () => {
-        const total = calcDraftTotal();
+        const lineSum = calcDraftLineSum();
+        const tax = calcDraftTax();
+        const total = calcLineTotal(lineSum, tax);
+        draftLineSumSpan.textContent = tableMoneyFmt.format(lineSum);
+        draftTaxSpan.textContent = tableMoneyFmt.format(tax);
         if (draftTotalInputRef) draftTotalInputRef.value = String(total);
         else sumSpan.textContent = tableMoneyFmt.format(total);
       };
@@ -3107,6 +3434,47 @@ export function createOrderEditorController({
               else setMechDraftPatch({ [col.key]: val });
             })));
           }
+        } else if (col.key === "sum") {
+          if (!taxSettings?.vat && canEditDraftTotal && !getDraftNoAccounting()) {
+            const sumInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+            sumInput.type = "number";
+            sumInput.min = "0";
+            sumInput.step = "0.01";
+            sumInput.setAttribute("aria-label", "Сумма");
+            sumInput.value = String(calcDraftLineSum());
+            sumInput.disabled = isReject || isMarkedRemove;
+            draftTotalInputRef = sumInput;
+            const applySum = (normalize) => {
+              clearFeedback();
+              const nextSum = parseNonNegativeMoney(sumInput.value, calcDraftLineSum());
+              if (normalize) sumInput.value = String(nextSum);
+              const q = getDraftQty() > 0 ? getDraftQty() : 1;
+              const nextPrice = Math.round((nextSum / q) * 100) / 100;
+              if (isAdmin) {
+                if (isWorkDraft) dec.basePrice = unapplyWorkCardMarkup(nextPrice);
+                dec.price = nextPrice;
+              } else {
+                setMechDraftPatch({
+                  price: nextPrice,
+                  ...(isWorkDraft ? { basePrice: unapplyWorkCardMarkup(nextPrice) } : {}),
+                });
+              }
+              if (draftPriceInputRef) draftPriceInputRef.value = String(nextPrice);
+              if (draftPriceSpanRef) draftPriceSpanRef.textContent = nextPrice > 0 ? tableMoneyFmt.format(nextPrice) : missingDash;
+              notifySaveBar();
+            };
+            sumInput.addEventListener("input", () => applySum(false));
+            sumInput.addEventListener("change", () => applySum(true));
+            tr.append(buildCell(col, index, sumInput));
+          } else {
+            tr.append(buildCell(col, index, draftLineSumSpan));
+          }
+        } else if (col.key === "vatRate") {
+          const defVat = getDefaultVatRateOption();
+          const label = taxSettings?.vat ? (defVat?.name || (taxSettings.vatRate ? `${taxSettings.vatRate}%` : missingDash)) : missingDash;
+          tr.append(buildCell(col, index, label));
+        } else if (col.key === "tax") {
+          tr.append(buildCell(col, index, draftTaxSpan));
         } else if (col.key === "total") {
           if (canEditDraftTotal && !getDraftNoAccounting()) {
             const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
@@ -3787,7 +4155,11 @@ export function createOrderEditorController({
           : (patch.discountPercent > 0 ? Math.round(gross * patch.discountPercent) / 100 : Math.min(patch.discountAmount || 0, gross)))
         : (Number(row.discountAmount) || 0);
       const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
-      goodsNetTotal = Math.round((goodsNetTotal + (patch ? grossTotal(net, row.rate) : Number(row.total ?? net))) * 100) / 100;
+      const effVat = resolveRowVat(row, patch);
+      const lineTotal = (patch || isHeaderVatChanged())
+        ? grossTotal(net, effVat.rate)
+        : Number(row.total ?? net);
+      goodsNetTotal = Math.round((goodsNetTotal + lineTotal) * 100) / 100;
       totalDiscountAmount = Math.round((totalDiscountAmount + discAmt) * 100) / 100;
       if (!row.noDiscount) {
         discountableGross = Math.round((discountableGross + gross) * 100) / 100;
@@ -3809,7 +4181,8 @@ export function createOrderEditorController({
         discAmt = Math.min(row.discountAmount, gross);
       }
       const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
-      goodsNetTotal = Math.round((goodsNetTotal + grossTotal(net)) * 100) / 100;
+      const newRate = resolveRowVat(row).rate;
+      goodsNetTotal = Math.round((goodsNetTotal + grossTotal(net, newRate)) * 100) / 100;
       totalDiscountAmount = Math.round((totalDiscountAmount + discAmt) * 100) / 100;
       discountableGross = Math.round((discountableGross + gross) * 100) / 100;
       discountableCount += 1;
@@ -3831,9 +4204,12 @@ export function createOrderEditorController({
       const key = committedRowKey("work", row, fullIndex);
       if (stagedCommittedDeletions.has(key)) continue;
       const patch = stagedCommittedUpdates.get(key);
-      if (patch) {
-        const mult = (row.hours > 0 ? row.hours : 1) * (patch.quantity > 0 ? patch.quantity : 1);
-        workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(patch.price * mult * 100) / 100, row.rate)) * 100) / 100;
+      if (patch || isHeaderVatChanged()) {
+        const qtyVal = patch ? (patch.quantity > 0 ? patch.quantity : 1) : (row.multiplier > 0 ? row.multiplier : 1);
+        const priceVal = patch ? patch.price : (Number(row.price) || 0);
+        const mult = (row.hours > 0 ? row.hours : 1) * qtyVal;
+        const effVat = resolveRowVat(row, patch);
+        workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(priceVal * mult * 100) / 100, effVat.rate)) * 100) / 100;
       } else {
         workNetTotal = Math.round((workNetTotal + (Number(row.total) || 0)) * 100) / 100;
       }
@@ -3841,7 +4217,8 @@ export function createOrderEditorController({
     if (isAdmin) {
       for (const row of stagedNewRows) {
         if (documentType === "order" || row.itemType !== "work" || !row.productId) continue;
-        workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(row.quantity * row.price * 100) / 100)) * 100) / 100;
+        const newRate = resolveRowVat(row).rate;
+        workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(row.quantity * row.price * 100) / 100, newRate)) * 100) / 100;
       }
     }
     return {
@@ -4268,6 +4645,7 @@ export function createOrderEditorController({
         origPerformerId: row.performerId || "",
         origDiscountPercent: Number(row.discountPercent) || 0,
         origDiscountAmount: Number(row.discountAmount) || 0,
+        origVatRateId: row.vatRateId || "",
         productId: row.productId || "",
         name: row.name,
         article: row.article || "",
@@ -4279,6 +4657,10 @@ export function createOrderEditorController({
         discountPercent: Number(row.discountPercent) || 0,
         discountAmount: Number(row.discountAmount) || 0,
         discountMode: "",
+        vatRateId: row.vatRateId || "",
+        vatRateName: row.vatRateName || "",
+        rate: typeof row.rate === "number" ? row.rate : (Number(taxSettings?.vatRate) || 0),
+        vatCalc: Boolean(row.vatCalc),
         changedProduct: false,
       };
       stagedCommittedUpdates.set(key, patch);
@@ -4295,7 +4677,8 @@ export function createOrderEditorController({
     const samePerf = (patch.performerId || "") === (patch.origPerformerId || "");
     const sameDiscPct = Math.abs((patch.discountPercent || 0) - (patch.origDiscountPercent || 0)) < 0.005;
     const sameDiscAmt = Math.abs((patch.discountAmount || 0) - (patch.origDiscountAmount || 0)) < 0.005;
-    if (patch.origNoWriteOff === patch.noWriteOff && patch.origNoAccounting === patch.noAccounting && sameProduct && samePrice && sameQty && samePerf && sameDiscPct && sameDiscAmt) {
+    const sameVatRate = (patch.vatRateId || "") === (patch.origVatRateId || "");
+    if (patch.origNoWriteOff === patch.noWriteOff && patch.origNoAccounting === patch.noAccounting && sameProduct && samePrice && sameQty && samePerf && sameDiscPct && sameDiscAmt && sameVatRate) {
       stagedCommittedUpdates.delete(key);
     }
   };
@@ -4361,9 +4744,20 @@ export function createOrderEditorController({
     const effName = getEffName();
     const effArticle = getEffArticle();
 
-    const calcEffTotal = () => {
+    const getEffVat = () => resolveRowVat(row, stagedCommittedUpdates.get(key) || null);
+    const calcEffSum = () => {
       const p = stagedCommittedUpdates.get(key);
-      if (!p) return Number(row.total) || 0;
+      if (!p) {
+        if (row.noAccounting) return 0;
+        if (typeof row.sum === "number" && Number.isFinite(row.sum)) return row.sum;
+        const mult = isWorkRow
+          ? ((row.hours > 0 ? row.hours : 1) * (row.multiplier > 0 ? row.multiplier : 1))
+          : (Number(row.quantity) || 0);
+        const gross = roundMoney((Number(row.price) || 0) * mult);
+        const disc = Number(row.discountAmount) || 0;
+        if (gross > 0 || disc > 0) return Math.max(0, roundMoney(gross - disc));
+        return Number(row.total) || 0;
+      }
       if (p.noAccounting) return 0;
       const mult = isWorkRow ? ((row.hours > 0 ? row.hours : 1) * p.quantity) : p.quantity;
       const gross = Math.round(p.price * mult * 100) / 100;
@@ -4372,15 +4766,35 @@ export function createOrderEditorController({
         : (p.discountPercent > 0
           ? Math.round(gross * p.discountPercent) / 100
           : Math.min(p.discountAmount || 0, gross));
-      return grossTotal(Math.max(0, Math.round((gross - disc) * 100) / 100), row.rate);
+      return Math.max(0, Math.round((gross - disc) * 100) / 100);
+    };
+    const calcEffTax = () => {
+      const p = stagedCommittedUpdates.get(key);
+      if (!p && !isHeaderVatChanged()) {
+        if (!taxSettings?.vat) return 0;
+        return Number(row.tax) || 0;
+      }
+      return calcLineTax(calcEffSum(), getEffVat().rate);
+    };
+    const calcEffTotal = () => {
+      const p = stagedCommittedUpdates.get(key);
+      if (!p && !isHeaderVatChanged()) {
+        return Number(row.total) || 0;
+      }
+      const lineSum = calcEffSum();
+      const tax = calcLineTax(lineSum, getEffVat().rate);
+      return calcLineTotal(lineSum, tax);
     };
 
-    const taxSpan = el("span", patch ? taxAmount(calcEffTotal(), row.rate) : tableMoneyFmt.format(row.tax || 0));
+    const lineSumSpan = el("span", tableMoneyFmt.format(calcEffSum()));
+    const taxSpan = el("span", tableMoneyFmt.format(calcEffTax()));
     let priceInputRef = null;
     let priceDisplaySpan = null;
     let totalInputRef = null;
     let paintPcPrice = null;
     let paintPcDiscount = null;
+    let paintPcSum = null;
+    let paintPcVatRate = null;
     let paintPcTotal = null;
     let pcStatusBadgeSlot = null;
     let pcRevertBtnRef = null;
@@ -4412,11 +4826,16 @@ export function createOrderEditorController({
       }
     };
     const syncSum = () => {
+      const lineSum = calcEffSum();
+      const tax = calcEffTax();
       const t = calcEffTotal();
-      taxSpan.textContent = taxAmount(t, row.rate);
+      taxSpan.textContent = tableMoneyFmt.format(tax);
+      if (paintPcSum) paintPcSum();
+      else lineSumSpan.textContent = tableMoneyFmt.format(lineSum);
       if (totalInputRef) totalInputRef.value = String(t);
       else if (paintPcTotal) paintPcTotal();
       else sumSpan.textContent = tableMoneyFmt.format(t);
+      if (paintPcVatRate) paintPcVatRate();
       if (paintPcDiscount) paintPcDiscount();
       syncPcRowState();
     };
@@ -4890,6 +5309,140 @@ export function createOrderEditorController({
           ensureCommittedPatch(panelItemType, row, fullIndex, key)[col.key] = value;
           pruneUnchangedCommittedPatch(key);
         })));
+      } else if (col.key === "sum") {
+        const isVatActive = Boolean(taxSettings?.vat);
+        if (pcInline) {
+          const sumCell = buildCell(col, index, "");
+          paintPcSum = () => {
+            if (activeCellEditor?.td === sumCell) return;
+            sumCell.textContent = tableMoneyFmt.format(calcEffSum());
+          };
+          paintPcSum();
+          const rowNoAcc = Boolean(patch?.noAccounting ?? row.noAccounting);
+          if (canEditField("total") && !isDeleting && !rowNoAcc) {
+            attachPcNumericCellEditor(sumCell, {
+              cellKey: isVatActive ? "sum" : "total",
+              tr,
+              ariaLabel: "Сумма",
+              min: "0",
+              step: "0.01",
+              dataAttr: isVatActive ? "data-order-committed-sum" : "data-order-committed-total",
+              dataAttrVal: key,
+              getInitialValue: calcEffSum,
+              captureSnapshot: captureCommittedSnapshot,
+              onInput(val) {
+                clearFeedback();
+                const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+                const nextSum = parseNonNegativeMoney(val, calcEffSum());
+                if (isWorkRow) {
+                  const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
+                  p.price = roundMoney(nextSum / mult);
+                  p.basePrice = unapplyWorkCardMarkup(p.price);
+                } else {
+                  const qty = p.quantity > 0 ? p.quantity : 1;
+                  p.price = calcGoodsPriceFromSum(nextSum, qty, p.discountPercent, p.discountAmount, p.discountMode);
+                  if (p.discountPercent > 0 && p.discountMode !== "amount") {
+                    p.discountAmount = Math.round(p.price * qty * p.discountPercent) / 100;
+                  }
+                }
+                pruneUnchangedCommittedPatch(key);
+                syncSum();
+                paintPcPrice?.();
+                notifySaveBar();
+              },
+              onCommit(val) {
+                clearFeedback();
+                const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+                const nextSum = parseNonNegativeMoney(val, calcEffSum());
+                if (isWorkRow) {
+                  const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
+                  p.price = roundMoney(nextSum / mult);
+                  p.basePrice = unapplyWorkCardMarkup(p.price);
+                } else {
+                  const qty = p.quantity > 0 ? p.quantity : 1;
+                  p.price = calcGoodsPriceFromSum(nextSum, qty, p.discountPercent, p.discountAmount, p.discountMode);
+                  if (p.discountPercent > 0 && p.discountMode !== "amount") {
+                    p.discountAmount = Math.round(p.price * qty * p.discountPercent) / 100;
+                  }
+                }
+                pruneUnchangedCommittedPatch(key);
+                syncSum();
+                paintPcPrice?.();
+                notifySaveBar();
+              },
+              onRevert(snap) {
+                restoreCommittedSnapshot(snap);
+                syncSum();
+                paintPcPrice?.();
+                notifySaveBar();
+              },
+              paintDisplay: paintPcSum,
+            });
+          }
+          tr.append(sumCell);
+        } else if (!isVatActive && isEditing && (isAdmin ? isWorkRow : canEditField("total")) && !Boolean(patch?.noAccounting ?? row.noAccounting)) {
+          const sumInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
+          sumInput.type = "number";
+          sumInput.min = "0";
+          sumInput.step = "0.01";
+          sumInput.dataset.orderCommittedTotal = key;
+          sumInput.setAttribute("aria-label", "Сумма");
+          sumInput.value = String(calcEffSum());
+          totalInputRef = sumInput;
+          const applySum = (normalize) => {
+            clearFeedback();
+            const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+            const nextSum = parseNonNegativeMoney(sumInput.value, calcEffSum());
+            if (normalize) sumInput.value = String(nextSum);
+            if (isWorkRow) {
+              const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
+              p.price = roundMoney(nextSum / mult);
+              p.basePrice = unapplyWorkCardMarkup(p.price);
+            } else {
+              const qty = p.quantity > 0 ? p.quantity : 1;
+              p.price = calcGoodsPriceFromSum(nextSum, qty, p.discountPercent, p.discountAmount, p.discountMode);
+            }
+            pruneUnchangedCommittedPatch(key);
+            if (priceInputRef) priceInputRef.value = String(p.price);
+            if (priceDisplaySpan) priceDisplaySpan.textContent = tableMoneyFmt.format(p.price);
+            notifySaveBar();
+          };
+          sumInput.addEventListener("input", () => applySum(false));
+          sumInput.addEventListener("change", () => applySum(true));
+          tr.append(buildCell(col, index, sumInput));
+        } else {
+          tr.append(buildCell(col, index, lineSumSpan));
+        }
+      } else if (col.key === "vatRate") {
+        const vatCell = buildCell(col, index, "");
+        paintPcVatRate = () => {
+          if (!taxSettings?.vat) {
+            vatCell.textContent = missingDash;
+            return;
+          }
+          const info = getEffVat();
+          vatCell.textContent = info.name || missingDash;
+        };
+        paintPcVatRate();
+        if (pcInline && isAdmin && !isDeleting && getVatRates().length > 0) {
+          attachPcVatRateCellEditor(vatCell, {
+            tr,
+            getCurrentVat: getEffVat,
+            onSelect(opt) {
+              clearFeedback();
+              const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+              p.vatRateId = opt.id;
+              p.vatRateName = opt.name;
+              p.rate = Number(opt.rate) || 0;
+              p.vatCalc = Boolean(opt.calc);
+              pruneUnchangedCommittedPatch(key);
+              syncSum();
+              notifySaveBar();
+            },
+            paintDisplay: paintPcVatRate,
+          });
+        }
+        tr.append(vatCell);
       } else if (col.key === "tax") {
         tr.append(buildCell(col, index, taxSpan));
       } else if (col.key === "discount" && (patch?.noAccounting ?? row.noAccounting)) {
@@ -5016,19 +5569,21 @@ export function createOrderEditorController({
                 clearFeedback();
                 const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
                 const nextTotal = parseNonNegativeMoney(val, calcEffTotal());
+                const rowRate = getEffVat().rate;
                 if (isWorkRow) {
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
-                  p.price = netPrice(nextTotal, mult, row.rate);
+                  p.price = netPrice(nextTotal, mult, rowRate);
                   p.basePrice = unapplyWorkCardMarkup(p.price);
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
-                  p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, row.rate);
+                  p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, rowRate);
                   if (p.discountPercent > 0 && p.discountMode !== "amount") {
                     p.discountAmount = Math.round(p.price * qty * p.discountPercent) / 100;
                   }
                 }
-                taxSpan.textContent = taxAmount(nextTotal, row.rate);
                 pruneUnchangedCommittedPatch(key);
+                taxSpan.textContent = tableMoneyFmt.format(calcEffTax());
+                paintPcSum?.();
                 paintPcPrice?.();
                 paintPcDiscount?.();
                 syncPcRowState();
@@ -5038,19 +5593,21 @@ export function createOrderEditorController({
                 clearFeedback();
                 const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
                 const nextTotal = parseNonNegativeMoney(val, calcEffTotal());
+                const rowRate = getEffVat().rate;
                 if (isWorkRow) {
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
-                  p.price = netPrice(nextTotal, mult, row.rate);
+                  p.price = netPrice(nextTotal, mult, rowRate);
                   p.basePrice = unapplyWorkCardMarkup(p.price);
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
-                  p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, row.rate);
+                  p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, rowRate);
                   if (p.discountPercent > 0 && p.discountMode !== "amount") {
                     p.discountAmount = Math.round(p.price * qty * p.discountPercent) / 100;
                   }
                 }
-                taxSpan.textContent = taxAmount(nextTotal, row.rate);
                 pruneUnchangedCommittedPatch(key);
+                taxSpan.textContent = tableMoneyFmt.format(calcEffTax());
+                paintPcSum?.();
                 paintPcPrice?.();
                 paintPcDiscount?.();
                 syncPcRowState();
@@ -5058,7 +5615,8 @@ export function createOrderEditorController({
               },
               onRevert(snap) {
                 restoreCommittedSnapshot(snap);
-                taxSpan.textContent = taxAmount(calcEffTotal(), row.rate);
+                taxSpan.textContent = tableMoneyFmt.format(calcEffTax());
+                paintPcSum?.();
                 paintPcPrice?.();
                 paintPcDiscount?.();
                 syncPcRowState();
@@ -5082,18 +5640,20 @@ export function createOrderEditorController({
             const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
             const nextTotal = parseNonNegativeMoney(totalInput.value, calcEffTotal());
             if (normalize) totalInput.value = String(nextTotal);
+            const rowRate = getEffVat().rate;
             if (isWorkRow) {
               const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
-              p.price = netPrice(nextTotal, mult, row.rate);
+              p.price = netPrice(nextTotal, mult, rowRate);
               p.basePrice = unapplyWorkCardMarkup(p.price);
             } else {
               const qty = p.quantity > 0 ? p.quantity : 1;
-              p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, row.rate);
+              p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, rowRate);
             }
-            taxSpan.textContent = taxAmount(nextTotal, row.rate);
+            pruneUnchangedCommittedPatch(key);
+            taxSpan.textContent = tableMoneyFmt.format(calcEffTax());
+            lineSumSpan.textContent = tableMoneyFmt.format(calcEffSum());
             if (priceInputRef) priceInputRef.value = String(p.price);
             if (priceDisplaySpan) priceDisplaySpan.textContent = tableMoneyFmt.format(p.price);
-            pruneUnchangedCommittedPatch(key);
             notifySaveBar();
           };
           totalInput.addEventListener("input", () => applyTotal(false));
@@ -5402,6 +5962,7 @@ export function createOrderEditorController({
           ...(item.performerId ? { performerId: item.performerId } : {}),
           ...(item.discountPercent > 0 ? { discountPercent: item.discountPercent } : {}),
           ...(item.discountAmount > 0 ? { discountAmount: item.discountAmount } : {}),
+          ...(item.vatRateId ? { vatRateId: item.vatRateId } : {}),
           ...(item.priceFromSupplierOrder ? { priceFromSupplierOrder: true } : {}),
           ...(item.preserveOriginalPrice ? { preserveOriginalPrice: true } : {}),
         }));
@@ -5425,6 +5986,7 @@ export function createOrderEditorController({
               ...(patch.performerId ? { performerId: patch.performerId } : {}),
               ...(patch.discountPercent > 0 ? { discountPercent: patch.discountPercent } : {}),
               ...(patch.discountAmount > 0 ? { discountAmount: patch.discountAmount } : {}),
+              ...(patch.vatRateId ? { vatRateId: patch.vatRateId } : {}),
             });
             continue;
           }
@@ -5432,6 +5994,7 @@ export function createOrderEditorController({
             Math.abs((patch.discountPercent || 0) - (patch.origDiscountPercent || 0)) >= 0.005
             || Math.abs((patch.discountAmount || 0) - (patch.origDiscountAmount || 0)) >= 0.005
           );
+          const vatRateChanged = (patch.vatRateId || "") !== (patch.origVatRateId || "");
           const entry = {
             itemType: patch.itemType,
             ...(patch.rowId ? { rowId: patch.rowId } : {}),
@@ -5444,6 +6007,7 @@ export function createOrderEditorController({
               : {}),
             ...(patch.noWriteOff !== patch.origNoWriteOff ? { noWriteOff: patch.noWriteOff } : {}),
             ...(patch.noAccounting !== patch.origNoAccounting ? { noAccounting: patch.noAccounting } : {}),
+            ...(vatRateChanged && patch.vatRateId ? { vatRateId: patch.vatRateId } : {}),
             ...(discChanged ? {
               discountPercent: patch.discountPercent || 0,
               discountAmount: patch.discountAmount || 0,
@@ -5451,7 +6015,7 @@ export function createOrderEditorController({
             } : {}),
           };
           if (entry.noWriteOff !== undefined || entry.noAccounting !== undefined || entry.productId !== undefined || entry.quantity !== undefined || entry.price !== undefined
-            || entry.performerId !== undefined || entry.discountPercent !== undefined || entry.discountAmount !== undefined) {
+            || entry.performerId !== undefined || entry.discountPercent !== undefined || entry.discountAmount !== undefined || entry.vatRateId !== undefined) {
             updateItems.push(entry);
           }
         }
@@ -5530,6 +6094,8 @@ export function createOrderEditorController({
             : "Изменения сохранены.";
         if (payload.details) {
           taxSettings = payload.details;
+          initialVatState.vat = Boolean(payload.details.vat);
+          initialVatState.vatIncluded = Boolean(payload.details.vatIncluded);
           if (typeof payload.details.excludeFromGrossProfit === "boolean") {
             grossProfitExcluded = payload.details.excludeFromGrossProfit;
           }
@@ -5835,6 +6401,84 @@ export function createOrderEditorController({
     return count;
   };
 
+  const setVatRateToCommittedKeys = (panelItemType, allCommittedRows, keys, vatRateObj) => {
+    if (!vatRateObj?.id || !Array.isArray(keys) || !keys.length) return 0;
+    const keySet = new Set(keys);
+    let count = 0;
+    allCommittedRows.forEach((row, fullIndex) => {
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (!keySet.has(key) || stagedCommittedDeletions.has(key)) return;
+      const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+      p.vatRateId = vatRateObj.id;
+      p.vatRateName = vatRateObj.name || "";
+      p.rate = Number(vatRateObj.rate) || 0;
+      p.vatCalc = Boolean(vatRateObj.calc);
+      pruneUnchangedCommittedPatch(key);
+      count += 1;
+    });
+    if (count > 0) clearFeedback();
+    return count;
+  };
+
+  const resolvePricesByType = async (priceTypeId, productIds) => {
+    const cleanTypeId = String(priceTypeId ?? "").trim();
+    const uniqueIds = [...new Set((Array.isArray(productIds) ? productIds : []).map((id) => String(id ?? "").trim()).filter(Boolean))];
+    if (!cleanTypeId || !uniqueIds.length) return new Map();
+    const res = await fetch(`/api/repairs/${encodeURIComponent(documentId)}/resolve-prices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productIds: uniqueIds, priceTypeId: cleanTypeId }),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]),
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !Array.isArray(payload?.items)) {
+      throw new Error(payload?.message || "Не удалось получить цены по выбранному виду из 1С.");
+    }
+    const map = new Map();
+    for (const item of payload.items) {
+      if (item && typeof item.productId === "string") {
+        map.set(item.productId, Number(item.price) || 0);
+      }
+    }
+    return map;
+  };
+
+  const applyPricesToCommittedKeys = (panelItemType, allCommittedRows, keys, priceMap) => {
+    const keySet = new Set(Array.isArray(keys) ? keys : []);
+    let updatedCount = 0;
+    let zeroPriceCount = 0;
+    let missingProductCount = 0;
+    allCommittedRows.forEach((row, fullIndex) => {
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      if (!keySet.has(key) || stagedCommittedDeletions.has(key)) return;
+      const existingPatch = stagedCommittedUpdates.get(key);
+      const effProductId = existingPatch?.productId || row.productId || "";
+      if (!effProductId) {
+        missingProductCount += 1;
+        return;
+      }
+      const resolved = priceMap instanceof Map ? priceMap.get(effProductId) : undefined;
+      if (typeof resolved !== "number" || !Number.isFinite(resolved) || resolved <= 0) {
+        zeroPriceCount += 1;
+        return;
+      }
+      const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
+      if (panelItemType === "work") {
+        p.basePrice = resolved;
+        p.price = applyWorkCardMarkup(resolved);
+      } else {
+        p.price = resolved;
+        if (p.discountPercent > 0 && p.discountMode !== "amount") {
+          p.discountAmount = Math.round(p.price * p.quantity * p.discountPercent) / 100;
+        }
+      }
+      pruneUnchangedCommittedPatch(key);
+      updatedCount += 1;
+    });
+    if (updatedCount > 0) clearFeedback();
+    return { updatedCount, zeroPriceCount, missingProductCount };
+  };
+
   const assignPerformerToAllUndistributed = (perfId, perfName, targetKeys = null) => {
     if (!perfId) return 0;
     const labelName = perfName || performerNameById(perfId) || "";
@@ -5868,6 +6512,17 @@ export function createOrderEditorController({
     isGoodsRowRequiringPerformer,
     getUndistributedGoods,
     assignPerformerToCommittedKeys,
+    setVatRateToCommittedKeys,
+    resolvePricesByType,
+    applyPricesToCommittedKeys,
+    getVatRates,
+    getEffectiveTaxSettings: () => ({
+      vat: Boolean(taxSettings?.vat),
+      vatIncluded: Boolean(taxSettings?.vatIncluded),
+      vatRate: Number(taxSettings?.vatRate) || 0,
+      vatRates: getVatRates(),
+    }),
+    isHeaderVatChanged,
     assignPerformerToUndistributedRow,
     assignPerformerToAllUndistributed,
     getPerformers: () => performers,

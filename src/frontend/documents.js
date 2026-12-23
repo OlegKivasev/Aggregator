@@ -9,7 +9,7 @@ import {
   saveRepairOrderColumnWidths,
   loadRepairOrderColumnStretch,
   saveRepairOrderColumnStretch,
-} from "./repair-order-column-widths.js?v=ro-col-6";
+} from "./repair-order-column-widths.js?v=ro-col-7";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
@@ -29,7 +29,7 @@ import {
   triggerPcCellEdit,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-23";
+} from "./onec-ui-kit.js?v=dg-kit-24";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -934,7 +934,7 @@ export function createOrder(workOrder, onCreated) {
         { key: "name", label: "Наименование", className: "dg-ed-name" },
         { key: "performer", label: "Исполнитель", className: "repair-order-performer-col" },
         { key: "price", label: "Цена", className: "dg-align-right" },
-        { key: "total", label: "Сумма", className: "dg-align-right" },
+        { key: "sum", label: "Сумма", className: "dg-align-right" },
         { key: "seller", label: "Продавец", className: "repair-order-seller" },
       ]
       : [
@@ -944,30 +944,38 @@ export function createOrder(workOrder, onCreated) {
         { key: "quantity", label: "Кол-во", className: "dg-align-right" },
         { key: "price", label: "Цена", className: "dg-align-right" },
         { key: "stock", label: "Остаток", className: "dg-align-center" },
-        { key: "supply", label: "К поступлению", className: "dg-align-center" },
+        { key: "incoming", label: "К поступлению", className: "dg-align-center" },
         { key: "noWriteOff", label: "Не спис.", className: "dg-align-center" },
         { key: "noAccounting", label: "Не учит.", className: "dg-align-center" },
-        { key: "total", label: "Сумма", className: "dg-align-right" },
+        { key: "sum", label: "Сумма", className: "dg-align-right" },
         ...(workOrder ? [{ key: "performer", label: "Механик", className: "repair-order-performer-col" }] : []),
         { key: "seller", label: "Продавец", className: "repair-order-seller" },
       ]);
+    const normalizeNewOrderColKey = (k) => (
+      k === "supply" ? "incoming"
+        : k === "doNotWriteOff" ? "noWriteOff"
+          : k === "doNotAccount" ? "noAccounting"
+            : k
+    );
     const getVisibleColsForTab = (tabKey) => {
       const all = getAllColsForTab(tabKey);
       const prefix = tabKey === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
       const prefs = loadRoCols(prefix);
-      const toLocalKey = (k) => (k === "incoming" ? "supply" : k === "doNotWriteOff" ? "noWriteOff" : k === "doNotAccount" ? "noAccounting" : k);
-      const fromLocalKey = (k) => (k === "supply" ? "incoming" : k === "noWriteOff" ? "doNotWriteOff" : k === "noAccounting" ? "doNotAccount" : k);
-      const labelsMap = prefs.labels || {};
-      const withLabel = (c) => {
-        const custom = labelsMap[c.key] || labelsMap[fromLocalKey(c.key)];
-        return custom ? { ...c, label: custom } : c;
-      };
+      const labelsMap = {};
+      for (const [k, v] of Object.entries(prefs.labels || {})) {
+        const nk = normalizeNewOrderColKey(k);
+        if (typeof v === "string" && v.trim()) labelsMap[nk] = v;
+      }
+      const withLabel = (c) => (labelsMap[c.key] ? { ...c, label: labelsMap[c.key] } : c);
       if (!prefs.order.length && !prefs.hidden.length && !Object.keys(labelsMap).length) return all;
-      const hiddenSet = new Set(prefs.hidden.map(toLocalKey));
+      const hiddenSet = new Set(prefs.hidden.map(normalizeNewOrderColKey));
       const byKey = new Map(all.map((c) => [c.key, c]));
       const ordered = [];
-      for (const rawKey of prefs.order) {
-        const k = toLocalKey(rawKey);
+      const orderList = prefs.order.map(normalizeNewOrderColKey);
+      if (orderList.includes("total") && !orderList.includes("sum")) {
+        orderList.splice(orderList.indexOf("total"), 0, "sum");
+      }
+      for (const k of orderList) {
         const c = byKey.get(k);
         if (c && !hiddenSet.has(k)) {
           ordered.push(withLabel(c));
@@ -1008,8 +1016,8 @@ export function createOrder(workOrder, onCreated) {
           const all = getAllColsForTab(activeLinesTab);
           const prefix = isWorks ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
           const widthKey = isWorks ? "works" : "goods";
-          const toCanonical = (k) => (k === "supply" ? "incoming" : k === "noWriteOff" ? "doNotWriteOff" : k === "noAccounting" ? "doNotAccount" : k);
-          const toLocal = (k) => (k === "incoming" ? "supply" : k === "doNotWriteOff" ? "noWriteOff" : k === "doNotAccount" ? "noAccounting" : k);
+          const toCanonical = normalizeNewOrderColKey;
+          const toLocal = normalizeNewOrderColKey;
           const prefs = loadRoCols(prefix);
           const globalDef = getCachedGlobalFormLayout(prefix) || {};
           const byKey = new Map(all.map((c) => [c.key, c]));
@@ -1408,7 +1416,7 @@ export function createOrder(workOrder, onCreated) {
           } else if (col.key === "stock") {
             tdStock = node("td", typeof rowObj.stock === "number" ? qtyFmt.format(rowObj.stock) : "—", "dg-align-center dg-num");
             tr.append(tdStock);
-          } else if (col.key === "supply") {
+          } else if (col.key === "incoming" || col.key === "supply") {
             tr.append(node("td", "—", "dg-align-center dg-num"));
           } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
             const tdChk = node("td", undefined, "dg-align-center");
@@ -1421,7 +1429,7 @@ export function createOrder(workOrder, onCreated) {
             });
             tdChk.append(chk);
             tr.append(tdChk);
-          } else if (col.key === "total") {
+          } else if (col.key === "sum" || col.key === "total") {
             tdSum = node("td", undefined, "dg-ed-sum dg-align-right dg-num dg-cell-editable");
             tdSum.dataset.dgEditCell = "sum";
             bindNumCell(

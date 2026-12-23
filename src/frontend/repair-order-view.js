@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-18";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-19";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import {
@@ -17,7 +17,7 @@ import {
   saveRepairOrderColumnWidths,
   loadRepairOrderColumnStretch,
   saveRepairOrderColumnStretch,
-} from "./repair-order-column-widths.js?v=ro-col-6";
+} from "./repair-order-column-widths.js?v=ro-col-7";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   node as dgNode,
@@ -37,13 +37,15 @@ import {
   createToolbarSearch,
   createMoreMenuButton,
   createBatchModifyBar,
+  createUiKitSelect,
+  createSearchableCombobox,
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-23";
+} from "./onec-ui-kit.js?v=dg-kit-24";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -347,26 +349,47 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   let activePcHeaderCtrl = null;
   const RO_GOODS_COLS_KEY = "autoservice.roGoodsCols.v1";
   const RO_WORK_COLS_KEY = "autoservice.roWorkCols.v1";
+  const RO_COL_KEY_ALIASES = {
+    doNotWriteOff: "noWriteOff",
+    doNotAccount: "noAccounting",
+    supply: "incoming",
+  };
+  const normalizeRoColKey = (k) => RO_COL_KEY_ALIASES[k] || k;
+  const migrateRoOrderForVat = (order) => {
+    const out = [];
+    for (const raw of order) {
+      const k = normalizeRoColKey(raw);
+      if (k && !out.includes(k)) out.push(k);
+    }
+    if (out.includes("total") && !out.includes("sum")) {
+      const idx = out.indexOf("total");
+      out.splice(idx, 0, "sum");
+    }
+    if (out.includes("tax") && !out.includes("vatRate")) {
+      const idx = out.indexOf("tax");
+      out.splice(idx, 0, "vatRate");
+    }
+    return out;
+  };
   const loadRoColPrefs = (prefix) => {
+    const normalizePrefs = (src) => {
+      const rawLabels = src.labels && typeof src.labels === "object" ? src.labels : {};
+      const labels = {};
+      for (const [k, v] of Object.entries(rawLabels)) {
+        const nk = normalizeRoColKey(k);
+        if (typeof v === "string" && v.trim()) labels[nk] = v;
+      }
+      const hidden = [...new Set((Array.isArray(src.hidden) ? src.hidden : []).map(normalizeRoColKey))];
+      const order = migrateRoOrderForVat(Array.isArray(src.order) ? src.order : []);
+      return { order, hidden, labels };
+    };
     try {
       const uid = window.aggregatorAuthState?.user?.id || "default";
       const raw = JSON.parse(localStorage.getItem(`${prefix}.${uid}`) || "null");
-      if (raw && Array.isArray(raw.order)) {
-        return {
-          order: raw.order,
-          hidden: Array.isArray(raw.hidden) ? raw.hidden : [],
-          labels: raw.labels && typeof raw.labels === "object" ? raw.labels : {},
-        };
-      }
+      if (raw && Array.isArray(raw.order)) return normalizePrefs(raw);
     } catch { /* ignore */ }
     const globalDef = getCachedGlobalFormLayout(prefix);
-    if (globalDef) {
-      return {
-        order: Array.isArray(globalDef.order) ? globalDef.order : [],
-        hidden: Array.isArray(globalDef.hidden) ? globalDef.hidden : [],
-        labels: globalDef.labels && typeof globalDef.labels === "object" ? globalDef.labels : {},
-      };
-    }
+    if (globalDef) return normalizePrefs(globalDef);
     return { order: [], hidden: [], labels: {} };
   };
   const saveRoColPrefs = (prefix, prefs) => {
@@ -376,31 +399,46 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       else localStorage.setItem(`${prefix}.${uid}`, JSON.stringify(prefs));
     } catch { /* ignore */ }
   };
-  const applyRoColPrefs = (columns, prefix) => {
+  const applyRoColPrefs = (columns, prefix, tempVisibleSet = null) => {
     const prefs = loadRoColPrefs(prefix);
     const labelsMap = prefs.labels || {};
-    const withLabel = (c) => (labelsMap[c.key] ? { ...c, label: labelsMap[c.key] } : c);
-    if (!prefs.order.length && !prefs.hidden.length && !Object.keys(labelsMap).length) return columns;
+    const withLabel = (c) => {
+      const custom = labelsMap[c.key];
+      if (!custom) return c;
+      if (c.key === "stock" || (c.key === "incoming" && dialog.classList.contains("repair-order--workspace-tab"))) {
+        return { ...c, label: custom, headerContent: stockColumnHeader(custom) };
+      }
+      const next = { ...c, label: custom };
+      if (next.headerContent) delete next.headerContent;
+      return next;
+    };
     const internalOnly = new Set(["actions", "batchCheck"]);
+    const isColShown = (c, hiddenSet) => {
+      if (internalOnly.has(c.key)) return true;
+      if (hiddenSet.has(c.key)) return false;
+      if (c.conditionallyHidden && !tempVisibleSet?.has(c.key)) return false;
+      return true;
+    };
     const hiddenSet = new Set(prefs.hidden.filter((k) => !internalOnly.has(k)));
+    if (!prefs.order.length && !hiddenSet.size && !Object.keys(labelsMap).length) {
+      return columns.filter((c) => isColShown(c, hiddenSet));
+    }
     const byKey = new Map(columns.map((c) => [c.key, c]));
     const ordered = [];
     for (const k of prefs.order) {
       const c = byKey.get(k);
-      if (c && (internalOnly.has(k) || !hiddenSet.has(k))) {
+      if (c && isColShown(c, hiddenSet)) {
         ordered.push(withLabel(c));
         byKey.delete(k);
       }
     }
     for (const c of columns) {
-      if (byKey.has(c.key) && (internalOnly.has(c.key) || !hiddenSet.has(c.key))) ordered.push(withLabel(c));
+      if (byKey.has(c.key) && isColShown(c, hiddenSet)) ordered.push(withLabel(c));
     }
     const visibleDataCols = ordered.filter((c) => !internalOnly.has(c.key));
-    return visibleDataCols.length ? ordered : columns.map(withLabel);
+    return visibleDataCols.length ? ordered : columns.filter((c) => !c.conditionallyHidden || tempVisibleSet?.has(c.key)).map(withLabel);
   };
-  let activeGoodsColsOpener = null;
-  let activeWorksColsOpener = null;
-  const openRoColsDialog = (allColumns, prefix, title, _lockedKeys, onDone) => {
+  const openRoColsDialog = (allColumns, prefix, title, _lockedKeys, onDone, { setTempVisible } = {}) => {
     const configurable = allColumns.filter((c) => c.key !== "actions" && c.key !== "batchCheck" && c.label);
     const prefs = loadRoColPrefs(prefix);
     const globalDef = getCachedGlobalFormLayout(prefix);
@@ -443,17 +481,28 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       saveRepairOrderColumnStretch(nextStretch);
       onDone?.();
     };
+    const toDialogItem = (c) => ({
+      id: c.key,
+      name: c.label,
+      width: c.width,
+      conditionallyHidden: Boolean(c.conditionallyHidden),
+      hiddenReason: c.hiddenReason || "",
+    });
     openColumnOrderDialog({
       title: `Настройка формы — ${title}`,
       formKey: prefix,
-      items: order.map((k) => ({ id: k, name: byKey.get(k).label, width: byKey.get(k).width })),
-      defaultItems: configurable.map((c) => ({ id: c.key, name: c.label, width: c.width })),
+      items: order.map((k) => toDialogItem(byKey.get(k))),
+      defaultItems: configurable.map(toDialogItem),
       hiddenIds: prefs.hidden,
       widths: mergedWidths,
       labels: prefs.labels || {},
       stretch: mergedStretch,
-      onPreview: (next) => applyLayoutSnapshot(next, { scope: "self" }),
+      onPreview: (next) => {
+        setTempVisible?.(next.tempVisible || []);
+        applyLayoutSnapshot(next, { scope: "self" });
+      },
       onCancel: () => {
+        setTempVisible?.([]);
         try {
           const uid = window.aggregatorAuthState?.user?.id || "default";
           if (initialPersonalPrefsRaw === null) localStorage.removeItem(`${prefix}.${uid}`);
@@ -463,8 +512,33 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         saveRepairOrderColumnStretch(initialPersonalStretch);
         onDone?.();
       },
-      onApply: (next, opts) => applyLayoutSnapshot(next, opts),
+      onApply: (next, opts) => {
+        setTempVisible?.([]);
+        applyLayoutSnapshot(next, opts);
+      },
     });
+  };
+  let cachedPriceTypes = null;
+  let priceTypesPromise = null;
+  const loadPriceTypesOnce = async (documentId) => {
+    if (cachedPriceTypes) return cachedPriceTypes;
+    if (!priceTypesPromise) {
+      priceTypesPromise = fetch(
+        `/api/repairs/${encodeURIComponent(documentId)}/header-options?field=priceTypeId&query=`,
+        { cache: "no-store", signal: AbortSignal.timeout(25_000) },
+      )
+        .then(async (res) => {
+          const payload = await res.json().catch(() => null);
+          if (!res.ok || !Array.isArray(payload?.items)) return [];
+          cachedPriceTypes = payload.items.filter((x) => x && typeof x.id === "string" && x.id && typeof x.name === "string");
+          return cachedPriceTypes;
+        })
+        .catch(() => [])
+        .finally(() => {
+          if (!cachedPriceTypes) priceTypesPromise = null;
+        });
+    }
+    return priceTypesPromise;
   };
   const summary = dialog.querySelector(".repair-order-facts");
   const statusCurrent = dialog.querySelector(".repair-order-status-bar__current");
@@ -499,7 +573,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const isDesktopTabMode = () => {
     if (!document.documentElement.classList.contains("desktop-workspace")) return false;
     if (!document.getElementById("dw-order-host")) return false;
-    if (document.querySelector("dialog[open]:not(.repair-order):not(.product-card--workspace-tab)")) return false;
+    if (document.querySelector("dialog[open]:not(.repair-order):not(.product-card--workspace-tab):not(.dg-col-order-dialog)")) return false;
     return true;
   };
 
@@ -645,6 +719,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   document.addEventListener("aggregator-auth-ready", () => {
     resetPerformersCache();
+    cachedPriceTypes = null;
+    priceTypesPromise = null;
+  });
+  document.addEventListener("aggregator-form-layouts-loaded", () => {
+    if (current?.data && isPcTab()) {
+      paintBody(current);
+    }
   });
 
   const showTab = (active) => {
@@ -1208,6 +1289,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           onOpenCertificates: () => openRepairHeader(view, (draft) => setHeaderDraft(view, draft)),
           onVatChange: (vat, vatIncluded) => {
             view.editor?.setTaxSettings({ vat, vatIncluded });
+            if (!view.editor) paintBody(view);
           },
         });
         pcHeaderHost.replaceChildren(activePcHeaderCtrl.el);
@@ -1767,26 +1849,269 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     });
   };
 
+  const getEffectiveVatState = (view) => {
+    const edTax = view.editor?.getEffectiveTaxSettings?.();
+    if (edTax) {
+      return { vat: Boolean(edTax.vat), vatIncluded: Boolean(edTax.vatIncluded), vatRates: edTax.vatRates || [] };
+    }
+    const patch = view.headerDraft?.patch;
+    const vat = Boolean(patch && "vat" in patch ? patch.vat : view.data?.vat);
+    const vatIncluded = Boolean(patch && "vatIncluded" in patch ? patch.vatIncluded : view.data?.vatIncluded);
+    const vatRates = Array.isArray(view.data?.vatRates) ? view.data.vatRates : [];
+    return { vat, vatIncluded, vatRates };
+  };
+
+  const formatRowLineSum = (row, vat, vatIncluded) => {
+    if (row.noAccounting) return 0;
+    if (typeof row.sum === "number" && Number.isFinite(row.sum)) return row.sum;
+    if (vat && !vatIncluded) {
+      return Math.max(0, Math.round(((Number(row.total) || 0) - (Number(row.tax) || 0)) * 100) / 100);
+    }
+    return Number(row.total) || 0;
+  };
+
+  const formatRowVatRate = (row, data) => {
+    if (row.vatRateName) return row.vatRateName;
+    if (typeof row.rate === "number" && row.rate > 0) return `${row.rate}%`;
+    if (typeof data?.vatRate === "number" && data.vatRate > 0) return `${data.vatRate}%`;
+    return "Без НДС";
+  };
+
+  const getPanelTempVisibleSet = (view, tabKey) => {
+    if (!view.tempVisibleCols) view.tempVisibleCols = { goods: new Set(), work: new Set() };
+    return view.tempVisibleCols[tabKey];
+  };
+
+  const setPanelTempVisibleSet = (view, tabKey, ids) => {
+    const set = getPanelTempVisibleSet(view, tabKey);
+    set.clear();
+    if (Array.isArray(ids)) {
+      for (const id of ids) if (id) set.add(id);
+    }
+  };
+
+  const buildPanelBatchBar = ({ view, panelItemType, rows, isOrder, tableHost, checkedSet, onCancel }) => {
+    const editor = view.editor;
+    if (!editor?.isAdmin) return null;
+    if (!view.batchState) view.batchState = {};
+    const st = view.batchState[panelItemType] ?? (view.batchState[panelItemType] = {
+      action: "",
+      performerId: "",
+      performerName: "",
+      vatRateId: "",
+      priceTypeId: "",
+      priceTypeName: "",
+      feedback: null,
+    });
+    const performers = editor.getPerformers?.() ?? [];
+    const vatRates = editor.getVatRates?.() ?? (Array.isArray(view.data?.vatRates) ? view.data.vatRates : []);
+    const actions = [];
+    if (!isOrder && performers.length > 0) {
+      actions.push({
+        value: "assignPerformer",
+        label: panelItemType === "work" ? "Назначить исполнителя" : "Назначить механика",
+      });
+    }
+    if (vatRates.length > 0) {
+      actions.push({ value: "setVatRate", label: "Установить ставку НДС" });
+    }
+    actions.push({ value: "setPriceByType", label: "Установить цены по виду" });
+    if (!actions.length) return null;
+    if (!actions.some((a) => a.value === st.action)) {
+      st.action = actions[0].value;
+    }
+
+    const allKeys = rows.map((r, i) => committedRowKey(panelItemType, r, i));
+    let barCtrl = null;
+    let isBusy = false;
+
+    const canExecuteForAction = (actionId, checkedCount) => {
+      if (isBusy || checkedCount <= 0) return false;
+      if (actionId === "assignPerformer") return Boolean(st.performerId);
+      if (actionId === "setVatRate") return Boolean(st.vatRateId);
+      if (actionId === "setPriceByType") return Boolean(st.priceTypeId);
+      return false;
+    };
+
+    const syncBarState = () => {
+      if (!barCtrl) return;
+      const checkedCount = allKeys.filter((k) => checkedSet.has(k)).length;
+      barCtrl.setAllChecked(allKeys.length > 0 && checkedCount === allKeys.length);
+      barCtrl.setCanExecute(canExecuteForAction(barCtrl.getAction(), checkedCount));
+    };
+
+    barCtrl = createBatchModifyBar({
+      actions,
+      initialAction: st.action,
+      allChecked: allKeys.length > 0 && allKeys.every((k) => checkedSet.has(k)),
+      onActionChange: (nextAction) => {
+        st.action = nextAction;
+        st.feedback = null;
+        barCtrl?.setFeedback("", "info");
+        syncBarState();
+      },
+      renderParam: (actionId) => {
+        if (actionId === "assignPerformer") {
+          const frag = document.createDocumentFragment();
+          frag.append(dgNode("span", panelItemType === "work" ? "Исполнитель:" : "Механик:", "dg-batch-bar__label"));
+          const combo = editor.buildPerformerCombobox(st.performerId, (val, labelName) => {
+            st.performerId = val || "";
+            st.performerName = labelName || "";
+            st.feedback = null;
+            barCtrl?.setFeedback("", "info");
+            syncBarState();
+          }, { panelItemType, fallbackName: st.performerName });
+          frag.append(combo);
+          return frag;
+        }
+        if (actionId === "setVatRate") {
+          const frag = document.createDocumentFragment();
+          frag.append(dgNode("span", "% НДС:", "dg-batch-bar__label"));
+          const vatSelect = createUiKitSelect({
+            ariaLabel: "Ставка НДС",
+            placeholder: "Выберите ставку НДС…",
+            options: vatRates.map((r) => ({ value: r.id, label: r.name })),
+            value: st.vatRateId,
+            onChange: (val) => {
+              st.vatRateId = val || "";
+              st.feedback = null;
+              barCtrl?.setFeedback("", "info");
+              syncBarState();
+            },
+          });
+          vatSelect.el.classList.add("dg-batch-bar__vat-select");
+          vatSelect.trigger.dataset.dgBatchVatSelect = panelItemType;
+          frag.append(vatSelect.el);
+          return frag;
+        }
+        if (actionId === "setPriceByType") {
+          const frag = document.createDocumentFragment();
+          frag.append(dgNode("span", "Вид цен:", "dg-batch-bar__label"));
+          const combo = createSearchableCombobox({
+            ariaLabel: "Вид цен",
+            placeholder: "Начните ввод или выберите вид цен…",
+            emptyText: "Виды цен не найдены",
+            value: st.priceTypeId,
+            displayValue: st.priceTypeName,
+            className: "dg-batch-bar__combo",
+            loadOptions: () => loadPriceTypesOnce(view.card.documentId),
+            onSelect: (id, name) => {
+              st.priceTypeId = id || "";
+              st.priceTypeName = name || "";
+              st.feedback = null;
+              barCtrl?.setFeedback("", "info");
+              syncBarState();
+            },
+            onClear: () => {
+              st.priceTypeId = "";
+              st.priceTypeName = "";
+              syncBarState();
+            },
+          });
+          combo.input.dataset.dgBatchPriceTypeInput = panelItemType;
+          frag.append(combo.el);
+          return frag;
+        }
+        return null;
+      },
+      onToggleAll: (checked) => {
+        checkedSet.clear();
+        if (checked) {
+          for (const k of allKeys) checkedSet.add(k);
+        }
+        for (const cb of tableHost.querySelectorAll("input[data-dg-batch-row-key]")) {
+          cb.checked = checked;
+        }
+        syncBarState();
+      },
+      onExecute: async (actionId) => {
+        const keys = allKeys.filter((k) => checkedSet.has(k));
+        if (!keys.length || isBusy) return;
+        if (actionId === "assignPerformer" && st.performerId) {
+          const count = editor.assignPerformerToCommittedKeys(panelItemType, rows, keys, st.performerId, st.performerName);
+          st.feedback = count > 0
+            ? { text: `Назначено: ${count} стр.`, tone: "info" }
+            : { text: "Нет строк для обновления.", tone: "warn" };
+          paintBody(view);
+          return;
+        }
+        if (actionId === "setVatRate" && st.vatRateId) {
+          const rateObj = vatRates.find((r) => r.id === st.vatRateId);
+          if (!rateObj) return;
+          const count = editor.setVatRateToCommittedKeys(panelItemType, rows, keys, rateObj);
+          st.feedback = count > 0
+            ? { text: `Ставка «${rateObj.name}» установлена: ${count} стр.`, tone: "info" }
+            : { text: "Нет строк для обновления.", tone: "warn" };
+          paintBody(view);
+          return;
+        }
+        if (actionId === "setPriceByType" && st.priceTypeId) {
+          const keySet = new Set(keys);
+          const productIds = [];
+          rows.forEach((row, idx) => {
+            const k = committedRowKey(panelItemType, row, idx);
+            if (!keySet.has(k)) return;
+            if (row.productId) productIds.push(row.productId);
+          });
+          if (!productIds.length) {
+            st.feedback = { text: "У отмеченных строк нет номенклатуры из 1С.", tone: "warn" };
+            barCtrl.setFeedback(st.feedback.text, st.feedback.tone);
+            return;
+          }
+          isBusy = true;
+          barCtrl.setBusy(true, "Загрузка цен…");
+          barCtrl.setFeedback("Загружаем цены из 1С…", "info");
+          try {
+            const priceMap = await editor.resolvePricesByType(st.priceTypeId, productIds);
+            const res = editor.applyPricesToCommittedKeys(panelItemType, rows, keys, priceMap);
+            const skipped = res.zeroPriceCount + res.missingProductCount;
+            if (res.updatedCount > 0) {
+              st.feedback = {
+                text: skipped > 0
+                  ? `Цены обновлены: ${res.updatedCount} стр. (без цены для вида: ${skipped})`
+                  : `Цены обновлены: ${res.updatedCount} стр.`,
+                tone: skipped > 0 ? "warn" : "info",
+              };
+            } else {
+              st.feedback = { text: "Для выбранного вида цен не найдено ненулевых цен.", tone: "warn" };
+            }
+            isBusy = false;
+            paintBody(view);
+          } catch (err) {
+            isBusy = false;
+            barCtrl.setBusy(false);
+            const msg = err instanceof Error ? err.message : "Не удалось загрузить цены из 1С.";
+            st.feedback = { text: msg, tone: "error" };
+            barCtrl.setFeedback(msg, "error");
+            syncBarState();
+          }
+        }
+      },
+      onCancel: () => {
+        st.feedback = null;
+        onCancel?.();
+      },
+    });
+    if (st.feedback?.text) {
+      barCtrl.setFeedback(st.feedback.text, st.feedback.tone || "info");
+    }
+    syncBarState();
+    return { barCtrl, syncBarState };
+  };
+
   const renderGoodsPanel = (view, panel, data, goodsTotal, useTabs, isOrder, supplySource, cardUrl, showAddWorkButton = false) => {
     const { editor } = view;
     const pcMode = isPcTab();
+    const { vat: effectiveVat, vatIncluded: effectiveVatIncluded } = getEffectiveVatState(view);
     const hasAddedAt = data.goods.some((row) => Boolean(row.addedAt));
     const panelKey = isOrder ? "order" : "goods";
     const goodsCols = view.goodsColumns && typeof view.goodsColumns === "object" ? view.goodsColumns : null;
     const showGoodsCol = (key) => goodsCols?.[key] !== false;
-    const canBatchGoods = Boolean(pcMode && !isOrder && editor?.isAdmin && (editor.getPerformers?.()?.length > 0));
+    const canBatchGoods = Boolean(pcMode && editor?.isAdmin);
     if (!view.batchCheckedGoods) view.batchCheckedGoods = new Set();
     const batchActive = Boolean(canBatchGoods && view.batchEditGoods);
     let batchBarCtrl = null;
-    let batchPerfId = "";
-    let batchPerfName = "";
-    const syncBatchBarState = () => {
-      if (!batchBarCtrl) return;
-      const allKeys = data.goods.map((r, i) => committedRowKey("goods", r, i));
-      const checkedCount = allKeys.filter((k) => view.batchCheckedGoods.has(k)).length;
-      batchBarCtrl.setAllChecked(allKeys.length > 0 && checkedCount === allKeys.length);
-      batchBarCtrl.setCanExecute(checkedCount > 0 && Boolean(batchPerfId));
-    };
+    let syncBatchBarState = () => {};
     const batchCheckCol = batchActive ? {
       key: "batchCheck",
       label: "",
@@ -1808,6 +2133,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         return cb;
       },
     } : null;
+    const hasReturnDays = data.goods.some((row) => row.returnDays !== null);
+    const hasGoodsDiscount = data.goods.some(hasDiscount) || Boolean(editor?.hasGoodsDiscount?.());
+    const hasIncomingCol = dialog.classList.contains("repair-order--workspace-tab") || (!isOrder && supplySource && data.goods.some(hasIncoming));
     const allColumns = [
       ...(pcMode ? [{
         key: "line",
@@ -1898,7 +2226,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-numeric repair-order-stock",
         headerContent: stockColumnHeader("Остаток"),
       }] : []),
-      ...(showGoodsCol("incoming") && (dialog.classList.contains("repair-order--workspace-tab") || (!isOrder && supplySource && data.goods.some(hasIncoming))) ? [{
+      ...(showGoodsCol("incoming") && (pcMode || hasIncomingCol) ? [{
         key: "incoming",
         label: "К поступлению",
         headerContent: dialog.classList.contains("repair-order--workspace-tab")
@@ -1908,21 +2236,25 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         className: "repair-order-supply",
         showOnMobile: canViewIncoming,
       }] : []),
-      ...(!isOrder && showGoodsCol("returnDays") && data.goods.some((row) => row.returnDays !== null) ? [{
+      ...(!isOrder && showGoodsCol("returnDays") ? [{
         key: "returnDays",
         label: "Возврат, дн.",
         headerContent: compactHeader("Возвр.", "Возврат, дн."),
+        conditionallyHidden: !hasReturnDays,
+        hiddenReason: "Скрыт: в документе нет товаров с контролем возврата",
         value: (row) => {
-          if (row.returnDays === null) return missing;
+          if (row.returnDays === null || row.returnDays === undefined) return missing;
           const days = number.format(row.returnDays);
           return urgentReturn(row) ? element("span", days, "repair-order-return-days") : days;
         },
         className: "repair-order-numeric repair-order-extra",
-        showOnMobile: (row) => row.returnDays !== null,
+        showOnMobile: (row) => row.returnDays !== null && row.returnDays !== undefined,
       }] : []),
-      ...(showGoodsCol("discount") && (data.goods.some(hasDiscount) || editor?.hasGoodsDiscount?.()) ? [{
+      ...(showGoodsCol("discount") ? [{
         key: "discount",
         label: "Скидка",
+        conditionallyHidden: !hasGoodsDiscount,
+        hiddenReason: "Скрыт: в документе нет скидок",
         value: (row) => discount(row, tableMoney),
         className: editor?.isAdmin ? "repair-order-numeric repair-order-discount-col" : "repair-order-numeric repair-order-extra",
         showOnMobile: (row) => Boolean(editor?.isAdmin) || hasDiscount(row),
@@ -1937,11 +2269,34 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         headerContent: compactHeader("Не учит.", "Не учитывать", true),
         className: "doc-flag", value: row => row.noAccounting ? "✓" : "—",
       }] : []),
-      ...(data.vat && showGoodsCol("tax") ? [{ key: "tax", label: "НДС", className: "repair-order-numeric repair-order-extra", value: row => tableMoney.format(row.tax || 0) }] : []),
+      ...(showGoodsCol("total") ? [{
+        key: "sum",
+        label: "Сумма",
+        value: (row) => tableMoney.format(formatRowLineSum(row, effectiveVat, effectiveVatIncluded)),
+        className: effectiveVat ? "repair-order-numeric" : "repair-order-line-total",
+      }] : []),
+      ...(showGoodsCol("tax") ? [{
+        key: "vatRate",
+        label: "% НДС",
+        conditionallyHidden: !effectiveVat,
+        hiddenReason: "Скрыт: в документе выбран режим «без НДС»",
+        className: "repair-order-numeric dg-ro-vat-rate-cell",
+        value: (row) => (effectiveVat ? formatRowVatRate(row, data) : missing),
+      }] : []),
+      ...(showGoodsCol("tax") ? [{
+        key: "tax",
+        label: "НДС",
+        conditionallyHidden: !effectiveVat,
+        hiddenReason: "Скрыт: в документе выбран режим «без НДС»",
+        className: "repair-order-numeric repair-order-extra",
+        value: (row) => tableMoney.format(effectiveVat ? (row.tax || 0) : 0),
+      }] : []),
       ...(showGoodsCol("total") ? [{
         key: "total",
-        label: "Сумма",
-        value: (row) => tableMoney.format(row.total),
+        label: "Всего",
+        conditionallyHidden: !effectiveVat,
+        hiddenReason: "Скрыт: в документе выбран режим «без НДС»",
+        value: (row) => tableMoney.format(row.total || 0),
         className: "repair-order-line-total",
       }] : []),
       ...(!isOrder && showGoodsCol("performer") ? [{
@@ -1966,12 +2321,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         showOnMobile: () => false,
       }] : []),
     ];
-    const lockedGoodsCols = ["line", "name", "quantity", "price", "total"]
-      .filter((k) => k === "line" || k === "name" || showGoodsCol(k));
+    const goodsTempSet = getPanelTempVisibleSet(view, "goods");
     const orderedGoodsCols = pcMode
-      ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY)
-      : allColumns;
-    activeGoodsColsOpener = () => openRoColsDialog(allColumns, RO_GOODS_COLS_KEY, "Товары", [], () => paintBody(view));
+      ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY, goodsTempSet)
+      : allColumns.filter((c) => !c.conditionallyHidden);
+    const openGoodsCols = () => openRoColsDialog(allColumns, RO_GOODS_COLS_KEY, "Товары", [], () => paintBody(view), {
+      setTempVisible: (ids) => setPanelTempVisibleSet(view, "goods", ids),
+    });
     const columns = batchCheckCol ? [batchCheckCol, ...orderedGoodsCols] : orderedGoodsCols;
 
     const indexedAllGoods = data.goods.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1), _fullIndex: fullIndex }, fullIndex }));
@@ -2093,7 +2449,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         onPasteClick() { editor?.startPaste("goods"); },
         onDeleteClick() { editor?.deleteSelectedCommitted("goods", data.goods); },
         onColsClick() {
-          activeGoodsColsOpener?.();
+          openGoodsCols();
         },
       })
       : buildPanelToolbar({
@@ -2161,46 +2517,23 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     };
     syncPcGoodsSelectionUi(selectedGoodsCount);
     if (batchActive) {
-      const allKeys = data.goods.map((r, i) => committedRowKey("goods", r, i));
-      batchBarCtrl = createBatchModifyBar({
-        actions: [{ value: "assignPerformer", label: "Назначить механика" }],
-        initialAction: "assignPerformer",
-        allChecked: allKeys.length > 0 && allKeys.every((k) => view.batchCheckedGoods.has(k)),
-        renderParam: (actionId) => {
-          if (actionId !== "assignPerformer") return null;
-          const frag = document.createDocumentFragment();
-          frag.append(dgNode("span", "Механик:", "dg-batch-bar__label"));
-          const combo = editor.buildPerformerCombobox("", (val, labelName) => {
-            batchPerfId = val || "";
-            batchPerfName = labelName || "";
-            syncBatchBarState();
-          }, { panelItemType: "goods" });
-          frag.append(combo);
-          return frag;
-        },
-        onToggleAll: (checked) => {
-          view.batchCheckedGoods.clear();
-          if (checked) {
-            for (const k of allKeys) view.batchCheckedGoods.add(k);
-          }
-          for (const cb of tableHost.querySelectorAll("input[data-dg-batch-row-key]")) {
-            cb.checked = checked;
-          }
-          syncBatchBarState();
-        },
-        onExecute: (actionId) => {
-          if (actionId === "assignPerformer" && batchPerfId && view.batchCheckedGoods.size > 0) {
-            editor.assignPerformerToCommittedKeys("goods", data.goods, [...view.batchCheckedGoods], batchPerfId, batchPerfName);
-            paintBody(view);
-          }
-        },
+      const built = buildPanelBatchBar({
+        view,
+        panelItemType: "goods",
+        rows: data.goods,
+        isOrder,
+        tableHost,
+        checkedSet: view.batchCheckedGoods,
         onCancel: () => {
           view.batchEditGoods = false;
           view.batchCheckedGoods.clear();
           renderGoodsPanel(view, panel, data, goodsTotal, useTabs, isOrder, supplySource, cardUrl, showAddWorkButton);
         },
       });
-      syncBatchBarState();
+      if (built) {
+        batchBarCtrl = built.barCtrl;
+        syncBatchBarState = built.syncBarState;
+      }
     }
     const bulkBar = editor?.buildDraftsBulkBar("goods");
     paintGoodsTable();
@@ -2220,10 +2553,37 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const renderWorkPanel = (view, panel, workRows, workTotal, useTabs, editor, showAddGoodsButton = false) => {
     const pcMode = isPcTab();
+    const { vat: effectiveVat, vatIncluded: effectiveVatIncluded } = getEffectiveVatState(view);
     const hasAddedAt = workRows.some((row) => Boolean(row.addedAt));
     const hasHours = workRows.some((row) => row.hours !== 1);
     const hasMultiplier = workRows.some((row) => row.multiplier !== 1);
     const hasEditable = Boolean(editor?.hasEditableRows("work"));
+    const canBatchWork = Boolean(pcMode && editor?.isAdmin);
+    if (!view.batchCheckedWork) view.batchCheckedWork = new Set();
+    const batchActive = Boolean(canBatchWork && view.batchEditWork);
+    let batchBarCtrl = null;
+    let syncBatchBarState = () => {};
+    const batchCheckCol = batchActive ? {
+      key: "batchCheck",
+      label: "",
+      className: "dg-batch-check-col",
+      resizable: false,
+      value: (row) => {
+        const k = committedRowKey("work", row, row._fullIndex ?? 0);
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = view.batchCheckedWork.has(k);
+        cb.dataset.dgBatchRowKey = k;
+        cb.setAttribute("aria-label", `Отметить работу ${row.name || ""}`);
+        cb.addEventListener("click", (ev) => ev.stopPropagation());
+        cb.addEventListener("change", () => {
+          if (cb.checked) view.batchCheckedWork.add(k);
+          else view.batchCheckedWork.delete(k);
+          syncBatchBarState();
+        });
+        return cb;
+      },
+    } : null;
     const allColumns = [
       ...(pcMode ? [{
         key: "line",
@@ -2234,20 +2594,52 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       { key: "name", label: "Наименование", value: (row) => row.name },
       { key: "performer", label: "Исполнитель", value: (row) => (pcMode ? formatShortFio(row.performer) : row.performer), className: "repair-order-performer-col" },
       { key: "price", label: "Цена", value: (row) => tableMoney.format(row.price), className: "repair-order-numeric repair-order-price" },
-      ...(hasHours ? [{
+      {
         key: "hours",
         label: "Норма времени",
+        conditionallyHidden: !hasHours,
+        hiddenReason: "Скрыт: норма времени равна 1 у всех строк",
         value: (row) => number.format(row.hours),
         className: "repair-order-numeric",
-      }] : []),
-      ...(hasMultiplier || hasEditable ? [{
+      },
+      {
         key: "multiplier",
         label: "Кратность",
+        conditionallyHidden: !(hasMultiplier || hasEditable),
+        hiddenReason: "Скрыт: кратность равна 1 у всех строк",
         value: (row) => number.format(row.multiplier),
         className: "repair-order-numeric repair-order-quantity",
-      }] : []),
-      ...(view.data.vat ? [{ key: "tax", label: "НДС", value: row => tableMoney.format(row.tax || 0), className: "repair-order-numeric" }] : []),
-      { key: "total", label: "Сумма", value: (row) => tableMoney.format(row.total), className: "repair-order-line-total" },
+      },
+      {
+        key: "sum",
+        label: "Сумма",
+        value: (row) => tableMoney.format(formatRowLineSum(row, effectiveVat, effectiveVatIncluded)),
+        className: effectiveVat ? "repair-order-numeric" : "repair-order-line-total",
+      },
+      {
+        key: "vatRate",
+        label: "% НДС",
+        conditionallyHidden: !effectiveVat,
+        hiddenReason: "Скрыт: в документе выбран режим «без НДС»",
+        value: (row) => (effectiveVat ? formatRowVatRate(row, view.data) : missing),
+        className: "repair-order-numeric dg-ro-vat-rate-cell",
+      },
+      {
+        key: "tax",
+        label: "НДС",
+        conditionallyHidden: !effectiveVat,
+        hiddenReason: "Скрыт: в документе выбран режим «без НДС»",
+        value: (row) => tableMoney.format(effectiveVat ? (row.tax || 0) : 0),
+        className: "repair-order-numeric",
+      },
+      {
+        key: "total",
+        label: "Всего",
+        conditionallyHidden: !effectiveVat,
+        hiddenReason: "Скрыт: в документе выбран режим «без НДС»",
+        value: (row) => tableMoney.format(row.total || 0),
+        className: "repair-order-line-total",
+      },
       {
         key: "seller",
         label: hasAddedAt ? "Продавец / Добавлен" : "Продавец",
@@ -2262,12 +2654,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         showOnMobile: () => false,
       }] : []),
     ];
-    const columns = pcMode
-      ? applyRoColPrefs(allColumns, RO_WORK_COLS_KEY)
-      : allColumns;
-    activeWorksColsOpener = () => openRoColsDialog(allColumns, RO_WORK_COLS_KEY, "Работы", [], () => paintBody(view));
+    const workTempSet = getPanelTempVisibleSet(view, "work");
+    const orderedWorkCols = pcMode
+      ? applyRoColPrefs(allColumns, RO_WORK_COLS_KEY, workTempSet)
+      : allColumns.filter((c) => !c.conditionallyHidden);
+    const openWorksCols = () => openRoColsDialog(allColumns, RO_WORK_COLS_KEY, "Работы", [], () => paintBody(view), {
+      setTempVisible: (ids) => setPanelTempVisibleSet(view, "work", ids),
+    });
+    const columns = batchCheckCol ? [batchCheckCol, ...orderedWorkCols] : orderedWorkCols;
 
-    const indexedAllWork = workRows.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1) }, fullIndex }));
+    const indexedAllWork = workRows.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1), _fullIndex: fullIndex }, fullIndex }));
     const performers = summarizePerformers(workRows);
     let selectedPerformer = null;
     const tableHost = element("div", undefined, pcMode ? "repair-order-table-host dg-scroll dg-doc-scroll" : "repair-order-table-host");
@@ -2412,13 +2808,30 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         isAdmin: Boolean(editor?.isAdmin),
         pasteInfo: editor?.getClipboardInfo("work"),
         selectedCount: selectedWorkCount,
+        batchEditActive: batchActive,
+        onBatchToggle: canBatchWork ? () => {
+          if (view.batchEditWork) {
+            view.batchEditWork = false;
+            view.batchCheckedWork.clear();
+          } else {
+            view.batchEditWork = true;
+            view.batchCheckedWork.clear();
+            const preSel = editor?.getSelectedCommittedKeys?.("work") || [];
+            if (preSel.length > 0) {
+              for (const k of preSel) view.batchCheckedWork.add(k);
+            } else {
+              workRows.forEach((r, i) => view.batchCheckedWork.add(committedRowKey("work", r, i)));
+            }
+          }
+          renderWorkPanel(view, panel, workRows, workTotal, useTabs, editor, showAddGoodsButton);
+        } : null,
         onSearchInput(val) { view.searchQuery.work = val; paintWorkTable(); },
         onAddClick() { editor?.addNewRow("work"); },
         onCopyClick() { editor?.copySelectedCommitted("work", workRows); },
         onPasteClick() { editor?.startPaste("work"); },
         onDeleteClick() { editor?.deleteSelectedCommitted("work", workRows); },
         onColsClick() {
-          activeWorksColsOpener?.();
+          openWorksCols();
         },
       })
       : buildPanelToolbar({
@@ -2451,6 +2864,25 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       });
     searchInputRef = searchInput;
 
+    if (batchActive) {
+      const built = buildPanelBatchBar({
+        view,
+        panelItemType: "work",
+        rows: workRows,
+        isOrder: false,
+        tableHost,
+        checkedSet: view.batchCheckedWork,
+        onCancel: () => {
+          view.batchEditWork = false;
+          view.batchCheckedWork.clear();
+          renderWorkPanel(view, panel, workRows, workTotal, useTabs, editor, showAddGoodsButton);
+        },
+      });
+      if (built) {
+        batchBarCtrl = built.barCtrl;
+        syncBatchBarState = built.syncBarState;
+      }
+    }
     const pastePromptBar = editor?.buildPastePromptBar("work");
     const committedBulkBar = pcMode ? null : editor?.buildCommittedBulkBar("work", workRows);
     const bulkBar = editor?.buildDraftsBulkBar("work");
@@ -2459,6 +2891,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     panel.replaceChildren(
       ...(useTabs || pcMode ? [] : [buildSectionHead("Работы", workRows.length, workTotal)]),
       toolbar,
+      ...(batchBarCtrl ? [batchBarCtrl.el] : []),
       performersBar,
       ...(pastePromptBar ? [pastePromptBar] : []),
       ...(committedBulkBar ? [committedBulkBar] : []),
@@ -2469,7 +2902,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const computeDisplayFinancials = (view) => {
     const { card, data, editor } = view;
-    if (editor?.isAdmin && editor.hasItemChanges()) {
+    if (editor?.isAdmin && (editor.hasItemChanges() || editor.isHeaderVatChanged?.())) {
       const live = editor.computeLiveTotals();
       const origTotal = Number(data.total) || 0;
       const delta = live.grandTotal - origTotal;

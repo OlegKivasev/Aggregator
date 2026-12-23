@@ -80,6 +80,8 @@ const DEFAULT_RO_COL_WIDTHS = {
   name: 280,
   article: 120,
   quantity: 74,
+  hours: 96,
+  multiplier: 78,
   price: 88,
   stock: 80,
   incoming: 112,
@@ -90,7 +92,9 @@ const DEFAULT_RO_COL_WIDTHS = {
   noWriteOff: 78,
   doNotAccount: 78,
   noAccounting: 78,
-  tax: 80,
+  sum: 96,
+  vatRate: 76,
+  tax: 82,
   total: 96,
   performer: 150,
   seller: 130,
@@ -99,8 +103,11 @@ const DEFAULT_RO_COL_WIDTHS = {
 
 const COL_KEY_ALIASES = {
   supply: "incoming",
+  incoming: "supply",
   noWriteOff: "doNotWriteOff",
+  doNotWriteOff: "noWriteOff",
   noAccounting: "doNotAccount",
+  doNotAccount: "noAccounting",
 };
 
 export function attachRepairOrderColumnResizers(table, columns, { globalWidths = null, globalStretch = null } = {}) {

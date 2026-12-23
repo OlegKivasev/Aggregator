@@ -607,6 +607,7 @@ export async function serveRepairs(
           action: "resolvePrices",
           documentId,
           productIds: body.productIds,
+          ...(body.priceTypeId ? { priceTypeId: body.priceTypeId } : {}),
         }, abort.signal);
         if (response.destroyed) return true;
         if (result.view !== "resolvePrices") throw new NomenclatureError(503, "stock_failed", "Не удалось рассчитать актуальные цены в 1С.");

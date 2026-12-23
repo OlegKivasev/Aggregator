@@ -114,6 +114,7 @@ export interface AdminDirectItemInput {
   quantity: number;
   price?: number;
   performerId?: string;
+  vatRateId?: string;
   discountPercent?: number;
   discountAmount?: number;
   priceFromSupplierOrder?: boolean;
@@ -130,6 +131,7 @@ export interface AdminUpdateItemInput {
   quantity?: number;
   price?: number;
   performerId?: string;
+  vatRateId?: string;
   discountPercent?: number;
   discountAmount?: number;
   discountMode?: "percent" | "amount";
@@ -156,7 +158,7 @@ export interface AdminLinkDraftInput {
   productId: string;
 }
 
-const headerFields = ["customerId", "contractId", "organizationId", "warehouseId", "responsibleId", "kindId", "certificates", "applied"] as const;
+const headerFields = ["customerId", "contractId", "organizationId", "warehouseId", "responsibleId", "kindId", "certificates", "applied", "priceTypeId"] as const;
 type HeaderField = typeof headerFields[number];
 
 export function parseHeaderLookup(documentId: string, params: URLSearchParams) {
@@ -299,6 +301,7 @@ export type OrderEditRequest =
     action: "resolvePrices";
     documentId: string;
     productIds: string[];
+    priceTypeId?: string;
   }
   | {
     action: "scanBarcode";
@@ -985,10 +988,11 @@ export function parseAdminApplyBody(body: unknown): {
   }
   const addItems: AdminDirectItemInput[] = addRaw.map((entry) => {
     const row = objectFields(entry, [
-      "itemType", "productId", "quantity", "price", "performerId",
+      "itemType", "productId", "quantity", "price", "performerId", "vatRateId",
       "discountPercent", "discountAmount", "priceFromSupplierOrder", "preserveOriginalPrice", "temporaryName", "noAccounting", "noWriteOff",
     ]);
     const performerId = optionalUuid(row.performerId);
+    const vatRateId = optionalUuid(row.vatRateId);
     const price = row.price === undefined || row.price === null ? 0 : num(row.price, 0, 1_000_000_000);
     const discountPercent = row.discountPercent === undefined || row.discountPercent === null ? 0 : num(row.discountPercent, 0, 100);
     const discountAmount = row.discountAmount === undefined || row.discountAmount === null ? 0 : num(row.discountAmount, 0, 1_000_000_000);
@@ -1003,6 +1007,7 @@ export function parseAdminApplyBody(body: unknown): {
       quantity: num(row.quantity ?? 1, 0.001, 1_000_000),
       ...(price ? { price } : {}),
       ...(performerId ? { performerId } : {}),
+      ...(vatRateId ? { vatRateId } : {}),
       ...(discountPercent ? { discountPercent } : {}),
       ...(discountAmount ? { discountAmount } : {}),
       ...(row.priceFromSupplierOrder === true ? { priceFromSupplierOrder: true } : {}),
@@ -1011,7 +1016,7 @@ export function parseAdminApplyBody(body: unknown): {
   });
   const updateItems: AdminUpdateItemInput[] = updateRaw.map((entry) => {
     const row = objectFields(entry, [
-      "itemType", "rowId", "lineNumber", "productId", "quantity", "price", "performerId",
+      "itemType", "rowId", "lineNumber", "productId", "quantity", "price", "performerId", "vatRateId",
       "discountPercent", "discountAmount", "discountMode", "noWriteOff", "noAccounting",
     ]);
     const rowId = optionalUuid(row.rowId);
@@ -1021,6 +1026,7 @@ export function parseAdminApplyBody(body: unknown): {
     }
     const productId = row.productId === undefined ? undefined : optionalUuid(row.productId);
     const performerId = row.performerId === undefined ? undefined : optionalUuid(row.performerId);
+    const vatRateId = row.vatRateId === undefined ? undefined : optionalUuid(row.vatRateId);
     let discountMode: "percent" | "amount" | undefined;
     if (row.discountMode !== undefined && row.discountMode !== null && row.discountMode !== "") {
       if (row.discountMode !== "percent" && row.discountMode !== "amount") invalid("Некорректный режим скидки.");
@@ -1034,6 +1040,7 @@ export function parseAdminApplyBody(body: unknown): {
       ...(row.quantity !== undefined ? { quantity: num(row.quantity, 0.001, 1_000_000) } : {}),
       ...(row.price !== undefined ? { price: num(row.price, 0, 1_000_000_000) } : {}),
       ...(performerId !== undefined ? { performerId } : {}),
+      ...(vatRateId !== undefined ? { vatRateId } : {}),
       ...(row.discountPercent !== undefined ? { discountPercent: num(row.discountPercent, 0, 100) } : {}),
       ...(row.discountAmount !== undefined ? { discountAmount: num(row.discountAmount, 0, 1_000_000_000) } : {}),
       ...lineFlags(row),
@@ -1082,11 +1089,12 @@ export function parseAdminApplyBody(body: unknown): {
   };
 }
 
-export function parseResolvePricesBody(body: unknown): { productIds: string[] } {
-  const data = objectFields(body, ["productIds"]);
+export function parseResolvePricesBody(body: unknown): { productIds: string[]; priceTypeId?: string } {
+  const data = objectFields(body, ["productIds", "priceTypeId"]);
   if (!Array.isArray(data.productIds) || data.productIds.length === 0 || data.productIds.length > 100) {
     invalid("Укажите от 1 до 100 позиций для расчёта цен.");
   }
+  const priceTypeId = data.priceTypeId === undefined ? undefined : optionalUuid(data.priceTypeId);
   const unique = new Set<string>();
   const productIds: string[] = [];
   for (const id of data.productIds) {
@@ -1096,7 +1104,7 @@ export function parseResolvePricesBody(body: unknown): { productIds: string[] } 
       productIds.push(parsed);
     }
   }
-  return { productIds };
+  return { productIds, ...(priceTypeId ? { priceTypeId } : {}) };
 }
 
 export function parseScanBarcodeBody(body: unknown): { barcode: string } {

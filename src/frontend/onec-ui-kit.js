@@ -1806,12 +1806,16 @@ if (typeof document !== "undefined") {
     globalFormLayoutsPromise = null;
     void loadGlobalFormLayoutsOnce();
   });
+  if (typeof window !== "undefined" && window.aggregatorAuthState?.ready) {
+    void loadGlobalFormLayoutsOnce();
+  }
 }
 
 function canSaveGlobalFormLayout() {
   const auth = typeof window !== "undefined" ? window.aggregatorAuthState : null;
-  if (!auth?.enabled) return true;
-  return Boolean(auth.user?.isAdmin);
+  if (!auth?.ready) return false;
+  if (!auth.user) return true;
+  return Boolean(auth.user.isAdmin);
 }
 
 // --- Unified 1C Form Settings Dialog ("Настройка формы": draggable 2-pane, order, visibility of ANY column, title, width >= 12px, stretch, personal & global defaults) ---
@@ -1876,14 +1880,28 @@ export function openColumnOrderDialog({
     window.addEventListener("pointercancel", onUp);
   });
 
-  let working = items.map(it => ({ ...it }));
+  const normalizeItem = (it) => ({
+    ...it,
+    name: it.name || it.label || it.id,
+    conditionallyHidden: Boolean(it.conditionallyHidden),
+    hiddenReason: typeof it.hiddenReason === "string" ? it.hiddenReason : "",
+  });
+  let working = items.map(normalizeItem);
+  const normalizedDefaults = (defaultItems || items).map(normalizeItem);
   const hiddenSet = new Set(hiddenIds);
+  const tempVisibleSet = new Set();
   let workingWidths = { ...(widths || {}) };
   let workingLabels = { ...(labels || {}) };
   let workingStretch = { ...(stretch || {}) };
-  const defaultNameById = new Map((defaultItems || items).map((it) => [it.id, it.name]));
+  const defaultNameById = new Map(normalizedDefaults.map((it) => [it.id, it.name]));
+  const conditionalMetaById = new Map(
+    working
+      .filter((it) => it.conditionallyHidden)
+      .map((it) => [it.id, { conditionallyHidden: true, hiddenReason: it.hiddenReason }]),
+  );
   let selectedId = working[0]?.id || "";
   let searchVal = "";
+  let activeStretchCtrl = null;
 
   const tools = node("div", undefined, "dg-col-order-tools");
   const upBtn = node("button", "↑", "dg-btn dg-btn--outline dg-col-order-icon");
@@ -1913,6 +1931,42 @@ export function openColumnOrderDialog({
     hintEl.hidden = !msg;
   };
 
+  const conditionalIds = [...conditionalMetaById.keys()];
+  let tempAllChk = null;
+  const tempBar = node("div", undefined, "dg-form-settings-tempbar");
+  tempBar.hidden = conditionalIds.length === 0;
+  const syncTempAllCheckbox = () => {
+    if (!tempAllChk) return;
+    const shownCount = conditionalIds.filter((id) => tempVisibleSet.has(id)).length;
+    tempAllChk.checked = conditionalIds.length > 0 && shownCount === conditionalIds.length;
+    tempAllChk.indeterminate = shownCount > 0 && shownCount < conditionalIds.length;
+  };
+  if (conditionalIds.length > 0) {
+    const tempAllLabel = node("label", undefined, "dg-form-settings-tempbar__check");
+    tempAllChk = document.createElement("input");
+    tempAllChk.type = "checkbox";
+    tempAllChk.dataset.formSettingsTempAll = "true";
+    tempAllChk.onchange = () => {
+      if (tempAllChk.checked) {
+        for (const id of conditionalIds) {
+          tempVisibleSet.add(id);
+          hiddenSet.delete(id);
+        }
+      } else {
+        tempVisibleSet.clear();
+      }
+      syncTempAllCheckbox();
+      renderList();
+      renderProps();
+      emitPreview();
+    };
+    tempAllLabel.append(
+      tempAllChk,
+      node("span", `Временно показать скрытые по условию столбцы (${conditionalIds.length})`),
+    );
+    tempBar.append(tempAllLabel);
+  }
+
   const splitBody = node("div", undefined, "dg-form-settings-split");
   const leftPane = node("div", undefined, "dg-form-settings-pane dg-form-settings-pane--left");
   leftPane.append(node("div", "Элементы формы", "dg-form-settings-pane__title"));
@@ -1926,7 +1980,7 @@ export function openColumnOrderDialog({
 
   splitBody.append(leftPane, rightPane);
 
-  const buildPayload = () => {
+  const buildPayload = ({ includeTempVisible = false } = {}) => {
     const cleanWidths = {};
     for (const [k, v] of Object.entries(workingWidths)) {
       const n = Math.round(Number(v));
@@ -1948,13 +2002,16 @@ export function openColumnOrderDialog({
       widths: cleanWidths,
       labels: cleanLabels,
       stretch: cleanStretch,
+      tempVisible: includeTempVisible ? [...tempVisibleSet] : [],
     };
   };
   const emitPreview = () => {
-    onPreview?.(buildPayload());
+    onPreview?.(buildPayload({ includeTempVisible: true }));
   };
 
   const renderProps = () => {
+    activeStretchCtrl?.destroy?.();
+    activeStretchCtrl = null;
     const it = working.find((x) => x.id === selectedId);
     if (!it) {
       propsWrap.replaceChildren(node("div", "Выберите столбец слева для настройки.", "dg-form-settings-empty"));
@@ -2000,6 +2057,8 @@ export function openColumnOrderDialog({
           return;
         }
         hiddenSet.add(it.id);
+        tempVisibleSet.delete(it.id);
+        syncTempAllCheckbox();
         setHint("");
       }
       renderList();
@@ -2007,6 +2066,38 @@ export function openColumnOrderDialog({
     };
     visField.append(visChk, node("span", "Отображать в таблице"));
     frag.append(visField);
+
+    // 2b. Временное отображение скрытого по условию столбца
+    if (it.conditionallyHidden) {
+      const condBox = node("div", undefined, "dg-form-settings-cond-box");
+      condBox.append(node(
+        "div",
+        it.hiddenReason || "Столбец скрыт автоматически по условиям текущего документа.",
+        "dg-form-settings-cond-box__reason",
+      ));
+      const tempField = node("label", undefined, "dg-form-settings-check dg-form-settings-cond-box__check");
+      const tempChk = document.createElement("input");
+      tempChk.type = "checkbox";
+      tempChk.dataset.formSettingsTempCol = it.id;
+      tempChk.checked = tempVisibleSet.has(it.id);
+      tempChk.onchange = () => {
+        if (tempChk.checked) {
+          tempVisibleSet.add(it.id);
+          if (hiddenSet.has(it.id)) {
+            hiddenSet.delete(it.id);
+            visChk.checked = true;
+          }
+        } else {
+          tempVisibleSet.delete(it.id);
+        }
+        syncTempAllCheckbox();
+        renderList();
+        emitPreview();
+      };
+      tempField.append(tempChk, node("span", "Временно показать в таблице (для настройки)"));
+      condBox.append(tempField);
+      frag.append(condBox);
+    }
 
     // 3. Ширина, px (от 12 до 900)
     const widthField = node("div", undefined, "dg-form-settings-field");
@@ -2050,26 +2141,24 @@ export function openColumnOrderDialog({
     widthField.append(widthRow);
     frag.append(widthField);
 
-    // 4. Растягивать по горизонтали (Нет / Да — как в 1С)
-    const stretchField = node("label", undefined, "dg-form-settings-field");
+    // 4. Растягивать по горизонтали (Нет / Да — как в 1С, единый UI Kit select)
+    const stretchField = node("div", undefined, "dg-form-settings-field");
     stretchField.append(node("span", "Растягивать по горизонтали", "dg-form-settings-field__label"));
-    const stretchSel = document.createElement("select");
-    stretchSel.className = "dg-form-settings-input";
-    const optNo = document.createElement("option");
-    optNo.value = "false";
-    optNo.textContent = "Нет";
-    const optYes = document.createElement("option");
-    optYes.value = "true";
-    optYes.textContent = "Да";
-    stretchSel.append(optNo, optYes);
-    stretchSel.value = workingStretch[it.id] === true ? "true" : "false";
-    stretchSel.onchange = () => {
-      if (stretchSel.value === "true") workingStretch[it.id] = true;
-      else workingStretch[it.id] = false;
-      updateMetaBadge(it.id);
-      emitPreview();
-    };
-    stretchField.append(stretchSel);
+    activeStretchCtrl = createUiKitSelect({
+      ariaLabel: "Растягивать по горизонтали",
+      options: [
+        { value: "false", label: "Нет" },
+        { value: "true", label: "Да" },
+      ],
+      value: workingStretch[it.id] === true ? "true" : "false",
+      onChange: (val) => {
+        workingStretch[it.id] = val === "true";
+        updateMetaBadge(it.id);
+        emitPreview();
+      },
+    });
+    activeStretchCtrl.el.classList.add("dg-form-settings-select");
+    stretchField.append(activeStretchCtrl.el);
     frag.append(stretchField);
 
     // Hint for default name
@@ -2103,8 +2192,15 @@ export function openColumnOrderDialog({
     const frag = document.createDocumentFragment();
     for (const it of shown) {
       const defaultName = defaultNameById.get(it.id) || it.name;
-      const row = node("div", undefined, `dg-col-order-item${it.id === selectedId ? " is-selected" : ""}`);
+      const isCond = Boolean(it.conditionallyHidden);
+      const isTempOn = isCond && tempVisibleSet.has(it.id);
+      const row = node(
+        "div",
+        undefined,
+        `dg-col-order-item${it.id === selectedId ? " is-selected" : ""}${isCond ? " is-conditional" : ""}${isTempOn ? " is-temp-visible" : ""}`,
+      );
       row.dataset.colId = it.id;
+      if (isCond && it.hiddenReason) row.title = it.hiddenReason;
       row.onclick = (e) => {
         if (e.target.tagName === "INPUT") return;
         selectedId = it.id;
@@ -2116,27 +2212,36 @@ export function openColumnOrderDialog({
       chk.checked = !hiddenSet.has(it.id);
       chk.setAttribute("aria-label", `Показывать колонку ${defaultName}`);
       chk.onchange = () => {
+        selectedId = it.id;
         if (chk.checked) {
           hiddenSet.delete(it.id);
           setHint("");
-          if (selectedId === it.id) renderProps();
-          emitPreview();
         } else {
           const visibleAfter = working.filter((col) => col.id !== it.id && !hiddenSet.has(col.id)).length;
           if (visibleAfter < 1) {
             chk.checked = true;
             setHint("Должна остаться хотя бы одна видимая колонка.", true);
+            renderList();
+            renderProps();
             return;
           }
           hiddenSet.add(it.id);
+          tempVisibleSet.delete(it.id);
+          syncTempAllCheckbox();
           setHint("");
-          if (selectedId === it.id) renderProps();
-          emitPreview();
         }
+        renderList();
+        renderProps();
+        emitPreview();
       };
+      const condBadge = isCond
+        ? node("span", isTempOn ? "показ." : "скрыт", `dg-col-order-item__cond${isTempOn ? " is-active" : ""}`)
+        : null;
+      if (condBadge && it.hiddenReason) condBadge.title = it.hiddenReason;
       row.append(
         chk,
         node("span", workingLabels[it.id] || defaultName, "dg-col-order-item__name"),
+        ...(condBadge ? [condBadge] : []),
         node("span", formatMetaBadge(it.id), "dg-col-order-item__meta"),
       );
       frag.append(row);
@@ -2176,7 +2281,7 @@ export function openColumnOrderDialog({
   resetBtn.onclick = () => {
     const globalDef = formKey ? getCachedGlobalFormLayout(formKey) : null;
     const isAdmin = canSaveGlobalFormLayout();
-    const baseItems = (defaultItems || items).map(it => ({ ...it }));
+    const baseItems = normalizedDefaults.map(it => ({ ...it }));
     if (!isAdmin && globalDef?.order?.length) {
       const byId = new Map(baseItems.map((it) => [it.id, it]));
       working = [];
@@ -2212,6 +2317,9 @@ export function openColumnOrderDialog({
     }
   };
   const finish = (wasCancelled = false) => {
+    activeStretchCtrl?.destroy?.();
+    activeStretchCtrl = null;
+    tempVisibleSet.clear();
     document.removeEventListener("keydown", onKeyDown);
     if (wasCancelled && !committed) onCancel?.();
     if (dialog.open) dialog.close();
@@ -2228,7 +2336,7 @@ export function openColumnOrderDialog({
     saveAllBtn.type = "button";
     saveAllBtn.title = "Сохранить этот порядок, видимость, заголовки, ширину и растяжение как настройку по умолчанию для всех пользователей";
     saveAllBtn.onclick = async () => {
-      const next = buildPayload();
+      const next = buildPayload({ includeTempVisible: false });
       saveAllBtn.disabled = true;
       okBtn.disabled = true;
       setHint("Сохраняем настройки по умолчанию для всех пользователей…");
@@ -2250,7 +2358,7 @@ export function openColumnOrderDialog({
   okBtn.type = "button";
   okBtn.onclick = () => {
     committed = true;
-    onApply?.(buildPayload(), { scope: "self" });
+    onApply?.(buildPayload({ includeTempVisible: false }), { scope: "self" });
     finish(false);
   };
 
@@ -2259,7 +2367,7 @@ export function openColumnOrderDialog({
   document.addEventListener("keydown", onKeyDown);
 
   actions.append(resetBtn, ...(saveAllBtn ? [saveAllBtn] : []), cancelBtn, okBtn);
-  dialog.append(head, tools, hintEl, splitBody, actions);
+  dialog.append(head, tools, hintEl, tempBar, splitBody, actions);
   document.body.append(dialog);
   renderList();
   renderProps();
@@ -2587,6 +2695,7 @@ export function createBatchModifyBar({
   initialAction = "",
   allChecked = false,
   renderParam,
+  onActionChange,
   onToggleAll,
   onExecute,
   onCancel,
@@ -2621,6 +2730,7 @@ export function createBatchModifyBar({
     onChange: (nextVal) => {
       activeAction = nextVal;
       paintParam();
+      onActionChange?.(activeAction);
     },
   });
   actionSelect.el.classList.add("dg-batch-bar__action-select");
@@ -2630,6 +2740,11 @@ export function createBatchModifyBar({
   const execBtn = node("button", "Выполнить", "dg-btn dg-btn--primary dg-batch-bar__exec");
   execBtn.type = "button";
   execBtn.dataset.dgBatchExecute = "true";
+  let busyState = false;
+  let canExecState = false;
+  const syncExecBtn = () => {
+    execBtn.disabled = busyState || !canExecState;
+  };
   execBtn.addEventListener("click", () => {
     if (execBtn.disabled) return;
     onExecute?.(activeAction);
@@ -2640,32 +2755,258 @@ export function createBatchModifyBar({
   cancelBtn.dataset.dgBatchCancel = "true";
   cancelBtn.addEventListener("click", () => onCancel?.());
 
+  const feedbackEl = node("span", "", "dg-batch-bar__feedback");
+  feedbackEl.hidden = true;
+
   const setCanExecute = (can) => {
-    execBtn.disabled = !can;
+    canExecState = Boolean(can);
+    syncExecBtn();
+  };
+  const setBusy = (busy, label = "Выполнить") => {
+    busyState = Boolean(busy);
+    execBtn.textContent = busyState ? (label || "Выполняем…") : "Выполнить";
+    syncExecBtn();
+  };
+  const setFeedback = (text, isError = false) => {
+    feedbackEl.textContent = text || "";
+    feedbackEl.classList.toggle("is-error", Boolean(isError));
+    feedbackEl.hidden = !text;
   };
 
   const paintParam = () => {
     paramHost.replaceChildren();
+    setFeedback("");
     if (typeof renderParam === "function") {
-      const content = renderParam(activeAction, { setCanExecute });
+      const content = renderParam(activeAction, { setCanExecute, setBusy, setFeedback });
       if (content) paramHost.append(content);
     }
   };
   paintParam();
 
-  bar.append(toggleAllBtn, actionLabel, actionSelect.el, paramHost, execBtn, cancelBtn);
+  bar.append(toggleAllBtn, actionLabel, actionSelect.el, paramHost, execBtn, cancelBtn, feedbackEl);
 
   return {
     el: bar,
     execBtn,
     cancelBtn,
+    getAction: () => activeAction,
     setCanExecute,
+    setBusy,
+    setFeedback,
     setAllChecked(checked) {
       isAllChecked = Boolean(checked);
       syncToggleAllIcon();
     },
     destroy() {
       actionSelect.destroy?.();
+    },
+  };
+}
+
+/**
+ * Unified searchable autocomplete combobox (input + floating dropdown suggestions),
+ * allowing the user to type to filter AND pick from a dropdown list (e.g. Вид цен).
+ */
+export function createSearchableCombobox({
+  placeholder = "Начните ввод или выберите…",
+  ariaLabel = "Выбор значения",
+  emptyText = "Ничего не найдено",
+  initialValue = "",
+  initialLabel = "",
+  value,
+  displayValue,
+  loadOptions,
+  options = [],
+  className = "",
+  onSelect,
+  onClear,
+} = {}) {
+  const initVal = value !== undefined ? value : initialValue;
+  const initLbl = displayValue !== undefined ? displayValue : initialLabel;
+  const wrap = node("div", undefined, `dg-uiselect order-performer-combo dg-batch-bar__combo${className ? ` ${className}` : ""}`);
+  const input = document.createElement("input");
+  input.type = "text";
+  input.autocomplete = "off";
+  input.className = "dg-form-settings-input";
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", ariaLabel);
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  input.value = initLbl || "";
+
+  const drop = node("div", undefined, "dg-dropdown__menu dg-select-menu");
+  drop.setAttribute("role", "listbox");
+  drop.hidden = true;
+  wrap.append(input);
+
+  let selectedId = initVal || "";
+  let selectedName = initLbl || "";
+  let cachedOptions = Array.isArray(options) ? [...options] : [];
+  let loaded = cachedOptions.length > 0;
+  let loading = false;
+  let loadError = "";
+  let activeIndex = -1;
+  let currentMatches = [];
+  let destroyed = false;
+
+  const closeMenu = () => {
+    if (drop.hidden) return;
+    drop.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    activeIndex = -1;
+    if (drop.parentElement === document.body) drop.remove();
+  };
+
+  const pickOption = (opt) => {
+    selectedId = opt?.id || "";
+    selectedName = opt?.name || "";
+    input.value = selectedName;
+    closeMenu();
+    onSelect?.(selectedId, selectedName);
+  };
+
+  const renderMenu = () => {
+    const q = input.value.trim().toLocaleLowerCase("ru-RU");
+    const isShowingSelected = Boolean(selectedId && q && selectedName.toLocaleLowerCase("ru-RU") === q);
+    currentMatches = !q || isShowingSelected
+      ? cachedOptions
+      : cachedOptions.filter((o) => String(o.name || "").toLocaleLowerCase("ru-RU").includes(q));
+    drop.replaceChildren();
+    if (loading) {
+      drop.append(node("div", "Загрузка списка…", "dg-select-menu__empty"));
+    } else if (loadError) {
+      drop.append(node("div", loadError, "dg-select-menu__empty"));
+    } else if (!currentMatches.length) {
+      drop.append(node("div", emptyText, "dg-select-menu__empty"));
+    } else {
+      if (activeIndex >= currentMatches.length) activeIndex = 0;
+      currentMatches.forEach((opt, idx) => {
+        const isSel = opt.id === selectedId;
+        const btn = node(
+          "button",
+          undefined,
+          `dg-ctx-menu__item dg-select-menu__opt${isSel ? " is-current is-selected" : ""}${idx === activeIndex ? " is-active" : ""}`,
+        );
+        btn.type = "button";
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(isSel));
+        btn.dataset.comboOptionId = opt.id;
+        btn.append(
+          node("span", isSel ? "✓" : "", "dg-select-menu__check"),
+          node("span", opt.name, "dg-ctx-menu__label"),
+        );
+        btn.onmousedown = (ev) => {
+          ev.preventDefault();
+          pickOption(opt);
+        };
+        drop.append(btn);
+      });
+    }
+    if (!drop.hidden) {
+      positionFloatingDropdown(drop, input, { minWidth: Math.max(200, input.getBoundingClientRect().width) });
+    }
+  };
+
+  const openMenu = async () => {
+    if (destroyed) return;
+    if (drop.parentElement !== document.body) document.body.append(drop);
+    drop.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    if (!loaded && typeof loadOptions === "function" && !loading) {
+      loading = true;
+      loadError = "";
+      renderMenu();
+      try {
+        const list = await loadOptions();
+        if (!destroyed) {
+          cachedOptions = Array.isArray(list) ? list : [];
+          loaded = true;
+        }
+      } catch (err) {
+        if (!destroyed) loadError = err?.message || "Не удалось загрузить список";
+      } finally {
+        loading = false;
+        if (!destroyed && !drop.hidden) renderMenu();
+      }
+      return;
+    }
+    renderMenu();
+  };
+
+  input.addEventListener("focus", () => { void openMenu(); });
+  input.addEventListener("click", () => { void openMenu(); });
+  input.addEventListener("input", () => {
+    const raw = input.value.trim();
+    const exact = cachedOptions.find((o) => o.name.toLocaleLowerCase("ru-RU") === raw.toLocaleLowerCase("ru-RU"));
+    if (exact) {
+      selectedId = exact.id;
+      selectedName = exact.name;
+      onSelect?.(selectedId, selectedName);
+    } else {
+      selectedId = "";
+      selectedName = "";
+      onSelect?.("", "");
+      onClear?.();
+    }
+    activeIndex = 0;
+    if (drop.hidden) void openMenu();
+    else renderMenu();
+  });
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      if (drop.hidden) { void openMenu(); return; }
+      if (currentMatches.length) {
+        activeIndex = activeIndex < currentMatches.length - 1 ? activeIndex + 1 : 0;
+        renderMenu();
+      }
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (currentMatches.length) {
+        activeIndex = activeIndex > 0 ? activeIndex - 1 : currentMatches.length - 1;
+        renderMenu();
+      }
+    } else if (ev.key === "Enter") {
+      if (!drop.hidden && currentMatches.length) {
+        ev.preventDefault();
+        const target = currentMatches[activeIndex >= 0 ? activeIndex : 0];
+        if (target) pickOption(target);
+      }
+    } else if (ev.key === "Escape") {
+      if (!drop.hidden) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMenu();
+      }
+    }
+  });
+  input.addEventListener("blur", () => {
+    setTimeout(() => {
+      if (!destroyed && document.activeElement !== input) closeMenu();
+    }, 120);
+  });
+
+  const onDocPointerDown = (ev) => {
+    if (!drop.hidden && !wrap.contains(ev.target) && !drop.contains(ev.target)) {
+      closeMenu();
+    }
+  };
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+
+  return {
+    el: wrap,
+    input,
+    getValue: () => ({ id: selectedId, name: selectedName }),
+    setValue(id, name = "") {
+      selectedId = id || "";
+      selectedName = name || "";
+      input.value = selectedName;
+    },
+    destroy() {
+      destroyed = true;
+      closeMenu();
+      document.removeEventListener("pointerdown", onDocPointerDown, true);
     },
   };
 }

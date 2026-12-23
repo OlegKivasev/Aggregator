@@ -44,19 +44,36 @@ function optionalLineNumber(value: unknown): number | undefined {
   return value;
 }
 
+function parseVatRateOption(value: unknown) {
+  const row = object(value, ["id", "name", "rate", "calc", "exempt"]);
+  const id = optionalUuid(row.id);
+  if (!id) invalid();
+  if (typeof row.calc !== "boolean" || typeof row.exempt !== "boolean") invalid();
+  return {
+    id,
+    name: label(row.name, 80),
+    rate: numeric(row.rate),
+    calc: row.calc,
+    exempt: row.exempt,
+  };
+}
+
 function parseGoods(value: unknown) {
   const row = object(value, ["rowId", "lineNumber", "name", "article", "productId", "stock", "quantity", "price", "original", "replacement",
-    "returnDays", "discountPercent", "discountAmount", "total", "seller", "performer", "performerId", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "noWriteOff", "noAccounting", "temporary", "tax", "rate", "stockDetails", "stockColor"]);
+    "returnDays", "discountPercent", "discountAmount", "sum", "total", "seller", "performer", "performerId", "addedAt", "awaitingDelivery", "priceFromSupplierOrder", "noDiscount", "noWriteOff", "noAccounting", "temporary", "tax", "rate", "vatRateId", "vatRateName", "vatCalc", "stockDetails", "stockColor"]);
   const productId = label(row.productId, 36);
   if (productId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(productId)) invalid();
   if (row.awaitingDelivery !== undefined && typeof row.awaitingDelivery !== "boolean") invalid();
   if (row.priceFromSupplierOrder !== undefined && typeof row.priceFromSupplierOrder !== "boolean") invalid();
   for (const flag of [row.noWriteOff, row.noAccounting, row.temporary]) if (flag !== undefined && typeof flag !== "boolean") invalid();
   if (row.noDiscount !== undefined && typeof row.noDiscount !== "boolean") invalid();
+  if (row.vatCalc !== undefined && typeof row.vatCalc !== "boolean") invalid();
   const rowId = optionalUuid(row.rowId);
   const lineNumber = optionalLineNumber(row.lineNumber);
   const performerId = optionalUuid(row.performerId);
   const performer = row.performer === undefined ? undefined : label(row.performer);
+  const vatRateId = optionalUuid(row.vatRateId);
+  const vatRateName = row.vatRateName === undefined ? undefined : label(row.vatRateName, 80);
   const stock = row.stock === null ? null : numeric(row.stock);
   const stockDetails = row.stockDetails === undefined ? undefined : parseStockDetails(row.stockDetails, stock ?? invalid(), invalid);
   const stockColor = row.stockColor === undefined ? undefined
@@ -72,6 +89,7 @@ function parseGoods(value: unknown) {
     original: numeric(row.original), replacement: numeric(row.replacement),
     returnDays: row.returnDays === null ? null : Math.max(0, numeric(row.returnDays)),
     discountPercent: numeric(row.discountPercent), discountAmount: numeric(row.discountAmount),
+    ...(row.sum === undefined ? {} : { sum: numeric(row.sum) }),
     total: numeric(row.total), seller: label(row.seller),
     ...(performer !== undefined ? { performer } : {}),
     ...(performerId !== undefined ? { performerId } : {}),
@@ -82,19 +100,29 @@ function parseGoods(value: unknown) {
     ...(row.noAccounting === true ? { noAccounting: true } : {}),
     ...(row.temporary === true ? { temporary: true } : {}),
     ...(row.tax === undefined ? {} : { tax: numeric(row.tax), rate: numeric(row.rate) }),
+    ...(vatRateId !== undefined ? { vatRateId } : {}),
+    ...(vatRateName !== undefined ? { vatRateName } : {}),
+    ...(row.vatCalc === undefined ? {} : { vatCalc: row.vatCalc }),
     ...(row.noDiscount === true ? { noDiscount: true } : {}),
   };
 }
 
 function parseWork(value: unknown) {
-  const row = object(value, ["rowId", "lineNumber", "productId", "performerId", "name", "performer", "price", "hours", "multiplier", "total", "seller", "addedAt", "tax", "rate"]);
+  const row = object(value, ["rowId", "lineNumber", "productId", "performerId", "name", "performer", "price", "hours", "multiplier", "sum", "total", "seller", "addedAt", "tax", "rate", "vatRateId", "vatRateName", "vatCalc"]);
+  if (row.vatCalc !== undefined && typeof row.vatCalc !== "boolean") invalid();
   const rowId = optionalUuid(row.rowId);
   const lineNumber = optionalLineNumber(row.lineNumber);
   const productId = optionalUuid(row.productId);
   const performerId = optionalUuid(row.performerId);
+  const vatRateId = optionalUuid(row.vatRateId);
+  const vatRateName = row.vatRateName === undefined ? undefined : label(row.vatRateName, 80);
   const addedAt = optionalIsoDateTime(row.addedAt);
   return {
     ...(row.tax === undefined ? {} : { tax: numeric(row.tax), rate: numeric(row.rate) }),
+    ...(row.sum === undefined ? {} : { sum: numeric(row.sum) }),
+    ...(vatRateId !== undefined ? { vatRateId } : {}),
+    ...(vatRateName !== undefined ? { vatRateName } : {}),
+    ...(row.vatCalc === undefined ? {} : { vatCalc: row.vatCalc }),
     ...(rowId ? { rowId } : {}),
     ...(lineNumber !== undefined ? { lineNumber } : {}),
     ...(productId ? { productId } : {}),
@@ -143,7 +171,7 @@ function parseRepairHeader(value: unknown) {
 }
 
 export function parseRepairDetails(value: unknown) {
-  const data = object(value, ["vat", "vatIncluded", "vatRate", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "requireGoodsPerformer", "excludeFromGrossProfit", "goods", "work", "drafts",
+  const data = object(value, ["vat", "vatIncluded", "vatRate", "vatRates", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "requireGoodsPerformer", "excludeFromGrossProfit", "goods", "work", "drafts",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent", "batterySerials"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
@@ -151,6 +179,11 @@ export function parseRepairDetails(value: unknown) {
   if (data.excludeFromGrossProfit !== undefined && typeof data.excludeFromGrossProfit !== "boolean") invalid();
   const customerId = optionalUuid(data.customerId);
   const contractId = optionalUuid(data.contractId);
+  let vatRates: ReturnType<typeof parseVatRateOption>[] | undefined;
+  if (data.vatRates !== undefined) {
+    if (!Array.isArray(data.vatRates) || data.vatRates.length > 100) invalid();
+    vatRates = data.vatRates.map(parseVatRateOption);
+  }
   let drafts: OrderDraft[] | undefined;
   if (data.drafts !== undefined) {
     if (!Array.isArray(data.drafts)) invalid();
@@ -163,6 +196,7 @@ export function parseRepairDetails(value: unknown) {
   return {
     ...(data.vat === undefined ? {} : { vat: typeof data.vat === "boolean" ? data.vat : invalid(),
       vatIncluded: typeof data.vatIncluded === "boolean" ? data.vatIncluded : invalid(), vatRate: numeric(data.vatRate) }),
+    ...(vatRates !== undefined ? { vatRates } : {}),
     ...(data.header === undefined ? {} : { header: parseRepairHeader(data.header) }),
     customer: label(data.customer),
     ...(customerId !== undefined ? { customerId } : {}),
@@ -276,6 +310,9 @@ export function repairDetailsForUser(
       if (hideTax) {
         delete product.tax;
         delete product.rate;
+        delete product.vatRateId;
+        delete product.vatRateName;
+        delete product.vatCalc;
       }
       if (hidePerformer) {
         delete product.performer;

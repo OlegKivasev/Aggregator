@@ -31,7 +31,7 @@ import {
   positionFloatingDropdown,
   attachPcListKeyboardNav,
   copyText,
-} from "./onec-ui-kit.js?v=dg-kit-23";
+} from "./onec-ui-kit.js?v=dg-kit-24";
 import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
 import {
   createInlineBrandCreator,
@@ -2307,9 +2307,9 @@ export function renderProductCardPc({
           title: "Настройка колонок — Документы",
           items: docsColPrefs.order.map((k) => {
             const def = DOCS_COLS_DEF.find((c) => c.key === k);
-            return { id: k, label: def?.label || k, locked: Boolean(def?.locked) };
+            return { id: k, name: def?.label || k, locked: Boolean(def?.locked) };
           }),
-          defaultItems: DOCS_COLS_DEF.map((c) => ({ id: c.key, label: c.label, locked: Boolean(c.locked) })),
+          defaultItems: DOCS_COLS_DEF.map((c) => ({ id: c.key, name: c.label, locked: Boolean(c.locked) })),
           hiddenIds: docsColPrefs.hidden,
           onApply: ({ order, hidden }) => {
             docsColPrefs = { order, hidden };
