@@ -218,7 +218,7 @@ export type SupplierOrdersResult =
   | {
     view: "reconcileData";
     documentCount: number;
-    counterparties: { id: string; name: string; items: { article: string; brand: string; title: string; quantity: number; brandAliases: string }[] }[];
+    counterparties: { id: string; name: string; items: { article: string; brand: string; title: string; quantity: number; brandAliases: string; productId?: string }[] }[];
     existingIds?: string[];
     existingOrderItems?: { id: string; items: { article: string; brand: string; quantity: number }[] }[];
   }
@@ -873,13 +873,15 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
       const c = objectFields(entry, ["id", "name", "items"]);
       if (!Array.isArray(c.items)) throw invalid();
       const items = c.items.map((it) => {
-        const x = objectFields(it, ["article", "brand", "title", "quantity", "brandAliases"]);
+        const x = objectFields(it, ["article", "brand", "title", "quantity", "brandAliases", "productId"]);
+        const productId = optUuid(x.productId);
         return {
           article: text(x.article ?? "", 128),
           brand: text(x.brand ?? "", 128),
           title: text(x.title ?? "", 1000),
           quantity: number(x.quantity),
           brandAliases: text(x.brandAliases ?? "", 2000),
+          ...(productId ? { productId } : {}),
         };
       });
       return { id: parseUuid(c.id), name: text(c.name ?? "", 500), items };

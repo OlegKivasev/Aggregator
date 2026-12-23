@@ -28,6 +28,8 @@ import {
   createPickerCreateProductAction,
 } from "./onec-ui-kit.js?v=dg-kit-14";
 import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { createCartToast } from "./cart-toast.js";
 import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import {
   compileHistorySearchQuery,
@@ -202,6 +204,58 @@ function createReconcileBody({ onRunMeta } = {}) {
 
   let pendingAbort = null;
   let lastData = null;
+  let selectedRow = null;
+  let selectedTr = null;
+  const ctxMenu = createContextMenu();
+  const showToast = createCartToast(body);
+
+  async function openQuickEditForReconcileRow(row) {
+    if (!row || !(Number(row.onec) > 0) || !canQuickEditNomenclature()) return;
+    let productId = row.productId || "";
+    if (!productId) {
+      const article = String(row.article || "").trim();
+      if (!article) {
+        showToast("У строки нет артикула и идентификатора товара в 1С.", true);
+        return;
+      }
+      try {
+        const params = new URLSearchParams({ article });
+        if (row.brand && row.brand !== "—") params.set("brand", String(row.brand).split(" / ")[0].trim());
+        const res = await fetch(`/api/nomenclature/lookup-by-part?${params.toString()}`, { cache: "no-store" });
+        const payload = await res.json().catch(() => null);
+        const foundId = payload?.product?.id || payload?.id || (Array.isArray(payload?.items) && payload.items.length === 1 ? payload.items[0]?.id : "");
+        if (!res.ok || !foundId) {
+          showToast(payload?.message || "Не удалось однозначно найти товар в 1С. Обновите расширение 1С.", true);
+          return;
+        }
+        productId = foundId;
+        row.productId = productId;
+      } catch {
+        showToast("Не удалось найти товар в 1С для быстрого редактирования.", true);
+        return;
+      }
+    }
+    openQuickEditProductDialog(
+      {
+        id: productId,
+        name: row.title || "",
+        article: row.article || "",
+      },
+      {
+        onUpdated(updated) {
+          if (!updated) return;
+          for (const item of loadedRows) {
+            if (item === row || (item.productId && item.productId === updated.id)) {
+              if (updated.name) item.title = updated.name;
+              if (typeof updated.article === "string") item.article = updated.article;
+              if (typeof updated.brand === "string") item.brand = updated.brand;
+            }
+          }
+          renderRows();
+        },
+      },
+    );
+  }
 
   function rowSortValue(row, key) {
     if (key === "status") return RECONCILE_STATUS_LABELS[row.status] || "Требует уточнения";
@@ -270,8 +324,15 @@ function createReconcileBody({ onRunMeta } = {}) {
       },
     });
     const frag = document.createDocumentFragment();
+    selectedTr = null;
     for (const row of sorted) {
-      const tr = node("tr", undefined, `dg-reconcile-row${row.highlight === "cancelled" ? " is-cancelled" : ""}`);
+      const canEditRow = Number(row.onec) > 0 && canQuickEditNomenclature();
+      const tr = node("tr", undefined, `dg-reconcile-row${row.highlight === "cancelled" ? " is-cancelled" : ""}${row === selectedRow ? " is-selected" : ""}`);
+      if (row === selectedRow) selectedTr = tr;
+      if (canEditRow) {
+        tr.style.cursor = "pointer";
+        tr.title = "Двойной клик, F2 или ПКМ — быстрое изменение товара (наименование, бренд, категория)";
+      }
       const statusLabel = RECONCILE_STATUS_LABELS[row.status] || "Требует уточнения";
       const remoteQty = row.possible > row.confirmed
         ? `${qtyFmt.format(row.confirmed)}–${qtyFmt.format(row.possible)}`
@@ -292,11 +353,64 @@ function createReconcileBody({ onRunMeta } = {}) {
         td.title = txt;
         tr.append(td);
       }
+      tr.addEventListener("click", () => {
+        if (selectedTr && selectedTr !== tr) selectedTr.classList.remove("is-selected");
+        selectedRow = row;
+        selectedTr = tr;
+        tr.classList.add("is-selected");
+      });
+      if (canEditRow) {
+        tr.addEventListener("dblclick", () => {
+          void openQuickEditForReconcileRow(row);
+        });
+      }
+      tr.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        if (selectedTr && selectedTr !== tr) selectedTr.classList.remove("is-selected");
+        selectedRow = row;
+        selectedTr = tr;
+        tr.classList.add("is-selected");
+        const menuItems = [];
+        if (canEditRow) {
+          menuItems.push({
+            label: "Изменить товар (быстро)",
+            icon: ICONS.edit,
+            shortcut: "F2",
+            onClick: () => void openQuickEditForReconcileRow(row),
+          });
+        }
+        if (row.article) {
+          menuItems.push({
+            label: "Копировать артикул",
+            icon: ICONS.copy,
+            onClick: () => {
+              navigator.clipboard?.writeText(row.article).then(
+                () => showToast(`Артикул «${row.article}» скопирован.`),
+                () => showToast("Не удалось скопировать артикул.", true),
+              );
+            },
+          });
+        }
+        if (menuItems.length) ctxMenu.open(event.clientX, event.clientY, menuItems);
+      });
       frag.append(tr);
     }
     tbody.append(frag);
     body.replaceChildren(tableEl);
   }
+
+  const onReconcileKeyDown = (event) => {
+    if (event.key !== "F2" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!body.isConnected || body.closest("[hidden]")) return;
+    if (document.querySelector(".nomenclature-quick-edit-dialog[open], .dg-confirm-dialog[open]")) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (selectedRow && Number(selectedRow.onec) > 0 && canQuickEditNomenclature()) {
+      event.preventDefault();
+      void openQuickEditForReconcileRow(selectedRow);
+    }
+  };
+  document.addEventListener("keydown", onReconcileKeyDown);
 
   const runCheck = async () => {
     pendingAbort?.abort();
@@ -350,6 +464,8 @@ function createReconcileBody({ onRunMeta } = {}) {
     abort() {
       pendingAbort?.abort();
       pendingAbort = null;
+      ctxMenu.close();
+      document.removeEventListener("keydown", onReconcileKeyDown);
     },
   };
 }

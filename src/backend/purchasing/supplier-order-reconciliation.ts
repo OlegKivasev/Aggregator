@@ -8,6 +8,7 @@ export interface ReconciliationItem {
   brand: string;
   title: string;
   quantity: number;
+  productId?: string;
 }
 
 interface LocalReconciliationItem extends ReconciliationItem { brandAliases: string }
@@ -38,10 +39,11 @@ export function parseReconciliation(value: unknown): ReconciliationInput {
   const parseItems = (items: unknown, limit: number): LocalReconciliationItem[] => {
     if (!Array.isArray(items) || (count += items.length) > limit) invalidInput();
     return items.map((value: unknown) => {
-      const { article, brand, title, quantity, brandAliases } = objectFields(value, ["article", "brand", "title", "quantity", "brandAliases"]);
+      const { article, brand, title, quantity, brandAliases, productId } = objectFields(value, ["article", "brand", "title", "quantity", "brandAliases", "productId"]);
       if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity < 0 || quantity > 1e12) invalidInput();
+      const parsedProductId = typeof productId === "string" && productId.trim() ? parseUuid(productId) : "";
       return { article: string(article, 200), brand: string(brand, 200), title: string(title, 500), quantity,
-        brandAliases: string(brandAliases, 500) };
+        brandAliases: string(brandAliases, 500), ...(parsedProductId ? { productId: parsedProductId } : {}) };
     });
   };
   if (!Object.hasOwn(data, "counterparties")) {
@@ -76,6 +78,7 @@ interface ReconciliationRow {
   article: string;
   brand: string;
   title: string;
+  productId?: string;
   onec: number;
   confirmed: number;
   possible: number;
@@ -87,6 +90,7 @@ interface ReconciliationRow {
 
 interface ComparisonGroup {
   label: ReconciliationItem;
+  productId?: string;
   exactArticle: string | null;
   onec: number;
   confirmed: number;
@@ -184,11 +188,13 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     if (!exactArticle) {
       onecWithoutArticle ||= item.quantity > 0;
       rows.push({ status: "unverified", article: item.article, brand: item.brand, title: item.title,
+        ...(item.productId ? { productId: item.productId } : {}),
         onec: item.quantity, confirmed: 0, possible: 0, cancelled: 0, received: 0, reason: "В строке 1С нет артикула." });
       continue;
     }
     const group = groupFor(reconciliationArticleKey(item.article), exactArticle, compact(item.brand), item);
     group.hasOnecItem = true;
+    if (item.productId && !group.productId) group.productId = item.productId;
     group.onec += item.quantity;
   }
 
@@ -263,7 +269,9 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         if (local.length === 1 && remote.length === 1 && supplier && !supplier.ambiguous) {
           const onec = groups.get(local[0])!;
           rows.push({ status: "unverified", article: onec.label.article, brand: `${onec.label.brand} / ${supplier.label.brand}`,
-            title: onec.label.title || supplier.label.title, onec: onec.onec, confirmed: supplier.confirmed,
+            title: onec.label.title || supplier.label.title,
+            ...(onec.productId ? { productId: onec.productId } : {}),
+            onec: onec.onec, confirmed: supplier.confirmed,
             possible: supplier.possible, cancelled: supplier.cancelled, received: supplier.received,
             highlight: positionHighlight(onec.onec, supplier.possible, supplier.received, supplier.cancelled),
             reason: `Разные бренды. В 1С указан «${onec.label.brand}», у поставщика «${supplier.label.brand}».`
@@ -312,7 +320,9 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         reason = `У поставщика получено ${received} шт.`;
       } else continue;
       if (!ambiguous && status !== "received" && received > epsilon) reason += ` У поставщика получено ${received} шт.`;
-      rows.push({ status, article: label.article, brand: label.brand, title: label.title, onec, confirmed, possible, cancelled, received,
+      rows.push({ status, article: label.article, brand: label.brand, title: label.title,
+        ...(group.productId ? { productId: group.productId } : {}),
+        onec, confirmed, possible, cancelled, received,
         highlight: ambiguous || ambiguousArticles.has(article) ? undefined : positionHighlight(onec, possible, received, cancelled), reason });
     }
   }
