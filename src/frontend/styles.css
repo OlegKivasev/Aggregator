@@ -10425,7 +10425,16 @@ dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog[open] {
 
 .offer-recommend-star.is-recommended {
   opacity: 1;
+  width: auto;
+  padding: 0 4px;
   color: #d97706;
+}
+
+.offer-recommend-star__rating {
+  font-size: 11.5px;
+  letter-spacing: 0.4px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .offer-recommend-star.is-recommended:hover {
@@ -10591,6 +10600,58 @@ dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog[open] {
 
 .recommended-brand-rule-row .product-warning-rule-row__cond {
   color: #92400e;
+}
+
+.rb-stars-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.rb-star-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rb-star-picker__btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 3px;
+  font-size: 19px;
+  line-height: 1;
+  color: #cbd5e1;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 100ms ease, transform 100ms ease;
+}
+
+.rb-star-picker__btn.is-filled {
+  color: #d97706;
+}
+
+.rb-star-picker__btn:hover,
+.rb-star-picker__btn:focus-visible {
+  transform: scale(1.14);
+  outline: none;
+}
+
+.rb-star-picker__value {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #92400e;
+  font-variant-numeric: tabular-nums;
+}
+
+.cart-refresh-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 dialog.cart-modal > .cart-workspace-root,

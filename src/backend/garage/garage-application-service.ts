@@ -40,6 +40,7 @@ export interface RecommendedBrandRule {
   article: string;
   supplier: string;
   note: string;
+  stars: number;
 }
 
 function normalizeSupplierPriorities(value: unknown): SupplierPriorityId[] {
@@ -121,7 +122,11 @@ function normalizeRecommendedBrandRules(value: unknown): RecommendedBrandRule[] 
       throw new GarageValidationError("supplier is invalid");
     }
     const note = cleanWarningField(entry.note, 500, "note");
-    return { id, enabled, brand, keywords, article, supplier, note };
+    const rawStars = entry.stars === undefined ? 5 : entry.stars;
+    if (typeof rawStars !== "number" || !Number.isInteger(rawStars) || rawStars < 1 || rawStars > 5) {
+      throw new GarageValidationError("stars must be an integer from 1 to 5");
+    }
+    return { id, enabled, brand, keywords, article, supplier, note, stars: rawStars };
   });
 }
 

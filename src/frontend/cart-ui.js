@@ -324,6 +324,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
   cartRoot.className = "cart-workspace-root";
   cartRoot.innerHTML = `<header class="analogs-modal__header cart-workspace-header"><h2 id="cart-title">Корзина</h2>
     <div class="cart-header-actions"><button type="button" class="btn btn-light cart-clear-button" id="cart-clear" aria-label="Очистить вкладку «Все»" title="Очистить вкладку «Все»"><img src="/recycle-bin.png" alt="" aria-hidden="true"></button>
+      <button type="button" class="btn btn-light cart-refresh-button" id="cart-refresh" aria-label="Обновить корзину" title="Обновить цены, остатки и сроки в корзине"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.73"/><path d="M13.5 2.75v2.75h-2.75"/></svg></button>
       <button type="button" class="btn btn-light analogs-modal__close" id="cart-close" aria-label="Закрыть корзину">×</button></div></header>
     <div class="cart-tabs" id="cart-tabs" role="tablist" aria-label="Вкладки корзины"></div>
     <div class="cart-content" id="cart-tab-panel" role="tabpanel" aria-labelledby="cart-tab-all">
@@ -404,6 +405,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
   const refreshOverlay = cartRoot.querySelector("#cart-refresh-overlay");
   const checkoutButton = cartRoot.querySelector("#cart-checkout");
   const clearButton = cartRoot.querySelector("#cart-clear");
+  const refreshButton = cartRoot.querySelector("#cart-refresh");
   const clearCancel = clearDialog.querySelector("#cart-clear-cancel");
   const clearAccept = clearDialog.querySelector("#cart-clear-accept");
   const resolveChecked = resolveDialog.querySelector("#cart-resolve-checked");
@@ -517,6 +519,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     checkoutButton.textContent = checking ? "Оформляем…" : supplierView ? "Оформить заказ" : "Оформить заказы";
     if (!access.canOrder && orderDialog.open) orderDialog.close();
     clearButton.disabled = locked || !items.length || items.some((item) => pending.has(item.id));
+    if (refreshButton) refreshButton.disabled = locked;
     const clearLabel = `Очистить вкладку «${cartTabs.getName()}»`;
     clearButton.title = clearLabel;
     clearButton.setAttribute("aria-label", clearLabel);
@@ -650,6 +653,10 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
     } else {
       modal.close();
     }
+  });
+  refreshButton?.addEventListener("click", () => {
+    if (!getPricingAccess().canUseCart || busy || checking || cart?.testing) return;
+    void openAndRefreshCart({ resetTabs: false });
   });
   let cartTabInitialized = false;
   document.addEventListener("aggregator-cart-tab-active", (event) => {

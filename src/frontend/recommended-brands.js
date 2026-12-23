@@ -126,6 +126,82 @@ export function isOfferRecommended(offer, rulesOverride = null) {
   return matchRecommendedBrands(offer, rulesOverride).length > 0;
 }
 
+export function normalizeStars(value) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 5) return 5;
+  return n;
+}
+
+export function getBestRecommendedStars(matches) {
+  if (!Array.isArray(matches) || !matches.length) return 0;
+  let best = 0;
+  for (const rule of matches) {
+    const s = normalizeStars(rule?.stars);
+    if (s > best) best = s;
+  }
+  return best;
+}
+
+export function formatStarsText(stars) {
+  const n = normalizeStars(stars);
+  return `${"★".repeat(n)}${"☆".repeat(5 - n)}`;
+}
+
+function createStarRatingPicker({ initialStars = 5, onChange } = {}) {
+  let value = normalizeStars(initialStars);
+  const root = document.createElement("div");
+  root.className = "rb-star-picker";
+  root.setAttribute("role", "radiogroup");
+  root.setAttribute("aria-label", "Оценка бренда (от 1 до 5 звёзд)");
+
+  const buttons = [];
+  const label = document.createElement("span");
+  label.className = "rb-star-picker__value";
+
+  const sync = (hoverVal = 0) => {
+    const active = hoverVal || value;
+    for (let i = 0; i < buttons.length; i += 1) {
+      const n = i + 1;
+      const btn = buttons[i];
+      const filled = n <= active;
+      btn.classList.toggle("is-filled", filled);
+      btn.setAttribute("aria-checked", String(n === value));
+      btn.textContent = filled ? "★" : "☆";
+    }
+    label.textContent = `${value} из 5`;
+  };
+
+  for (let n = 1; n <= 5; n += 1) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rb-star-picker__btn";
+    btn.dataset.starValue = String(n);
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-label", `${n} из 5 звёзд`);
+    btn.title = `${n} из 5 звёзд`;
+    btn.addEventListener("mouseenter", () => sync(n));
+    btn.addEventListener("mouseleave", () => sync(0));
+    btn.addEventListener("click", () => {
+      value = n;
+      sync(0);
+      onChange?.(value);
+    });
+    buttons.push(btn);
+    root.append(btn);
+  }
+  root.append(label);
+  sync(0);
+
+  return {
+    el: root,
+    getValue: () => value,
+    setValue: (next) => {
+      value = normalizeStars(next);
+      sync(0);
+    },
+  };
+}
+
 function escapeAttr(value) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -160,9 +236,15 @@ export function renderBrandRecommendControlHtml(offer, matches, canEdit = false)
   if (!isRec && !canEdit) return "";
   const titleText = String(offer?.title || offer?.name || "").trim();
   const matchedIds = isRec ? matches.map((r) => r.id) : [];
+  const bestStars = isRec ? getBestRecommendedStars(matches) : 0;
   const tooltipSummary = isRec
-    ? matches.map((r) => [r.brand, r.keywords ? `(${r.keywords})` : "", r.note ? `— ${r.note}` : ""].filter(Boolean).join(" ")).join("; ")
-    : `Отметить бренд «${brand}» как рекомендуемый к закупке`;
+    ? matches.map((r) => [
+      `${normalizeStars(r.stars)}★`,
+      r.brand,
+      r.keywords ? `(${r.keywords})` : "",
+      r.note ? `— ${r.note}` : "",
+    ].filter(Boolean).join(" ")).join("; ")
+    : `Отметить бренд «${brand}» как рекомендуемый к покупке`;
   const payload = escapeAttr(JSON.stringify({
     brand,
     title: titleText,
@@ -170,7 +252,10 @@ export function renderBrandRecommendControlHtml(offer, matches, canEdit = false)
     canEdit: Boolean(canEdit),
   }));
   const cls = `offer-recommend-star${isRec ? " is-recommended" : ""}${canEdit ? " is-editable" : ""}`;
-  return `<button type="button" class="${cls}" data-recommend-payload="${payload}" title="${escapeAttr(tooltipSummary)}" aria-label="${escapeAttr(tooltipSummary)}" aria-pressed="${isRec}">${isRec ? STAR_FILLED_SVG : STAR_OUTLINE_SVG}</button>`;
+  const inner = isRec
+    ? `<span class="offer-recommend-star__rating" aria-hidden="true">${"★".repeat(bestStars)}</span>`
+    : STAR_OUTLINE_SVG;
+  return `<button type="button" class="${cls}" data-recommend-payload="${payload}" title="${escapeAttr(tooltipSummary)}" aria-label="${escapeAttr(tooltipSummary)}" aria-pressed="${isRec}">${inner}</button>`;
 }
 
 let activePopover = null;
@@ -235,20 +320,16 @@ function openRecommendPopover(anchor, payload) {
   pop.innerHTML = "";
   const head = document.createElement("div");
   head.className = "offer-recommend-popover__head";
-  const stars = document.createElement("span");
-  stars.className = "offer-recommend-popover__stars";
-  stars.textContent = "★★★★★";
-  stars.setAttribute("aria-hidden", "true");
   const title = document.createElement("strong");
   title.className = "offer-recommend-popover__title";
-  title.textContent = matchedRules.length ? "Рекомендуемый бренд" : "Отметить бренд к закупке";
+  title.textContent = matchedRules.length ? "Рекомендации к покупке" : "Отметить бренд к покупке";
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "offer-recommend-popover__close";
   closeBtn.textContent = "×";
   closeBtn.setAttribute("aria-label", "Закрыть");
   closeBtn.addEventListener("click", hideRecommendPopover);
-  head.append(stars, title, closeBtn);
+  head.append(title, closeBtn);
   pop.append(head);
 
   const statusEl = document.createElement("div");
@@ -265,7 +346,7 @@ function openRecommendPopover(anchor, payload) {
       info.className = "offer-recommend-popover__rule-info";
       const cond = document.createElement("div");
       cond.className = "offer-recommend-popover__rule-cond";
-      const parts = [rule.brand];
+      const parts = [formatStarsText(rule.stars), rule.brand];
       if (rule.keywords) parts.push(`Слова: ${rule.keywords}`);
       if (rule.article) parts.push(`Арт: ${rule.article}`);
       if (rule.supplier) parts.push(SUPPLIER_LABELS[rule.supplier] || rule.supplier);
@@ -311,6 +392,10 @@ function openRecommendPopover(anchor, payload) {
         <span>Бренд</span>
         <input type="text" data-rb-quick-brand maxlength="120" required>
       </label>
+      <div class="offer-recommend-popover__field">
+        <span>Оценка бренда (звёзды)</span>
+        <div data-rb-quick-stars></div>
+      </div>
       <label class="offer-recommend-popover__field">
         <span>Слова в названии (необязательно, через запятую)</span>
         <input type="text" data-rb-quick-keywords maxlength="300" placeholder="Например: сальники, манжеты">
@@ -325,6 +410,9 @@ function openRecommendPopover(anchor, payload) {
       </div>
     `;
     const brandInput = form.querySelector("[data-rb-quick-brand]");
+    const quickStarsHost = form.querySelector("[data-rb-quick-stars]");
+    const quickStarPicker = createStarRatingPicker({ initialStars: 5 });
+    quickStarsHost.append(quickStarPicker.el);
     const keywordsInput = form.querySelector("[data-rb-quick-keywords]");
     const chipsBox = form.querySelector("[data-rb-quick-chips]");
     const noteInput = form.querySelector("[data-rb-quick-note]");
@@ -373,6 +461,7 @@ function openRecommendPopover(anchor, payload) {
             article: "",
             supplier: "",
             note: noteInput.value.trim(),
+            stars: quickStarPicker.getValue(),
           },
         ];
         await saveRecommendedBrands(next);
@@ -481,7 +570,7 @@ export function mountRecommendedBrandsEditor(container) {
   container.innerHTML = `
     <div class="product-warnings-editor recommended-brands-editor">
       <p class="product-warnings-editor__hint">
-        Укажите приоритетные бренды к закупке (можно ограничить словами в названии, артикулом или поставщиком). Когда в проценке найдутся подходящие предложения, в конце полосы фильтров появится заметная вкладка «★★★★★ Рекомендуемые», а сами бренды выделятся в фильтре «Бренд». Слова разделяются запятой (ИЛИ) или плюсом (И), например: <code>сальники, манжеты</code>.
+        Укажите приоритетные бренды к покупке и их оценку от 1 до 5 звёзд (можно ограничить словами в названии, артикулом или поставщиком). Когда в проценке найдутся подходящие предложения, в конце полосы фильтров появится заметная вкладка «Рекомендации к покупке», а сами бренды выделятся в фильтре «Бренд». Слова разделяются запятой (ИЛИ) или плюсом (И), например: <code>сальники, манжеты</code>.
       </p>
       <div class="product-warnings-form">
         <div class="product-warnings-form__grid">
@@ -489,6 +578,10 @@ export function mountRecommendedBrandsEditor(container) {
           <label>Слова в названии (необязательно) <input type="text" data-rb-keywords placeholder="Например: сальники, манжеты" maxlength="300"></label>
           <label>Артикул (необязательно) <input type="text" data-rb-article placeholder="Точный артикул" maxlength="120"></label>
           <label>Поставщик <select data-rb-supplier>${supplierOptions}</select></label>
+        </div>
+        <div class="rb-stars-field">
+          <span class="rb-stars-field__label">Оценка бренда (звёзды)</span>
+          <div data-rb-stars-host></div>
         </div>
         <label class="product-warnings-form__message">
           Комментарий к рекомендации (необязательно)
@@ -515,6 +608,9 @@ export function mountRecommendedBrandsEditor(container) {
   const keywordsInput = container.querySelector("[data-rb-keywords]");
   const articleInput = container.querySelector("[data-rb-article]");
   const supplierSelect = container.querySelector("[data-rb-supplier]");
+  const starsHost = container.querySelector("[data-rb-stars-host]");
+  const starPicker = createStarRatingPicker({ initialStars: 5 });
+  starsHost.append(starPicker.el);
   const noteInput = container.querySelector("[data-rb-note]");
   const addBtn = container.querySelector("[data-rb-add]");
   const cancelBtn = container.querySelector("[data-rb-cancel]");
@@ -535,6 +631,7 @@ export function mountRecommendedBrandsEditor(container) {
     keywordsInput.value = "";
     articleInput.value = "";
     supplierSelect.value = "";
+    starPicker.setValue(5);
     noteInput.value = "";
     addBtn.textContent = "Добавить рекомендацию";
     cancelBtn.hidden = true;
@@ -548,6 +645,7 @@ export function mountRecommendedBrandsEditor(container) {
     keywordsInput.value = rule.keywords || "";
     articleInput.value = rule.article || "";
     supplierSelect.value = rule.supplier || "";
+    starPicker.setValue(rule.stars ?? 5);
     noteInput.value = rule.note || "";
     addBtn.textContent = "Сохранить изменения";
     cancelBtn.hidden = false;
@@ -568,8 +666,9 @@ export function mountRecommendedBrandsEditor(container) {
     }
     const hits = matchRecommendedBrands({ brand: b, title: t, article: "", supplier: "" }, draft);
     if (hits.length) {
+      const best = getBestRecommendedStars(hits);
       const notes = hits.map((h) => h.note || h.brand).join(" • ");
-      testResult.textContent = `Рекомендуется (★★★★★): ${notes}`;
+      testResult.textContent = `Рекомендуется (${formatStarsText(best)}): ${notes}`;
       testResult.className = "product-warnings-test__result is-recommended-hit";
     } else {
       testResult.textContent = "Не подходит под рекомендации";
@@ -621,7 +720,7 @@ export function mountRecommendedBrandsEditor(container) {
 
         const body = document.createElement("div");
         body.className = "product-warning-rule-row__body";
-        const condParts = [`★ ${rule.brand}`];
+        const condParts = [`${formatStarsText(rule.stars)} ${rule.brand}`];
         if (rule.keywords) condParts.push(`Название: ${rule.keywords}`);
         if (rule.article) condParts.push(`Артикул: ${rule.article}`);
         if (rule.supplier) condParts.push(`Поставщик: ${SUPPLIER_LABELS[rule.supplier] || rule.supplier}`);
@@ -716,6 +815,7 @@ export function mountRecommendedBrandsEditor(container) {
     const article = articleInput.value.trim();
     const supplier = supplierSelect.value;
     const note = noteInput.value.trim();
+    const stars = starPicker.getValue();
     if (!brand) {
       setStatus("Укажите бренд для рекомендации.", true);
       brandInput.focus();
@@ -724,9 +824,9 @@ export function mountRecommendedBrandsEditor(container) {
     const wasEditingId = editingId;
     const next = wasEditingId
       ? draft.map((item) => item.id === wasEditingId
-        ? { ...item, brand, keywords, article, supplier, note }
+        ? { ...item, brand, keywords, article, supplier, note, stars }
         : item)
-      : [...draft, { id: crypto.randomUUID(), enabled: true, brand, keywords, article, supplier, note }];
+      : [...draft, { id: crypto.randomUUID(), enabled: true, brand, keywords, article, supplier, note, stars }];
     resetForm();
     void persist(next, wasEditingId ? "Рекомендация обновлена." : "Рекомендация добавлена.");
   });

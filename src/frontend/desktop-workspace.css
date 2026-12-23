@@ -3539,12 +3539,30 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     color: #b91c1c;
   }
 
-  html.desktop-workspace .cart-workspace-root--pc .cart-clear-button {
+  html.desktop-workspace .cart-workspace-root--pc .cart-clear-button,
+  html.desktop-workspace .cart-workspace-root--pc .cart-refresh-button {
     height: 28px;
+    min-width: 28px;
     padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border: 1px solid var(--dg-border, #cfd8e3);
     border-radius: 5px;
     background: #fff;
+    color: var(--dg-ink, #1e293b);
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-refresh-button:hover:not(:disabled) {
+    border-color: var(--dg-primary, #1f7a4c);
+    background: #f0fdf4;
+    color: var(--dg-primary-dark, #166534);
+  }
+
+  html.desktop-workspace .cart-workspace-root--pc .cart-refresh-button:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 
   html.desktop-workspace .cart-workspace-root--pc .cart-tabs,

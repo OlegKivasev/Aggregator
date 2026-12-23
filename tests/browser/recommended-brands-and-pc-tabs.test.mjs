@@ -85,9 +85,11 @@ test("Recommended brands (settings + inline pricing star + pulsing 5-star tab + 
     const page = await context.newPage();
     page.on("pageerror", (err) => pageErrors.push(String(err)));
 
+    let cartFetchCount = 0;
     // Mock cart & order history endpoints so PC tabs render cleanly without live supplier creds
     await page.route("**/api/cart", async (route) => {
       if (route.request().method() === "GET") {
+        cartFetchCount += 1;
         await route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -118,15 +120,18 @@ test("Recommended brands (settings + inline pricing star + pulsing 5-star tab + 
     await page.click("#auth-login-button");
     await page.waitForSelector("#auth-screen[hidden]", { state: "attached", timeout: 10_000 });
 
-    // 1. Open Settings -> Recommended brands and add a rule for Covetta + "сальники, манжеты"
+    // 1. Open Settings -> Recommended brands and add a rule for Covetta + "сальники, манжеты" with 4 stars
     await page.click("#settings-toggle");
     await page.waitForSelector("#settings-drawer:not([hidden])");
     await page.click("#settings-tab-recommended-brands");
     await page.fill("[data-rb-brand]", "Covetta");
     await page.fill("[data-rb-keywords]", "сальники, манжеты");
-    await page.fill("[data-rb-note]", "Проверенные сальники — 5★");
+    await page.click('[data-rb-stars-host] [data-star-value="4"]');
+    await page.fill("[data-rb-note]", "Проверенные сальники — 4★");
     await page.click("[data-rb-add]");
     await page.waitForSelector(".recommended-brand-rule-row");
+    const ruleText = await page.textContent(".recommended-brand-rule-row");
+    assert.match(ruleText || "", /★★★★☆/);
 
     // Live tester check
     await page.fill("[data-rb-test-brand]", "Covetta");
@@ -146,16 +151,19 @@ test("Recommended brands (settings + inline pricing star + pulsing 5-star tab + 
     await page.click("#submit-button");
     await page.waitForSelector("#results-body tr.main-result-row", { timeout: 10_000 });
 
-    // Verify pulsing 5-star tab is visible at the end of #results-delivery-tabs with count (1)
+    // Verify pulsing tab is visible at the end of #results-delivery-tabs with label "Рекомендации к покупке (1)" and no stars inside the tab
     const recTab = page.locator('#results-delivery-tabs [data-delivery-window="recommended"]');
     await recTab.waitFor({ state: "visible" });
     const recTabText = await recTab.textContent();
-    assert.match(recTabText || "", /★★★★★/);
-    assert.match(recTabText || "", /Рекомендуем к закупке \(1\)/);
+    assert.ok(!(recTabText || "").includes("★"), `Tab label should not contain stars, got: ${recTabText}`);
+    assert.match(recTabText || "", /Рекомендации к покупке \(1\)/);
 
-    // Verify Covetta is highlighted in the Brand filter sidebar
+    // Verify Covetta shows 4 stars in table and in Brand filter
+    const covettaRating = await page.locator('#results-body tr.main-result-row', { hasText: "Covetta" }).locator(".offer-recommend-star__rating").textContent();
+    assert.equal(covettaRating, "★★★★");
     const recBrandFilter = page.locator('[data-filter-values="brand"] .filters-sidebar__value--recommended[data-filter-value="COVETTA"], [data-filter-values="brand"] .filters-sidebar__value--recommended[data-filter-value="Covetta"]').first();
     await recBrandFilter.waitFor({ state: "visible" });
+    assert.match((await recBrandFilter.textContent()) || "", /★★★★/);
 
     // Click the pulsing recommendation tab -> only Covetta row is shown
     await recTab.click();
@@ -169,14 +177,17 @@ test("Recommended brands (settings + inline pricing star + pulsing 5-star tab + 
     const cortecoStar = page.locator('#results-body tr.main-result-row', { hasText: "Corteco" }).locator(".offer-recommend-star");
     await cortecoStar.click();
     await page.waitForSelector(".offer-recommend-popover:not([hidden])");
-    // Click suggested keyword chip "+ манжета" and submit
+    // Pick 3 stars in quick popover, click suggested keyword chip "+ манжета" and submit
+    await page.click('[data-rb-quick-stars] [data-star-value="3"]');
     const chip = page.locator(".offer-recommend-popover__chip", { hasText: "манжета" }).first();
     if (await chip.count()) await chip.click();
     await page.click("[data-rb-quick-submit]");
     await page.waitForFunction(() => {
       const btn = document.querySelector('#results-delivery-tabs [data-delivery-window="recommended"]');
-      return btn && !btn.hidden && (btn.textContent || "").includes("(2)");
+      return btn && !btn.hidden && (btn.textContent || "").includes("Рекомендации к покупке (2)");
     });
+    const cortecoRating = await page.locator('#results-body tr.main-result-row', { hasText: "Corteco" }).locator(".offer-recommend-star__rating").textContent();
+    assert.equal(cortecoRating, "★★★");
 
     // Both Covetta and Corteco should now be highlighted in the Brand filter
     assert.equal(await page.locator('[data-filter-values="brand"] .filters-sidebar__value--recommended').count(), 2);
@@ -205,6 +216,14 @@ test("Recommended brands (settings + inline pricing star + pulsing 5-star tab + 
     const cartDialogOpen = await page.evaluate(() => Boolean(document.getElementById("cart-modal")?.open));
     assert.equal(cartDialogOpen, false, "Cart must open as a PC tab, not a modal dialog");
     assert.equal(await page.locator("#cart-function .cart-workspace-root--pc").count(), 1);
+
+    // Verify #cart-refresh button is placed between #cart-clear and #cart-close and refreshes cart on click
+    const actionIds = await page.evaluate(() => [...document.querySelectorAll("#cart-function .cart-header-actions > button")].map((b) => b.id));
+    assert.deepEqual(actionIds, ["cart-clear", "cart-refresh", "cart-close"]);
+    const fetchesBefore = cartFetchCount;
+    await page.click("#cart-refresh");
+    await page.waitForFunction(() => !document.getElementById("cart-refresh")?.disabled);
+    assert.ok(cartFetchCount > fetchesBefore, "Clicking #cart-refresh must trigger GET /api/cart");
 
     // Close Cart PC tab via its × button
     await page.click("#cart-close");
@@ -239,10 +258,17 @@ test("Recommended brands (settings + inline pricing star + pulsing 5-star tab + 
     });
     assert.equal(badRes.status(), 400, "Empty brand must be rejected with 400");
 
+    const badStarsRes = await page.request.put(`${origin}/api/ui-preferences/recommended-brands`, {
+      data: { rules: [{ id: "bad-2", enabled: true, brand: "Covetta", keywords: "", article: "", supplier: "", note: "", stars: 6 }] },
+    });
+    assert.equal(badStarsRes.status(), 400, "Stars outside 1..5 must be rejected with 400");
+
     const getRes = await page.request.get(`${origin}/api/ui-preferences/recommended-brands`);
     assert.equal(getRes.status(), 200);
     const getBody = await getRes.json();
     assert.equal(getBody.rules.length, 2);
+    assert.equal(getBody.rules[0].stars, 4);
+    assert.equal(getBody.rules[1].stars, 3);
 
     // Non-admin user can GET recommended brands (200) but cannot PUT (403)
     const worker = auth.createUser({ fio: "Механик Тестовый", password: "worker-pass-123", permissions: ["markup"] });

@@ -53,6 +53,7 @@ import {
 } from "./product-warnings.js";
 import {
   bindDelegatedRecommendControls,
+  getBestRecommendedStars,
   getRecommendedBrands,
   isOfferRecommended,
   loadRecommendedBrands,
@@ -529,14 +530,22 @@ const renderFilterValues = (visibleExactResults, filteredResults) => {
     }
 
     const values = [...new Set(candidateResults.map((result) => getFilterValue(result, column)))].sort(resultCollator.compare);
-    const recommendedBrandValues = column === "brand"
-      ? new Set(candidateResults.filter((result) => isOfferRecommended(result)).map((result) => getFilterValue(result, "brand")))
-      : null;
+    const recommendedBrandStars = column === "brand" ? new Map() : null;
+    if (recommendedBrandStars) {
+      for (const result of candidateResults) {
+        const matches = matchRecommendedBrands(result);
+        if (!matches.length) continue;
+        const key = getFilterValue(result, "brand");
+        const stars = getBestRecommendedStars(matches);
+        if (stars > (recommendedBrandStars.get(key) ?? 0)) recommendedBrandStars.set(key, stars);
+      }
+    }
     section.hidden = !isFilterColumnVisible(column) || values.length === 0;
     container.replaceChildren(...values.map((value) => {
       const button = document.createElement("button");
       const selected = getSelectedFilterValues(column).has(value);
-      const isRec = Boolean(recommendedBrandValues?.has(value));
+      const recStars = recommendedBrandStars?.get(value) ?? 0;
+      const isRec = recStars > 0;
       button.type = "button";
       button.className = isRec ? "filters-sidebar__value filters-sidebar__value--recommended" : "filters-sidebar__value";
       button.dataset.filterColumn = column;
@@ -546,9 +555,9 @@ const renderFilterValues = (visibleExactResults, filteredResults) => {
         const star = document.createElement("span");
         star.className = "filters-sidebar__rec-star";
         star.setAttribute("aria-hidden", "true");
-        star.textContent = "★";
-        button.title = "Рекомендуемый бренд к закупке";
-        button.append(star, document.createTextNode(value));
+        star.textContent = `${"★".repeat(recStars)}`;
+        button.title = `Рекомендуемый бренд к покупке (${recStars} из 5)`;
+        button.append(document.createTextNode(value), star);
       } else {
         button.textContent = value;
       }
@@ -639,14 +648,22 @@ const renderAnalogFilterValues = (visibleResults, filteredResults) => {
     }
 
     const values = [...new Set(candidateResults.map((result) => getFilterValue(result, column)))].sort(resultCollator.compare);
-    const recommendedBrandValues = column === "brand"
-      ? new Set(candidateResults.filter((result) => isOfferRecommended(result)).map((result) => getFilterValue(result, "brand")))
-      : null;
+    const recommendedBrandStars = column === "brand" ? new Map() : null;
+    if (recommendedBrandStars) {
+      for (const result of candidateResults) {
+        const matches = matchRecommendedBrands(result);
+        if (!matches.length) continue;
+        const key = getFilterValue(result, "brand");
+        const stars = getBestRecommendedStars(matches);
+        if (stars > (recommendedBrandStars.get(key) ?? 0)) recommendedBrandStars.set(key, stars);
+      }
+    }
     section.hidden = values.length === 0;
     container.replaceChildren(...values.map((value) => {
       const button = document.createElement("button");
       const selected = getSelectedAnalogFilterValues(column).has(value);
-      const isRec = Boolean(recommendedBrandValues?.has(value));
+      const recStars = recommendedBrandStars?.get(value) ?? 0;
+      const isRec = recStars > 0;
       button.type = "button";
       button.className = isRec ? "filters-sidebar__value filters-sidebar__value--recommended" : "filters-sidebar__value";
       button.dataset.analogFilterColumn = column;
@@ -656,9 +673,9 @@ const renderAnalogFilterValues = (visibleResults, filteredResults) => {
         const star = document.createElement("span");
         star.className = "filters-sidebar__rec-star";
         star.setAttribute("aria-hidden", "true");
-        star.textContent = "★";
-        button.title = "Рекомендуемый бренд к закупке";
-        button.append(star, document.createTextNode(value));
+        star.textContent = `${"★".repeat(recStars)}`;
+        button.title = `Рекомендуемый бренд к покупке (${recStars} из 5)`;
+        button.append(document.createTextNode(value), star);
       } else {
         button.textContent = value;
       }
@@ -1368,7 +1385,7 @@ const syncOfferTabs = (buttons, items, lookup, selected, select) => {
     for (const item of items) if (isOfferRecommended(item)) recCount += 1;
     recommended.hidden = recCount === 0;
     const labelEl = recommended.querySelector(".offer-recommended-label");
-    if (labelEl) labelEl.textContent = recCount > 0 ? `Рекомендуем к закупке (${recCount})` : "Рекомендуем к закупке";
+    if (labelEl) labelEl.textContent = recCount > 0 ? `Рекомендации к покупке (${recCount})` : "Рекомендации к покупке";
   }
   const current = buttons.find((button) => button.dataset.deliveryWindow === selected);
   if (current.hidden) select("all");
