@@ -569,6 +569,43 @@ export function createSupplierOrderTab({
   openBuyerLink.type = "button";
   const newWorkOrderBadge = node("span", "+ Будет создан новый заказ-наряд", "dg-so-new-wo-note");
   newWorkOrderBadge.hidden = true;
+
+  const isWorkOrderLinked = () =>
+    Boolean((model.customerOrderId && model.customerOrderKind === "workOrder") || (model.newWorkOrder && !model.customerOrderId));
+
+  const performerSelect = document.createElement("select");
+  performerSelect.className = "dg-select";
+  performerSelect.disabled = !model.editable;
+  performerSelect.setAttribute("aria-label", "Ответственный механик");
+  const performerField = docField("Ответственный механик", performerSelect);
+  let performersLoaded = false;
+
+  const syncPerformerField = () => {
+    const needed = isWorkOrderLinked();
+    performerField.hidden = !needed;
+    performerSelect.classList.toggle("dg-required-empty", needed && model.editable && !model.performerId);
+    if (needed && !performersLoaded) {
+      performersLoaded = true;
+      void fetch("/api/repairs/performers", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const items = Array.isArray(data?.items) ? data.items : [];
+          if (!performerSelect.isConnected) return;
+          performerSelect.replaceChildren(new Option("Выберите механика…", ""));
+          for (const p of items) performerSelect.append(new Option(p.name, p.id));
+          performerSelect.value = model.performerId || "";
+          performerSelect.classList.toggle("dg-required-empty", isWorkOrderLinked() && model.editable && !model.performerId);
+        })
+        .catch(() => { performersLoaded = false; });
+    }
+  };
+  performerSelect.replaceChildren(new Option("Выберите механика…", ""));
+  performerSelect.onchange = () => {
+    model.performerId = performerSelect.value || "";
+    syncPerformerField();
+    markDirty();
+  };
+
   const syncBuyerLink = () => {
     openBuyerLink.hidden = !model.customerOrderId;
     openBuyerLink.textContent = model.customerOrderKind === "workOrder"
@@ -576,6 +613,11 @@ export function createSupplierOrderTab({
       : "Открыть заказ покупателя";
     newWorkOrderBadge.hidden = !model.newWorkOrder;
     buyerPicker.wrap.classList.toggle("is-new-work-order", Boolean(model.newWorkOrder));
+    if (!isWorkOrderLinked()) {
+      model.performerId = "";
+      performerSelect.value = "";
+    }
+    syncPerformerField();
   };
   openBuyerLink.onclick = () => {
     if (!model.customerOrderId) return;
@@ -624,6 +666,7 @@ export function createSupplierOrderTab({
     docField("Поставщик", partyPicker.wrap),
     docField("Договор", contractPicker.wrap),
     docField("Заказ покупателя", buyerWrap),
+    performerField,
     docField("Комментарий", commentInput),
   );
 
@@ -1670,6 +1713,12 @@ export function createSupplierOrderTab({
         return;
       }
     }
+    if (post && isWorkOrderLinked() && !model.performerId) {
+      syncPerformerField();
+      setFeedback("Выберите ответственного механика для заказ-наряда перед проведением.", "error");
+      performerSelect.focus();
+      return;
+    }
     saving = true;
     syncActionButtons();
     const creatingNewWorkOrder = Boolean(model.newWorkOrder && !model.customerOrderId);
@@ -1692,6 +1741,7 @@ export function createSupplierOrderTab({
           contractId: model.contractId,
           customerOrderId: model.customerOrderId,
           ...(creatingNewWorkOrder ? { newWorkOrder: model.newWorkOrder } : {}),
+          ...(model.performerId && isWorkOrderLinked() ? { performerId: model.performerId } : {}),
           organizationId: model.organizationId,
           warehouseId: model.warehouseId,
           incomingNumber: model.incomingNumber,

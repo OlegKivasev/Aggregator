@@ -111,6 +111,33 @@ function createSplitOrderUuid() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+let cachedImportPerformers = null;
+let importPerformersPromise = null;
+
+async function loadImportPerformersOnce(signal) {
+  if (cachedImportPerformers) return cachedImportPerformers;
+  if (!importPerformersPromise) {
+    importPerformersPromise = fetch("/api/repairs/performers", { cache: "no-store", signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (items.length > 0) cachedImportPerformers = items;
+        return items;
+      })
+      .catch(() => [])
+      .finally(() => {
+        if (!cachedImportPerformers) importPerformersPromise = null;
+      });
+  }
+  return importPerformersPromise;
+}
+
+function importOrderNeedsMechanic(ord) {
+  if (!ord) return false;
+  if (ord.newWorkOrder && !ord.customerOrderId) return true;
+  return Boolean(ord.customerOrderId && ord.customerOrderKind === "workOrder");
+}
+
 // ============================================================================
 // 1. "Выполнить проверку" (1C АС_ПроверитьЗаказПоставщику)
 // ============================================================================
@@ -1458,8 +1485,10 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     }
     const ord = preparedOrders[previewOrderIndex];
     ord.customerOrderId = ord.customerOrderId || "";
+    ord.customerOrderKind = ord.customerOrderKind || "";
     ord.customerOrderLabel = ord.customerOrderLabel || "";
     ord.newWorkOrder = ord.newWorkOrder || null;
+    ord.performerId = ord.performerId || "";
     ord.organizationId = ord.organizationId || "";
     ord.organization = ord.organization || "";
     ord.warehouseId = ord.warehouseId || "";
@@ -1545,6 +1574,37 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     const customerOrderWrap = node("div", undefined, "dg-so-buyer-field");
     const importNewWoNote = node("span", "+ Будет создан новый заказ-наряд автоматически", "dg-so-new-wo-note");
     importNewWoNote.hidden = !ord.newWorkOrder;
+
+    const performerSelect = document.createElement("select");
+    performerSelect.className = "dg-select";
+    performerSelect.setAttribute("aria-label", "Ответственный механик");
+    const populatePerformerOptions = (items) => {
+      performerSelect.replaceChildren(new Option("Выберите механика…", ""));
+      for (const p of items) {
+        performerSelect.append(new Option(p.name, p.id));
+      }
+      performerSelect.value = ord.performerId || "";
+      syncPerformerField();
+    };
+    const performerFieldRow = makeFieldRow("Ответственный механик", performerSelect, "dg-field--span2");
+    const syncPerformerField = () => {
+      const needed = importOrderNeedsMechanic(ord);
+      performerFieldRow.hidden = !needed;
+      performerSelect.classList.toggle("dg-required-empty", needed && !ord.performerId);
+    };
+    performerSelect.onchange = () => {
+      ord.performerId = performerSelect.value || "";
+      syncPerformerField();
+    };
+    populatePerformerOptions(cachedImportPerformers || []);
+    const ensurePerformersLoaded = () => {
+      if (cachedImportPerformers) return;
+      void loadImportPerformersOnce().then((items) => {
+        if (performerSelect.isConnected) populatePerformerOptions(items);
+      });
+    };
+    if (importOrderNeedsMechanic(ord)) ensurePerformersLoaded();
+
     const customerOrderPicker = createImportLookupPicker({
       field: "supplierOrderId",
       valueId: ord.customerOrderId || ord.newWorkOrder?.partyId || "",
@@ -1555,13 +1615,22 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       onPick: ({ id, name, orderKind, contractId }) => {
         if (orderKind === "newWorkOrder" && id) {
           ord.customerOrderId = "";
+          ord.customerOrderKind = "newWorkOrder";
           ord.newWorkOrder = { partyId: id, contractId: contractId || "" };
           ord.customerOrderLabel = name;
         } else {
           ord.customerOrderId = id;
+          ord.customerOrderKind = id ? (orderKind || "customerOrder") : "";
           ord.newWorkOrder = null;
           ord.customerOrderLabel = name;
         }
+        if (!importOrderNeedsMechanic(ord)) {
+          ord.performerId = "";
+          performerSelect.value = "";
+        } else {
+          ensurePerformersLoaded();
+        }
+        syncPerformerField();
         importNewWoNote.hidden = !ord.newWorkOrder;
         customerOrderPicker.el.classList.toggle("is-new-work-order", Boolean(ord.newWorkOrder));
       },
@@ -1614,6 +1683,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       title: "Заказ покупателя и итог",
       fields: [
         makeFieldRow("Заказ покупателя", customerOrderWrap, "dg-field--span2"),
+        performerFieldRow,
         makeFieldRow("Сводка", summaryStatsEl, "dg-field--span2"),
       ],
     });
@@ -1998,8 +2068,10 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         number: "",
         sourceOrderNumber: `${baseNum || "Заказ"}${splitSuffix}`,
         customerOrderId: "",
+        customerOrderKind: "",
         customerOrderLabel: "",
         newWorkOrder: null,
+        performerId: "",
         items: movedItems,
       };
       const newIdx = previewOrderIndex + 1;
@@ -2384,6 +2456,23 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
 
   async function runCommit() {
     if (!preparedOrders.length) return;
+    const missingIdx = preparedOrders.findIndex((o) => importOrderNeedsMechanic(o) && !o.performerId);
+    if (missingIdx >= 0) {
+      const missingOrd = preparedOrders[missingIdx];
+      if (previewOrderIndex !== missingIdx) {
+        previewOrderIndex = missingIdx;
+        previewRowSearch = "";
+        renderPreviewStep();
+      }
+      const ordTitle = missingOrd.sourceOrderNumber || missingOrd.number || `№${missingIdx + 1}`;
+      setBanner(`Выберите ответственного механика для заказ-наряда (заказ «${ordTitle}») перед проведением.`, "error");
+      const perfEl = body.querySelector('select[aria-label="Ответственный механик"]');
+      if (perfEl) {
+        perfEl.classList.add("dg-required-empty");
+        perfEl.focus();
+      }
+      return;
+    }
     pendingAbort?.abort();
     const ctrl = pendingAbort = new AbortController();
     primaryBtn.disabled = backBtn.disabled = true;
@@ -2398,6 +2487,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
           counterpartyId: ord.counterpartyId,
           customerOrderId: ord.customerOrderId || "",
           ...(ord.newWorkOrder && !ord.customerOrderId ? { newWorkOrder: ord.newWorkOrder } : {}),
+          ...(ord.performerId && importOrderNeedsMechanic(ord) ? { performerId: ord.performerId } : {}),
           ...(ord.organizationId ? { organizationId: ord.organizationId } : {}),
           ...(ord.warehouseId ? { warehouseId: ord.warehouseId } : {}),
           items: (ord.items || []).map((it) => ({
