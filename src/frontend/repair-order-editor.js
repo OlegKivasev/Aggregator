@@ -8,7 +8,7 @@ import {
   formatShortFio,
   readSharedClipboard,
   writeSharedClipboard,
-} from "./onec-ui-kit.js?v=dg-kit-19";
+} from "./onec-ui-kit.js?v=dg-kit-20";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });

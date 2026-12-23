@@ -1,4 +1,4 @@
-import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-17";
+import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-20";
 
 const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
 const STRETCH_PREFIX = "autoservice.repairOrderColumnStretch.v1";
@@ -76,21 +76,44 @@ export function saveRepairOrderColumnWidths(widths) {
   }
 }
 
-export function attachRepairOrderColumnResizers(table, columns) {
+const DEFAULT_RO_COL_WIDTHS = {
+  batchCheck: 36,
+  line: 44,
+  name: 280,
+  article: 120,
+  quantity: 74,
+  price: 88,
+  stock: 80,
+  incoming: 112,
+  returnDays: 84,
+  discount: 78,
+  doNotWriteOff: 78,
+  doNotAccount: 78,
+  tax: 80,
+  total: 96,
+  performer: 150,
+  seller: 130,
+  actions: 52,
+};
+
+export function attachRepairOrderColumnResizers(table, columns, { globalWidths = null } = {}) {
   if (!table || !Array.isArray(columns) || !columns.length) return;
   if (typeof window === "undefined") return;
 
   const saved = loadRepairOrderColumnWidths();
   const colgroup = document.createElement("colgroup");
   const colElements = new Map();
-  let hasSavedForTable = false;
 
   for (const col of columns) {
     const colEl = document.createElement("col");
     colEl.dataset.colKey = col.key;
-    if (saved[col.key]) {
-      colEl.style.width = `${saved[col.key]}px`;
-      hasSavedForTable = true;
+    const explicitW = saved[col.key]
+      || (globalWidths && Number.isFinite(Number(globalWidths[col.key])) ? Math.round(Number(globalWidths[col.key])) : 0)
+      || (Number.isFinite(Number(col.width)) ? Math.round(Number(col.width)) : 0)
+      || DEFAULT_RO_COL_WIDTHS[col.key]
+      || 0;
+    if (explicitW >= 32) {
+      colEl.style.width = `${explicitW}px`;
     }
     colgroup.append(colEl);
     colElements.set(col.key, colEl);
@@ -100,7 +123,7 @@ export function attachRepairOrderColumnResizers(table, columns) {
   if (existingColgroup) existingColgroup.replaceWith(colgroup);
   else table.prepend(colgroup);
 
-  table.classList.toggle("has-custom-col-widths", hasSavedForTable);
+  table.classList.add("has-custom-col-widths");
 
   const headerCells = [...table.querySelectorAll(":scope > thead > tr > th")];
   let lastResizeAt = 0;
@@ -113,7 +136,7 @@ export function attachRepairOrderColumnResizers(table, columns) {
     const handle = document.createElement("span");
     handle.className = "ro-col-resizer";
     handle.setAttribute("aria-hidden", "true");
-    handle.title = "Потяните, чтобы изменить ширину столбца (ПКМ по заголовку — точная настройка)";
+    handle.title = "Потяните, чтобы изменить ширину столбца";
     handle.dataset.colResizer = col.key;
 
     handle.addEventListener("pointerdown", (event) => {

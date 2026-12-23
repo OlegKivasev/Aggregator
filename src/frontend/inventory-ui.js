@@ -15,7 +15,7 @@ import {
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-15";
+} from "./onec-ui-kit.js?v=dg-kit-20";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";

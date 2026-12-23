@@ -11,7 +11,11 @@ import { createCopyValueButton, createRepairHistoryDialog } from "./customer-his
 import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-18";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
-import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-2";
+import {
+  attachRepairOrderColumnResizers,
+  loadRepairOrderColumnWidths,
+  saveRepairOrderColumnWidths,
+} from "./repair-order-column-widths.js?v=ro-col-3";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   node as dgNode,
@@ -23,6 +27,7 @@ import {
   dgConfirmDialog,
   createContextMenu,
   openColumnOrderDialog,
+  getCachedGlobalFormLayout,
   createTableSectionTabs,
   createTableToolbar,
   createTableActionButton,
@@ -36,7 +41,7 @@ import {
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-19";
+} from "./onec-ui-kit.js?v=dg-kit-20";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -213,7 +218,11 @@ function lines(columns, rows, title, prependFragment = null, renderRow = null) {
       tr.append(cell);
     }
   }
-  attachRepairOrderColumnResizers(table, columns);
+  const mergedGlobalWidths = {
+    ...(getCachedGlobalFormLayout("autoservice.roWorkCols.v1")?.widths || {}),
+    ...(getCachedGlobalFormLayout("autoservice.roGoodsCols.v1")?.widths || {}),
+  };
+  attachRepairOrderColumnResizers(table, columns, { globalWidths: mergedGlobalWidths });
   return table;
 }
 
@@ -338,47 +347,77 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const raw = JSON.parse(localStorage.getItem(`${prefix}.${uid}`) || "null");
       if (raw && Array.isArray(raw.order)) return { order: raw.order, hidden: Array.isArray(raw.hidden) ? raw.hidden : [] };
     } catch { /* ignore */ }
+    const globalDef = getCachedGlobalFormLayout(prefix);
+    if (globalDef) {
+      return {
+        order: Array.isArray(globalDef.order) ? globalDef.order : [],
+        hidden: Array.isArray(globalDef.hidden) ? globalDef.hidden : [],
+      };
+    }
     return { order: [], hidden: [] };
   };
   const saveRoColPrefs = (prefix, prefs) => {
     try {
       const uid = window.aggregatorAuthState?.user?.id || "default";
-      localStorage.setItem(`${prefix}.${uid}`, JSON.stringify(prefs));
+      if (!prefs) localStorage.removeItem(`${prefix}.${uid}`);
+      else localStorage.setItem(`${prefix}.${uid}`, JSON.stringify(prefs));
     } catch { /* ignore */ }
   };
-  const applyRoColPrefs = (columns, prefix, lockedKeys = ["line", "name", "quantity", "price", "total", "actions"]) => {
+  const applyRoColPrefs = (columns, prefix) => {
     const prefs = loadRoColPrefs(prefix);
     if (!prefs.order.length && !prefs.hidden.length) return columns;
-    const locked = new Set(lockedKeys);
-    const hiddenSet = new Set(prefs.hidden.filter((k) => !locked.has(k)));
+    const internalOnly = new Set(["actions", "batchCheck"]);
+    const hiddenSet = new Set(prefs.hidden.filter((k) => !internalOnly.has(k)));
     const byKey = new Map(columns.map((c) => [c.key, c]));
     const ordered = [];
     for (const k of prefs.order) {
       const c = byKey.get(k);
-      if (c && (locked.has(k) || !hiddenSet.has(k))) {
+      if (c && (internalOnly.has(k) || !hiddenSet.has(k))) {
         ordered.push(c);
         byKey.delete(k);
       }
     }
     for (const c of columns) {
-      if (byKey.has(c.key) && (locked.has(c.key) || !hiddenSet.has(c.key))) ordered.push(c);
+      if (byKey.has(c.key) && (internalOnly.has(c.key) || !hiddenSet.has(c.key))) ordered.push(c);
     }
-    return ordered;
+    const visibleDataCols = ordered.filter((c) => !internalOnly.has(c.key));
+    return visibleDataCols.length ? ordered : columns;
   };
-  const openRoColsDialog = (allColumns, prefix, title, lockedKeys, onDone) => {
-    const configurable = allColumns.filter((c) => c.key !== "actions" && c.label);
+  let activeGoodsColsOpener = null;
+  let activeWorksColsOpener = null;
+  const openRoColsDialog = (allColumns, prefix, title, _lockedKeys, onDone) => {
+    const configurable = allColumns.filter((c) => c.key !== "actions" && c.key !== "batchCheck" && c.label);
     const prefs = loadRoColPrefs(prefix);
-    const locked = new Set(lockedKeys);
+    const globalDef = getCachedGlobalFormLayout(prefix);
+    const personalWidths = loadRepairOrderColumnWidths();
+    const mergedWidths = { ...(globalDef?.widths || {}), ...personalWidths };
     const byKey = new Map(configurable.map((c) => [c.key, c]));
     const order = [...prefs.order.filter((k) => byKey.has(k))];
     for (const c of configurable) if (!order.includes(c.key)) order.push(c.key);
     openColumnOrderDialog({
-      title,
-      items: order.map((k) => ({ id: k, name: byKey.get(k).label, locked: locked.has(k) })),
-      defaultItems: configurable.map((c) => ({ id: c.key, name: c.label, locked: locked.has(c.key) })),
+      title: `Изменить форму — ${title}`,
+      formKey: prefix,
+      items: order.map((k) => ({ id: k, name: byKey.get(k).label, width: byKey.get(k).width })),
+      defaultItems: configurable.map((c) => ({ id: c.key, name: c.label, width: c.width })),
       hiddenIds: prefs.hidden,
-      onApply: (next) => {
-        saveRoColPrefs(prefix, next);
+      widths: mergedWidths,
+      onApply: (next, { scope = "self" } = {}) => {
+        if (scope === "all") {
+          saveRoColPrefs(prefix, null);
+        } else {
+          saveRoColPrefs(prefix, { order: next.order, hidden: next.hidden });
+        }
+        const nextWidths = { ...loadRepairOrderColumnWidths() };
+        for (const c of configurable) {
+          if (scope === "all") {
+            delete nextWidths[c.key];
+          } else if (next.widths && next.widths[c.key]) {
+            nextWidths[c.key] = next.widths[c.key];
+          } else {
+            delete nextWidths[c.key];
+          }
+        }
+        saveRepairOrderColumnWidths(nextWidths);
         onDone?.();
       },
     });
@@ -1036,6 +1075,41 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       right.append(saveDraftsBtn);
     }
 
+    const docMoreItems = [{
+      label: "Изменить форму (Товары)",
+      icon: ICONS.columns,
+      onClick: () => activeGoodsColsOpener?.(),
+    }];
+    if (view.documentType !== "order") {
+      docMoreItems.push({
+        label: "Изменить форму (Работы)",
+        icon: ICONS.columns,
+        onClick: () => activeWorksColsOpener?.(),
+      });
+    }
+    const docMoreBtn = createMoreMenuButton({
+      title: "Ещё команды формы",
+      onRefresh: () => {
+        if (ed?.isDirty?.()) {
+          void dgConfirmDialog({
+            title: "Обновить документ из 1С?",
+            text: "Несохранённые изменения будут потеряны. Продолжить?",
+            confirmLabel: "Обновить",
+          }).then((ok) => {
+            if (!ok) return;
+            ed.resetChanges();
+            if (useDirectLoad(view)) void loadDirectOrder(view);
+            else void load(view);
+          });
+          return;
+        }
+        if (useDirectLoad(view)) void loadDirectOrder(view);
+        else void load(view);
+      },
+      items: docMoreItems,
+    });
+    right.append(docMoreBtn);
+
     const closeBtn = dgNode("button", "×", "dg-btn dg-btn--ghost dg-btn--icon-only dg-ro-close-btn");
     closeBtn.type = "button";
     closeBtn.title = "Закрыть вкладку документа";
@@ -1450,7 +1524,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (typeof onColsClick === "function") {
       const moreBtn = createMoreMenuButton({
         items: [{
-          label: "Порядок и видимость колонок",
+          label: "Изменить форму",
           icon: ICONS.columns,
           onClick: onColsClick,
         }],
@@ -1864,8 +1938,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const lockedGoodsCols = ["line", "name", "quantity", "price", "total"]
       .filter((k) => k === "line" || k === "name" || showGoodsCol(k));
     const orderedGoodsCols = pcMode
-      ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY, lockedGoodsCols)
+      ? applyRoColPrefs(allColumns, RO_GOODS_COLS_KEY)
       : allColumns;
+    activeGoodsColsOpener = () => openRoColsDialog(allColumns, RO_GOODS_COLS_KEY, "Товары", [], () => paintBody(view));
     const columns = batchCheckCol ? [batchCheckCol, ...orderedGoodsCols] : orderedGoodsCols;
 
     const indexedAllGoods = data.goods.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1), _fullIndex: fullIndex }, fullIndex }));
@@ -1987,7 +2062,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         onPasteClick() { editor?.startPaste("goods"); },
         onDeleteClick() { editor?.deleteSelectedCommitted("goods", data.goods); },
         onColsClick() {
-          openRoColsDialog(allColumns, RO_GOODS_COLS_KEY, "Колонки таблицы «Товары»", lockedGoodsCols.filter((k) => k !== "actions"), () => paintBody(view));
+          activeGoodsColsOpener?.();
         },
       })
       : buildPanelToolbar({
@@ -2157,8 +2232,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }] : []),
     ];
     const columns = pcMode
-      ? applyRoColPrefs(allColumns, RO_WORK_COLS_KEY, ["line", "name", "price", "total"])
+      ? applyRoColPrefs(allColumns, RO_WORK_COLS_KEY)
       : allColumns;
+    activeWorksColsOpener = () => openRoColsDialog(allColumns, RO_WORK_COLS_KEY, "Работы", [], () => paintBody(view));
 
     const indexedAllWork = workRows.map((row, fullIndex) => ({ row: { ...row, lineNumber: row.lineNumber || (fullIndex + 1) }, fullIndex }));
     const performers = summarizePerformers(workRows);
@@ -2311,7 +2387,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         onPasteClick() { editor?.startPaste("work"); },
         onDeleteClick() { editor?.deleteSelectedCommitted("work", workRows); },
         onColsClick() {
-          openRoColsDialog(allColumns, RO_WORK_COLS_KEY, "Колонки таблицы «Работы»", ["line", "name", "price", "total"], () => paintBody(view));
+          activeWorksColsOpener?.();
         },
       })
       : buildPanelToolbar({

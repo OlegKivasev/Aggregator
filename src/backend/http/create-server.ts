@@ -158,6 +158,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/ui-preferences/theme") return "admin";
   if (isMutation && (
     pathname === "/api/ui-preferences/markup"
+    || pathname === "/api/ui-preferences/form-layouts"
     || pathname === "/api/ui-preferences/supplier-priorities"
     || pathname === "/api/ui-preferences/product-warnings"
     || pathname === "/api/applicability/api-key"
@@ -827,6 +828,21 @@ export function createAggregatorServer({
         serveJson(response, 200, application.deleteApplicabilityProxy(proxyMatch[1]));
       } catch (error) { serveApplicabilityError(response, error, reportError); }
       return;
+    }
+
+    if (url.pathname === "/api/ui-preferences/form-layouts") {
+      try {
+        if (request.method === "GET") {
+          serveJson(response, 200, { layouts: garage.getFormLayouts() });
+          return;
+        }
+        if (request.method === "PUT") {
+          const payload = garagePayload(await readJsonBody(request));
+          const layouts = garage.setFormLayout(payload.formKey, payload.layout ?? null);
+          serveJson(response, 200, { layouts });
+          return;
+        }
+      } catch (error) { serveGarageError(response, error, reportError, "form-layouts"); return; }
     }
 
     if (url.pathname === "/api/ui-preferences/table-column-widths") {

@@ -1188,38 +1188,8 @@ export function attachTableColumnWidthControls({
     applyWidthAndStretchMap(storedW, storedS);
   };
 
-  thead.addEventListener("contextmenu", (event) => {
-    const th = event.target.closest("th");
-    if (!th || !thead.contains(th)) return;
-    const key = findThKey(th);
-    const col = colByKey.get(key);
-    if (!col) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const label = col.label || col.key;
-    const menu = getSharedColWidthMenu();
-    menu.open(event, [
-      {
-        label: `Ширина столбца «${label}»…`,
-        icon: ICONS.columns,
-        run: () => openWidthsFor(key),
-      },
-      {
-        label: "Настроить ширину всех столбцов…",
-        icon: ICONS.settings,
-        run: () => openWidthsFor(""),
-      },
-      { divider: true },
-      {
-        label: `Сбросить ширину «${label}»`,
-        run: () => resetColumnWidth(key),
-      },
-      {
-        label: "Сбросить ширину всех столбцов",
-        run: () => resetAllWidths(),
-      },
-    ]);
-  });
+  // Widths and column visibility/order are configured via the unified "Изменить форму" dialog
+  // (no separate header contextmenu).
 }
 
 /**
@@ -1786,16 +1756,77 @@ export function createUiKitSelect({
   };
 }
 
-// --- Unified 1C Column Order & Visibility Dialog ("Порядок колонок") ---
+// --- Global Admin-Default Form Layouts (order, visibility, widths) ---
+let globalFormLayoutsCache = null;
+let globalFormLayoutsPromise = null;
+
+export function getCachedGlobalFormLayout(formKey) {
+  if (!formKey || !globalFormLayoutsCache) return null;
+  return globalFormLayoutsCache[formKey] || null;
+}
+
+export async function loadGlobalFormLayoutsOnce() {
+  if (globalFormLayoutsCache) return globalFormLayoutsCache;
+  if (!globalFormLayoutsPromise) {
+    globalFormLayoutsPromise = fetch("/api/ui-preferences/form-layouts", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && data.layouts && typeof data.layouts === "object") {
+          globalFormLayoutsCache = data.layouts;
+          document.dispatchEvent(new CustomEvent("aggregator-form-layouts-loaded", { detail: globalFormLayoutsCache }));
+        }
+        return globalFormLayoutsCache || {};
+      })
+      .catch(() => globalFormLayoutsCache || {})
+      .finally(() => {
+        if (!globalFormLayoutsCache) globalFormLayoutsPromise = null;
+      });
+  }
+  return globalFormLayoutsPromise;
+}
+
+export async function saveGlobalFormLayout(formKey, layout) {
+  const res = await fetch("/api/ui-preferences/form-layouts", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ formKey, layout }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.message || "Не удалось сохранить настройки формы по умолчанию.");
+  if (data && data.layouts && typeof data.layouts === "object") {
+    globalFormLayoutsCache = data.layouts;
+    document.dispatchEvent(new CustomEvent("aggregator-form-layouts-loaded", { detail: globalFormLayoutsCache }));
+  }
+  return globalFormLayoutsCache?.[formKey] || null;
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("aggregator-auth-ready", () => {
+    globalFormLayoutsCache = null;
+    globalFormLayoutsPromise = null;
+    void loadGlobalFormLayoutsOnce();
+  });
+}
+
+function canSaveGlobalFormLayout() {
+  const auth = typeof window !== "undefined" ? window.aggregatorAuthState : null;
+  if (!auth?.enabled) return true;
+  return Boolean(auth.user?.isAdmin);
+}
+
+// --- Unified 1C Form Settings Dialog ("Изменить форму": order, visibility of ANY column, widths, personal & global defaults) ---
 export function openColumnOrderDialog({
-  title = "Порядок колонок",
+  title = "Изменить форму",
+  formKey = "",
   items,
   defaultItems,
   hiddenIds = [],
   defaultHiddenIds = [],
-  searchPlaceholder = "Поиск колонки…",
-  lockedTag = "Базовая",
+  widths = {},
+  defaultWidths = {},
+  searchPlaceholder = "Поиск поля…",
   onApply,
+  onSaveForAll,
 }) {
   const dialog = node("dialog", undefined, "dg-confirm-dialog dg-col-order-dialog");
   const head = node("header", undefined, "dg-confirm-dialog__head");
@@ -1806,6 +1837,7 @@ export function openColumnOrderDialog({
 
   let working = items.map(it => ({ ...it }));
   const hiddenSet = new Set(hiddenIds);
+  let workingWidths = { ...(widths || {}) };
   let selectedId = working[0]?.id || "";
   let searchVal = "";
 
@@ -1829,6 +1861,14 @@ export function openColumnOrderDialog({
   searchEl.oninput = () => { searchVal = searchEl.value; renderList(); };
   tools.append(upBtn, downBtn, sortAscBtn, sortDescBtn, searchEl);
 
+  const hintEl = node("div", "", "dg-col-order-hint");
+  hintEl.hidden = true;
+  const setHint = (msg, isError = false) => {
+    hintEl.textContent = msg || "";
+    hintEl.classList.toggle("is-error", Boolean(isError));
+    hintEl.hidden = !msg;
+  };
+
   const listWrap = node("div", undefined, "dg-col-order-list");
   const renderList = () => {
     const q = searchVal.trim().toLocaleLowerCase("ru-RU");
@@ -1843,16 +1883,51 @@ export function openColumnOrderDialog({
       };
       const chk = document.createElement("input");
       chk.type = "checkbox";
-      chk.checked = Boolean(it.locked) || !hiddenSet.has(it.id);
-      chk.disabled = Boolean(it.locked);
+      chk.checked = !hiddenSet.has(it.id);
       chk.setAttribute("aria-label", `Показывать колонку ${it.name}`);
       chk.onchange = () => {
-        if (it.locked) return;
-        if (chk.checked) hiddenSet.delete(it.id);
-        else hiddenSet.add(it.id);
+        if (chk.checked) {
+          hiddenSet.delete(it.id);
+          setHint("");
+        } else {
+          const visibleAfter = working.filter((col) => col.id !== it.id && !hiddenSet.has(col.id)).length;
+          if (visibleAfter < 1) {
+            chk.checked = true;
+            setHint("Должна остаться хотя бы одна видимая колонка.", true);
+            return;
+          }
+          hiddenSet.add(it.id);
+          setHint("");
+        }
       };
-      row.append(chk, node("span", it.name, "dg-col-order-item__name"));
-      if (it.locked && lockedTag) row.append(node("span", lockedTag, "dg-col-order-item__tag"));
+
+      const widthWrap = node("label", undefined, "dg-col-order-item__width-wrap");
+      const widthInput = document.createElement("input");
+      widthInput.type = "number";
+      widthInput.min = "40";
+      widthInput.max = "900";
+      widthInput.step = "2";
+      widthInput.className = "dg-col-order-item__width";
+      const currentW = workingWidths[it.id];
+      widthInput.value = Number.isFinite(Number(currentW)) && Number(currentW) > 0 ? String(Math.round(Number(currentW))) : "";
+      const defW = defaultWidths?.[it.id] || it.width || "";
+      widthInput.placeholder = defW ? String(defW) : "Авто";
+      widthInput.title = `Ширина столбца «${it.name}» в пикселях (оставьте пустым для значения по умолчанию)`;
+      widthInput.setAttribute("aria-label", `Ширина столбца ${it.name}, px`);
+      widthInput.oninput = () => {
+        const raw = widthInput.value.trim();
+        if (!raw) {
+          delete workingWidths[it.id];
+          return;
+        }
+        const num = Math.round(Number(raw));
+        if (Number.isFinite(num) && num >= 40 && num <= 900) {
+          workingWidths[it.id] = num;
+        }
+      };
+      widthWrap.append(widthInput, node("span", "px", "dg-col-order-item__unit"));
+
+      row.append(chk, node("span", it.name, "dg-col-order-item__name"), widthWrap);
       frag.append(row);
     }
     listWrap.replaceChildren(frag);
@@ -1875,36 +1950,89 @@ export function openColumnOrderDialog({
   sortAscBtn.onclick = () => { working.sort((a, b) => a.name.localeCompare(b.name, "ru")); renderList(); };
   sortDescBtn.onclick = () => { working.sort((a, b) => b.name.localeCompare(a.name, "ru")); renderList(); };
 
+  const buildPayload = () => {
+    const cleanWidths = {};
+    for (const [k, v] of Object.entries(workingWidths)) {
+      const n = Math.round(Number(v));
+      if (Number.isFinite(n) && n >= 40 && n <= 900) cleanWidths[k] = n;
+    }
+    return { order: working.map(it => it.id), hidden: [...hiddenSet], widths: cleanWidths };
+  };
+
   const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-col-order-footer");
   const resetBtn = node("button", "По умолчанию", "dg-btn dg-btn--ghost");
   resetBtn.type = "button";
   resetBtn.onclick = () => {
-    working = (defaultItems || items).map(it => ({ ...it }));
-    hiddenSet.clear();
-    for (const id of defaultHiddenIds) hiddenSet.add(id);
+    const globalDef = formKey ? getCachedGlobalFormLayout(formKey) : null;
+    const isAdmin = canSaveGlobalFormLayout();
+    const baseItems = (defaultItems || items).map(it => ({ ...it }));
+    if (!isAdmin && globalDef?.order?.length) {
+      const byId = new Map(baseItems.map((it) => [it.id, it]));
+      working = [];
+      for (const id of globalDef.order) {
+        if (byId.has(id)) { working.push(byId.get(id)); byId.delete(id); }
+      }
+      for (const it of baseItems) if (byId.has(it.id)) working.push(it);
+      hiddenSet.clear();
+      for (const id of globalDef.hidden || []) hiddenSet.add(id);
+      workingWidths = { ...(globalDef.widths || {}) };
+    } else {
+      working = baseItems;
+      hiddenSet.clear();
+      for (const id of defaultHiddenIds) hiddenSet.add(id);
+      workingWidths = {};
+    }
     selectedId = working[0]?.id || "";
+    setHint("");
     renderList();
   };
-  const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
-  cancelBtn.type = "button";
-  const okBtn = node("button", "ОК", "dg-btn dg-btn--primary");
-  okBtn.type = "button";
 
   const finish = () => {
     if (dialog.open) dialog.close();
     dialog.remove();
   };
+
+  const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
+  cancelBtn.type = "button";
+  const showAdminGlobal = Boolean(formKey) && canSaveGlobalFormLayout();
+
+  let saveAllBtn = null;
+  if (showAdminGlobal) {
+    saveAllBtn = node("button", "Для всех (по умолчанию)", "dg-btn dg-btn--outline");
+    saveAllBtn.type = "button";
+    saveAllBtn.title = "Сохранить этот порядок, видимость и ширину столбцов как настройку по умолчанию для всех пользователей";
+    saveAllBtn.onclick = async () => {
+      const next = buildPayload();
+      saveAllBtn.disabled = true;
+      okBtn.disabled = true;
+      setHint("Сохраняем настройки по умолчанию для всех пользователей…");
+      try {
+        await saveGlobalFormLayout(formKey, next);
+        if (typeof onSaveForAll === "function") onSaveForAll(next);
+        else onApply?.(next, { scope: "all" });
+        finish();
+      } catch (err) {
+        saveAllBtn.disabled = false;
+        okBtn.disabled = false;
+        setHint(err?.message || "Не удалось сохранить настройки для всех.", true);
+      }
+    };
+  }
+
+  const okBtn = node("button", showAdminGlobal ? "Сохранить для себя" : "ОК", "dg-btn dg-btn--primary");
+  okBtn.type = "button";
   okBtn.onclick = () => {
-    onApply?.({ order: working.map(it => it.id), hidden: [...hiddenSet] });
+    onApply?.(buildPayload(), { scope: "self" });
     finish();
   };
+
   closeBtn.onclick = finish;
   cancelBtn.onclick = finish;
   dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
   dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
 
-  actions.append(resetBtn, cancelBtn, okBtn);
-  dialog.append(head, tools, listWrap, actions);
+  actions.append(resetBtn, ...(saveAllBtn ? [saveAllBtn] : []), cancelBtn, okBtn);
+  dialog.append(head, tools, hintEl, listWrap, actions);
   document.body.append(dialog);
   renderList();
   dialog.showModal();

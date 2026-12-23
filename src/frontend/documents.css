@@ -2339,7 +2339,44 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   box-shadow: inset 2px 0 0 #0284c7;
 }
 .dg-col-order-dialog {
-  width: min(460px, calc(100vw - 24px));
+  width: min(560px, calc(100vw - 24px));
+}
+.dg-col-order-hint {
+  margin: 0 16px 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 12px;
+}
+.dg-col-order-hint.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.dg-col-order-item__width-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.dg-col-order-item__width {
+  width: 68px;
+  padding: 2px 6px;
+  border: 1px solid var(--dg-rule, #cbd5e1);
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  background: #fff;
+  color: var(--dg-ink);
+}
+.dg-col-order-item__unit {
+  font-size: 11px;
+  color: var(--dg-ink-secondary, #64748b);
+}
+.dg-col-order-footer {
+  flex-wrap: wrap;
 }
 .dg-col-order-tools {
   display: flex;

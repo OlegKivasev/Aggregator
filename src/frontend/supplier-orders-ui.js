@@ -31,7 +31,7 @@ import {
   createCollapsibleFilterRail,
   acquireDocumentLock,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-15";
+} from "./onec-ui-kit.js?v=dg-kit-20";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

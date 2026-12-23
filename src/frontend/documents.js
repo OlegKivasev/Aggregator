@@ -3,7 +3,7 @@ import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v
 import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
-import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-2";
+import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-3";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
@@ -23,7 +23,7 @@ import {
   triggerPcCellEdit,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-19";
+} from "./onec-ui-kit.js?v=dg-kit-20";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -1499,7 +1499,6 @@ export function createOrder(workOrder, onCreated) {
       }
       updateExtraSummary();
     });
-    requestAnimationFrame(() => partyPicker.querySelector("input")?.focus());
     return;
   }
 

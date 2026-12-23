@@ -9,6 +9,7 @@ const maxCommentLength = 1_000;
 const offerLifetimeMs = 5 * 60_000;
 const tableWidthPreferenceKey = "table-column-widths-v1";
 const tablePreferenceKey = "table-column-settings-v2";
+const formLayoutsPreferenceKey = "ui-form-layouts-v1";
 const markupRulesPreferenceKey = "customer-markup-rules-v1";
 const siteThemePreferenceKey = "site-theme-settings-v1";
 const supplierPrioritiesPreferenceKey = "supplier-priorities-v1";
@@ -406,6 +407,68 @@ export class GarageApplicationService {
     await Promise.all(workers);
     if (signal.aborted) throw signal.reason;
     return { vehicle: this.getVehicle(id), matched };
+  }
+
+  getFormLayouts(): Record<string, { order: string[]; hidden: string[]; widths: Record<string, number> }> {
+    const savedValue = this.repository.getUiPreference(formLayoutsPreferenceKey);
+    if (savedValue === null) return {};
+    try {
+      const parsed: unknown = JSON.parse(savedValue);
+      if (!isRecord(parsed)) return {};
+      const out: Record<string, { order: string[]; hidden: string[]; widths: Record<string, number> }> = {};
+      for (const [formKey, raw] of Object.entries(parsed)) {
+        if (!/^[a-zA-Z0-9._-]{1,80}$/.test(formKey) || !isRecord(raw)) continue;
+        const order = Array.isArray(raw.order)
+          ? raw.order.filter((k): k is string => typeof k === "string" && k.length > 0 && k.length <= 64).slice(0, 60)
+          : [];
+        const hidden = Array.isArray(raw.hidden)
+          ? raw.hidden.filter((k): k is string => typeof k === "string" && k.length > 0 && k.length <= 64).slice(0, 60)
+          : [];
+        const widths: Record<string, number> = {};
+        if (isRecord(raw.widths)) {
+          for (const [k, v] of Object.entries(raw.widths)) {
+            const n = Math.round(Number(v));
+            if (typeof k === "string" && k.length > 0 && k.length <= 64 && Number.isFinite(n) && n >= 36 && n <= 1200) {
+              widths[k] = n;
+            }
+          }
+        }
+        out[formKey] = { order, hidden, widths };
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  setFormLayout(formKey: unknown, layout: unknown): Record<string, { order: string[]; hidden: string[]; widths: Record<string, number> }> {
+    if (typeof formKey !== "string" || !/^[a-zA-Z0-9._-]{1,80}$/.test(formKey)) {
+      throw new GarageValidationError("invalid formKey");
+    }
+    const current = this.getFormLayouts();
+    if (layout === null) {
+      delete current[formKey];
+    } else {
+      if (!isRecord(layout)) throw new GarageValidationError("invalid form layout");
+      const order = Array.isArray(layout.order)
+        ? [...new Set(layout.order.filter((k): k is string => typeof k === "string" && k.length > 0 && k.length <= 64))].slice(0, 60)
+        : [];
+      const hidden = Array.isArray(layout.hidden)
+        ? [...new Set(layout.hidden.filter((k): k is string => typeof k === "string" && k.length > 0 && k.length <= 64))].slice(0, 60)
+        : [];
+      const widths: Record<string, number> = {};
+      if (isRecord(layout.widths)) {
+        for (const [k, v] of Object.entries(layout.widths)) {
+          const n = Math.round(Number(v));
+          if (typeof k === "string" && k.length > 0 && k.length <= 64 && Number.isFinite(n) && n >= 36 && n <= 1200) {
+            widths[k] = n;
+          }
+        }
+      }
+      current[formKey] = { order, hidden, widths };
+    }
+    this.repository.setUiPreference(formLayoutsPreferenceKey, JSON.stringify(current));
+    return current;
   }
 
   getTablePreferences(): { widths: TableWidthPreferences; alignments: TableAlignmentPreferences } {

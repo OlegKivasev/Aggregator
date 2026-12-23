@@ -31,7 +31,7 @@ import {
   positionFloatingDropdown,
   attachPcListKeyboardNav,
   copyText,
-} from "./onec-ui-kit.js?v=dg-kit-15";
+} from "./onec-ui-kit.js?v=dg-kit-20";
 import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
 import {
   createInlineBrandCreator,
