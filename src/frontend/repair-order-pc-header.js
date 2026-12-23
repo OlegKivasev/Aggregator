@@ -13,7 +13,7 @@ import {
   createVatModeDropdown,
   createUiKitSelect,
   createDocHeaderGroup,
-} from "./onec-ui-kit.js?v=dg-kit-24";
+} from "./onec-ui-kit.js?v=dg-kit-25";
 
 const STATUS_TARGETS = ["В работе", "Готов к проверке", "Готов к отправке", "Обратить внимание"];
 const COMPLETE_SUCCESS_VAL = "__complete_success__";

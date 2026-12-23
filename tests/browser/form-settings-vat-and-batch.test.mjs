@@ -571,9 +571,9 @@ test("form settings (conditional temp preview & hiding), 1C VAT columns/per-row 
     assert.equal(r1Vat22.tax, "2 398,00");
     assert.equal(r1Vat22.total, "13 298,00");
 
-    // Double-click % НДС cell -> pick 10% -> live recalc: 10 900,00 | 10% | 1 090,00 | 11 990,00
+    // Single-click % НДС cell -> pick 10% -> live recalc: 10 900,00 | 10% | 1 090,00 | 11 990,00
     const vatRateCell1 = row1.locator('td[data-dg-edit-cell="vatRate"]');
-    await vatRateCell1.dblclick();
+    await vatRateCell1.click();
     const vatDrop = page.locator(".dg-ro-vat-rate-menu");
     await vatDrop.waitFor({ state: "visible" });
     if (screenshotDir) {
@@ -665,23 +665,394 @@ test("form settings (conditional temp preview & hiding), 1C VAT columns/per-row 
     assert.equal(sentUpdates[0].price, 8500, "must persist resolved price to 1C");
 
     // --- 5. Mobile (390x844) smoke check ---
-    await page.evaluate(() => {
-      localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0");
-      sessionStorage.clear();
+    assert.deepEqual(pageErrors, [], `Uncaught JS errors: ${pageErrors.join("; ")}`);
+    await context.close();
+
+    const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const mobilePage = await mobileContext.newPage();
+    mobilePage.setDefaultTimeout(10000);
+    const mobileErrors = [];
+    mobilePage.on("pageerror", (err) => mobileErrors.push(err.message));
+    await mobilePage.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url === "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" && process.env.REPAIRS_BOOTSTRAP_CSS_PATH) {
+        return route.fulfill({ contentType: "text/css", body: await readFile(process.env.REPAIRS_BOOTSTRAP_CSS_PATH) });
+      }
+      return url.startsWith(origin) ? route.continue() : route.abort();
     });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(origin);
-    await page.waitForFunction(() => window.aggregatorAuthState?.ready === true);
-    await page.locator("#repairs-function-tab").waitFor({ state: "visible" });
-    await page.locator("#repairs-function-tab").click();
-    await page.locator("#repairs-rows .repair-order-link").first().waitFor({ state: "visible", timeout: 12000 });
-    await page.locator("#repairs-rows .repair-order-link").first().click();
-    await page.locator("#repair-order-goods table.repair-order-table").waitFor({ state: "visible", timeout: 12000 });
-    const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await mobileContext.request.post(`${origin}/api/auth/login`, {
+      data: { fio: "Администратор", password: "admin-pass-123" },
+    });
+    await mobilePage.goto(origin);
+    await mobilePage.waitForFunction(() => window.aggregatorAuthState?.ready === true);
+    await mobilePage.locator("#repairs-function-tab").waitFor({ state: "visible" });
+    await mobilePage.locator("#repairs-function-tab").click();
+    await mobilePage.locator("#repairs-rows .repair-order-link").first().waitFor({ state: "visible", timeout: 12000 });
+    await mobilePage.locator("#repairs-rows .repair-order-link").first().click();
+    await mobilePage.locator("#repair-order-goods table.repair-order-table").waitFor({ state: "visible", timeout: 12000 });
+    const mobileOverflow = await mobilePage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(mobileOverflow <= 1, `mobile horizontal overflow: ${mobileOverflow}`);
     if (screenshotDir) {
-      await page.screenshot({ path: join(screenshotDir, "05-mobile-order.png") });
+      await mobilePage.screenshot({ path: join(screenshotDir, "05-mobile-order.png") });
     }
+    assert.deepEqual(mobileErrors, [], `Uncaught mobile JS errors: ${mobileErrors.join("; ")}`);
+    await mobileContext.close();
+  } finally {
+    stopWorker = true;
+    if (browser) await browser.close();
+    server.closeAllConnections?.();
+    await new Promise((done) => server.close(done));
+    if (previousPath === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previousPath;
+    if (previousSecret === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previousSecret;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy 1C extension fallback: single-click % НДС, batch setVatRate, and priceType search", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "aggregator-vat-price-fallback-"));
+  const previousPath = process.env.GARAGE_DB_PATH;
+  const previousSecret = process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = integrationSecret;
+
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", "admin-pass-123");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+
+  let browser;
+  let stopWorker = false;
+  let workerLoop;
+  let fallbackVatRequests = 0;
+  let fallbackPriceTypeRequests = 0;
+
+  try {
+    await new Promise((res, rej) => {
+      server.once("error", rej);
+      server.listen(0, "127.0.0.1", res);
+    });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const secretHeaders = { Authorization: `Bearer ${integrationSecret}`, "Content-Type": "application/json" };
+
+    assert.equal((await fetch(`${origin}/api/integration/1c/repairs/statuses`, {
+      method: "PUT",
+      headers: secretHeaders,
+      body: JSON.stringify({ statuses: ["В работе"] }),
+    })).status, 200);
+
+    const docId = randomUUID();
+    const prod1Id = randomUUID();
+    const perf1Id = randomUUID();
+    const vat22Id = randomUUID();
+    const vat10Id = randomUUID();
+    const vat5Id = randomUUID();
+    const priceTypePurchaseId = randomUUID();
+    const priceTypeRetailId = randomUUID();
+
+    const vatRatesCatalog = [
+      { id: vat22Id, name: "22%", rate: 22, calc: false, exempt: false },
+      { id: vat10Id, name: "10%", rate: 10, calc: false, exempt: false },
+      { id: vat5Id, name: "5%", rate: 5, calc: false, exempt: false },
+    ];
+    const priceTypesCatalog = [
+      { id: priceTypePurchaseId, name: "Закупочная цена" },
+      { id: priceTypeRetailId, name: "Розничная цена" },
+    ];
+
+    const cardState = {
+      documentId: docId,
+      number: "НФНФ-002077",
+      date: "2026-12-23T11:00:00",
+      counterpartyName: "ООО БРИЗ",
+      vehicleName: "",
+      status: "В работе",
+      responsibleFio: "Мусин Максим Владимирович",
+      goodsReadiness: { totalPositions: 1, availablePositions: 1 },
+      paymentStatus: "payment_required",
+      amountDue: 13298,
+      total: 13298,
+    };
+    assert.equal((await fetch(`${origin}/api/integration/1c/repairs`, {
+      method: "POST",
+      headers: secretHeaders,
+      body: JSON.stringify(cardState),
+    })).status, 200);
+
+    const adminLoginRes = await fetch(`${origin}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Администратор", password: "admin-pass-123" }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const adminCookie = adminLoginRes.headers.get("set-cookie").split(";")[0];
+
+    const { token } = await (await fetch(`${origin}/api/nomenclature/connection`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: "{}",
+    })).json();
+    const workerHeaders = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    // Simulates OLDER 1C extension: no details.vatRates, no row.vatRateId/vatRateName
+    const legacyDetailsSnapshot = () => ({
+      customer: "ООО БРИЗ",
+      contract: "Основной договор",
+      mileage: 45100,
+      vin: "XTA219000L0123456",
+      keySlot: 2,
+      cashPayment: false,
+      isLegalEntity: true,
+      vat: true,
+      vatIncluded: false,
+      vatRate: 22,
+      total: 13298,
+      cashTotal: 13298,
+      cardTotal: 13298,
+      paidAmount: 0,
+      discountAmount: 0,
+      discountPercent: 0,
+      header: {
+        organization: "БРИЗ ООО",
+        warehouse: "Основной склад",
+        kind: "Основной",
+        posted: true,
+        certificateCount: 0,
+        certificateAmount: 0,
+      },
+      goods: [
+        {
+          rowId: randomUUID(),
+          lineNumber: 1,
+          productId: prod1Id,
+          name: "Шрус наружный 2108 | Hofer",
+          article: "HF-2108",
+          quantity: 1,
+          price: 10900,
+          tax: 2398,
+          rate: 22,
+          total: 13298,
+          discountPercent: 0,
+          discountAmount: 0,
+          stock: 3,
+          original: 0,
+          replacement: 0,
+          returnDays: null,
+          seller: "Иванов Сергей",
+          performerId: perf1Id,
+          performer: "Мусин Максим Владимирович",
+          addedAt: "2026-12-23T11:05:00",
+          noWriteOff: false,
+          noAccounting: false,
+        },
+      ],
+      work: [],
+    });
+
+    workerLoop = (async () => {
+      const refreshPoll = (async () => {
+        while (!stopWorker) {
+          try {
+            const res = await fetch(`${origin}/api/integration/1c/repairs/refresh/requests?waitSeconds=1`, { headers: secretHeaders });
+            if (!res.ok) continue;
+            const { request: job } = await res.json();
+            if (!job) continue;
+            await fetch(`${origin}/api/integration/1c/repairs/refresh/results`, {
+              method: "POST",
+              headers: secretHeaders,
+              body: JSON.stringify({
+                requestId: job.id,
+                leaseId: job.leaseId,
+                status: "success",
+                repairs: [cardState],
+                removedDocumentIds: [],
+                ...(job.includeDetails ? { details: legacyDetailsSnapshot() } : {}),
+              }),
+            });
+          } catch {
+            if (stopWorker) break;
+          }
+        }
+      })();
+      const stockPoll = (async () => {
+        while (!stopWorker) {
+          try {
+            const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?stock=46&waitSeconds=1`, { headers: workerHeaders });
+            if (!res.ok) continue;
+            const { request: job } = await res.json();
+            if (!job) continue;
+            const oe = job.options?.orderEdit;
+            if (oe?.action === "openOrders") {
+              await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+                method: "POST",
+                headers: workerHeaders,
+                body: JSON.stringify({
+                  requestId: job.id,
+                  leaseId: job.leaseId,
+                  status: "completed",
+                  products: [],
+                  hasMore: false,
+                  orderEdit: { view: "openOrders", items: [], hasMore: false, totalCount: 0 },
+                }),
+              });
+            } else if (oe?.action === "getOrder") {
+              await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+                method: "POST",
+                headers: workerHeaders,
+                body: JSON.stringify({
+                  requestId: job.id,
+                  leaseId: job.leaseId,
+                  status: "completed",
+                  products: [],
+                  hasMore: false,
+                  orderEdit: {
+                    view: "getOrder",
+                    found: true,
+                    documentType: "workOrder",
+                    card: cardState,
+                    details: legacyDetailsSnapshot(),
+                    drafts: [],
+                  },
+                }),
+              });
+            } else if (oe?.action === "listPerformers") {
+              await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+                method: "POST",
+                headers: workerHeaders,
+                body: JSON.stringify({
+                  requestId: job.id,
+                  leaseId: job.leaseId,
+                  status: "completed",
+                  products: [],
+                  hasMore: false,
+                  orderEdit: { view: "listPerformers", items: [{ id: perf1Id, name: "Мусин Максим Владимирович" }] },
+                }),
+              });
+            } else if (oe?.action === "headerOptions") {
+              // Simulates OLDER 1C extension rejecting priceTypeId (stock-results status: "error")
+              await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+                method: "POST",
+                headers: workerHeaders,
+                body: JSON.stringify({
+                  requestId: job.id,
+                  leaseId: job.leaseId,
+                  status: "error",
+                  products: [],
+                  hasMore: false,
+                }),
+              });
+            } else if (oe?.action === "documents" && oe?.operation === "list") {
+              fallbackVatRequests += 1;
+              await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+                method: "POST",
+                headers: workerHeaders,
+                body: JSON.stringify({
+                  requestId: job.id,
+                  leaseId: job.leaseId,
+                  status: "completed",
+                  products: [],
+                  hasMore: false,
+                  orderEdit: {
+                    view: "documents",
+                    operation: "list",
+                    hasMore: false,
+                    items: [],
+                    defaults: {
+                      warehouseId: "",
+                      warehouse: "",
+                      organizationId: "",
+                      organization: "",
+                      vatRates: vatRatesCatalog,
+                    },
+                  },
+                }),
+              });
+            } else if (!oe && job.query === "__ac_price_types_probe__") {
+              fallbackPriceTypeRequests += 1;
+              await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+                method: "POST",
+                headers: workerHeaders,
+                body: JSON.stringify({
+                  requestId: job.id,
+                  leaseId: job.leaseId,
+                  status: "completed",
+                  products: [],
+                  hasMore: false,
+                  totalCount: 0,
+                  priceTypes: priceTypesCatalog,
+                }),
+              });
+            }
+          } catch {
+            if (stopWorker) break;
+          }
+        }
+      })();
+      await Promise.all([refreshPoll, stockPoll]);
+    })();
+
+    browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url === "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" && process.env.REPAIRS_BOOTSTRAP_CSS_PATH) {
+        return route.fulfill({ contentType: "text/css", body: await readFile(process.env.REPAIRS_BOOTSTRAP_CSS_PATH) });
+      }
+      return url.startsWith(origin) ? route.continue() : route.abort();
+    });
+
+    await context.request.post(`${origin}/api/auth/login`, {
+      data: { fio: "Администратор", password: "admin-pass-123" },
+    });
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "1"));
+    await page.goto(origin);
+    await page.waitForFunction(() => window.aggregatorAuthState?.ready === true);
+
+    await page.locator('#dw-sections-nav [data-dw-section-id="works"]').click();
+    await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:repairs"]').click();
+    const pcRow = page.locator(`#repairs-pc-mount tbody tr.dg-row[data-repair-document-id="${docId}"]`);
+    await pcRow.waitFor({ state: "visible" });
+    await pcRow.dblclick();
+    await page.locator("#repair-order-goods table.repair-order-table").waitFor({ state: "visible" });
+
+    // 1. Single-click % НДС loads VAT rates via fallback and lets user pick 10%
+    const row1 = page.locator("#repair-order-goods tr.order-committed-row").first();
+    await row1.locator('td[data-dg-edit-cell="vatRate"]').click();
+    const vatDrop = page.locator(".dg-ro-vat-rate-menu");
+    await vatDrop.waitFor({ state: "visible" });
+    const opt10 = vatDrop.locator('button[role="option"]', { hasText: /^10%$/ });
+    await opt10.waitFor({ state: "visible" });
+    await opt10.click();
+    assert.ok(fallbackVatRequests >= 1, "must load VAT rates via /api/purchasing/documents fallback");
+    assert.equal((await row1.locator('td[data-dg-edit-cell="vatRate"]').innerText()).trim(), "10%");
+
+    // 2. Batch bar "Изменить" STILL shows "Установить ставку НДС" and applies 5%
+    await page.locator('#repair-order-goods [data-order-batch-toggle="goods"]').click();
+    const batchBar = page.locator("#repair-order-goods .dg-batch-bar");
+    await batchBar.waitFor({ state: "visible" });
+    await batchBar.locator('.dg-batch-bar__action-select button[role="combobox"]').click();
+    const setVatOpt = page.locator('.dg-select-menu button[role="option"]', { hasText: "Установить ставку НДС" });
+    await setVatOpt.waitFor({ state: "visible" });
+    await setVatOpt.click();
+    await batchBar.locator('button[data-dg-batch-vat-select="goods"]').click();
+    await page.locator('.dg-select-menu button[role="option"]', { hasText: /^5%$/ }).click();
+    await batchBar.getByRole("button", { name: "Выполнить" }).click();
+    assert.equal((await page.locator('#repair-order-goods tr.order-committed-row td[data-dg-edit-cell="vatRate"]').first().innerText()).trim(), "5%");
+
+    // 3. Batch bar "Установить цены по виду" falls back to /api/nomenclature/stock and finds "Закупочная цена"
+    await page.locator('#repair-order-goods .dg-batch-bar .dg-batch-bar__action-select button[role="combobox"]').click();
+    await page.locator('.dg-select-menu button[role="option"]', { hasText: "Установить цены по виду" }).click();
+    const priceComboInput = page.locator('#repair-order-goods input[data-dg-batch-price-type-input="goods"]');
+    await priceComboInput.click();
+    await priceComboInput.fill("закупо");
+    const comboOpt = page.locator('.dg-select-menu[role="listbox"]:visible button[role="option"]', { hasText: "Закупочная цена" });
+    await comboOpt.waitFor({ state: "visible" });
+    assert.ok(fallbackPriceTypeRequests >= 1, "must load price types via /api/nomenclature/stock fallback");
 
     assert.deepEqual(pageErrors, [], `Uncaught JS errors: ${pageErrors.join("; ")}`);
     await context.close();

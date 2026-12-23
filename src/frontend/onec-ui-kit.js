@@ -2876,7 +2876,7 @@ export function createSearchableCombobox({
     if (loading) {
       drop.append(node("div", "Загрузка списка…", "dg-select-menu__empty"));
     } else if (loadError) {
-      drop.append(node("div", loadError, "dg-select-menu__empty"));
+      drop.append(node("div", loadError, "dg-select-menu__empty is-error"));
     } else if (!currentMatches.length) {
       drop.append(node("div", emptyText, "dg-select-menu__empty"));
     } else {
@@ -2921,10 +2921,13 @@ export function createSearchableCombobox({
         const list = await loadOptions();
         if (!destroyed) {
           cachedOptions = Array.isArray(list) ? list : [];
-          loaded = true;
+          loaded = cachedOptions.length > 0;
         }
       } catch (err) {
-        if (!destroyed) loadError = err?.message || "Не удалось загрузить список";
+        if (!destroyed) {
+          loaded = false;
+          loadError = err?.message || "Не удалось загрузить список";
+        }
       } finally {
         loading = false;
         if (!destroyed && !drop.hidden) renderMenu();

@@ -17,7 +17,7 @@ import {
   createToolbarSearch,
   createCollapsibleFilterRail,
   createUiKitSelect,
-} from "./onec-ui-kit.js?v=dg-kit-24";
+} from "./onec-ui-kit.js?v=dg-kit-25";
 
 const COL_PREFS_PREFIX = "autoservice.customersCols.v1";
 

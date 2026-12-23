@@ -1783,6 +1783,15 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   background: var(--dg-active-row);
   color: var(--dg-ink);
 }
+.dg-select-menu__empty {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--dg-ink-muted, #64748b);
+  user-select: none;
+}
+.dg-select-menu__empty.is-error {
+  color: #b91c1c;
+}
 .dg-select-menu__group {
   margin-top: 4px;
   padding: 6px 10px 3px;
@@ -2520,6 +2529,15 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
 .dg-ro-vat-rate-cell {
   text-align: center;
   white-space: nowrap;
+  user-select: none;
+}
+.dg-ro-vat-rate-cell.dg-cell-editable {
+  cursor: pointer;
+}
+.dg-ro-vat-rate-cell.dg-cell-editable:hover {
+  background: rgba(15, 118, 110, 0.08);
+  text-decoration: underline dotted var(--dg-primary, #0f766e);
+  text-underline-offset: 2px;
 }
 .dg-ro-vat-rate-menu {
   min-width: 126px;

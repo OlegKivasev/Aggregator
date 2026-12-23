@@ -5,7 +5,7 @@ import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-
 import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=partial-import-6";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
-import { createContextMenu, ICONS, copyText, attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-24";
+import { createContextMenu, ICONS, copyText, attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-25";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });

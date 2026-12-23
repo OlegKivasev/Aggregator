@@ -8,7 +8,7 @@ import {
   formatShortFio,
   readSharedClipboard,
   writeSharedClipboard,
-} from "./onec-ui-kit.js?v=dg-kit-24";
+} from "./onec-ui-kit.js?v=dg-kit-25";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -163,6 +163,7 @@ export function createOrderEditorController({
   onSaveBarChanged,
   getHeaderChanges = () => null,
   getWorkCardMarkupEnabled = null,
+  loadVatRates = null,
   onResetHeader,
   onSaved,
 }) {
@@ -2110,20 +2111,15 @@ export function createOrderEditorController({
   }) => {
     cell.classList.add("dg-cell-editable", "dg-ro-vat-rate-cell");
     cell.dataset.dgEditCell = "vatRate";
-    cell.title = "Двойной клик — выбрать ставку НДС";
+    cell.title = "Нажмите, чтобы выбрать ставку НДС";
     const open = () => {
       if (activeCellEditor?.td === cell) return;
-      const rates = getVatRates();
-      if (!rates.length) return;
       closeActiveCellEditor(true);
       cell.classList.add("dg-cell-editing");
 
       const menu = el("div", undefined, "dg-dropdown__menu dg-select-menu dg-ro-vat-rate-menu");
       menu.setAttribute("role", "listbox");
       menu.setAttribute("aria-label", "Выбор ставки НДС");
-      const currentVat = getCurrentVat();
-      const currentId = currentVat?.id || "";
-      const currentName = (currentVat?.name || "").trim();
 
       let finished = false;
       const finish = () => {
@@ -2161,36 +2157,79 @@ export function createOrderEditorController({
         }
       };
 
-      let activeBtn = null;
-      for (const opt of rates) {
-        const isSelected = currentId ? opt.id === currentId : (currentName && opt.name === currentName);
-        const btn = el("button", undefined, `dg-ctx-menu__item dg-select-menu__opt${isSelected ? " is-current is-selected" : ""}`);
-        btn.type = "button";
-        btn.setAttribute("role", "option");
-        btn.setAttribute("aria-selected", String(Boolean(isSelected)));
-        btn.dataset.vatRateId = opt.id;
-        btn.append(
-          el("span", isSelected ? "✓" : "", "dg-select-menu__check"),
-          el("span", opt.name, "dg-ctx-menu__label"),
-        );
-        btn.addEventListener("pointerdown", (ev) => ev.preventDefault());
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          onSelect(opt);
-          finish();
-        });
-        if (isSelected) activeBtn = btn;
-        menu.append(btn);
-      }
+      const renderOptions = (rates, errorMsg = "") => {
+        menu.replaceChildren();
+        if (errorMsg) {
+          menu.append(el("div", errorMsg, "dg-select-menu__empty is-error"));
+          positionFloatingDropdown(menu, cell, { minWidth: 190, maxWidth: 280, preferredMaxHeight: 320 });
+          return;
+        }
+        if (!rates.length) {
+          menu.append(el("div", "Ставки НДС недоступны — обновите расширение 1С", "dg-select-menu__empty is-error"));
+          positionFloatingDropdown(menu, cell, { minWidth: 220, maxWidth: 300, preferredMaxHeight: 320 });
+          return;
+        }
+        const currentVat = getCurrentVat();
+        const currentId = currentVat?.id || "";
+        const currentName = (currentVat?.name || "").trim();
+        let activeBtn = null;
+        for (const opt of rates) {
+          const isSelected = currentId ? opt.id === currentId : (currentName && opt.name === currentName);
+          const btn = el("button", undefined, `dg-ctx-menu__item dg-select-menu__opt${isSelected ? " is-current is-selected" : ""}`);
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(Boolean(isSelected)));
+          btn.dataset.vatRateId = opt.id;
+          btn.append(
+            el("span", isSelected ? "✓" : "", "dg-select-menu__check"),
+            el("span", opt.name, "dg-ctx-menu__label"),
+          );
+          btn.addEventListener("pointerdown", (ev) => ev.preventDefault());
+          btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            onSelect(opt);
+            finish();
+          });
+          if (isSelected) activeBtn = btn;
+          menu.append(btn);
+        }
+        positionFloatingDropdown(menu, cell, { minWidth: 150, maxWidth: 260, preferredMaxHeight: 320 });
+        queueMicrotask(() => (activeBtn || menu.querySelector('button[role="option"]'))?.focus());
+      };
 
       document.body.append(menu);
-      positionFloatingDropdown(menu, cell, { minWidth: 150, maxWidth: 260, preferredMaxHeight: 320 });
       document.addEventListener("pointerdown", onOutside, true);
       document.addEventListener("keydown", onKey, true);
       activeCellEditor = { td: cell, finish };
-      queueMicrotask(() => (activeBtn || menu.querySelector('button[role="option"]'))?.focus());
+
+      const existingRates = getVatRates();
+      if (existingRates.length > 0) {
+        renderOptions(existingRates);
+      } else if (typeof loadVatRates === "function") {
+        menu.append(el("div", "Загрузка ставок НДС…", "dg-select-menu__empty"));
+        positionFloatingDropdown(menu, cell, { minWidth: 180, maxWidth: 260, preferredMaxHeight: 320 });
+        void Promise.resolve(loadVatRates())
+          .then((loaded) => {
+            if (finished) return;
+            const list = Array.isArray(loaded) && loaded.length ? loaded : getVatRates();
+            if (list.length) taxSettings = { ...taxSettings, vatRates: list };
+            renderOptions(list);
+          })
+          .catch((err) => {
+            if (finished) return;
+            renderOptions([], err?.message || "Не удалось загрузить ставки НДС из 1С");
+          });
+      } else {
+        renderOptions([]);
+      }
     };
     attachPcCellEditTrigger(cell, open);
+    cell.addEventListener("click", (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.stopPropagation();
+      window.getSelection?.()?.removeAllRanges?.();
+      open();
+    });
     return open;
   };
 
@@ -2745,7 +2784,7 @@ export function createOrderEditorController({
             vatCell.textContent = info.name || missingDash;
           };
           paintPcVatRate();
-          if (pcInline && isAdmin && !row.editingSearch && getVatRates().length > 0) {
+          if (pcInline && isAdmin && !row.editingSearch) {
             attachPcVatRateCellEditor(vatCell, {
               tr,
               getCurrentVat: getNewRowVat,
@@ -5424,7 +5463,7 @@ export function createOrderEditorController({
           vatCell.textContent = info.name || missingDash;
         };
         paintPcVatRate();
-        if (pcInline && isAdmin && !isDeleting && getVatRates().length > 0) {
+        if (pcInline && isAdmin && !isDeleting) {
           attachPcVatRateCellEditor(vatCell, {
             tr,
             getCurrentVat: getEffVat,
@@ -6638,10 +6677,10 @@ export function createOrderEditorController({
       editingCommittedKey = key;
       notify();
     },
-    setTaxSettings: (nextTax) => {
+    setTaxSettings: (nextTax, { silent = false } = {}) => {
       if (nextTax && typeof nextTax === "object") {
         taxSettings = { ...taxSettings, ...nextTax };
-        notify();
+        if (!silent) notify();
       }
     },
     exitRowEdit,

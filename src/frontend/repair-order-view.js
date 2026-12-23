@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-19";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-20";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import {
@@ -45,7 +45,7 @@ import {
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-24";
+} from "./onec-ui-kit.js?v=dg-kit-25";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -521,24 +521,100 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   let cachedPriceTypes = null;
   let priceTypesPromise = null;
   const loadPriceTypesOnce = async (documentId) => {
-    if (cachedPriceTypes) return cachedPriceTypes;
+    if (cachedPriceTypes && cachedPriceTypes.length > 0) return cachedPriceTypes;
     if (!priceTypesPromise) {
-      priceTypesPromise = fetch(
-        `/api/repairs/${encodeURIComponent(documentId)}/header-options?field=priceTypeId&query=`,
-        { cache: "no-store", signal: AbortSignal.timeout(25_000) },
-      )
-        .then(async (res) => {
+      priceTypesPromise = (async () => {
+        let primaryErr = "";
+        try {
+          const res = await fetch(
+            `/api/repairs/${encodeURIComponent(documentId)}/header-options?field=priceTypeId&query=`,
+            { cache: "no-store", signal: AbortSignal.timeout(25_000) },
+          );
           const payload = await res.json().catch(() => null);
-          if (!res.ok || !Array.isArray(payload?.items)) return [];
-          cachedPriceTypes = payload.items.filter((x) => x && typeof x.id === "string" && x.id && typeof x.name === "string");
-          return cachedPriceTypes;
-        })
-        .catch(() => [])
-        .finally(() => {
-          if (!cachedPriceTypes) priceTypesPromise = null;
-        });
+          if (res.ok && Array.isArray(payload?.items) && payload.items.length > 0) {
+            cachedPriceTypes = payload.items.filter((x) => x && typeof x.id === "string" && x.id && typeof x.name === "string");
+            if (cachedPriceTypes.length > 0) return cachedPriceTypes;
+          } else if (!res.ok) {
+            primaryErr = payload?.message || `HTTP ${res.status}`;
+          }
+        } catch (err) {
+          primaryErr = err instanceof Error ? err.message : "";
+        }
+
+        // Fallback for older 1C extension builds: read cached ВидыЦен from /api/nomenclature/stock
+        try {
+          const fbRes = await fetch(
+            "/api/nomenclature/stock?details=1&q=__ac_price_types_probe__",
+            { cache: "no-store", signal: AbortSignal.timeout(25_000) },
+          );
+          const fbPayload = await fbRes.json().catch(() => null);
+          if (fbRes.ok && Array.isArray(fbPayload?.priceTypes) && fbPayload.priceTypes.length > 0) {
+            cachedPriceTypes = fbPayload.priceTypes.filter((x) => x && typeof x.id === "string" && x.id && typeof x.name === "string");
+            if (cachedPriceTypes.length > 0) return cachedPriceTypes;
+          }
+        } catch { /* fall through */ }
+
+        if (primaryErr) {
+          throw new Error(
+            /неизвестн.*справочник/iu.test(primaryErr)
+              ? "Обновите расширение 1С (АС_Автосервис.cfe) для выбора вида цен"
+              : primaryErr,
+          );
+        }
+        return [];
+      })().finally(() => {
+        priceTypesPromise = null;
+      });
     }
     return priceTypesPromise;
+  };
+
+  let cachedFallbackVatRates = null;
+  let vatRatesPromise = null;
+  const loadVatRatesOnce = async (view) => {
+    const fromDoc = view?.editor?.getVatRates?.();
+    if (Array.isArray(fromDoc) && fromDoc.length > 0) return fromDoc;
+    if (Array.isArray(view?.data?.vatRates) && view.data.vatRates.length > 0) {
+      view?.editor?.setTaxSettings?.({ vatRates: view.data.vatRates }, { silent: true });
+      return view.data.vatRates;
+    }
+    if (cachedFallbackVatRates && cachedFallbackVatRates.length > 0) {
+      view?.editor?.setTaxSettings?.({ vatRates: cachedFallbackVatRates }, { silent: true });
+      return cachedFallbackVatRates;
+    }
+    if (!vatRatesPromise) {
+      vatRatesPromise = (async () => {
+        const res = await fetch("/api/purchasing/documents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            operation: "list",
+            query: "__ac_vat_rates_probe__",
+            from: "",
+            to: "",
+            offset: 0,
+            warehouse: "",
+            organization: "",
+            posted: "",
+          }),
+          signal: AbortSignal.timeout(25_000),
+        });
+        const payload = await res.json().catch(() => null);
+        const rates = Array.isArray(payload?.defaults?.vatRates) ? payload.defaults.vatRates : [];
+        if (rates.length > 0) {
+          cachedFallbackVatRates = rates;
+          return rates;
+        }
+        return [];
+      })().catch(() => []).finally(() => {
+        vatRatesPromise = null;
+      });
+    }
+    const rates = await vatRatesPromise;
+    if (rates.length > 0) {
+      view?.editor?.setTaxSettings?.({ vatRates: rates }, { silent: true });
+    }
+    return rates;
   };
   const summary = dialog.querySelector(".repair-order-facts");
   const statusCurrent = dialog.querySelector(".repair-order-status-bar__current");
@@ -721,6 +797,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     resetPerformersCache();
     cachedPriceTypes = null;
     priceTypesPromise = null;
+    cachedFallbackVatRates = null;
+    vatRatesPromise = null;
   });
   document.addEventListener("aggregator-form-layouts-loaded", () => {
     if (current?.data && isPcTab()) {
@@ -1904,7 +1982,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       feedback: null,
     });
     const performers = editor.getPerformers?.() ?? [];
-    const vatRates = editor.getVatRates?.() ?? (Array.isArray(view.data?.vatRates) ? view.data.vatRates : []);
+    const getLiveVatRates = () => {
+      const fromEd = editor.getVatRates?.();
+      if (Array.isArray(fromEd) && fromEd.length > 0) return fromEd;
+      if (Array.isArray(view.data?.vatRates) && view.data.vatRates.length > 0) return view.data.vatRates;
+      return Array.isArray(cachedFallbackVatRates) ? cachedFallbackVatRates : [];
+    };
     const actions = [];
     if (!isOrder && performers.length > 0) {
       actions.push({
@@ -1912,9 +1995,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         label: panelItemType === "work" ? "Назначить исполнителя" : "Назначить механика",
       });
     }
-    if (vatRates.length > 0) {
-      actions.push({ value: "setVatRate", label: "Установить ставку НДС" });
-    }
+    actions.push({ value: "setVatRate", label: "Установить ставку НДС" });
     actions.push({ value: "setPriceByType", label: "Установить цены по виду" });
     if (!actions.length) return null;
     if (!actions.some((a) => a.value === st.action)) {
@@ -1967,11 +2048,27 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         if (actionId === "setVatRate") {
           const frag = document.createDocumentFragment();
           frag.append(dgNode("span", "% НДС:", "dg-batch-bar__label"));
+          const currentRates = getLiveVatRates();
           const vatSelect = createUiKitSelect({
             ariaLabel: "Ставка НДС",
             placeholder: "Выберите ставку НДС…",
-            options: vatRates.map((r) => ({ value: r.id, label: r.name })),
+            options: currentRates.length
+              ? currentRates.map((r) => ({ value: r.id, label: r.name }))
+              : [{ value: "", label: "Загрузка ставок НДС…", disabled: true }],
             value: st.vatRateId,
+            onBeforeOpen: async () => {
+              const existing = getLiveVatRates();
+              if (existing.length > 0) {
+                vatSelect.setOptions(existing.map((r) => ({ value: r.id, label: r.name })), st.vatRateId);
+                return;
+              }
+              const loaded = await loadVatRatesOnce(view);
+              if (loaded.length > 0) {
+                vatSelect.setOptions(loaded.map((r) => ({ value: r.id, label: r.name })), st.vatRateId);
+              } else {
+                vatSelect.setOptions([{ value: "", label: "Ставки НДС недоступны — обновите расширение 1С", disabled: true }], "");
+              }
+            },
             onChange: (val) => {
               st.vatRateId = val || "";
               st.feedback = null;
@@ -1979,6 +2076,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
               syncBarState();
             },
           });
+          if (!currentRates.length) {
+            void loadVatRatesOnce(view).then((loaded) => {
+              if (loaded.length > 0) {
+                vatSelect.setOptions(loaded.map((r) => ({ value: r.id, label: r.name })), st.vatRateId);
+              }
+            });
+          }
           vatSelect.el.classList.add("dg-batch-bar__vat-select");
           vatSelect.trigger.dataset.dgBatchVatSelect = panelItemType;
           frag.append(vatSelect.el);
@@ -2036,7 +2140,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           return;
         }
         if (actionId === "setVatRate" && st.vatRateId) {
-          const rateObj = vatRates.find((r) => r.id === st.vatRateId);
+          const rateObj = getLiveVatRates().find((r) => r.id === st.vatRateId);
           if (!rateObj) return;
           const count = editor.setVatRateToCommittedKeys(panelItemType, rows, keys, rateObj);
           st.feedback = count > 0
@@ -3686,6 +3790,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         work: view.data?.work ?? [],
       }),
       isPcClickToEdit: () => isPcTab(),
+      loadVatRates: () => loadVatRatesOnce(view),
       getHeaderChanges: () => view.headerDraft?.patch,
       getWorkCardMarkupEnabled: () => {
         if (view.documentType !== "workOrder") return false;
