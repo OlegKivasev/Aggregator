@@ -5,14 +5,15 @@ import {
   getDesktopProductCards,
   restoreDesktopProductCards,
   suspendActiveDesktopProductCard,
-} from "./product-card.js?v=dw-2";
+} from "./product-card.js?v=partial-import-6";
 import {
   activateDesktopRepairOrder,
   closeDesktopRepairOrder,
   exitDesktopRepairOrderHost,
   getDesktopRepairOrders,
+  restoreDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=dg-ro-20";
+} from "./repair-order-view.js?v=partial-import-6";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -524,7 +525,9 @@ function loadUserWorkspaceState() {
     const activeFunctionKey = typeof parsed.activeFunctionKey === "string" && FUNCTION_META[parsed.activeFunctionKey]
       ? parsed.activeFunctionKey
       : "";
-    const activeView = parsed.activeView === "home" || parsed.activeView === "card" ? parsed.activeView : "function";
+    const activeView = parsed.activeView === "home" || parsed.activeView === "card" || parsed.activeView === "order"
+      ? parsed.activeView
+      : "function";
     const rawSubtabs = parsed.subtabs && typeof parsed.subtabs === "object" ? parsed.subtabs : {};
     const purchasingKeys = Array.isArray(rawSubtabs.purchasing?.keys)
       ? rawSubtabs.purchasing.keys.filter((k) => typeof k === "string" && k && !k.startsWith("new:")).slice(0, 6)
@@ -545,6 +548,21 @@ function loadUserWorkspaceState() {
     const activeCardKey = typeof rawSubtabs.activeCardKey === "string" && rawSubtabs.activeCardKey.startsWith("/api/")
       ? rawSubtabs.activeCardKey
       : null;
+    const savedOrders = Array.isArray(rawSubtabs.orders)
+      ? rawSubtabs.orders
+        .filter((o) => o && typeof o.key === "string" && o.key && !o.key.startsWith("draft:"))
+        .slice(0, 12)
+        .map((o) => ({
+          key: o.key,
+          title: typeof o.title === "string" ? o.title.slice(0, 200) : "",
+          number: typeof o.number === "string" ? o.number.slice(0, 60) : "",
+          documentType: o.documentType === "order" ? "order" : "workOrder",
+          status: typeof o.status === "string" ? o.status.slice(0, 100) : "",
+        }))
+      : [];
+    const activeOrderKey = typeof rawSubtabs.activeOrderKey === "string" && rawSubtabs.activeOrderKey && !rawSubtabs.activeOrderKey.startsWith("draft:")
+      ? rawSubtabs.activeOrderKey
+      : null;
     const receiptsActiveKey = typeof rawSubtabs.receipts?.activeKey === "string" && !rawSubtabs.receipts.activeKey.startsWith("new:")
       ? rawSubtabs.receipts.activeKey
       : null;
@@ -559,6 +577,8 @@ function loadUserWorkspaceState() {
         purchasing: { keys: purchasingKeys, activeKey: purchasingActiveKey },
         cards: savedCards,
         activeCardKey,
+        orders: savedOrders,
+        activeOrderKey,
         receipts: { activeKey: receiptsActiveKey },
         inventory: { activeKey: inventoryActiveKey },
       },
@@ -575,7 +595,9 @@ function saveUserWorkspaceState(state) {
     window.localStorage.setItem(currentUserStorageKey(), JSON.stringify({
       openFunctions: state.openFunctions,
       activeFunctionKey: state.activeFunctionKey || "",
-      activeView: state.activeView === "home" || state.activeView === "card" ? state.activeView : "function",
+      activeView: state.activeView === "home" || state.activeView === "card" || state.activeView === "order"
+        ? state.activeView
+        : "function",
       subtabs: state.subtabs || undefined,
       favorites: [...state.favorites],
       recent: state.recent.slice(0, 8),
@@ -974,7 +996,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     saveUserWorkspaceState({
       openFunctions,
       activeFunctionKey: lastFunctionKey || activeFunctionKey || "",
-      activeView: activeView === "home" ? "home" : activeView === "card" ? "card" : "function",
+      activeView: activeView === "home" || activeView === "card" || activeView === "order" ? activeView : "function",
       subtabs: {
         purchasing: { keys: purchasingKeys, activeKey: purchasingActiveKey },
         cards: (productCards || []).map((c) => ({
@@ -983,6 +1005,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           subtitle: c.subtitle || "",
         })),
         activeCardKey: activeView === "card" ? activeCardKey : null,
+        orders: (repairOrders || [])
+          .filter((o) => o && typeof o.key === "string" && o.key && !o.key.startsWith("draft:"))
+          .map((o) => ({
+            key: o.key,
+            title: o.title || "",
+            number: o.number || "",
+            documentType: o.documentType || "workOrder",
+            status: o.status || "",
+          })),
+        activeOrderKey: activeView === "order" ? activeOrderKey : null,
         receipts: { activeKey: receiptsActiveKey },
         inventory: { activeKey: inventoryActiveKey },
       },
@@ -3827,6 +3859,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     renderStaticSections();
     renderOpenTabs();
+    persistState();
   };
 
   document.addEventListener("aggregator-repair-order-change", handleRepairOrderChange);
@@ -4425,6 +4458,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
                 restoreDesktopProductCards(
                   subtabsSnapshot.cards,
                   savedView === "card" ? subtabsSnapshot.activeCardKey : null,
+                );
+              }
+              if (subtabsSnapshot.orders?.length && isFunctionAllowed("repairs")) {
+                restoreDesktopRepairOrders(
+                  subtabsSnapshot.orders,
+                  savedView === "order" ? subtabsSnapshot.activeOrderKey : null,
                 );
               }
               if (savedView === "function" && savedFn === "receipts" && subtabsSnapshot.receipts?.activeKey && isFunctionAllowed("receipts")) {

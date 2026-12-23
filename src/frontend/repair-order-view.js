@@ -4,7 +4,7 @@ import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1"
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=dw-2";
+import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=partial-import-6";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
@@ -3608,6 +3608,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
     const view = suspendedOrders.get(documentId);
     if (!view) return false;
+    if (view.lazyRestore) {
+      suspendedOrders.delete(documentId);
+      openDocument(view.card, trigger, view.documentType || "workOrder", { directLoad: true });
+      return true;
+    }
     if (current) {
       if (isDesktopTabMode()) suspendView(current, { silent: true });
       else destroyView(current);
@@ -3690,6 +3695,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
     const view = suspendedOrders.get(documentId);
     if (!view) return;
+    if (view.lazyRestore) {
+      suspendedOrders.delete(documentId);
+      notifyOrdersChange();
+      return;
+    }
     if (view.editor?.isDirty()) {
       restoreOrder(documentId);
       dirtyConfirm.hidden = false;
@@ -3898,6 +3908,33 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     openDraftTab,
     closeDraftTab,
     notifyOrdersChange,
+    restoreSavedOrders(savedOrders, activeOrderKey) {
+      if (!Array.isArray(savedOrders) || !savedOrders.length) return;
+      let addedLazy = false;
+      let activeToOpen = null;
+      for (const entry of savedOrders.slice(0, 12)) {
+        const key = typeof entry?.key === "string" ? entry.key.trim() : "";
+        if (!key || key.startsWith("draft:")) continue;
+        if (current?.card?.documentId === key || suspendedOrders.has(key)) continue;
+        const card = {
+          documentId: key,
+          number: typeof entry.number === "string" ? entry.number : "",
+          status: typeof entry.status === "string" ? entry.status : "",
+          vehicleName: typeof entry.title === "string" ? entry.title : "",
+        };
+        const documentType = entry.documentType === "order" ? "order" : "workOrder";
+        if (activeOrderKey && key === activeOrderKey) {
+          activeToOpen = { card, documentType };
+        } else {
+          suspendedOrders.set(key, { card, documentType, lazyRestore: true });
+          addedLazy = true;
+        }
+      }
+      if (addedLazy) notifyOrdersChange();
+      if (activeToOpen) {
+        openDocument(activeToOpen.card, null, activeToOpen.documentType, { directLoad: true });
+      }
+    },
   };
   window.__aggregatorOrderDraftBridge = desktopOrderController;
 
@@ -3942,6 +3979,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
 export function getDesktopRepairOrders() {
   return desktopOrderController ? desktopOrderController.getOrdersSnapshot() : { activeKey: null, orders: [] };
+}
+
+export function restoreDesktopRepairOrders(savedOrders, activeOrderKey = null) {
+  desktopOrderController?.restoreSavedOrders?.(savedOrders, activeOrderKey);
 }
 
 export function activateDesktopRepairOrder(documentId) {

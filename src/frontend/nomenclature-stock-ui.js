@@ -9,7 +9,7 @@ import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dia
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
-import { openProductCard } from "./product-card.js?v=dw-2";
+import { openProductCard } from "./product-card.js?v=partial-import-6";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=dw-1";
 import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-5";
 
@@ -84,6 +84,93 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     selectModeButton.textContent = selectionMode
       ? (selectionCount > 0 ? `Готово (${selectionCount.toLocaleString("ru-RU")})` : "Готово")
       : "Выбрать несколько";
+  };
+  const stockFiltersStorageKey = "autoservice.nomenclature.filters.v1";
+  let restoringSavedFilters = false;
+  let pendingSavedPriceType = "";
+  const saveNomenclatureFilters = () => {
+    if (restoringSavedFilters) return;
+    try {
+      sessionStorage.setItem(stockFiltersStorageKey, JSON.stringify({
+        searchMode,
+        query: input.value,
+        queries,
+        oilApprovedOnly,
+        availabilityEnabled: availabilityEnabled.checked,
+        availability: availability.value,
+        priceEnabled: priceEnabled.checked,
+        priceType: priceType.value || pendingSavedPriceType,
+        oemEnabled: oemEnabled.checked,
+        oemPresence: oemPresence.value,
+        oemFilterBrand: oemFilterBrand.value,
+        oemBrand: brand.value,
+        purchaseRecommendationEnabled: Boolean(purchaseRecommendationEnabled?.checked),
+        receipts: { enabled: receipts.enabled.checked, from: receipts.from.value, to: receipts.to.value },
+        sales: { enabled: sales.enabled.checked, from: sales.from.value, to: sales.to.value },
+        salesCount: { enabled: salesCount.enabled.checked, from: salesCount.from.value, to: salesCount.to.value },
+        sortField,
+        sortDirection,
+      }));
+    } catch { /* ignore storage errors */ }
+  };
+  const restoreNomenclatureFilters = () => {
+    try {
+      const raw = sessionStorage.getItem(stockFiltersStorageKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") return;
+      restoringSavedFilters = true;
+      if (saved.queries && typeof saved.queries === "object") {
+        for (const k of ["text", "oem", "oil"]) {
+          if (typeof saved.queries[k] === "string") queries[k] = saved.queries[k];
+        }
+      }
+      if (saved.searchMode === "oem" || saved.searchMode === "oil" || saved.searchMode === "text") {
+        searchMode = saved.searchMode;
+        form.dataset.searchMode = searchMode;
+      }
+      if (typeof saved.query === "string") input.value = saved.query;
+      if (typeof saved.oilApprovedOnly === "boolean") {
+        oilApprovedOnly = saved.oilApprovedOnly;
+        if (oilApprovedToggle) {
+          oilApprovedToggle.checked = oilApprovedOnly;
+          oilApprovedToggle.setAttribute("aria-pressed", String(oilApprovedOnly));
+        }
+      }
+      if (typeof saved.availabilityEnabled === "boolean") availabilityEnabled.checked = saved.availabilityEnabled;
+      if (typeof saved.availability === "string" && saved.availability) availability.value = saved.availability;
+      availability.disabled = !availabilityEnabled.checked;
+      if (typeof saved.priceEnabled === "boolean") priceEnabled.checked = saved.priceEnabled;
+      if (typeof saved.priceType === "string" && saved.priceType) {
+        pendingSavedPriceType = saved.priceType;
+        if ([...priceType.options].some((o) => o.value === saved.priceType)) priceType.value = saved.priceType;
+      }
+      priceType.disabled = !priceEnabled.checked;
+      if (typeof saved.oemEnabled === "boolean") oemEnabled.checked = saved.oemEnabled;
+      if (typeof saved.oemPresence === "string") oemPresence.value = saved.oemPresence;
+      if (typeof saved.oemFilterBrand === "string") oemFilterBrand.value = saved.oemFilterBrand;
+      if (typeof saved.oemBrand === "string") brand.value = saved.oemBrand;
+      oemValues.hidden = !oemEnabled.checked;
+      if (purchaseRecommendationEnabled && typeof saved.purchaseRecommendationEnabled === "boolean") {
+        purchaseRecommendationEnabled.checked = saved.purchaseRecommendationEnabled;
+      }
+      for (const [key, period] of [["receipts", receipts], ["sales", sales], ["salesCount", salesCount]]) {
+        const sp = saved[key];
+        if (sp && typeof sp === "object") {
+          if (typeof sp.enabled === "boolean") period.enabled.checked = sp.enabled;
+          if (typeof sp.from === "string" && sp.from) period.from.value = sp.from;
+          if (typeof sp.to === "string" && sp.to) period.to.value = sp.to;
+          period.values.hidden = !period.enabled.checked;
+        }
+      }
+      if (typeof saved.sortField === "string" && saved.sortField) sortField = saved.sortField;
+      if (saved.sortDirection === "asc" || saved.sortDirection === "desc") sortDirection = saved.sortDirection;
+      query = normalize(input.value);
+    } catch {
+      // ignore corrupted storage
+    } finally {
+      restoringSavedFilters = false;
+    }
   };
   const stockColumnsStorageKey = "nomenclature-stock-columns-v1";
   const stockColumnDefs = [
@@ -627,6 +714,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     }
   };
   const restart = ({ preserveScrollTop = null } = {}) => {
+    saveNomenclatureFilters();
     const today = stockDay.format(new Date());
     if (!defaultDay || receipts.from.value === defaultDay && receipts.to.value === defaultDay) {
       receipts.from.value = today;
@@ -795,6 +883,8 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     query = normalize(input.value);
     restart();
   });
+  restoreNomenclatureFilters();
+  syncSortHeaders();
   new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting)) void load();
   }, { rootMargin: `${preloadDistance}px 0px` }).observe(sentinel);

@@ -3,7 +3,7 @@
 // Built on unified 1C UI Kit (onec-ui-kit.js + documents.css)
 // ============================================================================
 
-import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=partial-import-4";
 import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-9";

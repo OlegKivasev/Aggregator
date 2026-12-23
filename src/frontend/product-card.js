@@ -579,7 +579,7 @@ function createView() {
     if (!page) return;
     suspendedPages.delete(url);
     if (page.lazyRestore) {
-      open({ id: page.productId || "", name: page.title || "Карточка товара", article: page.subtitle || "" }, trigger, url);
+      openProductCard({ id: page.productId || "", name: page.title || "Карточка товара", article: page.subtitle || "" }, trigger, url);
       return;
     }
     removeDockedCard(url);
@@ -2646,7 +2646,7 @@ function createView() {
       }
       if (addedLazy) notifyCardsChange();
       if (activeToOpen) {
-        open({ name: activeToOpen.title, article: activeToOpen.subtitle }, null, activeToOpen.key);
+        openProductCard({ name: activeToOpen.title, article: activeToOpen.subtitle }, null, activeToOpen.key);
       }
     },
     suspendActiveForTabSwitch,

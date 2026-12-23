@@ -1,6 +1,6 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=dw-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-2";
