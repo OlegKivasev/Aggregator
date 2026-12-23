@@ -1,17 +1,19 @@
 import { createCartToast } from "./cart-toast.js";
 import { latestDeliveryDay, orderCalendarDay } from "./order-date-formatting.js";
+import { canonicalArticleKey, compactArticleKey } from "./article-variants.js?v=art-var-2";
 
 const missingCounterparty = "Контрагент не выбран. Выберите контрагента в настройках поставщика.";
 const loadingCounterparties = "Проверяем контрагента 1С…";
 const alreadyImportedMessage = "Уже добавлено в заказ поставщику";
 const listeners = new Set();
 const importedIds = new Set();
+const partialByOrderId = new Map();
 let stream;
 let ids;
 let streamIssue;
 
-function notifyListeners() {
-  for (const update of listeners) update();
+function notifyListeners(changedIds = null) {
+  for (const update of listeners) update(changedIds);
 }
 
 function watchCounterparties(listener) {
@@ -22,27 +24,26 @@ function watchCounterparties(listener) {
     stream.onmessage = ({ data }) => {
       ids = JSON.parse(data);
       streamIssue = "";
-      notifyListeners();
+      notifyListeners(null);
     };
     stream.addEventListener("imported", ({ data }) => {
       try {
         const parsed = JSON.parse(data);
         if (Array.isArray(parsed?.ids)) {
-          let changed = false;
+          const normalized = [];
           for (const id of parsed.ids) {
-            if (typeof id === "string" && !importedIds.has(id.toLowerCase())) {
-              importedIds.add(id.toLowerCase());
-              changed = true;
+            if (typeof id === "string" && id.trim()) {
+              normalized.push(id.toLowerCase());
             }
           }
-          if (changed) notifyListeners();
+          if (normalized.length) notifyListeners(normalized);
         }
       } catch { /* Ignore malformed event payloads. */ }
     });
     stream.onerror = () => {
       ids = {};
       streamIssue = "Не удалось проверить сопоставление с 1С.";
-      notifyListeners();
+      notifyListeners(null);
     };
   }
   listeners.add(listener);
@@ -86,6 +87,18 @@ function getCachedOrderIdentity(supplier, orderNumber) {
   return resolvedOrderIdentities.get(orderIdentityCacheKey(supplier, orderNumber)) ?? null;
 }
 
+async function computeUuidFromSeed(seedString) {
+  const key = new TextEncoder().encode(seedString);
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", key)).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return {
+    id: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`,
+    hex,
+  };
+}
+
 async function computeOrderIdentity(supplier, orderNumber) {
   const cacheKey = orderIdentityCacheKey(supplier, orderNumber);
   const cached = resolvedOrderIdentities.get(cacheKey);
@@ -93,15 +106,7 @@ async function computeOrderIdentity(supplier, orderNumber) {
   const inflight = pendingOrderIdentities.get(cacheKey);
   if (inflight) return inflight;
   const promise = (async () => {
-    const key = new TextEncoder().encode(cacheKey);
-    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", key)).slice(0, 16);
-    bytes[6] = (bytes[6] & 0x0f) | 0x80;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-    const result = {
-      id: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`,
-      hex,
-    };
+    const result = await computeUuidFromSeed(cacheKey);
     if (resolvedOrderIdentities.size >= maxOrderIdentityCache) resolvedOrderIdentities.clear();
     resolvedOrderIdentities.set(cacheKey, result);
     return result;
@@ -112,6 +117,18 @@ async function computeOrderIdentity(supplier, orderNumber) {
   return promise;
 }
 
+function buildPayloadItem(item, quantityOverride = null) {
+  return {
+    article: item.article,
+    brand: item.brand ?? "",
+    title: item.title ?? "",
+    quantity: quantityOverride ?? item.quantity,
+    price: item.price ?? null,
+    deliveryDate: latestDeliveryDay(item.expectedDate, item.guaranteedDate),
+    returnDays: Number.isInteger(item.returnDays) && item.returnDays >= 0 && item.returnDays <= 9999 ? item.returnDays : null,
+  };
+}
+
 export async function orderImportPayload(order, supplier, counterpartyId) {
   const { id, hex } = await computeOrderIdentity(supplier, order.number);
   const date = orderCalendarDay(order.date);
@@ -119,21 +136,73 @@ export async function orderImportPayload(order, supplier, counterpartyId) {
     format: "aggregator.supplier-order", version: 1, testOnly: true, id,
     number: `TEST-${hex.slice(0, 20).toUpperCase()}`, sourceOrderNumber: order.number, supplier, counterpartyId,
     createdAt: date ? `${date}T00:00:00.000Z` : null, currency: "RUB",
-    items: order.items.map((item) => ({
-      article: item.article, brand: item.brand ?? "", title: item.title ?? "",
-      quantity: item.quantity, price: item.price ?? null,
-      deliveryDate: latestDeliveryDay(item.expectedDate, item.guaranteedDate),
-      returnDays: Number.isInteger(item.returnDays) && item.returnDays >= 0 && item.returnDays <= 9999 ? item.returnDays : null,
-    })),
+    items: order.items.map((item) => buildPayloadItem(item)),
   };
 }
 
-async function orderImportText(order, supplier, counterpartyId) {
-  return JSON.stringify(await orderImportPayload(order, supplier, counterpartyId));
+export async function orderDeltaImportPayload(order, supplier, counterpartyId, remainingItems) {
+  const { id: baseOrderId } = await computeOrderIdentity(supplier, order.number);
+  const deltaItems = [];
+  for (const rem of remainingItems || []) {
+    const src = order.items?.[rem.index];
+    if (!src) continue;
+    const qty = Number(rem.quantity);
+    if (!Number.isFinite(qty) || !(qty > 0)) continue;
+    deltaItems.push(buildPayloadItem(src, qty));
+  }
+  if (!deltaItems.length) {
+    return orderImportPayload(order, supplier, counterpartyId);
+  }
+  const signature = deltaItems
+    .map((it) => [canonicalArticleKey(it.article), compactArticleKey(it.brand), Math.round(it.quantity * 1000)])
+    .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]) || a[2] - b[2]);
+  const deltaIdentity = await computeUuidFromSeed(JSON.stringify([supplier, order.number, "delta", signature]));
+  const date = orderCalendarDay(order.date);
+  return {
+    format: "aggregator.supplier-order",
+    version: 1,
+    testOnly: true,
+    id: deltaIdentity.id,
+    baseOrderId,
+    number: `TEST-${deltaIdentity.hex.slice(0, 20).toUpperCase()}`,
+    sourceOrderNumber: order.number,
+    supplier,
+    counterpartyId,
+    createdAt: date ? `${date}T00:00:00.000Z` : null,
+    currency: "RUB",
+    items: deltaItems,
+  };
+}
+
+function buildOrderCheckItems(order) {
+  return (order?.items || []).map((it) => {
+    if (!it || it.fulfillment === "cancelled" || it.fulfillment === "returned") {
+      return { article: it?.article || "", brand: it?.brand || "", quantity: 0 };
+    }
+    const totalQty = Number(it.quantity) || 0;
+    const excluded = (Number(it.cancelledQuantity) || 0) + (Number(it.returnedQuantity) || 0);
+    const activeQty = Math.max(0, totalQty - excluded);
+    return { article: it.article || "", brand: it.brand || "", quantity: activeQty };
+  });
+}
+
+async function resolveOrderPayload(order, supplier, counterpartyId, orderId = null) {
+  const baseId = orderId || (await computeOrderIdentity(supplier, order.number)).id;
+  const partial = partialByOrderId.get(baseId);
+  if (partial?.remainingItems?.length) {
+    return orderDeltaImportPayload(order, supplier, counterpartyId, partial.remainingItems);
+  }
+  return orderImportPayload(order, supplier, counterpartyId);
+}
+
+async function orderImportText(order, supplier, counterpartyId, orderId = null) {
+  return JSON.stringify(await resolveOrderPayload(order, supplier, counterpartyId, orderId));
 }
 
 async function bulkOrderImportText(entries) {
-  const payloads = await Promise.all(entries.map(({ order, supplier, counterpartyId }) => orderImportPayload(order, supplier, counterpartyId)));
+  const payloads = await Promise.all(
+    entries.map(({ order, supplier, counterpartyId, orderId }) => resolveOrderPayload(order, supplier, counterpartyId, orderId)),
+  );
   if (payloads.length === 1) return JSON.stringify(payloads[0]);
   return JSON.stringify({ format: "aggregator.supplier-orders", version: 1, testOnly: true, orders: payloads });
 }
@@ -156,7 +225,7 @@ function canDirectImportToSupplierOrder() {
 }
 
 async function openDirectSupplierOrderImport(payloads, onDone) {
-  const { openImportFromAggregatorDialog } = await import("./supplier-order-tools.js?v=dg-so-10");
+  const { openImportFromAggregatorDialog } = await import("./supplier-order-tools.js?v=dg-so-11");
   openImportFromAggregatorDialog({
     initialOrders: payloads,
     onImported: onDone,
@@ -200,7 +269,8 @@ export function createOrderCopyControls(dialog) {
 
   const updateControl = (entry) => {
     const { button, importButton, note, supplier, issue, orderId } = entry;
-    const isImported = Boolean(orderId && importedIds.has(orderId));
+    const partial = orderId ? partialByOrderId.get(orderId) : null;
+    const isImported = Boolean(orderId && importedIds.has(orderId) && !partial);
     if (isImported) {
       button.disabled = true;
       button.setAttribute("aria-disabled", "true");
@@ -208,26 +278,47 @@ export function createOrderCopyControls(dialog) {
       button.classList.remove("cart-copy-order-unavailable");
       button.title = alreadyImportedMessage;
       button.setAttribute("aria-description", alreadyImportedMessage);
-      syncDirectButton(importButton, { isImported: true });
+      syncDirectButton(importButton, { isImported: true, label: "В заказ поставщику" });
+      note.textContent = alreadyImportedMessage;
       note.hidden = false;
       return;
     }
-    note.hidden = true;
     button.classList.remove("cart-copy-order-imported");
     const reason = issue || (!ids?.[supplier] ? streamIssue || missingCounterparty : "");
     button.disabled = false;
     button.setAttribute("aria-disabled", String(Boolean(reason)));
     button.classList.toggle("cart-copy-order-unavailable", Boolean(reason));
+    if (partial?.remainingItems?.length) {
+      const newCount = partial.remainingItems.length;
+      note.textContent = `Есть новые позиции (+${newCount})`;
+      note.hidden = false;
+      button.title = reason || `Скопировать новые позиции заказа в 1С (${newCount})`;
+      if (reason) button.setAttribute("aria-description", reason);
+      else button.removeAttribute("aria-description");
+      syncDirectButton(importButton, {
+        isImported: false,
+        reason,
+        title: `Сформировать заказ поставщику для новых позиций (${newCount})`,
+        label: `В заказ поставщику (+${newCount})`,
+      });
+      return;
+    }
+    note.hidden = true;
     button.title = reason || "Скопировать заказ в 1С";
     if (reason) button.setAttribute("aria-description", reason);
     else button.removeAttribute("aria-description");
-    syncDirectButton(importButton, { isImported: false, reason, title: "Сформировать заказ поставщику в 1С" });
+    syncDirectButton(importButton, {
+      isImported: false,
+      reason,
+      title: "Сформировать заказ поставщику в 1С",
+      label: "В заказ поставщику",
+    });
   };
 
   const updateBulkControl = (bulk) => {
     const { button, importButton, note, items } = bulk;
     const total = items.length;
-    const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId)));
+    const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId) && !partialByOrderId.has(item.orderId)));
     if (!remaining.length) {
       button.textContent = "Скопировать все заказы в 1С";
       button.disabled = true;
@@ -237,6 +328,7 @@ export function createOrderCopyControls(dialog) {
       button.title = alreadyImportedMessage;
       button.setAttribute("aria-description", alreadyImportedMessage);
       syncDirectButton(importButton, { isImported: true, label: "В заказ поставщику" });
+      note.textContent = alreadyImportedMessage;
       note.hidden = false;
       return;
     }
@@ -267,10 +359,6 @@ export function createOrderCopyControls(dialog) {
     for (const bulk of bulkControls) updateBulkControl(bulk);
   };
 
-  const ensureWatching = () => {
-    stopWatching ??= watchCounterparties(updateAll);
-  };
-
   const scheduleImportedCheck = () => {
     if (pendingCheckScheduled) return;
     pendingCheckScheduled = true;
@@ -279,49 +367,105 @@ export function createOrderCopyControls(dialog) {
       pendingCheckScheduled = false;
       const promises = pendingIdentityPromises;
       pendingIdentityPromises = [];
-      let hadImportedIdentity = false;
+      let hadKnownStatus = false;
       if (promises.length) {
         await Promise.allSettled(promises);
         if (checkRevision !== revision) return;
       }
-      const toCheck = new Set();
-      for (const entry of controls.values()) {
-        if (!entry.orderId) continue;
-        if (importedIds.has(entry.orderId)) hadImportedIdentity = true;
-        else if (!checkedIds.has(entry.orderId)) toCheck.add(entry.orderId);
-      }
-      for (const bulk of bulkControls) {
-        for (const item of bulk.items) {
-          if (!item.orderId) continue;
-          if (importedIds.has(item.orderId)) hadImportedIdentity = true;
-          else if (!checkedIds.has(item.orderId)) toCheck.add(item.orderId);
+      const toCheckMap = new Map();
+      const collect = (target) => {
+        if (!target.orderId) return;
+        if (importedIds.has(target.orderId) || partialByOrderId.has(target.orderId)) {
+          hadKnownStatus = true;
         }
+        if (!checkedIds.has(target.orderId) && !toCheckMap.has(target.orderId)) {
+          toCheckMap.set(target.orderId, target.order);
+        }
+      };
+      for (const entry of controls.values()) collect(entry);
+      for (const bulk of bulkControls) {
+        for (const item of bulk.items) collect(item);
       }
-      if (hadImportedIdentity) updateAll();
-      if (!toCheck.size) return;
-      const batch = [...toCheck].slice(0, 500);
+      if (hadKnownStatus) updateAll();
+      if (!toCheckMap.size) return;
+      const batchEntries = [...toCheckMap.entries()].slice(0, 200);
       try {
         const response = await fetch("/api/order-history/imported-orders/check", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids: batch }),
+          body: JSON.stringify({
+            orders: batchEntries.map(([id, order]) => ({
+              id,
+              items: buildOrderCheckItems(order),
+            })),
+          }),
         });
         if (!response.ok || checkRevision !== revision) return;
-        for (const id of batch) checkedIds.add(id);
+        for (const [id] of batchEntries) checkedIds.add(id);
         const payload = await response.json();
-        if (Array.isArray(payload?.importedIds)) {
-          let changed = false;
-          for (const id of payload.importedIds) {
-            if (typeof id === "string" && !importedIds.has(id.toLowerCase())) {
-              importedIds.add(id.toLowerCase());
+        const nextImported = new Set(
+          (Array.isArray(payload?.importedIds) ? payload.importedIds : [])
+            .filter((id) => typeof id === "string")
+            .map((id) => id.toLowerCase()),
+        );
+        const nextPartial = new Map();
+        for (const p of Array.isArray(payload?.partialOrders) ? payload.partialOrders : []) {
+          if (p && typeof p.id === "string" && Array.isArray(p.remainingItems) && p.remainingItems.length > 0) {
+            nextPartial.set(p.id.toLowerCase(), {
+              remainingItems: p.remainingItems,
+              importedItemsCount: Number(p.importedItemsCount) || 0,
+            });
+          }
+        }
+        let changed = false;
+        for (const [id] of batchEntries) {
+          if (nextPartial.has(id)) {
+            if (importedIds.delete(id)) changed = true;
+            partialByOrderId.set(id, nextPartial.get(id));
+            changed = true;
+          } else if (nextImported.has(id)) {
+            if (partialByOrderId.delete(id)) changed = true;
+            if (!importedIds.has(id)) {
+              importedIds.add(id);
               changed = true;
             }
+          } else {
+            if (importedIds.delete(id)) changed = true;
+            if (partialByOrderId.delete(id)) changed = true;
           }
-          if (changed && checkRevision === revision) updateAll();
         }
-        if (toCheck.size > batch.length && checkRevision === revision) scheduleImportedCheck();
+        if (changed && checkRevision === revision) updateAll();
+        if (toCheckMap.size > batchEntries.length && checkRevision === revision) scheduleImportedCheck();
       } catch { /* Imported status check is optional if offline. */ }
     });
+  };
+
+  const handleStreamUpdate = (changedIds) => {
+    if (Array.isArray(changedIds) && changedIds.length) {
+      let needsRecheck = false;
+      for (const id of changedIds) {
+        if (checkedIds.delete(id)) needsRecheck = true;
+        else {
+          for (const entry of controls.values()) {
+            if (entry.orderId === id) { needsRecheck = true; break; }
+          }
+          if (!needsRecheck) {
+            for (const bulk of bulkControls) {
+              if (bulk.items.some((it) => it.orderId === id)) { needsRecheck = true; break; }
+            }
+          }
+        }
+      }
+      if (needsRecheck) {
+        scheduleImportedCheck();
+        return;
+      }
+    }
+    updateAll();
+  };
+
+  const ensureWatching = () => {
+    stopWatching ??= watchCounterparties(handleStreamUpdate);
   };
 
   const registerIdentity = (target, supplier, orderNumber) => {
@@ -329,7 +473,7 @@ export function createOrderCopyControls(dialog) {
     const cached = getCachedOrderIdentity(supplier, orderNumber);
     if (cached) {
       target.orderId = cached.id;
-      if (!importedIds.has(cached.id) && !checkedIds.has(cached.id)) scheduleImportedCheck();
+      if (!checkedIds.has(cached.id)) scheduleImportedCheck();
       return;
     }
     const currentRevision = revision;
@@ -339,6 +483,16 @@ export function createOrderCopyControls(dialog) {
     }).catch(() => {});
     pendingIdentityPromises.push(promise);
     scheduleImportedCheck();
+  };
+
+  const markPayloadsImported = (payloads) => {
+    for (const p of payloads) {
+      const baseId = String(p.baseOrderId || p.id || "").toLowerCase();
+      if (!baseId) continue;
+      partialByOrderId.delete(baseId);
+      importedIds.add(baseId);
+      checkedIds.delete(baseId);
+    }
   };
 
   dialog.addEventListener("close", () => {
@@ -399,16 +553,21 @@ export function createOrderCopyControls(dialog) {
       updateControl(entry);
 
       button.addEventListener("click", async () => {
-        if (entry.orderId && importedIds.has(entry.orderId)) return;
+        if (entry.orderId && importedIds.has(entry.orderId) && !partialByOrderId.has(entry.orderId)) return;
         const counterpartyId = ids?.[supplier];
         if (issue || !counterpartyId || button.disabled) return;
+        const isPartial = Boolean(entry.orderId && partialByOrderId.has(entry.orderId));
         const currentRevision = revision;
         button.disabled = true;
         try {
-          await copyPromiseText(orderImportText(order, supplier, counterpartyId));
+          await copyPromiseText(orderImportText(order, supplier, counterpartyId, entry.orderId));
           if (currentRevision === revision && dialog.open) {
             notify ??= createCartToast(toastContainer);
-            notify(shownItemsOnly ? "Показанные позиции скопированы в буфер обмена." : "Заказ скопирован в буфер обмена.");
+            notify(isPartial
+              ? "Новые позиции заказа скопированы в буфер обмена."
+              : shownItemsOnly
+                ? "Показанные позиции скопированы в буфер обмена."
+                : "Заказ скопирован в буфер обмена.");
           }
         } catch {
           if (currentRevision === revision && dialog.open) {
@@ -422,17 +581,18 @@ export function createOrderCopyControls(dialog) {
       });
 
       importButton.addEventListener("click", async () => {
-        if (entry.orderId && importedIds.has(entry.orderId)) return;
+        if (entry.orderId && importedIds.has(entry.orderId) && !partialByOrderId.has(entry.orderId)) return;
         const counterpartyId = ids?.[supplier];
         if (issue || !counterpartyId || importButton.disabled) return;
         const currentRevision = revision;
         importButton.disabled = true;
         try {
-          const payload = await orderImportPayload(order, supplier, counterpartyId);
+          const payload = await resolveOrderPayload(order, supplier, counterpartyId, entry.orderId);
           await openDirectSupplierOrderImport([payload], ({ created = [], alreadyExistedCount = 0 } = {}) => {
-            if (payload.id) importedIds.add(String(payload.id).toLowerCase());
+            markPayloadsImported([payload]);
             if (currentRevision === revision) {
               updateAll();
+              scheduleImportedCheck();
               if (dialog.open) {
                 notify ??= createCartToast(toastContainer);
                 notify(created.length
@@ -485,13 +645,13 @@ export function createOrderCopyControls(dialog) {
       updateBulkControl(bulk);
 
       button.addEventListener("click", async () => {
-        const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId)));
+        const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId) && !partialByOrderId.has(item.orderId)));
         if (!remaining.length || button.disabled) return;
         const ready = [];
         for (const item of remaining) {
           const counterpartyId = ids?.[item.supplier];
           if (item.issue || !counterpartyId) return;
-          ready.push({ order: item.order, supplier: item.supplier, counterpartyId });
+          ready.push({ order: item.order, supplier: item.supplier, counterpartyId, orderId: item.orderId });
         }
         const currentRevision = revision;
         button.disabled = true;
@@ -515,22 +675,25 @@ export function createOrderCopyControls(dialog) {
       });
 
       importButton.addEventListener("click", async () => {
-        const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId)));
+        const remaining = items.filter((item) => !(item.orderId && importedIds.has(item.orderId) && !partialByOrderId.has(item.orderId)));
         if (!remaining.length || importButton.disabled) return;
         const ready = [];
         for (const item of remaining) {
           const counterpartyId = ids?.[item.supplier];
           if (item.issue || !counterpartyId) return;
-          ready.push({ order: item.order, supplier: item.supplier, counterpartyId });
+          ready.push({ order: item.order, supplier: item.supplier, counterpartyId, orderId: item.orderId });
         }
         const currentRevision = revision;
         importButton.disabled = true;
         try {
-          const payloads = await Promise.all(ready.map(({ order, supplier, counterpartyId }) => orderImportPayload(order, supplier, counterpartyId)));
+          const payloads = await Promise.all(
+            ready.map(({ order, supplier, counterpartyId, orderId }) => resolveOrderPayload(order, supplier, counterpartyId, orderId)),
+          );
           await openDirectSupplierOrderImport(payloads, ({ created = [], alreadyExistedCount = 0 } = {}) => {
-            for (const p of payloads) if (p.id) importedIds.add(String(p.id).toLowerCase());
+            markPayloadsImported(payloads);
             if (currentRevision === revision) {
               updateAll();
+              scheduleImportedCheck();
               if (dialog.open) {
                 notify ??= createCartToast(toastContainer);
                 notify(created.length
@@ -574,11 +737,14 @@ export function createOrderCopyControls(dialog) {
       }
       const currentRevision = revision;
       try {
-        const payloads = await Promise.all(ready.map(({ order, supplier, counterpartyId }) => orderImportPayload(order, supplier, counterpartyId)));
+        const payloads = await Promise.all(
+          ready.map(({ order, supplier, counterpartyId }) => resolveOrderPayload(order, supplier, counterpartyId)),
+        );
         await openDirectSupplierOrderImport(payloads, ({ created = [], alreadyExistedCount = 0 } = {}) => {
-          for (const p of payloads) if (p.id) importedIds.add(String(p.id).toLowerCase());
+          markPayloadsImported(payloads);
           if (currentRevision === revision) {
             updateAll();
+            scheduleImportedCheck();
             if (dialog.open) {
               notify ??= createCartToast(toastContainer);
               notify(created.length

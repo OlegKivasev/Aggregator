@@ -437,7 +437,7 @@ export function createAggregatorServer({
     if (await serveNomenclature(request, response, url, nomenclature, authenticatedUser,
       () => reportError({ operation: "nomenclature", category: "internal" }), readCurrentUser)) return;
     if (await serveImportedSupplierOrdersCheck(request, response, url, importedSupplierOrders,
-      () => reportError({ operation: "imported-supplier-orders", category: "internal" }))) return;
+      () => reportError({ operation: "imported-supplier-orders", category: "internal" }), nomenclature)) return;
     if (await serveSupplierCounterparties(request, response, url, supplierCounterparties, nomenclature,
       () => !auth?.enabled || Boolean(auth.authorize(request, response, "admin")),
       () => reportError({ operation: "supplier-counterparties", category: "internal" }), importedSupplierOrders)) return;

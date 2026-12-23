@@ -1,7 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
-import type { ImportedSupplierOrders } from "../purchasing/imported-supplier-orders.ts";
+import type {
+  ImportedOrderItemInput,
+  ImportedOrderItemsRecord,
+  ImportedSupplierOrders,
+  OrderItemCheckInput,
+  PartialOrderSummary,
+} from "../purchasing/imported-supplier-orders.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
@@ -17,6 +23,65 @@ function parseOrderIdArray(value: unknown, maxCount: number, fieldName: string):
     result.push(parseUuid(item));
   }
   return result;
+}
+
+function parseItemList(value: unknown, maxItems = 500): ImportedOrderItemInput[] {
+  if (!Array.isArray(value) || value.length > maxItems) {
+    throw new NomenclatureError(400, "invalid_order_items", "Некорректный список позиций заказа.");
+  }
+  const items: ImportedOrderItemInput[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const item = raw as Record<string, unknown>;
+    const qty = typeof item.quantity === "number" && Number.isFinite(item.quantity) ? item.quantity : 0;
+    if (!(qty > 0) || qty > 1e6) continue;
+    items.push({
+      article: typeof item.article === "string" ? item.article.slice(0, 128) : "",
+      brand: typeof item.brand === "string" ? item.brand.slice(0, 128) : "",
+      quantity: qty,
+    });
+  }
+  return items;
+}
+
+function parseOrderDetails(value: unknown): ImportedOrderItemsRecord[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > 200) {
+    throw new NomenclatureError(400, "invalid_order_details", "Некорректные детали перенесённых заказов.");
+  }
+  const records: ImportedOrderItemsRecord[] = [];
+  for (const raw of value) {
+    const entry = objectFields(raw, ["id", "baseOrderId", "items"]);
+    const id = parseUuid(entry.id);
+    const baseOrderId = typeof entry.baseOrderId === "string" && entry.baseOrderId.trim()
+      ? parseUuid(entry.baseOrderId)
+      : "";
+    const items = parseItemList(entry.items, 500);
+    records.push({
+      orderId: baseOrderId || id,
+      ...(baseOrderId && baseOrderId !== id ? { deltaOrderId: id } : {}),
+      items,
+    });
+  }
+  return records;
+}
+
+function parseCheckOrders(value: unknown): OrderItemCheckInput[] {
+  if (!Array.isArray(value) || value.length > 500) {
+    throw new NomenclatureError(400, "invalid_orders", "Поле orders должно быть массивом до 500 заказов.");
+  }
+  const orders: OrderItemCheckInput[] = [];
+  for (const raw of value) {
+    const entry = objectFields(raw, ["id", "items"]);
+    const id = parseUuid(entry.id);
+    const items = parseItemList(entry.items, 500);
+    orders.push({ id, items });
+  }
+  return orders;
+}
+
+function todayIsoDay(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 export async function serveImportedSupplierOrdersIntegration(
@@ -37,12 +102,16 @@ export async function serveImportedSupplierOrdersIntegration(
     if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
       throw new NomenclatureError(415, "content_type", "Требуется Content-Type: application/json.");
     }
-    const { orderIds } = objectFields(await readJsonBody(request, 32 * 1024), ["orderIds"]);
+    const { orderIds, orderDetails } = objectFields(await readJsonBody(request, 512 * 1024), ["orderIds", "orderDetails"]);
     const parsed = parseOrderIdArray(orderIds, 200, "orderIds");
     if (!parsed.length) {
       throw new NomenclatureError(400, "empty_order_ids", "Передайте хотя бы один идентификатор заказа.");
     }
+    const details = parseOrderDetails(orderDetails);
     const saved = importedOrders.markImported(parsed);
+    if (details.length) {
+      importedOrders.recordImportedOrderItems(details, { mode: "add" });
+    }
     if (!response.destroyed) serveJson(response, 200, { ok: true, importedIds: saved });
   } catch (error) {
     if (!response.destroyed) {
@@ -63,6 +132,7 @@ export async function serveImportedSupplierOrdersCheck(
   url: URL,
   importedOrders: ImportedSupplierOrders,
   reportError: () => void,
+  nomenclature?: NomenclatureService,
 ): Promise<boolean> {
   if (url.pathname !== importedSupplierOrdersCheckPath) return false;
   response.setHeader("Cache-Control", "no-store");
@@ -75,8 +145,60 @@ export async function serveImportedSupplierOrdersCheck(
     return true;
   }
   try {
-    const { ids } = objectFields(await readJsonBody(request, 64 * 1024), ["ids"]);
-    const parsed = parseOrderIdArray(ids, 500, "ids");
+    const body = objectFields(await readJsonBody(request, 1024 * 1024), ["ids", "orders"]);
+    if (body.orders !== undefined) {
+      const orders = parseCheckOrders(body.orders);
+      let evaluations = importedOrders.evaluateOrders(orders);
+
+      // Backfill legacy orders (imported before item-level tracking) from 1C once, if 1C is online.
+      const legacyIds = [...new Set(evaluations.filter((e) => e.status === "legacy").map((e) => e.id))];
+      if (legacyIds.length && nomenclature?.state().online) {
+        try {
+          const today = todayIsoDay();
+          const oneCData = await nomenclature.loadSupplierOrders(
+            {
+              view: "reconcileData",
+              from: today,
+              to: today,
+              counterpartyIds: [],
+              includeCompleted: true,
+              orderIds: legacyIds,
+            },
+            AbortSignal.timeout(8_000),
+          );
+          if (!response.destroyed && oneCData.view === "reconcileData" && Array.isArray(oneCData.existingOrderItems) && oneCData.existingOrderItems.length) {
+            importedOrders.recordImportedOrderItems(
+              oneCData.existingOrderItems.map((entry) => ({
+                orderId: entry.id,
+                items: entry.items,
+              })),
+              { mode: "replace", onlyIfUntracked: true },
+            );
+            evaluations = importedOrders.evaluateOrders(orders);
+          }
+        } catch {
+          // Graceful fallback: keep legacy orders treated as imported when 1C is busy/offline.
+        }
+      }
+
+      const importedIds: string[] = [];
+      const partialOrders: PartialOrderSummary[] = [];
+      for (const ev of evaluations) {
+        if (ev.status === "imported" || ev.status === "legacy") {
+          importedIds.push(ev.id);
+        } else if (ev.status === "partial") {
+          partialOrders.push({
+            id: ev.id,
+            remainingItems: ev.remainingItems,
+            importedItemsCount: ev.importedItemsCount,
+          });
+        }
+      }
+      if (!response.destroyed) serveJson(response, 200, { importedIds, partialOrders });
+      return true;
+    }
+
+    const parsed = parseOrderIdArray(body.ids, 500, "ids");
     const importedIds = importedOrders.filterImported(parsed);
     if (!response.destroyed) serveJson(response, 200, { importedIds });
   } catch (error) {

@@ -8,7 +8,7 @@ import {
   entryMatchesHistoryFilters,
   prepareHistoryOrderEntry,
 } from "./order-history-search.js?v=history-search-2";
-import { createOrderCopyControls } from "./order-copy.js?v=history-search-1";
+import { createOrderCopyControls } from "./order-copy.js?v=dg-so-2";
 import { getPricingAccess } from "./pricing-access.js";
 
 const INITIAL_RENDER_BATCH = 60;

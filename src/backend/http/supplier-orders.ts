@@ -323,11 +323,20 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
         }
         parsedOrders.push({ id, counterpartyId, date, items });
       }
-      const allIds = parsedOrders.map((o) => o.id);
-      const registryIds = extras?.importedSupplierOrders ? extras.importedSupplierOrders.filterImported(allIds) : [];
-      const registrySet = new Set(registryIds.map((id) => id.toLowerCase()));
-      const unimportedOrders = parsedOrders.filter((o) => !registrySet.has(o.id.toLowerCase()));
-      const unimportedIds = unimportedOrders.map((o) => o.id);
+      let evaluations = extras?.importedSupplierOrders
+        ? extras.importedSupplierOrders.evaluateOrders(parsedOrders)
+        : parsedOrders.map((o) => ({ id: o.id.toLowerCase(), status: "new" as const, remainingItems: [], importedItemsCount: 0 }));
+      const evalById = new Map(evaluations.map((e) => [e.id, e]));
+      const fullyRegistryIds = evaluations.filter((e) => e.status === "imported" || e.status === "legacy").map((e) => e.id);
+      const legacyIds = evaluations.filter((e) => e.status === "legacy").map((e) => e.id);
+      const unimportedOrders = parsedOrders.filter((o) => {
+        const st = evalById.get(o.id.toLowerCase())?.status ?? "new";
+        return st === "new";
+      });
+      const orderIdsToQueryOnec = [...new Set([
+        ...unimportedOrders.map((o) => o.id),
+        ...legacyIds,
+      ])];
       const counterpartyIds = [...new Set(
         unimportedOrders
           .filter((o) => o.items.length > 0)
@@ -337,7 +346,7 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
       let existingInOnecIds: string[] = [];
       let matchedInOnecIds: string[] = [];
       let onecChecked = false;
-      if ((counterpartyIds.length > 0 || unimportedIds.length > 0) && service.state().online) {
+      if ((counterpartyIds.length > 0 || orderIdsToQueryOnec.length > 0) && service.state().online) {
         try {
           const oneCData = await service.loadSupplierOrders(
             {
@@ -346,21 +355,37 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
               to,
               counterpartyIds,
               includeCompleted: true,
-              orderIds: unimportedIds,
+              orderIds: orderIdsToQueryOnec,
             },
             AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
           );
           if (!response.destroyed && oneCData.view === "reconcileData") {
+            if (Array.isArray(oneCData.existingOrderItems) && oneCData.existingOrderItems.length > 0 && extras?.importedSupplierOrders) {
+              extras.importedSupplierOrders.recordImportedOrderItems(
+                oneCData.existingOrderItems.map((entry) => ({
+                  orderId: entry.id,
+                  items: entry.items,
+                })),
+                { mode: "replace", onlyIfUntracked: true },
+              );
+            }
             if (Array.isArray(oneCData.existingIds) && oneCData.existingIds.length > 0) {
               existingInOnecIds = oneCData.existingIds.map((id) => id.toLowerCase());
               if (extras?.importedSupplierOrders) {
                 extras.importedSupplierOrders.markImported(existingInOnecIds);
               }
-              for (const id of existingInOnecIds) registrySet.add(id);
             }
+            if (extras?.importedSupplierOrders) {
+              evaluations = extras.importedSupplierOrders.evaluateOrders(parsedOrders);
+            }
+            const knownImportedOrPartial = new Set(
+              evaluations
+                .filter((e) => e.status === "imported" || e.status === "legacy" || e.status === "partial")
+                .map((e) => e.id),
+            );
             matchedInOnecIds = matchOrdersAgainstOnecReconcile(
               parsedOrders,
-              registrySet,
+              knownImportedOrPartial,
               oneCData.counterparties,
               from,
               to,
@@ -372,8 +397,27 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
         }
       }
       if (response.destroyed) return;
-      const importedIds = [...new Set([...registryIds, ...existingInOnecIds, ...matchedInOnecIds])];
-      serveJson(response, 200, { importedIds, registryIds, existingInOnecIds, matchedInOnecIds, onecChecked });
+      const finalFullyImportedRegistryIds = evaluations
+        .filter((e) => e.status === "imported" || e.status === "legacy")
+        .map((e) => e.id);
+      const partialOrders = evaluations
+        .filter((e) => e.status === "partial")
+        .map((e) => ({
+          id: e.id,
+          remainingItems: e.remainingItems,
+          importedItemsCount: e.importedItemsCount,
+        }));
+      const partialIdSet = new Set(partialOrders.map((p) => p.id));
+      const existingNotPartial = existingInOnecIds.filter((id) => !partialIdSet.has(id));
+      const importedIds = [...new Set([...finalFullyImportedRegistryIds, ...existingNotPartial, ...matchedInOnecIds])];
+      serveJson(response, 200, {
+        importedIds,
+        partialOrders,
+        registryIds: fullyRegistryIds,
+        existingInOnecIds: existingNotPartial,
+        matchedInOnecIds,
+        onecChecked,
+      });
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
@@ -420,6 +464,21 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
         if (result.view !== "importCommit") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует импорту заказов.");
         if (result.importedIds.length && extras?.importedSupplierOrders) {
           extras.importedSupplierOrders.markImported(result.importedIds);
+          const createdIdSet = new Set(result.created.map((c) => c.id.toLowerCase()));
+          const itemRecords = input.orders
+            .filter((ord) => createdIdSet.has(ord.id.toLowerCase()))
+            .map((ord) => ({
+              orderId: ord.baseOrderId || ord.id,
+              ...(ord.baseOrderId && ord.baseOrderId.toLowerCase() !== ord.id.toLowerCase() ? { deltaOrderId: ord.id } : {}),
+              items: ord.items.map((it) => ({
+                article: it.article,
+                brand: it.brand,
+                quantity: it.quantity,
+              })),
+            }));
+          if (itemRecords.length) {
+            extras.importedSupplierOrders.recordImportedOrderItems(itemRecords, { mode: "add" });
+          }
         }
         serveJson(response, 200, result);
       }

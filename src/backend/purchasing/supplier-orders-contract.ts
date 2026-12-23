@@ -63,6 +63,7 @@ export interface SupplierOrderImportPrepareItem {
 }
 export interface SupplierOrderImportPrepareOrder {
   id: string;
+  baseOrderId?: string;
   number: string;
   sourceOrderNumber: string;
   supplier: string;
@@ -75,6 +76,7 @@ export interface SupplierOrderImportCommitItem extends SupplierOrderImportPrepar
 }
 export interface SupplierOrderImportCommitOrder {
   id: string;
+  baseOrderId?: string;
   number: string;
   sourceOrderNumber: string;
   supplier: string;
@@ -218,6 +220,7 @@ export type SupplierOrdersResult =
     documentCount: number;
     counterparties: { id: string; name: string; items: { article: string; brand: string; title: string; quantity: number; brandAliases: string }[] }[];
     existingIds?: string[];
+    existingOrderItems?: { id: string; items: { article: string; brand: string; quantity: number }[] }[];
   }
   | {
     view: "importPrepare";
@@ -641,7 +644,7 @@ export function parseSupplierOrderImportPrepareInput(value: unknown): { orders: 
   const d = objectFields(value, ["orders"]);
   if (!Array.isArray(d.orders) || d.orders.length === 0 || d.orders.length > 100) throw invalid();
   const orders: SupplierOrderImportPrepareOrder[] = d.orders.map((entry) => {
-    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "items"]);
+    const o = objectFields(entry, ["id", "baseOrderId", "number", "sourceOrderNumber", "supplier", "counterpartyId", "items"]);
     if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > 500) throw invalid();
     const items: SupplierOrderImportPrepareItem[] = o.items.map((it) => {
       const x = objectFields(it, ["article", "brand", "title", "quantity", "price", "deliveryDate", "returnDays"]);
@@ -660,8 +663,10 @@ export function parseSupplierOrderImportPrepareInput(value: unknown): { orders: 
         returnDays: Math.max(0, Math.min(9999, Math.trunc(returnDays))),
       };
     });
+    const baseOrderId = optUuid(o.baseOrderId);
     return {
       id: parseUuid(o.id),
+      ...(baseOrderId ? { baseOrderId } : {}),
       number: text(o.number ?? "", 100),
       sourceOrderNumber: text(o.sourceOrderNumber ?? o.number ?? "", 100),
       supplier: text(o.supplier ?? "", 60),
@@ -676,7 +681,7 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
   const d = objectFields(value, ["orders"]);
   if (!Array.isArray(d.orders) || d.orders.length === 0 || d.orders.length > 100) throw invalid();
   const orders: SupplierOrderImportCommitOrder[] = d.orders.map((entry) => {
-    const o = objectFields(entry, ["id", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "newWorkOrder", "performerId", "organizationId", "warehouseId", "items"]);
+    const o = objectFields(entry, ["id", "baseOrderId", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "newWorkOrder", "performerId", "organizationId", "warehouseId", "items"]);
     if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > 500) throw invalid();
     const items: SupplierOrderImportCommitItem[] = o.items.map((it) => {
       const x = objectFields(it, ["article", "brand", "title", "name", "productId", "quantity", "price", "deliveryDate", "returnDays"]);
@@ -697,6 +702,7 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
         returnDays: Math.max(0, Math.min(9999, Math.trunc(returnDays))),
       };
     });
+    const baseOrderId = optUuid(o.baseOrderId);
     const organizationId = optUuid(o.organizationId);
     const warehouseId = optUuid(o.warehouseId);
     const customerOrderId = optUuid(o.customerOrderId);
@@ -704,6 +710,7 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
     const performerId = optUuid(o.performerId);
     return {
       id: parseUuid(o.id),
+      ...(baseOrderId ? { baseOrderId } : {}),
       number: text(o.number ?? "", 100),
       sourceOrderNumber: text(o.sourceOrderNumber ?? o.number ?? "", 100),
       supplier: text(o.supplier ?? "", 60),
@@ -826,7 +833,7 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
     "view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
     "users", "orderId", "productId", "added", "ok", "posted", "orderNumber", "quantity", "warning", "error", "items",
     "date", "organizationId", "organization", "warehouseId", "warehouse", "stateId", "state", "states", "vatRates",
-    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds", "existingIds", "updated", "errors",
+    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds", "existingIds", "existingOrderItems", "updated", "errors",
   ]);
   if (data.view === "newOrder") {
     return {
@@ -880,11 +887,31 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
     const existingIds = data.existingIds === undefined
       ? undefined
       : (Array.isArray(data.existingIds) ? data.existingIds.map((id) => parseUuid(id)) : (() => { throw invalid(); })());
+    const existingOrderItems = data.existingOrderItems === undefined
+      ? undefined
+      : (Array.isArray(data.existingOrderItems)
+        ? data.existingOrderItems.map((entry) => {
+          const e = objectFields(entry, ["id", "items"]);
+          if (!Array.isArray(e.items)) throw invalid();
+          return {
+            id: parseUuid(e.id),
+            items: e.items.map((it) => {
+              const x = objectFields(it, ["article", "brand", "quantity"]);
+              return {
+                article: text(x.article ?? "", 128),
+                brand: text(x.brand ?? "", 128),
+                quantity: number(x.quantity),
+              };
+            }),
+          };
+        })
+        : (() => { throw invalid(); })());
     return {
       view: "reconcileData",
       documentCount: number(data.documentCount ?? 0),
       counterparties,
       ...(existingIds === undefined ? {} : { existingIds }),
+      ...(existingOrderItems === undefined ? {} : { existingOrderItems }),
     };
   }
   if (data.view === "importPrepare") {

@@ -27,7 +27,7 @@ import {
   positionFloatingDropdown,
   createPickerCreateProductAction,
 } from "./onec-ui-kit.js?v=dg-kit-14";
-import { orderImportPayload } from "./order-copy.js?v=dg-so-1";
+import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
 import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import {
   compileHistorySearchQuery,
@@ -940,33 +940,83 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
 
   const activeOrderItems = (order) => {
     const out = [];
-    for (const it of (order?.items || [])) {
+    const items = order?.items || [];
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const it = items[idx];
       if (!it || it.fulfillment === "cancelled" || it.fulfillment === "returned") continue;
       const totalQty = Number(it.quantity) || 0;
       const excluded = (Number(it.cancelledQuantity) || 0) + (Number(it.returnedQuantity) || 0);
       const activeQty = Math.max(0, totalQty - excluded);
       if (activeQty > 1e-8) {
-        out.push({ article: it.article || "", brand: it.brand || "", quantity: activeQty });
+        out.push({ article: it.article || "", brand: it.brand || "", quantity: activeQty, _sourceIndex: idx });
       }
     }
     return out;
   };
 
-  const checkRegistryImportedChunked = async (ids, signal) => {
+  const applyPartialStatusToEntry = (entry, partialSummary) => {
+    if (!partialSummary || !Array.isArray(partialSummary.remainingItems) || !partialSummary.remainingItems.length) {
+      entry.partial = false;
+      entry.partialInfo = null;
+      return;
+    }
+    const mappedRemaining = [];
+    const previewItems = [];
+    let deltaSum = 0;
+    for (const rem of partialSummary.remainingItems) {
+      const activeItem = entry.activeItems[rem.index];
+      if (!activeItem) continue;
+      const origItem = entry.order.items[activeItem._sourceIndex];
+      if (!origItem) continue;
+      mappedRemaining.push({ index: activeItem._sourceIndex, quantity: rem.quantity });
+      previewItems.push({ ...origItem, quantity: rem.quantity });
+      deltaSum += (Number(origItem.price) || 0) * (Number(rem.quantity) || 0);
+    }
+    if (!mappedRemaining.length) {
+      entry.partial = false;
+      entry.partialInfo = null;
+      return;
+    }
+    entry.imported = false;
+    entry.matchedInOnec = false;
+    entry.partial = true;
+    entry.partialInfo = {
+      remainingItems: mappedRemaining,
+      importedItemsCount: Number(partialSummary.importedItemsCount) || 0,
+    };
+    entry.sum = amount(deltaSum);
+    entry.previewText = formatOrderItemsPreview({ items: previewItems });
+    entry.previewTooltip = `Новые позиции (+${mappedRemaining.length}, уже в 1С: ${entry.partialInfo.importedItemsCount}):\n${formatOrderItemsTooltip({ items: previewItems })}`;
+  };
+
+  const checkRegistryImportedChunked = async (entries, signal) => {
     const importedSet = new Set();
-    const chunkSize = 400;
-    for (let i = 0; i < ids.length; i += chunkSize) {
-      const slice = ids.slice(i, i + chunkSize);
+    const partialMap = new Map();
+    const chunkSize = 200;
+    for (let i = 0; i < entries.length; i += chunkSize) {
+      const slice = entries.slice(i, i + chunkSize);
       const chk = await postJson(
         "/api/order-history/imported-orders/check",
-        { ids: slice },
+        {
+          orders: slice.map((e) => ({
+            id: e.key,
+            items: e.activeItems.map(({ article, brand, quantity }) => ({ article, brand, quantity })),
+          })),
+        },
         signal,
       ).catch(() => null);
       if (Array.isArray(chk?.importedIds)) {
         for (const id of chk.importedIds) importedSet.add(String(id).toLowerCase());
       }
+      if (Array.isArray(chk?.partialOrders)) {
+        for (const p of chk.partialOrders) {
+          if (p && typeof p.id === "string" && Array.isArray(p.remainingItems) && p.remainingItems.length > 0) {
+            partialMap.set(p.id.toLowerCase(), p);
+          }
+        }
+      }
     }
-    return importedSet;
+    return { importedSet, partialMap };
   };
 
   const shiftIsoDay = (isoDay, deltaDays) => {
@@ -1015,7 +1065,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
             id: e.key,
             counterpartyId: e.counterpartyId,
             date: e.orderDay || "",
-            items: e.activeItems,
+            items: e.activeItems.map(({ article, brand, quantity }) => ({ article, brand, quantity })),
           })),
         },
         ctrl.signal,
@@ -1023,11 +1073,26 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       if (ctrl.signal.aborted || checkExistingAbort !== ctrl) return;
       const importedSet = new Set((Array.isArray(res?.importedIds) ? res.importedIds : []).map((id) => String(id).toLowerCase()));
       const onecSet = new Set((Array.isArray(res?.matchedInOnecIds) ? res.matchedInOnecIds : []).map((id) => String(id).toLowerCase()));
+      const partialMap = new Map();
+      for (const p of Array.isArray(res?.partialOrders) ? res.partialOrders : []) {
+        if (p && typeof p.id === "string" && Array.isArray(p.remainingItems) && p.remainingItems.length > 0) {
+          partialMap.set(p.id.toLowerCase(), p);
+        }
+      }
       let changed = false;
       for (const entry of candidates) {
         const lowerKey = entry.key.toLowerCase();
-        if (importedSet.has(lowerKey) && !entry.imported) {
+        if (partialMap.has(lowerKey)) {
+          const prevPartialCount = entry.partialInfo?.remainingItems?.length || 0;
+          const nextPartial = partialMap.get(lowerKey);
+          if (entry.imported || !entry.partial || prevPartialCount !== nextPartial.remainingItems.length) {
+            applyPartialStatusToEntry(entry, nextPartial);
+            changed = true;
+          }
+        } else if (importedSet.has(lowerKey) && !entry.imported) {
           entry.imported = true;
+          entry.partial = false;
+          entry.partialInfo = null;
           entry.matchedInOnec = onecSet.has(lowerKey);
           if (selectedEntries.has(entry.key)) selectedEntries.delete(entry.key);
           changed = true;
@@ -1121,6 +1186,8 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
           activeItems,
           cancelled: activeItems.length === 0,
           imported: false,
+          partial: false,
+          partialInfo: null,
           matchedInOnec: false,
         };
       }));
@@ -1135,11 +1202,16 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       }
 
       if (deduped.length) {
-        const importedSet = await checkRegistryImportedChunked(deduped.map((x) => x.key), ctrl.signal);
+        const { importedSet, partialMap } = await checkRegistryImportedChunked(deduped, ctrl.signal);
         for (const item of deduped) {
-          item.imported = importedSet.has(item.key.toLowerCase());
-          if (item.imported && selectedEntries.has(item.key)) {
-            selectedEntries.delete(item.key);
+          const lowerKey = item.key.toLowerCase();
+          if (partialMap.has(lowerKey)) {
+            applyPartialStatusToEntry(item, partialMap.get(lowerKey));
+          } else {
+            item.imported = importedSet.has(lowerKey);
+            if (item.imported && selectedEntries.has(item.key)) {
+              selectedEntries.delete(item.key);
+            }
           }
         }
       }
@@ -1392,11 +1464,15 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         ? node("span", "Уже в 1С", "dg-import-badge is-done")
         : entry.cancelled
           ? node("span", "Отменён", "dg-import-badge is-cancelled")
-          : node("span", "Новый", "dg-import-badge is-new");
+          : entry.partial && entry.partialInfo?.remainingItems?.length
+            ? node("span", `Новые (+${entry.partialInfo.remainingItems.length})`, "dg-import-badge is-new")
+            : node("span", "Новый", "dg-import-badge is-new");
       if (entry.imported && entry.matchedInOnec) {
         statusBadge.title = "Найден среди активных заказов поставщикам в 1С по поставщику, артикулу и количеству";
       } else if (entry.cancelled) {
         statusBadge.title = "Все позиции заказа отменены или возвращены у поставщика";
+      } else if (entry.partial && entry.partialInfo?.remainingItems?.length) {
+        statusBadge.title = `Часть позиций уже перенесена в 1С (${entry.partialInfo.importedItemsCount}). Будут добавлены только новые позиции (+${entry.partialInfo.remainingItems.length}).`;
       }
       statusTd.append(statusBadge);
 
@@ -2065,6 +2141,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const newOrd = {
         ...ord,
         id: createSplitOrderUuid(),
+        baseOrderId: ord.baseOrderId || ord.id,
         number: "",
         sourceOrderNumber: `${baseNum || "Заказ"}${splitSuffix}`,
         customerOrderId: "",
@@ -2378,7 +2455,13 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         ? explicitOrders
         : activeTab === "json"
           ? parseJsonOrders(jsonDraft.trim())
-          : [...selectedEntries.values()].filter((e) => !e.imported).map((e) => e.payload);
+          : await Promise.all(
+            [...selectedEntries.values()]
+              .filter((e) => !e.imported)
+              .map((e) => (e.partial && e.partialInfo?.remainingItems?.length
+                ? orderDeltaImportPayload(e.order, e.supplier, e.counterpartyId, e.partialInfo.remainingItems)
+                : e.payload)),
+          );
     } catch (err) {
       setBanner(err.message, "error");
       return;
@@ -2392,9 +2475,14 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     primaryBtn.disabled = true;
     setBanner("Подбираем номенклатуру и проверяем заказы в 1С…", "loading");
     try {
+      const baseIdByOrderId = new Map();
+      for (const o of ordersToSend) {
+        if (o?.id && o?.baseOrderId) baseIdByOrderId.set(String(o.id).toLowerCase(), String(o.baseOrderId).toLowerCase());
+      }
       const res = await postJson("/api/purchasing/supplier-orders/import/prepare", {
         orders: ordersToSend.map((o) => ({
           id: o.id,
+          ...(o.baseOrderId ? { baseOrderId: o.baseOrderId } : {}),
           number: o.number || "",
           sourceOrderNumber: o.sourceOrderNumber || o.number || "",
           supplier: o.supplier || "",
@@ -2417,6 +2505,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const defWh = res.warehouse || "";
       preparedOrders = (Array.isArray(res.orders) ? res.orders : []).map((ord) => ({
         ...ord,
+        baseOrderId: ord.baseOrderId || baseIdByOrderId.get(String(ord.id || "").toLowerCase()) || "",
         organizationId: ord.organizationId || defOrgId,
         organization: ord.organization || defOrg,
         warehouseId: ord.warehouseId || defWhId,
@@ -2481,6 +2570,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const res = await postJson("/api/purchasing/supplier-orders/import/commit", {
         orders: preparedOrders.map((ord) => ({
           id: ord.id,
+          ...(ord.baseOrderId ? { baseOrderId: ord.baseOrderId } : {}),
           number: ord.number || "",
           sourceOrderNumber: ord.sourceOrderNumber || ord.number || "",
           supplier: ord.supplier || "",
