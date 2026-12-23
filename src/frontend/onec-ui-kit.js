@@ -1825,6 +1825,8 @@ export function openColumnOrderDialog({
   widths = {},
   defaultWidths = {},
   searchPlaceholder = "Поиск поля…",
+  onPreview,
+  onCancel,
   onApply,
   onSaveForAll,
 }) {
@@ -1889,6 +1891,7 @@ export function openColumnOrderDialog({
         if (chk.checked) {
           hiddenSet.delete(it.id);
           setHint("");
+          emitPreview();
         } else {
           const visibleAfter = working.filter((col) => col.id !== it.id && !hiddenSet.has(col.id)).length;
           if (visibleAfter < 1) {
@@ -1898,13 +1901,14 @@ export function openColumnOrderDialog({
           }
           hiddenSet.add(it.id);
           setHint("");
+          emitPreview();
         }
       };
 
       const widthWrap = node("label", undefined, "dg-col-order-item__width-wrap");
       const widthInput = document.createElement("input");
       widthInput.type = "number";
-      widthInput.min = "40";
+      widthInput.min = "24";
       widthInput.max = "900";
       widthInput.step = "2";
       widthInput.className = "dg-col-order-item__width";
@@ -1912,17 +1916,19 @@ export function openColumnOrderDialog({
       widthInput.value = Number.isFinite(Number(currentW)) && Number(currentW) > 0 ? String(Math.round(Number(currentW))) : "";
       const defW = defaultWidths?.[it.id] || it.width || "";
       widthInput.placeholder = defW ? String(defW) : "Авто";
-      widthInput.title = `Ширина столбца «${it.name}» в пикселях (оставьте пустым для значения по умолчанию)`;
+      widthInput.title = `Ширина столбца «${it.name}» в пикселях (от 24 до 900, пусто — по умолчанию)`;
       widthInput.setAttribute("aria-label", `Ширина столбца ${it.name}, px`);
       widthInput.oninput = () => {
         const raw = widthInput.value.trim();
         if (!raw) {
           delete workingWidths[it.id];
+          emitPreview();
           return;
         }
         const num = Math.round(Number(raw));
-        if (Number.isFinite(num) && num >= 40 && num <= 900) {
+        if (Number.isFinite(num) && num >= 24 && num <= 900) {
           workingWidths[it.id] = num;
+          emitPreview();
         }
       };
       widthWrap.append(widthInput, node("span", "px", "dg-col-order-item__unit"));
@@ -1944,19 +1950,23 @@ export function openColumnOrderDialog({
     working[idx] = working[target];
     working[target] = tmp;
     renderList();
+    emitPreview();
   };
   upBtn.onclick = () => moveSelected(-1);
   downBtn.onclick = () => moveSelected(1);
-  sortAscBtn.onclick = () => { working.sort((a, b) => a.name.localeCompare(b.name, "ru")); renderList(); };
-  sortDescBtn.onclick = () => { working.sort((a, b) => b.name.localeCompare(a.name, "ru")); renderList(); };
+  sortAscBtn.onclick = () => { working.sort((a, b) => a.name.localeCompare(b.name, "ru")); renderList(); emitPreview(); };
+  sortDescBtn.onclick = () => { working.sort((a, b) => b.name.localeCompare(a.name, "ru")); renderList(); emitPreview(); };
 
   const buildPayload = () => {
     const cleanWidths = {};
     for (const [k, v] of Object.entries(workingWidths)) {
       const n = Math.round(Number(v));
-      if (Number.isFinite(n) && n >= 40 && n <= 900) cleanWidths[k] = n;
+      if (Number.isFinite(n) && n >= 24 && n <= 900) cleanWidths[k] = n;
     }
     return { order: working.map(it => it.id), hidden: [...hiddenSet], widths: cleanWidths };
+  };
+  const emitPreview = () => {
+    onPreview?.(buildPayload());
   };
 
   const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-col-order-footer");
@@ -1985,9 +1995,12 @@ export function openColumnOrderDialog({
     selectedId = working[0]?.id || "";
     setHint("");
     renderList();
+    emitPreview();
   };
 
-  const finish = () => {
+  let committed = false;
+  const finish = (wasCancelled = false) => {
+    if (wasCancelled && !committed) onCancel?.();
     if (dialog.open) dialog.close();
     dialog.remove();
   };
@@ -2008,9 +2021,10 @@ export function openColumnOrderDialog({
       setHint("Сохраняем настройки по умолчанию для всех пользователей…");
       try {
         await saveGlobalFormLayout(formKey, next);
+        committed = true;
         if (typeof onSaveForAll === "function") onSaveForAll(next);
         else onApply?.(next, { scope: "all" });
-        finish();
+        finish(false);
       } catch (err) {
         saveAllBtn.disabled = false;
         okBtn.disabled = false;
@@ -2022,14 +2036,15 @@ export function openColumnOrderDialog({
   const okBtn = node("button", showAdminGlobal ? "Сохранить для себя" : "ОК", "dg-btn dg-btn--primary");
   okBtn.type = "button";
   okBtn.onclick = () => {
+    committed = true;
     onApply?.(buildPayload(), { scope: "self" });
-    finish();
+    finish(false);
   };
 
-  closeBtn.onclick = finish;
-  cancelBtn.onclick = finish;
-  dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
-  dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
+  closeBtn.onclick = () => finish(true);
+  cancelBtn.onclick = () => finish(true);
+  dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(true); });
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(true); });
 
   actions.append(resetBtn, ...(saveAllBtn ? [saveAllBtn] : []), cancelBtn, okBtn);
   dialog.append(head, tools, hintEl, listWrap, actions);

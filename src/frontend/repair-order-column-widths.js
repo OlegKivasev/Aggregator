@@ -1,8 +1,8 @@
-import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-20";
+import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-21";
 
 const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
 const STRETCH_PREFIX = "autoservice.repairOrderColumnStretch.v1";
-const MIN_COL_WIDTH = 44;
+const MIN_COL_WIDTH = 24;
 const MAX_COL_WIDTH = 900;
 
 function getStorageKey() {
@@ -78,22 +78,31 @@ export function saveRepairOrderColumnWidths(widths) {
 
 const DEFAULT_RO_COL_WIDTHS = {
   batchCheck: 36,
-  line: 44,
+  line: 32,
   name: 280,
   article: 120,
   quantity: 74,
   price: 88,
   stock: 80,
   incoming: 112,
+  supply: 112,
   returnDays: 84,
   discount: 78,
   doNotWriteOff: 78,
+  noWriteOff: 78,
   doNotAccount: 78,
+  noAccounting: 78,
   tax: 80,
   total: 96,
   performer: 150,
   seller: 130,
   actions: 52,
+};
+
+const COL_KEY_ALIASES = {
+  supply: "incoming",
+  noWriteOff: "doNotWriteOff",
+  noAccounting: "doNotAccount",
 };
 
 export function attachRepairOrderColumnResizers(table, columns, { globalWidths = null } = {}) {
@@ -107,12 +116,15 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
   for (const col of columns) {
     const colEl = document.createElement("col");
     colEl.dataset.colKey = col.key;
+    const aliasKey = COL_KEY_ALIASES[col.key] || col.key;
     const explicitW = saved[col.key]
+      || saved[aliasKey]
       || (globalWidths && Number.isFinite(Number(globalWidths[col.key])) ? Math.round(Number(globalWidths[col.key])) : 0)
+      || (globalWidths && Number.isFinite(Number(globalWidths[aliasKey])) ? Math.round(Number(globalWidths[aliasKey])) : 0)
       || (Number.isFinite(Number(col.width)) ? Math.round(Number(col.width)) : 0)
       || DEFAULT_RO_COL_WIDTHS[col.key]
       || 0;
-    if (explicitW >= 32) {
+    if (explicitW >= MIN_COL_WIDTH) {
       colEl.style.width = `${explicitW}px`;
     }
     colgroup.append(colEl);
@@ -124,6 +136,7 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
   else table.prepend(colgroup);
 
   table.classList.add("has-custom-col-widths");
+  table.style.tableLayout = "fixed";
 
   const headerCells = [...table.querySelectorAll(":scope > thead > tr > th")];
   let lastResizeAt = 0;

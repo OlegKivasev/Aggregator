@@ -2341,6 +2341,12 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
 .dg-col-order-dialog {
   width: min(560px, calc(100vw - 24px));
 }
+.dg-col-order-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.14);
+}
+.dg-table.has-custom-col-widths {
+  table-layout: fixed;
+}
 .dg-col-order-hint {
   margin: 0 16px 6px;
   padding: 6px 10px;

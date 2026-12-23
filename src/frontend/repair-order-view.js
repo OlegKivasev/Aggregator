@@ -15,7 +15,7 @@ import {
   attachRepairOrderColumnResizers,
   loadRepairOrderColumnWidths,
   saveRepairOrderColumnWidths,
-} from "./repair-order-column-widths.js?v=ro-col-3";
+} from "./repair-order-column-widths.js?v=ro-col-4";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   node as dgNode,
@@ -41,7 +41,7 @@ import {
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-20";
+} from "./onec-ui-kit.js?v=dg-kit-21";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -394,6 +394,32 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const byKey = new Map(configurable.map((c) => [c.key, c]));
     const order = [...prefs.order.filter((k) => byKey.has(k))];
     for (const c of configurable) if (!order.includes(c.key)) order.push(c.key);
+    const initialPersonalPrefsRaw = (() => {
+      try {
+        const uid = window.aggregatorAuthState?.user?.id || "default";
+        return localStorage.getItem(`${prefix}.${uid}`);
+      } catch { return null; }
+    })();
+    const initialPersonalWidths = { ...personalWidths };
+    const applyLayoutSnapshot = (next, { scope = "self" } = {}) => {
+      if (scope === "all") {
+        saveRoColPrefs(prefix, null);
+      } else {
+        saveRoColPrefs(prefix, { order: next.order, hidden: next.hidden });
+      }
+      const nextWidths = { ...loadRepairOrderColumnWidths() };
+      for (const c of configurable) {
+        if (scope === "all") {
+          delete nextWidths[c.key];
+        } else if (next.widths && next.widths[c.key]) {
+          nextWidths[c.key] = next.widths[c.key];
+        } else {
+          delete nextWidths[c.key];
+        }
+      }
+      saveRepairOrderColumnWidths(nextWidths);
+      onDone?.();
+    };
     openColumnOrderDialog({
       title: `Изменить форму — ${title}`,
       formKey: prefix,
@@ -401,25 +427,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       defaultItems: configurable.map((c) => ({ id: c.key, name: c.label, width: c.width })),
       hiddenIds: prefs.hidden,
       widths: mergedWidths,
-      onApply: (next, { scope = "self" } = {}) => {
-        if (scope === "all") {
-          saveRoColPrefs(prefix, null);
-        } else {
-          saveRoColPrefs(prefix, { order: next.order, hidden: next.hidden });
-        }
-        const nextWidths = { ...loadRepairOrderColumnWidths() };
-        for (const c of configurable) {
-          if (scope === "all") {
-            delete nextWidths[c.key];
-          } else if (next.widths && next.widths[c.key]) {
-            nextWidths[c.key] = next.widths[c.key];
-          } else {
-            delete nextWidths[c.key];
-          }
-        }
-        saveRepairOrderColumnWidths(nextWidths);
+      onPreview: (next) => applyLayoutSnapshot(next, { scope: "self" }),
+      onCancel: () => {
+        try {
+          const uid = window.aggregatorAuthState?.user?.id || "default";
+          if (initialPersonalPrefsRaw === null) localStorage.removeItem(`${prefix}.${uid}`);
+          else localStorage.setItem(`${prefix}.${uid}`, initialPersonalPrefsRaw);
+        } catch { /* ignore */ }
+        saveRepairOrderColumnWidths(initialPersonalWidths);
         onDone?.();
       },
+      onApply: (next, opts) => applyLayoutSnapshot(next, opts),
     });
   };
   const summary = dialog.querySelector(".repair-order-facts");

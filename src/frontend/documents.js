@@ -3,14 +3,14 @@ import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v
 import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
-import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-3";
+import { attachRepairOrderColumnResizers } from "./repair-order-column-widths.js?v=ro-col-4";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
   localDate, localDay, monthStartDay, formatShortDate, formatLedgerDate,
   node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
   postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
-  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
+  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, getCachedGlobalFormLayout,
   attachManualTableColumnResizers,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createMoreMenuButton, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
@@ -23,7 +23,7 @@ import {
   triggerPcCellEdit,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-20";
+} from "./onec-ui-kit.js?v=dg-kit-21";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -900,6 +900,13 @@ export function createOrder(workOrder, onCreated) {
         const raw = JSON.parse(localStorage.getItem(`${prefix}.${uid}`) || "null");
         if (raw && Array.isArray(raw.order)) return { order: raw.order, hidden: Array.isArray(raw.hidden) ? raw.hidden : [] };
       } catch { /* ignore */ }
+      const globalDef = getCachedGlobalFormLayout(prefix);
+      if (globalDef) {
+        return {
+          order: Array.isArray(globalDef.order) ? globalDef.order : [],
+          hidden: Array.isArray(globalDef.hidden) ? globalDef.hidden : [],
+        };
+      }
       return { order: [], hidden: [] };
     };
     const saveRoCols = (prefix, prefs) => {
@@ -934,23 +941,24 @@ export function createOrder(workOrder, onCreated) {
     const getVisibleColsForTab = (tabKey) => {
       const all = getAllColsForTab(tabKey);
       const prefix = tabKey === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
-      const locked = new Set(tabKey === "works" ? ["line", "name", "price", "total"] : ["line", "name", "quantity", "price", "total"]);
       const prefs = loadRoCols(prefix);
       if (!prefs.order.length && !prefs.hidden.length) return all;
-      const hiddenSet = new Set(prefs.hidden.filter((k) => !locked.has(k)));
+      const toLocalKey = (k) => (k === "incoming" ? "supply" : k === "doNotWriteOff" ? "noWriteOff" : k === "doNotAccount" ? "noAccounting" : k);
+      const hiddenSet = new Set(prefs.hidden.map(toLocalKey));
       const byKey = new Map(all.map((c) => [c.key, c]));
       const ordered = [];
-      for (const k of prefs.order) {
+      for (const rawKey of prefs.order) {
+        const k = toLocalKey(rawKey);
         const c = byKey.get(k);
-        if (c && (locked.has(k) || !hiddenSet.has(k))) {
+        if (c && !hiddenSet.has(k)) {
           ordered.push(c);
           byKey.delete(k);
         }
       }
       for (const c of all) {
-        if (byKey.has(c.key) && (locked.has(c.key) || !hiddenSet.has(c.key))) ordered.push(c);
+        if (byKey.has(c.key) && !hiddenSet.has(c.key)) ordered.push(c);
       }
-      return ordered;
+      return ordered.length ? ordered : all;
     };
 
     let performersList = [];
@@ -1101,7 +1109,9 @@ export function createOrder(workOrder, onCreated) {
         emptyTd.colSpan = visibleCols.length;
         emptyTr.append(emptyTd);
         tbody.append(emptyTr);
-        attachRepairOrderColumnResizers(tableEl, visibleCols);
+        attachRepairOrderColumnResizers(tableEl, visibleCols, {
+          globalWidths: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.widths || null,
+        });
         scroll.replaceChildren(tableEl);
         syncTotals();
         return;
@@ -1394,7 +1404,9 @@ export function createOrder(workOrder, onCreated) {
           openPickerFn = openNameEditorForRow;
         }
       });
-      attachRepairOrderColumnResizers(tableEl, visibleCols);
+      attachRepairOrderColumnResizers(tableEl, visibleCols, {
+          globalWidths: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.widths || null,
+        });
       scroll.replaceChildren(tableEl);
       syncTotals();
       if (openPickerFn) requestAnimationFrame(() => openPickerFn());

@@ -428,7 +428,7 @@ export class GarageApplicationService {
         if (isRecord(raw.widths)) {
           for (const [k, v] of Object.entries(raw.widths)) {
             const n = Math.round(Number(v));
-            if (typeof k === "string" && k.length > 0 && k.length <= 64 && Number.isFinite(n) && n >= 36 && n <= 1200) {
+            if (typeof k === "string" && k.length > 0 && k.length <= 64 && Number.isFinite(n) && n >= 20 && n <= 1200) {
               widths[k] = n;
             }
           }

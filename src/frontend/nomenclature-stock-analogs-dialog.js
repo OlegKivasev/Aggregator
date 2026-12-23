@@ -1,7 +1,7 @@
 import { openSearchStream } from "./search-stream.js";
 import { compactStockText, pricingStockKey } from "./pricing-stock-key.js";
 import { createCartToast } from "./cart-toast.js";
-import { copyText, svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-20";
+import { copyText, svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-21";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 
 const STOCK_BATCH_SIZE = 64;
