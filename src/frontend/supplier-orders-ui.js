@@ -159,6 +159,9 @@ export function mountDesktopSupplierOrderInto(key, hostEl) {
 export function unmountDesktopSupplierOrderSplit() {
   desktopSupplierOrdersBridge?.unmountSplit?.();
 }
+export function restoreDesktopSupplierOrderTabs(keys, activeKey = null) {
+  desktopSupplierOrdersBridge?.restoreTabs?.(keys, activeKey);
+}
 
 export function bootstrapSupplierOrders(section, productPricing) {
   const noteEditor = createNoteEditor();
@@ -614,6 +617,20 @@ export function bootstrapSupplierOrders(section, productPricing) {
     close: (key) => closeTab(key, false),
     mountSplit,
     unmountSplit,
+    restoreTabs(keys, targetActiveKey) {
+      if (!Array.isArray(keys) || !keys.length) return;
+      for (const key of keys.slice(0, 6)) {
+        if (typeof key !== "string" || !key || key.startsWith("new:")) continue;
+        if (key === RECONCILE_TAB_KEY) {
+          openReconcileTab({ skipActivate: targetActiveKey !== RECONCILE_TAB_KEY });
+        } else if (key === targetActiveKey) {
+          void openOrderTab(key);
+        }
+      }
+      if (!targetActiveKey && activeTabKey) {
+        showList();
+      }
+    },
   };
 
   async function createReceiptFromOrder(orderId) {
@@ -1586,12 +1603,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
 
   const RECONCILE_TAB_KEY = "reconcile:supplier-orders";
-  function openReconcileTab() {
+  function openReconcileTab({ skipActivate = false } = {}) {
     ctxMenu.close();
     closeGoodsPopover();
     const existing = openTabs.get(RECONCILE_TAB_KEY);
     if (existing) {
-      activateTab(RECONCILE_TAB_KEY);
+      if (!skipActivate) activateTab(RECONCILE_TAB_KEY);
       return;
     }
     const tab = createSupplierOrderReconcileTab({
@@ -1601,7 +1618,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
       onMetaChanged: () => notifyTabsChanged(),
     });
     openTabs.set(RECONCILE_TAB_KEY, tab);
-    activateTab(RECONCILE_TAB_KEY);
+    if (skipActivate) notifyTabsChanged();
+    else activateTab(RECONCILE_TAB_KEY);
   }
 
   // --- Event Wiring ---

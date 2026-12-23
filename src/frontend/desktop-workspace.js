@@ -3,6 +3,7 @@ import {
   closeDesktopProductCard,
   exitDesktopProductCardHost,
   getDesktopProductCards,
+  restoreDesktopProductCards,
   suspendActiveDesktopProductCard,
 } from "./product-card.js?v=dw-2";
 import {
@@ -17,20 +18,24 @@ import {
   closeDesktopReceipt,
   getDesktopReceipts,
   mountDesktopReceiptInto,
+  openPriceSettingDocument,
+  openReceiptDocument,
   unmountDesktopReceiptSplit,
 } from "./documents.js";
 import {
   activateDesktopInventory,
   closeDesktopInventory,
   getDesktopInventories,
+  openInventoryDocument,
 } from "./inventory-ui.js?v=inv-7";
 import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
   getDesktopSupplierOrders,
   mountDesktopSupplierOrderInto,
+  restoreDesktopSupplierOrderTabs,
   unmountDesktopSupplierOrderSplit,
-} from "./supplier-orders-ui.js?v=partial-import-4";
+} from "./supplier-orders-ui.js?v=partial-import-5";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
@@ -519,11 +524,44 @@ function loadUserWorkspaceState() {
     const activeFunctionKey = typeof parsed.activeFunctionKey === "string" && FUNCTION_META[parsed.activeFunctionKey]
       ? parsed.activeFunctionKey
       : "";
-    const activeView = parsed.activeView === "home" ? "home" : "function";
+    const activeView = parsed.activeView === "home" || parsed.activeView === "card" ? parsed.activeView : "function";
+    const rawSubtabs = parsed.subtabs && typeof parsed.subtabs === "object" ? parsed.subtabs : {};
+    const purchasingKeys = Array.isArray(rawSubtabs.purchasing?.keys)
+      ? rawSubtabs.purchasing.keys.filter((k) => typeof k === "string" && k && !k.startsWith("new:")).slice(0, 6)
+      : [];
+    const purchasingActiveKey = typeof rawSubtabs.purchasing?.activeKey === "string" && !rawSubtabs.purchasing.activeKey.startsWith("new:")
+      ? rawSubtabs.purchasing.activeKey
+      : null;
+    const savedCards = Array.isArray(rawSubtabs.cards)
+      ? rawSubtabs.cards
+        .filter((c) => c && typeof c.key === "string" && c.key.startsWith("/api/"))
+        .slice(0, 12)
+        .map((c) => ({
+          key: c.key,
+          title: typeof c.title === "string" ? c.title.slice(0, 200) : "Карточка товара",
+          subtitle: typeof c.subtitle === "string" ? c.subtitle.slice(0, 100) : "",
+        }))
+      : [];
+    const activeCardKey = typeof rawSubtabs.activeCardKey === "string" && rawSubtabs.activeCardKey.startsWith("/api/")
+      ? rawSubtabs.activeCardKey
+      : null;
+    const receiptsActiveKey = typeof rawSubtabs.receipts?.activeKey === "string" && !rawSubtabs.receipts.activeKey.startsWith("new:")
+      ? rawSubtabs.receipts.activeKey
+      : null;
+    const inventoryActiveKey = typeof rawSubtabs.inventory?.activeKey === "string" && !rawSubtabs.inventory.activeKey.startsWith("new:")
+      ? rawSubtabs.inventory.activeKey
+      : null;
     return {
       openFunctions: Array.isArray(parsed.openFunctions) ? parsed.openFunctions.filter((k) => typeof k === "string" && FUNCTION_META[k]) : [],
       activeFunctionKey,
       activeView,
+      subtabs: {
+        purchasing: { keys: purchasingKeys, activeKey: purchasingActiveKey },
+        cards: savedCards,
+        activeCardKey,
+        receipts: { activeKey: receiptsActiveKey },
+        inventory: { activeKey: inventoryActiveKey },
+      },
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
       recent: Array.isArray(parsed.recent) ? parsed.recent.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
     };
@@ -537,7 +575,8 @@ function saveUserWorkspaceState(state) {
     window.localStorage.setItem(currentUserStorageKey(), JSON.stringify({
       openFunctions: state.openFunctions,
       activeFunctionKey: state.activeFunctionKey || "",
-      activeView: state.activeView === "home" ? "home" : "function",
+      activeView: state.activeView === "home" || state.activeView === "card" ? state.activeView : "function",
+      subtabs: state.subtabs || undefined,
       favorites: [...state.favorites],
       recent: state.recent.slice(0, 8),
     }));
@@ -915,13 +954,38 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   let stateHydrated = false;
   let hydratingState = false;
+  let restoringSubtabs = false;
+  let restoredSubtabsForUser = null;
 
   function persistState() {
-    if (!stateHydrated || hydratingState) return;
+    if (!stateHydrated || hydratingState || restoringSubtabs) return;
+    const purchasingKeys = (supplierOrderState.tabs || [])
+      .map((t) => t?.key)
+      .filter((k) => typeof k === "string" && k && !k.startsWith("new:"));
+    const purchasingActiveKey = supplierOrderState.activeKey && !String(supplierOrderState.activeKey).startsWith("new:")
+      ? supplierOrderState.activeKey
+      : null;
+    const receiptsActiveKey = receiptState.activeKey && !String(receiptState.activeKey).startsWith("new:")
+      ? receiptState.activeKey
+      : null;
+    const inventoryActiveKey = inventoryState.activeKey && !String(inventoryState.activeKey).startsWith("new:")
+      ? inventoryState.activeKey
+      : null;
     saveUserWorkspaceState({
       openFunctions,
       activeFunctionKey: lastFunctionKey || activeFunctionKey || "",
-      activeView: activeView === "home" ? "home" : "function",
+      activeView: activeView === "home" ? "home" : activeView === "card" ? "card" : "function",
+      subtabs: {
+        purchasing: { keys: purchasingKeys, activeKey: purchasingActiveKey },
+        cards: (productCards || []).map((c) => ({
+          key: c.key,
+          title: c.title || "Карточка товара",
+          subtitle: c.subtitle || "",
+        })),
+        activeCardKey: activeView === "card" ? activeCardKey : null,
+        receipts: { activeKey: receiptsActiveKey },
+        inventory: { activeKey: inventoryActiveKey },
+      },
       favorites,
       recent: recentIds,
     });
@@ -3685,6 +3749,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     renderStaticSections();
     renderOpenTabs();
+    persistState();
   };
 
   document.addEventListener("aggregator-product-card-change", handleProductCardChange);
@@ -4340,6 +4405,42 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           html.dataset.dwRestored = "1";
         }
         html.removeAttribute("data-dw-booting");
+        const userKey = currentUserStorageKey();
+        if (saved?.subtabs && restoredSubtabsForUser !== userKey) {
+          restoredSubtabsForUser = userKey;
+          const subtabsSnapshot = saved.subtabs;
+          const savedView = saved.activeView;
+          const savedFn = activeFunctionKey;
+          queueMicrotask(() => {
+            if (!activeMode) return;
+            restoringSubtabs = true;
+            try {
+              if (subtabsSnapshot.purchasing?.keys?.length && isFunctionAllowed("purchasing")) {
+                const targetKey = savedFn === "purchasing" && savedView === "function"
+                  ? subtabsSnapshot.purchasing.activeKey
+                  : null;
+                restoreDesktopSupplierOrderTabs(subtabsSnapshot.purchasing.keys, targetKey);
+              }
+              if (subtabsSnapshot.cards?.length && isFunctionAllowed("nomenclature")) {
+                restoreDesktopProductCards(
+                  subtabsSnapshot.cards,
+                  savedView === "card" ? subtabsSnapshot.activeCardKey : null,
+                );
+              }
+              if (savedView === "function" && savedFn === "receipts" && subtabsSnapshot.receipts?.activeKey && isFunctionAllowed("receipts")) {
+                const rk = subtabsSnapshot.receipts.activeKey;
+                if (rk.startsWith("price:")) openPriceSettingDocument(rk.slice(6));
+                else openReceiptDocument(rk);
+              }
+              if (savedView === "function" && savedFn === "inventory" && subtabsSnapshot.inventory?.activeKey && isFunctionAllowed("inventory")) {
+                openInventoryDocument(subtabsSnapshot.inventory.activeKey);
+              }
+            } finally {
+              restoringSubtabs = false;
+              renderOpenTabs();
+            }
+          });
+        }
       } else {
         navHistory = activeFunctionKey ? [{ view: "function", key: activeFunctionKey }] : [];
         navIndex = navHistory.length - 1;
@@ -4377,6 +4478,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       syncSubtabSplitState("receipts", receiptState);
       if (splitState) renderSplitBar();
       renderOpenTabs();
+      persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "receipts") {
         const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="receipts"]');
         if (row && receiptState.tabs.length) showGroupPopover("receipts", row);
@@ -4389,6 +4491,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (activeMode) {
       if (splitState) renderSplitBar();
       renderOpenTabs();
+      persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "inventory") {
         const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="inventory"]');
         if (row && inventoryState.tabs.length) showGroupPopover("inventory", row);
@@ -4402,6 +4505,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       syncSubtabSplitState("purchasing", supplierOrderState);
       if (splitState) renderSplitBar();
       renderOpenTabs();
+      persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "purchasing") {
         const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="purchasing"]');
         if (row && supplierOrderState.tabs.length) showGroupPopover("purchasing", row);

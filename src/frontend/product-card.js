@@ -570,7 +570,7 @@ function createView() {
     if (target) {
       suspendedPages.delete(url);
       removeDockedCard(url);
-      destroyPage(target, { flushIfClosed: true });
+      if (!target.lazyRestore) destroyPage(target, { flushIfClosed: true });
       notifyCardsChange();
     }
   };
@@ -578,6 +578,10 @@ function createView() {
     const page = suspendedPages.get(url);
     if (!page) return;
     suspendedPages.delete(url);
+    if (page.lazyRestore) {
+      open({ id: page.productId || "", name: page.title || "Карточка товара", article: page.subtitle || "" }, trigger, url);
+      return;
+    }
     removeDockedCard(url);
     if (current && current !== page) {
       if (isDesktopTabMode() || hasAnyDraft(current)) {
@@ -2617,6 +2621,34 @@ function createView() {
       }
       restorePage(url);
     },
+    restoreSavedCards(savedCards, activeUrl) {
+      if (!Array.isArray(savedCards) || !savedCards.length) return;
+      let addedLazy = false;
+      let activeToOpen = null;
+      for (const entry of savedCards.slice(0, 12)) {
+        const key = typeof entry?.key === "string" ? entry.key.trim() : "";
+        if (!key || !key.startsWith("/api/")) continue;
+        if (current?.url === key || suspendedPages.has(key)) continue;
+        const title = typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : "Карточка товара";
+        const subtitle = typeof entry.subtitle === "string" ? entry.subtitle.trim() : "";
+        if (activeUrl && key === activeUrl) {
+          activeToOpen = { key, title, subtitle };
+        } else {
+          suspendedPages.set(key, {
+            url: key,
+            title,
+            subtitle,
+            cardData: { name: title, article: subtitle },
+            lazyRestore: true,
+          });
+          addedLazy = true;
+        }
+      }
+      if (addedLazy) notifyCardsChange();
+      if (activeToOpen) {
+        open({ name: activeToOpen.title, article: activeToOpen.subtitle }, null, activeToOpen.key);
+      }
+    },
     suspendActiveForTabSwitch,
     closeCardByKey,
     exitDesktopHost() {
@@ -2702,6 +2734,12 @@ export function openProductCard(product, trigger, url = catalogueUrl(product)) {
 
 export function getDesktopProductCards() {
   return view ? view.getCardsSnapshot() : { activeKey: null, cards: [] };
+}
+
+export function restoreDesktopProductCards(savedCards, activeUrl = null) {
+  if (!Array.isArray(savedCards) || !savedCards.length) return;
+  view ??= createView();
+  view.restoreSavedCards(savedCards, activeUrl);
 }
 
 export function activateDesktopProductCard(url) {
