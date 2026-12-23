@@ -28,7 +28,7 @@ import {
   applyPcRowSelectionClick,
   createContextMenu,
   attachManualTableColumnResizers,
-} from "./onec-ui-kit.js?v=dg-kit-21";
+} from "./onec-ui-kit.js?v=dg-kit-22";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController

@@ -1,6 +1,6 @@
 import { createCartToast } from "./cart-toast.js";
 import { createPartCardBlock } from "./product-card-lookup.js";
-import { localDate, positionFloatingDropdown } from "./onec-ui-kit.js?v=dg-kit-21";
+import { localDate, positionFloatingDropdown } from "./onec-ui-kit.js?v=dg-kit-22";
 
 const currencyCodes = {
   643: "RUB", 810: "RUB", 840: "USD", 978: "EUR", 156: "CNY", 398: "KZT", 933: "BYN",

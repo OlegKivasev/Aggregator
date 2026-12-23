@@ -29,7 +29,7 @@ import {
   createTableActionButton,
   createUiKitSelect,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-21";
+} from "./onec-ui-kit.js?v=dg-kit-22";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-4";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 

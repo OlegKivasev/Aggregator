@@ -41,7 +41,7 @@ import {
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-21";
+} from "./onec-ui-kit.js?v=dg-kit-22";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -345,16 +345,23 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     try {
       const uid = window.aggregatorAuthState?.user?.id || "default";
       const raw = JSON.parse(localStorage.getItem(`${prefix}.${uid}`) || "null");
-      if (raw && Array.isArray(raw.order)) return { order: raw.order, hidden: Array.isArray(raw.hidden) ? raw.hidden : [] };
+      if (raw && Array.isArray(raw.order)) {
+        return {
+          order: raw.order,
+          hidden: Array.isArray(raw.hidden) ? raw.hidden : [],
+          labels: raw.labels && typeof raw.labels === "object" ? raw.labels : {},
+        };
+      }
     } catch { /* ignore */ }
     const globalDef = getCachedGlobalFormLayout(prefix);
     if (globalDef) {
       return {
         order: Array.isArray(globalDef.order) ? globalDef.order : [],
         hidden: Array.isArray(globalDef.hidden) ? globalDef.hidden : [],
+        labels: globalDef.labels && typeof globalDef.labels === "object" ? globalDef.labels : {},
       };
     }
-    return { order: [], hidden: [] };
+    return { order: [], hidden: [], labels: {} };
   };
   const saveRoColPrefs = (prefix, prefs) => {
     try {
@@ -365,7 +372,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
   const applyRoColPrefs = (columns, prefix) => {
     const prefs = loadRoColPrefs(prefix);
-    if (!prefs.order.length && !prefs.hidden.length) return columns;
+    const labelsMap = prefs.labels || {};
+    const withLabel = (c) => (labelsMap[c.key] ? { ...c, label: labelsMap[c.key] } : c);
+    if (!prefs.order.length && !prefs.hidden.length && !Object.keys(labelsMap).length) return columns;
     const internalOnly = new Set(["actions", "batchCheck"]);
     const hiddenSet = new Set(prefs.hidden.filter((k) => !internalOnly.has(k)));
     const byKey = new Map(columns.map((c) => [c.key, c]));
@@ -373,15 +382,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     for (const k of prefs.order) {
       const c = byKey.get(k);
       if (c && (internalOnly.has(k) || !hiddenSet.has(k))) {
-        ordered.push(c);
+        ordered.push(withLabel(c));
         byKey.delete(k);
       }
     }
     for (const c of columns) {
-      if (byKey.has(c.key) && (internalOnly.has(c.key) || !hiddenSet.has(c.key))) ordered.push(c);
+      if (byKey.has(c.key) && (internalOnly.has(c.key) || !hiddenSet.has(c.key))) ordered.push(withLabel(c));
     }
     const visibleDataCols = ordered.filter((c) => !internalOnly.has(c.key));
-    return visibleDataCols.length ? ordered : columns;
+    return visibleDataCols.length ? ordered : columns.map(withLabel);
   };
   let activeGoodsColsOpener = null;
   let activeWorksColsOpener = null;
@@ -405,7 +414,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (scope === "all") {
         saveRoColPrefs(prefix, null);
       } else {
-        saveRoColPrefs(prefix, { order: next.order, hidden: next.hidden });
+        saveRoColPrefs(prefix, { order: next.order, hidden: next.hidden, labels: next.labels || {} });
       }
       const nextWidths = { ...loadRepairOrderColumnWidths() };
       for (const c of configurable) {
@@ -427,6 +436,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       defaultItems: configurable.map((c) => ({ id: c.key, name: c.label, width: c.width })),
       hiddenIds: prefs.hidden,
       widths: mergedWidths,
+      labels: prefs.labels || {},
       onPreview: (next) => applyLayoutSnapshot(next, { scope: "self" }),
       onCancel: () => {
         try {

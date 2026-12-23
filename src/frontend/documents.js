@@ -23,7 +23,7 @@ import {
   triggerPcCellEdit,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-21";
+} from "./onec-ui-kit.js?v=dg-kit-22";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -898,16 +898,23 @@ export function createOrder(workOrder, onCreated) {
       try {
         const uid = window.aggregatorAuthState?.user?.id || "default";
         const raw = JSON.parse(localStorage.getItem(`${prefix}.${uid}`) || "null");
-        if (raw && Array.isArray(raw.order)) return { order: raw.order, hidden: Array.isArray(raw.hidden) ? raw.hidden : [] };
+        if (raw && Array.isArray(raw.order)) {
+          return {
+            order: raw.order,
+            hidden: Array.isArray(raw.hidden) ? raw.hidden : [],
+            labels: raw.labels && typeof raw.labels === "object" ? raw.labels : {},
+          };
+        }
       } catch { /* ignore */ }
       const globalDef = getCachedGlobalFormLayout(prefix);
       if (globalDef) {
         return {
           order: Array.isArray(globalDef.order) ? globalDef.order : [],
           hidden: Array.isArray(globalDef.hidden) ? globalDef.hidden : [],
+          labels: globalDef.labels && typeof globalDef.labels === "object" ? globalDef.labels : {},
         };
       }
-      return { order: [], hidden: [] };
+      return { order: [], hidden: [], labels: {} };
     };
     const saveRoCols = (prefix, prefs) => {
       try {
@@ -942,8 +949,14 @@ export function createOrder(workOrder, onCreated) {
       const all = getAllColsForTab(tabKey);
       const prefix = tabKey === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY;
       const prefs = loadRoCols(prefix);
-      if (!prefs.order.length && !prefs.hidden.length) return all;
       const toLocalKey = (k) => (k === "incoming" ? "supply" : k === "doNotWriteOff" ? "noWriteOff" : k === "doNotAccount" ? "noAccounting" : k);
+      const fromLocalKey = (k) => (k === "supply" ? "incoming" : k === "noWriteOff" ? "doNotWriteOff" : k === "noAccounting" ? "doNotAccount" : k);
+      const labelsMap = prefs.labels || {};
+      const withLabel = (c) => {
+        const custom = labelsMap[c.key] || labelsMap[fromLocalKey(c.key)];
+        return custom ? { ...c, label: custom } : c;
+      };
+      if (!prefs.order.length && !prefs.hidden.length && !Object.keys(labelsMap).length) return all;
       const hiddenSet = new Set(prefs.hidden.map(toLocalKey));
       const byKey = new Map(all.map((c) => [c.key, c]));
       const ordered = [];
@@ -951,14 +964,14 @@ export function createOrder(workOrder, onCreated) {
         const k = toLocalKey(rawKey);
         const c = byKey.get(k);
         if (c && !hiddenSet.has(k)) {
-          ordered.push(c);
+          ordered.push(withLabel(c));
           byKey.delete(k);
         }
       }
       for (const c of all) {
-        if (byKey.has(c.key) && !hiddenSet.has(c.key)) ordered.push(c);
+        if (byKey.has(c.key) && !hiddenSet.has(c.key)) ordered.push(withLabel(c));
       }
-      return ordered.length ? ordered : all;
+      return ordered.length ? ordered : all.map(withLabel);
     };
 
     let performersList = [];

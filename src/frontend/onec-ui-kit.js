@@ -1824,6 +1824,7 @@ export function openColumnOrderDialog({
   defaultHiddenIds = [],
   widths = {},
   defaultWidths = {},
+  labels = {},
   searchPlaceholder = "Поиск поля…",
   onPreview,
   onCancel,
@@ -1840,6 +1841,8 @@ export function openColumnOrderDialog({
   let working = items.map(it => ({ ...it }));
   const hiddenSet = new Set(hiddenIds);
   let workingWidths = { ...(widths || {}) };
+  let workingLabels = { ...(labels || {}) };
+  const defaultNameById = new Map((defaultItems || items).map((it) => [it.id, it.name]));
   let selectedId = working[0]?.id || "";
   let searchVal = "";
 
@@ -1874,12 +1877,27 @@ export function openColumnOrderDialog({
   const listWrap = node("div", undefined, "dg-col-order-list");
   const renderList = () => {
     const q = searchVal.trim().toLocaleLowerCase("ru-RU");
-    const shown = q ? working.filter(it => it.name.toLocaleLowerCase("ru-RU").includes(q)) : working;
+    const shown = q
+      ? working.filter((it) => {
+        const displayName = workingLabels[it.id] || it.name;
+        return displayName.toLocaleLowerCase("ru-RU").includes(q) || it.name.toLocaleLowerCase("ru-RU").includes(q);
+      })
+      : working;
     const frag = document.createDocumentFragment();
     for (const it of shown) {
       const row = node("div", undefined, `dg-col-order-item${it.id === selectedId ? " is-selected" : ""}`);
       row.onclick = (e) => {
-        if (e.target.tagName === "INPUT") return;
+        if (e.target.tagName === "INPUT") {
+          if (selectedId !== it.id) {
+            selectedId = it.id;
+            for (const el of listWrap.querySelectorAll(".dg-col-order-item.is-selected")) el.classList.remove("is-selected");
+            row.classList.add("is-selected");
+            const curIdx = working.findIndex((x) => x.id === selectedId);
+            upBtn.disabled = Boolean(q) || curIdx <= 0;
+            downBtn.disabled = Boolean(q) || curIdx < 0 || curIdx >= working.length - 1;
+          }
+          return;
+        }
         selectedId = it.id;
         renderList();
       };
@@ -1905,6 +1923,25 @@ export function openColumnOrderDialog({
         }
       };
 
+      const defaultName = defaultNameById.get(it.id) || it.name;
+      const labelInput = document.createElement("input");
+      labelInput.type = "text";
+      labelInput.maxLength = 60;
+      labelInput.className = "dg-col-order-item__label";
+      labelInput.value = workingLabels[it.id] || defaultName;
+      labelInput.placeholder = defaultName;
+      labelInput.title = `Наименование столбца (по умолчанию: «${defaultName}»)`;
+      labelInput.setAttribute("aria-label", `Наименование столбца ${defaultName}`);
+      labelInput.oninput = () => {
+        const val = labelInput.value.trim();
+        if (!val || val === defaultName) {
+          delete workingLabels[it.id];
+        } else {
+          workingLabels[it.id] = val;
+        }
+        emitPreview();
+      };
+
       const widthWrap = node("label", undefined, "dg-col-order-item__width-wrap");
       const widthInput = document.createElement("input");
       widthInput.type = "number";
@@ -1916,8 +1953,8 @@ export function openColumnOrderDialog({
       widthInput.value = Number.isFinite(Number(currentW)) && Number(currentW) > 0 ? String(Math.round(Number(currentW))) : "";
       const defW = defaultWidths?.[it.id] || it.width || "";
       widthInput.placeholder = defW ? String(defW) : "Авто";
-      widthInput.title = `Ширина столбца «${it.name}» в пикселях (от 24 до 900, пусто — по умолчанию)`;
-      widthInput.setAttribute("aria-label", `Ширина столбца ${it.name}, px`);
+      widthInput.title = `Ширина столбца «${defaultName}» в пикселях (от 24 до 900, пусто — по умолчанию)`;
+      widthInput.setAttribute("aria-label", `Ширина столбца ${defaultName}, px`);
       widthInput.oninput = () => {
         const raw = widthInput.value.trim();
         if (!raw) {
@@ -1933,7 +1970,7 @@ export function openColumnOrderDialog({
       };
       widthWrap.append(widthInput, node("span", "px", "dg-col-order-item__unit"));
 
-      row.append(chk, node("span", it.name, "dg-col-order-item__name"), widthWrap);
+      row.append(chk, labelInput, widthWrap);
       frag.append(row);
     }
     listWrap.replaceChildren(frag);
@@ -1963,7 +2000,13 @@ export function openColumnOrderDialog({
       const n = Math.round(Number(v));
       if (Number.isFinite(n) && n >= 24 && n <= 900) cleanWidths[k] = n;
     }
-    return { order: working.map(it => it.id), hidden: [...hiddenSet], widths: cleanWidths };
+    const cleanLabels = {};
+    for (const [k, v] of Object.entries(workingLabels)) {
+      const trimmed = typeof v === "string" ? v.trim().slice(0, 60) : "";
+      const defName = defaultNameById.get(k) || "";
+      if (trimmed && trimmed !== defName) cleanLabels[k] = trimmed;
+    }
+    return { order: working.map(it => it.id), hidden: [...hiddenSet], widths: cleanWidths, labels: cleanLabels };
   };
   const emitPreview = () => {
     onPreview?.(buildPayload());
@@ -1986,11 +2029,13 @@ export function openColumnOrderDialog({
       hiddenSet.clear();
       for (const id of globalDef.hidden || []) hiddenSet.add(id);
       workingWidths = { ...(globalDef.widths || {}) };
+      workingLabels = { ...(globalDef.labels || {}) };
     } else {
       working = baseItems;
       hiddenSet.clear();
       for (const id of defaultHiddenIds) hiddenSet.add(id);
       workingWidths = {};
+      workingLabels = {};
     }
     selectedId = working[0]?.id || "";
     setHint("");

@@ -1,4 +1,4 @@
-import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-21";
+import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-22";
 
 const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
 const STRETCH_PREFIX = "autoservice.repairOrderColumnStretch.v1";

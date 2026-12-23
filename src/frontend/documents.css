@@ -2359,6 +2359,25 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   background: #fef2f2;
   color: #b91c1c;
 }
+.dg-col-order-item__label {
+  flex: 1 1 auto;
+  min-width: 120px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dg-ink);
+  font-size: 13px;
+}
+.dg-col-order-item__label:hover {
+  border-color: var(--dg-rule, #cbd5e1);
+  background: #fff;
+}
+.dg-col-order-item__label:focus {
+  outline: none;
+  border-color: var(--dg-focus, #2563eb);
+  background: #fff;
+}
 .dg-col-order-item__width-wrap {
   margin-left: auto;
   display: inline-flex;

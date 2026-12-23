@@ -409,13 +409,13 @@ export class GarageApplicationService {
     return { vehicle: this.getVehicle(id), matched };
   }
 
-  getFormLayouts(): Record<string, { order: string[]; hidden: string[]; widths: Record<string, number> }> {
+  getFormLayouts(): Record<string, { order: string[]; hidden: string[]; widths: Record<string, number>; labels: Record<string, string> }> {
     const savedValue = this.repository.getUiPreference(formLayoutsPreferenceKey);
     if (savedValue === null) return {};
     try {
       const parsed: unknown = JSON.parse(savedValue);
       if (!isRecord(parsed)) return {};
-      const out: Record<string, { order: string[]; hidden: string[]; widths: Record<string, number> }> = {};
+      const out: Record<string, { order: string[]; hidden: string[]; widths: Record<string, number>; labels: Record<string, string> }> = {};
       for (const [formKey, raw] of Object.entries(parsed)) {
         if (!/^[a-zA-Z0-9._-]{1,80}$/.test(formKey) || !isRecord(raw)) continue;
         const order = Array.isArray(raw.order)
@@ -433,7 +433,16 @@ export class GarageApplicationService {
             }
           }
         }
-        out[formKey] = { order, hidden, widths };
+        const labels: Record<string, string> = {};
+        if (isRecord(raw.labels)) {
+          for (const [k, v] of Object.entries(raw.labels)) {
+            if (typeof k === "string" && k.length > 0 && k.length <= 64 && typeof v === "string") {
+              const trimmed = v.trim().slice(0, 80);
+              if (trimmed) labels[k] = trimmed;
+            }
+          }
+        }
+        out[formKey] = { order, hidden, widths, labels };
       }
       return out;
     } catch {
@@ -441,7 +450,7 @@ export class GarageApplicationService {
     }
   }
 
-  setFormLayout(formKey: unknown, layout: unknown): Record<string, { order: string[]; hidden: string[]; widths: Record<string, number> }> {
+  setFormLayout(formKey: unknown, layout: unknown): Record<string, { order: string[]; hidden: string[]; widths: Record<string, number>; labels: Record<string, string> }> {
     if (typeof formKey !== "string" || !/^[a-zA-Z0-9._-]{1,80}$/.test(formKey)) {
       throw new GarageValidationError("invalid formKey");
     }
@@ -460,12 +469,21 @@ export class GarageApplicationService {
       if (isRecord(layout.widths)) {
         for (const [k, v] of Object.entries(layout.widths)) {
           const n = Math.round(Number(v));
-          if (typeof k === "string" && k.length > 0 && k.length <= 64 && Number.isFinite(n) && n >= 36 && n <= 1200) {
+          if (typeof k === "string" && k.length > 0 && k.length <= 64 && Number.isFinite(n) && n >= 20 && n <= 1200) {
             widths[k] = n;
           }
         }
       }
-      current[formKey] = { order, hidden, widths };
+      const labels: Record<string, string> = {};
+      if (isRecord(layout.labels)) {
+        for (const [k, v] of Object.entries(layout.labels)) {
+          if (typeof k === "string" && k.length > 0 && k.length <= 64 && typeof v === "string") {
+            const trimmed = v.trim().slice(0, 80);
+            if (trimmed) labels[k] = trimmed;
+          }
+        }
+      }
+      current[formKey] = { order, hidden, widths, labels };
     }
     this.repository.setUiPreference(formLayoutsPreferenceKey, JSON.stringify(current));
     return current;
