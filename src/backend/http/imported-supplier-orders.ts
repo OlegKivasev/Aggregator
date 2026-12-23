@@ -164,16 +164,47 @@ export async function serveImportedSupplierOrdersCheck(
               includeCompleted: true,
               orderIds: legacyIds,
             },
-            AbortSignal.timeout(8_000),
+            AbortSignal.timeout(20_000),
           );
-          if (!response.destroyed && oneCData.view === "reconcileData" && Array.isArray(oneCData.existingOrderItems) && oneCData.existingOrderItems.length) {
-            importedOrders.recordImportedOrderItems(
-              oneCData.existingOrderItems.map((entry) => ({
-                orderId: entry.id,
-                items: entry.items,
-              })),
-              { mode: "replace", onlyIfUntracked: true },
-            );
+          let backfilled = false;
+          if (!response.destroyed && oneCData.view === "reconcileData" && Array.isArray(oneCData.existingOrderItems)) {
+            if (oneCData.existingOrderItems.length) {
+              importedOrders.recordImportedOrderItems(
+                oneCData.existingOrderItems.map((entry) => ({
+                  orderId: entry.id,
+                  items: entry.items,
+                })),
+                { mode: "replace", onlyIfUntracked: true },
+              );
+              backfilled = true;
+            }
+          } else if (!response.destroyed && oneCData.view === "reconcileData" && oneCData.existingOrderItems === undefined) {
+            // Fallback for older 1C worker (before existingOrderItems support): read each legacy order once via view="order".
+            const toFetch = legacyIds.slice(0, 20);
+            const fetchedRecords: ImportedOrderItemsRecord[] = [];
+            const concurrency = 4;
+            for (let i = 0; i < toFetch.length && !response.destroyed; i += concurrency) {
+              const chunk = toFetch.slice(i, i + concurrency);
+              const results = await Promise.allSettled(
+                chunk.map((id) => nomenclature.loadSupplierOrders({ view: "order", id }, AbortSignal.timeout(10_000))),
+              );
+              for (let j = 0; j < results.length; j += 1) {
+                const res = results[j]!;
+                if (res.status !== "fulfilled" || res.value.view !== "order" || !res.value.order) continue;
+                const doc = res.value.order;
+                if (doc.deletionMark) continue;
+                const docItems = (doc.products || [])
+                  .filter((p) => !p.cancelled && Number(p.quantity) > 0 && p.article)
+                  .map((p) => ({ article: p.article, brand: "", quantity: Number(p.quantity) }));
+                fetchedRecords.push({ orderId: chunk[j]!, items: docItems });
+              }
+            }
+            if (fetchedRecords.length) {
+              importedOrders.recordImportedOrderItems(fetchedRecords, { mode: "replace", onlyIfUntracked: true });
+              backfilled = true;
+            }
+          }
+          if (backfilled && !response.destroyed) {
             evaluations = importedOrders.evaluateOrders(orders);
           }
         } catch {

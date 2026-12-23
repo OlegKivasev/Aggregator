@@ -368,6 +368,28 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
                 })),
                 { mode: "replace", onlyIfUntracked: true },
               );
+            } else if (oneCData.existingOrderItems === undefined && legacyIds.length > 0 && extras?.importedSupplierOrders) {
+              const toFetch = legacyIds.slice(0, 20);
+              const fetchedRecords: { orderId: string; items: { article: string; brand: string; quantity: number }[] }[] = [];
+              for (let i = 0; i < toFetch.length && !response.destroyed; i += 4) {
+                const chunk = toFetch.slice(i, i + 4);
+                const results = await Promise.allSettled(
+                  chunk.map((id) => service.loadSupplierOrders({ view: "order", id }, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]))),
+                );
+                for (let j = 0; j < results.length; j += 1) {
+                  const res = results[j]!;
+                  if (res.status !== "fulfilled" || res.value.view !== "order" || !res.value.order) continue;
+                  const doc = res.value.order;
+                  if (doc.deletionMark) continue;
+                  const docItems = (doc.products || [])
+                    .filter((p) => !p.cancelled && Number(p.quantity) > 0 && p.article)
+                    .map((p) => ({ article: p.article, brand: "", quantity: Number(p.quantity) }));
+                  fetchedRecords.push({ orderId: chunk[j]!, items: docItems });
+                }
+              }
+              if (fetchedRecords.length) {
+                extras.importedSupplierOrders.recordImportedOrderItems(fetchedRecords, { mode: "replace", onlyIfUntracked: true });
+              }
             }
             if (Array.isArray(oneCData.existingIds) && oneCData.existingIds.length > 0) {
               existingInOnecIds = oneCData.existingIds.map((id) => id.toLowerCase());

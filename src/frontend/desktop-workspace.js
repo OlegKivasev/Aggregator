@@ -30,7 +30,7 @@ import {
   getDesktopSupplierOrders,
   mountDesktopSupplierOrderInto,
   unmountDesktopSupplierOrderSplit,
-} from "./supplier-orders-ui.js?v=dg-supplier-14";
+} from "./supplier-orders-ui.js?v=partial-import-1";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
