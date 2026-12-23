@@ -922,6 +922,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   groupPopover.setAttribute("aria-label", "Открытые окна раздела");
   let hoveredGroupKey = null;
   let groupHideTimer = null;
+  let closingGroupPopoverKey = null;
+  let groupClosePinnedRect = null;
+  let groupClosePinCleanup = null;
 
   // 7. Command Palette (Ctrl+K)
   const paletteBackdrop = el("div", "dw-palette-backdrop");
@@ -1625,7 +1628,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
               focusFunctionTab("receipts");
               activateDesktopReceipt(tab.key);
             },
-            onClose: () => { void closeDesktopReceipt(tab.key); },
+            onClose: () => closeDesktopReceipt(tab.key),
           });
         }
       }
@@ -1657,7 +1660,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
               focusFunctionTab("inventory");
               activateDesktopInventory(tab.key);
             },
-            onClose: () => { void closeDesktopInventory(tab.key); },
+            onClose: () => closeDesktopInventory(tab.key),
           });
         }
       }
@@ -1691,7 +1694,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
               focusFunctionTab("purchasing");
               activateDesktopSupplierOrder(tab.key);
             },
-            onClose: () => { void closeDesktopSupplierOrder(tab.key); },
+            onClose: () => closeDesktopSupplierOrder(tab.key),
           });
         }
       }
@@ -1828,28 +1831,117 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     return items;
   }
 
+  function clearGroupPopoverPin() {
+    groupClosePinnedRect = null;
+    if (typeof groupClosePinCleanup === "function") {
+      groupClosePinCleanup();
+      groupClosePinCleanup = null;
+    }
+  }
+
   function hideGroupPopover() {
+    clearGroupPopoverPin();
     if (groupHideTimer !== null) {
       window.clearTimeout(groupHideTimer);
       groupHideTimer = null;
     }
     hoveredGroupKey = null;
+    closingGroupPopoverKey = null;
     groupPopover.hidden = true;
   }
 
   function scheduleHideGroupPopover() {
+    if (groupClosePinnedRect) return;
     if (groupHideTimer !== null) window.clearTimeout(groupHideTimer);
     groupHideTimer = window.setTimeout(() => {
       groupHideTimer = null;
+      if (groupClosePinnedRect) return;
       hoveredGroupKey = null;
       groupPopover.hidden = true;
-    }, 150);
+    }, 180);
   }
 
-  function showGroupPopover(functionKey, anchorRow) {
+  function pinGroupPopoverAfterClose(prevRect) {
+    clearGroupPopoverPin();
+    if (groupPopover.hidden || !prevRect) return;
+    const pad = 24;
+    groupClosePinnedRect = {
+      left: prevRect.left - pad,
+      right: prevRect.right + pad,
+      top: prevRect.top - pad,
+      bottom: prevRect.bottom + pad,
+    };
+    const onPointerMove = (ev) => {
+      if (groupPopover.hidden || !groupClosePinnedRect) {
+        clearGroupPopoverPin();
+        return;
+      }
+      const x = ev.clientX;
+      const y = ev.clientY;
+      const curRect = groupPopover.getBoundingClientRect();
+      const insideCur = x >= curRect.left && x <= curRect.right && y >= curRect.top && y <= curRect.bottom;
+      if (insideCur) {
+        clearGroupPopoverPin();
+        return;
+      }
+      const anchor = hoveredGroupKey
+        ? openTabsList.querySelector(`.dw-open-tab[data-dw-tab-key="${CSS.escape(hoveredGroupKey)}"]`)
+        : null;
+      if (anchor) {
+        const aRect = anchor.getBoundingClientRect();
+        if (x >= aRect.left && x <= aRect.right && y >= aRect.top && y <= aRect.bottom) {
+          clearGroupPopoverPin();
+          return;
+        }
+      }
+      const insidePrev = x >= groupClosePinnedRect.left
+        && x <= groupClosePinnedRect.right
+        && y >= groupClosePinnedRect.top
+        && y <= groupClosePinnedRect.bottom;
+      if (!insidePrev) {
+        clearGroupPopoverPin();
+        scheduleHideGroupPopover();
+      }
+    };
+    const onPointerDown = (ev) => {
+      if (!groupPopover.contains(ev.target)) {
+        hideGroupPopover();
+      }
+    };
+    document.addEventListener("pointermove", onPointerMove, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    groupClosePinCleanup = () => {
+      document.removeEventListener("pointermove", onPointerMove, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }
+
+  function refreshOpenGroupPopover(targetGroupKey = hoveredGroupKey) {
+    if (!targetGroupKey || groupPopover.hidden) return;
+    const updated = getGroupItemsForFunction(targetGroupKey);
+    if (updated.length <= 1) {
+      hideGroupPopover();
+      return;
+    }
+    const liveRow = openTabsList.querySelector(`.dw-open-tab[data-dw-tab-key="${CSS.escape(targetGroupKey)}"]`);
+    if (!liveRow) {
+      hideGroupPopover();
+      return;
+    }
+    showGroupPopover(targetGroupKey, liveRow, { preserveTop: true });
+  }
+
+  function showGroupPopover(functionKey, anchorRow, { preserveTop = false } = {}) {
     if (!activeMode || !flyout.hidden || !contextMenu.hidden) return;
     const groupItems = getGroupItemsForFunction(functionKey);
     if (groupItems.length <= 1) {
+      hideGroupPopover();
+      return;
+    }
+    const liveAnchor = (anchorRow && anchorRow.isConnected)
+      ? anchorRow
+      : openTabsList.querySelector(`.dw-open-tab[data-dw-tab-key="${CSS.escape(functionKey)}"]`);
+    if (!liveAnchor) {
       hideGroupPopover();
       return;
     }
@@ -1857,6 +1949,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       window.clearTimeout(groupHideTimer);
       groupHideTimer = null;
     }
+    const prevTop = preserveTop && !groupPopover.hidden && hoveredGroupKey === functionKey
+      ? parseFloat(groupPopover.style.top)
+      : NaN;
     hoveredGroupKey = functionKey;
 
     const meta = FUNCTION_META[functionKey];
@@ -1905,12 +2000,32 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         closeBtn.setAttribute("aria-label", `Закрыть «${item.title}»`);
         closeBtn.title = "Закрыть";
         closeBtn.append(createIcon("close", "dw-open-tab__close-icon"));
-        closeBtn.addEventListener("click", (event) => {
+        closeBtn.addEventListener("click", async (event) => {
           event.stopPropagation();
-          item.onClose();
+          const prevRect = groupPopover.getBoundingClientRect();
+          if (groupHideTimer !== null) {
+            window.clearTimeout(groupHideTimer);
+            groupHideTimer = null;
+          }
+          closingGroupPopoverKey = functionKey;
+          try {
+            await item.onClose();
+          } finally {
+            if (closingGroupPopoverKey === functionKey) {
+              closingGroupPopoverKey = null;
+            }
+          }
+          if (document.querySelector("dialog.dg-confirm-dialog[open]")) {
+            hideGroupPopover();
+            return;
+          }
           const updated = getGroupItemsForFunction(functionKey);
-          if (updated.length <= 1) hideGroupPopover();
-          else showGroupPopover(functionKey, anchorRow);
+          if (updated.length <= 1) {
+            hideGroupPopover();
+            return;
+          }
+          showGroupPopover(functionKey, null, { preserveTop: true });
+          pinGroupPopoverAfterClose(prevRect);
         });
         row.append(closeBtn);
       }
@@ -1921,12 +2036,14 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     groupPopover.replaceChildren(header, list);
     groupPopover.hidden = false;
 
-    const anchorRect = anchorRow.getBoundingClientRect();
+    const anchorRect = liveAnchor.getBoundingClientRect();
     const sidebarRect = sidebar.getBoundingClientRect();
     const popRect = groupPopover.getBoundingClientRect();
     const left = sidebarRect.right + 4;
-    const maxTop = window.innerHeight - popRect.height - 10;
-    const top = Math.max(parseFloat(getComputedStyle(sidebar).top) || 40, Math.min(anchorRect.top - 4, maxTop));
+    const minTop = parseFloat(getComputedStyle(sidebar).top) || 40;
+    const maxTop = Math.max(minTop, window.innerHeight - popRect.height - 10);
+    const baseTop = Number.isFinite(prevTop) ? prevTop : (anchorRect.top - 4);
+    const top = Math.max(minTop, Math.min(baseTop, maxTop));
     groupPopover.style.left = `${left}px`;
     groupPopover.style.top = `${top}px`;
   }
@@ -2378,7 +2495,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function focusCardTab(cardKey, { pushHistory = true } = {}) {
     if (!activeMode || !cardKey) return;
-    hideGroupPopover();
+    if (!closingGroupPopoverKey) hideGroupPopover();
     if (splitState) {
       const inSplit = (splitState.primary.kind === "card" && splitState.primary.key === cardKey)
         || (splitState.secondary.kind === "card" && splitState.secondary.key === cardKey);
@@ -2411,7 +2528,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function focusOrderTab(orderKey, { pushHistory = true } = {}) {
     if (!activeMode || !orderKey) return;
-    hideGroupPopover();
+    if (!closingGroupPopoverKey) hideGroupPopover();
     if (splitState) {
       const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === orderKey)
         || (splitState.secondary.kind === "order" && splitState.secondary.key === orderKey);
@@ -3701,9 +3818,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderOpenTabs();
       syncTopbarTitle();
       if (!groupPopover.hidden && hoveredGroupKey === "customers") {
-        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="customers"]');
-        if (row && getGroupItemsForFunction("customers").length > 1) showGroupPopover("customers", row);
-        else hideGroupPopover();
+        refreshOpenGroupPopover("customers");
       }
     }
   }
@@ -3737,7 +3852,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (!activeMode) return;
 
     if (nextActiveCard) {
-      hideGroupPopover();
+      if (!closingGroupPopoverKey) hideGroupPopover();
       if (splitState) {
         splitState = null;
         clearSplitPaneAttributes();
@@ -3782,6 +3897,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     renderStaticSections();
     renderOpenTabs();
     persistState();
+    if (!groupPopover.hidden && hoveredGroupKey === "nomenclature") {
+      refreshOpenGroupPopover("nomenclature");
+    }
   };
 
   document.addEventListener("aggregator-product-card-change", handleProductCardChange);
@@ -3796,7 +3914,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (!activeMode) return;
 
     if (nextActiveOrder) {
-      hideGroupPopover();
+      if (!closingGroupPopoverKey) hideGroupPopover();
       if (splitState && !splitSyncing) {
         const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === nextActiveOrder)
           || (splitState.secondary.kind === "order" && splitState.secondary.key === nextActiveOrder);
@@ -3860,6 +3978,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     renderStaticSections();
     renderOpenTabs();
     persistState();
+    if (!groupPopover.hidden && hoveredGroupKey === "repairs") {
+      refreshOpenGroupPopover("repairs");
+    }
   };
 
   document.addEventListener("aggregator-repair-order-change", handleRepairOrderChange);
@@ -3872,7 +3993,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (!activeMode) return;
 
     if (nextActivePay) {
-      hideGroupPopover();
+      if (!closingGroupPopoverKey) hideGroupPopover();
       if (splitState) {
         splitState = null;
         clearSplitPaneAttributes();
@@ -4062,9 +4183,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const row = event.target.closest(".dw-open-tab[data-dw-tab-key]");
     if (!row?.dataset.dwTabKey) return;
     if (hoveredGroupKey === row.dataset.dwTabKey && !groupPopover.hidden) {
+      clearGroupPopoverPin();
       if (groupHideTimer !== null) { window.clearTimeout(groupHideTimer); groupHideTimer = null; }
       return;
     }
+    clearGroupPopoverPin();
     showGroupPopover(row.dataset.dwTabKey, row);
   });
 
@@ -4073,6 +4196,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   });
 
   groupPopover.addEventListener("pointerenter", () => {
+    clearGroupPopoverPin();
     if (groupHideTimer !== null) {
       window.clearTimeout(groupHideTimer);
       groupHideTimer = null;
@@ -4086,11 +4210,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   // Keep search/applicability tab count synced on grouped open tabs
   const searchTabsListEl = document.getElementById("search-tabs-list");
   if (searchTabsListEl) {
-    new MutationObserver(() => { if (activeMode) renderOpenTabs(); }).observe(searchTabsListEl, { childList: true });
+    new MutationObserver(() => {
+      if (!activeMode) return;
+      renderOpenTabs();
+      if (!groupPopover.hidden && hoveredGroupKey === "markup") refreshOpenGroupPopover("markup");
+    }).observe(searchTabsListEl, { childList: true });
   }
   const appTabsListEl = document.getElementById("applicability-tabs-list");
   if (appTabsListEl) {
-    new MutationObserver(() => { if (activeMode) renderOpenTabs(); }).observe(appTabsListEl, { childList: true });
+    new MutationObserver(() => {
+      if (!activeMode) return;
+      renderOpenTabs();
+      if (!groupPopover.hidden && hoveredGroupKey === "applicability") refreshOpenGroupPopover("applicability");
+    }).observe(appTabsListEl, { childList: true });
   }
 
   // Middle-click closes open tab
@@ -4519,9 +4651,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderOpenTabs();
       persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "receipts") {
-        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="receipts"]');
-        if (row && receiptState.tabs.length) showGroupPopover("receipts", row);
-        else hideGroupPopover();
+        refreshOpenGroupPopover("receipts");
       }
     }
   });
@@ -4532,9 +4662,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderOpenTabs();
       persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "inventory") {
-        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="inventory"]');
-        if (row && inventoryState.tabs.length) showGroupPopover("inventory", row);
-        else hideGroupPopover();
+        refreshOpenGroupPopover("inventory");
       }
     }
   });
@@ -4546,9 +4674,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderOpenTabs();
       persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "purchasing") {
-        const row = openTabsList.querySelector('.dw-open-tab[data-dw-tab-key="purchasing"]');
-        if (row && supplierOrderState.tabs.length) showGroupPopover("purchasing", row);
-        else hideGroupPopover();
+        refreshOpenGroupPopover("purchasing");
       }
     }
   });
