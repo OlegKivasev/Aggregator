@@ -64,7 +64,8 @@ function button(label, action, primary = false) {
   return el;
 }
 function field(label, control) {
-  const wrap = node("label", undefined, "doc-field");
+  const isPicker = Boolean(control?.classList?.contains("doc-picker") || control?.querySelector?.(".doc-choices"));
+  const wrap = node(isPicker ? "div" : "label", undefined, "doc-field");
   wrap.append(node("span", label), control);
   return wrap;
 }
@@ -157,14 +158,34 @@ function picker({ purchasing, model, key, lookupField = key, required = false, o
   const isCatalogPicker = lookupField === "productId" || lookupField === "serviceId";
   const isProductLookup = lookupField === "productId";
   let timer, pending;
+  let outsideClickBound = false;
+  const onOutsidePointerDown = (event) => {
+    if (!wrap.isConnected || !wrap.contains(event.target)) {
+      closeList();
+    }
+  };
+  function closeList() {
+    clearTimeout(timer);
+    pending?.abort();
+    list.hidden = true;
+    if (outsideClickBound) {
+      document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      outsideClickBound = false;
+    }
+  }
+  function openList() {
+    list.hidden = false;
+    if (!outsideClickBound) {
+      document.addEventListener("pointerdown", onOutsidePointerDown, true);
+      outsideClickBound = true;
+    }
+  }
   const syncRequired = () => {
     if (required && !onSelect) wrap.classList.toggle("dg-required-empty", !model[key]);
   };
   wrap._syncRequired = syncRequired;
   function choose(item) {
-    clearTimeout(timer);
-    pending?.abort();
-    list.hidden = true;
+    closeList();
     el.value = onSelect ? "" : item.name;
     el.setCustomValidity("");
     if (onSelect) { onSelect(item); return; }
@@ -175,9 +196,7 @@ function picker({ purchasing, model, key, lookupField = key, required = false, o
     wrap.dispatchEvent(new Event("change", { bubbles: true }));
   }
   wrap._setItem = (item, { silent = false } = {}) => {
-    clearTimeout(timer);
-    pending?.abort();
-    list.hidden = true;
+    closeList();
     if (!item || !item.id) {
       model[key] = "";
       model[name] = "";
@@ -199,7 +218,7 @@ function picker({ purchasing, model, key, lookupField = key, required = false, o
     clearTimeout(timer);
     pending?.abort();
     if (!wrap.isConnected) return;
-    list.hidden = false;
+    openList();
     if (key === "contractId" && !model.partyId) {
       list.textContent = purchasing ? "Сначала выберите поставщика" : "Сначала выберите покупателя";
       return;
@@ -283,7 +302,7 @@ function picker({ purchasing, model, key, lookupField = key, required = false, o
   el.placeholder = placeholder || "Найти в 1С";
   el.onfocus = () => { el.select(); void search(); };
   el.onkeydown = event => {
-    if (event.key === "Escape" && !list.hidden) { event.preventDefault(); list.hidden = true; }
+    if (event.key === "Escape" && !list.hidden) { event.preventDefault(); closeList(); }
     if (event.key === "Enter" || (barcode && event.key === "Tab" && el.value.trim())) {
       event.preventDefault();
       if (barcode && el.value.trim()) void search(true);
@@ -292,8 +311,9 @@ function picker({ purchasing, model, key, lookupField = key, required = false, o
   };
   list.hidden = true;
   list.onmousedown = e => e.preventDefault();
+  list.addEventListener("click", (e) => e.stopPropagation());
   wrap.onfocusout = event => {
-    if (!wrap.contains(event.relatedTarget)) { clearTimeout(timer); pending?.abort(); list.hidden = true; }
+    if (!wrap.contains(event.relatedTarget)) { closeList(); }
   };
   wrap.append(el, list);
   syncRequired();
