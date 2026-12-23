@@ -159,7 +159,11 @@ export function bootstrapNomenclatureLookup() {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "btn btn-light";
-          button.textContent = [product.name, product.characteristicName].filter(Boolean).join(" · ");
+          const stockQty = product.statistics?.stockWithOrders;
+          const stockText = typeof stockQty === "number" && Number.isFinite(stockQty)
+            ? `Остаток: ${quantityFormat.format(stockQty)}${product.statistics?.unit ? ` ${product.statistics.unit}` : ""}`
+            : "";
+          button.textContent = [product.name, product.characteristicName, stockText].filter(Boolean).join(" · ");
           button.addEventListener("click", () => { if (attempt === generation) showProduct(product); });
           choices.append(button);
         }

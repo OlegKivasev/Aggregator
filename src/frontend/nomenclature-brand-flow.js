@@ -162,6 +162,14 @@ async function loadCategoryRules(signal) {
   return cachedCategoryRules;
 }
 
+const quantityFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+
+function formatStockLabel(stockWithOrders, unit) {
+  if (typeof stockWithOrders !== "number" || !Number.isFinite(stockWithOrders)) return "Остаток: —";
+  const suffix = unit ? ` ${unit}` : "";
+  return `Остаток: ${quantityFormat.format(stockWithOrders)}${suffix}`;
+}
+
 async function lookupBarcodeIn1C(barcode, signal) {
   const startRes = await fetch("/api/nomenclature/lookups", {
     method: "POST",
@@ -546,6 +554,11 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
 
     const metaRow = document.createElement("div");
     metaRow.className = "nbf-product-meta";
+    const hasStock = typeof product.stockWithOrders === "number" && Number.isFinite(product.stockWithOrders);
+    const stockBadge = document.createElement("span");
+    stockBadge.className = `mt-badge ${hasStock && product.stockWithOrders > 0 ? "mt-badge--success" : "mt-badge--neutral"}`;
+    stockBadge.textContent = formatStockLabel(product.stockWithOrders, product.stockUnit);
+    metaRow.append(stockBadge);
     if (product.article) {
       const artBadge = document.createElement("span");
       artBadge.className = "mt-badge mt-badge--neutral";
@@ -910,6 +923,7 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
       ]);
       if (ctrl.signal.aborted || !active) return;
 
+      const rawStock = summaryProduct?.statistics?.stockWithOrders ?? card?.stockWithOrders ?? card?.stock ?? null;
       const product = {
         id: summaryProduct.id,
         name: card?.name || summaryProduct.name || "",
@@ -918,6 +932,8 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
         brand: card?.brand || "",
         categoryId: card?.categoryId || "",
         category: card?.category || "",
+        stockWithOrders: typeof rawStock === "number" && Number.isFinite(rawStock) ? rawStock : null,
+        stockUnit: summaryProduct?.statistics?.unit || card?.unit || "",
         barcode,
       };
 
@@ -994,13 +1010,29 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     sheetBodyEl.replaceChildren();
     sheetFooterEl.replaceChildren();
 
+    const hint = document.createElement("p");
+    hint.className = "nbf-stamp-info";
+    hint.textContent = `По коду «${barcode}» найдено ${products.length} поз. Выберите нужный товар:`;
+    sheetBodyEl.append(hint);
+
     const list = document.createElement("div");
     list.className = "nbf-choices-list";
     for (const product of products) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "nbf-choice-btn";
-      btn.textContent = [product.name, product.characteristicName].filter(Boolean).join(" · ");
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "nbf-choice-btn__name";
+      titleSpan.textContent = [product.name, product.characteristicName].filter(Boolean).join(" · ");
+
+      const stockQty = product.statistics?.stockWithOrders;
+      const hasStock = typeof stockQty === "number" && Number.isFinite(stockQty);
+      const stockBadge = document.createElement("span");
+      stockBadge.className = `mt-badge nbf-choice-btn__stock ${hasStock && stockQty > 0 ? "mt-badge--success" : "mt-badge--neutral"}`;
+      stockBadge.textContent = formatStockLabel(stockQty, product.statistics?.unit);
+
+      btn.append(titleSpan, stockBadge);
       btn.addEventListener("click", () => {
         void openProductBySummary(product, barcode);
       });

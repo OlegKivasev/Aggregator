@@ -464,8 +464,36 @@ html.desktop-workspace .nomenclature-brand-flow-btn {
   overflow-y: auto;
 }
 
-.nbf-brand-option,
 .nbf-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--mt-line, #dde5ee);
+  background: #fff;
+  color: var(--mt-ink, #172330);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nbf-choice-btn__name {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.nbf-choice-btn__stock {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nbf-brand-option {
   display: flex;
   align-items: center;
   width: 100%;
