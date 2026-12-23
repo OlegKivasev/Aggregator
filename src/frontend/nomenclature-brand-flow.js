@@ -364,7 +364,7 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     );
   };
 
-  const openSheet = (mode, titleText, { showAutoToggle = false } = {}) => {
+  const openSheet = (mode, titleText, { showAutoToggle = false, immediate = false } = {}) => {
     sheetMode = mode;
     scannerHandle?.pause();
     if (sheetTitleEl) sheetTitleEl.textContent = titleText;
@@ -377,9 +377,13 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     if (sheetEl) {
       sheetEl.style.transform = "";
       sheetEl.hidden = false;
-      requestAnimationFrame(() => {
-        if (sheetMode !== "closed") sheetEl.classList.add("is-open");
-      });
+      if (immediate) {
+        sheetEl.classList.add("is-open");
+      } else {
+        requestAnimationFrame(() => {
+          if (sheetMode !== "closed") sheetEl.classList.add("is-open");
+        });
+      }
     }
   };
 
@@ -1375,24 +1379,42 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
   };
 
   const openManualBarcodeSheet = () => {
-    openSheet("manual", "Ввод штрихкода вручную");
+    openSheet("manual", "Ввод штрихкода вручную", { immediate: true });
     sheetBodyEl.replaceChildren();
     sheetFooterEl.replaceChildren();
+
+    const hint = document.createElement("p");
+    hint.className = "nbf-stamp-info";
+    hint.textContent = "Введите штрихкод полностью или последние 4 цифры — если совпадений несколько, выберите нужный товар.";
 
     const form = document.createElement("form");
     form.className = "nbf-manual-form";
     const input = document.createElement("input");
-    input.type = "search";
+    input.id = "nbf-manual-barcode-input";
+    input.type = "text";
+    input.inputMode = "numeric";
+    input.enterKeyHint = "search";
+    input.maxLength = 200;
     input.className = "mt-input";
-    input.placeholder = "Введите или отсканируйте штрихкод…";
+    input.placeholder = "Штрихкод или посл. 4 цифры…";
     input.autocomplete = "off";
+    input.spellcheck = false;
     input.required = true;
     form.append(input);
-    sheetBodyEl.append(form);
+    sheetBodyEl.append(hint, form);
 
     const submitBarcode = () => {
-      const val = input.value.trim();
-      if (!val) return;
+      const val = input.value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+      if (!val) {
+        input.focus();
+        return;
+      }
+      if (val.length < 4) {
+        showToast("Введите штрихкод полностью или минимум 4 последние цифры.", { tone: "error", durationMs: 2800 });
+        input.focus();
+        return;
+      }
+      input.blur();
       lastHandledBarcode = "";
       void handleScannedBarcode(val);
     };
@@ -1415,7 +1437,8 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     findBtn.addEventListener("click", submitBarcode);
 
     sheetFooterEl.append(cancelBtn, findBtn);
-    requestAnimationFrame(() => input.focus());
+    // Synchronous focus inside user click gesture so iOS Safari / Android Chrome open the soft keyboard
+    input.focus();
   };
 
   const attachSwipeDownGesture = () => {
@@ -1559,6 +1582,17 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     });
 
     attachSwipeDownGesture();
+    if (window.visualViewport && !overlay._vvSync) {
+      const syncViewportBottom = () => {
+        if (!sheetEl || !overlay?.isConnected) return;
+        const vv = window.visualViewport;
+        const kbOffset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+        sheetEl.style.bottom = kbOffset > 0 ? `${kbOffset}px` : "";
+      };
+      overlay._vvSync = syncViewportBottom;
+      window.visualViewport.addEventListener("resize", syncViewportBottom);
+      window.visualViewport.addEventListener("scroll", syncViewportBottom);
+    }
     return overlay;
   };
 
@@ -1573,6 +1607,10 @@ export function bootstrapNomenclatureBrandFlow({ isSectionActive } = {}) {
     window.clearTimeout(stampBrandTimer);
     window.clearTimeout(toastTimer);
     if (overlay) {
+      if (overlay._vvSync && window.visualViewport) {
+        window.visualViewport.removeEventListener("resize", overlay._vvSync);
+        window.visualViewport.removeEventListener("scroll", overlay._vvSync);
+      }
       overlay.remove();
       overlay = null;
     }

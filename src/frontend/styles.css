@@ -1177,10 +1177,23 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
   #nomenclature-camera-feedback { font-size: 11px; }
 }
 .nomenclature-result { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; padding-top: 6px; }
-.nomenclature-result > label { color: var(--muted); font-size: 13px; }
-.nomenclature-result textarea { width: 100%; min-width: 0; height: 32px; padding: 5px 0; border: 0; border-radius: 4px; color: var(--ink); background: transparent; font: inherit; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; resize: none; }
-.nomenclature-result textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.nomenclature-result > button { flex-shrink: 0; }
+.nomenclature-result > label { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.nomenclature-result input,
+.nomenclature-result textarea { width: 100%; min-width: 0; height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fff; font: inherit; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; box-sizing: border-box; resize: none; }
+.nomenclature-result input::placeholder { font-weight: 500; color: var(--muted); }
+.nomenclature-result input:focus-visible,
+.nomenclature-result textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.nomenclature-result__actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.nomenclature-result__actions > button { min-height: 40px; padding-inline: 12px; flex-shrink: 0; }
+@media (max-width: 880px) {
+  .nomenclature-result input,
+  .nomenclature-result textarea { font-size: 16px; }
+}
+@media (max-width: 520px) {
+  .nomenclature-result { grid-template-columns: minmax(0, 1fr) auto; }
+  .nomenclature-result > label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .nomenclature-result__actions > button { padding-inline: 10px; }
+}
 .nomenclature-source-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .nomenclature-source-row .panel__meta { flex: 1; }
 #nomenclature-lookup-feedback:empty { display: none; }
