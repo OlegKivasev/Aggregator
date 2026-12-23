@@ -10,6 +10,7 @@ export function bootstrapNomenclature({ productPricing } = {}) {
   bootstrapNomenclatureSettings();
   const section = document.querySelector("#nomenclature-function");
   const scanButton = document.querySelector("#nomenclature-scan");
+  const codeToggleButton = document.querySelector("#nomenclature-code-toggle");
   const searchInput = document.querySelector("#nomenclature-stock-query");
   const feedback = document.querySelector("#nomenclature-feedback");
   const resultPanel = document.querySelector("#nomenclature-result");
@@ -22,10 +23,16 @@ export function bootstrapNomenclature({ productPricing } = {}) {
     feedback.dataset.tone = tone;
   };
 
+  const syncResultPanelVisibility = (visible) => {
+    resultPanel.hidden = !visible;
+    codeToggleButton?.setAttribute("aria-expanded", String(visible));
+    if (copyButton) copyButton.hidden = !code.value.trim();
+  };
+
   const handleScannedBarcode = (barcode) => {
     if (consumeProductCardHidScan(barcode)) return;
     code.value = barcode;
-    resultPanel.hidden = false;
+    syncResultPanelVisibility(true);
     setFeedback("");
     void lookup.start(barcode);
   };
@@ -33,9 +40,45 @@ export function bootstrapNomenclature({ productPricing } = {}) {
   const hidScanner = createHidBarcodeScanner({
     isActive: () => (active && !section.hidden) || isProductCardHidScanArmed(),
     searchInput,
+    isScannableInput: (el) => el === code,
     canScanWhenDialogOpen: (dialogEl) => isProductCardIdleDialog(dialogEl),
     onCancelSearchInput: (previousValue) => stock.restoreSearchAfterScan(previousValue),
+    onCancelInput: (el, previousValue) => {
+      if (el === searchInput) stock.restoreSearchAfterScan(previousValue);
+      else if (el === code) code.value = previousValue;
+    },
     onScan: handleScannedBarcode,
+  });
+
+  codeToggleButton?.addEventListener("click", () => {
+    hidScanner.reset();
+    syncResultPanelVisibility(true);
+    code.focus();
+    if (code.value) code.select();
+  });
+
+  code.addEventListener("input", () => {
+    if (copyButton) copyButton.hidden = !code.value.trim();
+  });
+
+  resultPanel.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const value = code.value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+    if (!value) {
+      setFeedback("Введите штрихкод или последние 4 цифры.");
+      code.focus();
+      return;
+    }
+    if (value.length < 4) {
+      setFeedback("Введите штрихкод полностью или минимум 4 последние цифры.");
+      code.focus();
+      return;
+    }
+    code.value = value;
+    syncResultPanelVisibility(true);
+    setFeedback("");
+    code.blur();
+    void lookup.start(value);
   });
 
   scanButton.addEventListener("click", () => {
@@ -50,7 +93,7 @@ export function bootstrapNomenclature({ productPricing } = {}) {
       onBeforeStart: () => {
         lookup.clear();
         code.value = "";
-        resultPanel.hidden = true;
+        syncResultPanelVisibility(false);
       },
       onFeedback: (message, tone) => {
         setFeedback(message, tone);
@@ -86,7 +129,7 @@ export function bootstrapNomenclature({ productPricing } = {}) {
       stock.clear();
       cancelBarcodeScanner();
       code.value = "";
-      resultPanel.hidden = true;
+      syncResultPanelVisibility(false);
     }
   });
 

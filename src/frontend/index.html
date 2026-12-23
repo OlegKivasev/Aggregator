@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=dw-split-11" />
+    <link rel="stylesheet" href="/styles.css?v=dw-split-12" />
     <link rel="stylesheet" href="/product-card.css?v=stock-analogs-2" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-55" />
@@ -539,6 +539,7 @@
         </details>
         <div class="nomenclature-toolbar">
           <button type="button" class="nomenclature-tool" id="nomenclature-scan" aria-label="Сканировать камерой" title="Сканировать камерой"><span class="nomenclature-scanner-icon" aria-hidden="true"></span></button>
+          <button type="button" class="nomenclature-tool" id="nomenclature-code-toggle" aria-label="Ввести штрихкод вручную" title="Ввести штрихкод или последние 4 цифры" aria-expanded="false" aria-controls="nomenclature-result"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15h8"/></svg></button>
           <div class="nomenclature-toolbar__actions">
             <form class="nomenclature-stock-search" id="nomenclature-stock-search" role="search">
               <label class="visually-hidden" for="nomenclature-stock-query">Поиск по наименованию или артикулу</label>
@@ -560,11 +561,14 @@
         </div>
         <div class="nomenclature-oil-bar" id="nomenclature-oil-bar" hidden aria-label="Критерии подбора масла"></div>
         <p class="nomenclature-feedback" id="nomenclature-feedback" role="status" aria-live="polite"></p>
-        <div class="nomenclature-result" id="nomenclature-result" hidden>
+        <form class="nomenclature-result" id="nomenclature-result" hidden>
           <label for="nomenclature-code">Штрихкод</label>
-          <textarea id="nomenclature-code" rows="1" readonly spellcheck="false"></textarea>
-          <button type="button" class="btn btn-light" id="nomenclature-copy">Копировать</button>
-        </div>
+          <input id="nomenclature-code" type="text" inputmode="numeric" enterkeyhint="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Штрихкод или посл. 4 цифры">
+          <div class="nomenclature-result__actions">
+            <button type="submit" class="btn btn-primary" id="nomenclature-code-search">Найти</button>
+            <button type="button" class="btn btn-light" id="nomenclature-copy">Копировать</button>
+          </div>
+        </form>
         <p class="nomenclature-feedback" id="nomenclature-lookup-feedback" role="status" aria-live="polite"></p>
         <div class="nomenclature-choices" id="nomenclature-choices" hidden></div>
         <article class="nomenclature-product" id="nomenclature-product" hidden aria-labelledby="nomenclature-product-name">
