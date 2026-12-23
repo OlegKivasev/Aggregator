@@ -145,6 +145,24 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     display: none !important;
   }
 
+  /* Prevent initial flash of classic/default markup panel before desktop-workspace.js mounts saved tab */
+  html.desktop-workspace[data-dw-booting="1"] .function-layout::before {
+    position: fixed;
+    top: calc(var(--dw-topbar-h) + var(--dw-garland-offset));
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    width: var(--dw-rail-w);
+    border-right: 1px solid var(--dw-border);
+    background: var(--dw-open-bg);
+    content: "";
+    pointer-events: none;
+  }
+
+  html.desktop-workspace[data-dw-booting="1"] .function-content > * {
+    visibility: hidden;
+  }
+
   /* --- 1. Single Ultra-Slim Light Top Bar (38px — NO second horizontal tab bar!) --- */
   html.desktop-workspace .auth-toolbar {
     position: fixed;

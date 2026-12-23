@@ -4357,6 +4357,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const shouldBeActive = mql.matches && userEnabled;
     activeMode = shouldBeActive;
     html.classList.toggle("desktop-workspace", shouldBeActive);
+    html.removeAttribute("data-dw-booting");
     syncModeToggleVisual();
     syncRailToggleVisual();
 
