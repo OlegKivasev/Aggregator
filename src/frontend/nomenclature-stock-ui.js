@@ -1,6 +1,6 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
 import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=dw-split-9";
-import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, ICONS } from "./onec-ui-kit.js?v=dg-kit-25";
+import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, isPcDesktopWorkspace, ICONS } from "./onec-ui-kit.js?v=dg-kit-26";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBulkRenameDialog } from "./nomenclature-bulk-rename-dialog.js?v=bulk-rename-3";
@@ -184,6 +184,9 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     { id: "purchaseRecommendation", name: "К закупке" },
   ];
   const loadSavedColumnConfig = () => {
+    if (!isPcDesktopWorkspace()) {
+      return { order: [...DEFAULT_STOCK_COLUMN_ORDER], hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS] };
+    }
     try {
       const raw = localStorage.getItem(stockColumnsStorageKey);
       if (!raw) return { order: [...DEFAULT_STOCK_COLUMN_ORDER], hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS] };
@@ -254,6 +257,9 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     (products) => exportDialog.open(products, { sourceLabel: "Выделенные позиции" }),
   );
   renderer.setColumnConfig(loadSavedColumnConfig());
+  document.addEventListener("aggregator-desktop-workspace-changed", () => {
+    renderer.setColumnConfig(loadSavedColumnConfig());
+  });
   if (stockBar) {
     const navCluster = createListNavCluster({
       onTop: () => renderer.navigate("top"),

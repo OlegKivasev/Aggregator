@@ -17,7 +17,7 @@ import {
   saveRepairOrderColumnWidths,
   loadRepairOrderColumnStretch,
   saveRepairOrderColumnStretch,
-} from "./repair-order-column-widths.js?v=ro-col-7";
+} from "./repair-order-column-widths.js?v=ro-col-8";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   node as dgNode,
@@ -30,6 +30,7 @@ import {
   createContextMenu,
   openColumnOrderDialog,
   getCachedGlobalFormLayout,
+  isPcDesktopWorkspace,
   createTableSectionTabs,
   createTableToolbar,
   createTableActionButton,
@@ -45,7 +46,7 @@ import {
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-25";
+} from "./onec-ui-kit.js?v=dg-kit-26";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -176,7 +177,7 @@ function compactHeader(shortText, fullText, alwaysShort = false) {
   return wrap;
 }
 
-function lines(columns, rows, title, prependFragment = null, renderRow = null) {
+function lines(columns, rows, title, prependFragment = null, renderRow = null, { pcMode = false } = {}) {
   const table = element("table", undefined, "repair-order-table");
   table.setAttribute("role", "table");
   table.setAttribute("aria-label", title);
@@ -222,15 +223,17 @@ function lines(columns, rows, title, prependFragment = null, renderRow = null) {
       tr.append(cell);
     }
   }
-  const mergedGlobalWidths = {
-    ...(getCachedGlobalFormLayout("autoservice.roWorkCols.v1")?.widths || {}),
-    ...(getCachedGlobalFormLayout("autoservice.roGoodsCols.v1")?.widths || {}),
-  };
-  const mergedGlobalStretch = {
-    ...(getCachedGlobalFormLayout("autoservice.roWorkCols.v1")?.stretch || {}),
-    ...(getCachedGlobalFormLayout("autoservice.roGoodsCols.v1")?.stretch || {}),
-  };
-  attachRepairOrderColumnResizers(table, columns, { globalWidths: mergedGlobalWidths, globalStretch: mergedGlobalStretch });
+  if (pcMode && isPcDesktopWorkspace()) {
+    const mergedGlobalWidths = {
+      ...(getCachedGlobalFormLayout("autoservice.roWorkCols.v1")?.widths || {}),
+      ...(getCachedGlobalFormLayout("autoservice.roGoodsCols.v1")?.widths || {}),
+    };
+    const mergedGlobalStretch = {
+      ...(getCachedGlobalFormLayout("autoservice.roWorkCols.v1")?.stretch || {}),
+      ...(getCachedGlobalFormLayout("autoservice.roGoodsCols.v1")?.stretch || {}),
+    };
+    attachRepairOrderColumnResizers(table, columns, { globalWidths: mergedGlobalWidths, globalStretch: mergedGlobalStretch });
+  }
   return table;
 }
 
@@ -372,6 +375,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     return out;
   };
   const loadRoColPrefs = (prefix) => {
+    if (!isPcDesktopWorkspace()) return { order: [], hidden: [], labels: {} };
     const normalizePrefs = (src) => {
       const rawLabels = src.labels && typeof src.labels === "object" ? src.labels : {};
       const labels = {};
@@ -400,6 +404,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     } catch { /* ignore */ }
   };
   const applyRoColPrefs = (columns, prefix, tempVisibleSet = null) => {
+    if (!isPcTab() || !isPcDesktopWorkspace()) {
+      return columns.filter((c) => !c.conditionallyHidden);
+    }
     const prefs = loadRoColPrefs(prefix);
     const labelsMap = prefs.labels || {};
     const withLabel = (c) => {
@@ -2462,7 +2469,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             searchInputRef?.focus();
           }));
         } else if (pcMode) {
-          const emptyTable = lines(columns, [], isOrder ? "Товары и услуги" : "Товары", null);
+          const emptyTable = lines(columns, [], isOrder ? "Товары и услуги" : "Товары", null, null, { pcMode });
           emptyTable.classList.add("dg-table", "dg-table--editor");
           const emptyRow = emptyTable.tBodies[0].insertRow();
           emptyRow.className = "dg-empty-row";
@@ -2497,8 +2504,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           isOrder ? "Товары и услуги" : "Товары",
           inlineFrag,
           ({ row, fullIndex }, cols) => editor.buildCommittedTableRow("goods", row, fullIndex, cols, (col, r) => col.value(r)),
+          { pcMode },
         )
-        : lines(columns, filteredIndexed.map(({ row }) => row), isOrder ? "Товары и услуги" : "Товары", inlineFrag);
+        : lines(columns, filteredIndexed.map(({ row }) => row), isOrder ? "Товары и услуги" : "Товары", inlineFrag, null, { pcMode });
       if (pcMode) {
         table.classList.add("dg-table", "dg-table--editor");
         attachPcTableRowMenu(table, "goods", filteredIndexed, data.goods, cardUrl, {
@@ -2795,7 +2803,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             searchInputRef?.focus();
           }));
         } else if (pcMode) {
-          const emptyTable = lines(columns, [], "Работы", null);
+          const emptyTable = lines(columns, [], "Работы", null, null, { pcMode });
           emptyTable.classList.add("dg-table", "dg-table--editor");
           const emptyRow = emptyTable.tBodies[0].insertRow();
           emptyRow.className = "dg-empty-row";
@@ -2826,8 +2834,9 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           "Работы",
           inlineFrag,
           ({ row, fullIndex }, cols) => editor.buildCommittedTableRow("work", row, fullIndex, cols, (col, r) => col.value(r)),
+          { pcMode },
         )
-        : lines(columns, shownIndexed.map(({ row }) => row), "Работы", inlineFrag);
+        : lines(columns, shownIndexed.map(({ row }) => row), "Работы", inlineFrag, null, { pcMode });
       if (pcMode) {
         table.classList.add("dg-table", "dg-table--editor");
         attachPcTableRowMenu(table, "work", shownIndexed, workRows, null, {

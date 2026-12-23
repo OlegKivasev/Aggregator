@@ -4,7 +4,7 @@ import {
   money as moneyFormatter,
   playScanErrorSound,
   qtyFmt as qtyFormatter,
-} from "./onec-ui-kit.js?v=dg-kit-25";
+} from "./onec-ui-kit.js?v=dg-kit-26";
 const money = (v) => moneyFormatter.format(Number(v) || 0);
 const qtyFmt = (v) => qtyFormatter.format(Number(v) || 0);
 import {

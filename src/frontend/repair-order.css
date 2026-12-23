@@ -2372,18 +2372,18 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   gap: 8px;
 }
 
-/* Resizable persistent table columns in work order & customer order (Requirement #5) */
-.repair-order-table.has-custom-col-widths {
+/* Resizable persistent table columns in work order & customer order (PC desktop workspace only) */
+html.desktop-workspace .repair-order-table.has-custom-col-widths {
   table-layout: fixed;
   width: max-content;
   min-width: 100%;
 }
-.repair-order-table.has-custom-col-widths :is(th, td) {
+html.desktop-workspace .repair-order-table.has-custom-col-widths :is(th, td) {
   min-width: 0 !important;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.repair-order-table.has-custom-col-widths .repair-order-line-name {
+html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-line-name {
   width: auto !important;
   min-width: 0 !important;
 }

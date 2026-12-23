@@ -46,7 +46,7 @@ import {
   applyDocumentLockState,
   positionFloatingDropdown,
   createPickerCreateProductAction,
-} from "./onec-ui-kit.js?v=dg-kit-25";
+} from "./onec-ui-kit.js?v=dg-kit-26";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 

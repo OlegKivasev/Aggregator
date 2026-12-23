@@ -9,14 +9,14 @@ import {
   saveRepairOrderColumnWidths,
   loadRepairOrderColumnStretch,
   saveRepairOrderColumnStretch,
-} from "./repair-order-column-widths.js?v=ro-col-7";
+} from "./repair-order-column-widths.js?v=ro-col-8";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
   localDate, localDay, monthStartDay, formatShortDate, formatLedgerDate,
   node, svgIcon, BOX_ICON_PATHS, DOC_ICON_PATHS, WRENCH_ICON_PATHS, ICONS,
   postedStatusIcon, playScanErrorSound, copyText, dgConfirmDialog,
-  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, getCachedGlobalFormLayout, saveGlobalFormLayout,
+  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, getCachedGlobalFormLayout, saveGlobalFormLayout, isPcDesktopWorkspace,
   attachManualTableColumnResizers,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createMoreMenuButton, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
@@ -29,7 +29,7 @@ import {
   triggerPcCellEdit,
   applyPcRowSelectionClick,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-25";
+} from "./onec-ui-kit.js?v=dg-kit-26";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -901,6 +901,7 @@ export function createOrder(workOrder, onCreated) {
     const RO_GOODS_COLS_KEY = "autoservice.roGoodsCols.v1";
     const RO_WORK_COLS_KEY = "autoservice.roWorkCols.v1";
     const loadRoCols = (prefix) => {
+      if (!isPcDesktopWorkspace()) return { order: [], hidden: [], labels: {} };
       try {
         const uid = window.aggregatorAuthState?.user?.id || "default";
         const raw = JSON.parse(localStorage.getItem(`${prefix}.${uid}`) || "null");
@@ -5934,6 +5935,7 @@ export function bootstrapReceipts(section) {
     };
     let priceColPrefs = loadPriceColPrefs();
     const getOrderedPriceTypes = (includeHidden = false) => {
+      if (!isPcDesktopWorkspace()) return [...model.priceTypes];
       const byId = new Map(model.priceTypes.map(pt => [pt.id, pt]));
       const hiddenSet = new Set(priceColPrefs.hidden);
       const ordered = [];

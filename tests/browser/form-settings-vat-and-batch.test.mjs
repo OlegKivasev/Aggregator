@@ -664,7 +664,24 @@ test("form settings (conditional temp preview & hiding), 1C VAT columns/per-row 
     assert.equal(sentUpdates[0].vatRateId, vat5Id, "must persist selected vatRateId to 1C");
     assert.equal(sentUpdates[0].price, 8500, "must persist resolved price to 1C");
 
-    // --- 5. Mobile (390x844) smoke check ---
+    // --- 5. Mobile (390x844) isolation check: saved PC form settings MUST NOT hide/alter/resize mobile ---
+    // Save aggressive PC form settings (hide Механик, Остаток, Цена, Артикул + custom width + custom label) both globally & personally!
+    await page.locator(".dg-ro-tabs-host button", { hasText: /Товары/ }).click();
+    await page.locator("#repair-order-goods table.repair-order-table").waitFor({ state: "visible" });
+    dlg = await openGoodsFormSettings();
+    for (const colId of ["performer", "stock", "price", "article"]) {
+      await dlg.locator(`.dg-col-order-item[data-col-id="${colId}"] input[type="checkbox"]`).uncheck();
+    }
+    await dlg.locator('.dg-col-order-item[data-col-id="quantity"]').click();
+    await dlg.locator(".dg-form-settings-props input.dg-form-settings-input[type='text']").fill("ПК-Кол-во");
+    await dlg.getByRole("button", { name: "Для всех (по умолчанию)" }).click();
+    await dlg.waitFor({ state: "detached" });
+    const pcKeysAfterHide = await getGoodsHeaderKeys();
+    assert.equal(pcKeysAfterHide.includes("performer"), false, "PC must hide performer");
+    assert.equal(pcKeysAfterHide.includes("stock"), false, "PC must hide stock");
+    assert.equal(pcKeysAfterHide.includes("price"), false, "PC must hide price");
+    assert.equal(pcKeysAfterHide.includes("article"), false, "PC must hide article");
+
     assert.deepEqual(pageErrors, [], `Uncaught JS errors: ${pageErrors.join("; ")}`);
     await context.close();
 
@@ -690,6 +707,33 @@ test("form settings (conditional temp preview & hiding), 1C VAT columns/per-row 
     await mobilePage.locator("#repairs-rows .repair-order-link").first().waitFor({ state: "visible", timeout: 12000 });
     await mobilePage.locator("#repairs-rows .repair-order-link").first().click();
     await mobilePage.locator("#repair-order-goods table.repair-order-table").waitFor({ state: "visible", timeout: 12000 });
+
+    const mobileTableCheck = await mobilePage.evaluate(() => {
+      const table = document.querySelector("#repair-order-goods table.repair-order-table");
+      const headers = [...table.querySelectorAll("thead th")].map((th) => (th.textContent || "").trim());
+      const cellLabels = [...table.querySelectorAll("tbody .repair-order-cell-label")].map((s) => (s.textContent || "").trim());
+      return {
+        isDesktopClass: document.documentElement.classList.contains("desktop-workspace"),
+        hasCustomWidthsClass: table.classList.contains("has-custom-col-widths"),
+        inlineTableLayout: table.style.tableLayout,
+        inlineMinWidth: table.style.minWidth,
+        resizerCount: table.querySelectorAll(".ro-col-resizer").length,
+        headers,
+        cellLabels,
+      };
+    });
+    assert.equal(mobileTableCheck.isDesktopClass, false, "mobile must not have desktop-workspace class");
+    assert.equal(mobileTableCheck.hasCustomWidthsClass, false, "mobile must not apply PC has-custom-col-widths");
+    assert.equal(mobileTableCheck.inlineTableLayout, "", "mobile must not get PC fixed tableLayout");
+    assert.equal(mobileTableCheck.inlineMinWidth, "", "mobile must not get PC minWidth");
+    assert.equal(mobileTableCheck.resizerCount, 0, "mobile must not get PC column resizers");
+    assert.ok(mobileTableCheck.cellLabels.includes("Механик"), "mobile must still keep Механик despite PC hiding it");
+    assert.ok(mobileTableCheck.cellLabels.includes("Остаток"), "mobile must still keep Остаток despite PC hiding it");
+    assert.ok(mobileTableCheck.cellLabels.includes("Цена"), "mobile must still keep Цена despite PC hiding it");
+    assert.ok(mobileTableCheck.cellLabels.includes("Артикул"), "mobile must still keep Артикул despite PC hiding it");
+    assert.ok(mobileTableCheck.cellLabels.includes("Кол-во"), "mobile must keep default Кол-во label");
+    assert.equal(mobileTableCheck.cellLabels.includes("ПК-Кол-во"), false, "mobile must not apply PC custom column labels");
+
     const mobileOverflow = await mobilePage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(mobileOverflow <= 1, `mobile horizontal overflow: ${mobileOverflow}`);
     if (screenshotDir) {

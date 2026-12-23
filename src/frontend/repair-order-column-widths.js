@@ -13,7 +13,12 @@ function getStretchStorageKey() {
   return `${STRETCH_PREFIX}.${userId}`;
 }
 
+function isPcDesktopWorkspace() {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("desktop-workspace");
+}
+
 export function loadRepairOrderColumnStretch() {
+  if (!isPcDesktopWorkspace()) return {};
   try {
     const raw = localStorage.getItem(getStretchStorageKey());
     if (!raw) return {};
@@ -37,6 +42,7 @@ export function saveRepairOrderColumnStretch(map) {
 }
 
 export function loadRepairOrderColumnWidths() {
+  if (!isPcDesktopWorkspace()) return {};
   try {
     const raw = localStorage.getItem(getStorageKey());
     if (!raw) return {};
@@ -110,9 +116,10 @@ const COL_KEY_ALIASES = {
   doNotAccount: "noAccounting",
 };
 
-export function attachRepairOrderColumnResizers(table, columns, { globalWidths = null, globalStretch = null } = {}) {
+export function attachRepairOrderColumnResizers(table, columns, { globalWidths = null, globalStretch = null, pcOnly = true } = {}) {
   if (!table || !Array.isArray(columns) || !columns.length) return;
   if (typeof window === "undefined") return;
+  if (pcOnly && !isPcDesktopWorkspace()) return;
 
   const saved = loadRepairOrderColumnWidths();
   const savedStretch = { ...(globalStretch || {}), ...loadRepairOrderColumnStretch() };

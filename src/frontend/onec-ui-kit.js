@@ -679,7 +679,12 @@ function dgStretchKey(tableId) {
   return `${DG_STRETCH_PREFIX}.${tableId}.${userId}`;
 }
 
+export function isPcDesktopWorkspace() {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("desktop-workspace");
+}
+
 export function loadDgStretch(tableId) {
+  if (!isPcDesktopWorkspace()) return {};
   try {
     const parsed = JSON.parse(localStorage.getItem(dgStretchKey(tableId)) || "null");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -1289,6 +1294,7 @@ function dgStorageKey(tableId) {
 }
 
 export function loadDgWidths(tableId) {
+  if (!isPcDesktopWorkspace()) return {};
   try {
     const parsed = JSON.parse(localStorage.getItem(dgStorageKey(tableId)) || "null");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -1761,7 +1767,7 @@ let globalFormLayoutsCache = null;
 let globalFormLayoutsPromise = null;
 
 export function getCachedGlobalFormLayout(formKey) {
-  if (!formKey || !globalFormLayoutsCache) return null;
+  if (!isPcDesktopWorkspace() || !formKey || !globalFormLayoutsCache) return null;
   return globalFormLayoutsCache[formKey] || null;
 }
 
@@ -2334,7 +2340,7 @@ export function openColumnOrderDialog({
   if (showAdminGlobal) {
     saveAllBtn = node("button", "Для всех (по умолчанию)", "dg-btn dg-btn--outline");
     saveAllBtn.type = "button";
-    saveAllBtn.title = "Сохранить этот порядок, видимость, заголовки, ширину и растяжение как настройку по умолчанию для всех пользователей";
+    saveAllBtn.title = "Сохранить этот порядок, видимость, заголовки, ширину и растяжение для ПК-версии по умолчанию для всех пользователей (мобильная версия не затрагивается)";
     saveAllBtn.onclick = async () => {
       const next = buildPayload({ includeTempVisible: false });
       saveAllBtn.disabled = true;

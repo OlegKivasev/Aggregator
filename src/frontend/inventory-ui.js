@@ -8,14 +8,14 @@ import {
   node, svgIcon, BOX_ICON_PATHS, ICONS,
   postedStatusIcon, inventoryDeviationIcon, playScanErrorSound,
   copyText, dgConfirmDialog,
-  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog,
+  createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, isPcDesktopWorkspace,
   compareGridValues,
   createMoreMenuButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-25";
+} from "./onec-ui-kit.js?v=dg-kit-26";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -76,6 +76,9 @@ const DEFAULT_ROW_COLUMNS = [
 ];
 
 function loadRowColumnPrefs() {
+  if (!isPcDesktopWorkspace()) {
+    return { order: DEFAULT_ROW_COLUMNS.map((c) => c.id), hidden: [] };
+  }
   try {
     const raw = JSON.parse(localStorage.getItem(`${COL_ORDER_PREFIX}.${storageUserSuffix()}`) || "null");
     if (raw && Array.isArray(raw.order)) {
@@ -1768,10 +1771,13 @@ export function bootstrapInventory(section) {
     document.body.append(rowCtx.el);
 
     function rebuildRowsGrid() {
-      const hiddenSet = new Set(colPrefs.hidden);
+      const activePrefs = isPcDesktopWorkspace()
+        ? colPrefs
+        : { order: DEFAULT_ROW_COLUMNS.map((c) => c.id), hidden: [] };
+      const hiddenSet = new Set(activePrefs.hidden);
       visibleColDefs = [];
       if (batchMode) visibleColDefs.push(COL_SPEC.mark);
-      for (const id of colPrefs.order) {
+      for (const id of activePrefs.order) {
         if (!hiddenSet.has(id) && COL_SPEC[id]) visibleColDefs.push(COL_SPEC[id]);
       }
       rowsGrid = createDataGridTable("inventory-rows-v2", visibleColDefs, "dg-table--editor dg-inv-table", {

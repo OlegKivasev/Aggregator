@@ -31,7 +31,7 @@ import {
   positionFloatingDropdown,
   attachPcListKeyboardNav,
   copyText,
-} from "./onec-ui-kit.js?v=dg-kit-25";
+} from "./onec-ui-kit.js?v=dg-kit-26";
 import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
 import {
   createInlineBrandCreator,
@@ -2515,7 +2515,7 @@ export function renderProductCardPc({
         customerName: row.counterparty,
       });
     } else if (row.docKind === "inventory") {
-      const m = await import("./inventory-ui.js?v=inv-6");
+      const m = await import("./inventory-ui.js?v=inv-8");
       document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "inventory" } }));
       m.openInventoryDocument?.(row.id);
     }

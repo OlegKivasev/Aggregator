@@ -13,7 +13,7 @@ import {
   getDesktopRepairOrders,
   restoreDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=partial-import-13";
+} from "./repair-order-view.js?v=partial-import-14";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -28,7 +28,7 @@ import {
   closeDesktopInventory,
   getDesktopInventories,
   openInventoryDocument,
-} from "./inventory-ui.js?v=inv-7";
+} from "./inventory-ui.js?v=inv-8";
 import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
@@ -4563,6 +4563,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const shouldBeActive = mql.matches && userEnabled;
     activeMode = shouldBeActive;
     html.classList.toggle("desktop-workspace", shouldBeActive);
+    document.dispatchEvent(new CustomEvent("aggregator-desktop-workspace-changed", { detail: { active: shouldBeActive } }));
     if (!shouldBeActive || stateHydrated) {
       html.removeAttribute("data-dw-booting");
     }
