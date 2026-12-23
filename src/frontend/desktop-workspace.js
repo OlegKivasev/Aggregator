@@ -516,8 +516,14 @@ function loadUserWorkspaceState() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
+    const activeFunctionKey = typeof parsed.activeFunctionKey === "string" && FUNCTION_META[parsed.activeFunctionKey]
+      ? parsed.activeFunctionKey
+      : "";
+    const activeView = parsed.activeView === "home" ? "home" : "function";
     return {
       openFunctions: Array.isArray(parsed.openFunctions) ? parsed.openFunctions.filter((k) => typeof k === "string" && FUNCTION_META[k]) : [],
+      activeFunctionKey,
+      activeView,
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
       recent: Array.isArray(parsed.recent) ? parsed.recent.filter((id) => typeof id === "string" && FORM_ITEMS[id]) : [],
     };
@@ -530,6 +536,8 @@ function saveUserWorkspaceState(state) {
   try {
     window.localStorage.setItem(currentUserStorageKey(), JSON.stringify({
       openFunctions: state.openFunctions,
+      activeFunctionKey: state.activeFunctionKey || "",
+      activeView: state.activeView === "home" ? "home" : "function",
       favorites: [...state.favorites],
       recent: state.recent.slice(0, 8),
     }));
@@ -905,9 +913,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     modeToggleBtn.hidden = !mql.matches;
   }
 
+  let stateHydrated = false;
+  let hydratingState = false;
+
   function persistState() {
+    if (!stateHydrated || hydratingState) return;
     saveUserWorkspaceState({
       openFunctions,
+      activeFunctionKey: lastFunctionKey || activeFunctionKey || "",
+      activeView: activeView === "home" ? "home" : "function",
       favorites,
       recent: recentIds,
     });
@@ -2177,6 +2191,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     homeView.hidden = false;
     renderHomeView();
     if (pushHistory) pushNavHistory({ view: "home", key: "home" });
+    persistState();
     renderOpenTabs();
     window.scrollTo({ top: 0, behavior: "instant" });
   }
@@ -4257,42 +4272,90 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
   });
 
-  // Auth ready: hydrate user-scoped tabs & favorites
-  const hydrateUserState = () => {
-    resetPaletteArchiveSearch({ clearCache: true });
-    const saved = loadUserWorkspaceState();
-    const allowedKeys = Object.keys(FUNCTION_META).filter(isFunctionAllowed);
-    favorites = new Set((saved?.favorites ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id])));
-    recentIds = (saved?.recent ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id]));
+  // Auth ready: hydrate user-scoped tabs, active tab/view & favorites
+  const hydrateUserState = ({ fromAuthReady = false } = {}) => {
+    hydratingState = true;
+    try {
+      resetPaletteArchiveSearch({ clearCache: true });
+      const saved = loadUserWorkspaceState();
+      const allowedKeys = Object.keys(FUNCTION_META).filter(isFunctionAllowed);
+      favorites = new Set((saved?.favorites ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id])));
+      recentIds = (saved?.recent ?? []).filter((id) => isFormItemAllowed(FORM_ITEMS[id]));
 
-    const currentFn = getCurrentFunction?.();
-    const restoredOpen = (saved?.openFunctions ?? []).filter((k) => allowedKeys.includes(k) && !FUNCTION_META[k]?.ephemeral);
-    if (currentFn && allowedKeys.includes(currentFn) && !FUNCTION_META[currentFn]?.ephemeral && !restoredOpen.includes(currentFn)) {
-      restoredOpen.unshift(currentFn);
-    }
-    if (!restoredOpen.length && allowedKeys.length) {
-      const defaultKey = allowedKeys.find((k) => !FUNCTION_META[k]?.ephemeral) || allowedKeys[0];
-      restoredOpen.push(defaultKey);
-    }
-    openFunctions = restoredOpen;
-    if (currentFn && allowedKeys.includes(currentFn)) {
-      activeFunctionKey = currentFn;
-      lastFunctionKey = currentFn;
-    } else if (openFunctions.length) {
-      activeFunctionKey = openFunctions[0];
-      lastFunctionKey = activeFunctionKey;
-    }
+      const currentFn = getCurrentFunction?.();
+      const restoredOpen = (saved?.openFunctions ?? []).filter((k) => allowedKeys.includes(k) && !FUNCTION_META[k]?.ephemeral);
+      const savedActive = saved?.activeFunctionKey && allowedKeys.includes(saved.activeFunctionKey)
+        ? saved.activeFunctionKey
+        : "";
+      if (savedActive && !FUNCTION_META[savedActive]?.ephemeral && !restoredOpen.includes(savedActive)) {
+        restoredOpen.unshift(savedActive);
+      }
+      if (!restoredOpen.length) {
+        if (currentFn && allowedKeys.includes(currentFn) && !FUNCTION_META[currentFn]?.ephemeral) {
+          restoredOpen.push(currentFn);
+        } else if (allowedKeys.length) {
+          const defaultKey = allowedKeys.find((k) => !FUNCTION_META[k]?.ephemeral) || allowedKeys[0];
+          restoredOpen.push(defaultKey);
+        }
+      }
+      openFunctions = restoredOpen;
 
-    navHistory = activeFunctionKey ? [{ view: "function", key: activeFunctionKey }] : [];
-    navIndex = navHistory.length - 1;
-    updateHistoryButtons();
-    syncNomenclatureContext();
-    syncCustomersContext();
-    productCards = getDesktopProductCards().cards;
-    repairOrders = getDesktopRepairOrders().orders;
-    renderStaticSections();
-    renderOpenTabs();
-    if (!homeView.hidden) renderHomeView();
+      if (savedActive) {
+        activeFunctionKey = savedActive;
+        lastFunctionKey = savedActive;
+      } else if (openFunctions.length) {
+        activeFunctionKey = openFunctions[0];
+        lastFunctionKey = activeFunctionKey;
+      } else if (currentFn && allowedKeys.includes(currentFn)) {
+        activeFunctionKey = currentFn;
+        lastFunctionKey = currentFn;
+      }
+
+      const authResolved = fromAuthReady || Boolean(window.aggregatorAuthState);
+      if (authResolved) {
+        stateHydrated = true;
+      }
+
+      if (activeMode && authResolved) {
+        if (saved?.activeView === "home") {
+          showHomeView({ pushHistory: false });
+          navHistory = [{ view: "home", key: "home" }];
+          navIndex = 0;
+          html.dataset.dwRestored = "1";
+        } else if (activeFunctionKey && allowedKeys.includes(activeFunctionKey)) {
+          homeView.hidden = true;
+          productCardHost.hidden = true;
+          orderHost.hidden = true;
+          paymentHost.hidden = true;
+          activeView = "function";
+          internalActivatingKey = activeFunctionKey;
+          try {
+            activateFunction(baseFunctionKey(activeFunctionKey));
+          } finally {
+            internalActivatingKey = null;
+          }
+          syncNomenclatureModeForTab(activeFunctionKey);
+          navHistory = [{ view: "function", key: activeFunctionKey }];
+          navIndex = 0;
+          html.dataset.dwRestored = "1";
+        }
+        html.removeAttribute("data-dw-booting");
+      } else {
+        navHistory = activeFunctionKey ? [{ view: "function", key: activeFunctionKey }] : [];
+        navIndex = navHistory.length - 1;
+      }
+
+      updateHistoryButtons();
+      syncNomenclatureContext();
+      syncCustomersContext();
+      productCards = getDesktopProductCards().cards;
+      repairOrders = getDesktopRepairOrders().orders;
+      renderStaticSections();
+      renderOpenTabs();
+      if (!homeView.hidden) renderHomeView();
+    } finally {
+      hydratingState = false;
+    }
   };
 
   function syncSubtabSplitState(fnKey, state) {
@@ -4307,7 +4370,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }
   }
 
-  document.addEventListener("aggregator-auth-ready", hydrateUserState);
+  document.addEventListener("aggregator-auth-ready", () => hydrateUserState({ fromAuthReady: true }));
   document.addEventListener("dw-receipts-changed", () => {
     receiptState = getDesktopReceipts();
     if (activeMode) {
@@ -4357,7 +4420,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const shouldBeActive = mql.matches && userEnabled;
     activeMode = shouldBeActive;
     html.classList.toggle("desktop-workspace", shouldBeActive);
-    html.removeAttribute("data-dw-booting");
+    if (!shouldBeActive || stateHydrated) {
+      html.removeAttribute("data-dw-booting");
+    }
     syncModeToggleVisual();
     syncRailToggleVisual();
 
@@ -4402,8 +4467,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   mql.addEventListener("change", syncEnabledState);
 
-  hydrateUserState();
   syncEnabledState();
+  hydrateUserState({ fromAuthReady: Boolean(window.aggregatorAuthState) });
 
   return {
     isActive: () => activeMode,

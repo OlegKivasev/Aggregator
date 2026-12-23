@@ -212,9 +212,14 @@ const applyAccess = (user) => {
   if (authToolbar) authToolbar.hidden = !isAuthenticated && !user?.isAdmin;
   if (isAuthenticated) startPresenceHeartbeat();
   else stopPresenceHeartbeat();
+  delete document.documentElement.dataset.dwRestored;
   document.dispatchEvent(new CustomEvent("aggregator-auth-ready", { detail: user }));
-  const activeTab = document.querySelector(".function-tab.active");
-  (activeTab && !activeTab.hidden ? activeTab : document.querySelector(".function-tab:not([hidden])"))?.click();
+  if (document.documentElement.dataset.dwRestored === "1") {
+    delete document.documentElement.dataset.dwRestored;
+  } else {
+    const activeTab = document.querySelector(".function-tab.active");
+    (activeTab && !activeTab.hidden ? activeTab : document.querySelector(".function-tab:not([hidden])"))?.click();
+  }
 };
 
 let cachedOneCUsers = null;
