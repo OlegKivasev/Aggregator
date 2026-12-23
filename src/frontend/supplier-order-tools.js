@@ -22,6 +22,8 @@ import {
   createTableSectionTabs,
   createTableToolbar,
   createDocHeaderGroup,
+  createContextMenu,
+  applyPcRowSelectionClick,
   positionFloatingDropdown,
   createPickerCreateProductAction,
 } from "./onec-ui-kit.js?v=dg-kit-14";
@@ -91,6 +93,22 @@ function parseLocaleNumber(raw) {
   const cleaned = String(raw ?? "").replace(/\s+/g, "").replace(",", ".");
   const val = Number(cleaned);
   return Number.isFinite(val) ? val : NaN;
+}
+
+function createSplitOrderUuid() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().toLowerCase();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 // ============================================================================
@@ -1616,9 +1634,14 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       },
     ]);
 
+    const splitBtn = node("button", "Отделить товары", "dg-btn dg-btn--outline");
+    splitBtn.type = "button";
+    splitBtn.disabled = true;
+    splitBtn.title = "Выделите строки (клик / Ctrl+клик / Shift+клик) или нажмите ПКМ по строке, чтобы отделить товары в отдельный заказ и назначить им покупателя";
+
     const rowHint = node(
       "span",
-      "Клик по ячейке для редактирования · по «Наименованию» можно подобрать карточку в 1С",
+      "Двойной клик — редактирование · ПКМ или Ctrl/Shift+клик — отделить товары в другой заказ",
       "dg-import-edit-hint",
     );
     const rowSearchCtrl = createToolbarSearch({
@@ -1636,7 +1659,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     rowSearchCtrl.setValue(previewRowSearch);
 
     const tableToolbar = createTableToolbar({
-      left: [rowHint],
+      left: [splitBtn, rowHint],
       right: [rowSearchCtrl.el],
     });
 
@@ -1899,6 +1922,243 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     };
 
     const rowItemMap = new WeakMap();
+    const selectedItems = new Set();
+    let selectionAnchorItem = null;
+    let visibleItems = [];
+    const previewRowCtx = createContextMenu();
+    previewCleanups.push(() => previewRowCtx.destroy());
+
+    const canOrderSplit = () => {
+      const items = ord.items || [];
+      if (items.length > 1) return true;
+      return items.length === 1 && (Number(items[0].quantity) || 0) > 1;
+    };
+
+    const syncSelectionUi = () => {
+      for (const r of tbody.querySelectorAll("tr")) {
+        const it = rowItemMap.get(r);
+        r.classList.toggle("is-selected", Boolean(it && selectedItems.has(it)));
+      }
+      const n = selectedItems.size;
+      splitBtn.disabled = n === 0 || !canOrderSplit();
+      splitBtn.textContent = n > 1 ? `Отделить товары (${n})` : "Отделить товары";
+    };
+
+    const executeSplitPlan = (plan, targetOrderIndex = -1) => {
+      if (!plan.length) return;
+      const transferByItem = new Map(plan.map((p) => [p.item, p.qty]));
+      let remainingCount = 0;
+      for (const it of ord.items || []) {
+        const moved = transferByItem.get(it) || 0;
+        if (Math.round(((Number(it.quantity) || 0) - moved) * 1000) / 1000 > 0) {
+          remainingCount += 1;
+        }
+      }
+      if (remainingCount === 0) {
+        setBanner("В текущем заказе должна остаться хотя бы одна позиция с положительным количеством.", "error");
+        return;
+      }
+
+      const movedItems = [];
+      const nextSourceItems = [];
+      for (const it of ord.items || []) {
+        const moved = transferByItem.get(it) || 0;
+        if (moved > 0) {
+          movedItems.push({ ...it, quantity: moved });
+          const rest = Math.round(((Number(it.quantity) || 0) - moved) * 1000) / 1000;
+          if (rest > 0) {
+            it.quantity = rest;
+            nextSourceItems.push(it);
+          }
+        } else {
+          nextSourceItems.push(it);
+        }
+      }
+      ord.items = nextSourceItems;
+
+      if (targetOrderIndex >= 0 && targetOrderIndex < preparedOrders.length && targetOrderIndex !== previewOrderIndex) {
+        const targetOrd = preparedOrders[targetOrderIndex];
+        targetOrd.items = [...(targetOrd.items || []), ...movedItems];
+        previewOrderIndex = targetOrderIndex;
+        previewRowSearch = "";
+        setBanner(`Перенесено позиций: ${movedItems.length} в заказ «${targetOrd.sourceOrderNumber || targetOrd.number || `#${targetOrderIndex + 1}`}».`, "success");
+        renderPreviewStep();
+        return;
+      }
+
+      const baseNum = String(ord.sourceOrderNumber || ord.number || "").replace(/\s*\(разд\.(?:\s*\d+)?\)\s*$/i, "").trim();
+      const splitCount = preparedOrders.filter((o) =>
+        o.counterpartyId === ord.counterpartyId
+        && String(o.sourceOrderNumber || "").startsWith(`${baseNum} (разд.`),
+      ).length;
+      const splitSuffix = splitCount > 0 ? ` (разд. ${splitCount + 1})` : " (разд.)";
+      const newOrd = {
+        ...ord,
+        id: createSplitOrderUuid(),
+        number: "",
+        sourceOrderNumber: `${baseNum || "Заказ"}${splitSuffix}`,
+        customerOrderId: "",
+        customerOrderLabel: "",
+        newWorkOrder: null,
+        items: movedItems,
+      };
+      const newIdx = previewOrderIndex + 1;
+      preparedOrders.splice(newIdx, 0, newOrd);
+      previewOrderIndex = newIdx;
+      previewRowSearch = "";
+      setBanner(`Отделено позиций: ${movedItems.length}. Назначьте «Заказ покупателя» для нового заказа.`, "success");
+      renderPreviewStep();
+    };
+
+    const openSplitQuantityDialog = (itemsToSplit, targetOrderIndex = -1) => {
+      const splitDlg = document.createElement("dialog");
+      splitDlg.className = "dg-confirm-dialog";
+      splitDlg.style.maxWidth = "560px";
+      splitDlg.style.width = "min(560px, calc(100vw - 32px))";
+
+      const head = node("div", undefined, "dg-confirm-dialog__head");
+      const targetLabel = targetOrderIndex >= 0
+        ? `Перенести товары в заказ «${preparedOrders[targetOrderIndex]?.sourceOrderNumber || `#${targetOrderIndex + 1}`}»`
+        : "Отделить товары в отдельный заказ";
+      head.append(node("h3", targetLabel, "dg-confirm-dialog__title"));
+      const closeX = node("button", "×", "dg-confirm-dialog__close");
+      closeX.type = "button";
+      closeX.setAttribute("aria-label", "Закрыть");
+      head.append(closeX);
+
+      const dlgBody = node("div", undefined, "dg-confirm-dialog__body");
+      const errBox = node("div", "", "dg-banner is-error");
+      errBox.hidden = true;
+      errBox.style.marginBottom = "10px";
+
+      const allSelected = itemsToSplit.length >= (ord.items || []).length;
+      const list = node("div");
+      list.style.display = "flex";
+      list.style.flexDirection = "column";
+      list.style.gap = "8px";
+      list.style.maxHeight = "52vh";
+      list.style.overflowY = "auto";
+
+      const rowsControls = [];
+      for (const it of itemsToSplit) {
+        const avail = Number(it.quantity) || 0;
+        const defaultQty = (itemsToSplit.length === 1 || allSelected) && avail > 1 ? 1 : avail;
+        const rowEl = node("div");
+        rowEl.style.display = "grid";
+        rowEl.style.gridTemplateColumns = "minmax(0, 1fr) 92px";
+        rowEl.style.gap = "10px";
+        rowEl.style.alignItems = "center";
+        rowEl.style.padding = "6px 8px";
+        rowEl.style.border = "1px solid var(--dg-line, #dde5ee)";
+        rowEl.style.borderRadius = "6px";
+
+        const info = node("div");
+        info.style.minWidth = "0";
+        const nm = node("div", it.name || it.matchedName || it.title || "—");
+        nm.style.fontWeight = "600";
+        nm.style.fontSize = "13px";
+        nm.style.overflowWrap = "anywhere";
+        const sub = node("div", `${it.article || "—"} · доступно: ${qtyFmt.format(avail)}`);
+        sub.style.fontSize = "12px";
+        sub.style.color = "var(--dg-muted, #5c6b7a)";
+        info.append(nm, sub);
+
+        const qtyInp = document.createElement("input");
+        qtyInp.type = "number";
+        qtyInp.className = "dg-input";
+        qtyInp.step = "any";
+        qtyInp.min = "0.001";
+        qtyInp.max = String(avail);
+        qtyInp.value = String(defaultQty);
+        qtyInp.setAttribute("aria-label", `Количество для переноса: ${it.name || it.article || ""}`);
+        rowEl.append(info, qtyInp);
+        list.append(rowEl);
+        rowsControls.push({ item: it, avail, input: qtyInp });
+      }
+
+      dlgBody.append(errBox, list);
+
+      const foot = node("div", undefined, "dg-confirm-dialog__foot");
+      const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
+      cancelBtn.type = "button";
+      const okBtn = node("button", targetOrderIndex >= 0 ? "Перенести" : "Отделить в новый заказ", "dg-btn dg-btn--primary");
+      okBtn.type = "button";
+      foot.append(cancelBtn, okBtn);
+
+      splitDlg.append(head, dlgBody, foot);
+      document.body.append(splitDlg);
+
+      const closeSplitDlg = () => {
+        if (splitDlg.open) splitDlg.close();
+        splitDlg.remove();
+      };
+
+      const submitSplit = () => {
+        const plan = [];
+        for (const rc of rowsControls) {
+          const val = Math.round(parseLocaleNumber(rc.input.value) * 1000) / 1000;
+          if (!Number.isFinite(val) || val <= 0 || val > rc.avail) {
+            errBox.textContent = `Для «${rc.item.name || rc.item.article}» укажите количество больше 0 и не больше ${qtyFmt.format(rc.avail)}.`;
+            errBox.hidden = false;
+            rc.input.focus();
+            return;
+          }
+          plan.push({ item: rc.item, qty: val });
+        }
+        const transferByItem = new Map(plan.map((p) => [p.item, p.qty]));
+        let remaining = 0;
+        for (const it of ord.items || []) {
+          const moved = transferByItem.get(it) || 0;
+          if (Math.round(((Number(it.quantity) || 0) - moved) * 1000) / 1000 > 0) remaining += 1;
+        }
+        if (remaining === 0) {
+          errBox.textContent = "В текущем заказе должна остаться хотя бы одна позиция с положительным количеством.";
+          errBox.hidden = false;
+          return;
+        }
+        closeSplitDlg();
+        executeSplitPlan(plan, targetOrderIndex);
+      };
+
+      closeX.onclick = closeSplitDlg;
+      cancelBtn.onclick = closeSplitDlg;
+      okBtn.onclick = submitSplit;
+      splitDlg.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          submitSplit();
+        }
+      });
+      splitDlg.addEventListener("cancel", (ev) => {
+        ev.preventDefault();
+        closeSplitDlg();
+      });
+      splitDlg.showModal();
+      rowsControls[0]?.input?.focus();
+      rowsControls[0]?.input?.select();
+    };
+
+    const startSplitForItems = (itemsToSplit, targetOrderIndex = -1) => {
+      const valid = itemsToSplit.filter((it) => (Number(it.quantity) || 0) > 0);
+      if (!valid.length) return;
+      if (!canOrderSplit()) {
+        setBanner("В заказе осталась одна позиция с количеством 1 — отделение невозможно.", "error");
+        return;
+      }
+      const allSelected = valid.length >= (ord.items || []).length;
+      const anyMultiQty = valid.some((it) => (Number(it.quantity) || 0) > 1);
+      if (!allSelected && !anyMultiQty) {
+        executeSplitPlan(valid.map((it) => ({ item: it, qty: Number(it.quantity) || 1 })), targetOrderIndex);
+      } else {
+        openSplitQuantityDialog(valid, targetOrderIndex);
+      }
+    };
+
+    splitBtn.onclick = () => {
+      const orderedSelected = (ord.items || []).filter((it) => selectedItems.has(it));
+      startSplitForItems(orderedSelected);
+    };
+
     const renderPreviewRows = () => {
       const q = previewRowSearch.trim();
       const items = ord.items || [];
@@ -1909,6 +2169,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
             it.article || "",
           ))
         : items;
+      visibleItems = filtered;
       const frag = document.createDocumentFragment();
       for (const item of filtered) {
         const tr = node("tr");
@@ -1924,15 +2185,88 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         frag.append(emptyTr);
       }
       tbody.replaceChildren(frag);
+      syncSelectionUi();
     };
 
-    // Delegated 1C PC model: single click selects row, double click opens cell editor
+    // Delegated 1C PC model: click/Ctrl+click/Shift+click selects rows, double click opens cell editor, RMB opens context menu
     tbody.addEventListener("click", (e) => {
       if (e.target.closest("input, button, a, select, .doc-picker")) return;
       const tr = e.target.closest("tr");
-      if (!tr || !rowItemMap.has(tr)) return;
-      for (const r of tbody.querySelectorAll("tr.is-selected")) r.classList.remove("is-selected");
-      tr.classList.add("is-selected");
+      const item = tr && rowItemMap.get(tr);
+      if (!item) return;
+      const res = applyPcRowSelectionClick(e, {
+        key: item,
+        orderedKeys: visibleItems,
+        selectedSet: selectedItems,
+        anchorKey: selectionAnchorItem,
+      });
+      selectionAnchorItem = res.anchorKey;
+      syncSelectionUi();
+    });
+
+    tbody.addEventListener("contextmenu", (e) => {
+      if (e.target.closest("input, textarea, select")) return;
+      const tr = e.target.closest("tr");
+      const item = tr && rowItemMap.get(tr);
+      if (!item) return;
+      e.preventDefault();
+      if (!selectedItems.has(item)) {
+        selectedItems.clear();
+        selectedItems.add(item);
+        selectionAnchorItem = item;
+        syncSelectionUi();
+      }
+      const orderedSelected = (ord.items || []).filter((it) => selectedItems.has(it));
+      const count = orderedSelected.length;
+      const splitAllowed = count > 0 && canOrderSplit();
+      const menuItems = [
+        {
+          label: count > 1
+            ? `Отделить выбранные (${count}) в отдельный заказ`
+            : "Отделить товар в отдельный заказ",
+          icon: ICONS.split || ICONS.plus,
+          disabled: !splitAllowed,
+          onClick: () => startSplitForItems(orderedSelected),
+        },
+      ];
+
+      const sameSupplierTargets = preparedOrders
+        .map((o, idx) => ({ order: o, idx }))
+        .filter(({ order: o, idx }) => idx !== previewOrderIndex && o.counterpartyId === ord.counterpartyId);
+      if (sameSupplierTargets.length > 0 && splitAllowed) {
+        menuItems.push({ separator: true });
+        for (const target of sameSupplierTargets) {
+          const targetName = target.order.sourceOrderNumber || target.order.number || `Заказ ${target.idx + 1}`;
+          const buyerHint = target.order.customerOrderLabel ? ` · ${target.order.customerOrderLabel}` : "";
+          menuItems.push({
+            label: `Перенести в заказ №${target.idx + 1} (${targetName}${buyerHint})`,
+            icon: ICONS.open,
+            onClick: () => startSplitForItems(orderedSelected, target.idx),
+          });
+        }
+      }
+
+      const nameTd = tr.querySelector('td[data-edit-col="name"]');
+      menuItems.push({ separator: true });
+      menuItems.push({
+        label: "Подобрать / изменить карточку в 1С",
+        icon: ICONS.edit,
+        onClick: () => {
+          if (nameTd) openNameInlineEditor(nameTd, tr, item);
+        },
+      });
+      if (selectedItems.size > 1) {
+        menuItems.push({
+          label: "Снять выделение",
+          onClick: () => {
+            selectedItems.clear();
+            selectionAnchorItem = null;
+            syncSelectionUi();
+          },
+        });
+      }
+
+      previewRowCtx.open(e.clientX, e.clientY, menuItems);
     });
 
     tbody.addEventListener("dblclick", (e) => {
