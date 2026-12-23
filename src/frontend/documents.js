@@ -9,7 +9,7 @@ import {
   saveRepairOrderColumnWidths,
   loadRepairOrderColumnStretch,
   saveRepairOrderColumnStretch,
-} from "./repair-order-column-widths.js?v=ro-col-5";
+} from "./repair-order-column-widths.js?v=ro-col-6";
 import {
   money, qtyFmt, pctFmt, amount,
   readSharedClipboard, writeSharedClipboard,
@@ -1025,16 +1025,23 @@ export function createOrder(workOrder, onCreated) {
             const custom = prefs.labels?.[c.key] || prefs.labels?.[toCanonical(c.key)];
             if (custom) labelsLocal[c.key] = custom;
           }
-          const savedWidths = loadRepairOrderColumnWidths(widthKey);
-          const savedStretch = loadRepairOrderColumnStretch(widthKey);
+          const savedWidths = loadRepairOrderColumnWidths();
+          const savedStretch = loadRepairOrderColumnStretch();
           const initialWidths = {};
           const initialStretch = {};
           for (const c of all) {
             const ck = toCanonical(c.key);
             const w = savedWidths[c.key] ?? savedWidths[ck] ?? globalDef.widths?.[c.key] ?? globalDef.widths?.[ck];
             if (Number.isFinite(Number(w)) && Number(w) >= 12) initialWidths[c.key] = Math.round(Number(w));
-            const st = savedStretch[c.key] ?? savedStretch[ck] ?? globalDef.stretch?.[c.key] ?? globalDef.stretch?.[ck];
-            if (st === true) initialStretch[c.key] = true;
+            const st = typeof savedStretch[c.key] === "boolean"
+              ? savedStretch[c.key]
+              : (typeof savedStretch[ck] === "boolean"
+                ? savedStretch[ck]
+                : (typeof globalDef.stretch?.[c.key] === "boolean"
+                  ? globalDef.stretch[c.key]
+                  : (typeof globalDef.stretch?.[ck] === "boolean" ? globalDef.stretch[ck] : undefined)));
+            if (typeof st === "boolean") initialStretch[c.key] = st;
+            else if (c.key === "name") initialStretch[c.key] = true;
           }
           const snapshotPrefs = {
             order: [...prefs.order],
@@ -1052,42 +1059,60 @@ export function createOrder(workOrder, onCreated) {
             for (const [k, v] of Object.entries(next.widths || {})) widthsC[toCanonical(k)] = v;
             for (const [k, v] of Object.entries(next.labels || {})) labelsC[toCanonical(k)] = v;
             for (const [k, v] of Object.entries(next.stretch || {})) {
-              if (v === true) stretchC[toCanonical(k)] = true;
+              if (typeof v === "boolean") stretchC[toCanonical(k)] = v;
             }
             return { order: orderC, hidden: hiddenC, widths: widthsC, labels: labelsC, stretch: stretchC };
           };
           const applyLocalState = (next) => {
             const payload = toCanonicalPayload(next);
             saveRoCols(prefix, { order: payload.order, hidden: payload.hidden, labels: payload.labels });
-            saveRepairOrderColumnWidths(widthKey, payload.widths);
-            saveRepairOrderColumnStretch(widthKey, payload.stretch);
+            const mergedW = { ...loadRepairOrderColumnWidths() };
+            const mergedS = { ...loadRepairOrderColumnStretch() };
+            for (const c of all) {
+              const ck = toCanonical(c.key);
+              if (payload.widths[ck]) mergedW[ck] = payload.widths[ck];
+              else delete mergedW[ck];
+              if (typeof payload.stretch[ck] === "boolean") mergedS[ck] = payload.stretch[ck];
+              else delete mergedS[ck];
+            }
+            saveRepairOrderColumnWidths(mergedW);
+            saveRepairOrderColumnStretch(mergedS);
             renderRows();
           };
-          const isAdmin = window.aggregatorAuthState?.user?.role === "admin";
           openColumnOrderDialog({
-            title: isWorks ? "Настройка формы: Работы" : "Настройка формы: Товары",
+            title: isWorks ? "Настройка формы — Работы" : "Настройка формы — Товары",
+            formKey: prefix,
             items: order.map((k) => ({ id: k, name: byKey.get(k).label })),
             defaultItems: all.map((c) => ({ id: c.key, name: c.label })),
             hiddenIds: hiddenLocal,
             widths: initialWidths,
             labels: labelsLocal,
             stretch: initialStretch,
-            minWidth: 12,
-            maxWidth: 900,
-            allowGlobalDefault: isAdmin,
             onPreview: (next) => applyLocalState(next),
             onCancel: () => {
               saveRoCols(prefix, snapshotPrefs);
-              saveRepairOrderColumnWidths(widthKey, snapshotWidths);
-              saveRepairOrderColumnStretch(widthKey, snapshotStretch);
+              saveRepairOrderColumnWidths(snapshotWidths);
+              saveRepairOrderColumnStretch(snapshotStretch);
               renderRows();
             },
-            onApply: (next) => applyLocalState(next),
-            onSaveGlobalDefault: isAdmin ? async (next) => {
-              const payload = toCanonicalPayload(next);
-              await saveGlobalFormLayout(prefix, payload);
-              applyLocalState(next);
-            } : undefined,
+            onApply: (next, opts) => {
+              if (opts?.scope === "all") {
+                const uid = window.aggregatorAuthState?.user?.id || "default";
+                try { localStorage.removeItem(`${prefix}.${uid}`); } catch { /* ignore */ }
+                const mergedW = { ...loadRepairOrderColumnWidths() };
+                const mergedS = { ...loadRepairOrderColumnStretch() };
+                for (const c of all) {
+                  const ck = toCanonical(c.key);
+                  delete mergedW[ck];
+                  delete mergedS[ck];
+                }
+                saveRepairOrderColumnWidths(mergedW);
+                saveRepairOrderColumnStretch(mergedS);
+                renderRows();
+              } else {
+                applyLocalState(next);
+              }
+            },
           });
         },
       }],

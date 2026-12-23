@@ -1,5 +1,3 @@
-import { attachTableColumnWidthControls } from "./onec-ui-kit.js?v=dg-kit-23";
-
 const STORAGE_PREFIX = "autoservice.repairOrderColumnWidths.v1";
 const STRETCH_PREFIX = "autoservice.repairOrderColumnStretch.v1";
 const MIN_COL_WIDTH = 12;
@@ -114,11 +112,18 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
   const colgroup = document.createElement("colgroup");
   const colElements = new Map();
 
+  let hasAnyStretched = false;
+  let totalMinWidth = 0;
+  let totalFixedWidth = 0;
+
   for (const col of columns) {
     const colEl = document.createElement("col");
     colEl.dataset.colKey = col.key;
     const aliasKey = COL_KEY_ALIASES[col.key] || col.key;
-    const isStretched = savedStretch[col.key] === true || savedStretch[aliasKey] === true;
+    const explicitStretch = typeof savedStretch[col.key] === "boolean"
+      ? savedStretch[col.key]
+      : (typeof savedStretch[aliasKey] === "boolean" ? savedStretch[aliasKey] : undefined);
+    const isStretched = explicitStretch !== undefined ? explicitStretch : (col.key === "name");
     const explicitW = saved[col.key]
       || saved[aliasKey]
       || (globalWidths && Number.isFinite(Number(globalWidths[col.key])) ? Math.round(Number(globalWidths[col.key])) : 0)
@@ -127,10 +132,21 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
       || DEFAULT_RO_COL_WIDTHS[col.key]
       || 0;
     if (isStretched) {
+      hasAnyStretched = true;
       colEl.style.width = "";
-      if (explicitW >= MIN_COL_WIDTH) colEl.style.minWidth = `${explicitW}px`;
+      colEl.dataset.dgStretch = "1";
+      const minW = explicitW >= MIN_COL_WIDTH ? explicitW : 180;
+      colEl.style.minWidth = `${minW}px`;
+      totalMinWidth += minW;
     } else if (explicitW >= MIN_COL_WIDTH) {
+      colEl.dataset.dgStretch = "0";
       colEl.style.width = `${explicitW}px`;
+      totalFixedWidth += explicitW;
+      totalMinWidth += explicitW;
+    } else {
+      colEl.dataset.dgStretch = "0";
+      totalMinWidth += 60;
+      totalFixedWidth += 60;
     }
     colgroup.append(colEl);
     colElements.set(col.key, colEl);
@@ -142,6 +158,13 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
 
   table.classList.add("has-custom-col-widths");
   table.style.tableLayout = "fixed";
+  if (hasAnyStretched) {
+    table.style.width = "100%";
+    table.style.minWidth = totalMinWidth > 0 ? `${totalMinWidth}px` : "";
+  } else if (totalFixedWidth > 0) {
+    table.style.width = `${totalFixedWidth}px`;
+    table.style.minWidth = `${totalFixedWidth}px`;
+  }
 
   const headerCells = [...table.querySelectorAll(":scope > thead > tr > th")];
   let lastResizeAt = 0;
@@ -189,11 +212,17 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
         // Synthetic pointer events in tests may not support capture.
       }
 
+      const startTableWidth = Math.round(table.getBoundingClientRect().width);
       const onMove = (moveEvent) => {
         const dx = moveEvent.clientX - startX;
         currentWidth = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, Math.round(startWidth + dx)));
         const targetCol = colElements.get(col.key);
         if (targetCol) targetCol.style.width = `${currentWidth}px`;
+        if (!hasAnyStretched) {
+          const nextTableW = Math.max(MIN_COL_WIDTH, startTableWidth + (currentWidth - startWidth));
+          table.style.width = `${nextTableW}px`;
+          table.style.minWidth = `${nextTableW}px`;
+        }
       };
 
       const finish = () => {
@@ -225,30 +254,5 @@ export function attachRepairOrderColumnResizers(table, columns, { globalWidths =
     });
 
     th.append(handle);
-  });
-
-  attachTableColumnWidthControls({
-    tableEl: table,
-    columns: columns.filter((c) => c && c.key !== "actions" && c.key !== "batchCheck" && c.resizable !== false).map((c) => ({
-      key: c.key,
-      label: c.label || c.key,
-      stretch: c.key === "name",
-      resizable: true,
-    })),
-    colMap: colElements,
-    loadWidths: loadRepairOrderColumnWidths,
-    saveWidths: saveRepairOrderColumnWidths,
-    loadStretch: loadRepairOrderColumnStretch,
-    saveStretch: saveRepairOrderColumnStretch,
-    minWidth: MIN_COL_WIDTH,
-    maxWidth: MAX_COL_WIDTH,
-    onAfterChange: (widthMap, stretchMap) => {
-      const stillHasAny = columns.some((c) => Boolean(widthMap?.[c.key]) || typeof stretchMap?.[c.key] === "boolean");
-      table.classList.toggle("has-custom-col-widths", stillHasAny);
-    },
-    title: table.getAttribute("aria-label")
-      ? `Настройка столбцов: ${table.getAttribute("aria-label")}`
-      : "Настройка ширины столбцов",
-    getLastResizeAt: () => lastResizeAt,
   });
 }

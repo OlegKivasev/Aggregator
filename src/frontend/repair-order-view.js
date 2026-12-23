@@ -17,7 +17,7 @@ import {
   saveRepairOrderColumnWidths,
   loadRepairOrderColumnStretch,
   saveRepairOrderColumnStretch,
-} from "./repair-order-column-widths.js?v=ro-col-5";
+} from "./repair-order-column-widths.js?v=ro-col-6";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   node as dgNode,
@@ -408,6 +408,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const mergedWidths = { ...(globalDef?.widths || {}), ...personalWidths };
     const personalStretch = loadRepairOrderColumnStretch();
     const mergedStretch = { ...(globalDef?.stretch || {}), ...personalStretch };
+    if (typeof mergedStretch.name !== "boolean") mergedStretch.name = true;
     const byKey = new Map(configurable.map((c) => [c.key, c]));
     const order = [...prefs.order.filter((k) => byKey.has(k))];
     for (const c of configurable) if (!order.includes(c.key)) order.push(c.key);
