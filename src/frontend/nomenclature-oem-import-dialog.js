@@ -8,7 +8,7 @@ import {
   createUiKitSelect,
   positionFloatingDropdown,
   svgIcon,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+} from "./onec-ui-kit.js?v=dg-kit-27";
 
 export const maxBulkOemProducts = 200;
 export const maxBulkOemEntriesPerProduct = 500;

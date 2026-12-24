@@ -1553,6 +1553,8 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 }
 .nomenclature-stock table.is-select-mode .product-card-link {
   text-decoration: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .nomenclature-merge-dialog {
   box-sizing: border-box;

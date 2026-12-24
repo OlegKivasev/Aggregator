@@ -29,7 +29,8 @@ import {
   createTableActionButton,
   createUiKitSelect,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+  applyPcRowSelectionClick,
+} from "./onec-ui-kit.js?v=dg-kit-27";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-4";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
@@ -1085,20 +1086,14 @@ export function createRepairsPcJournal({
       const id = tr.dataset.dgId;
       const rows = currentRowList();
       const ids = rows.map((r) => r.documentId);
-      if (event.shiftKey && lastSelectedId && ids.includes(lastSelectedId)) {
-        const a = ids.indexOf(lastSelectedId);
-        const b = ids.indexOf(id);
-        if (!event.ctrlKey && !event.metaKey) selectedIds.clear();
-        for (let i = Math.min(a, b); i <= Math.max(a, b); i += 1) selectedIds.add(ids[i]);
-      } else if (event.ctrlKey || event.metaKey) {
-        if (selectedIds.has(id)) selectedIds.delete(id);
-        else selectedIds.add(id);
-        lastSelectedId = id;
-      } else {
-        selectedIds.clear();
-        selectedIds.add(id);
-        lastSelectedId = id;
-      }
+      const res = applyPcRowSelectionClick(event, {
+        key: id,
+        orderedKeys: ids,
+        selectedSet: selectedIds,
+        anchorKey: lastSelectedId && ids.includes(lastSelectedId) ? lastSelectedId : null,
+      });
+      if (res.textSelected) return;
+      lastSelectedId = res.anchorKey;
       syncSelectionDom();
     });
 

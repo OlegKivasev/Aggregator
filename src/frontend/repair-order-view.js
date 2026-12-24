@@ -4,7 +4,7 @@ import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1"
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=partial-import-6";
+import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=row-sel-1";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
@@ -45,8 +45,9 @@ import {
   applyDocumentLockState,
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
+  attachPcRowSelectionGuard,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+} from "./onec-ui-kit.js?v=dg-kit-27";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -1737,6 +1738,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const attachPcTableRowMenu = (table, panelItemType, rowsList, allCommittedRows, cardUrl, { onSelectionChanged } = {}) => {
     const tbody = table.tBodies[0];
     if (!tbody) return;
+    attachPcRowSelectionGuard(tbody);
     let anchorKey = null;
     const syncCommittedSelectionDom = (selectedSet) => {
       for (const rowEl of tbody.querySelectorAll("tr.order-committed-row")) {
@@ -3369,6 +3371,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       tbody.append(tr);
     }
     if (editor.isAdmin && pcMode) {
+      attachPcRowSelectionGuard(tbody);
       tbody.addEventListener("click", (event) => {
         if (event.target instanceof Element && event.target.closest("input, button, a, select, textarea, .dg-cell-editing, .order-performer-combo")) return;
         const tr = event.target instanceof Element ? event.target.closest("tr.repair-order-undistributed__row") : null;

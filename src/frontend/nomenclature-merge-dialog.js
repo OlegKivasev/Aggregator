@@ -1,6 +1,6 @@
 import { createCartToast } from "./cart-toast.js";
 import { renderProductMergeView } from "./product-merge-ui.js?v=split-5";
-import { catalogueUrl, openProductCard } from "./product-card.js?v=partial-import-6";
+import { catalogueUrl, openProductCard } from "./product-card.js?v=row-sel-1";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 
 const MAX_MERGE_ITEMS = 20;

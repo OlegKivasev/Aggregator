@@ -1522,6 +1522,7 @@ export function createDataGridTable(tableId, columns, extraClass = "", options =
   });
 
   const tbody = tableEl.createTBody();
+  attachPcRowSelectionGuard(tbody);
   return { tableEl, tbody, syncOptionalCols, setSort };
 }
 
@@ -3860,7 +3861,7 @@ export function createStockReplacementsPopover({
   const defaultOpenProduct = async (line, trigger, cardUrlResolver) => {
     const productId = line?.id || line?.productId;
     if (!productId) return;
-    const mod = await import("./product-card.js?v=partial-import-6");
+    const mod = await import("./product-card.js?v=row-sel-1");
     const url = typeof cardUrlResolver === "function"
       ? cardUrlResolver({ ...line, id: productId })
       : (typeof resolveCardUrl === "function"
@@ -4198,10 +4199,65 @@ export function triggerPcCellEdit(cell) {
 }
 
 /**
+ * Returns true if the user currently has a non-empty native text selection inside containerEl
+ * (e.g. after dragging mouse across a product name or article to copy it).
+ */
+export function hasActiveTextSelectionIn(containerEl) {
+  const sel = window.getSelection?.();
+  if (!sel || sel.isCollapsed || !sel.toString().trim()) return false;
+  if (containerEl instanceof Node) {
+    return containerEl.contains(sel.anchorNode) || containerEl.contains(sel.focusNode);
+  }
+  return true;
+}
+
+/**
+ * Unified 1C PC table multi-row mousedown guard:
+ * Prevents native browser range text selection on Shift+Click, Ctrl/Cmd+Click,
+ * or active selectionMode, while leaving normal mouse drag-selection of text
+ * inside cells completely intact.
+ */
+export function attachPcRowSelectionGuard(
+  containerEl,
+  {
+    isSelectionMode = null,
+    ignoreSelector = "input, textarea, select, [contenteditable='true']",
+  } = {},
+) {
+  if (!containerEl || containerEl._dgRowSelectionGuardAttached) return () => {};
+  containerEl._dgRowSelectionGuardAttached = true;
+  const onMouseDown = (event) => {
+    if (event.button !== 0) return;
+    if (ignoreSelector && event.target instanceof Element && event.target.closest(ignoreSelector)) return;
+    const isMultiGesture = Boolean(
+      event.shiftKey
+      || event.ctrlKey
+      || event.metaKey
+      || (typeof isSelectionMode === "function" && isSelectionMode()),
+    );
+    if (!isMultiGesture) return;
+    event.preventDefault();
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement
+      && active.matches("input, textarea, select")
+      && !(event.target instanceof Node && active.contains(event.target))
+    ) {
+      active.blur();
+    }
+  };
+  containerEl.addEventListener("mousedown", onMouseDown);
+  return () => {
+    containerEl.removeEventListener("mousedown", onMouseDown);
+    delete containerEl._dgRowSelectionGuardAttached;
+  };
+}
+
+/**
  * Unified 1C PC table row click selection helper:
- * - Click: select single row (sets anchor)
- * - Ctrl/Cmd+Click: toggle row in multi-selection (sets anchor)
- * - Shift+Click: select contiguous range [anchor..key] (preserves prior selection if Ctrl/Cmd held)
+ * - Click: select single row (sets anchor); preserves targeted text drag-selection
+ * - Ctrl/Cmd+Click (or selectionMode): toggle row in multi-selection (sets anchor, clears text selection)
+ * - Shift+Click: select contiguous range [anchor..key] (preserves prior selection if Ctrl/Cmd or selectionMode held, clears text selection)
  */
 export function applyPcRowSelectionClick(
   event,
@@ -4210,6 +4266,7 @@ export function applyPcRowSelectionClick(
     orderedKeys = [],
     selectedSet,
     anchorKey = null,
+    selectionMode = false,
   } = {},
 ) {
   if (!selectedSet || key === undefined || key === null) {
@@ -4217,28 +4274,35 @@ export function applyPcRowSelectionClick(
   }
   const hasCtrl = Boolean(event?.ctrlKey || event?.metaKey);
   const hasShift = Boolean(event?.shiftKey);
+  const isToggleMode = Boolean(selectionMode);
   let nextAnchor = anchorKey;
 
-  if (hasShift && nextAnchor !== null && nextAnchor !== undefined && orderedKeys.length > 0) {
-    const a = orderedKeys.indexOf(nextAnchor);
-    const b = orderedKeys.indexOf(key);
-    if (a >= 0 && b >= 0) {
-      event?.preventDefault?.();
-      window.getSelection?.()?.removeAllRanges?.();
-      if (!hasCtrl) selectedSet.clear();
-      const [lo, hi] = a <= b ? [a, b] : [b, a];
-      for (let i = lo; i <= hi; i += 1) selectedSet.add(orderedKeys[i]);
-      return { changed: true, anchorKey: nextAnchor };
+  if (hasShift) {
+    event?.preventDefault?.();
+    window.getSelection?.()?.removeAllRanges?.();
+    if (nextAnchor !== null && nextAnchor !== undefined && orderedKeys.length > 0) {
+      const a = orderedKeys.indexOf(nextAnchor);
+      const b = orderedKeys.indexOf(key);
+      if (a >= 0 && b >= 0) {
+        if (!hasCtrl && !isToggleMode) selectedSet.clear();
+        const [lo, hi] = a <= b ? [a, b] : [b, a];
+        for (let i = lo; i <= hi; i += 1) selectedSet.add(orderedKeys[i]);
+        return { changed: true, anchorKey: nextAnchor };
+      }
     }
   }
 
-  if (hasCtrl) {
+  if (hasCtrl || isToggleMode) {
     event?.preventDefault?.();
     window.getSelection?.()?.removeAllRanges?.();
     if (selectedSet.has(key)) selectedSet.delete(key);
     else selectedSet.add(key);
     nextAnchor = key;
     return { changed: true, anchorKey: nextAnchor };
+  }
+
+  if (hasActiveTextSelectionIn(event?.currentTarget instanceof Node ? event.currentTarget : null)) {
+    return { changed: false, anchorKey: nextAnchor, textSelected: true };
   }
 
   const alreadySingle = selectedSet.size === 1 && selectedSet.has(key);

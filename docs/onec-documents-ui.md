@@ -48,7 +48,7 @@
 | Кнопка «+ Создать товар в 1С» в любом подборе номенклатуры | `createPickerCreateProductAction({ query, trigger, onBeforeOpen, onPick })` | `.dg-picker-create-footer`, `.dg-picker-create-btn` |
 | Интерактивная расшифровка замен в колонке «Остаток» | `createStockReplacementsPopover({ id, resolveCardUrl, onOpenProduct, loadDetails })`, `createStockReplacementTrigger({ product, total, replacement, popover, cardUrl })` | `.dg-stock-repl-trigger`, `.dg-stock-repl-popover`, `.dg-stock-repl-popover__link` |
 | Клавиатурная навигация ПК-списков (`↑`/`↓`/`Home`/`End`/`Enter`/`Del`) | `attachPcListKeyboardNav({ isActive, moveSelection, openSelected, onDelete, openOnF2 })` | `.is-selected` |
-| Выделение строк и редактирование ячеек в ПК-таблицах (1С: клик = строка, двойной клик = ячейка) | `attachPcCellEditTrigger(cell, onEdit, options)`, `triggerPcCellEdit(cell)`, `applyPcRowSelectionClick(event, options)` | `.dg-cell-editable`, `.dg-cell-editing`, `.is-selected` |
+| Выделение строк и редактирование ячеек в ПК-таблицах (1С: клик = строка, двойной клик = ячейка; без паразитного выделения текста при `Shift`/`Ctrl`, с сохранением точечного выделения текста мышью) | `attachPcCellEditTrigger(cell, onEdit, options)`, `triggerPcCellEdit(cell)`, `attachPcRowSelectionGuard(containerEl, options)`, `hasActiveTextSelectionIn(containerEl)`, `applyPcRowSelectionClick(event, options)` | `.dg-cell-editable`, `.dg-cell-editing`, `.is-selected` |
 | Междокументный буфер строк | `SHARED_CLIPBOARD_KEY`, `SHARED_CLIPBOARD_TTL_MS` (10 мин), `readSharedClipboard()`, `writeSharedClipboard(payload)` | `.dg-clip-btn`, `.dg-clip-badge` (спокойный нейтральный стиль, автоочистка через 10 мин) |
 | Диалог настройки порядка и видимости колонок | `openColumnOrderDialog({ title, items, defaultItems, hiddenIds, onApply })` | `.dg-col-order-dialog` |
 | Копирование текста в буфер ОС | `copyText(text)` | `.dg-copy-article` |
@@ -77,7 +77,7 @@
 ## 2. Стандарт списков документов (журналы и «Связанные документы»)
 
 - **Выделение, клавиатурная навигация и открытие (обязательно через `attachPcListKeyboardNav` на ПК):**
-  - Одиночный клик — **только выделяет строку** (`.is-selected`, жёлтая подсветка); `Ctrl+Click` / `Shift+Click` — множественное выделение.
+  - Одиночный клик — **только выделяет строку** (`.is-selected`, жёлтая подсветка); `Ctrl+Click` / `Shift+Click` — множественное выделение через единые `attachPcRowSelectionGuard` (подключается автоматически в `createDataGridTable`, запрещает нативное выделение текста на `mousedown` при `Shift`/`Ctrl`/`Meta`/режиме выбора) и `applyPcRowSelectionClick` (сбрасывает случайное выделение текста на `Shift`/`Ctrl` и сохраняет точечное выделение текста мышью внутри ячейки без случайного сброса и открытия карточки товара). Запрещено вешать `user-select: none` на ячейки данных (`<td>`) — пользователь должен иметь возможность точечно выделить и скопировать фрагмент текста внутри ячейки.
   - **Стрелки `↑` / `↓` (а также `Home` / `End`)** на ПК листают выделение по строкам списка (с прокруткой в видимую область и синхронизацией инспектора), работая везде при активном списке, даже если фокус находится вне `tbody`, и безопасно игнорируя поля ввода, открытые модальные окна и ПКМ-меню.
   - **Двойной клик** и **`Enter`** (а в журналах документов также `F2`, кроме «Номенклатуры», где `F2` — быстрое переименование) — открывают выделенный документ или карточку в отдельной вкладке.
 - **Дата/время (`formatLedgerDate`):** за **сегодня** — время `HH:MM`, за прошлые даты — `DD.MM.YYYY` (полная дата+время в `title`).

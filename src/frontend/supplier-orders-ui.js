@@ -3,7 +3,7 @@
 // Built on unified 1C UI Kit (onec-ui-kit.js + documents.css)
 // ============================================================================
 
-import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=row-sel-1";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=import-choice-1";
 import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-9";
@@ -31,7 +31,8 @@ import {
   createCollapsibleFilterRail,
   acquireDocumentLock,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+  applyPcRowSelectionClick,
+} from "./onec-ui-kit.js?v=dg-kit-27";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1768,31 +1769,14 @@ export function bootstrapSupplierOrders(section, productPricing) {
       void showGoodsPopover(tr, order, true);
       return;
     }
-    if (event.ctrlKey || event.metaKey) {
-      event.preventDefault();
-      if (selectedIds.has(order.id)) selectedIds.delete(order.id);
-      else selectedIds.add(order.id);
-      lastSelectedId = order.id;
-      syncSelectionUI();
-      scheduleRowInspect(order, true);
-      return;
-    }
-    if (event.shiftKey && lastSelectedId) {
-      event.preventDefault();
-      const a = visibleOrders.findIndex((x) => x.id === lastSelectedId);
-      const b = visibleOrders.findIndex((x) => x.id === order.id);
-      if (a >= 0 && b >= 0) {
-        const [lo, hi] = a <= b ? [a, b] : [b, a];
-        selectedIds.clear();
-        for (let i = lo; i <= hi; i += 1) selectedIds.add(visibleOrders[i].id);
-        syncSelectionUI();
-        scheduleRowInspect(order, true);
-        return;
-      }
-    }
-    selectedIds.clear();
-    selectedIds.add(order.id);
-    lastSelectedId = order.id;
+    const res = applyPcRowSelectionClick(event, {
+      key: order.id,
+      orderedKeys: visibleOrders.map((x) => x.id),
+      selectedSet: selectedIds,
+      anchorKey: lastSelectedId,
+    });
+    if (res.textSelected) return;
+    lastSelectedId = res.anchorKey;
     syncSelectionUI();
     scheduleRowInspect(order, true);
   });

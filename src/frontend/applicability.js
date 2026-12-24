@@ -6,7 +6,7 @@ import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js"
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-14";
-import { bootstrapNomenclature } from "./nomenclature-ui.js?v=partial-import-6";
+import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-1";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-5";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-2";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
@@ -56,7 +56,8 @@ import { bootstrapReceipts } from "./documents.js";
 import { bootstrapInventory } from "./inventory-ui.js?v=inv-8";
 import { bootstrapRmk } from "./rmk-ui.js?v=rmk-2";
 import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
-import { catalogueUrl, openProductCard } from "./product-card.js?v=partial-import-6";
+import { catalogueUrl, openProductCard } from "./product-card.js?v=row-sel-1";
+import { attachPcRowSelectionGuard, hasActiveTextSelectionIn } from "./onec-ui-kit.js?v=dg-kit-27";
 import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
 const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
 const receiptUi = bootstrapReceipts(document.getElementById("receipts-function"));
@@ -1864,6 +1865,7 @@ deleteResultButton.addEventListener("click", () => {
   deleteSelectedResults();
 });
 
+attachPcRowSelectionGuard(resultsBody);
 resultsBody.addEventListener("click", (event) => {
   const expandButton = event.target.closest("[data-expand-entry-id]");
   if (expandButton) {
@@ -1877,9 +1879,17 @@ resultsBody.addEventListener("click", (event) => {
   }
   const row = event.target.closest("tr[data-applicability-entry-id]");
   if (!row || row.classList.contains("applicability-raw-row")) return;
+  const additive = Boolean(event.ctrlKey || event.metaKey);
+  const range = Boolean(event.shiftKey);
+  if (additive || range) {
+    event.preventDefault();
+    window.getSelection?.()?.removeAllRanges?.();
+  } else if (hasActiveTextSelectionIn(resultsBody)) {
+    return;
+  }
   selectResultEntry(row.dataset.applicabilityEntryId, {
-    additive: event.ctrlKey || event.metaKey,
-    range: event.shiftKey,
+    additive,
+    range,
   });
 });
 

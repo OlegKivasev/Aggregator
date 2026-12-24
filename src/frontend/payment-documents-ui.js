@@ -26,9 +26,10 @@ import {
   attachPcCellEditTrigger,
   triggerPcCellEdit,
   applyPcRowSelectionClick,
+  attachPcRowSelectionGuard,
   createContextMenu,
   attachManualTableColumnResizers,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+} from "./onec-ui-kit.js?v=dg-kit-27";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController
@@ -1056,6 +1057,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       });
 
       const tbody = table.createTBody();
+      attachPcRowSelectionGuard(tbody);
       const selectedRowIdxs = new Set();
       let anchorIdx = null;
       const syncPaySelDom = () => {

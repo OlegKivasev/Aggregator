@@ -2,10 +2,17 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-6";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=partial-import-1";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=partial-import-6";
+import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=row-sel-1";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
-import { createContextMenu, ICONS, copyText, attachPcListKeyboardNav } from "./onec-ui-kit.js?v=dg-kit-26";
+import {
+  createContextMenu,
+  ICONS,
+  copyText,
+  attachPcListKeyboardNav,
+  applyPcRowSelectionClick,
+  attachPcRowSelectionGuard,
+} from "./onec-ui-kit.js?v=dg-kit-27";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -193,22 +200,24 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     for (const row of rows.children) row.setAttribute("aria-selected", String(selected.has(row.dataset.productId)));
     selectionChanged(selected.size);
   };
+  attachPcRowSelectionGuard(rows, { isSelectionMode: () => selectionMode });
   const select = (row, event) => {
     const id = row.dataset.productId;
-    if (event.shiftKey && selectionAnchor && productsById.has(selectionAnchor)) {
-      const ids = [...productsById.keys()]; const a = ids.indexOf(selectionAnchor); const b = ids.indexOf(id);
-      if (!event.ctrlKey && !event.metaKey && !selectionMode) selected.clear();
-      for (let index = Math.min(a, b); index <= Math.max(a, b); index += 1) selected.add(ids[index]);
-    } else {
-      if (selectionMode || event.ctrlKey || event.metaKey || event.type === "keydown" && event.key === " ") {
-        if (selected.has(id)) selected.delete(id); else selected.add(id);
-      } else { selected.clear(); selected.add(id); }
-      selectionAnchor = id;
-    }
+    const isSpaceToggle = event.type === "keydown" && event.key === " ";
+    const res = applyPcRowSelectionClick(event, {
+      key: id,
+      orderedKeys: [...productsById.keys()],
+      selectedSet: selected,
+      anchorKey: selectionAnchor && productsById.has(selectionAnchor) ? selectionAnchor : null,
+      selectionMode: selectionMode || isSpaceToggle,
+    });
+    if (res.textSelected) return;
+    selectionAnchor = res.anchorKey ?? undefined;
     paintSelection();
   };
   rows.addEventListener("click", (event) => {
-    if (!selectionMode) return;
+    const isMultiModifier = Boolean(event.shiftKey || event.ctrlKey || event.metaKey);
+    if (!selectionMode && !isMultiModifier) return;
     if (event.target.closest(".stock-details-trigger, [data-incoming-side]")) return;
     const row = event.target.closest("tr[data-product-id]");
     if (!row) return;
@@ -229,7 +238,10 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     const row = event.target.closest("tr[data-product-id]");
     if (!row) return;
     const product = productsById.get(row.dataset.productId);
-    if (product) void openProductCard(product, catalogueUrl(product));
+    if (product) {
+      window.getSelection?.()?.removeAllRanges?.();
+      void openProductCard(product, catalogueUrl(product));
+    }
   });
   rows.addEventListener("contextmenu", (event) => {
     const row = event.target.closest("tr[data-product-id]");

@@ -1,6 +1,6 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=row-sel-1";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import {
@@ -28,8 +28,9 @@ import {
   attachPcCellEditTrigger,
   triggerPcCellEdit,
   applyPcRowSelectionClick,
+  attachPcRowSelectionGuard,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+} from "./onec-ui-kit.js?v=dg-kit-27";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -1217,6 +1218,7 @@ export function createOrder(workOrder, onCreated) {
         headTr.append(th);
       }
       const tbody = tableEl.createTBody();
+      attachPcRowSelectionGuard(tbody);
       rowMap.clear();
       const filtered = lineSearchQuery
         ? list.filter((r) => `${r.product || ""} ${r.article || ""} ${r.performerName || ""}`.toLowerCase().includes(lineSearchQuery))
@@ -2739,31 +2741,14 @@ export function bootstrapReceipts(section) {
       void showGoodsPopover(tr, item, true);
       return;
     }
-    if (event.ctrlKey || event.metaKey) {
-      event.preventDefault();
-      if (selectedIds.has(item.id)) selectedIds.delete(item.id);
-      else selectedIds.add(item.id);
-      lastSelectedId = item.id;
-      syncSelectionUI();
-      scheduleRowInspect(item, true);
-      return;
-    }
-    if (event.shiftKey && lastSelectedId) {
-      event.preventDefault();
-      const a = loadedItems.findIndex(x => x.id === lastSelectedId);
-      const b = loadedItems.findIndex(x => x.id === item.id);
-      if (a >= 0 && b >= 0) {
-        const [lo, hi] = a <= b ? [a, b] : [b, a];
-        selectedIds.clear();
-        for (let i = lo; i <= hi; i += 1) selectedIds.add(loadedItems[i].id);
-        syncSelectionUI();
-        scheduleRowInspect(item, true);
-        return;
-      }
-    }
-    selectedIds.clear();
-    selectedIds.add(item.id);
-    lastSelectedId = item.id;
+    const res = applyPcRowSelectionClick(event, {
+      key: item.id,
+      orderedKeys: loadedItems.map((x) => x.id),
+      selectedSet: selectedIds,
+      anchorKey: lastSelectedId,
+    });
+    if (res.textSelected) return;
+    lastSelectedId = res.anchorKey;
     syncSelectionUI();
     scheduleRowInspect(item, true);
   });
@@ -4085,6 +4070,7 @@ export function bootstrapReceipts(section) {
       thead.append(r1);
       if (r2) thead.append(r2);
       const body = document.createElement("tbody");
+      attachPcRowSelectionGuard(body);
       t.append(thead, body);
       attachManualTableColumnResizers(
         t,
@@ -4182,31 +4168,15 @@ export function bootstrapReceipts(section) {
         if (selectedRows.has(row)) tr.classList.add("is-selected");
         editorRowMap.set(tr, row);
         tr.addEventListener("click", (event) => {
-          if (event.target.closest(".dg-row-remove")) return;
-          if (event.ctrlKey || event.metaKey) {
-            if (!event.target.closest("input")) event.preventDefault();
-            if (selectedRows.has(row)) selectedRows.delete(row);
-            else selectedRows.add(row);
-            selectedRowRef = row;
-            syncEditorRowSelection();
-            return;
-          }
-          if (event.shiftKey && selectedRowRef) {
-            const a = visibleRows.indexOf(selectedRowRef);
-            const b = index;
-            if (a >= 0) {
-              if (!event.target.closest("input")) event.preventDefault();
-              window.getSelection?.()?.removeAllRanges?.();
-              const [lo, hi] = a <= b ? [a, b] : [b, a];
-              selectedRows.clear();
-              for (let i = lo; i <= hi; i += 1) selectedRows.add(visibleRows[i]);
-              syncEditorRowSelection();
-              return;
-            }
-          }
-          selectedRows.clear();
-          selectedRows.add(row);
-          selectedRowRef = row;
+          if (event.target.closest(".dg-row-remove, input, textarea, select, .dg-cell-editing")) return;
+          const res = applyPcRowSelectionClick(event, {
+            key: row,
+            orderedKeys: visibleRows,
+            selectedSet: selectedRows,
+            anchorKey: selectedRowRef,
+          });
+          if (res.textSelected) return;
+          selectedRowRef = res.anchorKey;
           syncEditorRowSelection();
         });
         tr.addEventListener("contextmenu", (event) => openRowCtxMenu(event, row, tr));
@@ -5590,6 +5560,7 @@ export function bootstrapReceipts(section) {
         }
         thead.append(htr);
         const tb = document.createElement("tbody");
+      attachPcRowSelectionGuard(tb);
         relItems.forEach((it, idx) => {
           const tr = document.createElement("tr");
           tr.dataset.relId = it.id;
@@ -5602,27 +5573,14 @@ export function bootstrapReceipts(section) {
 
           tr.addEventListener("click", (ev) => {
             if (ev.target.closest(".dg-related-link")) return;
-            if (ev.ctrlKey || ev.metaKey) {
-              if (relSelected.has(it.id)) relSelected.delete(it.id);
-              else relSelected.add(it.id);
-              relLastId = it.id;
-              syncRelSelection();
-              return;
-            }
-            if (ev.shiftKey && relLastId) {
-              const a = relItems.findIndex(x => x.id === relLastId);
-              if (a >= 0) {
-                window.getSelection?.()?.removeAllRanges?.();
-                const [lo, hi] = a <= idx ? [a, idx] : [idx, a];
-                relSelected.clear();
-                for (let k = lo; k <= hi; k += 1) relSelected.add(relItems[k].id);
-                syncRelSelection();
-                return;
-              }
-            }
-            relSelected.clear();
-            relSelected.add(it.id);
-            relLastId = it.id;
+            const res = applyPcRowSelectionClick(ev, {
+              key: it.id,
+              orderedKeys: relItems.map((x) => x.id),
+              selectedSet: relSelected,
+              anchorKey: relLastId,
+            });
+            if (res.textSelected) return;
+            relLastId = res.anchorKey;
             syncRelSelection();
           });
           tr.addEventListener("dblclick", () => {

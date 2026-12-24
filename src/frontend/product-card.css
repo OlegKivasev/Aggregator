@@ -9,6 +9,8 @@
   text-decoration-color: #94a3b3;
   text-underline-offset: .17em;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .product-card-link:hover { color: var(--accent-dark); text-decoration-color: currentColor; }
 .product-card :focus-visible, .product-card-link:focus-visible {

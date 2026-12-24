@@ -4,7 +4,7 @@ import {
   money as moneyFormatter,
   playScanErrorSound,
   qtyFmt as qtyFormatter,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+} from "./onec-ui-kit.js?v=dg-kit-27";
 const money = (v) => moneyFormatter.format(Number(v) || 0);
 const qtyFmt = (v) => qtyFormatter.format(Number(v) || 0);
 import {
@@ -14,7 +14,7 @@ import {
   stockQuantity,
 } from "./stock-details.js?v=split-stock-1";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
-import { openProductCard } from "./product-card.js?v=partial-import-6";
+import { openProductCard } from "./product-card.js?v=row-sel-1";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js";
 import {
   formatCertificatesButtonLabel,

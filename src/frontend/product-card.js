@@ -2894,7 +2894,13 @@ export function closeProductCardIfIdle() {
 }
 
 export function productCardButton(product, url = catalogueUrl(product), beforeOpen) {
-  const node = button(product.name, () => openProductCard(product, beforeOpen?.() ?? node, url), "product-card-link");
+  const node = button(product.name, () => {
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.toString().trim() && (node.contains(sel.anchorNode) || node.contains(sel.focusNode))) {
+      return;
+    }
+    void openProductCard(product, beforeOpen?.() ?? node, url);
+  }, "product-card-link");
   node.setAttribute("aria-haspopup", "dialog");
   return node;
 }

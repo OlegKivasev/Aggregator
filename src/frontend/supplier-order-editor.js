@@ -8,7 +8,7 @@ import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=row-sel-1";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
@@ -46,7 +46,8 @@ import {
   applyDocumentLockState,
   positionFloatingDropdown,
   createPickerCreateProductAction,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+  applyPcRowSelectionClick,
+} from "./onec-ui-kit.js?v=dg-kit-27";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -1192,28 +1193,14 @@ export function createSupplierOrderTab({
 
       if (event.target.closest("button, a, input, select, .doc-picker")) return;
 
-      if (event.ctrlKey || event.metaKey) {
-        if (selectedRows.has(row)) selectedRows.delete(row);
-        else selectedRows.add(row);
-        selectedRowRef = row;
-        syncRowSelVisuals();
-        return;
-      }
-      if (event.shiftKey && selectedRowRef) {
-        const a = model.rows.indexOf(selectedRowRef);
-        const b = idx;
-        if (a >= 0 && b >= 0) {
-          selectedRows.clear();
-          const [lo, hi] = a <= b ? [a, b] : [b, a];
-          for (let i = lo; i <= hi; i += 1) selectedRows.add(model.rows[i]);
-          syncRowSelVisuals();
-          return;
-        }
-      }
-
-      selectedRows.clear();
-      selectedRows.add(row);
-      selectedRowRef = row;
+      const res = applyPcRowSelectionClick(event, {
+        key: row,
+        orderedKeys: model.rows,
+        selectedSet: selectedRows,
+        anchorKey: selectedRowRef,
+      });
+      if (res.textSelected) return;
+      selectedRowRef = res.anchorKey;
       syncRowSelVisuals();
     });
 

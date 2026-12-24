@@ -1,5 +1,5 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=partial-import-6";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=row-sel-1";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   money, qtyFmt, amount,
@@ -15,7 +15,8 @@ import {
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
   attachPcListKeyboardNav,
-} from "./onec-ui-kit.js?v=dg-kit-26";
+  applyPcRowSelectionClick,
+} from "./onec-ui-kit.js?v=dg-kit-27";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -810,23 +811,14 @@ export function bootstrapInventory(section) {
     if (!tr) return;
     const id = tr.dataset.docId;
     const items = sortedListItems();
-    if (e.shiftKey && lastSelectedListId) {
-      const a = items.findIndex((x) => x.id === lastSelectedListId);
-      const b = items.findIndex((x) => x.id === id);
-      if (a >= 0 && b >= 0) {
-        if (!e.ctrlKey && !e.metaKey) selectedListIds.clear();
-        const [lo, hi] = a < b ? [a, b] : [b, a];
-        for (let i = lo; i <= hi; i++) selectedListIds.add(items[i].id);
-      }
-    } else if (e.ctrlKey || e.metaKey) {
-      if (selectedListIds.has(id)) selectedListIds.delete(id);
-      else selectedListIds.add(id);
-      lastSelectedListId = id;
-    } else {
-      selectedListIds.clear();
-      selectedListIds.add(id);
-      lastSelectedListId = id;
-    }
+    const res = applyPcRowSelectionClick(e, {
+      key: id,
+      orderedKeys: items.map((x) => x.id),
+      selectedSet: selectedListIds,
+      anchorKey: lastSelectedListId,
+    });
+    if (res.textSelected) return;
+    lastSelectedListId = res.anchorKey;
     syncListSelectionUI();
   });
 
@@ -2252,23 +2244,14 @@ export function bootstrapInventory(section) {
 
         // Selection
         const vis = cachedVisibleRows;
-        if (e.shiftKey && lastSelectedRowUid) {
-          const a = vis.findIndex((r) => r._uid === lastSelectedRowUid);
-          const b = vis.findIndex((r) => r._uid === uid);
-          if (a >= 0 && b >= 0) {
-            if (!e.ctrlKey && !e.metaKey) selectedRowUids.clear();
-            const [lo, hi] = a < b ? [a, b] : [b, a];
-            for (let i = lo; i <= hi; i++) selectedRowUids.add(vis[i]._uid);
-          }
-        } else if (e.ctrlKey || e.metaKey) {
-          if (selectedRowUids.has(uid)) selectedRowUids.delete(uid);
-          else selectedRowUids.add(uid);
-          lastSelectedRowUid = uid;
-        } else {
-          selectedRowUids.clear();
-          selectedRowUids.add(uid);
-          lastSelectedRowUid = uid;
-        }
+        const res = applyPcRowSelectionClick(e, {
+          key: uid,
+          orderedKeys: vis.map((r) => r._uid),
+          selectedSet: selectedRowUids,
+          anchorKey: lastSelectedRowUid,
+        });
+        if (res.textSelected) return;
+        lastSelectedRowUid = res.anchorKey;
         syncRowSelectionDOM();
 
         const td = e.target.closest("td[data-col]");
