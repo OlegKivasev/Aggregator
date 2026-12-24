@@ -32,6 +32,7 @@ export const BULK_RENAME_AI_PROMPT = [
 ].join("\n");
 
 let cachedCategoryRules = null;
+let cachedCategories = null;
 
 function normalizeCompareName(value) {
   return String(value ?? "")
@@ -197,6 +198,23 @@ export function matchBulkRenameItems(selectedProducts, incomingItems) {
   return { rows, unmatchedIncomingCount };
 }
 
+export function buildBulkRenameSubmitItems(previewRows) {
+  return (previewRows ?? [])
+    .filter((r) => r.checked && String(r.newBaseName ?? "").trim().length > 0)
+    .map((r) => {
+      const baseName = stripBrandSuffix(r.newBaseName, r.product?.brand).slice(0, 100);
+      const item = {
+        productId: r.product.id,
+        baseName,
+      };
+      if (r.manualCategoryId !== undefined) {
+        item.categoryId = r.manualCategoryId;
+      }
+      return item;
+    })
+    .filter((item) => item.baseName.length > 0);
+}
+
 export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   const dialog = document.getElementById("nomenclature-bulk-rename-dialog");
   const form = document.getElementById("nomenclature-bulk-rename-form");
@@ -221,9 +239,29 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   let selectedProducts = [];
   let previewRows = [];
   let categoryRules = [];
+  let categories = [];
+  let categoryOptionsTemplate = null;
+  let rowCategoryUpdaters = [];
   let submitting = false;
   let opener = null;
   let rulesController = null;
+  let categoriesController = null;
+
+  const rebuildCategoryOptionsTemplate = () => {
+    const frag = document.createDocumentFragment();
+    frag.append(new Option("Без смены", ""));
+    for (const cat of categories) {
+      if (!cat?.id) continue;
+      frag.append(new Option(cat.name || cat.id, cat.id));
+    }
+    categoryOptionsTemplate = frag;
+  };
+
+  const refreshCategoryControls = (rebuildOptions = false) => {
+    for (const updater of rowCategoryUpdaters) {
+      updater(rebuildOptions);
+    }
+  };
 
   const setStatus = (text, tone = "") => {
     status.textContent = text;
@@ -258,6 +296,9 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
     if (parseBtn) parseBtn.disabled = busy;
     if (autoCategoryCheckbox) autoCategoryCheckbox.disabled = busy;
     if (selectAllCheckbox) selectAllCheckbox.disabled = busy;
+    for (const el of tbody.querySelectorAll("input, select")) {
+      el.disabled = busy;
+    }
     cancelButton.disabled = busy;
     syncSubmitState();
   };
@@ -269,6 +310,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
 
   const renderTable = () => {
     tbody.replaceChildren();
+    rowCategoryUpdaters = [];
     const frag = document.createDocumentFragment();
     for (const row of previewRows) {
       const tr = document.createElement("tr");
@@ -280,6 +322,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = row.checked;
+      cb.disabled = submitting;
       cb.setAttribute("aria-label", `Применить для ${row.product.name || row.product.article}`);
       cb.addEventListener("change", () => {
         row.checked = cb.checked;
@@ -302,6 +345,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
       nameInput.className = "bulk-rename-input";
       nameInput.maxLength = 100;
       nameInput.value = row.newBaseName;
+      nameInput.disabled = submitting;
       nameInput.placeholder = "Новое наименование (без бренда)";
 
       const fullPreview = document.createElement("div");
@@ -309,6 +353,57 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
 
       const tdCat = document.createElement("td");
       tdCat.className = "bulk-rename-cell--cat";
+      const catSelect = document.createElement("select");
+      catSelect.className = "bulk-rename-cat-select";
+      catSelect.disabled = submitting;
+      catSelect.setAttribute("aria-label", `Категория для ${row.product.name || row.product.article}`);
+      tdCat.append(catSelect);
+
+      const syncCategoryControl = (rebuildOptions = false) => {
+        const matchedRule = resolveCategoryPreview(row.newBaseName);
+        const isManual = row.manualCategoryId !== undefined;
+        const effectiveId = isManual ? row.manualCategoryId : (matchedRule ? matchedRule.categoryId : "");
+        if (rebuildOptions || catSelect.options.length === 0) {
+          if (categoryOptionsTemplate) {
+            catSelect.replaceChildren(categoryOptionsTemplate.cloneNode(true));
+          } else {
+            catSelect.replaceChildren(new Option("Без смены", ""));
+          }
+        }
+        if (effectiveId && !Array.from(catSelect.options).some((opt) => opt.value === effectiveId)) {
+          const fallbackLabel = (matchedRule && matchedRule.categoryId === effectiveId && matchedRule.categoryName)
+            ? matchedRule.categoryName
+            : effectiveId;
+          catSelect.append(new Option(fallbackLabel, effectiveId));
+        }
+        catSelect.value = effectiveId;
+        catSelect.className = "bulk-rename-cat-select";
+        if (isManual) {
+          catSelect.classList.add(effectiveId ? "bulk-rename-cat-select--manual" : "bulk-rename-cat-select--muted");
+          const selectedText = catSelect.selectedOptions?.[0]?.textContent || "";
+          catSelect.title = effectiveId
+            ? `Выбрано вручную: ${selectedText}`
+            : "Смена категории отменена вручную";
+        } else if (matchedRule) {
+          catSelect.classList.add("bulk-rename-cat-select--matched");
+          catSelect.title = `Подобрано по правилам: ${matchedRule.categoryName || matchedRule.categoryId} (можно изменить)`;
+        } else {
+          catSelect.classList.add("bulk-rename-cat-select--muted");
+          catSelect.title = autoCategoryCheckbox?.checked
+            ? "Категория по правилам не найдена — можно выбрать вручную"
+            : "Автоподбор выключен — можно выбрать категорию вручную";
+        }
+      };
+
+      catSelect.addEventListener("change", () => {
+        const chosen = catSelect.value;
+        const matchedRule = resolveCategoryPreview(row.newBaseName);
+        const autoId = matchedRule ? matchedRule.categoryId : "";
+        row.manualCategoryId = chosen === autoId ? undefined : chosen;
+        syncCategoryControl(false);
+      });
+
+      rowCategoryUpdaters.push(syncCategoryControl);
 
       const updateRowDerived = () => {
         const effectiveBrand = inferBrandFromProduct(row.product);
@@ -316,17 +411,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
         fullPreview.textContent = full
           ? `Итого: ${full} (${full.length}/100)`
           : "Пустое наименование";
-        const matchedRule = resolveCategoryPreview(row.newBaseName);
-        if (!autoCategoryCheckbox?.checked) {
-          tdCat.textContent = "без смены";
-          tdCat.className = "bulk-rename-cell--cat bulk-rename-muted";
-        } else if (matchedRule) {
-          tdCat.textContent = `→ ${matchedRule.categoryName || matchedRule.categoryId}`;
-          tdCat.className = "bulk-rename-cell--cat bulk-rename-cat--matched";
-        } else {
-          tdCat.textContent = "— (не найдена)";
-          tdCat.className = "bulk-rename-cell--cat bulk-rename-muted";
-        }
+        syncCategoryControl(false);
       };
 
       nameInput.addEventListener("input", () => {
@@ -362,7 +447,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   const loadCategoryRules = async () => {
     if (cachedCategoryRules) {
       categoryRules = cachedCategoryRules;
-      renderTable();
+      refreshCategoryControls(false);
       return;
     }
     rulesController?.abort();
@@ -378,8 +463,33 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
       if (!response.ok || !Array.isArray(payload?.rules)) return;
       cachedCategoryRules = payload.rules;
       categoryRules = payload.rules;
-      renderTable();
+      refreshCategoryControls(false);
     } catch { /* Category preview is optional; 1C still applies rules on save. */ }
+  };
+
+  const loadCategories = async () => {
+    if (cachedCategories) {
+      categories = cachedCategories;
+      rebuildCategoryOptionsTemplate();
+      refreshCategoryControls(true);
+      return;
+    }
+    categoriesController?.abort();
+    const ctrl = new AbortController();
+    categoriesController = ctrl;
+    try {
+      const response = await fetch("/api/nomenclature/categories", {
+        cache: "no-store",
+        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(35_000)]),
+      });
+      const payload = await response.json().catch(() => null);
+      if (ctrl.signal.aborted) return;
+      if (!response.ok || !Array.isArray(payload?.items)) return;
+      cachedCategories = payload.items;
+      categories = payload.items;
+      rebuildCategoryOptionsTemplate();
+      refreshCategoryControls(true);
+    } catch { /* Category list is optional; auto-matched preview still works. */ }
   };
 
   const buildExportPayload = () => ({
@@ -453,6 +563,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
     setBusy(false);
     dialog.showModal();
     void loadCategoryRules();
+    void loadCategories();
   };
 
   exportDownloadBtn?.addEventListener("click", () => {
@@ -493,7 +604,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   });
 
   autoCategoryCheckbox?.addEventListener("change", () => {
-    renderTable();
+    refreshCategoryControls(false);
   });
 
   selectAllCheckbox?.addEventListener("change", () => {
@@ -510,8 +621,10 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   });
   dialog.addEventListener("close", () => {
     rulesController?.abort();
+    categoriesController?.abort();
     selectedProducts = [];
     previewRows = [];
+    rowCategoryUpdaters = [];
     tbody.replaceChildren();
     setStatus("");
     if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -521,13 +634,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submitting || selectedProducts.length < 1 || selectedProducts.length > maxBulkRenameItems) return;
-    const toApply = previewRows
-      .filter((r) => r.checked && r.newBaseName.trim().length > 0)
-      .map((r) => ({
-        productId: r.product.id,
-        baseName: stripBrandSuffix(r.newBaseName, r.product.brand).slice(0, 100),
-      }))
-      .filter((item) => item.baseName.length > 0);
+    const toApply = buildBulkRenameSubmitItems(previewRows);
     if (toApply.length < 1) {
       setStatus("Отметьте хотя бы один товар с заполненным новым наименованием.", "error");
       return;

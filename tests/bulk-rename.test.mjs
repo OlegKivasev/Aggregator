@@ -6,6 +6,7 @@ import {
 } from "../src/backend/nomenclature/product-edit-contract.ts";
 import {
   BULK_RENAME_AI_PROMPT,
+  buildBulkRenameSubmitItems,
   formatNameWithBrand,
   inferBrandFromProduct,
   matchBulkRenameItems,
@@ -19,24 +20,42 @@ import {
 } from "../src/frontend/nomenclature-export-dialog.js";
 import { parseStockResult } from "../src/backend/nomenclature/stock-contract.ts";
 
-test("parseBulkRenameProductsInput validates, deduplicates and defaults autoCategory", () => {
+test("parseBulkRenameProductsInput validates, deduplicates, supports explicit categoryId and defaults autoCategory", () => {
   const id1 = "11111111-1111-4111-8111-111111111111";
   const id2 = "22222222-2222-4222-8222-222222222222";
+  const id3 = "33333333-3333-4333-8333-333333333333";
+  const catId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const parsed = parseBulkRenameProductsInput({
     items: [
       { productId: id1, baseName: "  Ролик натяжной ГРМ ВАЗ 2190 8 кл.  " },
       { productId: id1, baseName: "Дубль" },
-      { productId: id2, baseName: "Ролик опорный ГРМ ВАЗ 2170 16 кл." },
+      { productId: id2, baseName: "Ролик опорный ГРМ ВАЗ 2170 16 кл.", categoryId: catId },
+      { productId: id3, baseName: "Ступица задняя Hyundai Solaris", categoryId: "" },
     ],
   });
   assert.equal(parsed.autoCategory, true);
   assert.deepEqual(parsed.items, [
     { productId: id1, baseName: "Ролик натяжной ГРМ ВАЗ 2190 8 кл." },
-    { productId: id2, baseName: "Ролик опорный ГРМ ВАЗ 2170 16 кл." },
+    { productId: id2, baseName: "Ролик опорный ГРМ ВАЗ 2170 16 кл.", categoryId: catId },
+    { productId: id3, baseName: "Ступица задняя Hyundai Solaris", categoryId: "" },
   ]);
 
   assert.throws(() => parseBulkRenameProductsInput({ items: [] }));
   assert.throws(() => parseBulkRenameProductsInput({ items: [{ productId: id1, baseName: "   " }] }));
+  assert.throws(() => parseBulkRenameProductsInput({ items: [{ productId: id1, baseName: "Тест", categoryId: "not-a-uuid" }] }));
+  assert.throws(() => parseBulkRenameProductsInput({ items: [{ productId: id1, baseName: "Тест", categoryId: 123 }] }));
+
+  const built = buildBulkRenameSubmitItems([
+    { product: { id: id1, brand: "Trialli" }, checked: true, newBaseName: "Подшипник ступицы | Trialli" },
+    { product: { id: id2, brand: "LYNXauto" }, checked: true, newBaseName: "Ступица задняя", manualCategoryId: catId },
+    { product: { id: id3, brand: "" }, checked: true, newBaseName: "К-т подшипника", manualCategoryId: "" },
+    { product: { id: "44444444-4444-4444-8444-444444444444", brand: "" }, checked: false, newBaseName: "Пропустить", manualCategoryId: catId },
+  ]);
+  assert.deepEqual(built, [
+    { productId: id1, baseName: "Подшипник ступицы" },
+    { productId: id2, baseName: "Ступица задняя", categoryId: catId },
+    { productId: id3, baseName: "К-т подшипника", categoryId: "" },
+  ]);
 });
 
 test("parseProductEditResult parses bulkRename success and error payloads", () => {

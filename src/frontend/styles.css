@@ -10233,8 +10233,35 @@ dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog[open] {
 }
 
 .bulk-rename-cell--cat {
-  white-space: nowrap;
+  min-width: 170px;
+  max-width: 220px;
   font-size: 12px;
+}
+
+.bulk-rename-cat-select {
+  width: 100%;
+  max-width: 210px;
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  text-overflow: ellipsis;
+}
+
+.bulk-rename-cat-select--matched {
+  font-weight: 600;
+}
+
+.bulk-rename-cat-select--manual {
+  font-weight: 600;
+  border-color: var(--accent, #0f766e);
+  background: color-mix(in srgb, var(--accent, #0f766e) 8%, var(--surface));
+}
+
+.bulk-rename-cat-select--muted {
+  color: var(--muted);
 }
 
 .bulk-rename-cat--matched {

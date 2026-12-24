@@ -342,6 +342,7 @@ export interface WriteOffReasonOption {
 export interface BulkRenameItemInput {
   productId: string;
   baseName: string;
+  categoryId?: string;
 }
 
 export interface BulkRenameErrorItem {
@@ -874,15 +875,27 @@ export function parseBulkRenameProductsInput(body: unknown): {
   const seen = new Set<string>();
   const items: BulkRenameItemInput[] = [];
   for (const entry of fields.items) {
-    const row = objectFields(entry, ["productId", "baseName"]);
+    const row = objectFields(entry, ["productId", "baseName", "categoryId"]);
     const productId = parseUuid(row.productId);
     if (seen.has(productId)) continue;
     const baseName = text(row.baseName, 100, false).trim();
     if (!baseName) {
       throw new NomenclatureError(400, "invalid_product_edit", "Укажите новое наименование длиной от 1 до 100 символов для каждого товара.");
     }
+    let categoryId: string | undefined;
+    if (row.categoryId !== undefined && row.categoryId !== null) {
+      if (typeof row.categoryId !== "string") {
+        throw new NomenclatureError(400, "invalid_product_edit", "Некорректный идентификатор категории.");
+      }
+      const trimmedCategoryId = row.categoryId.trim();
+      categoryId = trimmedCategoryId === "" ? "" : parseUuid(trimmedCategoryId);
+    }
     seen.add(productId);
-    items.push({ productId, baseName });
+    items.push({
+      productId,
+      baseName,
+      ...(categoryId === undefined ? {} : { categoryId }),
+    });
   }
   if (items.length < 1) {
     throw new NomenclatureError(400, "invalid_product_edit", "Выберите хотя бы один товар для переименования.");
