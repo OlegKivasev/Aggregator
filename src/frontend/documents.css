@@ -4403,6 +4403,12 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-import-row--found:hover > td {
   background: #dcf5e4 !important;
 }
+.dg-import-row--choice > td {
+  background: #fffbeb !important;
+}
+.dg-import-row--choice:hover > td {
+  background: #fef3c7 !important;
+}
 .dg-import-dialog td.dg-cell-editable {
   cursor: pointer;
 }
@@ -4451,6 +4457,23 @@ html.desktop-workspace .dg-mobile-scan-btn {
 .dg-import-badge.is-new {
   background: #dbeafe;
   color: #1d4ed8;
+}
+.dg-import-badge.is-choice {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+  cursor: pointer;
+  font-family: inherit;
+}
+.dg-import-badge.is-choice:hover {
+  background: #fde68a;
+}
+.dg-picker-header {
+  padding: 6px 10px 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--dg-ink-muted, #64748b);
+  border-bottom: 1px solid var(--dg-line, #e2e8f0);
 }
 .dg-import-badge.is-done {
   background: #e2e8f0;

@@ -1848,13 +1848,15 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const items = ord.items || [];
       const total = orderTotalSum(ord);
       const foundCount = items.filter((it) => it.found).length;
+      const choiceCount = items.filter((it) => !it.found && Array.isArray(it.candidates) && it.candidates.length > 0).length;
       const readyCount = items.filter((it) => (it.name || it.matchedName || it.title || "").trim().length > 0 && Number(it.quantity) > 0).length;
       const sumMetric = node("div", undefined, "dg-import-metric");
       sumMetric.append(node("span", "Итого", "dg-import-metric__label"), node("strong", `${money.format(total)} ₽`, "dg-import-metric__value"));
       const matchMetric = node("div", undefined, "dg-import-metric");
+      const choiceSuffix = choiceCount > 0 ? ` · выбрать из 1С: ${choiceCount}` : "";
       matchMetric.append(
         node("span", "Подбор в 1С", "dg-import-metric__label"),
-        node("span", `Готово ${readyCount} из ${items.length} · в 1С найдено ${foundCount}`, "dg-import-metric__sub"),
+        node("span", `Готово ${readyCount} из ${items.length} · в 1С найдено ${foundCount}${choiceSuffix}`, "dg-import-metric__sub"),
       );
       const nodes = [sumMetric, matchMetric];
       if (ord.fixedReturnDays > 0) {
@@ -1975,13 +1977,66 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         item.matchedName = prod.name;
         item.name = prod.name;
         item.found = true;
+        item.needsChoice = false;
         finishEdit();
       };
 
-      const searchProducts = async () => {
+      const renderProductOptions = (items, { headerText = "", queryForCreate = "" } = {}) => {
+        const ordered = [...items].sort((a, b) => ((typeof a?.stock === "number" && a.stock > 0) ? 0 : 1) - ((typeof b?.stock === "number" && b.stock > 0) ? 0 : 1));
+        const rendered = [];
+        if (headerText && ordered.length > 0) {
+          rendered.push(node("div", headerText, "dg-picker-header"));
+        }
+        for (const p of ordered) {
+          const btn = node("button", undefined, "btn dg-picker-option");
+          btn.type = "button";
+          const main = node("span", undefined, "dg-picker-option__main");
+          main.append(node("span", p.name, "dg-picker-option__name"));
+          if (p.article) main.append(node("span", `Арт. ${p.article}`, "dg-picker-option__meta"));
+          btn.append(main);
+          if (typeof p.stock === "number") {
+            btn.append(node(
+              "span",
+              p.stock > 0 ? `Ост.: ${qtyFmt.format(p.stock)}` : "Нет",
+              p.stock > 0 ? "dg-picker-option__stock is-in" : "dg-picker-option__stock is-out",
+            ));
+          }
+          btn.onmousedown = (e) => e.preventDefault();
+          btn.onclick = () => pickProduct(p);
+          rendered.push(btn);
+        }
+        if (!rendered.length) rendered.push(node("div", "Карточка в 1С не найдена — создастся с указанным названием", "dg-picker-empty"));
+        const createAction = createPickerCreateProductAction({
+          query: queryForCreate,
+          trigger: inp,
+          onBeforeOpen: () => { list.hidden = true; },
+          onPick: (created) => pickProduct(created),
+        });
+        if (createAction) rendered.push(createAction);
+        list.hidden = false;
+        list.replaceChildren(...rendered);
+        positionFloatingDropdown(list, inp, { minWidth: 380, maxWidth: 600, preferredMaxHeight: 280 });
+      };
+
+      const searchProducts = async ({ initial = false } = {}) => {
         clearTimeout(timer);
         pending?.abort();
-        const q = inp.value.trim();
+        const presetCandidates = Array.isArray(item.candidates) ? item.candidates : [];
+        if (initial && !item.found && presetCandidates.length > 0) {
+          renderProductOptions(presetCandidates, {
+            headerText: item.article
+              ? `Найдено в 1С по артикулу ${item.article} (${presetCandidates.length}) — выберите нужную карточку:`
+              : `Найдено в 1С (${presetCandidates.length}) — выберите нужную карточку:`,
+            queryForCreate: item.article || inp.value.trim(),
+          });
+          return;
+        }
+        // On initial open of an unmatched row, search by article first (matches all VAZ/punctuation variants in 1C)
+        // instead of supplier's raw title which rarely matches 1C naming verbatim.
+        const typedQuery = inp.value.trim();
+        const q = (initial && !item.found && (item.article || "").trim())
+          ? item.article.trim()
+          : (typedQuery || (item.article || "").trim());
         const ctrl = pending = new AbortController();
         list.hidden = false;
         list.replaceChildren(node("div", "Поиск номенклатуры в 1С…", "dg-picker-empty"));
@@ -1991,41 +2046,18 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
             operation: "lookup",
             field: "productId",
             partyId: "",
-            query: q || item.article || "",
+            query: q,
             date: `${localDay(0)}T00:00:00`,
             barcode: false,
           }, ctrl.signal);
           if (ctrl.signal.aborted || finished) return;
           const items = Array.isArray(data?.items) ? data.items : [];
-          const ordered = [...items].sort((a, b) => ((typeof a?.stock === "number" && a.stock > 0) ? 0 : 1) - ((typeof b?.stock === "number" && b.stock > 0) ? 0 : 1));
-          const rendered = ordered.map((p) => {
-            const btn = node("button", undefined, "btn dg-picker-option");
-            btn.type = "button";
-            const main = node("span", undefined, "dg-picker-option__main");
-            main.append(node("span", p.name, "dg-picker-option__name"));
-            if (p.article) main.append(node("span", `Арт. ${p.article}`, "dg-picker-option__meta"));
-            btn.append(main);
-            if (typeof p.stock === "number") {
-              btn.append(node(
-                "span",
-                p.stock > 0 ? `Ост.: ${qtyFmt.format(p.stock)}` : "Нет",
-                p.stock > 0 ? "dg-picker-option__stock is-in" : "dg-picker-option__stock is-out",
-              ));
-            }
-            btn.onmousedown = (e) => e.preventDefault();
-            btn.onclick = () => pickProduct(p);
-            return btn;
+          renderProductOptions(items, {
+            headerText: (initial && !item.found && items.length > 0 && item.article)
+              ? `Найдено в 1С по артикулу ${item.article}:`
+              : "",
+            queryForCreate: q,
           });
-          if (!rendered.length) rendered.push(node("div", "Карточка в 1С не найдена — создастся с указанным названием", "dg-picker-empty"));
-          const createAction = createPickerCreateProductAction({
-            query: q,
-            trigger: inp,
-            onBeforeOpen: () => { list.hidden = true; },
-            onPick: (created) => pickProduct(created),
-          });
-          if (createAction) rendered.push(createAction);
-          list.replaceChildren(...rendered);
-          positionFloatingDropdown(list, inp, { minWidth: 380, maxWidth: 600, preferredMaxHeight: 280 });
         } catch (err) {
           if (!ctrl.signal.aborted && !finished) {
             list.replaceChildren(node("div", err?.message || "Ошибка поиска", "dg-picker-empty"));
@@ -2040,7 +2072,11 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
           item.found = false;
         }
         clearTimeout(timer);
-        timer = setTimeout(() => void searchProducts(), 240);
+        if (!inp.value.trim() && Array.isArray(item.candidates) && item.candidates.length > 0) {
+          void searchProducts({ initial: true });
+          return;
+        }
+        timer = setTimeout(() => void searchProducts({ initial: false }), 240);
       };
       inp.onkeydown = (e) => {
         if (e.key === "Escape") {
@@ -2060,7 +2096,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       td.replaceChildren(wrap);
       inp.focus();
       inp.select();
-      void searchProducts();
+      void searchProducts({ initial: true });
     };
 
     const openNumericInlineEditor = (td, tr, item, field) => {
@@ -2138,18 +2174,35 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
 
     const renderSingleRow = (tr, item) => {
       item.name = item.name || item.matchedName || item.title || "";
-      tr.className = `dg-row${item.found ? " dg-import-row--found" : ""}`;
+      const hasCandidates = !item.found && Array.isArray(item.candidates) && item.candidates.length > 0;
+      tr.className = `dg-row${item.found ? " dg-import-row--found" : hasCandidates ? " dg-import-row--choice" : ""}`;
       const rowSum = amount((Number(item.price) || 0) * (Number(item.quantity) || 0));
 
       const statusTd = node("td", undefined, "dg-align-center");
       statusTd.dataset.editCol = "match";
-      statusTd.append(node("span", item.found ? "В 1С" : "Новый", `dg-import-badge ${item.found ? "is-found" : "is-new"}`));
+      if (item.found) {
+        statusTd.append(node("span", "В 1С", "dg-import-badge is-found"));
+      } else if (hasCandidates) {
+        const choiceBtn = node("button", `Выбрать (${item.candidates.length})`, "dg-import-badge is-choice");
+        choiceBtn.type = "button";
+        choiceBtn.title = `В 1С найдено несколько подходящих карточек (${item.candidates.length}) по артикулу — нажмите, чтобы выбрать нужную и не создавать дубль`;
+        choiceBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          const targetNameTd = tr.querySelector('td[data-edit-col="name"]');
+          if (targetNameTd) openNameInlineEditor(targetNameTd, tr, item);
+        };
+        statusTd.append(choiceBtn);
+      } else {
+        statusTd.append(node("span", "Новый", "dg-import-badge is-new"));
+      }
 
       const nameTd = node("td", item.name || "—", "dg-cell-editable");
       nameTd.dataset.editCol = "name";
       nameTd.title = item.found
         ? `${item.name} (найдено в 1С — двойной клик для замены)`
-        : `${item.name} (создастся новый товар — двойной клик для изменения или подбора)`;
+        : hasCandidates
+          ? `${item.name} (в 1С найдено ${item.candidates.length} подходящих карточек — двойной клик для выбора)`
+          : `${item.name} (создастся новый товар — двойной клик для изменения или подбора)`;
 
       const artTd = node("td", item.article || "—", "dg-col-article");
       artTd.title = item.article || "";
