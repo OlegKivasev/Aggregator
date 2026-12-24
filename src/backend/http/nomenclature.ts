@@ -25,11 +25,13 @@ import {
   parseCheckSplitBarcodeRequest,
   parseCreateBrandInput,
   parseCreateProductInput,
+  parseDeleteSearchSynonymInput,
   parseLookupByPartRequest,
   parseMergeContextInput,
   parseMergeProductsInput,
   parseReceiptProductInput,
   parseSaveCategoryRulesInput,
+  parseSaveSearchSynonymInput,
   parseServiceExpenseProductInput,
   parseSetPurchasePriceInput,
   parseSplitProductInput,
@@ -232,6 +234,88 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (result.action !== "search") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует поиску взаимозаменяемых товаров.");
         response.setHeader("Server-Timing", `replacements;dur=${(performance.now() - started).toFixed(1)};desc="search"`);
         serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/search-synonyms") {
+      if (request.method === "POST") {
+        if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+        ensureAdminNomenclatureAccess();
+        const input = parseSaveSearchSynonymInput(await jsonBody(64 * 1024));
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once("close", abort);
+        const started = performance.now();
+        try {
+          const result = await service.loadProductEdit({
+            action: "saveSearchSynonym",
+            ...(input.id === undefined ? {} : { id: input.id }),
+            name: input.name,
+            synonyms: input.synonyms,
+            actionId: randomUUID(),
+          }, controller.signal);
+          if (response.destroyed) return true;
+          ensureAdminNomenclatureAccess();
+          if (result.action !== "saveSearchSynonym") {
+            throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует сохранению группы синонимов.");
+          }
+          response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="save-search-synonym"`);
+          if (!result.ok || !result.item) {
+            serveJson(response, 400, { code: "search_synonym_save_failed", message: result.error || "Не удалось сохранить группу синонимов в 1С." });
+          } else {
+            serveJson(response, 200, { ok: true, item: result.item });
+          }
+        } finally { response.removeListener("close", abort); }
+        return true;
+      }
+      onlyMethod("GET", "POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureAdminNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "searchSynonyms" }, controller.signal);
+        if (response.destroyed) return true;
+        ensureAdminNomenclatureAccess();
+        if (result.action !== "searchSynonyms") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению синонимов для поиска.");
+        }
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="search-synonyms"`);
+        serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const searchSynonymRoute = /^\/api\/nomenclature\/search-synonyms\/([^/]+)$/.exec(url.pathname);
+    if (searchSynonymRoute) {
+      onlyMethod("DELETE");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureAdminNomenclatureAccess();
+      const input = parseDeleteSearchSynonymInput(searchSynonymRoute[1]);
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "deleteSearchSynonym",
+          id: input.id,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureAdminNomenclatureAccess();
+        if (result.action !== "deleteSearchSynonym") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует удалению группы синонимов.");
+        }
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="delete-search-synonym"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "search_synonym_delete_failed", message: result.error || "Не удалось удалить группу синонимов в 1С." });
+        } else {
+          serveJson(response, 200, { ok: true, id: result.id ?? input.id });
+        }
       } finally { response.removeListener("close", abort); }
       return true;
     }

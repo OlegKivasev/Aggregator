@@ -9043,6 +9043,199 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
   color: var(--dg-danger, #b91c1c);
 }
 
+/* Search Synonyms Settings Panel (PC UI Kit) */
+.dg-synonyms-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dg-synonyms-toolbar {
+  padding: 0;
+  border-bottom: none;
+  background: transparent;
+}
+.dg-synonyms-banner:empty {
+  display: none;
+}
+.dg-synonyms-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--dg-rule);
+  border-radius: 8px;
+  background: var(--dg-surface, #fff);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+.dg-synonyms-editor[hidden] {
+  display: none !important;
+}
+.dg-synonyms-editor__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dg-synonyms-editor__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dg-ink);
+}
+.dg-synonyms-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dg-synonyms-field__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dg-muted);
+}
+.dg-synonyms-input {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.dg-synonyms-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--dg-rule);
+  border-radius: 6px;
+  background: var(--dg-zebra);
+}
+.dg-synonyms-chips__empty {
+  font-size: 12px;
+  color: var(--dg-muted);
+}
+.dg-synonyms-chips-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.dg-synonym-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--dg-rule);
+  border-radius: 999px;
+  background: var(--dg-surface, #fff);
+  color: var(--dg-ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.dg-synonym-chip--editable {
+  padding-right: 4px;
+  font-weight: 600;
+}
+.dg-synonym-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dg-muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dg-synonym-chip__remove:hover {
+  background: rgba(185, 28, 28, 0.12);
+  color: #b91c1c;
+}
+.dg-synonyms-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dg-synonyms-add-row .dg-synonyms-input {
+  flex: 1 1 auto;
+}
+.dg-synonyms-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--dg-muted);
+}
+.dg-synonyms-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.dg-synonyms-editor__delete {
+  margin-left: auto;
+}
+.dg-synonyms-scroll {
+  max-height: 56vh;
+  border: 1px solid var(--dg-rule);
+  border-radius: 8px;
+  background: var(--dg-surface, #fff);
+}
+.dg-synonyms-table {
+  width: 100%;
+}
+.dg-synonyms-cell-name {
+  width: 240px;
+  font-weight: 700;
+  color: var(--dg-ink);
+  white-space: nowrap;
+}
+.dg-synonyms-cell-list {
+  min-width: 220px;
+}
+.dg-synonyms-col-actions,
+.dg-synonyms-cell-actions {
+  width: 72px;
+  text-align: right;
+  white-space: nowrap;
+}
+.dg-synonyms-cell-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.dg-synonyms-del-btn:hover {
+  color: #b91c1c;
+}
+.dg-synonyms-empty {
+  padding: 18px 12px !important;
+  text-align: center;
+  color: var(--dg-muted);
+}
+.dg-synonyms-muted {
+  color: var(--dg-muted);
+}
+.dg-synonyms-footer {
+  padding: 4px 2px 0;
+  border-top: none;
+  background: transparent;
+}
+@media (max-width: 880px) {
+  .dg-synonyms-input {
+    font-size: 16px;
+    min-height: 40px;
+  }
+  .dg-synonyms-cell-name {
+    width: auto;
+    white-space: normal;
+  }
+  .dg-synonyms-editor__delete {
+    margin-left: 0;
+  }
+}
+
 /* Sub-tables (OEM, Применяемость, Взаимозаменяемые) */
 .dg-prod-full-section {
   display: flex;

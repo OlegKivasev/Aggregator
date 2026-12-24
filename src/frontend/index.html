@@ -1836,6 +1836,11 @@
               <span class="settings-nav__label">Номенклатура</span>
               <span class="settings-nav__tag">1С</span>
             </button>
+            <button type="button" class="settings-nav__item" role="tab" id="settings-tab-search-synonyms" data-settings-tab="search-synonyms-settings" aria-controls="search-synonyms-settings" aria-selected="false">
+              <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M4 6h7M4 10h12M4 14h9M14 4.5 16.5 7 14 9.5" /></svg>
+              <span class="settings-nav__label">Синонимы поиска</span>
+              <span class="settings-nav__badge" id="settings-badge-synonyms" aria-label="Групп синонимов" hidden></span>
+            </button>
             <button type="button" class="settings-nav__item" role="tab" id="settings-tab-vk" data-settings-tab="vk-notifications-settings" aria-controls="vk-notifications-settings" aria-selected="false">
               <svg class="settings-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3.25a4.25 4.25 0 0 0-4.25 4.25v2.4c0 .7-.25 1.38-.7 1.9l-.8.95h11.5l-.8-.95a2.95 2.95 0 0 1-.7-1.9V7.5A4.25 4.25 0 0 0 10 3.25ZM8.25 15.25a1.9 1.9 0 0 0 3.5 0" /></svg>
               <span class="settings-nav__label">Уведомления ВК</span>
@@ -2138,6 +2143,10 @@
         <details class="suppliers-panel recommended-brands-settings" id="recommended-brands-settings" role="tabpanel" aria-labelledby="settings-tab-recommended-brands" data-admin-only>
           <summary class="suppliers-panel__summary">Рекомендуемые бренды</summary>
           <div id="recommended-brands-host"></div>
+        </details>
+        <details class="suppliers-panel search-synonyms-settings" id="search-synonyms-settings" role="tabpanel" aria-labelledby="settings-tab-search-synonyms" data-admin-only>
+          <summary class="suppliers-panel__summary">Синонимы для поиска</summary>
+          <div id="search-synonyms-host"></div>
         </details>
 
         <details class="suppliers-panel" id="suppliers-settings" role="tabpanel" aria-labelledby="settings-tab-suppliers" data-admin-only>

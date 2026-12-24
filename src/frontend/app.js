@@ -61,6 +61,7 @@ import {
   mountRecommendedBrandsEditor,
   renderBrandRecommendControlHtml,
 } from "./recommended-brands.js";
+import { mountSearchSynonymsEditor } from "./search-synonyms-ui.js";
 import { bindPartCardLinks } from "./product-card-lookup.js";
 import { bootstrapSupplierCounterpartiesSettings } from "./supplier-counterparties-settings.js";
 import { setupTableColumnSettings } from "./table-column-settings-ui.js";
@@ -3502,6 +3503,8 @@ const productWarningsHost = document.querySelector("#product-warnings-host");
 if (productWarningsHost) mountProductWarningsEditor(productWarningsHost);
 const recommendedBrandsHost = document.querySelector("#recommended-brands-host");
 if (recommendedBrandsHost) mountRecommendedBrandsEditor(recommendedBrandsHost);
+const searchSynonymsHost = document.querySelector("#search-synonyms-host");
+if (searchSynonymsHost) mountSearchSynonymsEditor(searchSynonymsHost);
 
 const rerenderOffersForPreferences = () => {
   syncWarningsSettingsBadge();
