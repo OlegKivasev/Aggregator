@@ -20,6 +20,12 @@ export interface SearchSynonymGroup {
   name: string;
   synonyms: string[];
 }
+
+export interface SearchSynonymUpsertInput {
+  id?: string;
+  name: string;
+  synonyms: string[];
+}
 export const bulkEditMaxItems = 50;
 export const bulkRenameMaxItems = 100;
 export const bulkOilSpecsMaxItems = 100;
@@ -205,6 +211,7 @@ export type ProductEditRequest =
   | { action: "searchSynonyms" }
   | { action: "saveSearchSynonym"; id?: string; name: string; synonyms: string[]; actionId: string }
   | { action: "deleteSearchSynonym"; id: string; actionId: string }
+  | { action: "syncSearchSynonyms"; upsert: SearchSynonymUpsertInput[]; deleteIds: string[]; actionId: string }
   | {
     action: "update";
     productId: string;
@@ -534,6 +541,15 @@ export type ProductEditResult =
   | { action: "searchSynonyms"; items: SearchSynonymGroup[] }
   | { action: "saveSearchSynonym"; ok: boolean; error?: string; item?: SearchSynonymGroup }
   | { action: "deleteSearchSynonym"; ok: boolean; id?: string; error?: string }
+  | {
+    action: "syncSearchSynonyms";
+    ok: boolean;
+    error?: string;
+    created?: number;
+    updated?: number;
+    deleted?: number;
+    items?: SearchSynonymGroup[];
+  }
   | {
     action: "update";
     productId: string;
@@ -1064,6 +1080,56 @@ export function parseSaveSearchSynonymInput(body: unknown): {
 
 export function parseDeleteSearchSynonymInput(idParam: string): { id: string } {
   return { id: parseUuid(idParam) };
+}
+
+export function parseSyncSearchSynonymsInput(body: unknown): {
+  upsert: SearchSynonymUpsertInput[];
+  deleteIds: string[];
+} {
+  const fields = objectFields(body, ["upsert", "deleteIds"]);
+  const rawUpsert = fields.upsert === undefined ? [] : fields.upsert;
+  if (!Array.isArray(rawUpsert) || rawUpsert.length > searchSynonymsMaxGroups) {
+    throw new NomenclatureError(400, "invalid_product_edit", `Укажите не более ${searchSynonymsMaxGroups} групп синонимов за одну синхронизацию.`);
+  }
+  const seenUpsertIds = new Set<string>();
+  const upsert: SearchSynonymUpsertInput[] = [];
+  for (const item of rawUpsert) {
+    const parsed = parseSaveSearchSynonymInput(item);
+    const nameKey = parsed.name.toLocaleLowerCase("ru-RU");
+    const filteredSynonyms = parsed.synonyms.filter((s) => s.toLocaleLowerCase("ru-RU") !== nameKey);
+    if (filteredSynonyms.length === 0) {
+      throw new NomenclatureError(400, "invalid_product_edit", `У группы «${parsed.name}» должен быть хотя бы один синоним, отличный от основного слова.`);
+    }
+    if (parsed.id !== undefined) {
+      if (seenUpsertIds.has(parsed.id)) {
+        throw new NomenclatureError(400, "invalid_product_edit", `В списке синхронизации повторяется идентификатор группы: ${parsed.id}`);
+      }
+      seenUpsertIds.add(parsed.id);
+    }
+    upsert.push({
+      ...(parsed.id === undefined ? {} : { id: parsed.id }),
+      name: parsed.name,
+      synonyms: filteredSynonyms,
+    });
+  }
+
+  const rawDeleteIds = fields.deleteIds === undefined ? [] : fields.deleteIds;
+  if (!Array.isArray(rawDeleteIds) || rawDeleteIds.length > searchSynonymsMaxGroups) {
+    throw new NomenclatureError(400, "invalid_product_edit", `Укажите не более ${searchSynonymsMaxGroups} удаляемых групп синонимов.`);
+  }
+  const seenDeleteIds = new Set<string>();
+  const deleteIds: string[] = [];
+  for (const rawId of rawDeleteIds) {
+    const id = parseUuid(rawId);
+    if (seenUpsertIds.has(id)) {
+      throw new NomenclatureError(400, "invalid_product_edit", "Одна и та же группа передана одновременно на изменение и на удаление.");
+    }
+    if (seenDeleteIds.has(id)) continue;
+    seenDeleteIds.add(id);
+    deleteIds.push(id);
+  }
+
+  return { upsert, deleteIds };
 }
 
 function parseSearchSynonymGroup(value: unknown): SearchSynonymGroup {
@@ -2022,6 +2088,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     "orderItems", "updatedOrders", "orderErrors", "batterySerials",
     "expenseAccounts", "defaultExpenseAccountId", "directions", "defaultDirectionId",
     "expenseAccountName", "directionName",
+    "created", "updated", "deleted",
   ]);
   const action = fields.action;
   if (action === "searchSynonyms") {
@@ -2047,6 +2114,31 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
     if (!id) return invalid();
     return { action: "deleteSearchSynonym", ok: true, id };
+  }
+  if (action === "syncSearchSynonyms") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "syncSearchSynonyms", ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const created = Number(fields.created ?? 0);
+    const updated = Number(fields.updated ?? 0);
+    const deleted = Number(fields.deleted ?? 0);
+    if (!Number.isSafeInteger(created) || created < 0 || created > searchSynonymsMaxGroups
+      || !Number.isSafeInteger(updated) || updated < 0 || updated > searchSynonymsMaxGroups
+      || !Number.isSafeInteger(deleted) || deleted < 0 || deleted > searchSynonymsMaxGroups
+      || !Array.isArray(fields.items) || fields.items.length > searchSynonymsMaxGroups) {
+      return invalid();
+    }
+    return {
+      action: "syncSearchSynonyms",
+      ok: true,
+      created,
+      updated,
+      deleted,
+      items: fields.items.map(parseSearchSynonymGroup),
+    };
   }
   if (action === "categoryRules") {
     if (fields.items !== undefined || fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined) {

@@ -35,6 +35,7 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.productEdit?.action === "serviceExpenseProduct"
       || options?.productEdit?.action === "createProduct"
       || options?.productEdit?.action === "bulkOilSpecsApply"
+      || options?.productEdit?.action === "syncSearchSynonyms"
       || options?.supplierOrders?.view === "updateProduct"
       || options?.supplierOrders?.view === "removeProduct"
       || options?.supplierOrders?.view === "importPrepare"
@@ -66,6 +67,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
       || options.productEdit.description !== undefined
       || options.productEdit.noFractionalQuantity !== undefined
       || options.productEdit.invalid !== undefined);
+  if (options?.productEdit?.action === "syncSearchSynonyms") return 48;
   if (options?.productEdit?.action === "bulkOemPreview"
     || options?.productEdit?.action === "bulkOemApply") return 47;
   if (edit?.action === "documents" && (edit.operation === "receiptFiles" || edit.operation === "receiptFileDownload")) return 46;

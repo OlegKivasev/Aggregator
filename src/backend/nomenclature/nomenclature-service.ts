@@ -153,6 +153,7 @@ export class NomenclatureService {
           : options?.productEdit?.action === "writeOffProduct" && Array.isArray(options.productEdit.orderRemovals) && options.productEdit.orderRemovals.length > 0 ? "удаление списанного товара из заказов"
           : options?.searchMode === "oil" && /[<>]/.test(query) ? "поиск по допускам масла «и выше» (<)"
           : options?.orderEdit ? "редактирование заказов и черновиков"
+          : options?.productEdit?.action === "syncSearchSynonyms" ? "массовую синхронизацию синонимов из Markdown"
           : options?.productEdit?.action === "bulkOilSpecsPreview"
           || options?.productEdit?.action === "bulkOilSpecsApply" ? "массовый импорт допусков масла"
           : options?.productEdit?.action === "bulkOemPreview"

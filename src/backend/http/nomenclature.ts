@@ -34,6 +34,7 @@ import {
   parseReceiptProductInput,
   parseSaveCategoryRulesInput,
   parseSaveSearchSynonymInput,
+  parseSyncSearchSynonymsInput,
   parseServiceExpenseProductInput,
   parseSetPurchasePriceInput,
   parseSplitProductInput,
@@ -171,7 +172,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[0-7])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[0-8])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -183,7 +184,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[0-7])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[0-8])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -287,6 +288,43 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         }
         response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="search-synonyms"`);
         serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/search-synonyms/sync") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureAdminNomenclatureAccess();
+      const input = parseSyncSearchSynonymsInput(await jsonBody(512 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "syncSearchSynonyms",
+          upsert: input.upsert,
+          deleteIds: input.deleteIds,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureAdminNomenclatureAccess();
+        if (result.action !== "syncSearchSynonyms") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует синхронизации синонимов.");
+        }
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="sync-search-synonyms"`);
+        if (!result.ok || !Array.isArray(result.items)) {
+          serveJson(response, 400, { code: "search_synonyms_sync_failed", message: result.error || "Не удалось синхронизировать синонимы в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            created: result.created ?? 0,
+            updated: result.updated ?? 0,
+            deleted: result.deleted ?? 0,
+            items: result.items,
+          });
+        }
       } finally { response.removeListener("close", abort); }
       return true;
     }
