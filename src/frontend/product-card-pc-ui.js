@@ -43,7 +43,7 @@ import {
   renderSalesHistoryViz,
   resolveCardPrices,
   saveProductCardPricePref,
-} from "./product-card-shared.js?v=pcard-redesign-2";
+} from "./product-card-shared.js?v=pcard-redesign-3";
 import {
   createInlineBrandCreator,
   createInlineBrandEditor,

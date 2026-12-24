@@ -477,10 +477,12 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
     assert.match(stockText, /LYNXauto/);
     assert.equal(stockText.includes("CEKH-7"), false, "Stock block must NOT repeat the current product itself!");
 
-    // 6. Verify compact informative Sales History (5 monthly rows + inline bars + summary footer)
+    // 6. Verify compact informative Sales History (5 monthly rows + inline bars + summary footer, no guessed coverage)
     assert.equal(await shell.locator(".pcard-sales-row").count(), 5);
-    assert.match(await shell.locator(".pcard-sales-summary").textContent(), /В среднем за месяц/);
-    assert.match(await shell.locator(".pcard-sales-summary").textContent(), /Рекомендованная закупка/);
+    const salesSummaryText = await shell.locator(".pcard-sales-summary").textContent();
+    assert.match(salesSummaryText, /В среднем за месяц/);
+    assert.match(salesSummaryText, /Рекомендованная закупка/);
+    assert.equal(salesSummaryText.includes("Запас"), false, "Must not display guessed stock-coverage estimate");
 
     // 7. Verify Rich card sections visible + no truncated table headers
     assert.equal(await shell.locator(".dg-prod-oem-block tbody tr").count(), 2);

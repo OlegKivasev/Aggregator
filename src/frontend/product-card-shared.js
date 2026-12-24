@@ -392,11 +392,14 @@ export function renderSalesHistoryViz({
     box.append(list);
   }
 
-  // 2. Single compact summary footer line
+  // 2. Single compact summary footer line (strictly verified 1C figures, no guessed coverage estimate)
   const summary = el("div", undefined, "pcard-sales-summary");
   const metrics = el("div", undefined, "pcard-sales-summary__metrics");
   if (avgRounded !== null) {
     const avgItem = el("span", undefined, "pcard-sales-summary__item is-primary");
+    avgItem.title = months.length
+      ? `Рассчитано в 1С за ${months.length} мес. с учётом прошедших дней текущего месяца`
+      : "Среднемесячные продажи по данным 1С";
     avgItem.append(el("span", "В среднем за месяц: "), el("strong", formatUnitQty(avgRounded, unit)));
     metrics.append(avgItem);
   }
@@ -404,15 +407,6 @@ export function renderSalesHistoryViz({
     const totItem = el("span", undefined, "pcard-sales-summary__item");
     totItem.append(el("span", `Всего за ${months.length} мес.: `), el("strong", formatUnitQty(roundedTotal, unit)));
     metrics.append(totItem);
-  }
-  if (stock > 0 && hasAvg && Number(average) > 0) {
-    const monthsCover = stock / Number(average);
-    const coverText = monthsCover > 12
-      ? "> 12 мес."
-      : `~${qtyFmt.format(Math.round(monthsCover * 10) / 10)} мес.`;
-    const covItem = el("span", undefined, "pcard-sales-summary__item");
-    covItem.append(el("span", "Запас: "), el("strong", coverText));
-    metrics.append(covItem);
   }
   if (metrics.childElementCount) summary.append(metrics);
 
