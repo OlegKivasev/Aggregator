@@ -141,6 +141,19 @@ function formatDateTimeTitle(iso) {
   return m[4] ? `${d} ${m[4]}:${m[5]}${m[6] ? `:${m[6]}` : ""}` : d;
 }
 
+function findPurchasePriceRow(card) {
+  const rows = Array.isArray(card?.prices) ? card.prices : [];
+  const defaultPurchaseId = Array.isArray(card?.defaultPriceTypes) ? card.defaultPriceTypes[0] : null;
+  if (defaultPurchaseId) {
+    const byId = rows.find((r) => r && r.primary && r.typeId === defaultPurchaseId)
+      || rows.find((r) => r && r.typeId === defaultPurchaseId);
+    if (byId) return byId;
+  }
+  return rows.find((r) => r && r.primary && /закупоч/i.test(String(r.name ?? "")))
+    || rows.find((r) => r && /закупоч/i.test(String(r.name ?? "")))
+    || null;
+}
+
 function formatPriceNumber(row) {
   if (row?.amount == null) return "—";
   return money.format(row.amount);
@@ -274,6 +287,7 @@ export function renderProductCardPc({
   const canManageReplacements = canUseNomenclatureActions && card.canEditReplacements === true;
   const canShowDocumentsTab = canUseNomenclatureActions && Boolean(productId) && page.url.startsWith("/api/nomenclature/");
   const authState = window.aggregatorAuthState;
+  const canEditPurchasePrice = canEdit && Boolean(productId) && (!authState?.enabled || authState.user?.isAdmin === true);
   const canQuickPrice = Boolean(card.article)
     && (!authState?.enabled || authState.user?.isAdmin || (Array.isArray(authState.user?.permissions) && authState.user.permissions.includes("markup")));
   const canQuickPriceAllowed = canQuickPrice && canUseMiniPricing();
@@ -1238,6 +1252,142 @@ export function renderProductCardPc({
   pricesHead.append(node("h3", "Цены", "dg-prod-heading"));
   const pricesHeadActions = node("div", undefined, "dg-prod-block-head__actions");
   const priceSelection = cardPriceSelection(card, page.url);
+  let purchasePriceEditing = false;
+  let purchasePriceSaving = false;
+
+  const purchasePriceForm = node("form", undefined, "dg-prod-purchase-price-form");
+  purchasePriceForm.hidden = true;
+  const purchasePriceLabel = node("label", "Закупочная цена", "dg-prod-purchase-price-form__label");
+  const purchasePriceInput = node("input", undefined, "dg-input dg-prod-purchase-price-form__input");
+  const purchasePriceInputId = `dg-prod-purchase-price-${productId}`;
+  purchasePriceLabel.htmlFor = purchasePriceInputId;
+  purchasePriceInput.id = purchasePriceInputId;
+  purchasePriceInput.type = "number";
+  purchasePriceInput.step = "0.01";
+  purchasePriceInput.min = "0.01";
+  purchasePriceInput.max = "100000000";
+  purchasePriceInput.inputMode = "decimal";
+  purchasePriceInput.placeholder = "0.00";
+  purchasePriceInput.required = true;
+  const purchasePriceSaveBtn = node("button", "Сохранить", "dg-btn dg-btn--primary dg-btn--sm");
+  purchasePriceSaveBtn.type = "submit";
+  const purchasePriceCancelBtn = node("button", "Отмена", "dg-btn dg-btn--ghost dg-btn--sm");
+  purchasePriceCancelBtn.type = "button";
+  const purchasePriceStatus = node("p", "", "dg-prod-purchase-price-form__status");
+  purchasePriceStatus.hidden = true;
+  const purchasePriceRow = node("div", undefined, "dg-prod-purchase-price-form__row");
+  purchasePriceRow.append(purchasePriceInput, purchasePriceSaveBtn, purchasePriceCancelBtn);
+  purchasePriceForm.append(purchasePriceLabel, purchasePriceRow, purchasePriceStatus);
+
+  const openPurchasePriceEditor = () => {
+    if (!canEditPurchasePrice || purchasePriceSaving) return;
+    const currentRow = findPurchasePriceRow(card);
+    purchasePriceInput.value = currentRow && typeof currentRow.amount === "number" && currentRow.amount > 0
+      ? String(currentRow.amount)
+      : "";
+    purchasePriceStatus.textContent = "Проведёт «Установку цен» и пересчитает зависимые цены.";
+    purchasePriceStatus.dataset.tone = "";
+    purchasePriceStatus.hidden = false;
+    purchasePriceEditing = true;
+    purchasePriceForm.hidden = false;
+    purchasePriceInput.focus();
+    purchasePriceInput.select();
+  };
+
+  const closePurchasePriceEditor = () => {
+    if (purchasePriceSaving) return;
+    purchasePriceEditing = false;
+    purchasePriceForm.hidden = true;
+    purchasePriceStatus.hidden = true;
+    purchasePriceStatus.textContent = "";
+    purchasePriceStatus.dataset.tone = "";
+  };
+
+  purchasePriceCancelBtn.addEventListener("click", closePurchasePriceEditor);
+  purchasePriceInput.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closePurchasePriceEditor();
+    }
+  });
+
+  purchasePriceForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!canEditPurchasePrice || purchasePriceSaving) return;
+    const raw = String(purchasePriceInput.value ?? "").replace(",", ".").trim();
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric) || numeric <= 0 || numeric > 100_000_000) {
+      purchasePriceStatus.textContent = "Укажите закупочную цену больше нуля.";
+      purchasePriceStatus.dataset.tone = "error";
+      purchasePriceStatus.hidden = false;
+      purchasePriceInput.focus();
+      return;
+    }
+    const price = Math.round(numeric * 100) / 100;
+    purchasePriceSaving = true;
+    purchasePriceInput.disabled = true;
+    purchasePriceSaveBtn.disabled = true;
+    purchasePriceCancelBtn.disabled = true;
+    purchasePriceStatus.textContent = "Сохраняем закупочную цену в 1С…";
+    purchasePriceStatus.dataset.tone = "";
+    purchasePriceStatus.hidden = false;
+    try {
+      const response = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}/purchase-price`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ price }),
+        signal: AbortSignal.any([page.controller.signal, AbortSignal.timeout(45_000)]),
+      });
+      const payload = await response.json().catch(() => null);
+      if (page.controller.signal.aborted) return;
+      if (!response.ok || !payload?.ok) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось изменить закупочную цену.");
+      }
+      if (Array.isArray(payload.prices) && payload.prices.length) {
+        card.prices = payload.prices;
+      }
+      page.dirtyList = true;
+      page.cardData = card;
+      paintPrices();
+      document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
+        detail: {
+          productId,
+          purchasePrice: payload.purchasePrice,
+          retailPrice: payload.retailPrice,
+        },
+      }));
+      purchasePriceSaving = false;
+      purchasePriceInput.disabled = false;
+      purchasePriceSaveBtn.disabled = false;
+      purchasePriceCancelBtn.disabled = false;
+      closePurchasePriceEditor();
+      const docHint = payload.priceDocumentNumber ? ` (Установка цен №${payload.priceDocumentNumber})` : "";
+      showMainBanner(`Закупочная цена обновлена${docHint}.`, "ok");
+    } catch (error) {
+      if (page.controller.signal.aborted) return;
+      purchasePriceSaving = false;
+      purchasePriceInput.disabled = false;
+      purchasePriceSaveBtn.disabled = false;
+      purchasePriceCancelBtn.disabled = false;
+      purchasePriceStatus.textContent = error?.name === "TimeoutError"
+        ? "1С не ответила вовремя. Проверьте документ «Установка цен» в 1С."
+        : error instanceof Error ? error.message : "Не удалось изменить закупочную цену.";
+      purchasePriceStatus.dataset.tone = "error";
+      purchasePriceStatus.hidden = false;
+    }
+  });
+
+  if (canEditPurchasePrice) {
+    const editPurchaseBtn = node("button", "Изменить закуп.", "dg-btn dg-btn--ghost dg-btn--sm dg-prod-purchase-price-btn");
+    editPurchaseBtn.type = "button";
+    editPurchaseBtn.title = "Изменить закупочную цену (создаст документ «Установка цен номенклатуры»)";
+    editPurchaseBtn.addEventListener("click", () => {
+      if (purchasePriceEditing) closePurchasePriceEditor();
+      else openPurchasePriceEditor();
+    });
+    pricesHeadActions.append(editPurchaseBtn);
+  }
 
   const hasNonPrimaryPrices = (card.prices || []).some((p) => !p.primary);
   if (hasNonPrimaryPrices) {
@@ -1260,7 +1410,8 @@ export function renderProductCardPc({
 
   const paintPrices = () => {
     pricesListEl.replaceChildren();
-    const pinnedRows = priceSelection.rows().filter((r) => r && r.name);
+    const currentSelection = cardPriceSelection(card, page.url);
+    const pinnedRows = currentSelection.rows().filter((r) => r && r.name);
     const pinnedKeys = new Set(pinnedRows.map((r) => r.typeId ?? r.name));
     const otherPrimary = [];
     const seenOther = new Set();
@@ -1279,24 +1430,44 @@ export function renderProductCardPc({
       pricesListEl.append(node("p", "Цены не заданы", "dg-prod-muted"));
       return;
     }
+    const purchaseRowRef = findPurchasePriceRow(card);
     const frag = document.createDocumentFragment();
     allOrdered.forEach(({ row, pinned }, idx) => {
-      const line = node("div", undefined, `dg-prod-price-row${pinned ? " is-pinned" : ""}`);
+      const isPurchaseRow = canEditPurchasePrice && (row === purchaseRowRef
+        || (purchaseRowRef && row.typeId && row.typeId === purchaseRowRef.typeId)
+        || (!purchaseRowRef && /закупоч/i.test(String(row.name ?? ""))));
+      const line = node("div", undefined, `dg-prod-price-row${pinned ? " is-pinned" : ""}${isPurchaseRow ? " is-editable" : ""}`);
       const nameWrap = node("span", undefined, "dg-prod-price-row__name");
       const dot = node("span", undefined, "dg-prod-price-dot");
       dot.style.backgroundColor = priceDotColor(row.name, idx);
       nameWrap.append(dot, node("span", row.name));
+      const valWrap = node("span", undefined, "dg-prod-price-row__right");
       const valEl = node("span", formatPriceNumber(row), "dg-prod-price-row__val");
       if (row.amount != null && row.currency && row.currency !== "RUB" && row.currency !== "XXX") {
         valEl.textContent = `${formatPriceNumber(row)} ${row.currency}`;
       }
-      line.append(nameWrap, valEl);
+      valWrap.append(valEl);
+      if (isPurchaseRow) {
+        const inlineBtn = node("button", undefined, "dg-prod-price-edit-icon");
+        inlineBtn.type = "button";
+        inlineBtn.title = "Изменить закупочную цену";
+        inlineBtn.setAttribute("aria-label", "Изменить закупочную цену");
+        inlineBtn.append(svgIcon(ICONS.pencil, "dg-btn__icon"));
+        inlineBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openPurchasePriceEditor();
+        });
+        valWrap.append(inlineBtn);
+        line.title = "Нажмите, чтобы изменить закупочную цену";
+        line.addEventListener("click", () => openPurchasePriceEditor());
+      }
+      line.append(nameWrap, valWrap);
       frag.append(line);
     });
     pricesListEl.append(frag);
   };
   paintPrices();
-  pricesBlock.append(pricesHead, pricesListEl);
+  pricesBlock.append(pricesHead, purchasePriceForm, pricesListEl);
   rightCol.append(pricesBlock);
 
   // --- RIGHT COLUMN: OEM-артикулы (UI Kit DataGrid + поиск) ---

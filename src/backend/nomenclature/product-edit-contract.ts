@@ -257,6 +257,12 @@ export type ProductEditRequest =
     comment: string;
     batterySerials?: BatterySerialSlotInput[];
   }
+  | {
+    action: "setPurchasePrice";
+    productId: string;
+    actionId: string;
+    price: number;
+  }
   | { action: "writeOffContext"; productId: string }
   | {
     action: "writeOffProduct";
@@ -585,6 +591,16 @@ export type ProductEditResult =
     replacements?: ReplacementItem[];
     stock?: number;
     stockDetails?: StockDetails;
+  }
+  | {
+    action: "setPurchasePrice";
+    productId: string;
+    ok: boolean;
+    error?: string;
+    priceDocumentNumber?: string;
+    purchasePrice?: number | null;
+    retailPrice?: number | null;
+    prices?: ReceiptPriceRow[];
   }
   | {
     action: "writeOffContext";
@@ -1450,6 +1466,22 @@ function parseMergeContextItem(value: unknown): MergeContextItem {
   };
 }
 
+export function parseSetPurchasePriceInput(productIdParam: string, body: unknown): {
+  productId: string;
+  price: number;
+} {
+  const productId = parseUuid(productIdParam);
+  const fields = objectFields(body, ["price"]);
+  if (typeof fields.price !== "number" || !Number.isFinite(fields.price) || fields.price <= 0 || fields.price > 100_000_000) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите закупочную цену больше нуля.");
+  }
+  const price = Math.round(fields.price * 100) / 100;
+  if (price <= 0) {
+    throw new NomenclatureError(400, "invalid_product_edit", "Укажите закупочную цену больше нуля.");
+  }
+  return { productId, price };
+}
+
 export function parseReceiptProductInput(productIdParam: string, body: unknown): ReceiptProductInput {
   const productId = parseUuid(productIdParam);
   const fields = objectFields(body, [
@@ -1891,6 +1923,35 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       stockDetails,
     };
   }
+  if (action === "setPurchasePrice") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "setPurchasePrice", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined || fields.priceDocumentNumber === null
+      ? "" : text(fields.priceDocumentNumber, 100, true);
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? undefined : nonNegativeNumber(fields.purchasePrice, 1e12);
+    const retailPrice = fields.retailPrice === undefined || fields.retailPrice === null
+      ? undefined : nonNegativeNumber(fields.retailPrice, 1e12);
+    let prices: ReceiptPriceRow[] | undefined;
+    if (fields.prices !== undefined && fields.prices !== null) {
+      if (!Array.isArray(fields.prices) || fields.prices.length > 5000) return invalid();
+      prices = fields.prices.map(parseReceiptPriceRow);
+    }
+    return {
+      action: "setPurchasePrice",
+      productId,
+      ok: true,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+      ...(purchasePrice === undefined ? {} : { purchasePrice }),
+      ...(retailPrice === undefined ? {} : { retailPrice }),
+      ...(prices === undefined ? {} : { prices }),
+    };
+  }
   if (action === "bulkUpdate") {
     if (fields.items !== undefined || fields.productId !== undefined || fields.name !== undefined
       || fields.article !== undefined || fields.brand !== undefined || fields.brandId !== undefined
@@ -2010,6 +2071,35 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       stockDetails,
     };
   }
+  if (action === "setPurchasePrice") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "setPurchasePrice", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined || fields.priceDocumentNumber === null
+      ? "" : text(fields.priceDocumentNumber, 100, true);
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? undefined : nonNegativeNumber(fields.purchasePrice, 1e12);
+    const retailPrice = fields.retailPrice === undefined || fields.retailPrice === null
+      ? undefined : nonNegativeNumber(fields.retailPrice, 1e12);
+    let prices: ReceiptPriceRow[] | undefined;
+    if (fields.prices !== undefined && fields.prices !== null) {
+      if (!Array.isArray(fields.prices) || fields.prices.length > 5000) return invalid();
+      prices = fields.prices.map(parseReceiptPriceRow);
+    }
+    return {
+      action: "setPurchasePrice",
+      productId,
+      ok: true,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+      ...(purchasePrice === undefined ? {} : { purchasePrice }),
+      ...(retailPrice === undefined ? {} : { retailPrice }),
+      ...(prices === undefined ? {} : { prices }),
+    };
+  }
   if (action === "mergeContext") {
     if (typeof fields.ok !== "boolean") return invalid();
     if (!fields.ok) {
@@ -2064,6 +2154,35 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       replacements,
       stock,
       stockDetails,
+    };
+  }
+  if (action === "setPurchasePrice") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "setPurchasePrice", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined || fields.priceDocumentNumber === null
+      ? "" : text(fields.priceDocumentNumber, 100, true);
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? undefined : nonNegativeNumber(fields.purchasePrice, 1e12);
+    const retailPrice = fields.retailPrice === undefined || fields.retailPrice === null
+      ? undefined : nonNegativeNumber(fields.retailPrice, 1e12);
+    let prices: ReceiptPriceRow[] | undefined;
+    if (fields.prices !== undefined && fields.prices !== null) {
+      if (!Array.isArray(fields.prices) || fields.prices.length > 5000) return invalid();
+      prices = fields.prices.map(parseReceiptPriceRow);
+    }
+    return {
+      action: "setPurchasePrice",
+      productId,
+      ok: true,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+      ...(purchasePrice === undefined ? {} : { purchasePrice }),
+      ...(retailPrice === undefined ? {} : { retailPrice }),
+      ...(prices === undefined ? {} : { prices }),
     };
   }
   if (action === "receiptContext") {
@@ -2154,6 +2273,35 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       replacements,
       stock,
       stockDetails,
+    };
+  }
+  if (action === "setPurchasePrice") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "setPurchasePrice", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined || fields.priceDocumentNumber === null
+      ? "" : text(fields.priceDocumentNumber, 100, true);
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? undefined : nonNegativeNumber(fields.purchasePrice, 1e12);
+    const retailPrice = fields.retailPrice === undefined || fields.retailPrice === null
+      ? undefined : nonNegativeNumber(fields.retailPrice, 1e12);
+    let prices: ReceiptPriceRow[] | undefined;
+    if (fields.prices !== undefined && fields.prices !== null) {
+      if (!Array.isArray(fields.prices) || fields.prices.length > 5000) return invalid();
+      prices = fields.prices.map(parseReceiptPriceRow);
+    }
+    return {
+      action: "setPurchasePrice",
+      productId,
+      ok: true,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+      ...(purchasePrice === undefined ? {} : { purchasePrice }),
+      ...(retailPrice === undefined ? {} : { retailPrice }),
+      ...(prices === undefined ? {} : { prices }),
     };
   }
   if (action === "writeOffContext") {
@@ -2261,6 +2409,35 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       stockDetails,
     };
   }
+  if (action === "setPurchasePrice") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "setPurchasePrice", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined || fields.priceDocumentNumber === null
+      ? "" : text(fields.priceDocumentNumber, 100, true);
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? undefined : nonNegativeNumber(fields.purchasePrice, 1e12);
+    const retailPrice = fields.retailPrice === undefined || fields.retailPrice === null
+      ? undefined : nonNegativeNumber(fields.retailPrice, 1e12);
+    let prices: ReceiptPriceRow[] | undefined;
+    if (fields.prices !== undefined && fields.prices !== null) {
+      if (!Array.isArray(fields.prices) || fields.prices.length > 5000) return invalid();
+      prices = fields.prices.map(parseReceiptPriceRow);
+    }
+    return {
+      action: "setPurchasePrice",
+      productId,
+      ok: true,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+      ...(purchasePrice === undefined ? {} : { purchasePrice }),
+      ...(retailPrice === undefined ? {} : { retailPrice }),
+      ...(prices === undefined ? {} : { prices }),
+    };
+  }
   if (action === "serviceExpenseContext") {
     if (typeof fields.ok !== "boolean") return invalid();
     const productId = parseUuid(fields.productId);
@@ -2323,6 +2500,35 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       replacements,
       stock,
       stockDetails,
+    };
+  }
+  if (action === "setPurchasePrice") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    const productId = parseUuid(fields.productId);
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "setPurchasePrice", productId, ok: false, ...(error ? { error } : {}) };
+    }
+    if (fields.error !== undefined && fields.error !== "" && fields.error !== null) return invalid();
+    const priceDocumentNumber = fields.priceDocumentNumber === undefined || fields.priceDocumentNumber === null
+      ? "" : text(fields.priceDocumentNumber, 100, true);
+    const purchasePrice = fields.purchasePrice === undefined || fields.purchasePrice === null
+      ? undefined : nonNegativeNumber(fields.purchasePrice, 1e12);
+    const retailPrice = fields.retailPrice === undefined || fields.retailPrice === null
+      ? undefined : nonNegativeNumber(fields.retailPrice, 1e12);
+    let prices: ReceiptPriceRow[] | undefined;
+    if (fields.prices !== undefined && fields.prices !== null) {
+      if (!Array.isArray(fields.prices) || fields.prices.length > 5000) return invalid();
+      prices = fields.prices.map(parseReceiptPriceRow);
+    }
+    return {
+      action: "setPurchasePrice",
+      productId,
+      ok: true,
+      ...(priceDocumentNumber ? { priceDocumentNumber } : {}),
+      ...(purchasePrice === undefined ? {} : { purchasePrice }),
+      ...(retailPrice === undefined ? {} : { retailPrice }),
+      ...(prices === undefined ? {} : { prices }),
     };
   }
   if (action === "lookupByPart") {
@@ -2495,6 +2701,7 @@ export function validateProductEditResponse(request: ProductEditRequest, result:
     || request.action === "splitProduct" && result.action === "splitProduct"
     || request.action === "receiptContext" && result.action === "receiptContext"
     || request.action === "receiptProduct" && result.action === "receiptProduct"
+    || request.action === "setPurchasePrice" && result.action === "setPurchasePrice"
     || request.action === "writeOffContext" && result.action === "writeOffContext"
     || request.action === "writeOffProduct" && result.action === "writeOffProduct"
     || request.action === "serviceExpenseContext" && result.action === "serviceExpenseContext"

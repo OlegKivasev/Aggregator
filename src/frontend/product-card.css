@@ -210,6 +210,22 @@
 }
 .product-card-action:hover { border-color: #94a3b3; }
 .product-card-price-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.product-card-purchase-price-form { margin: .45rem 0 .5rem; }
+.product-card-purchase-price-form[hidden] { display: none; }
+.product-card-purchase-price-row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.product-card-purchase-price-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  min-height: 40px;
+  padding: .35rem .6rem;
+  border: 1px solid #a7b1bd;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
 .product-card-price-settings { width: 36px; padding-inline: 0; font-size: 1.2rem; line-height: 1; }
 .product-card-recommendation { color: #b42d16; }
 .product-card-price-form { display: grid; max-width: 420px; gap: .75rem; }

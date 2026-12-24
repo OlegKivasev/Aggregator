@@ -31,6 +31,7 @@ import {
   parseReceiptProductInput,
   parseSaveCategoryRulesInput,
   parseServiceExpenseProductInput,
+  parseSetPurchasePriceInput,
   parseSplitProductInput,
   parseUpdateBrandInput,
   parseUpdateProductInput,
@@ -810,6 +811,43 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
           ...(result.product ? { product: result.product } : {}),
           ...(result.candidates ? { candidates: result.candidates } : {}),
         });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    const productPurchasePriceRoute = /^\/api\/nomenclature\/products\/([^/]+)\/purchase-price$/.exec(url.pathname);
+    if (productPurchasePriceRoute) {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureAdminNomenclatureAccess();
+      const input = parseSetPurchasePriceInput(productPurchasePriceRoute[1], await jsonBody(4 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "setPurchasePrice",
+          productId: input.productId,
+          actionId: randomUUID(),
+          price: input.price,
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureAdminNomenclatureAccess();
+        if (result.action !== "setPurchasePrice") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует изменению закупочной цены.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="setPurchasePrice"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "price_update_failed", message: result.error || "Не удалось изменить закупочную цену в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            productId: result.productId,
+            ...(result.priceDocumentNumber ? { priceDocumentNumber: result.priceDocumentNumber } : {}),
+            ...(result.purchasePrice === undefined ? {} : { purchasePrice: result.purchasePrice }),
+            ...(result.retailPrice === undefined ? {} : { retailPrice: result.retailPrice }),
+            ...(result.prices === undefined ? {} : { prices: result.prices }),
+          });
+        }
       } finally { response.removeListener("close", abort); }
       return true;
     }

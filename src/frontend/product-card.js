@@ -2196,10 +2196,129 @@ function createView() {
     const photo = element("div", undefined, "product-card-photo");
     const priceSelection = cardPriceSelection(card, page.url);
     const priceTable = element("div");
-    const paintPrices = () => priceTable.replaceChildren(table("Основные цены", priceColumns, priceSelection.rows()));
+    const paintPrices = () => {
+      const currentSelection = cardPriceSelection(card, page.url);
+      priceTable.replaceChildren(table("Основные цены", priceColumns, currentSelection.rows()));
+    };
     paintPrices();
     const priceActions = element("div", undefined, "product-card-price-actions");
-    const prices = section("Цены", priceTable, priceActions);
+    const canEditPurchasePrice = page.canEdit && Boolean(productId)
+      && (!authState?.enabled || authState.user?.isAdmin === true);
+    const purchasePriceEditor = element("form", undefined, "product-card-purchase-price-form");
+    purchasePriceEditor.hidden = true;
+    const purchasePriceNotice = element("p", "", "product-card-muted");
+    purchasePriceNotice.hidden = true;
+    if (canEditPurchasePrice) {
+      const findPurchaseAmount = () => {
+        const rows = Array.isArray(card.prices) ? card.prices : [];
+        const defaultId = Array.isArray(card.defaultPriceTypes) ? card.defaultPriceTypes[0] : null;
+        const found = (defaultId && (rows.find((r) => r && r.primary && r.typeId === defaultId) || rows.find((r) => r && r.typeId === defaultId)))
+          || rows.find((r) => r && r.primary && /закупоч/i.test(String(r.name ?? "")))
+          || rows.find((r) => r && /закупоч/i.test(String(r.name ?? "")));
+        return found && typeof found.amount === "number" && found.amount > 0 ? String(found.amount) : "";
+      };
+      const priceInput = element("input", undefined, "product-card-purchase-price-input");
+      priceInput.type = "number";
+      priceInput.step = "0.01";
+      priceInput.min = "0.01";
+      priceInput.max = "100000000";
+      priceInput.inputMode = "decimal";
+      priceInput.placeholder = "Закупочная цена";
+      priceInput.required = true;
+      const savePriceBtn = element("button", "Сохранить", "product-card-action product-card-action-primary");
+      savePriceBtn.type = "submit";
+      const cancelPriceBtn = button("Отмена", () => {
+        if (savingPurchasePrice) return;
+        purchasePriceEditor.hidden = true;
+        purchasePriceNotice.hidden = true;
+      });
+      const inputRow = element("div", undefined, "product-card-purchase-price-row");
+      inputRow.append(priceInput, savePriceBtn, cancelPriceBtn);
+      purchasePriceEditor.append(inputRow);
+      let savingPurchasePrice = false;
+      priceInput.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !savingPurchasePrice) {
+          event.preventDefault();
+          purchasePriceEditor.hidden = true;
+          purchasePriceNotice.hidden = true;
+        }
+      });
+      purchasePriceEditor.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (savingPurchasePrice) return;
+        const numeric = Number(String(priceInput.value ?? "").replace(",", ".").trim());
+        if (!Number.isFinite(numeric) || numeric <= 0 || numeric > 100_000_000) {
+          purchasePriceNotice.textContent = "Укажите закупочную цену больше нуля.";
+          purchasePriceNotice.className = "product-card-error";
+          purchasePriceNotice.hidden = false;
+          priceInput.focus();
+          return;
+        }
+        const price = Math.round(numeric * 100) / 100;
+        savingPurchasePrice = true;
+        priceInput.disabled = true;
+        savePriceBtn.disabled = true;
+        cancelPriceBtn.disabled = true;
+        purchasePriceNotice.textContent = "Сохраняем закупочную цену в 1С…";
+        purchasePriceNotice.className = "product-card-muted";
+        purchasePriceNotice.hidden = false;
+        try {
+          const response = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}/purchase-price`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ price }),
+            signal: AbortSignal.any([page.controller.signal, AbortSignal.timeout(45_000)]),
+          });
+          const payload = await response.json().catch(() => null);
+          if (page.controller.signal.aborted) return;
+          if (!response.ok || !payload?.ok) {
+            throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось изменить закупочную цену.");
+          }
+          if (Array.isArray(payload.prices) && payload.prices.length) {
+            card.prices = payload.prices;
+          }
+          page.dirtyList = true;
+          page.cardData = card;
+          paintPrices();
+          document.dispatchEvent(new CustomEvent("aggregator-product-stock-updated", {
+            detail: {
+              productId,
+              purchasePrice: payload.purchasePrice,
+              retailPrice: payload.retailPrice,
+            },
+          }));
+          purchasePriceEditor.hidden = true;
+          const docHint = payload.priceDocumentNumber ? ` (Установка цен №${payload.priceDocumentNumber})` : "";
+          purchasePriceNotice.textContent = `Закупочная цена обновлена${docHint}.`;
+          purchasePriceNotice.className = "product-card-muted";
+          purchasePriceNotice.hidden = false;
+        } catch (error) {
+          if (page.controller.signal.aborted) return;
+          purchasePriceNotice.textContent = error?.name === "TimeoutError"
+            ? "1С не ответила вовремя. Проверьте «Установку цен» в 1С."
+            : error instanceof Error ? error.message : "Не удалось изменить закупочную цену.";
+          purchasePriceNotice.className = "product-card-error";
+          purchasePriceNotice.hidden = false;
+        } finally {
+          savingPurchasePrice = false;
+          priceInput.disabled = false;
+          savePriceBtn.disabled = false;
+          cancelPriceBtn.disabled = false;
+        }
+      });
+      priceActions.append(button("Изменить закупочную", () => {
+        if (!purchasePriceEditor.hidden) {
+          purchasePriceEditor.hidden = true;
+          return;
+        }
+        priceInput.value = findPurchaseAmount();
+        purchasePriceEditor.hidden = false;
+        purchasePriceNotice.hidden = true;
+        priceInput.focus();
+        priceInput.select();
+      }));
+    }
+    const prices = section("Цены", priceTable, purchasePriceEditor, purchasePriceNotice, priceActions);
     if (card.prices.length) {
       priceActions.append(button("Все цены", (event) => {
         const body = subview(page, "Все цены", event.currentTarget);

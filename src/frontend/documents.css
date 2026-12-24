@@ -8973,6 +8973,75 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
 .dg-prod-price-row.is-pinned .dg-prod-price-row__val {
   color: var(--dg-ink);
 }
+.dg-prod-price-row.is-editable {
+  cursor: pointer;
+}
+.dg-prod-price-row__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.dg-prod-price-edit-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dg-muted);
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.dg-prod-price-row.is-editable:hover .dg-prod-price-edit-icon,
+.dg-prod-price-edit-icon:focus-visible {
+  opacity: 1;
+  background: var(--dg-surface-2, rgba(15, 23, 42, 0.06));
+  color: var(--dg-ink);
+}
+.dg-prod-purchase-price-form {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--dg-rule);
+  border-radius: 6px;
+  background: var(--dg-zebra);
+}
+.dg-prod-purchase-price-form[hidden] {
+  display: none;
+}
+.dg-prod-purchase-price-form__label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--dg-muted);
+}
+.dg-prod-purchase-price-form__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dg-prod-purchase-price-form__input {
+  flex: 1 1 90px;
+  min-width: 0;
+  height: 28px;
+  padding: 2px 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dg-prod-purchase-price-form__status {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--dg-muted);
+}
+.dg-prod-purchase-price-form__status[data-tone="error"] {
+  color: var(--dg-danger, #b91c1c);
+}
 
 /* Sub-tables (OEM, Применяемость, Взаимозаменяемые) */
 .dg-prod-full-section {
