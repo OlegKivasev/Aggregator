@@ -3080,4 +3080,8 @@ dialog.product-card.mt-prod-sheet > .product-card-content {
   .mt-prod-sheet .product-card-close-trigger {
     min-height: var(--mt-touch-compact);
   }
+  .mt-prod-sheet .pcard-sales-row {
+    grid-template-columns: 122px minmax(36px, 1fr) 54px;
+    gap: 8px;
+  }
 }

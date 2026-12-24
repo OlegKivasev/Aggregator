@@ -37,8 +37,8 @@ import {
   renderSalesHistoryViz,
   resolveCardPrices,
   saveProductCardPricePref,
-} from "./product-card-shared.js?v=pcard-redesign-1";
-import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-4";
+} from "./product-card-shared.js?v=pcard-redesign-2";
+import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-5";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;

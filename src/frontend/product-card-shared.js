@@ -328,7 +328,7 @@ export function renderCardStockBody({
 }
 
 // ============================================================================
-// Informative Visual Sales History Renderer (KPI strip + monthly sparkbars)
+// Informative Compact Sales History Renderer (compact monthly rows + inline bar + summary footer)
 // ============================================================================
 export function renderSalesHistoryViz({
   container,
@@ -348,87 +348,80 @@ export function renderSalesHistoryViz({
     return;
   }
 
-  // Chronological left-to-right order (oldest -> newest)
-  const chronological = hasMonths
-    ? [...monthlySales].sort((a, b) => String(a.month || "").localeCompare(String(b.month || "")))
-    : [];
-
-  const totalSold = chronological.reduce((sum, m) => sum + (Number(m.quantity) || 0), 0);
+  // Keep natural newest-first order (as returned by 1C) for immediate scanning
+  const months = hasMonths ? [...monthlySales] : [];
+  const totalSold = months.reduce((sum, m) => sum + (Number(m.quantity) || 0), 0);
   const roundedTotal = Math.round(totalSold * 1000) / 1000;
   const avgRounded = hasAvg ? Math.sign(Number(average)) * Math.ceil(Math.abs(Number(average))) : null;
 
-  // 1. Compact KPI strip
-  const kpiStrip = el("div", undefined, "pcard-sales-kpis");
-  if (chronological.length) {
-    const kpiTotal = el("div", undefined, "pcard-sales-kpi");
-    kpiTotal.append(
-      el("span", `За ${chronological.length} мес.`, "pcard-sales-kpi__label"),
-      el("strong", formatUnitQty(roundedTotal, unit), "pcard-sales-kpi__value"),
-    );
-    kpiStrip.append(kpiTotal);
+  const box = el("div", undefined, "pcard-sales-box");
+
+  // 1. Compact vertical list of months with subtle proportional inline bar
+  if (months.length) {
+    const maxAbs = Math.max(1, ...months.map((m) => Math.abs(Number(m.quantity) || 0)));
+    const list = el("div", undefined, "pcard-sales-rows");
+    list.setAttribute("role", "list");
+    list.setAttribute("aria-label", "Продажи по месяцам");
+
+    months.forEach((m, index) => {
+      const qty = Number(m.quantity) || 0;
+      const dateObj = new Date(`${m.month}-01T00:00:00Z`);
+      const fullRaw = Number.isNaN(dateObj.getTime()) ? String(m.month) : monthFullFmt.format(dateObj);
+      const fullLabel = fullRaw.charAt(0).toLocaleUpperCase("ru-RU") + fullRaw.slice(1);
+      const isLatest = index === 0;
+
+      const row = el(
+        "div",
+        undefined,
+        `pcard-sales-row${isLatest ? " is-latest" : ""}${qty === 0 ? " is-zero" : ""}${qty < 0 ? " is-negative" : ""}`,
+      );
+      row.setAttribute("role", "listitem");
+
+      const monthEl = el("span", fullLabel, "pcard-sales-row__month");
+      const track = el("div", undefined, "pcard-sales-row__track");
+      track.setAttribute("aria-hidden", "true");
+      const fill = el("div", undefined, "pcard-sales-row__fill");
+      const pct = qty === 0 ? 0 : Math.max(4, Math.round((Math.abs(qty) / maxAbs) * 100));
+      fill.style.width = `${pct}%`;
+      track.append(fill);
+      const valEl = el("span", formatUnitQty(qty, unit), "pcard-sales-row__val");
+
+      row.append(monthEl, track, valEl);
+      list.append(row);
+    });
+    box.append(list);
   }
+
+  // 2. Single compact summary footer line
+  const summary = el("div", undefined, "pcard-sales-summary");
+  const metrics = el("div", undefined, "pcard-sales-summary__metrics");
   if (avgRounded !== null) {
-    const kpiAvg = el("div", undefined, "pcard-sales-kpi");
-    kpiAvg.append(
-      el("span", "В среднем за месяц", "pcard-sales-kpi__label"),
-      el("strong", formatUnitQty(avgRounded, unit), "pcard-sales-kpi__value"),
-    );
-    kpiStrip.append(kpiAvg);
+    const avgItem = el("span", undefined, "pcard-sales-summary__item is-primary");
+    avgItem.append(el("span", "В среднем за месяц: "), el("strong", formatUnitQty(avgRounded, unit)));
+    metrics.append(avgItem);
+  }
+  if (months.length) {
+    const totItem = el("span", undefined, "pcard-sales-summary__item");
+    totItem.append(el("span", `Всего за ${months.length} мес.: `), el("strong", formatUnitQty(roundedTotal, unit)));
+    metrics.append(totItem);
   }
   if (stock > 0 && hasAvg && Number(average) > 0) {
     const monthsCover = stock / Number(average);
     const coverText = monthsCover > 12
       ? "> 12 мес."
       : `~${qtyFmt.format(Math.round(monthsCover * 10) / 10)} мес.`;
-    const kpiCover = el("div", undefined, "pcard-sales-kpi");
-    kpiCover.append(
-      el("span", "Хватит запаса", "pcard-sales-kpi__label"),
-      el("strong", coverText, "pcard-sales-kpi__value"),
-    );
-    kpiStrip.append(kpiCover);
+    const covItem = el("span", undefined, "pcard-sales-summary__item");
+    covItem.append(el("span", "Запас: "), el("strong", coverText));
+    metrics.append(covItem);
   }
+  if (metrics.childElementCount) summary.append(metrics);
+
   if (recNum > 0) {
-    const kpiRec = el("div", undefined, "pcard-sales-kpi pcard-sales-kpi--rec");
-    kpiRec.append(
-      el("span", "Рекомендованная закупка", "pcard-sales-kpi__label"),
-      el("strong", formatUnitQty(recNum, unit), "pcard-sales-kpi__value"),
-    );
-    kpiStrip.append(kpiRec);
-  }
-  if (kpiStrip.childElementCount) {
-    container.append(kpiStrip);
+    const recPill = el("span", undefined, "pcard-sales-rec-pill");
+    recPill.append(el("span", "Рекомендованная закупка: "), el("strong", formatUnitQty(recNum, unit)));
+    summary.append(recPill);
   }
 
-  // 2. Vertical monthly bar chart
-  if (chronological.length) {
-    const maxAbs = Math.max(1, ...chronological.map((m) => Math.abs(Number(m.quantity) || 0)));
-    const chart = el("div", undefined, "pcard-sales-chart");
-    chart.setAttribute("role", "list");
-    chart.setAttribute("aria-label", "Продажи по месяцам");
-    chronological.forEach((m, index) => {
-      const qty = Number(m.quantity) || 0;
-      const dateObj = new Date(`${m.month}-01T00:00:00Z`);
-      const fullRaw = Number.isNaN(dateObj.getTime()) ? String(m.month) : monthFullFmt.format(dateObj);
-      const fullLabel = fullRaw.charAt(0).toLocaleUpperCase("ru-RU") + fullRaw.slice(1);
-      const shortRaw = Number.isNaN(dateObj.getTime()) ? String(m.month) : monthShortFmt.format(dateObj).replace(/\.$/, "");
-      const shortLabel = shortRaw.charAt(0).toLocaleUpperCase("ru-RU") + shortRaw.slice(1);
-      const isLatest = index === chronological.length - 1;
-
-      const col = el("div", undefined, `pcard-sales-bar-col${isLatest ? " is-latest" : ""}${qty === 0 ? " is-zero" : ""}${qty < 0 ? " is-negative" : ""}`);
-      col.setAttribute("role", "listitem");
-      col.title = `${fullLabel}: ${formatUnitQty(qty, unit)}`;
-
-      const valEl = el("span", formatCompactQty(qty), "pcard-sales-bar-col__val");
-      const track = el("div", undefined, "pcard-sales-bar-col__track");
-      const fill = el("div", undefined, "pcard-sales-bar-col__fill");
-      const pct = qty === 0 ? 0 : Math.max(12, Math.round((Math.abs(qty) / maxAbs) * 100));
-      fill.style.height = qty === 0 ? "2px" : `${pct}%`;
-      track.append(fill);
-      const lblEl = el("span", shortLabel, "pcard-sales-bar-col__month");
-
-      col.append(valEl, track, lblEl);
-      chart.append(col);
-    });
-    container.append(chart);
-  }
+  if (summary.childElementCount) box.append(summary);
+  container.append(box);
 }

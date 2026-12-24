@@ -43,7 +43,7 @@ import {
   renderSalesHistoryViz,
   resolveCardPrices,
   saveProductCardPricePref,
-} from "./product-card-shared.js?v=pcard-redesign-1";
+} from "./product-card-shared.js?v=pcard-redesign-2";
 import {
   createInlineBrandCreator,
   createInlineBrandEditor,
@@ -1093,10 +1093,36 @@ export function renderProductCardPc({
   leftCol.append(salesBlock);
 
   // ==========================================================================
-  // RIGHT COLUMN — Commercial Snapshot: Цены (Клиентская + Закупочная + Все цены)
-  //                + Фото (ONLY when image exists!) + Остатки (no self-duplicate!)
+  // RIGHT COLUMN — Фото (ONLY when image exists, ABOVE Цены!)
+  //                + Цены (Клиентская + Закупочная + Все цены)
+  //                + Остатки (full width, no self-duplicate!)
   //                + OEM-артикулы (hidden when empty!)
   // ==========================================================================
+
+  // --- RIGHT COLUMN 0: Фото (ABOVE Цены, completely hidden when no image!) ---
+  const photoBox = node("div", undefined, "dg-prod-photo-box");
+  photoBox.hidden = true;
+  const paintPhoto = (imageSrc) => {
+    photoBox.replaceChildren();
+    if (imageSrc) {
+      const btn = node("button", undefined, "dg-prod-photo-btn");
+      btn.type = "button";
+      btn.title = "Открыть изображение крупнее";
+      const img = node("img", undefined, "dg-prod-photo-img product-card-image");
+      img.src = imageSrc;
+      img.alt = card.name || "";
+      img.decoding = "async";
+      img.addEventListener("error", () => paintPhoto(null), { once: true });
+      btn.append(img);
+      btn.addEventListener("click", () => openImageLightbox(imageSrc, card.name));
+      photoBox.append(btn);
+      photoBox.hidden = false;
+    } else {
+      photoBox.hidden = true;
+    }
+  };
+  paintPhoto(card.image);
+  rightCol.append(photoBox);
 
   // --- RIGHT COLUMN 1: Цены (Клиентская цена + Закупочная цена + раскрывашка «Все цены») ---
   const pricesBlock = node("section", undefined, "dg-prod-summary-card dg-prod-prices-block");
@@ -1373,34 +1399,7 @@ export function renderProductCardPc({
   pricesBlock.append(pricesHead, pricesHeroEl, purchasePriceForm, allPricesDrawer);
   rightCol.append(pricesBlock);
 
-  // --- RIGHT COLUMN 2: Фото (HIDDEN when absent!) + Остатки (clean, no self-duplicate!) ---
-  const mediaStockRow = node("div", undefined, "dg-prod-media-stock");
-
-  const photoBox = node("div", undefined, "dg-prod-photo-box");
-  photoBox.hidden = true;
-  const paintPhoto = (imageSrc) => {
-    photoBox.replaceChildren();
-    if (imageSrc) {
-      const btn = node("button", undefined, "dg-prod-photo-btn");
-      btn.type = "button";
-      btn.title = "Открыть изображение крупнее";
-      const img = node("img", undefined, "dg-prod-photo-img product-card-image");
-      img.src = imageSrc;
-      img.alt = card.name || "";
-      img.decoding = "async";
-      img.addEventListener("error", () => paintPhoto(null), { once: true });
-      btn.append(img);
-      btn.addEventListener("click", () => openImageLightbox(imageSrc, card.name));
-      photoBox.append(btn);
-      photoBox.hidden = false;
-      mediaStockRow.classList.add("has-photo");
-    } else {
-      photoBox.hidden = true;
-      mediaStockRow.classList.remove("has-photo");
-    }
-  };
-  paintPhoto(card.image);
-
+  // --- RIGHT COLUMN 2: Остатки (full width, clean, no self-duplicate!) ---
   const stockBlock = node("section", undefined, "dg-prod-summary-card dg-prod-stock-block");
   stockBlock.append(node("h3", "Остатки", "dg-prod-heading"));
   const stockBodyEl = node("div", undefined, "dg-prod-stock-body");
@@ -1441,9 +1440,7 @@ export function renderProductCardPc({
   };
   paintStock(card.stock, card.stockDetails, latestIncoming);
   stockBlock.append(stockBodyEl);
-
-  mediaStockRow.append(photoBox, stockBlock);
-  rightCol.append(mediaStockRow);
+  rightCol.append(stockBlock);
 
   // --- RIGHT COLUMN 3: OEM-артикулы (HIDDEN completely when empty!) ---
   const oemBlock = node("section", undefined, "dg-prod-block dg-prod-oem-block");

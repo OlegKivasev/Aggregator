@@ -9172,24 +9172,10 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
   color: #b42318;
 }
 
-/* Right Column: Photo (ONLY when image exists) + Stock */
-.dg-prod-media-stock {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-}
-.dg-prod-media-stock.has-photo {
-  grid-template-columns: 128px minmax(0, 1fr);
-}
-@container (max-width: 520px) {
-  .dg-prod-media-stock.has-photo {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+/* Right Column: Product Photo Frame (ABOVE Prices, hidden when absent) */
 .dg-prod-photo-box {
-  width: 128px;
-  height: 128px;
+  width: 100%;
+  height: 164px;
   border: 1px solid var(--dg-cell-rule);
   border-radius: 9px;
   background: var(--dg-canvas);
@@ -9201,13 +9187,17 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
 .dg-prod-photo-btn {
   width: 100%;
   height: 100%;
-  padding: 4px;
+  padding: 8px;
   border: 0;
   background: var(--dg-canvas);
   cursor: zoom-in;
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 0.12s ease;
+}
+.dg-prod-photo-btn:hover {
+  background: var(--dg-rail-bg);
 }
 .dg-prod-photo-img {
   max-width: 100%;
@@ -9359,112 +9349,126 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
   white-space: nowrap;
 }
 
-/* Sales History KPI Strip & Monthly Sparkbars */
+/* Compact Informative Sales History (Monthly Rows + Slim Inline Bars + Summary Line) */
 .pcard-sales-empty {
   margin: 0;
   font-size: 12.5px;
   color: var(--dg-ink-muted, #5b6d82);
 }
-.pcard-sales-kpis {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.pcard-sales-kpi {
+.pcard-sales-box {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 6px 10px;
-  border: 1px solid var(--dg-cell-rule, #dde5ee);
-  border-radius: 7px;
-  background: var(--dg-rail-bg, #f7f9fc);
-  min-width: 0;
-}
-.pcard-sales-kpi__label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--dg-ink-muted, #5b6d82);
-  white-space: nowrap;
-}
-.pcard-sales-kpi__value {
-  font-size: 14px;
-  font-weight: 800;
-  color: var(--dg-ink, #16232e);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.pcard-sales-kpi--rec {
-  border-color: #fecaca;
-  background: #fef2f2;
-}
-.pcard-sales-kpi--rec .pcard-sales-kpi__label,
-.pcard-sales-kpi--rec .pcard-sales-kpi__value {
-  color: #b42318;
-}
-.pcard-sales-chart {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
-  gap: 8px;
-  padding: 10px 12px 9px;
   border: 1px solid var(--dg-cell-rule, #dde5ee);
   border-radius: 8px;
   background: var(--dg-canvas, #ffffff);
+  overflow: hidden;
 }
-.pcard-sales-bar-col {
+.pcard-sales-rows {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
+  padding: 6px 12px;
 }
-.pcard-sales-bar-col__val {
-  font-size: 12px;
+.pcard-sales-row {
+  display: grid;
+  grid-template-columns: 140px minmax(44px, 1fr) 64px;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+  font-size: 12.5px;
+}
+.pcard-sales-row + .pcard-sales-row {
+  border-top: 1px solid color-mix(in srgb, var(--dg-cell-rule, #dde5ee) 55%, transparent);
+}
+.pcard-sales-row__month {
+  color: var(--dg-ink-secondary, #30455f);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pcard-sales-row.is-latest .pcard-sales-row__month {
+  color: var(--dg-ink, #16232e);
+  font-weight: 700;
+}
+.pcard-sales-row__track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dg-chrome, #f1f4f8);
+  overflow: hidden;
+}
+.pcard-sales-row__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dg-primary, #165b49) 42%, #cbd5e1);
+  transition: width 0.16s ease;
+}
+.pcard-sales-row.is-latest .pcard-sales-row__fill {
+  background: var(--dg-primary, #165b49);
+}
+.pcard-sales-row.is-negative .pcard-sales-row__fill {
+  background: #ef4444;
+}
+.pcard-sales-row__val {
+  text-align: right;
   font-weight: 700;
   color: var(--dg-ink, #16232e);
   font-variant-numeric: tabular-nums;
-  line-height: 1.1;
+  white-space: nowrap;
 }
-.pcard-sales-bar-col.is-zero .pcard-sales-bar-col__val {
+.pcard-sales-row.is-zero .pcard-sales-row__val {
   color: var(--dg-ink-muted, #5b6d82);
   font-weight: 500;
 }
-.pcard-sales-bar-col.is-negative .pcard-sales-bar-col__val {
+.pcard-sales-row.is-negative .pcard-sales-row__val {
   color: #b42318;
 }
-.pcard-sales-bar-col__track {
-  width: 100%;
-  max-width: 30px;
-  height: 44px;
+.pcard-sales-summary {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--dg-cell-rule, #dde5ee);
+  background: var(--dg-rail-bg, #f7f9fc);
+  font-size: 12px;
 }
-.pcard-sales-bar-col__fill {
-  width: 100%;
-  border-radius: 4px 4px 2px 2px;
-  background: color-mix(in srgb, var(--dg-primary, #165b49) 34%, #cbd5e1);
-  transition: height 0.16s ease;
-}
-.pcard-sales-bar-col.is-latest .pcard-sales-bar-col__fill {
-  background: var(--dg-primary, #165b49);
-}
-.pcard-sales-bar-col.is-zero .pcard-sales-bar-col__fill {
-  background: var(--dg-cell-rule, #dde5ee);
-  border-radius: 2px;
-}
-.pcard-sales-bar-col.is-negative .pcard-sales-bar-col__fill {
-  background: #ef4444;
-}
-.pcard-sales-bar-col__month {
-  font-size: 11px;
-  font-weight: 600;
+.pcard-sales-summary__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
   color: var(--dg-ink-muted, #5b6d82);
-  white-space: nowrap;
 }
-.pcard-sales-bar-col.is-latest .pcard-sales-bar-col__month {
+.pcard-sales-summary__item {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pcard-sales-summary__item strong {
   color: var(--dg-ink, #16232e);
   font-weight: 700;
+}
+.pcard-sales-summary__item.is-primary {
+  color: var(--dg-ink-secondary, #30455f);
+  font-weight: 600;
+}
+.pcard-sales-rec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b42318;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pcard-sales-rec-pill strong {
+  color: #b42318;
+  font-weight: 800;
 }
 
 /* Search Synonyms Settings Panel (PC UI Kit) */

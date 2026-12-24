@@ -25,6 +25,15 @@ const DOC_SALE_ID = "e3333333-3333-4333-8333-333333333333";
 const DOC_CHECK_ID = "e4444444-4444-4444-8444-444444444444";
 const DOC_INV_ID = "e5555555-5555-4555-8555-555555555555";
 
+const SAMPLE_PHOTO_DATA_URL = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">'
+  + '<rect width="320" height="200" rx="12" fill="#f8fafc"/>'
+  + '<rect x="52" y="42" width="216" height="116" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>'
+  + '<circle cx="115" cy="100" r="28" fill="#475569"/>'
+  + '<rect x="158" y="84" width="84" height="32" rx="6" fill="#1e293b"/>'
+  + '</svg>',
+);
+
 function buildRichCard() {
   return {
     code: "НФ-00011673",
@@ -48,7 +57,7 @@ function buildRichCard() {
         { id: ANALOG_ID, name: "Наконечник рулевой тяги | LYNXauto", article: "C4123LR", quantity: 2 },
       ],
     },
-    image: null,
+    image: SAMPLE_PHOTO_DATA_URL,
     incoming: { original: 2, replacement: 0 },
     monthlySales: [
       { month: "2026-12", quantity: 4 },
@@ -413,7 +422,13 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
     assert.equal(await shell.getByText("Нет изображения").count(), 0, "Empty image placeholder must not be shown");
     assert.equal(await shell.getByText("Найти в Google").count(), 0, "Google placeholder link must not be shown");
     assert.equal(await shell.getByText("Ед. изм.:").count(), 0, "Unit box must not be shown");
-    assert.equal(await shell.locator(".dg-prod-photo-box").isVisible(), false, "Photo box hidden when no image");
+    assert.equal(await shell.locator(".dg-prod-photo-box").isVisible(), true, "Photo box visible when image exists");
+    const photoAbovePrices = await shell.evaluate((root) => {
+      const photoRect = root.querySelector(".dg-prod-photo-box")?.getBoundingClientRect();
+      const pricesRect = root.querySelector(".dg-prod-prices-block")?.getBoundingClientRect();
+      return Boolean(photoRect && pricesRect && photoRect.height > 0 && photoRect.bottom <= pricesRect.top + 2);
+    });
+    assert.equal(photoAbovePrices, true, "Product photo must appear strictly ABOVE the Prices block");
 
     // 3. Verify exact field order: Наименование -> Артикул -> Бренд -> Категория + proper UI Kit styling
     const orderCheck = await shell.evaluate((root) => {
@@ -462,10 +477,10 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
     assert.match(stockText, /LYNXauto/);
     assert.equal(stockText.includes("CEKH-7"), false, "Stock block must NOT repeat the current product itself!");
 
-    // 6. Verify visual Sales History bar chart (5 chronological columns + KPI strip)
-    assert.equal(await shell.locator(".pcard-sales-bar-col").count(), 5);
-    assert.match(await shell.locator(".pcard-sales-kpis").textContent(), /В среднем за месяц/);
-    assert.match(await shell.locator(".pcard-sales-kpis").textContent(), /Рекомендованная закупка/);
+    // 6. Verify compact informative Sales History (5 monthly rows + inline bars + summary footer)
+    assert.equal(await shell.locator(".pcard-sales-row").count(), 5);
+    assert.match(await shell.locator(".pcard-sales-summary").textContent(), /В среднем за месяц/);
+    assert.match(await shell.locator(".pcard-sales-summary").textContent(), /Рекомендованная закупка/);
 
     // 7. Verify Rich card sections visible + no truncated table headers
     assert.equal(await shell.locator(".dg-prod-oem-block tbody tr").count(), 2);
@@ -657,11 +672,17 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
       assert.equal(await dlg.locator(".mt-prod-all-price-row").count(), 5);
       await dlg.locator(".mt-prod-all-prices-btn").click();
 
-      // Verify Stock has NO self-duplicate and NO empty image placeholder
+      // Verify Stock has NO self-duplicate and NO empty image placeholder; photo is strictly ABOVE prices
       assert.equal(await dlg.getByText("Нет изображения").count(), 0);
       assert.equal(await dlg.getByText("Запас", { exact: true }).count(), 0);
       assert.equal((await dlg.locator(".mt-prod-stock-card").textContent()).includes("CEKH-7"), false);
-      assert.equal(await dlg.locator(".pcard-sales-bar-col").count(), 5);
+      assert.equal(await dlg.locator(".pcard-sales-row").count(), 5);
+      const mobPhotoAbovePrices = await dlg.evaluate((root) => {
+        const photoRect = root.querySelector(".mt-prod-photo")?.getBoundingClientRect();
+        const pricesRect = root.querySelector(".mt-prod-prices-card")?.getBoundingClientRect();
+        return Boolean(photoRect && pricesRect && photoRect.height > 0 && photoRect.bottom <= pricesRect.top + 2);
+      });
+      assert.equal(mobPhotoAbovePrices, true, `Photo must be above Prices at ${viewport.width}x${viewport.height}`);
 
       if (shotDir && shotName) {
         await mPage.screenshot({ path: join(shotDir, shotName) });
