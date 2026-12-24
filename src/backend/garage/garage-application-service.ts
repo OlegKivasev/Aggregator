@@ -47,6 +47,8 @@ export interface RecommendedBrandRule {
 export interface ProductCardPriceSettings {
   clientPriceTypeId: string | null;
   clientPriceTypeName: string | null;
+  cashPriceTypeId: string | null;
+  cashPriceTypeName: string | null;
 }
 
 function normalizeSupplierPriorities(value: unknown): SupplierPriorityId[] {
@@ -136,22 +138,31 @@ function normalizeRecommendedBrandRules(value: unknown): RecommendedBrandRule[] 
   });
 }
 
-function normalizeProductCardPriceSettings(value: unknown): ProductCardPriceSettings {
-  if (!isRecord(value)) throw new GarageValidationError("product card price settings are invalid");
-  const rawId = value.clientPriceTypeId;
-  const rawName = value.clientPriceTypeName;
+function normalizePriceTypeField(rawId: unknown, rawName: unknown, fieldPrefix: string): { id: string | null; name: string | null } {
   if (rawId !== undefined && rawId !== null && typeof rawId !== "string") {
-    throw new GarageValidationError("clientPriceTypeId must be a string or null");
+    throw new GarageValidationError(`${fieldPrefix}Id must be a string or null`);
   }
   if (rawName !== undefined && rawName !== null && typeof rawName !== "string") {
-    throw new GarageValidationError("clientPriceTypeName must be a string or null");
+    throw new GarageValidationError(`${fieldPrefix}Name must be a string or null`);
   }
   const id = typeof rawId === "string" ? rawId.trim() : "";
   const name = typeof rawName === "string" ? rawName.trim() : "";
-  if (id.length > 120) throw new GarageValidationError("clientPriceTypeId is too long");
-  if (name.length > 160) throw new GarageValidationError("clientPriceTypeName is too long");
-  if (!id) return { clientPriceTypeId: null, clientPriceTypeName: null };
-  return { clientPriceTypeId: id, clientPriceTypeName: name || null };
+  if (id.length > 120) throw new GarageValidationError(`${fieldPrefix}Id is too long`);
+  if (name.length > 160) throw new GarageValidationError(`${fieldPrefix}Name is too long`);
+  if (!id) return { id: null, name: null };
+  return { id, name: name || null };
+}
+
+function normalizeProductCardPriceSettings(value: unknown): ProductCardPriceSettings {
+  if (!isRecord(value)) throw new GarageValidationError("product card price settings are invalid");
+  const client = normalizePriceTypeField(value.clientPriceTypeId, value.clientPriceTypeName, "clientPriceType");
+  const cash = normalizePriceTypeField(value.cashPriceTypeId, value.cashPriceTypeName, "cashPriceType");
+  return {
+    clientPriceTypeId: client.id,
+    clientPriceTypeName: client.name,
+    cashPriceTypeId: cash.id,
+    cashPriceTypeName: cash.name,
+  };
 }
 
 export type SiteThemeId = "default" | "new-year";
@@ -705,12 +716,18 @@ export class GarageApplicationService {
   }
 
   getProductCardPriceSettings(): ProductCardPriceSettings {
+    const empty: ProductCardPriceSettings = {
+      clientPriceTypeId: null,
+      clientPriceTypeName: null,
+      cashPriceTypeId: null,
+      cashPriceTypeName: null,
+    };
     const saved = this.repository.getUiPreference(productCardPricePreferenceKey);
-    if (saved === null) return { clientPriceTypeId: null, clientPriceTypeName: null };
+    if (saved === null) return empty;
     try {
       return normalizeProductCardPriceSettings(JSON.parse(saved));
     } catch {
-      return { clientPriceTypeId: null, clientPriceTypeName: null };
+      return empty;
     }
   }
 

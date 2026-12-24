@@ -2,7 +2,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { createNomenclatureAddOrder } from "./nomenclature-add-order-dialog.js?v=split-6";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=partial-import-1";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-1";
+import { catalogueUrl, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { buildOilSpecRowBadges } from "./oil-specs.js?v=oil-5";
 import {

@@ -278,6 +278,9 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
     const minimalCardState = buildMinimalCard();
     let docsRequestCount = 0;
     let lastPatchBody = null;
+    const replDeletes = [];
+    const replAdds = [];
+    const purchasePricePosts = [];
 
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
@@ -383,6 +386,24 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
       if (url.pathname === `/api/nomenclature/products/${PRODUCT_ID}/documents`) {
         docsRequestCount += 1;
         return route.fulfill({ json: buildDocumentsPayload() });
+      }
+      if (url.pathname === `/api/nomenclature/products/${PRODUCT_ID}/replacements/${ANALOG_ID}` && route.request().method() === "DELETE") {
+        replDeletes.push({ id: ANALOG_ID, scope: url.searchParams.get("scope") || "one" });
+        cardState.replacements = cardState.replacements.filter((r) => r.id !== ANALOG_ID);
+        cardState.stockDetails = { original: 3, replacements: [] };
+        cardState.stock = 3;
+        return route.fulfill({ json: { productId: PRODUCT_ID, replacements: cardState.replacements, stock: cardState.stock, stockDetails: cardState.stockDetails } });
+      }
+      if (url.pathname === `/api/nomenclature/products/${PRODUCT_ID}/replacements` && route.request().method() === "POST") {
+        const body = JSON.parse(route.request().postData() || "{}");
+        replAdds.push(body);
+        return route.fulfill({ json: { productId: PRODUCT_ID, replacements: cardState.replacements, stock: cardState.stock, stockDetails: cardState.stockDetails } });
+      }
+      if (url.pathname === `/api/nomenclature/products/${PRODUCT_ID}/purchase-price` && route.request().method() === "POST") {
+        const body = JSON.parse(route.request().postData() || "{}");
+        purchasePricePosts.push(body.price);
+        cardState.prices = cardState.prices.map((p) => (p.typeId === PT_PURCHASE ? { ...p, amount: body.price } : p));
+        return route.fulfill({ json: { ok: true, productId: PRODUCT_ID, priceDocumentNumber: "УЦ-0001", purchasePrice: body.price, prices: cardState.prices } });
       }
       if (url.pathname === "/api/nomenclature/categories") {
         return route.fulfill({ json: { items: [{ id: CAT_ID, name: "Запчасти ЛАДА" }, { id: CAT2_ID, name: "Подвеска" }, { id: "cat-tovar", name: "Товар" }] } });
@@ -541,25 +562,79 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
     assert.equal(lastPatchBody.description, "Обновлённое описание детали");
     assert.equal(await shell.locator(".dg-prod-dirty-pill").isVisible(), false);
 
-    // 11. Global Client Price configuration (admin modal -> PUT /api/ui-preferences/product-card-price)
+    // 11. Instant Карта / Наличные toggle + Global Client Price configuration (admin modal)
+    const modeToggle = shell.locator(".dg-prod-price-mode-toggle");
+    await modeToggle.waitFor({ state: "visible" });
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /1\s*024,00/);
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /Розничная 40%/);
+    await modeToggle.getByRole("button", { name: "Наличные" }).click();
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /950,00/);
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /Розничная цена/);
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /\+35%/);
+    await modeToggle.getByRole("button", { name: "Карта" }).click();
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /1\s*024,00/);
+
     await shell.locator(".product-card-price-settings").click();
     const priceDlg = page.locator("dialog.dg-prod-price-dialog[open]");
     await priceDlg.waitFor({ state: "visible" });
-    await priceDlg.locator(".dg-select-btn").click();
-    await page.locator(".dg-select-menu").getByText("Розничная цена", { exact: true }).click();
+    await priceDlg.getByRole("combobox", { name: "Вид цены для оплаты по карте" }).click();
+    await page.getByRole("option", { name: "Розничная цена", exact: true }).click();
+    await priceDlg.getByRole("combobox", { name: "Вид цены для оплаты наличными" }).click();
+    await page.getByRole("option", { name: "Розничная 7%", exact: true }).click();
     await priceDlg.getByRole("button", { name: "Сохранить для всех" }).click();
     await priceDlg.waitFor({ state: "hidden" });
     assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /950,00/);
     assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /Розничная цена/);
+    await modeToggle.getByRole("button", { name: "Наличные" }).click();
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /760,00/);
 
-    // Switch back to Розничная 40% so mobile/tablet screenshots show Розничная 40%
+    // Switch back to Розничная 40% (Card) & Розничная цена (Cash) for remaining checks/screenshots
     await shell.locator(".product-card-price-settings").click();
     await priceDlg.waitFor({ state: "visible" });
-    await priceDlg.locator(".dg-select-btn").click();
-    await page.locator(".dg-select-menu").getByText("Розничная 40%", { exact: true }).click();
+    await priceDlg.getByRole("combobox", { name: "Вид цены для оплаты по карте" }).click();
+    await page.getByRole("option", { name: "Розничная 40%", exact: true }).click();
+    await priceDlg.getByRole("combobox", { name: "Вид цены для оплаты наличными" }).click();
+    await page.getByRole("option", { name: "Розничная цена", exact: true }).click();
     await priceDlg.getByRole("button", { name: "Сохранить для всех" }).click();
     await priceDlg.waitFor({ state: "hidden" });
+    await modeToggle.getByRole("button", { name: "Карта" }).click();
     assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /1\s*024,00/);
+
+    // 11b. Deferred Save: removing replacement & editing purchase price MUST NOT mutate 1C until "Записать"!
+    await shell.locator(".product-card-replacement-remove").click();
+    assert.equal(replDeletes.length, 0, "Clicking × on replacement must NOT send DELETE immediately");
+    await shell.locator(".dg-prod-dirty-pill").waitFor({ state: "visible" });
+    await shell.locator(".dg-prod-repl-row--removing").getByRole("button", { name: "Вернуть" }).click();
+    assert.equal(await shell.locator(".dg-prod-dirty-pill").isVisible(), false, "Undoing staged removal restores clean state");
+
+    // Stage removal with "У всех" + stage purchase price -> test close guard -> stay -> Save commits both!
+    await shell.locator(".product-card-replacement-remove").click();
+    await shell.locator(".dg-prod-repl-scope-toggle input").check();
+    await shell.locator(".dg-prod-purchase-price-btn").click();
+    await shell.locator(".dg-prod-purchase-price-form__input").fill("720");
+    await shell.locator(".dg-prod-purchase-price-form").getByRole("button", { name: "Применить" }).click();
+    assert.equal(purchasePricePosts.length, 0, "Staging purchase price must NOT send POST immediately");
+    assert.equal(replDeletes.length, 0, "Staging replacement removal must NOT send DELETE immediately");
+    await shell.locator(".dg-prod-staged-badge").waitFor({ state: "visible" });
+
+    // Close guard prompts when dirty
+    await shell.locator("#dg-prod-card-close").click();
+    const confirmDlg = page.locator("dialog.dg-confirm-dialog[open]");
+    await confirmDlg.waitFor({ state: "visible" });
+    await confirmDlg.getByRole("button", { name: "Остаться" }).click();
+    await confirmDlg.waitFor({ state: "hidden" });
+
+    // Now click "Записать" -> commits BOTH replacement DELETE (?scope=all) and purchase price POST!
+    await shell.locator(".dg-prod-save").click();
+    await shell.locator(".dg-prod-banner").getByText(/Изменения сохранены/).waitFor();
+    assert.deepEqual(replDeletes, [{ id: ANALOG_ID, scope: "all" }]);
+    assert.deepEqual(purchasePricePosts, [720]);
+    assert.equal(await shell.locator(".dg-prod-dirty-pill").isVisible(), false);
+    // Restore cardState for subsequent mobile/tablet screenshot checks
+    cardState.replacements = [{ id: ANALOG_ID, name: "Наконечник рулевой тяги | LYNXauto", article: "C4123LR", brand: "LYNXauto", automatic: false }];
+    cardState.stockDetails = { original: 3, replacements: [{ id: ANALOG_ID, name: "Наконечник рулевой тяги | LYNXauto", article: "C4123LR", quantity: 2 }] };
+    cardState.stock = 5;
+    cardState.prices = cardState.prices.map((p) => (p.typeId === PT_PURCHASE ? { ...p, amount: 706 } : p));
 
     // 12. Switch to Документы tab -> triggers exactly 1 request, displays all 5 docs
     await shell.locator(".dg-prod-tabs-bar .dg-tab").nth(1).click();
@@ -664,9 +739,15 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
       assert.ok(overflow.sw <= overflow.cw + 1, `Dialog overflow at ${viewport.width}x${viewport.height}: ${JSON.stringify(overflow)}`);
       assert.ok(overflow.bodySw <= overflow.bodyCw + 1, `Body overflow at ${viewport.width}x${viewport.height}: ${JSON.stringify(overflow)}`);
 
-      // Verify Client Price (Розничная 40% persisted from PC admin save!) + Purchase Price + All Prices disclosure
+      // Verify Client Price (Розничная 40% persisted from PC admin save!) + Карта/Наличные toggle + Purchase Price + All Prices disclosure
       assert.match(await dlg.locator(".mt-prod-price-slot--client").textContent(), /1\s*024,00/);
       assert.match(await dlg.locator(".mt-prod-price-slot--client").textContent(), /Розничная 40%/);
+      const mobModeToggle = dlg.locator(".mt-prod-price-mode-toggle");
+      await mobModeToggle.waitFor({ state: "visible" });
+      await mobModeToggle.getByRole("button", { name: "Наличные" }).click();
+      assert.match(await dlg.locator(".mt-prod-price-slot--client").textContent(), /950,00/);
+      await mobModeToggle.getByRole("button", { name: "Карта" }).click();
+      assert.match(await dlg.locator(".mt-prod-price-slot--client").textContent(), /1\s*024,00/);
       assert.match(await dlg.locator(".mt-prod-price-slot--purchase").textContent(), /706,00/);
       assert.equal(await dlg.locator(".mt-prod-all-prices-drawer").isVisible(), false);
       await dlg.locator(".mt-prod-all-prices-btn").click();

@@ -62,6 +62,35 @@ test("browser scans barcode to add interchangeable product, edits product card, 
         const { request: job } = await res.json();
         if (!job) continue;
 
+        if (typeof job.barcode === "string" && job.barcode.length > 0 && !job.options) {
+          const makeLookupProduct = (id, name) => ({
+            id,
+            name,
+            characteristicId: null,
+            characteristicName: null,
+            prices: { purchase: null, retail: null, retailCashless: null },
+            statistics: { stockWithOrders: 3, unit: "шт", monthlySales: null },
+          });
+          let products = [];
+          if (job.barcode === "4601234567890") {
+            products = [makeLookupProduct(p2, "Фильтр W712/75 | MANN-FILTER")];
+          } else if (job.barcode === "4609999999999") {
+            products = [
+              makeLookupProduct(p2, "Фильтр W712/75 | MANN-FILTER"),
+              makeLookupProduct(p3, "Фильтр P550 | BOSCH"),
+            ];
+          }
+          await fetch(`${origin}/api/integration/1c/nomenclature/results`, {
+            method: "POST",
+            ...json({
+              requestId: job.id,
+              leaseId: job.leaseId,
+              status: products.length ? "found" : "not_found",
+              products,
+            }, workerHeaders),
+          }).catch(() => null);
+          continue;
+        }
         let body = { requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false };
         if (job.options?.productEdit) {
           const req = job.options.productEdit;
@@ -133,9 +162,9 @@ test("browser scans barcode to add interchangeable product, edits product card, 
           }
         } else if (job.options?.replacements) {
           const req = job.options.replacements;
-          if (req.action === "add" && req.barcode === "4601234567890") {
+          if (req.action === "add" && req.targetId === p2) {
             const added = { id: p2, name: "Фильтр W712/75 | MANN-FILTER", article: "W712/75", brand: "MANN-FILTER", automatic: false };
-            cardState.replacements = [added];
+            cardState.replacements = [...cardState.replacements.filter((r) => r.id !== p2), added];
             body.replacements = {
               action: "add",
               productId: req.productId,
@@ -145,17 +174,6 @@ test("browser scans barcode to add interchangeable product, edits product card, 
               replacements: cardState.replacements,
               stock: 5,
               stockDetails: { original: 2, replacements: [{ id: p2, name: added.name, article: added.article, quantity: 3 }] },
-            };
-          } else if (req.action === "add" && req.barcode === "4609999999999") {
-            body.replacements = {
-              action: "add",
-              productId: req.productId,
-              ok: false,
-              error: "По штрихкоду найдено несколько товаров. Выберите нужный.",
-              candidates: [
-                { id: p2, name: "Фильтр W712/75 | MANN-FILTER", article: "W712/75", brand: "MANN-FILTER" },
-                { id: p3, name: "Фильтр P550 | BOSCH", article: "P550", brand: "BOSCH" },
-              ],
             };
           } else if (req.action === "add" && req.targetId === p3) {
             const added = { id: p3, name: "Фильтр P550 | BOSCH", article: "P550", brand: "BOSCH", automatic: false };
@@ -279,16 +297,21 @@ test("browser scans barcode to add interchangeable product, edits product card, 
     await page.waitForSelector(".product-card[open] .product-card-replacements-scan");
     assert.equal(cardFetchCount, 1);
 
-    // 1. Scan-add single matching product
+    // 1. Scan-add single matching product -> staged locally (NOT written to 1C until "Записать"!)
     await page.click(".product-card-replacements-scan");
     await page.waitForSelector('.product-card-replacements-list td:has-text("W712/75")');
-    assert.match(await page.locator(".product-card-replacements-feedback").textContent(), /добавлен по штрихкоду/);
+    assert.equal(cardState.replacements.length, 0, "Scanned replacement must stay staged until Записать");
+    await page.waitForSelector(".mt-prod-save-bar");
 
-    // 2. Scan-add ambiguous barcode -> opens picker with 2 candidates -> add P550
+    // 2. Scan-add ambiguous barcode -> opens picker with 2 candidates -> stage P550 -> click "Записать" to commit both!
     await page.click(".product-card-replacements-scan");
     await page.waitForSelector('.product-card-picker-item:has-text("P550")');
     await page.locator('.product-card-picker-item:has-text("P550") .product-card-picker-add').click();
     await page.waitForSelector('.product-card-replacements-list td:has-text("P550")');
+    assert.equal(cardState.replacements.length, 0, "Picked replacement must stay staged until Записать");
+    await page.locator(".mt-prod-save-bar").getByRole("button", { name: "Записать" }).click();
+    await page.locator(".mt-prod-save-bar").waitFor({ state: "hidden" });
+    assert.equal(cardState.replacements.length, 2, "Both staged replacements committed on Записать");
 
     // 3. Edit product name, article, brand, category + apply name to replacements
     await page.click(".product-card-edit-trigger");

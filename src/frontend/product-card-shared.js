@@ -44,6 +44,13 @@ export function formatCompactQty(count) {
 let cachedPricePref = null;
 let inflightPricePref = null;
 
+const EMPTY_PRICE_PREF = {
+  clientPriceTypeId: null,
+  clientPriceTypeName: null,
+  cashPriceTypeId: null,
+  cashPriceTypeName: null,
+};
+
 export function getCachedProductCardPricePref() {
   return cachedPricePref;
 }
@@ -55,6 +62,12 @@ export function setCachedProductCardPricePref(pref) {
       : null,
     clientPriceTypeName: typeof pref?.clientPriceTypeName === "string" && pref.clientPriceTypeName.trim()
       ? pref.clientPriceTypeName.trim()
+      : null,
+    cashPriceTypeId: typeof pref?.cashPriceTypeId === "string" && pref.cashPriceTypeId.trim()
+      ? pref.cashPriceTypeId.trim()
+      : null,
+    cashPriceTypeName: typeof pref?.cashPriceTypeName === "string" && pref.cashPriceTypeName.trim()
+      ? pref.cashPriceTypeName.trim()
       : null,
   };
   return cachedPricePref;
@@ -69,14 +82,14 @@ export async function loadProductCardPricePref({ force = false, signal } = {}) {
         cache: "no-store",
         signal,
       });
-      if (!response.ok) return cachedPricePref ?? { clientPriceTypeId: null, clientPriceTypeName: null };
+      if (!response.ok) return cachedPricePref ?? { ...EMPTY_PRICE_PREF };
       const data = await response.json().catch(() => null);
       if (data && typeof data === "object") {
         return setCachedProductCardPricePref(data);
       }
-      return cachedPricePref ?? { clientPriceTypeId: null, clientPriceTypeName: null };
+      return cachedPricePref ?? { ...EMPTY_PRICE_PREF };
     } catch {
-      return cachedPricePref ?? { clientPriceTypeId: null, clientPriceTypeName: null };
+      return cachedPricePref ?? { ...EMPTY_PRICE_PREF };
     } finally {
       inflightPricePref = null;
     }
@@ -85,13 +98,18 @@ export async function loadProductCardPricePref({ force = false, signal } = {}) {
   return run;
 }
 
-export async function saveProductCardPricePref({ clientPriceTypeId, clientPriceTypeName }, { signal } = {}) {
+export async function saveProductCardPricePref(
+  { clientPriceTypeId, clientPriceTypeName, cashPriceTypeId, cashPriceTypeName },
+  { signal } = {},
+) {
   const response = await fetch("/api/ui-preferences/product-card-price", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       clientPriceTypeId: clientPriceTypeId || null,
       clientPriceTypeName: clientPriceTypeName || null,
+      cashPriceTypeId: cashPriceTypeId || null,
+      cashPriceTypeName: cashPriceTypeName || null,
     }),
     cache: "no-store",
     signal,
@@ -149,34 +167,43 @@ export function resolveCardPrices(card, pref = cachedPricePref) {
   const purchaseRow = findPurchasePriceRow(card);
   const purchaseId = purchaseRow ? (purchaseRow.typeId ?? purchaseRow.name) : null;
 
-  let clientRow = null;
-  let resolvedClientTypeId = null;
-
-  // 1. Admin-configured global client price type (matches by ID first, then exact name)
-  if (pref?.clientPriceTypeId) {
-    if (primaryById.has(pref.clientPriceTypeId)) {
-      clientRow = primaryById.get(pref.clientPriceTypeId);
-      resolvedClientTypeId = pref.clientPriceTypeId;
-    } else if (types.has(pref.clientPriceTypeId)) {
-      resolvedClientTypeId = pref.clientPriceTypeId;
-      clientRow = { typeId: pref.clientPriceTypeId, name: types.get(pref.clientPriceTypeId), amount: null, currency: "RUB", primary: true };
+  const resolveByPref = (prefId, prefName) => {
+    if (prefId) {
+      if (primaryById.has(prefId)) {
+        return { row: primaryById.get(prefId), typeId: prefId };
+      }
+      if (types.has(prefId)) {
+        return {
+          row: { typeId: prefId, name: types.get(prefId), amount: null, currency: "RUB", primary: true },
+          typeId: prefId,
+        };
+      }
     }
-  }
-  if (!clientRow && pref?.clientPriceTypeName) {
-    const lowTarget = pref.clientPriceTypeName.trim().toLocaleLowerCase("ru-RU");
-    if (primaryByName.has(lowTarget)) {
-      clientRow = primaryByName.get(lowTarget);
-      resolvedClientTypeId = clientRow.typeId ?? clientRow.name;
-    } else {
+    if (prefName) {
+      const lowTarget = prefName.trim().toLocaleLowerCase("ru-RU");
+      if (primaryByName.has(lowTarget)) {
+        const found = primaryByName.get(lowTarget);
+        return { row: found, typeId: found.typeId ?? found.name };
+      }
       for (const [id, name] of types) {
         if (String(name).trim().toLocaleLowerCase("ru-RU") === lowTarget) {
-          resolvedClientTypeId = id;
-          clientRow = primaryById.get(id) ?? { typeId: id, name, amount: null, currency: "RUB", primary: true };
-          break;
+          return {
+            row: primaryById.get(id) ?? { typeId: id, name, amount: null, currency: "RUB", primary: true },
+            typeId: id,
+          };
         }
       }
     }
-  }
+    return { row: null, typeId: null };
+  };
+
+  let clientRow = null;
+  let resolvedClientTypeId = null;
+
+  // 1. Admin-configured global client price type (Card / default payment)
+  const prefClient = resolveByPref(pref?.clientPriceTypeId, pref?.clientPriceTypeName);
+  clientRow = prefClient.row;
+  resolvedClientTypeId = prefClient.typeId;
 
   // 2. Smart default when not yet configured: "Розничная 40%" -> defaultPriceTypes non-purchase -> first non-purchase
   if (!clientRow) {
@@ -211,26 +238,126 @@ export function resolveCardPrices(card, pref = cachedPricePref) {
     resolvedClientTypeId = clientRow?.typeId ?? clientRow?.name ?? null;
   }
 
-  let markupPercent = null;
-  if (
-    clientRow?.amount != null && Number(clientRow.amount) > 0
-    && purchaseRow?.amount != null && Number(purchaseRow.amount) > 0
-    && (clientRow.typeId ?? clientRow.name) !== purchaseId
-  ) {
-    markupPercent = Math.round(((Number(clientRow.amount) - Number(purchaseRow.amount)) / Number(purchaseRow.amount)) * 100);
+  // 3. Cash client price ("Наличные": admin-configured -> "Розничная цена" / "Розничная 35%", excluding cardless/безнал)
+  let cashRow = null;
+  let resolvedCashTypeId = null;
+  const prefCash = resolveByPref(pref?.cashPriceTypeId, pref?.cashPriceTypeName);
+  cashRow = prefCash.row;
+  resolvedCashTypeId = prefCash.typeId;
+
+  const clientKey = clientRow ? (clientRow.typeId ?? clientRow.name) : null;
+  if (!cashRow) {
+    const candidates = [...primaryById.values()].filter((r) => {
+      const id = r.typeId ?? r.name;
+      const nm = String(r.name ?? "").trim();
+      return id !== purchaseId && id !== clientKey && !/закупоч|безналич/i.test(nm);
+    });
+    const exactRetail = candidates.find((r) => /^розничная\s+цена$/i.test(String(r.name ?? "").trim()))
+      || candidates.find((r) => /рознич.*35\s*%/i.test(String(r.name ?? "")))
+      || candidates.find((r) => /^розничная\b/i.test(String(r.name ?? "").trim()) && !/%/.test(String(r.name ?? "")));
+    if (exactRetail) {
+      cashRow = exactRetail;
+      resolvedCashTypeId = exactRetail.typeId ?? exactRetail.name;
+    }
   }
+
+  const computeMarkup = (targetRow) => {
+    if (
+      targetRow?.amount != null && Number(targetRow.amount) > 0
+      && purchaseRow?.amount != null && Number(purchaseRow.amount) > 0
+      && (targetRow.typeId ?? targetRow.name) !== purchaseId
+    ) {
+      return Math.round(((Number(targetRow.amount) - Number(purchaseRow.amount)) / Number(purchaseRow.amount)) * 100);
+    }
+    return null;
+  };
+
+  const markupPercent = computeMarkup(clientRow);
+  const cashMarkupPercent = computeMarkup(cashRow);
+  const cashKey = cashRow ? (cashRow.typeId ?? cashRow.name) : null;
+  const hasCashToggle = Boolean(cashRow && clientRow && cashKey !== clientKey);
 
   const priceTypes = [...types.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "ru"));
 
   return {
     clientRow,
+    cashRow,
     purchaseRow,
     markupPercent,
+    cashMarkupPercent,
+    hasCashToggle,
     allRows: rows,
     priceTypes,
     resolvedClientTypeId,
+    resolvedCashTypeId,
     hasCharacteristics: rows.some((r) => Boolean(r?.characteristic && String(r.characteristic).trim())),
   };
+}
+
+// ============================================================================
+// Read-only 1C Barcode Lookup (resolves barcode without mutating 1C!)
+// ============================================================================
+export async function lookupProductByBarcode(barcode, signal) {
+  const startRes = await fetch("/api/nomenclature/lookups", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ barcode }),
+    cache: "no-store",
+    signal,
+  });
+  const startPayload = await startRes.json().catch(() => null);
+  if (!startRes.ok) {
+    throw new Error(typeof startPayload?.message === "string" ? startPayload.message : "Не удалось начать поиск по штрихкоду.");
+  }
+  let lookup = startPayload?.lookup;
+  if (!lookup?.id) throw new Error("Некорректный ответ поиска по штрихкоду.");
+
+  const deadline = Date.now() + 30_000;
+  try {
+    while ((lookup.status === "pending" || lookup.status === "leased") && Date.now() < deadline) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 250);
+        signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+      const pollRes = await fetch(`/api/nomenclature/lookups/${encodeURIComponent(lookup.id)}`, {
+        cache: "no-store",
+        signal,
+      });
+      const pollPayload = await pollRes.json().catch(() => null);
+      if (!pollRes.ok) {
+        throw new Error(typeof pollPayload?.message === "string" ? pollPayload.message : "Не удалось получить товар из 1С.");
+      }
+      lookup = pollPayload?.lookup;
+      if (!lookup) throw new Error("Некорректный ответ поиска по штрихкоду.");
+    }
+  } catch (error) {
+    if (signal?.aborted && lookup?.id) {
+      void fetch(`/api/nomenclature/lookups/${encodeURIComponent(lookup.id)}`, { method: "DELETE", keepalive: true }).catch(() => {});
+    }
+    throw error;
+  }
+  if (lookup.status === "pending" || lookup.status === "leased") {
+    void fetch(`/api/nomenclature/lookups/${encodeURIComponent(lookup.id)}`, { method: "DELETE", keepalive: true }).catch(() => {});
+    throw new Error("1С не ответила вовремя при поиске по штрихкоду.");
+  }
+  if (lookup.status === "error") {
+    throw new Error(lookup.error || "Ошибка поиска товара по штрихкоду в 1С.");
+  }
+  const uniqueById = new Map();
+  for (const item of Array.isArray(lookup.products) ? lookup.products : []) {
+    if (item?.id && !uniqueById.has(item.id)) {
+      uniqueById.set(item.id, {
+        id: item.id,
+        name: item.name || "",
+        article: "",
+        brand: "",
+      });
+    }
+  }
+  return { status: lookup.status, items: [...uniqueById.values()] };
 }
 
 // ============================================================================
@@ -398,7 +525,7 @@ export function renderSalesHistoryViz({
   if (avgRounded !== null) {
     const avgItem = el("span", undefined, "pcard-sales-summary__item is-primary");
     avgItem.title = months.length
-      ? `Рассчитано в 1С за ${months.length} мес. с учётом прошедших дней текущего месяца`
+      ? `Рассчитано в 1С за активные месяцы из ${months.length} (без месяцев, когда товара не было в наличии)`
       : "Среднемесячные продажи по данным 1С";
     avgItem.append(el("span", "В среднем за месяц: "), el("strong", formatUnitQty(avgRounded, unit)));
     metrics.append(avgItem);

@@ -14,7 +14,7 @@ import {
   stockQuantity,
 } from "./stock-details.js?v=split-stock-1";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
-import { openProductCard } from "./product-card.js?v=pcard-redesign-1";
+import { openProductCard } from "./product-card.js?v=pcard-redesign-2";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js";
 import {
   formatCertificatesButtonLabel,

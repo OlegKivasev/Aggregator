@@ -11,7 +11,7 @@ import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dia
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
-import { openProductCard } from "./product-card.js?v=pcard-redesign-1";
+import { openProductCard } from "./product-card.js?v=pcard-redesign-2";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=dw-1";
 import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-5";
 

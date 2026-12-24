@@ -848,7 +848,7 @@ function createDialogController() {
       onOpenProductCurrent(item);
     } else {
       dialog.close();
-      void import("./product-card.js?v=pcard-redesign-1").then(({ openProductCard }) => {
+      void import("./product-card.js?v=pcard-redesign-2").then(({ openProductCard }) => {
         openProductCard({ id: item.id, name: item.name, article: item.article }, openerTrigger);
       });
     }

@@ -4,7 +4,7 @@ import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1"
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-1";
+import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-2";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";

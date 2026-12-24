@@ -4085,7 +4085,7 @@ export function createStockReplacementsPopover({
   const defaultOpenProduct = async (line, trigger, cardUrlResolver) => {
     const productId = line?.id || line?.productId;
     if (!productId) return;
-    const mod = await import("./product-card.js?v=pcard-redesign-1");
+    const mod = await import("./product-card.js?v=pcard-redesign-2");
     const url = typeof cardUrlResolver === "function"
       ? cardUrlResolver({ ...line, id: productId })
       : (typeof resolveCardUrl === "function"

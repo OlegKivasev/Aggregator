@@ -1,5 +1,5 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   money, qtyFmt, amount,

@@ -1,5 +1,5 @@
 import { stateButton } from "./documents.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-2";
 import { productRowActions } from "./product-row-actions.js";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
