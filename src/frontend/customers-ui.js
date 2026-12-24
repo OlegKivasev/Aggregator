@@ -5,7 +5,7 @@ import {
   formatDocumentFullTitle,
   formatShortDocDate,
 } from "./customer-history-view.js?v=customers-5";
-import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-27";
+import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-28";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
 import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-7";
 

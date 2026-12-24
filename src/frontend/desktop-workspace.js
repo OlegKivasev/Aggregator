@@ -5,7 +5,7 @@ import {
   getDesktopProductCards,
   restoreDesktopProductCards,
   suspendActiveDesktopProductCard,
-} from "./product-card.js?v=row-sel-1";
+} from "./product-card.js?v=pcard-redesign-1";
 import {
   activateDesktopRepairOrder,
   closeDesktopRepairOrder,

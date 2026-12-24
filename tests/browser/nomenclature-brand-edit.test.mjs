@@ -283,7 +283,7 @@ test("browser edits brands identically to 1C (directory + product card) and rena
     // Card updates in-place with 0 extra card GETs
     await page.waitForSelector('#product-card-title:has-text("Фильтр масляный | MAHLE ORIGINAL")');
     assert.equal(cardFetchCalls, 1, "Brand edit from card updates card in-place without reloading card");
-    assert.match(await page.locator(".product-card-facts").textContent(), /MAHLE ORIGINAL/);
+    assert.match(await page.locator(".mt-prod-identity").textContent(), /MAHLE ORIGINAL/);
 
     // 4. Verify inline brand edit inside Product Card edit mode
     await page.click(".product-card-edit-trigger");
@@ -292,8 +292,8 @@ test("browser edits brands identically to 1C (directory + product card) and rena
     await page.waitForSelector(".product-card-edit-form .brand-editor-panel .brand-editor-form");
     await page.locator('.product-card-edit-form .brand-editor-panel input[type="text"]').nth(0).fill("MAHLE");
     await page.click('.product-card-edit-form .brand-editor-actions button:has-text("Сохранить бренд")');
-    await page.waitForFunction(() => document.querySelector('.product-card-edit-form input[type="search"]')?.value === "MAHLE");
-    assert.equal(await page.locator('.product-card-edit-form input[type="text"]').nth(0).inputValue(), "Фильтр масляный | MAHLE");
+    await page.waitForFunction(() => document.querySelector("#mt-prod-edit-brand")?.value === "MAHLE");
+    assert.equal(await page.locator("#mt-prod-edit-name").inputValue(), "Фильтр масляный | MAHLE");
     await page.click('.product-card-header button:has-text("Закрыть")');
     await page.waitForSelector(".product-card", { state: "hidden" });
     await page.waitForSelector('#nomenclature-stock-rows td:has-text("Фильтр масляный | MAHLE")');

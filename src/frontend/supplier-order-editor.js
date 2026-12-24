@@ -8,7 +8,7 @@ import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=row-sel-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-1";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
@@ -47,7 +47,7 @@ import {
   positionFloatingDropdown,
   createPickerCreateProductAction,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-27";
+} from "./onec-ui-kit.js?v=dg-kit-28";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 

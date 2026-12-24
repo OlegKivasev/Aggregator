@@ -3,7 +3,7 @@
 // Built on unified 1C UI Kit (onec-ui-kit.js + documents.css)
 // ============================================================================
 
-import { catalogueUrl, productCardButton } from "./product-card.js?v=row-sel-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-1";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=import-choice-1";
 import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-9";
@@ -32,7 +32,7 @@ import {
   acquireDocumentLock,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-27";
+} from "./onec-ui-kit.js?v=dg-kit-28";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

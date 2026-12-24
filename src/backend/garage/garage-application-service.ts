@@ -15,6 +15,7 @@ const siteThemePreferenceKey = "site-theme-settings-v1";
 const supplierPrioritiesPreferenceKey = "supplier-priorities-v1";
 const productWarningsPreferenceKey = "product-warning-rules-v1";
 const recommendedBrandsPreferenceKey = "recommended-brand-rules-v1";
+const productCardPricePreferenceKey = "product-card-client-price-v1";
 
 const allowedSupplierPriorityIds = [
   "rossko", "armtek", "part-kom", "stparts", "forum-auto", "autopiter", "motordetal", "mladov",
@@ -41,6 +42,11 @@ export interface RecommendedBrandRule {
   supplier: string;
   note: string;
   stars: number;
+}
+
+export interface ProductCardPriceSettings {
+  clientPriceTypeId: string | null;
+  clientPriceTypeName: string | null;
 }
 
 function normalizeSupplierPriorities(value: unknown): SupplierPriorityId[] {
@@ -128,6 +134,24 @@ function normalizeRecommendedBrandRules(value: unknown): RecommendedBrandRule[] 
     }
     return { id, enabled, brand, keywords, article, supplier, note, stars: rawStars };
   });
+}
+
+function normalizeProductCardPriceSettings(value: unknown): ProductCardPriceSettings {
+  if (!isRecord(value)) throw new GarageValidationError("product card price settings are invalid");
+  const rawId = value.clientPriceTypeId;
+  const rawName = value.clientPriceTypeName;
+  if (rawId !== undefined && rawId !== null && typeof rawId !== "string") {
+    throw new GarageValidationError("clientPriceTypeId must be a string or null");
+  }
+  if (rawName !== undefined && rawName !== null && typeof rawName !== "string") {
+    throw new GarageValidationError("clientPriceTypeName must be a string or null");
+  }
+  const id = typeof rawId === "string" ? rawId.trim() : "";
+  const name = typeof rawName === "string" ? rawName.trim() : "";
+  if (id.length > 120) throw new GarageValidationError("clientPriceTypeId is too long");
+  if (name.length > 160) throw new GarageValidationError("clientPriceTypeName is too long");
+  if (!id) return { clientPriceTypeId: null, clientPriceTypeName: null };
+  return { clientPriceTypeId: id, clientPriceTypeName: name || null };
 }
 
 export type SiteThemeId = "default" | "new-year";
@@ -678,6 +702,22 @@ export class GarageApplicationService {
     const rules = normalizeRecommendedBrandRules(raw);
     this.repository.setUiPreference(recommendedBrandsPreferenceKey, JSON.stringify(rules));
     return rules;
+  }
+
+  getProductCardPriceSettings(): ProductCardPriceSettings {
+    const saved = this.repository.getUiPreference(productCardPricePreferenceKey);
+    if (saved === null) return { clientPriceTypeId: null, clientPriceTypeName: null };
+    try {
+      return normalizeProductCardPriceSettings(JSON.parse(saved));
+    } catch {
+      return { clientPriceTypeId: null, clientPriceTypeName: null };
+    }
+  }
+
+  setProductCardPriceSettings(value: unknown): ProductCardPriceSettings {
+    const settings = normalizeProductCardPriceSettings(value);
+    this.repository.setUiPreference(productCardPricePreferenceKey, JSON.stringify(settings));
+    return settings;
   }
 
   close(): void { this.repository.close(); }

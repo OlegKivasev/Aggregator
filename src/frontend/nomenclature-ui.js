@@ -1,6 +1,6 @@
 import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v=flow-scan-4";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
-import { consumeProductCardHidScan, isProductCardHidScanArmed, isProductCardIdleDialog } from "./product-card.js?v=row-sel-1";
+import { consumeProductCardHidScan, isProductCardHidScanArmed, isProductCardIdleDialog } from "./product-card.js?v=pcard-redesign-1";
 import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=hid-scan-2";
 import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=row-sel-1";
 import { bootstrapNomenclatureBrandFlow } from "./nomenclature-brand-flow.js?v=flow-scan-7";

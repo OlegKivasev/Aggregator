@@ -1,7 +1,7 @@
 import { openSearchStream } from "./search-stream.js";
 import { compactStockText, pricingStockKey } from "./pricing-stock-key.js";
 import { createCartToast } from "./cart-toast.js";
-import { copyText, svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-27";
+import { copyText, svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-28";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 
 const STOCK_BATCH_SIZE = 64;
@@ -848,7 +848,7 @@ function createDialogController() {
       onOpenProductCurrent(item);
     } else {
       dialog.close();
-      void import("./product-card.js?v=row-sel-1").then(({ openProductCard }) => {
+      void import("./product-card.js?v=pcard-redesign-1").then(({ openProductCard }) => {
         openProductCard({ id: item.id, name: item.name, article: item.article }, openerTrigger);
       });
     }

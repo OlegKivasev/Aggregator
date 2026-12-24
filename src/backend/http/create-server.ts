@@ -156,6 +156,9 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
   if (pathname === "/api/suppliers/sessions") return "markup";
   if (pathname === "/api/ui-preferences/theme") return "admin";
+  if (pathname === "/api/ui-preferences/product-card-price") {
+    return isMutation ? "admin" : null;
+  }
   if (isMutation && (
     pathname === "/api/ui-preferences/markup"
     || pathname === "/api/ui-preferences/form-layouts"
@@ -940,6 +943,21 @@ export function createAggregatorServer({
           serveJson(response, 405, { message: "Method not allowed" });
         }
       } catch (error) { serveGarageError(response, error, reportError, "recommended-brands"); }
+      return;
+    }
+
+    if (url.pathname === "/api/ui-preferences/product-card-price") {
+      response.setHeader("Cache-Control", "no-store");
+      try {
+        if (request.method === "GET") {
+          serveJson(response, 200, garage.getProductCardPriceSettings());
+        } else if (request.method === "PUT") {
+          serveJson(response, 200, garage.setProductCardPriceSettings(await readJsonBody(request, 16 * 1024)));
+        } else {
+          response.setHeader("Allow", "GET, PUT");
+          serveJson(response, 405, { message: "Method not allowed" });
+        }
+      } catch (error) { serveGarageError(response, error, reportError, "product-card-price"); }
       return;
     }
 

@@ -1,5 +1,5 @@
-import { closeProductCardIfIdle, openProductCard } from "./product-card.js?v=row-sel-1";
-import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-27";
+import { closeProductCardIfIdle, openProductCard } from "./product-card.js?v=pcard-redesign-1";
+import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-28";
 
 const POLL_DELAYS_MS = [150, 250, 400, 650];
 

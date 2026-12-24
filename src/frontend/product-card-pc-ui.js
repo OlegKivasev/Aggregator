@@ -27,12 +27,23 @@ import {
   createToolbarSearch,
   createTableSectionTabs,
   createUiKitSelect,
+  createSearchableCombobox,
+  createPickerCreateAction,
   createCollapsibleFilterRail,
-  positionFloatingDropdown,
   attachPcListKeyboardNav,
   copyText,
-} from "./onec-ui-kit.js?v=dg-kit-27";
-import { renderStockGroups } from "./stock-details.js?v=split-stock-1";
+} from "./onec-ui-kit.js?v=dg-kit-28";
+import {
+  canConfigureGlobalClientPrice,
+  findPurchasePriceRow,
+  formatMoneyValue,
+  getCachedProductCardPricePref,
+  loadProductCardPricePref,
+  renderCardStockBody,
+  renderSalesHistoryViz,
+  resolveCardPrices,
+  saveProductCardPricePref,
+} from "./product-card-shared.js?v=pcard-redesign-1";
 import {
   createInlineBrandCreator,
   createInlineBrandEditor,
@@ -47,17 +58,6 @@ import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 
 const DOCS_COL_PREFS = "autoservice.productDocsCols.v1";
 const DOCS_RAIL_KEY = "autoservice.productDocsRail.v1";
-
-const PRICE_DOT_PALETTE = [
-  "#e11d48", // Закупочная / 1
-  "#16a34a", // Розничная 40% / 2
-  "#f59e0b", // Розничная / 3
-  "#7c3aed", // Безналичный / 4
-  "#0284c7", // 5
-  "#db2777", // 6
-  "#0d9488", // 7
-  "#ea580c", // 8
-];
 
 const DOC_GROUPS = [
   { key: "orders", label: "Заказы и счета" },
@@ -141,33 +141,6 @@ function formatDateTimeTitle(iso) {
   return m[4] ? `${d} ${m[4]}:${m[5]}${m[6] ? `:${m[6]}` : ""}` : d;
 }
 
-function findPurchasePriceRow(card) {
-  const rows = Array.isArray(card?.prices) ? card.prices : [];
-  const defaultPurchaseId = Array.isArray(card?.defaultPriceTypes) ? card.defaultPriceTypes[0] : null;
-  if (defaultPurchaseId) {
-    const byId = rows.find((r) => r && r.primary && r.typeId === defaultPurchaseId)
-      || rows.find((r) => r && r.typeId === defaultPurchaseId);
-    if (byId) return byId;
-  }
-  return rows.find((r) => r && r.primary && /закупоч/i.test(String(r.name ?? "")))
-    || rows.find((r) => r && /закупоч/i.test(String(r.name ?? "")))
-    || null;
-}
-
-function formatPriceNumber(row) {
-  if (row?.amount == null) return "—";
-  return money.format(row.amount);
-}
-
-function priceDotColor(name, index) {
-  const low = String(name || "").toLowerCase();
-  if (low.includes("закуп")) return "#e11d48";
-  if (low.includes("безнал")) return "#7c3aed";
-  if (low.includes("40%")) return "#16a34a";
-  if (low.includes("рознич")) return "#f59e0b";
-  return PRICE_DOT_PALETTE[index % PRICE_DOT_PALETTE.length];
-}
-
 function openImageLightbox(src, title) {
   const dlg = node("dialog", undefined, "dg-confirm-dialog dg-prod-lightbox");
   const head = node("div", undefined, "dg-prod-lightbox__head");
@@ -185,59 +158,74 @@ function openImageLightbox(src, title) {
   dlg.showModal();
 }
 
-function openPriceSettingsModal(selection, onSaved) {
+function openClientPriceSettingsModal(card, onSaved) {
+  const resolved = resolveCardPrices(card, getCachedProductCardPricePref());
+  const savedPref = getCachedProductCardPricePref();
   const dlg = node("dialog", undefined, "dg-confirm-dialog dg-prod-price-dialog");
   const head = node("div", undefined, "dg-prod-lightbox__head");
   head.append(
-    node("strong", "Настройка 3 основных видов цен", "dg-prod-lightbox__title"),
+    node("strong", "Настройка клиентской цены", "dg-prod-lightbox__title"),
     createFormCloseButton({ title: "Закрыть", ariaLabel: "Закрыть", onClick: () => dlg.close() }),
   );
   const body = node("div", undefined, "dg-prod-price-dialog__body");
-  const sortedTypes = [...selection.types].sort((a, b) => a[1].localeCompare(b[1], "ru"));
-  const options = [{ value: "", label: "Не показывать" }, ...sortedTypes.map(([id, name]) => ({ value: id, label: name }))];
-  const values = [selection.selected[0] ?? "", selection.selected[1] ?? "", selection.selected[2] ?? ""];
-  const errEl = node("p", "Для каждой строки выберите свой вид цены.", "dg-banner");
+  body.append(node(
+    "p",
+    "Выбранный вид цены будет отображаться как «Клиентская цена» в карточке товара у всех сотрудников (ПК и мобильные устройства).",
+    "dg-prod-muted",
+  ));
+
+  const field = node("div", undefined, "dg-field");
+  field.append(node("span", "Вид клиентской цены", "dg-field__label"));
+  const options = [
+    { value: "", label: "Авто (по умолчанию)" },
+    ...resolved.priceTypes.map(([id, name]) => ({ value: id, label: name })),
+  ];
+  let chosenId = savedPref?.clientPriceTypeId ?? resolved.resolvedClientTypeId ?? "";
+  const sel = createUiKitSelect({
+    ariaLabel: "Вид клиентской цены",
+    options,
+    value: chosenId,
+    onChange: (val) => {
+      chosenId = val;
+      errEl.hidden = true;
+    },
+  });
+  field.append(sel.el);
+  body.append(field);
+
+  const errEl = node("p", "", "dg-banner");
   errEl.dataset.tone = "error";
   errEl.hidden = true;
-  const selects = [];
-
-  ["Первая цена", "Вторая цена", "Третья цена"].forEach((labelText, idx) => {
-    const field = node("div", undefined, "dg-field");
-    field.append(node("span", labelText, "dg-field__label"));
-    const sel = createUiKitSelect({
-      ariaLabel: labelText,
-      options,
-      value: values[idx],
-      onChange: (val) => {
-        values[idx] = val;
-        errEl.hidden = true;
-      },
-    });
-    selects.push(sel);
-    field.append(sel.el);
-    body.append(field);
-  });
 
   const foot = node("div", undefined, "dg-prod-price-dialog__foot");
   const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
   cancelBtn.type = "button";
   cancelBtn.onclick = () => dlg.close();
-  const saveBtn = node("button", "Сохранить", "dg-btn dg-btn--primary");
+  const saveBtn = node("button", "Сохранить для всех", "dg-btn dg-btn--primary");
   saveBtn.type = "button";
-  saveBtn.onclick = () => {
-    const chosen = values.filter(Boolean);
-    if (new Set(chosen).size !== chosen.length) {
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    cancelBtn.disabled = true;
+    errEl.hidden = true;
+    try {
+      const chosenName = resolved.priceTypes.find(([id]) => id === chosenId)?.[1] ?? null;
+      await saveProductCardPricePref({
+        clientPriceTypeId: chosenId || null,
+        clientPriceTypeName: chosenId ? chosenName : null,
+      });
+      onSaved?.();
+      dlg.close();
+    } catch (err) {
+      errEl.textContent = err instanceof Error ? err.message : "Не удалось сохранить настройку.";
       errEl.hidden = false;
-      return;
+      saveBtn.disabled = false;
+      cancelBtn.disabled = false;
     }
-    selection.save(values);
-    onSaved?.();
-    dlg.close();
   };
   foot.append(cancelBtn, saveBtn);
   dlg.append(head, body, errEl, foot);
   dlg.addEventListener("close", () => {
-    selects.forEach((s) => s.destroy?.());
+    sel.destroy?.();
     dlg.remove();
   }, { once: true });
   document.body.append(dlg);
@@ -504,7 +492,7 @@ export function renderProductCardPc({
           page.dirtyList = true;
           docsLoaded = false;
           page.documentsCache = null;
-          if (activeTab === "documents") void loadDocuments(true);
+          if (activeTab === "documents") void loadDocumentsTab(true);
           if (card.progressiveDetails) loadProgressiveDetails(page);
           else void loadDetails(page);
         },
@@ -513,8 +501,12 @@ export function renderProductCardPc({
     cmdLeft.append(addOrderBtn);
   }
 
+  let replSectionForcedOpen = false;
+  let revealReplacementsPicker = null;
+
   // Operations dropdown menu ("Операции ▾") for warehouse & maintenance actions
-  const hasOpsItems = page.canReceipt || page.canWriteOff || page.canServiceExpense || page.canSplit || page.canMerge || canGooglePhoto;
+  const hasOpsItems = page.canReceipt || page.canWriteOff || page.canServiceExpense
+    || page.canSplit || page.canMerge || canManageReplacements || canGooglePhoto;
   let opsMenuBtn = null;
   if (hasOpsItems) {
     const opsMenu = createMoreMenuButton({
@@ -547,7 +539,14 @@ export function renderProductCardPc({
             onClick: () => showProductServiceExpense(page, card, productId, opsMenu.trigger),
           });
         }
-        if (list.length && (page.canSplit || page.canMerge)) list.push({ divider: true });
+        if (list.length && (page.canSplit || page.canMerge || canManageReplacements)) list.push({ divider: true });
+        if (canManageReplacements) {
+          list.push({
+            label: "Добавить замену",
+            icon: ICONS.plus,
+            onClick: () => revealReplacementsPicker?.(),
+          });
+        }
         if (page.canSplit) {
           list.push({
             label: page.drafts?.split && !page.drafts.split.completed ? "Разделить товар (черновик)" : "Разделить товар",
@@ -583,24 +582,6 @@ export function renderProductCardPc({
   const mainMoreMenu = createMoreMenuButton({
     id: "dg-prod-more-menu",
     onRefresh: () => void reloadCard(page),
-    items: () => {
-      const extra = [];
-      if (card.prices?.length) {
-        extra.push({
-          label: "Все цены (таблица)",
-          icon: ICONS.priceTag,
-          onClick: () => showAllPrices(page, card, mainMoreMenu.trigger),
-        });
-      }
-      if (canGooglePhoto) {
-        extra.push({
-          label: "Фото в Google Картинках",
-          icon: ICONS.externalLink,
-          onClick: () => window.open(googleImageSearchUrl({ article: card.article, brand: card.brand || "" }), "_blank", "noopener,noreferrer"),
-        });
-      }
-      return extra;
-    },
   });
   cmdRight.append(dirtyPill, mainMoreMenu);
   cmdToolbar.append(cmdLeft, cmdRight);
@@ -637,23 +618,20 @@ export function renderProductCardPc({
   const rightCol = node("div", undefined, "dg-prod-col dg-prod-col--right");
 
   // ==========================================================================
-  // LEFT COLUMN — 1C Requisites Form
+  // LEFT COLUMN — Clean UI Kit Requisites Form
+  // Order: Наименование (+ Код copyable) → Артикул → Бренд → Категория → Доп. реквизиты
   // ==========================================================================
   const formGrid = node("div", undefined, "dg-prod-form-grid");
 
-  // Row: Тип + Код
-  const typeValue = card.typeName || "Запас";
-  const metaRow = node("div", undefined, "dg-prod-form-row dg-prod-form-row--meta");
-  const typeFieldWrap = node("div", undefined, "dg-prod-meta-item");
-  typeFieldWrap.append(
-    node("span", "Тип:", "dg-prod-label"),
-    node("span", typeValue, "dg-prod-readonly-pill"),
-  );
-  metaRow.append(typeFieldWrap);
-
+  // 1. Наименование (+ clickable-to-copy Код right-aligned on label row; no "Тип: Запас")
+  const nameField = node("div", undefined, "dg-field dg-prod-field");
+  const nameHead = node("div", undefined, "dg-field__head");
+  const nameLabel = node("label", "Наименование", "dg-field__label");
+  nameLabel.htmlFor = "dg-prod-name-input";
+  nameHead.append(nameLabel);
   if (card.code) {
-    const codeWrap = node("div", undefined, "dg-prod-meta-item dg-prod-meta-item--code");
-    codeWrap.append(node("span", "Код:", "dg-prod-label"));
+    const codeWrap = node("div", undefined, "dg-prod-code-chip");
+    codeWrap.append(node("span", "Код:", "dg-prod-code-chip__label"));
     const codeBtn = node("button", card.code, "dg-copy-article dg-prod-code-btn");
     codeBtn.type = "button";
     codeBtn.title = "Скопировать код номенклатуры";
@@ -663,31 +641,235 @@ export function renderProductCardPc({
       setTimeout(() => codeBtn.classList.remove("is-copied"), 900);
     });
     codeWrap.append(codeBtn);
-    metaRow.append(codeWrap);
+    nameHead.append(codeWrap);
   }
-  formGrid.append(metaRow);
+  nameField.append(nameHead);
+  let nameInput = null;
+  if (canEdit) {
+    nameInput = node("input", undefined, "dg-input dg-prod-name-input");
+    nameInput.id = "dg-prod-name-input";
+    nameInput.type = "text";
+    nameInput.required = true;
+    nameInput.maxLength = 100;
+    nameInput.autocomplete = "off";
+    nameInput.value = initial.name;
+    nameInput.addEventListener("input", () => {
+      if (printNameInput && printNameLinkedToName) {
+        printNameInput.value = nameInput.value;
+      }
+      applyAutoCategoryByName();
+      syncDirtyState();
+    });
+    nameField.append(nameInput);
+  } else {
+    nameField.append(node("div", card.name || "—", "dg-prod-readonly-val dg-prod-readonly-val--strong"));
+  }
+  formGrid.append(nameField);
 
-  // Row: Категория (UI Kit select + rules button)
-  const categoryRow = node("div", undefined, "dg-prod-form-row");
-  categoryRow.append(node("span", "Категория:", "dg-prod-label"));
-  const categoryCtrlWrap = node("div", undefined, "dg-prod-field-wrap");
+  // 2. Артикул (clean single field, no separate copy button, no Ед. изм.)
+  const artField = node("div", undefined, "dg-field dg-prod-field");
+  const artLabel = node("label", "Артикул", "dg-field__label");
+  artLabel.htmlFor = "dg-prod-article-input";
+  artField.append(artLabel);
+  let articleInput = null;
+  if (canEdit) {
+    articleInput = node("input", undefined, "dg-input dg-prod-article-input");
+    articleInput.id = "dg-prod-article-input";
+    articleInput.type = "text";
+    articleInput.maxLength = 50;
+    articleInput.autocomplete = "off";
+    articleInput.placeholder = "Артикул детали";
+    articleInput.value = initial.article;
+    articleInput.addEventListener("input", () => syncDirtyState());
+    artField.append(articleInput);
+  } else {
+    artField.append(node("div", card.article || "—", "dg-prod-readonly-val dg-prod-tabular"));
+  }
+  formGrid.append(artField);
+
+  // 3. Бренд (UI Kit searchable combobox + unified "+ Создать бренд" dropdown footer)
+  const brandField = node("div", undefined, "dg-field dg-prod-field");
+  const brandLabel = node("label", "Бренд", "dg-field__label");
+  brandLabel.htmlFor = "dg-prod-brand-input";
+  brandField.append(brandLabel);
+  let brandInput = null;
+  let brandComboCtrl = null;
+
+  const syncNameWithBrand = (nextBrandName) => {
+    if (!nameInput) return;
+    const updated = formatNameWithBrand(nameInput.value, nextBrandName, previousBrandName, 100);
+    if (updated !== nameInput.value) {
+      nameInput.value = updated;
+      if (printNameInput && printNameLinkedToName) printNameInput.value = updated;
+    }
+    previousBrandName = nextBrandName;
+  };
+
+  if (canEdit) {
+    const brandLine = node("div", undefined, "dg-prod-inline-row");
+    const brandHint = node("p", "", "dg-prod-field-hint");
+
+    const brandEditBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--icon-only dg-prod-field-icon-btn");
+    brandEditBtn.type = "button";
+    brandEditBtn.title = "Редактировать выбранный бренд в 1С";
+    brandEditBtn.setAttribute("aria-label", "Редактировать бренд");
+    brandEditBtn.hidden = !selectedBrandId;
+    brandEditBtn.append(svgIcon(ICONS.pencil, "dg-btn__icon"));
+
+    const brandCreator = createInlineBrandCreator({
+      getSignal: () => page.controller.signal,
+      onCreated: (brand) => {
+        selectedBrandId = brand.id;
+        selectedBrandName = brand.name;
+        selectedBrandMeta = brand;
+        brandComboCtrl?.setValue(brand.id, brand.name);
+        brandEditBtn.hidden = false;
+        brandEditor.close();
+        syncNameWithBrand(brand.name);
+        brandHint.textContent = `Бренд «${brand.name}» создан и выбран.`;
+        syncDirtyState();
+      },
+    });
+    const brandEditor = createInlineBrandEditor({
+      getSignal: () => page.controller.signal,
+      onUpdated: ({ brand, previousName, updatedProductsCount }) => {
+        selectedBrandId = brand.id;
+        selectedBrandName = brand.name;
+        selectedBrandMeta = brand;
+        brandComboCtrl?.setValue(brand.id, brand.name);
+        brandEditBtn.hidden = false;
+        syncNameWithBrand(brand.name);
+        applyBrandRenameToCard(card, brand, previousName);
+        if ((previousName && previousName !== brand.name) || updatedProductsCount > 0) {
+          page.dirtyList = true;
+        }
+        brandHint.textContent = updatedProductsCount > 0
+          ? `Бренд «${brand.name}» сохранён. Обновлено товаров: ${updatedProductsCount.toLocaleString("ru-RU")}.`
+          : `Бренд «${brand.name}» сохранён.`;
+        syncDirtyState();
+      },
+    });
+    registerCleanup(() => brandEditor.close());
+
+    brandComboCtrl = createSearchableCombobox({
+      id: "dg-prod-brand-input",
+      placeholder: "Начните вводить бренд или синоним…",
+      ariaLabel: "Бренд",
+      emptyText: "Бренды не найдены",
+      value: selectedBrandId || "",
+      displayValue: selectedBrandName,
+      allowClear: true,
+      maxLength: 100,
+      inputClassName: "dg-prod-brand-input",
+      remoteSearch: async (q, ctrlSignal) => {
+        const params = new URLSearchParams();
+        if (q) params.set("q", q);
+        const payload = await read(
+          `/api/nomenclature/brands${params.size ? `?${params}` : ""}`,
+          AbortSignal.any([page.controller.signal, ctrlSignal]),
+        );
+        return Array.isArray(payload?.items) ? payload.items : [];
+      },
+      renderFooter: (rawQuery, matches, { closeMenu }) => {
+        const trimmed = String(rawQuery || "").trim();
+        if (!trimmed || !/[0-9A-Za-zА-Яа-яЁё]/.test(trimmed)) return null;
+        const exactMatch = matches.some((item) => String(item.name || "").toLocaleLowerCase("ru-RU") === trimmed.toLocaleLowerCase("ru-RU"));
+        if (exactMatch) return null;
+        return createPickerCreateAction({
+          title: `+ Создать бренд «${trimmed}» в 1С`,
+          hint: "Создаст новый бренд в 1С и подставит в это поле",
+          dataset: { dgPickerCreateBrand: "true" },
+          onClick: () => {
+            closeMenu();
+            brandEditor.close();
+            brandCreator.open(trimmed);
+          },
+        });
+      },
+      onSelect: (id, name, opt) => {
+        if (id) {
+          selectedBrandId = id;
+          selectedBrandName = name;
+          selectedBrandMeta = opt || null;
+          brandEditBtn.hidden = false;
+          brandCreator.reset();
+          brandEditor.close();
+          syncNameWithBrand(name);
+          brandHint.textContent = "";
+        } else {
+          selectedBrandId = null;
+          selectedBrandName = "";
+          selectedBrandMeta = null;
+          brandEditBtn.hidden = true;
+          brandEditor.close();
+        }
+        syncDirtyState();
+      },
+      onClear: () => {
+        selectedBrandId = null;
+        selectedBrandName = "";
+        selectedBrandMeta = null;
+        brandEditBtn.hidden = true;
+        brandCreator.reset();
+        brandEditor.close();
+        syncNameWithBrand("");
+        brandHint.textContent = "";
+        syncDirtyState();
+      },
+    });
+    brandInput = brandComboCtrl.input;
+    registerCleanup(() => brandComboCtrl.destroy?.());
+
+    brandEditBtn.addEventListener("click", () => {
+      if (!selectedBrandId) return;
+      brandCreator.reset();
+      brandComboCtrl.close();
+      void brandEditor.open(selectedBrandMeta || { id: selectedBrandId, name: selectedBrandName });
+    });
+
+    brandLine.append(brandComboCtrl.el, brandEditBtn);
+    brandField.append(brandLine, brandHint, brandCreator.panel, brandEditor.panel);
+  } else {
+    brandField.append(node("div", card.brand || "—", "dg-prod-readonly-val"));
+  }
+  formGrid.append(brandField);
+
+  // 4. Категория (UI Kit searchable combobox: type to filter dropdown + rules settings button)
+  const categoryField = node("div", undefined, "dg-field dg-prod-field");
+  const categoryLabel = node("label", "Категория", "dg-field__label");
+  categoryLabel.htmlFor = "dg-prod-category-input";
+  categoryField.append(categoryLabel);
   const categoryLine = node("div", undefined, "dg-prod-inline-row");
-  let categorySelectCtrl = null;
+  let categoryComboCtrl = null;
   const categoryHint = node("p", "", "dg-prod-field-hint");
   const rulesPanel = node("div", undefined, "category-rules-panel dg-prod-rules-panel");
   rulesPanel.hidden = true;
 
   if (canEdit) {
-    const initialCatOptions = [{ value: "", label: "Не указана" }];
-    if (card.categoryId && card.category) {
-      initialCatOptions.push({ value: card.categoryId, label: card.category });
-    }
-    categorySelectCtrl = createUiKitSelect({
+    const initialCatOptions = card.categoryId && card.category
+      ? [{ id: card.categoryId, name: card.category }]
+      : [];
+    categoryComboCtrl = createSearchableCombobox({
+      id: "dg-prod-category-input",
+      placeholder: "Начните вводить или выберите категорию…",
       ariaLabel: "Категория",
-      options: initialCatOptions,
+      emptyOptionLabel: "Не указана",
+      emptyText: "Категории не найдены",
+      allowClear: true,
       value: selectedCategoryId,
-      onChange: (val) => {
-        selectedCategoryId = val;
+      displayValue: initial.category,
+      options: initialCatOptions,
+      onSelect: (id) => {
+        selectedCategoryId = id || "";
+        autoChangedCategoryId = null;
+        autoChangedCategoryName = "";
+        categoryHint.textContent = "";
+        autoConfirmBox.hidden = true;
+        syncOilVisibility();
+        syncDirtyState();
+      },
+      onClear: () => {
+        selectedCategoryId = "";
         autoChangedCategoryId = null;
         autoChangedCategoryName = "";
         categoryHint.textContent = "";
@@ -696,9 +878,9 @@ export function renderProductCardPc({
         syncDirtyState();
       },
     });
-    registerCleanup(() => categorySelectCtrl.destroy?.());
+    registerCleanup(() => categoryComboCtrl.destroy?.());
 
-    const rulesBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--icon-only dg-prod-rules-btn");
+    const rulesBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--icon-only dg-prod-field-icon-btn dg-prod-rules-btn");
     rulesBtn.type = "button";
     rulesBtn.title = "Настроить правила автоподбора категорий";
     rulesBtn.setAttribute("aria-label", "Настроить правила автоподбора категорий");
@@ -742,287 +924,12 @@ export function renderProductCardPc({
         rulesPanel.replaceChildren(node("p", err instanceof Error ? err.message : "Не удалось загрузить правила.", "dg-prod-error"));
       }
     });
-    categoryLine.append(categorySelectCtrl.el, rulesBtn);
-    categoryCtrlWrap.append(categoryLine, categoryHint, rulesPanel);
+    categoryLine.append(categoryComboCtrl.el, rulesBtn);
+    categoryField.append(categoryLine, categoryHint, rulesPanel);
   } else {
-    categoryCtrlWrap.append(node("div", card.category || "—", "dg-prod-readonly-val"));
+    categoryField.append(node("div", card.category || "—", "dg-prod-readonly-val"));
   }
-  categoryRow.append(categoryCtrlWrap);
-  formGrid.append(categoryRow);
-
-  // Row: Наименование
-  const nameRow = node("div", undefined, "dg-prod-form-row");
-  const nameLabel = node("label", "Наименование:", "dg-prod-label");
-  nameLabel.htmlFor = "dg-prod-name-input";
-  const nameCtrlWrap = node("div", undefined, "dg-prod-field-wrap");
-  let nameInput = null;
-  if (canEdit) {
-    nameInput = node("input", undefined, "dg-input dg-prod-name-input");
-    nameInput.id = "dg-prod-name-input";
-    nameInput.type = "text";
-    nameInput.required = true;
-    nameInput.maxLength = 100;
-    nameInput.autocomplete = "off";
-    nameInput.value = initial.name;
-    nameInput.addEventListener("input", () => {
-      if (printNameInput && printNameLinkedToName) {
-        printNameInput.value = nameInput.value;
-      }
-      applyAutoCategoryByName();
-      syncDirtyState();
-    });
-    nameCtrlWrap.append(nameInput);
-  } else {
-    nameCtrlWrap.append(node("div", card.name || "—", "dg-prod-readonly-val dg-prod-readonly-val--strong"));
-  }
-  nameRow.append(nameLabel, nameCtrlWrap);
-  formGrid.append(nameRow);
-
-  // Row: Бренд (with floating dropdown + inline brand creator/editor)
-  const brandRow = node("div", undefined, "dg-prod-form-row");
-  brandRow.append(node("span", "Бренд:", "dg-prod-label"));
-  const brandCtrlWrap = node("div", undefined, "dg-prod-field-wrap");
-  let brandInput = null;
-  let brandTimer = null;
-  let brandAbort = null;
-
-  const syncNameWithBrand = (nextBrandName) => {
-    if (!nameInput) return;
-    const updated = formatNameWithBrand(nameInput.value, nextBrandName, previousBrandName, 100);
-    if (updated !== nameInput.value) {
-      nameInput.value = updated;
-      if (printNameInput && printNameLinkedToName) printNameInput.value = updated;
-    }
-    previousBrandName = nextBrandName;
-  };
-
-  if (canEdit) {
-    const brandLine = node("div", undefined, "dg-prod-inline-row");
-    brandInput = node("input", undefined, "dg-input dg-prod-brand-input");
-    brandInput.type = "search";
-    brandInput.maxLength = 100;
-    brandInput.autocomplete = "off";
-    brandInput.placeholder = "Начните вводить бренд или синоним…";
-    brandInput.setAttribute("aria-label", "Бренд");
-    brandInput.value = selectedBrandName;
-
-    const brandEditBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--icon-only");
-    brandEditBtn.type = "button";
-    brandEditBtn.title = "Редактировать выбранный бренд в 1С";
-    brandEditBtn.setAttribute("aria-label", "Редактировать бренд");
-    brandEditBtn.hidden = !selectedBrandId;
-    brandEditBtn.append(svgIcon(ICONS.pencil, "dg-btn__icon"));
-
-    const brandClearBtn = node("button", undefined, "dg-btn dg-btn--outline dg-btn--icon-only");
-    brandClearBtn.type = "button";
-    brandClearBtn.title = "Очистить бренд";
-    brandClearBtn.setAttribute("aria-label", "Очистить бренд");
-    brandClearBtn.hidden = !selectedBrandId;
-    brandClearBtn.append(svgIcon(ICONS.close, "dg-btn__icon"));
-
-    const brandDropdown = node("div", undefined, "dg-ctx-menu dg-prod-brand-dropdown");
-    brandDropdown.hidden = true;
-    const brandHint = node("p", "", "dg-prod-field-hint");
-
-    const closeBrandDropdown = () => { brandDropdown.hidden = true; };
-    const onDocDownBrand = (ev) => {
-      if (!brandDropdown.hidden && !brandDropdown.contains(ev.target) && ev.target !== brandInput) {
-        closeBrandDropdown();
-      }
-    };
-    document.addEventListener("pointerdown", onDocDownBrand, true);
-    registerCleanup(() => {
-      document.removeEventListener("pointerdown", onDocDownBrand, true);
-      clearTimeout(brandTimer);
-      brandAbort?.abort();
-      brandDropdown.remove();
-    });
-    document.body.append(brandDropdown);
-
-    const brandCreator = createInlineBrandCreator({
-      getSignal: () => page.controller.signal,
-      onCreated: (brand) => {
-        selectedBrandId = brand.id;
-        selectedBrandName = brand.name;
-        selectedBrandMeta = brand;
-        brandInput.value = brand.name;
-        brandEditBtn.hidden = false;
-        brandClearBtn.hidden = false;
-        brandEditor.close();
-        closeBrandDropdown();
-        syncNameWithBrand(brand.name);
-        brandHint.textContent = `Бренд «${brand.name}» создан и выбран.`;
-        syncDirtyState();
-      },
-    });
-    const brandEditor = createInlineBrandEditor({
-      getSignal: () => page.controller.signal,
-      onUpdated: ({ brand, previousName, updatedProductsCount }) => {
-        selectedBrandId = brand.id;
-        selectedBrandName = brand.name;
-        selectedBrandMeta = brand;
-        brandInput.value = brand.name;
-        brandEditBtn.hidden = false;
-        brandClearBtn.hidden = false;
-        syncNameWithBrand(brand.name);
-        applyBrandRenameToCard(card, brand, previousName);
-        if ((previousName && previousName !== brand.name) || updatedProductsCount > 0) {
-          page.dirtyList = true;
-        }
-        brandHint.textContent = updatedProductsCount > 0
-          ? `Бренд «${brand.name}» сохранён. Обновлено товаров: ${updatedProductsCount.toLocaleString("ru-RU")}.`
-          : `Бренд «${brand.name}» сохранён.`;
-        syncDirtyState();
-      },
-    });
-    registerCleanup(() => brandEditor.close());
-
-    brandEditBtn.addEventListener("click", () => {
-      if (!selectedBrandId) return;
-      brandCreator.reset();
-      closeBrandDropdown();
-      void brandEditor.open(selectedBrandMeta || { id: selectedBrandId, name: selectedBrandName });
-    });
-
-    brandClearBtn.addEventListener("click", () => {
-      selectedBrandId = null;
-      selectedBrandName = "";
-      selectedBrandMeta = null;
-      brandInput.value = "";
-      brandEditBtn.hidden = true;
-      brandClearBtn.hidden = true;
-      brandCreator.reset();
-      brandEditor.close();
-      closeBrandDropdown();
-      syncNameWithBrand("");
-      brandHint.textContent = "Бренд очищен.";
-      syncDirtyState();
-      brandInput.focus();
-    });
-
-    const paintBrandDropdown = (items) => {
-      brandDropdown.replaceChildren();
-      if (!items.length) {
-        const empty = node("div", "Бренды не найдены", "dg-prod-brand-dropdown__empty");
-        brandDropdown.append(empty);
-      } else {
-        const frag = document.createDocumentFragment();
-        for (const item of items) {
-          const btn = node("button", undefined, `dg-ctx-menu__item${item.id === selectedBrandId ? " is-current" : ""}`);
-          btn.type = "button";
-          btn.append(node("span", item.name, "dg-ctx-menu__label"));
-          if (item.synonyms) {
-            btn.append(node("span", item.synonyms, "dg-prod-brand-dropdown__syn"));
-          }
-          btn.addEventListener("pointerdown", (e) => e.preventDefault());
-          btn.addEventListener("click", () => {
-            selectedBrandId = item.id;
-            selectedBrandName = item.name;
-            selectedBrandMeta = item;
-            brandInput.value = item.name;
-            brandEditBtn.hidden = false;
-            brandClearBtn.hidden = false;
-            brandCreator.reset();
-            brandEditor.close();
-            closeBrandDropdown();
-            syncNameWithBrand(item.name);
-            brandHint.textContent = "";
-            syncDirtyState();
-          });
-          frag.append(btn);
-        }
-        brandDropdown.append(frag);
-      }
-      brandDropdown.hidden = false;
-      positionFloatingDropdown(brandDropdown, brandInput, { minWidth: 260, maxWidth: 420, preferredMaxHeight: 240 });
-    };
-
-    const searchBrands = async () => {
-      const q = brandInput.value.trim();
-      brandAbort?.abort();
-      const ctrl = new AbortController();
-      brandAbort = ctrl;
-      try {
-        const params = new URLSearchParams();
-        if (q) params.set("q", q);
-        const payload = await read(`/api/nomenclature/brands${params.size ? `?${params}` : ""}`,
-          AbortSignal.any([page.controller.signal, ctrl.signal]));
-        if (ctrl.signal.aborted) return;
-        const items = Array.isArray(payload?.items) ? payload.items : [];
-        paintBrandDropdown(items);
-        brandCreator.syncQuery(q, items);
-      } catch (err) {
-        if (ctrl.signal.aborted) return;
-        brandHint.textContent = err instanceof Error ? err.message : "Не удалось загрузить бренды.";
-      }
-    };
-
-    brandInput.addEventListener("input", () => {
-      clearTimeout(brandTimer);
-      const q = brandInput.value.trim();
-      if (!q || q !== selectedBrandName) {
-        selectedBrandId = null;
-        selectedBrandMeta = null;
-        brandEditBtn.hidden = true;
-        brandClearBtn.hidden = true;
-        brandEditor.close();
-      }
-      syncDirtyState();
-      brandTimer = setTimeout(() => void searchBrands(), q ? 220 : 0);
-    });
-    brandInput.addEventListener("focus", () => {
-      if (brandDropdown.hidden) void searchBrands();
-    });
-    brandInput.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeBrandDropdown();
-    });
-
-    brandLine.append(brandInput, brandEditBtn, brandClearBtn);
-    brandCtrlWrap.append(brandLine, brandHint, brandCreator.triggerButton, brandCreator.panel, brandEditor.panel);
-  } else {
-    brandCtrlWrap.append(node("div", card.brand || "—", "dg-prod-readonly-val"));
-  }
-  brandRow.append(brandCtrlWrap);
-  formGrid.append(brandRow);
-
-  // Row: Артикул + Ед. изм. хранения
-  const artUnitRow = node("div", undefined, "dg-prod-form-row");
-  const artLabel = node("label", "Артикул:", "dg-prod-label");
-  artLabel.htmlFor = "dg-prod-article-input";
-  const artUnitWrap = node("div", undefined, "dg-prod-art-unit-row");
-  let articleInput = null;
-  if (canEdit) {
-    articleInput = node("input", undefined, "dg-input dg-prod-article-input");
-    articleInput.id = "dg-prod-article-input";
-    articleInput.type = "text";
-    articleInput.maxLength = 50;
-    articleInput.autocomplete = "off";
-    articleInput.value = initial.article;
-    articleInput.addEventListener("input", () => syncDirtyState());
-    artUnitWrap.append(articleInput);
-  } else {
-    artUnitWrap.append(node("div", card.article || "—", "dg-prod-readonly-val dg-prod-tabular"));
-  }
-  const copyArtBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-btn--icon-only");
-  copyArtBtn.type = "button";
-  copyArtBtn.title = "Скопировать артикул";
-  copyArtBtn.setAttribute("aria-label", "Скопировать артикул");
-  copyArtBtn.append(svgIcon(ICONS.copy, "dg-btn__icon"));
-  copyArtBtn.addEventListener("click", () => {
-    const val = (articleInput ? articleInput.value : card.article || "").trim();
-    if (!val) return;
-    void copyText(val);
-    copyArtBtn.classList.add("is-copied");
-    setTimeout(() => copyArtBtn.classList.remove("is-copied"), 900);
-  });
-  const unitBadge = node("div", undefined, "dg-prod-unit-box");
-  unitBadge.append(
-    node("span", "Ед. изм.:", "dg-prod-label dg-prod-label--inline"),
-    node("span", card.unit || "шт", "dg-prod-readonly-pill"),
-  );
-  artUnitWrap.append(copyArtBtn, unitBadge);
-  artUnitRow.append(artLabel, artUnitWrap);
-  formGrid.append(artUnitRow);
+  formGrid.append(categoryField);
 
   // Optional checkbox: apply name to replacements (only if replacements exist and editable)
   let applyReplacementsInput = null;
@@ -1038,7 +945,7 @@ export function renderProductCardPc({
     formGrid.append(replNameRow);
   }
 
-  // --- Compact Spoiler: Доп. реквизиты (Наименование для печати, Описание, Флаги) ---
+  // 5. Compact Spoiler: Доп. реквизиты (Наименование для печати, Описание, Флаги)
   const extraDetails = node("details", undefined, "dg-doc-extra dg-prod-extra");
   const extraSummary = node("summary", undefined, "dg-doc-extra__summary");
   const extraSummaryText = node("span", "", "dg-doc-extra__summary-text");
@@ -1065,8 +972,8 @@ export function renderProductCardPc({
   };
 
   if (canEdit) {
-    const pNameField = node("div", undefined, "dg-prod-form-row");
-    const pNameLabel = node("label", "Для печати:", "dg-prod-label");
+    const pNameField = node("div", undefined, "dg-field");
+    const pNameLabel = node("label", "Наименование для печати", "dg-field__label");
     pNameLabel.htmlFor = "dg-prod-print-name";
     printNameInput = node("input", undefined, "dg-input");
     printNameInput.id = "dg-prod-print-name";
@@ -1079,10 +986,10 @@ export function renderProductCardPc({
     });
     pNameField.append(pNameLabel, printNameInput);
 
-    const descField = node("div", undefined, "dg-prod-form-row dg-prod-form-row--top");
-    const descLabel = node("label", "Описание:", "dg-prod-label");
+    const descField = node("div", undefined, "dg-field");
+    const descLabel = node("label", "Описание", "dg-field__label");
     descLabel.htmlFor = "dg-prod-description";
-    descriptionInput = node("textarea", undefined, "dg-input dg-prod-textarea");
+    descriptionInput = node("textarea", undefined, "dg-input dg-textarea dg-prod-textarea");
     descriptionInput.id = "dg-prod-description";
     descriptionInput.rows = 3;
     descriptionInput.maxLength = 4000;
@@ -1111,16 +1018,16 @@ export function renderProductCardPc({
     flagsRow.append(noFracLabel, invalidLabel);
     extraBody.append(pNameField, descField, flagsRow);
   } else {
-    const pNameRow = node("div", undefined, "dg-prod-form-row");
-    pNameRow.append(node("span", "Для печати:", "dg-prod-label"), node("div", initial.printName || "—", "dg-prod-readonly-val"));
-    const descRow = node("div", undefined, "dg-prod-form-row dg-prod-form-row--top");
-    descRow.append(node("span", "Описание:", "dg-prod-label"), node("div", initial.description || "—", "dg-prod-readonly-val dg-prod-readonly-val--pre"));
+    const pNameRow = node("div", undefined, "dg-field");
+    pNameRow.append(node("span", "Наименование для печати", "dg-field__label"), node("div", initial.printName || "—", "dg-prod-readonly-val"));
+    const descRow = node("div", undefined, "dg-field");
+    descRow.append(node("span", "Описание", "dg-field__label"), node("div", initial.description || "—", "dg-prod-readonly-val dg-prod-readonly-val--pre"));
     const flagsText = [
       initial.noFractionalQuantity ? "Запрет дробного количества" : "",
       initial.invalid ? "Недействительна" : "",
     ].filter(Boolean).join(" · ") || "Нет активных флагов";
-    const flagsRow = node("div", undefined, "dg-prod-form-row");
-    flagsRow.append(node("span", "Флаги:", "dg-prod-label"), node("div", flagsText, "dg-prod-readonly-val"));
+    const flagsRow = node("div", undefined, "dg-field");
+    flagsRow.append(node("span", "Флаги", "dg-field__label"), node("div", flagsText, "dg-prod-readonly-val"));
     extraBody.append(pNameRow, descRow, flagsRow);
   }
   updateExtraSummary();
@@ -1152,9 +1059,10 @@ export function renderProductCardPc({
   }
   syncOilVisibility();
 
-  // --- LEFT COLUMN: История продаж (1C green heading, inline period + 5 months) ---
+  // --- LEFT COLUMN: История продаж (KPI strip + monthly sparkbars + period drilldown) ---
   const salesBlock = node("section", undefined, "dg-prod-block dg-prod-sales-block");
-  salesBlock.append(node("h3", "История продаж", "dg-prod-heading"));
+  const salesHead = node("div", undefined, "dg-prod-block-head");
+  salesHead.append(node("h3", "История продаж", "dg-prod-heading"));
   const periodRow = node("div", undefined, "dg-prod-period-row");
   const periodFrom = node("input", undefined, "dg-input dg-prod-date-input");
   periodFrom.type = "date";
@@ -1164,7 +1072,7 @@ export function renderProductCardPc({
   periodTo.type = "date";
   periodTo.value = card.period?.to || "";
   periodTo.setAttribute("aria-label", "Период продаж по");
-  const openHistoryBtn = node("button", "История продаж", "dg-btn dg-btn--outline");
+  const openHistoryBtn = node("button", "История продаж", "dg-btn dg-btn--outline dg-btn--sm");
   openHistoryBtn.type = "button";
   openHistoryBtn.addEventListener("click", () => {
     if (periodFrom.value && periodTo.value && periodFrom.value <= periodTo.value) {
@@ -1173,91 +1081,36 @@ export function renderProductCardPc({
     showHistory(page, openHistoryBtn);
   });
   periodRow.append(
-    node("span", "С:", "dg-prod-label dg-prod-label--inline"),
     periodFrom,
-    node("span", "По:", "dg-prod-label dg-prod-label--inline"),
+    node("span", "–", "dg-prod-period-dash"),
     periodTo,
     openHistoryBtn,
   );
+  salesHead.append(periodRow);
   const salesContent = node("div", undefined, "dg-prod-sales-stats");
   const recommendationContent = node("div", undefined, "dg-prod-sales-rec");
-  salesBlock.append(periodRow, salesContent, recommendationContent);
+  salesBlock.append(salesHead, salesContent, recommendationContent);
   leftCol.append(salesBlock);
 
   // ==========================================================================
-  // RIGHT COLUMN — Фото + Остатки, Цены (все виды), OEM-артикулы
+  // RIGHT COLUMN — Commercial Snapshot: Цены (Клиентская + Закупочная + Все цены)
+  //                + Фото (ONLY when image exists!) + Остатки (no self-duplicate!)
+  //                + OEM-артикулы (hidden when empty!)
   // ==========================================================================
-  const mediaStockRow = node("div", undefined, "dg-prod-media-stock");
 
-  const photoBox = node("div", undefined, "dg-prod-photo-box");
-  const paintPhoto = (imageSrc) => {
-    photoBox.replaceChildren();
-    if (imageSrc) {
-      const btn = node("button", undefined, "dg-prod-photo-btn");
-      btn.type = "button";
-      btn.title = "Открыть изображение крупнее";
-      const img = node("img", undefined, "dg-prod-photo-img product-card-image");
-      img.src = imageSrc;
-      img.alt = card.name || "";
-      img.decoding = "async";
-      img.addEventListener("error", () => paintPhoto(null), { once: true });
-      btn.append(img);
-      btn.addEventListener("click", () => openImageLightbox(imageSrc, card.name));
-      photoBox.append(btn);
-    } else {
-      const placeholder = node("div", undefined, "dg-prod-photo-empty");
-      placeholder.append(node("span", "Нет изображения", "dg-prod-photo-empty__text"));
-      if (canGooglePhoto) {
-        const gLink = node("a", "Найти в Google", "dg-prod-photo-empty__link");
-        gLink.href = googleImageSearchUrl({ article: card.article, brand: card.brand || "" });
-        gLink.target = "_blank";
-        gLink.rel = "noopener noreferrer";
-        placeholder.append(gLink);
-      }
-      photoBox.append(placeholder);
-    }
-  };
-  paintPhoto(card.image);
-
-  const stockBlock = node("section", undefined, "dg-prod-block dg-prod-stock-block");
-  stockBlock.append(node("h3", "Остатки", "dg-prod-heading"));
-  const stockTotalEl = node("p", "", "dg-prod-stock-total product-card-stock-total");
-  const stockGroupsEl = node("div", undefined, "stock-detail-groups");
-  stockGroupsEl.id = "product-card-stock";
-  const incomingContent = node("div", undefined, "dg-prod-incoming");
-
-  const renderRelatedProduct = (row) => {
-    const url = row.currentProduct ? page.url : page.related(row);
-    return url ? productCardButton(row, url) : row.name;
-  };
-  const paintStock = (total, details) => {
-    if (total > 0) {
-      stockTotalEl.textContent = unitFmt(total);
-      stockTotalEl.classList.remove("is-empty");
-    } else {
-      stockTotalEl.textContent = "Нет остатков";
-      stockTotalEl.classList.add("is-empty");
-    }
-    renderStockGroups(stockGroupsEl, { name: card.name, article: card.article, currentProduct: true }, details, renderRelatedProduct);
-  };
-  paintStock(card.stock, card.stockDetails);
-  stockBlock.append(stockTotalEl, stockGroupsEl, incomingContent);
-
-  mediaStockRow.append(photoBox, stockBlock);
-  rightCol.append(mediaStockRow);
-
-  // --- RIGHT COLUMN: Цены (все актуальные виды цен с цветными точками) ---
-  const pricesBlock = node("section", undefined, "dg-prod-block dg-prod-prices-block");
+  // --- RIGHT COLUMN 1: Цены (Клиентская цена + Закупочная цена + раскрывашка «Все цены») ---
+  const pricesBlock = node("section", undefined, "dg-prod-summary-card dg-prod-prices-block");
   const pricesHead = node("div", undefined, "dg-prod-block-head");
   pricesHead.append(node("h3", "Цены", "dg-prod-heading"));
   const pricesHeadActions = node("div", undefined, "dg-prod-block-head__actions");
-  const priceSelection = cardPriceSelection(card, page.url);
+
+  let allPricesExpanded = false;
   let purchasePriceEditing = false;
   let purchasePriceSaving = false;
 
   const purchasePriceForm = node("form", undefined, "dg-prod-purchase-price-form");
   purchasePriceForm.hidden = true;
-  const purchasePriceLabel = node("label", "Закупочная цена", "dg-prod-purchase-price-form__label");
+  const purchasePriceLabel = node("label", "Новая закупочная цена", "dg-prod-purchase-price-form__label");
   const purchasePriceInput = node("input", undefined, "dg-input dg-prod-purchase-price-form__input");
   const purchasePriceInputId = `dg-prod-purchase-price-${productId}`;
   purchasePriceLabel.htmlFor = purchasePriceInputId;
@@ -1378,99 +1231,221 @@ export function renderProductCardPc({
     }
   });
 
-  if (canEditPurchasePrice) {
-    const editPurchaseBtn = node("button", "Изменить закуп.", "dg-btn dg-btn--ghost dg-btn--sm dg-prod-purchase-price-btn");
-    editPurchaseBtn.type = "button";
-    editPurchaseBtn.title = "Изменить закупочную цену (создаст документ «Установка цен номенклатуры»)";
-    editPurchaseBtn.addEventListener("click", () => {
-      if (purchasePriceEditing) closePurchasePriceEditor();
-      else openPurchasePriceEditor();
-    });
-    pricesHeadActions.append(editPurchaseBtn);
-  }
-
-  const hasNonPrimaryPrices = (card.prices || []).some((p) => !p.primary);
-  if (hasNonPrimaryPrices) {
-    const allPricesBtn = node("button", "По характеристикам", "dg-btn dg-btn--ghost dg-btn--sm");
-    allPricesBtn.type = "button";
-    allPricesBtn.addEventListener("click", () => showAllPrices(page, card, allPricesBtn));
-    pricesHeadActions.append(allPricesBtn);
-  }
-  if (priceSelection.types.size) {
-    const settingsBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-btn--icon-only product-card-price-settings");
-    settingsBtn.type = "button";
-    settingsBtn.title = "Настроить 3 основные цены (сверху списка)";
-    settingsBtn.setAttribute("aria-label", "Настройки цен");
-    settingsBtn.append(svgIcon(ICONS.wrench, "dg-btn__icon"));
-    settingsBtn.addEventListener("click", () => openPriceSettingsModal(priceSelection, paintPrices));
-    pricesHeadActions.append(settingsBtn);
-  }
-  pricesHead.append(pricesHeadActions);
-  const pricesListEl = node("div", undefined, "dg-prod-prices-list");
-
-  const paintPrices = () => {
-    pricesListEl.replaceChildren();
-    const currentSelection = cardPriceSelection(card, page.url);
-    const pinnedRows = currentSelection.rows().filter((r) => r && r.name);
-    const pinnedKeys = new Set(pinnedRows.map((r) => r.typeId ?? r.name));
-    const otherPrimary = [];
-    const seenOther = new Set();
-    for (const row of card.prices || []) {
-      if (!row.primary) continue;
-      const key = row.typeId ?? row.name;
-      if (pinnedKeys.has(key) || seenOther.has(key)) continue;
-      seenOther.add(key);
-      otherPrimary.push(row);
-    }
-    const allOrdered = [
-      ...pinnedRows.map((r) => ({ row: r, pinned: true })),
-      ...otherPrimary.map((r) => ({ row: r, pinned: false })),
-    ];
-    if (!allOrdered.length) {
-      pricesListEl.append(node("p", "Цены не заданы", "dg-prod-muted"));
+  const allPricesToggleBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-btn--sm dg-prod-all-prices-toggle");
+  allPricesToggleBtn.type = "button";
+  allPricesToggleBtn.setAttribute("aria-expanded", "false");
+  const allPricesToggleLabel = node("span", "Все цены");
+  allPricesToggleBtn.append(allPricesToggleLabel, svgIcon(["M4 6l4 4 4-4"], "dg-btn__icon dg-prod-caret-icon"));
+  let lastResolvedPrices = null;
+  const paintAllPricesDrawer = () => {
+    allPricesDrawer.replaceChildren();
+    if (!allPricesExpanded || !lastResolvedPrices?.allRows?.length) {
+      allPricesDrawer.hidden = true;
       return;
     }
-    const purchaseRowRef = findPurchasePriceRow(card);
-    const frag = document.createDocumentFragment();
-    allOrdered.forEach(({ row, pinned }, idx) => {
-      const isPurchaseRow = canEditPurchasePrice && (row === purchaseRowRef
-        || (purchaseRowRef && row.typeId && row.typeId === purchaseRowRef.typeId)
-        || (!purchaseRowRef && /закупоч/i.test(String(row.name ?? ""))));
-      const line = node("div", undefined, `dg-prod-price-row${pinned ? " is-pinned" : ""}${isPurchaseRow ? " is-editable" : ""}`);
-      const nameWrap = node("span", undefined, "dg-prod-price-row__name");
-      const dot = node("span", undefined, "dg-prod-price-dot");
-      dot.style.backgroundColor = priceDotColor(row.name, idx);
-      nameWrap.append(dot, node("span", row.name));
-      const valWrap = node("span", undefined, "dg-prod-price-row__right");
-      const valEl = node("span", formatPriceNumber(row), "dg-prod-price-row__val");
-      if (row.amount != null && row.currency && row.currency !== "RUB" && row.currency !== "XXX") {
-        valEl.textContent = `${formatPriceNumber(row)} ${row.currency}`;
+    const list = node("div", undefined, "dg-prod-all-prices-list");
+    const clientKey = lastResolvedPrices.clientRow ? (lastResolvedPrices.clientRow.typeId ?? lastResolvedPrices.clientRow.name) : null;
+    const purchaseKey = lastResolvedPrices.purchaseRow ? (lastResolvedPrices.purchaseRow.typeId ?? lastResolvedPrices.purchaseRow.name) : null;
+    for (const row of lastResolvedPrices.allRows) {
+      const key = row.typeId ?? row.name;
+      const isClient = Boolean(row.primary && clientKey && key === clientKey);
+      const isPurchase = Boolean(row.primary && purchaseKey && key === purchaseKey);
+      const tr = node("div", undefined, `dg-prod-all-price-row${isClient ? " is-client" : ""}${isPurchase ? " is-purchase" : ""}`);
+      const nameCol = node("div", undefined, "dg-prod-all-price-row__name");
+      nameCol.append(node("span", row.name || "—"));
+      if (row.characteristic) {
+        nameCol.append(node("span", row.characteristic, "dg-prod-all-price-row__char"));
       }
-      valWrap.append(valEl);
-      if (isPurchaseRow) {
-        const inlineBtn = node("button", undefined, "dg-prod-price-edit-icon");
-        inlineBtn.type = "button";
-        inlineBtn.title = "Изменить закупочную цену";
-        inlineBtn.setAttribute("aria-label", "Изменить закупочную цену");
-        inlineBtn.append(svgIcon(ICONS.pencil, "dg-btn__icon"));
-        inlineBtn.addEventListener("click", (event) => {
-          event.stopPropagation();
-          openPurchasePriceEditor();
+      if (isClient) {
+        nameCol.append(node("span", "Клиентская", "dg-prod-all-price-tag"));
+      }
+      const valCol = node("span", formatMoneyValue(row), "dg-prod-all-price-row__val");
+      tr.append(nameCol, valCol);
+      list.append(tr);
+    }
+    allPricesDrawer.append(list);
+    allPricesDrawer.hidden = false;
+  };
+
+  allPricesToggleBtn.addEventListener("click", () => {
+    allPricesExpanded = !allPricesExpanded;
+    allPricesToggleBtn.setAttribute("aria-expanded", String(allPricesExpanded));
+    allPricesToggleBtn.classList.toggle("is-active", allPricesExpanded);
+    paintAllPricesDrawer();
+  });
+  pricesHeadActions.append(allPricesToggleBtn);
+
+  const canConfigurePrice = canConfigureGlobalClientPrice();
+  const priceSettingsBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-btn--icon-only dg-btn--sm product-card-price-settings");
+  priceSettingsBtn.type = "button";
+  priceSettingsBtn.title = "Выбрать вид клиентской цены (общая настройка для всех)";
+  priceSettingsBtn.setAttribute("aria-label", "Настройки клиентской цены");
+  priceSettingsBtn.append(svgIcon(ICONS.wrench, "dg-btn__icon"));
+  priceSettingsBtn.addEventListener("click", () => openClientPriceSettingsModal(card, paintPrices));
+  pricesHeadActions.append(priceSettingsBtn);
+  pricesHead.append(pricesHeadActions);
+
+  const pricesHeroEl = node("div", undefined, "dg-prod-price-hero");
+  const allPricesDrawer = node("div", undefined, "dg-prod-all-prices-drawer");
+  allPricesDrawer.setAttribute("role", "region");
+  allPricesDrawer.setAttribute("aria-label", "Все цены");
+  allPricesDrawer.hidden = true;
+
+  const paintPrices = () => {
+    const resolved = resolveCardPrices(card, getCachedProductCardPricePref());
+    lastResolvedPrices = resolved;
+    pricesHeroEl.replaceChildren();
+    allPricesDrawer.replaceChildren();
+
+    const totalCount = resolved.allRows.length;
+    allPricesToggleBtn.hidden = totalCount === 0;
+    allPricesToggleLabel.textContent = totalCount > 0 ? `Все цены (${totalCount})` : "Все цены";
+    priceSettingsBtn.hidden = !canConfigurePrice || resolved.priceTypes.length === 0;
+
+    if (!resolved.clientRow && !resolved.purchaseRow) {
+      pricesHeroEl.append(node("p", "Цены не заданы", "dg-prod-muted"));
+      allPricesDrawer.hidden = true;
+      return;
+    }
+
+    // 1. Primary Hero: Клиентская цена
+    if (resolved.clientRow) {
+      const clientSlot = node("div", undefined, "dg-prod-price-slot dg-prod-price-slot--client");
+      const topLine = node("div", undefined, "dg-prod-price-slot__head");
+      topLine.append(node("span", "Клиентская цена", "dg-prod-price-slot__label"));
+      if (resolved.markupPercent !== null && Number.isFinite(resolved.markupPercent)) {
+        const sign = resolved.markupPercent > 0 ? "+" : "";
+        const mChip = node("span", `${sign}${resolved.markupPercent}%`, "dg-prod-markup-chip");
+        mChip.title = "Наценка относительно закупочной цены";
+        topLine.append(mChip);
+      }
+      const valEl = node("div", formatMoneyValue(resolved.clientRow), "dg-prod-price-slot__value dg-prod-price-slot__value--hero");
+      const subEl = node("div", resolved.clientRow.name || "", "dg-prod-price-slot__sub");
+      clientSlot.append(topLine, valEl, subEl);
+      pricesHeroEl.append(clientSlot);
+    }
+
+    // 2. Secondary: Закупочная цена (with inline edit pencil for admins)
+    if (resolved.purchaseRow) {
+      const purchaseSlot = node("div", undefined, `dg-prod-price-slot dg-prod-price-slot--purchase${canEditPurchasePrice ? " is-editable" : ""}`);
+      const topLine = node("div", undefined, "dg-prod-price-slot__head");
+      topLine.append(node("span", "Закупочная цена", "dg-prod-price-slot__label"));
+      if (canEditPurchasePrice) {
+        const editBtn = node("button", undefined, "dg-prod-price-edit-icon dg-prod-purchase-price-btn");
+        editBtn.type = "button";
+        editBtn.title = "Изменить закупочную цену (создаст документ «Установка цен»)";
+        editBtn.setAttribute("aria-label", "Изменить закупочную цену");
+        editBtn.append(svgIcon(ICONS.pencil, "dg-btn__icon"));
+        editBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (purchasePriceEditing) closePurchasePriceEditor();
+          else openPurchasePriceEditor();
         });
-        valWrap.append(inlineBtn);
-        line.title = "Нажмите, чтобы изменить закупочную цену";
-        line.addEventListener("click", () => openPurchasePriceEditor());
+        topLine.append(editBtn);
+        purchaseSlot.title = "Нажмите, чтобы изменить закупочную цену";
+        purchaseSlot.addEventListener("click", () => {
+          if (purchasePriceEditing) closePurchasePriceEditor();
+          else openPurchasePriceEditor();
+        });
       }
-      line.append(nameWrap, valWrap);
-      frag.append(line);
-    });
-    pricesListEl.append(frag);
+      const valEl = node("div", formatMoneyValue(resolved.purchaseRow), "dg-prod-price-slot__value");
+      purchaseSlot.append(topLine, valEl);
+      pricesHeroEl.append(purchaseSlot);
+    }
+
+    // 3. Lazy-render "Все цены" list ONLY when user expands the drawer (0 hidden DOM nodes initially)
+    paintAllPricesDrawer();
   };
   paintPrices();
-  pricesBlock.append(pricesHead, purchasePriceForm, pricesListEl);
+
+  // Fetch global client price preference once per session if not cached yet, and react to admin updates
+  if (!getCachedProductCardPricePref()) {
+    void loadProductCardPricePref({ signal: page.controller.signal }).then(() => {
+      if (!page.controller.signal.aborted) paintPrices();
+    });
+  }
+  const onGlobalPricePrefChanged = () => {
+    if (!page.controller.signal.aborted) paintPrices();
+  };
+  document.addEventListener("aggregator-product-card-price-pref-changed", onGlobalPricePrefChanged);
+  registerCleanup(() => document.removeEventListener("aggregator-product-card-price-pref-changed", onGlobalPricePrefChanged));
+
+  pricesBlock.append(pricesHead, pricesHeroEl, purchasePriceForm, allPricesDrawer);
   rightCol.append(pricesBlock);
 
-  // --- RIGHT COLUMN: OEM-артикулы (UI Kit DataGrid + поиск) ---
+  // --- RIGHT COLUMN 2: Фото (HIDDEN when absent!) + Остатки (clean, no self-duplicate!) ---
+  const mediaStockRow = node("div", undefined, "dg-prod-media-stock");
+
+  const photoBox = node("div", undefined, "dg-prod-photo-box");
+  photoBox.hidden = true;
+  const paintPhoto = (imageSrc) => {
+    photoBox.replaceChildren();
+    if (imageSrc) {
+      const btn = node("button", undefined, "dg-prod-photo-btn");
+      btn.type = "button";
+      btn.title = "Открыть изображение крупнее";
+      const img = node("img", undefined, "dg-prod-photo-img product-card-image");
+      img.src = imageSrc;
+      img.alt = card.name || "";
+      img.decoding = "async";
+      img.addEventListener("error", () => paintPhoto(null), { once: true });
+      btn.append(img);
+      btn.addEventListener("click", () => openImageLightbox(imageSrc, card.name));
+      photoBox.append(btn);
+      photoBox.hidden = false;
+      mediaStockRow.classList.add("has-photo");
+    } else {
+      photoBox.hidden = true;
+      mediaStockRow.classList.remove("has-photo");
+    }
+  };
+  paintPhoto(card.image);
+
+  const stockBlock = node("section", undefined, "dg-prod-summary-card dg-prod-stock-block");
+  stockBlock.append(node("h3", "Остатки", "dg-prod-heading"));
+  const stockBodyEl = node("div", undefined, "dg-prod-stock-body");
+  stockBodyEl.id = "product-card-stock";
+
+  let latestIncoming = card.incoming ?? null;
+  let latestSalesDetails = { monthlySales: card.monthlySales, average: card.average };
+  let latestRecommendation = card.recommendation ?? 0;
+
+  let incomingUrl;
+  const productUrl = new URL(page.url, location.origin);
+  if (page.url.startsWith("/api/nomenclature/")) incomingUrl = "/api/nomenclature/incoming";
+  else if (card.incomingProof) {
+    productUrl.pathname = productUrl.pathname.replace(/\/products\/[^/]+$/, "/incoming");
+    productUrl.searchParams.set("grant", card.incomingProof);
+    incomingUrl = productUrl.pathname + productUrl.search;
+  }
+  const productRef = { id: productId, name: card.name };
+
+  const renderRelatedProduct = (row) => {
+    const url = row.currentProduct ? page.url : page.related(row);
+    return url ? productCardButton(row, url) : row.name;
+  };
+  const paintStock = (total, details, incomingData = latestIncoming) => {
+    renderCardStockBody({
+      container: stockBodyEl,
+      total,
+      details,
+      unit: card.unit || "",
+      incoming: incomingData,
+      incomingUrl,
+      incomingPopover,
+      productRef,
+      pageUrl: page.url,
+      relatedUrl: page.related,
+      renderReplacementLink: renderRelatedProduct,
+    });
+  };
+  paintStock(card.stock, card.stockDetails, latestIncoming);
+  stockBlock.append(stockBodyEl);
+
+  mediaStockRow.append(photoBox, stockBlock);
+  rightCol.append(mediaStockRow);
+
+  // --- RIGHT COLUMN 3: OEM-артикулы (HIDDEN completely when empty!) ---
   const oemBlock = node("section", undefined, "dg-prod-block dg-prod-oem-block");
   const oemHead = node("div", undefined, "dg-prod-block-head");
   const oemTitleWrap = node("div", undefined, "dg-prod-heading-wrap");
@@ -1498,10 +1473,8 @@ export function renderProductCardPc({
   const oemHost = node("div", undefined, "dg-prod-mini-grid-host");
   let oemGrid = null;
   const paintOemRows = () => {
-    if (!oemRowsAll.length) {
-      oemHost.replaceChildren(node("p", "OEM-артикулы не указаны", "dg-prod-muted"));
-      return;
-    }
+    oemBlock.hidden = oemRowsAll.length === 0;
+    if (!oemRowsAll.length) return;
     if (!oemGrid) {
       oemGrid = createDataGridTable("product-oem", OEM_COLS_DEF, "dg-prod-subgrid", {
         onSort: (key, dir) => { oemSortKey = key; oemSortDir = dir; paintOemRows(); },
@@ -1554,9 +1527,9 @@ export function renderProductCardPc({
   mainBody.append(mainGrid);
 
   // ==========================================================================
-  // BOTTOM FULL-WIDTH SECTION 1: Применяемость (UI Kit DataGrid + поиск)
+  // BOTTOM FULL-WIDTH SECTION 1: Применяемость (HIDDEN completely when empty!)
   // ==========================================================================
-  const appBlock = node("section", undefined, "dg-prod-full-section");
+  const appBlock = node("section", undefined, "dg-prod-full-section dg-prod-applicability-section");
   const appHead = node("div", undefined, "dg-prod-block-head");
   const appTitleWrap = node("div", undefined, "dg-prod-heading-wrap");
   appTitleWrap.append(node("h3", "Применяемость", "dg-prod-heading"));
@@ -1581,10 +1554,8 @@ export function renderProductCardPc({
   const appHost = node("div", undefined, "dg-prod-grid-host");
   let appGrid = null;
   const paintAppRows = () => {
-    if (!appRowsAll.length) {
-      appHost.replaceChildren(node("p", "Применяемость не указана", "dg-prod-muted"));
-      return;
-    }
+    appBlock.hidden = appRowsAll.length === 0;
+    if (!appRowsAll.length) return;
     if (!appGrid) {
       appGrid = createDataGridTable("product-applicability", APPLICABILITY_COLS_DEF, "dg-prod-subgrid", {
         onSort: (key, dir) => { appSortKey = key; appSortDir = dir; paintAppRows(); },
@@ -1941,11 +1912,12 @@ export function renderProductCardPc({
   const replHost = node("div", undefined, "dg-prod-grid-host product-card-replacements-list");
   let replGrid = null;
   const paintReplTable = () => {
+    replBlock.hidden = replRows.length === 0 && !replSectionForcedOpen;
     replCountBadge.textContent = replRows.length ? String(replRows.length) : "";
     replCountBadge.hidden = !replRows.length;
     if (!replRows.length) {
       replHost.replaceChildren(node("p",
-        canManageReplacements ? "Взаимозаменяемых товаров пока нет. Нажмите «Добавить», чтобы связать позиции в обе стороны." : "Нет взаимозаменяемых товаров",
+        canManageReplacements ? "Взаимозаменяемых товаров пока нет. Введите название или артикул выше, чтобы связать позиции в обе стороны." : "Нет взаимозаменяемых товаров",
         "dg-prod-muted"));
       replGrid = null;
       paintReplPicker();
@@ -2018,6 +1990,17 @@ export function renderProductCardPc({
     replGrid.tbody.replaceChildren(frag);
     paintReplPicker();
   };
+  revealReplacementsPicker = () => {
+    if (!canManageReplacements) return;
+    replSectionForcedOpen = true;
+    replBlock.hidden = false;
+    if (replPicker.hidden && replToggleBtn) {
+      replToggleBtn.click();
+    } else {
+      replPickerInput?.focus();
+    }
+    replBlock.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
   paintReplTable();
   replBlock.append(replHead, replFeedback, replPicker, replHost);
   mainBody.append(replBlock);
@@ -2050,15 +2033,15 @@ export function renderProductCardPc({
   };
 
   const applyAutoCategoryByName = () => {
-    if (!canEdit || !activeCategoryRules.length || !nameInput || !categorySelectCtrl) return;
+    if (!canEdit || !activeCategoryRules.length || !nameInput || !categoryComboCtrl) return;
     const matched = matchCategoryByName(nameInput.value, activeCategoryRules);
     if (!matched || !matched.categoryId) return;
     if (selectedCategoryId === matched.categoryId) return;
     const exists = loadedCategories.some((c) => c.id === matched.categoryId);
     if (!exists && loadedCategories.length) return;
     selectedCategoryId = matched.categoryId;
-    categorySelectCtrl.setValue(matched.categoryId);
     const label = loadedCategories.find((c) => c.id === matched.categoryId)?.name || matched.categoryName || "";
+    categoryComboCtrl.setValue(matched.categoryId, label);
     autoChangedCategoryId = matched.categoryId;
     autoChangedCategoryName = label;
     categoryHint.textContent = `Категория подобрана автоматически: «${label}».`;
@@ -2076,7 +2059,7 @@ export function renderProductCardPc({
     const description = descriptionInput ? descriptionInput.value.trim() : initial.description;
     const noFractionalQuantity = Boolean(noFracInput?.checked);
     const invalidFlag = Boolean(invalidInput?.checked);
-    const extraChanged = printName !== initial.printName
+    const extraChanged = (!printNameLinkedToName && printName !== initial.printName)
       || description !== initial.description
       || noFractionalQuantity !== initial.noFractionalQuantity
       || invalidFlag !== initial.invalid;
@@ -2197,6 +2180,11 @@ export function renderProductCardPc({
       brandInput.focus();
       return;
     }
+    if (categoryComboCtrl && categoryComboCtrl.getInputValue().trim() && !selectedCategoryId) {
+      showMainBanner("Выберите категорию из списка или очистите поле категории.", "error");
+      categoryComboCtrl.input.focus();
+      return;
+    }
     if (autoChangedCategoryId && selectedCategoryId === autoChangedCategoryId) {
       pendingCloseAfterSave = closeAfter;
       autoConfirmText.textContent = `Автоматически была изменена категория на «${autoChangedCategoryName}». Вы согласны с этим?`;
@@ -2214,19 +2202,20 @@ export function renderProductCardPc({
   });
   autoConfirmNo.addEventListener("click", () => {
     autoConfirmBox.hidden = true;
-    categorySelectCtrl?.trigger?.focus();
+    categoryComboCtrl?.input?.focus();
   });
 
   // Load categories and category rules lazily in background when editable
-  if (canEdit && categorySelectCtrl) {
+  if (canEdit && categoryComboCtrl) {
     void loadCategories(page.controller.signal).then((items) => {
       if (page.controller.signal.aborted) return;
       loadedCategories = items;
-      const opts = [{ value: "", label: "Не указана" }, ...items.map((c) => ({ value: c.id, label: c.name }))];
+      const opts = items.map((c) => ({ id: c.id, name: c.name }));
       if (selectedCategoryId && !items.some((c) => c.id === selectedCategoryId) && card.category) {
-        opts.push({ value: selectedCategoryId, label: card.category });
+        opts.push({ id: selectedCategoryId, name: card.category });
       }
-      categorySelectCtrl.setOptions(opts, selectedCategoryId);
+      const currentName = opts.find((c) => c.id === selectedCategoryId)?.name || card.category || "";
+      categoryComboCtrl.setOptions(opts, selectedCategoryId, currentName);
       syncOilVisibility();
     }).catch(() => { /* optional */ });
     void loadCategoryRules(page.controller.signal).then((rules) => {
@@ -2235,68 +2224,27 @@ export function renderProductCardPc({
     }).catch(() => { /* optional */ });
   }
 
-  // Hook progressive details / sales / photo / incoming painting onto page
-  let incomingUrl;
-  const productUrl = new URL(page.url, location.origin);
-  if (page.url.startsWith("/api/nomenclature/")) incomingUrl = "/api/nomenclature/incoming";
-  else if (card.incomingProof) {
-    productUrl.pathname = productUrl.pathname.replace(/\/products\/[^/]+$/, "/incoming");
-    productUrl.searchParams.set("grant", card.incomingProof);
-    incomingUrl = productUrl.pathname + productUrl.search;
-  }
-  const productRef = { id: productId, name: card.name };
+  const paintSalesViz = () => {
+    renderSalesHistoryViz({
+      container: salesContent,
+      monthlySales: latestSalesDetails.monthlySales,
+      average: latestSalesDetails.average,
+      stock: card.stock,
+      unit: card.unit || "",
+      recommendation: latestRecommendation,
+    });
+  };
 
   page.paintDetails = (details) => {
-    incomingContent.replaceChildren();
-    const incoming = Object.entries(details.incoming ?? {}).filter(([, val]) => val > 0);
-    if (incoming.length) {
-      const dl = node("dl", undefined, "dg-prod-kv-list");
-      for (const [side, value] of incoming) {
-        const row = node("div", undefined, "dg-prod-kv-row");
-        const label = side === "original" ? "К поступлению · оригинал" : "К поступлению · замены";
-        row.append(node("dt", label));
-        const dd = node("dd");
-        if (!incomingUrl) {
-          dd.textContent = unitFmt(value);
-        } else {
-          const trig = node("button", unitFmt(value), "nomenclature-incoming-button");
-          trig.type = "button";
-          trig.dataset.incomingSide = side;
-          trig.setAttribute("aria-haspopup", "dialog");
-          trig.setAttribute("aria-controls", incomingPopover.id);
-          trig.setAttribute("aria-expanded", "false");
-          trig.addEventListener("click", (ev) =>
-            incomingPopover.open(trig, productRef, ev, incomingUrl, (r) => r.id === productRef.id ? page.url : page.related(r)));
-          dd.append(trig);
-        }
-        row.append(dd);
-        dl.append(row);
-      }
-      incomingContent.append(dl);
+    if (details.incoming !== undefined) {
+      latestIncoming = details.incoming;
+      paintStock(card.stock, card.stockDetails, latestIncoming);
     }
-
-    salesContent.replaceChildren();
-    if (details.monthlySales?.length) {
-      const dl = node("dl", undefined, "dg-prod-kv-list dg-prod-months-list");
-      for (const m of details.monthlySales) {
-        const raw = monthFmt.format(new Date(`${m.month}-01T00:00:00Z`));
-        const label = raw.charAt(0).toLocaleUpperCase("ru-RU") + raw.slice(1);
-        const row = node("div", undefined, "dg-prod-kv-row");
-        row.append(node("dt", `${label}:`), node("dd", unitFmt(m.quantity), "dg-prod-tabular"));
-        dl.append(row);
-      }
-      if (details.average !== null && details.average !== undefined) {
-        const avgRow = node("div", undefined, "dg-prod-kv-row dg-prod-kv-row--avg");
-        avgRow.append(
-          node("dt", "В среднем за месяц:"),
-          node("dd", unitFmt(Math.sign(details.average) * Math.ceil(Math.abs(details.average))), "dg-prod-tabular"),
-        );
-        dl.append(avgRow);
-      }
-      salesContent.append(dl);
-    } else if (details.monthlySales && !details.monthlySales.length) {
-      salesContent.append(node("p", "Продаж и движений нет", "dg-prod-muted"));
-    }
+    latestSalesDetails = {
+      monthlySales: details.monthlySales,
+      average: details.average,
+    };
+    paintSalesViz();
 
     if (details.image !== undefined) {
       paintPhoto(details.image);
@@ -2305,15 +2253,9 @@ export function renderProductCardPc({
   page.detailsStatus = salesContent;
   page.recommendationStatus = recommendationContent;
   page.paintRecommendation = (recAmount) => {
+    latestRecommendation = Number(recAmount) || 0;
     recommendationContent.replaceChildren();
-    if (recAmount > 0) {
-      const pill = node("div", undefined, "dg-prod-rec-pill");
-      pill.append(
-        node("span", "Рекомендованная закупка:"),
-        node("strong", unitFmt(recAmount), "dg-prod-tabular"),
-      );
-      recommendationContent.append(pill);
-    }
+    paintSalesViz();
   };
   page.paintDetails(card);
   page.paintRecommendation(card.recommendation);

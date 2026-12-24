@@ -13,7 +13,7 @@
 
 - **Общий JS-модуль:** [`src/frontend/mobile-ui-kit.js`](../src/frontend/mobile-ui-kit.js)
 - **Общая дизайн-система (`--mt-*`, `.mt-*`):** [`src/frontend/mobile-ui-kit.css`](../src/frontend/mobile-ui-kit.css) (подключена глобально в `src/frontend/index.html` сразу после `documents.css`)
-- **Эталонное применение:** карточка заказ-наряда ([`src/frontend/repair-order-view.js`](../src/frontend/repair-order-view.js), [`src/frontend/repair-order-editor.js`](../src/frontend/repair-order-editor.js), [`src/frontend/repair-order.css`](../src/frontend/repair-order.css))
+- **Эталонное применение:** карточка заказ-наряда ([`src/frontend/repair-order-view.js`](../src/frontend/repair-order-view.js), [`src/frontend/repair-order-editor.js`](../src/frontend/repair-order-editor.js), [`src/frontend/repair-order.css`](../src/frontend/repair-order.css)) и карточка номенклатуры ([`src/frontend/product-card.js`](../src/frontend/product-card.js), [`src/frontend/product-card-shared.js`](../src/frontend/product-card-shared.js), [`src/frontend/product-card.css`](../src/frontend/product-card.css))
 
 Если пользователь указал на баг или неудобство на телефоне или планшете (например, обрезанные иконки действий, слишком широкие колонки флагов, пропавший столбец продавца, несоответствие цвета теме, мелкие тач-кнопки), исправление выносится в общий `mobile-ui-kit.css` / `mobile-ui-kit.js` и фиксируется в этом стандарте.
 
@@ -46,7 +46,7 @@
 | Шапка реквизитов (факты документа) | — | `.mt-facts`, `.mt-facts__item`, `.mt-facts__label`, `.mt-facts__value` |
 | Панель сохранения черновиков / правок | `createMobileSaveBar({ summary, note, submitLabel, cancelLabel, onSubmit, onCancel })` | `.mt-save-bar`, `.mt-save-bar__row`, `.mt-save-bar__actions` |
 | Инлайн-подтверждение действия (без `window.confirm`) | `createMobileConfirmBar({ text, confirmLabel, cancelLabel, danger, onConfirm, onCancel })` | `.mt-confirm`, `.mt-confirm__text`, `.mt-confirm__actions` |
-| Поля ввода, списки, уведомления | — | `.mt-input`, `.mt-select`, `.mt-feedback` (`--ok`, `--error`, `--warn`), `.mt-card`, `.mt-card-list` |
+| Поля ввода, вводимые комбобоксы, раскрывашки, списки, уведомления | `createMobileSearchableCombobox(...)`, `createMobilePickerCreateAction(...)`, `createMobileDisclosure(...)` | `.mt-field`, `.mt-field__label`, `.mt-input`, `.mt-textarea`, `.mt-select`, `.mt-combo`, `.mt-picker-dropdown`, `.mt-picker-option`, `.mt-picker-create-footer`, `.mt-picker-create-btn`, `.mt-disclosure`, `.mt-metric-grid`, `.mt-feedback` (`--ok`, `--error`, `--warn`), `.mt-card`, `.mt-card-list` |
 
 ---
 

@@ -2,7 +2,7 @@ import { openBarcodeScanner } from "./barcode-scanner.js?v=flow-scan-4";
 import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
 import { canQuickEditNomenclature } from "./nomenclature-quick-edit-dialog.js?v=auto-cat-1";
-import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-27";
+import { playScanErrorSound } from "./onec-ui-kit.js?v=dg-kit-28";
 
 const POLL_DELAYS_MS = [150, 250, 400, 650];
 const SAME_BARCODE_COOLDOWN_MS = 2600;

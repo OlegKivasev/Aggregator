@@ -2812,29 +2812,44 @@ export function createBatchModifyBar({
 
 /**
  * Unified searchable autocomplete combobox (input + floating dropdown suggestions),
- * allowing the user to type to filter AND pick from a dropdown list (e.g. Вид цен).
+ * Unified searchable combobox (UI Kit): combines a styled text input with a
+ * floating dropdown list (local filtering or async remote search), optional
+ * clear button, chevron indicator, metadata line (e.g. synonyms), and optional
+ * footer action (e.g. "+ Создать бренд" in the same style as repair-order pickers).
  */
 export function createSearchableCombobox({
+  id = "",
   placeholder = "Начните ввод или выберите…",
   ariaLabel = "Выбор значения",
   emptyText = "Ничего не найдено",
+  emptyOptionLabel = "",
   initialValue = "",
   initialLabel = "",
   value,
   displayValue,
   loadOptions,
+  remoteSearch,
+  debounceMs = 200,
   options = [],
+  allowClear = false,
+  showChevron = true,
+  maxLength = 120,
   className = "",
+  inputClassName = "",
+  renderFooter = null,
   onSelect,
   onClear,
+  onInputText,
 } = {}) {
   const initVal = value !== undefined ? value : initialValue;
   const initLbl = displayValue !== undefined ? displayValue : initialLabel;
-  const wrap = node("div", undefined, `dg-uiselect order-performer-combo dg-batch-bar__combo${className ? ` ${className}` : ""}`);
+  const wrap = node("div", undefined, `dg-uiselect dg-combo${className ? ` ${className}` : ""}`);
   const input = document.createElement("input");
   input.type = "text";
   input.autocomplete = "off";
-  input.className = "dg-form-settings-input";
+  if (id) input.id = id;
+  if (maxLength) input.maxLength = maxLength;
+  input.className = `dg-input dg-combo__input${inputClassName ? ` ${inputClassName}` : ""}`;
   input.placeholder = placeholder;
   input.setAttribute("aria-label", ariaLabel);
   input.setAttribute("role", "combobox");
@@ -2842,10 +2857,33 @@ export function createSearchableCombobox({
   input.setAttribute("aria-expanded", "false");
   input.value = initLbl || "";
 
-  const drop = node("div", undefined, "dg-dropdown__menu dg-select-menu");
+  let clearBtn = null;
+  if (allowClear) {
+    clearBtn = node("button", undefined, "dg-combo__clear");
+    clearBtn.type = "button";
+    clearBtn.title = "Очистить";
+    clearBtn.setAttribute("aria-label", `Очистить поле «${ariaLabel}»`);
+    clearBtn.append(svgIcon(ICONS.close, "dg-combo__icon"));
+    clearBtn.hidden = !input.value.trim();
+  }
+
+  let chevronBtn = null;
+  if (showChevron) {
+    chevronBtn = node("button", undefined, "dg-combo__chevron");
+    chevronBtn.type = "button";
+    chevronBtn.tabIndex = -1;
+    chevronBtn.setAttribute("aria-hidden", "true");
+    chevronBtn.append(svgIcon(["M4 6l4 4 4-4"], "dg-combo__icon"));
+  }
+
+  const drop = node("div", undefined, "doc-choices dg-dropdown__menu dg-select-menu dg-combo__menu");
   drop.setAttribute("role", "listbox");
   drop.hidden = true;
   wrap.append(input);
+  if (clearBtn) wrap.append(clearBtn);
+  if (chevronBtn) wrap.append(chevronBtn);
+  wrap.classList.toggle("has-clear", Boolean(clearBtn));
+  wrap.classList.toggle("has-chevron", Boolean(chevronBtn));
 
   let selectedId = initVal || "";
   let selectedName = initLbl || "";
@@ -2856,11 +2894,19 @@ export function createSearchableCombobox({
   let activeIndex = -1;
   let currentMatches = [];
   let destroyed = false;
+  let remoteTimer = null;
+  let remoteAbort = null;
+  let lastRemoteQuery = null;
+
+  const syncClearVisibility = () => {
+    if (clearBtn) clearBtn.hidden = !input.value.trim() && !selectedId;
+  };
 
   const closeMenu = () => {
     if (drop.hidden) return;
     drop.hidden = true;
     input.setAttribute("aria-expanded", "false");
+    wrap.classList.remove("is-open");
     activeIndex = -1;
     if (drop.parentElement === document.body) drop.remove();
   };
@@ -2869,57 +2915,148 @@ export function createSearchableCombobox({
     selectedId = opt?.id || "";
     selectedName = opt?.name || "";
     input.value = selectedName;
+    syncClearVisibility();
     closeMenu();
-    onSelect?.(selectedId, selectedName);
+    onSelect?.(selectedId, selectedName, opt || null);
   };
 
   const renderMenu = () => {
-    const q = input.value.trim().toLocaleLowerCase("ru-RU");
+    const rawQuery = input.value.trim();
+    const q = rawQuery.toLocaleLowerCase("ru-RU");
     const isShowingSelected = Boolean(selectedId && q && selectedName.toLocaleLowerCase("ru-RU") === q);
-    currentMatches = !q || isShowingSelected
-      ? cachedOptions
-      : cachedOptions.filter((o) => String(o.name || "").toLocaleLowerCase("ru-RU").includes(q));
+    if (typeof remoteSearch === "function") {
+      currentMatches = !q || isShowingSelected
+        ? [...cachedOptions]
+        : cachedOptions.filter((o) => `${o.name || ""} ${o.meta || o.synonyms || ""}`.toLocaleLowerCase("ru-RU").includes(q));
+    } else {
+      currentMatches = !q || isShowingSelected
+        ? [...cachedOptions]
+        : cachedOptions.filter((o) => {
+          const hay = `${o.name || ""} ${o.meta || o.synonyms || ""}`.toLocaleLowerCase("ru-RU");
+          return hay.includes(q);
+        });
+    }
     drop.replaceChildren();
     if (loading) {
-      drop.append(node("div", "Загрузка списка…", "dg-select-menu__empty"));
+      drop.append(node("div", "Загрузка списка…", "dg-select-menu__empty dg-picker-empty"));
     } else if (loadError) {
-      drop.append(node("div", loadError, "dg-select-menu__empty is-error"));
-    } else if (!currentMatches.length) {
-      drop.append(node("div", emptyText, "dg-select-menu__empty"));
+      drop.append(node("div", loadError, "dg-select-menu__empty dg-picker-empty is-error"));
     } else {
-      if (activeIndex >= currentMatches.length) activeIndex = 0;
-      currentMatches.forEach((opt, idx) => {
-        const isSel = opt.id === selectedId;
-        const btn = node(
+      if (emptyOptionLabel && (!q || isShowingSelected)) {
+        const isNone = !selectedId;
+        const noneBtn = node(
           "button",
           undefined,
-          `dg-ctx-menu__item dg-select-menu__opt${isSel ? " is-current is-selected" : ""}${idx === activeIndex ? " is-active" : ""}`,
+          `btn dg-picker-option dg-ctx-menu__item dg-select-menu__opt dg-combo__opt-none${isNone ? " is-current is-selected" : ""}`,
         );
-        btn.type = "button";
-        btn.setAttribute("role", "option");
-        btn.setAttribute("aria-selected", String(isSel));
-        btn.dataset.comboOptionId = opt.id;
-        btn.append(
-          node("span", isSel ? "✓" : "", "dg-select-menu__check"),
-          node("span", opt.name, "dg-ctx-menu__label"),
-        );
-        btn.onmousedown = (ev) => {
+        noneBtn.type = "button";
+        noneBtn.setAttribute("role", "option");
+        noneBtn.setAttribute("aria-selected", String(isNone));
+        noneBtn.dataset.comboOptionId = "";
+        const main = node("span", undefined, "dg-picker-option__main");
+        main.append(node("span", emptyOptionLabel, "dg-picker-option__name"));
+        noneBtn.append(main);
+        if (isNone) noneBtn.append(node("span", "✓", "dg-select-menu__check"));
+        noneBtn.onmousedown = (ev) => {
           ev.preventDefault();
-          pickOption(opt);
+          selectedId = "";
+          selectedName = "";
+          input.value = "";
+          syncClearVisibility();
+          closeMenu();
+          onSelect?.("", "", null);
+          onClear?.();
         };
-        drop.append(btn);
-      });
+        drop.append(noneBtn);
+      }
+      if (!currentMatches.length) {
+        drop.append(node("div", emptyText, "dg-select-menu__empty dg-picker-empty"));
+      } else {
+        if (activeIndex >= currentMatches.length) activeIndex = 0;
+        const frag = document.createDocumentFragment();
+        currentMatches.forEach((opt, idx) => {
+          const isSel = Boolean(selectedId && opt.id === selectedId);
+          const btn = node(
+            "button",
+            undefined,
+            `btn dg-picker-option dg-ctx-menu__item dg-select-menu__opt${isSel ? " is-current is-selected" : ""}${idx === activeIndex ? " is-active" : ""}`,
+          );
+          btn.type = "button";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(isSel));
+          btn.dataset.comboOptionId = opt.id;
+          const main = node("span", undefined, "dg-picker-option__main");
+          main.append(node("span", opt.name, "dg-picker-option__name dg-ctx-menu__label"));
+          const metaText = opt.meta || opt.synonyms || "";
+          if (metaText) {
+            main.append(node("span", metaText, "dg-picker-option__meta"));
+          }
+          btn.append(main);
+          if (isSel) btn.append(node("span", "✓", "dg-select-menu__check"));
+          btn.onmousedown = (ev) => {
+            ev.preventDefault();
+            pickOption(opt);
+          };
+          frag.append(btn);
+        });
+        drop.append(frag);
+      }
+      if (typeof renderFooter === "function") {
+        const footerNode = renderFooter(rawQuery, currentMatches, { closeMenu });
+        if (footerNode) drop.append(footerNode);
+      }
     }
     if (!drop.hidden) {
-      positionFloatingDropdown(drop, input, { minWidth: Math.max(200, input.getBoundingClientRect().width) });
+      positionFloatingDropdown(drop, wrap, {
+        minWidth: Math.max(220, Math.round(wrap.getBoundingClientRect().width)),
+        maxWidth: Math.max(460, Math.round(wrap.getBoundingClientRect().width)),
+        preferredMaxHeight: 280,
+      });
     }
   };
 
-  const openMenu = async () => {
+  const runRemoteSearch = async (query) => {
+    if (destroyed || typeof remoteSearch !== "function") return;
+    remoteAbort?.abort();
+    const ctrl = new AbortController();
+    remoteAbort = ctrl;
+    loading = true;
+    loadError = "";
+    lastRemoteQuery = query;
+    if (!drop.hidden) renderMenu();
+    try {
+      const list = await remoteSearch(query, ctrl.signal);
+      if (ctrl.signal.aborted || destroyed) return;
+      cachedOptions = Array.isArray(list) ? list : [];
+      loaded = true;
+    } catch (err) {
+      if (ctrl.signal.aborted || destroyed) return;
+      cachedOptions = [];
+      loadError = err?.message || "Не удалось загрузить список";
+    } finally {
+      if (!ctrl.signal.aborted && !destroyed) {
+        loading = false;
+        if (!drop.hidden) renderMenu();
+      }
+    }
+  };
+
+  const openMenu = async ({ forceRemote = false } = {}) => {
     if (destroyed) return;
     if (drop.parentElement !== document.body) document.body.append(drop);
     drop.hidden = false;
     input.setAttribute("aria-expanded", "true");
+    wrap.classList.add("is-open");
+    if (typeof remoteSearch === "function") {
+      const q = input.value.trim();
+      const searchQ = (selectedId && q === selectedName) ? "" : q;
+      if (forceRemote || !loaded || lastRemoteQuery !== searchQ) {
+        void runRemoteSearch(searchQ);
+        return;
+      }
+      renderMenu();
+      return;
+    }
     if (!loaded && typeof loadOptions === "function" && !loading) {
       loading = true;
       loadError = "";
@@ -2944,19 +3081,66 @@ export function createSearchableCombobox({
     renderMenu();
   };
 
+  if (clearBtn) {
+    clearBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
+    clearBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      selectedId = "";
+      selectedName = "";
+      input.value = "";
+      syncClearVisibility();
+      onSelect?.("", "", null);
+      onClear?.();
+      input.focus();
+      if (typeof remoteSearch === "function") void openMenu({ forceRemote: true });
+      else void openMenu();
+    });
+  }
+
+  if (chevronBtn) {
+    chevronBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
+    chevronBtn.addEventListener("click", () => {
+      if (!drop.hidden) {
+        closeMenu();
+      } else {
+        input.focus();
+        void openMenu();
+      }
+    });
+  }
+
   input.addEventListener("focus", () => { void openMenu(); });
-  input.addEventListener("click", () => { void openMenu(); });
+  input.addEventListener("click", () => { if (drop.hidden) void openMenu(); });
   input.addEventListener("input", () => {
     const raw = input.value.trim();
-    const exact = cachedOptions.find((o) => o.name.toLocaleLowerCase("ru-RU") === raw.toLocaleLowerCase("ru-RU"));
+    syncClearVisibility();
+    onInputText?.(raw);
+    if (typeof remoteSearch === "function") {
+      if (!raw || raw !== selectedName) {
+        selectedId = "";
+        selectedName = "";
+        onSelect?.("", "", null);
+        if (!raw) onClear?.();
+      }
+      clearTimeout(remoteTimer);
+      if (drop.hidden) {
+        if (drop.parentElement !== document.body) document.body.append(drop);
+        drop.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        wrap.classList.add("is-open");
+      }
+      remoteTimer = setTimeout(() => void runRemoteSearch(raw), raw ? debounceMs : 0);
+      return;
+    }
+    const exact = cachedOptions.find((o) => String(o.name || "").toLocaleLowerCase("ru-RU") === raw.toLocaleLowerCase("ru-RU"));
     if (exact) {
       selectedId = exact.id;
       selectedName = exact.name;
-      onSelect?.(selectedId, selectedName);
+      onSelect?.(selectedId, selectedName, exact);
     } else {
       selectedId = "";
       selectedName = "";
-      onSelect?.("", "");
+      onSelect?.("", "", null);
       onClear?.();
     }
     activeIndex = 0;
@@ -2970,12 +3154,14 @@ export function createSearchableCombobox({
       if (currentMatches.length) {
         activeIndex = activeIndex < currentMatches.length - 1 ? activeIndex + 1 : 0;
         renderMenu();
+        drop.querySelector(".dg-select-menu__opt.is-active")?.scrollIntoView({ block: "nearest" });
       }
     } else if (ev.key === "ArrowUp") {
       ev.preventDefault();
       if (currentMatches.length) {
         activeIndex = activeIndex > 0 ? activeIndex - 1 : currentMatches.length - 1;
         renderMenu();
+        drop.querySelector(".dg-select-menu__opt.is-active")?.scrollIntoView({ block: "nearest" });
       }
     } else if (ev.key === "Enter") {
       if (!drop.hidden && currentMatches.length) {
@@ -2993,8 +3179,10 @@ export function createSearchableCombobox({
   });
   input.addEventListener("blur", () => {
     setTimeout(() => {
-      if (!destroyed && document.activeElement !== input) closeMenu();
-    }, 120);
+      if (!destroyed && document.activeElement !== input && !drop.contains(document.activeElement)) {
+        closeMenu();
+      }
+    }, 140);
   });
 
   const onDocPointerDown = (ev) => {
@@ -3007,14 +3195,33 @@ export function createSearchableCombobox({
   return {
     el: wrap,
     input,
+    dropdown: drop,
     getValue: () => ({ id: selectedId, name: selectedName }),
+    getInputValue: () => input.value,
     setValue(id, name = "") {
       selectedId = id || "";
       selectedName = name || "";
       input.value = selectedName;
+      syncClearVisibility();
     },
+    setOptions(nextOptions = [], nextValue, nextLabel) {
+      cachedOptions = Array.isArray(nextOptions) ? [...nextOptions] : [];
+      loaded = cachedOptions.length > 0;
+      if (nextValue !== undefined) {
+        const found = cachedOptions.find((o) => o.id === nextValue);
+        selectedId = nextValue || "";
+        selectedName = nextLabel !== undefined ? nextLabel : (found?.name || "");
+        input.value = selectedName;
+        syncClearVisibility();
+      }
+      if (!drop.hidden) renderMenu();
+    },
+    open: () => openMenu(),
+    close: closeMenu,
     destroy() {
       destroyed = true;
+      clearTimeout(remoteTimer);
+      remoteAbort?.abort();
       closeMenu();
       document.removeEventListener("pointerdown", onDocPointerDown, true);
     },
@@ -3676,6 +3883,40 @@ export function positionFloatingDropdown(dropdownEl, anchorEl, {
 }
 
 /**
+ * Unified UI Kit footer action for any searchable picker dropdown
+ * (nomenclature, brands, etc.) so "+ Создать ..." buttons share one look everywhere.
+ */
+export function createPickerCreateAction({
+  title = "+ Создать",
+  hint = "",
+  variant = "primary",
+  dataset = {},
+  onClick = null,
+} = {}) {
+  const wrap = node("div", undefined, "dg-picker-create-footer");
+  const variantClass = variant === "secondary"
+    ? " dg-picker-create-btn--secondary"
+    : variant === "temporary"
+      ? " dg-picker-create-btn--temporary"
+      : "";
+  const btn = node("button", undefined, `dg-picker-create-btn${variantClass}`);
+  btn.type = "button";
+  for (const [k, v] of Object.entries(dataset)) {
+    if (v !== undefined && v !== null) btn.dataset[k] = String(v);
+  }
+  btn.append(node("span", title, "dg-picker-create-btn__title"));
+  if (hint) btn.append(node("span", hint, "dg-picker-create-btn__hint"));
+  btn.addEventListener("mousedown", (e) => e.preventDefault());
+  btn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onClick?.(event);
+  });
+  wrap.append(btn);
+  return wrap;
+}
+
+/**
  * Unified UI Kit footer action for EVERY nomenclature/product picker dropdown:
  * lets users with nomenclature permission create a new product in 1C right from the dropdown
  * (prefilled with the typed query) and automatically selects it back into the picker/row.
@@ -3692,52 +3933,35 @@ export function createPickerCreateProductAction({
     return null;
   }
   const trimmed = String(query || "").trim();
-  const wrap = node("div", undefined, "dg-picker-create-footer");
-  const btn = node("button", undefined, "dg-picker-create-btn");
-  btn.type = "button";
-  btn.dataset.dgPickerCreateProduct = "true";
-  btn.append(
-    node(
-      "span",
-      trimmed ? `+ Создать товар «${trimmed}» в 1С` : "+ Создать новый товар в 1С",
-      "dg-picker-create-btn__title",
-    ),
-    node(
-      "span",
-      "Откроет карточку создания номенклатуры и подставит в эту строку",
-      "dg-picker-create-btn__hint",
-    ),
-  );
-  const openDialog = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    onBeforeOpen?.();
-    const toPicked = (p) => ({
-      id: p.id,
-      name: p.name,
-      article: p.article || "",
-      brand: p.brand || "",
-      price: 0,
-      stock: 0,
-      unitId: p.unitId || "",
-      unitName: p.unitName || "",
-    });
-    openCreateNomenclatureDialog({
-      initialName: trimmed,
-      apiBase,
-      trigger,
-      onCreated: (created) => {
-        if (created?.id) onPick?.(toPicked(created));
-      },
-      onOpenExisting: (existing) => {
-        if (existing?.id) onPick?.(toPicked(existing));
-      },
-    });
-  };
-  btn.addEventListener("mousedown", (e) => e.preventDefault());
-  btn.addEventListener("click", openDialog);
-  wrap.append(btn);
-  return wrap;
+  return createPickerCreateAction({
+    title: trimmed ? `+ Создать товар «${trimmed}» в 1С` : "+ Создать новый товар в 1С",
+    hint: "Откроет карточку создания номенклатуры и подставит в эту строку",
+    dataset: { dgPickerCreateProduct: "true" },
+    onClick: () => {
+      onBeforeOpen?.();
+      const toPicked = (p) => ({
+        id: p.id,
+        name: p.name,
+        article: p.article || "",
+        brand: p.brand || "",
+        price: 0,
+        stock: 0,
+        unitId: p.unitId || "",
+        unitName: p.unitName || "",
+      });
+      openCreateNomenclatureDialog({
+        initialName: trimmed,
+        apiBase,
+        trigger,
+        onCreated: (created) => {
+          if (created?.id) onPick?.(toPicked(created));
+        },
+        onOpenExisting: (existing) => {
+          if (existing?.id) onPick?.(toPicked(existing));
+        },
+      });
+    },
+  });
 }
 
 const stockDetailsLazyCache = new Map();
@@ -3861,7 +4085,7 @@ export function createStockReplacementsPopover({
   const defaultOpenProduct = async (line, trigger, cardUrlResolver) => {
     const productId = line?.id || line?.productId;
     if (!productId) return;
-    const mod = await import("./product-card.js?v=row-sel-1");
+    const mod = await import("./product-card.js?v=pcard-redesign-1");
     const url = typeof cardUrlResolver === "function"
       ? cardUrlResolver({ ...line, id: productId })
       : (typeof resolveCardUrl === "function"

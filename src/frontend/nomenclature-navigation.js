@@ -1,4 +1,4 @@
-import { svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-27";
+import { svgIcon, ICONS } from "./onec-ui-kit.js?v=dg-kit-28";
 
 // The complete small navigation snapshot is received with the first stock page.
 // Expanding and searching it never sends catalogue requests.

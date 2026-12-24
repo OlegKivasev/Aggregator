@@ -1,5 +1,5 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=row-sel-1";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-1";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   money, qtyFmt, amount,
@@ -16,7 +16,7 @@ import {
   positionFloatingDropdown, createPickerCreateProductAction,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-27";
+} from "./onec-ui-kit.js?v=dg-kit-28";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";

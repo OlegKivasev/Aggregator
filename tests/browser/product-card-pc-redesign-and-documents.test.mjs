@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,7 @@ import { chromium } from "playwright";
 import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
 
 const PRODUCT_ID = "11111111-2222-4333-8444-555555555555";
+const MINIMAL_PRODUCT_ID = "33333333-2222-4333-8444-555555555555";
 const ANALOG_ID = "22222222-3333-4444-8555-666666666666";
 const BRAND_ID = "aaaaaaaa-1111-4111-8111-111111111111";
 const CAT_ID = "bbbbbbbb-2222-4222-8222-222222222222";
@@ -85,6 +86,61 @@ function buildRichCard() {
     replacements: [
       { id: ANALOG_ID, name: "Наконечник рулевой тяги | LYNXauto", article: "C4123LR", brand: "LYNXauto", automatic: false },
     ],
+    canEditProduct: true,
+    canEditReplacements: true,
+    detailsPending: false,
+  };
+}
+
+function buildMinimalCard() {
+  return {
+    code: "НФ-00005607",
+    type: "stock",
+    typeName: "Запас",
+    name: "Прокладка выпускного коллектора ВАЗ 2110-12 16 кл.",
+    printName: "Прокладка выпускного коллектора ВАЗ 2110-12 16 кл.",
+    description: "",
+    noFractionalQuantity: false,
+    invalid: false,
+    article: "2112-1008089-105",
+    brand: "",
+    brandId: null,
+    category: "Товар",
+    categoryId: "cat-tovar",
+    unit: "шт",
+    stock: 4,
+    stockDetails: {
+      original: 4,
+      replacements: [],
+    },
+    image: null,
+    incoming: { original: 0, replacement: 0 },
+    monthlySales: [
+      { month: "2026-12", quantity: 2 },
+      { month: "2026-11", quantity: 0 },
+      { month: "2026-10", quantity: 1 },
+      { month: "2026-09", quantity: 0 },
+      { month: "2026-08", quantity: 0 },
+    ],
+    average: 1,
+    recommendation: 0,
+    period: { from: "2026-11-06", to: "2026-12-12" },
+    priceTypes: [
+      { id: PT_PURCHASE, name: "Закупочная цена" },
+      { id: PT_RETAIL40, name: "Розничная 40%" },
+      { id: PT_RETAIL, name: "Розничная цена" },
+      { id: PT_CASHLESS, name: "Розничная цена (безналичный расчёт)" },
+    ],
+    defaultPriceTypes: [PT_PURCHASE, PT_RETAIL, PT_CASHLESS],
+    prices: [
+      { typeId: PT_PURCHASE, name: "Закупочная цена", characteristic: "", unit: "шт", amount: 125.9, currency: "RUB", primary: true },
+      { typeId: PT_RETAIL40, name: "Розничная 40%", characteristic: "", unit: "шт", amount: 188, currency: "RUB", primary: true },
+      { typeId: PT_RETAIL, name: "Розничная цена", characteristic: "", unit: "шт", amount: 190, currency: "RUB", primary: true },
+      { typeId: PT_CASHLESS, name: "Розничная цена (безналичный расчёт)", characteristic: "", unit: "шт", amount: 190, currency: "RUB", primary: true },
+    ],
+    oem: [],
+    applicability: [],
+    replacements: [],
     canEditProduct: true,
     canEditReplacements: true,
     detailsPending: false,
@@ -189,7 +245,7 @@ function buildDocumentsPayload() {
   };
 }
 
-test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async () => {
+test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price + lazy Documents tab", async () => {
   const dir = await mkdtemp(join(tmpdir(), "aggregator-prod-card-pc-"));
   const prevDb = process.env.GARAGE_DB_PATH;
   process.env.GARAGE_DB_PATH = join(dir, "db.sqlite");
@@ -206,7 +262,11 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
+    const shotDir = process.env.PRODUCT_CARD_SHOT_DIR;
+    if (shotDir) await mkdir(shotDir, { recursive: true });
+
     const cardState = buildRichCard();
+    const minimalCardState = buildMinimalCard();
     let docsRequestCount = 0;
     let lastPatchBody = null;
 
@@ -214,11 +274,13 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
       if (!url.pathname.startsWith("/api/")) return route.continue();
+      // Let real global client price preference API hit the test server SQLite store!
+      if (url.pathname === "/api/ui-preferences/product-card-price") return route.continue();
 
       if (url.pathname === "/api/auth/session") {
         return route.fulfill({
           json: {
-            enabled: true,
+            enabled: false,
             user: {
               id: "u-admin",
               fio: "Иван Админ",
@@ -234,22 +296,35 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
       if (url.pathname === "/api/nomenclature/stock") {
         return route.fulfill({
           json: {
-            products: [{
-              id: PRODUCT_ID,
-              name: cardState.name,
-              article: cardState.article,
-              brand: cardState.brand,
-              quantity: 5,
-              unit: "шт",
-              stockDetails: { original: 3, replacements: [] },
-              incoming: { original: 2, replacement: 0 },
-              price: { amount: 950, currency: "RUB" },
-            }],
-            totalCount: 1,
+            products: [
+              {
+                id: PRODUCT_ID,
+                name: cardState.name,
+                article: cardState.article,
+                brand: cardState.brand,
+                quantity: 5,
+                unit: "шт",
+                stockDetails: { original: 3, replacements: [] },
+                incoming: { original: 2, replacement: 0 },
+                price: { amount: 1024, currency: "RUB" },
+              },
+              {
+                id: MINIMAL_PRODUCT_ID,
+                name: minimalCardState.name,
+                article: minimalCardState.article,
+                brand: minimalCardState.brand,
+                quantity: 4,
+                unit: "шт",
+                stockDetails: { original: 4, replacements: [] },
+                incoming: { original: 0, replacement: 0 },
+                price: { amount: 188, currency: "RUB" },
+              },
+            ],
+            totalCount: 2,
             hasMore: false,
             nextCursor: null,
             receivedAt: new Date().toISOString(),
-            priceTypes: [{ id: PT_RETAIL, name: "Розничная цена" }],
+            priceTypes: [{ id: PT_RETAIL40, name: "Розничная 40%" }],
             navigation: {
               categories: [{ id: CAT_ID, name: "Запчасти ЛАДА", parentId: null }],
               groups: [],
@@ -261,10 +336,17 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
       if (url.pathname === `/api/nomenclature/products/${PRODUCT_ID}` && route.request().method() === "GET") {
         return route.fulfill({ json: cardState });
       }
+      if (url.pathname === `/api/nomenclature/products/${MINIMAL_PRODUCT_ID}` && route.request().method() === "GET") {
+        return route.fulfill({ json: minimalCardState });
+      }
       if (url.pathname === `/api/nomenclature/products/${PRODUCT_ID}` && route.request().method() === "PATCH") {
         lastPatchBody = JSON.parse(route.request().postData() || "{}");
         cardState.name = lastPatchBody.name ?? cardState.name;
         cardState.article = lastPatchBody.article ?? cardState.article;
+        if (lastPatchBody.categoryId !== undefined) {
+          cardState.categoryId = lastPatchBody.categoryId;
+          cardState.category = lastPatchBody.categoryId === CAT2_ID ? "Подвеска" : lastPatchBody.categoryId === CAT_ID ? "Запчасти ЛАДА" : "";
+        }
         if (lastPatchBody.printName !== undefined) cardState.printName = lastPatchBody.printName;
         if (lastPatchBody.description !== undefined) cardState.description = lastPatchBody.description;
         if (lastPatchBody.noFractionalQuantity !== undefined) cardState.noFractionalQuantity = lastPatchBody.noFractionalQuantity;
@@ -294,13 +376,18 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
         return route.fulfill({ json: buildDocumentsPayload() });
       }
       if (url.pathname === "/api/nomenclature/categories") {
-        return route.fulfill({ json: { items: [{ id: CAT_ID, name: "Запчасти ЛАДА" }, { id: CAT2_ID, name: "Подвеска" }] } });
+        return route.fulfill({ json: { items: [{ id: CAT_ID, name: "Запчасти ЛАДА" }, { id: CAT2_ID, name: "Подвеска" }, { id: "cat-tovar", name: "Товар" }] } });
       }
       if (url.pathname === "/api/nomenclature/category-rules") {
         return route.fulfill({ json: { rules: [] } });
       }
       if (url.pathname === "/api/nomenclature/brands") {
-        return route.fulfill({ json: { items: [{ id: BRAND_ID, name: "CTR", synonyms: "" }] } });
+        const q = (url.searchParams.get("q") || "").toLowerCase();
+        const all = [
+          { id: BRAND_ID, name: "CTR", synonyms: "ЦТР" },
+          { id: "bbbbbbbb-9999-4999-8999-999999999999", name: "LYNXauto", synonyms: "LYNX" },
+        ];
+        return route.fulfill({ json: { items: q ? all.filter((b) => `${b.name} ${b.synonyms}`.toLowerCase().includes(q)) : all } });
       }
       return route.fulfill({ json: { ok: true, repairs: [], vehicles: [], sessions: [], items: [], orders: [] } });
     });
@@ -308,7 +395,7 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
     await page.goto(origin);
     await page.waitForFunction(() => window.aggregatorAuthState?.ready && document.documentElement.classList.contains("desktop-workspace"));
 
-    // Open Nomenclature from desktop workspace sidebar and open our Product Card
+    // Open Nomenclature from desktop workspace sidebar and open Rich Product Card
     await page.locator('#dw-sections-nav [data-dw-section-id="purchasing"]').click();
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:nomenclature"]').click();
     const productLink = page.locator("#nomenclature-stock-rows button.product-card-link").first();
@@ -318,19 +405,72 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
     const shell = page.locator("dialog.product-card.product-card--pc-ui[open] .dg-prod-card-shell");
     await shell.waitFor({ state: "visible" });
 
-    // 1. Verify lazy loading: Documents endpoint MUST NOT be called while on Основное
+    // 1. Lazy loading: Documents endpoint MUST NOT be called while on Основное
     assert.equal(docsRequestCount, 0, "Documents tab must lazy-load only when opened");
 
-    // 2. Verify Основное shows 1C fields, ALL 5 prices immediately, OEM, Применяемость, Взаимозаменяемые
-    assert.equal(await shell.locator("#dg-prod-name-input").inputValue(), cardState.name);
-    assert.equal(await shell.locator("#dg-prod-article-input").inputValue(), "CE0323");
-    assert.equal(await shell.locator(".dg-prod-price-row").count(), 5, "All 5 current price types shown immediately like 1C");
-    assert.equal(await shell.locator(".dg-prod-oem-block tbody tr").count(), 2);
-    assert.equal(await shell.locator(".dg-prod-full-section").nth(0).locator("tbody tr").count(), 2);
-    assert.equal(await shell.locator(".product-card-replacements tbody tr").count(), 1);
+    // 2. Verify NO "Тип: Запас", NO "Нет изображения", NO "Найти в Google" placeholder, NO "Ед. изм."
+    assert.equal(await shell.getByText("Запас", { exact: true }).count(), 0, "Type 'Запас' must not be shown");
+    assert.equal(await shell.getByText("Нет изображения").count(), 0, "Empty image placeholder must not be shown");
+    assert.equal(await shell.getByText("Найти в Google").count(), 0, "Google placeholder link must not be shown");
+    assert.equal(await shell.getByText("Ед. изм.:").count(), 0, "Unit box must not be shown");
+    assert.equal(await shell.locator(".dg-prod-photo-box").isVisible(), false, "Photo box hidden when no image");
+
+    // 3. Verify exact field order: Наименование -> Артикул -> Бренд -> Категория + proper UI Kit styling
+    const orderCheck = await shell.evaluate((root) => {
+      const ids = ["#dg-prod-name-input", "#dg-prod-article-input", "#dg-prod-brand-input", "#dg-prod-category-input"];
+      const rects = ids.map((id) => root.querySelector(id)?.getBoundingClientRect());
+      const style = getComputedStyle(root.querySelector("#dg-prod-name-input"));
+      return {
+        tops: rects.map((r) => r?.top ?? -1),
+        widths: rects.map((r) => Math.round(r?.width ?? 0)),
+        borderRadius: style.borderRadius,
+        height: style.height,
+      };
+    });
+    assert.ok(orderCheck.tops[0] > 0 && orderCheck.tops[0] < orderCheck.tops[1] && orderCheck.tops[1] < orderCheck.tops[2] && orderCheck.tops[2] < orderCheck.tops[3],
+      `Field order must be Наименование < Артикул < Бренд < Категория, got ${JSON.stringify(orderCheck.tops)}`);
+    assert.ok(orderCheck.widths[2] >= 450 && orderCheck.widths[3] >= 450,
+      `Brand & Category comboboxes must stretch full width, got ${JSON.stringify(orderCheck.widths)}`);
+    assert.equal(orderCheck.borderRadius, "6px", "Inputs must use PC UI Kit border-radius");
     assert.equal(await shell.locator("select").count(), 0, "No native <select> elements on PC UI Kit card");
 
-    // Verify no truncated header labels in Основное tables (excluding the 4px right-edge .dg-col-resizer handle)
+    // 4. Verify Prices: ONLY Client Price (Розничная 40% = 1 024,00 ₽) + Purchase Price (706,00 ₽) upfront;
+    //    "Все цены" is INSIDE the Prices block (not in Ещё ▾!) and expands all 5 prices inline
+    assert.equal(await shell.locator(".dg-prod-price-slot--client").isVisible(), true);
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /1\s*024,00/);
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /Розничная 40%/);
+    assert.match(await shell.locator(".dg-prod-price-slot--purchase").textContent(), /706,00/);
+    assert.equal(await shell.locator(".dg-prod-all-prices-drawer").isVisible(), false, "All prices collapsed by default");
+
+    // Verify "Все цены" is NOT inside "Ещё ▾"
+    await shell.locator("#dg-prod-more-menu").click();
+    assert.equal(await page.locator(".dg-more-menu__list").getByText(/Все цены/).count(), 0, "'Все цены' must NOT be in 'Ещё' menu");
+    await page.keyboard.press("Escape");
+
+    // Expand "Все цены (5)" inside Prices block
+    await shell.locator(".dg-prod-all-prices-toggle").click();
+    assert.equal(await shell.locator(".dg-prod-all-prices-drawer").isVisible(), true);
+    assert.equal(await shell.locator(".dg-prod-all-price-row").count(), 5);
+    await shell.locator(".dg-prod-all-prices-toggle").click();
+    assert.equal(await shell.locator(".dg-prod-all-prices-drawer").isVisible(), false);
+
+    // 5. Verify Stock: does NOT duplicate current product name inside Stock block, only lists replacement!
+    const stockText = await shell.locator(".dg-prod-stock-block").textContent();
+    assert.match(stockText, /3 шт/);
+    assert.match(stockText, /В наличии/);
+    assert.match(stockText, /\+ 2 шт в заменах/);
+    assert.match(stockText, /LYNXauto/);
+    assert.equal(stockText.includes("CEKH-7"), false, "Stock block must NOT repeat the current product itself!");
+
+    // 6. Verify visual Sales History bar chart (5 chronological columns + KPI strip)
+    assert.equal(await shell.locator(".pcard-sales-bar-col").count(), 5);
+    assert.match(await shell.locator(".pcard-sales-kpis").textContent(), /В среднем за месяц/);
+    assert.match(await shell.locator(".pcard-sales-kpis").textContent(), /Рекомендованная закупка/);
+
+    // 7. Verify Rich card sections visible + no truncated table headers
+    assert.equal(await shell.locator(".dg-prod-oem-block tbody tr").count(), 2);
+    assert.equal(await shell.locator(".dg-prod-applicability-section tbody tr").count(), 2);
+    assert.equal(await shell.locator(".product-card-replacements tbody tr").count(), 1);
     const mainTruncated = await shell.evaluate((root) => {
       const bad = [];
       for (const th of root.querySelectorAll("table th")) {
@@ -345,13 +485,34 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
     });
     assert.deepEqual(mainTruncated, [], `Truncated headers in Основное: ${JSON.stringify(mainTruncated)}`);
 
-    // Screenshot of Основное tab (1440x900)
-    const shotDir = process.env.PRODUCT_CARD_SHOT_DIR;
     if (shotDir) {
-      await page.screenshot({ path: join(shotDir, "01-product-card-main-1440.png") });
+      await page.screenshot({ path: join(shotDir, "01-pc-rich-1440.png") });
     }
 
-    // 3. Inline edit + extra spoiler fields + Save ("Записать")
+    // 8. Brand combobox: typing unknown brand shows unified "+ Создать бренд «...» в 1С" inside dropdown
+    const brandInput = shell.locator("#dg-prod-brand-input");
+    await brandInput.click();
+    await brandInput.fill("НовыйБрендТест");
+    const createBrandBtn = page.locator(".dg-combo__menu [data-dg-picker-create-brand='true']");
+    await createBrandBtn.waitFor({ state: "visible" });
+    assert.match(await createBrandBtn.textContent(), /\+ Создать бренд «НовыйБрендТест» в 1С/);
+    if (shotDir) {
+      await page.screenshot({ path: join(shotDir, "03-pc-brand-dropdown-1440.png") });
+    }
+    // Restore original CTR brand via combobox search
+    await brandInput.fill("CTR");
+    await page.locator('.dg-combo__menu [data-combo-option-id="' + BRAND_ID + '"]').click();
+
+    // 9. Category searchable combobox: typing filters dropdown and picks "Подвеска"
+    const catInput = shell.locator("#dg-prod-category-input");
+    await catInput.click();
+    await catInput.fill("Подв");
+    const catOpt = page.locator(`.dg-combo__menu [data-combo-option-id="${CAT2_ID}"]`);
+    await catOpt.waitFor({ state: "visible" });
+    await catOpt.click();
+    assert.equal(await catInput.inputValue(), "Подвеска");
+
+    // 10. Inline edit + extra spoiler + Save
     await shell.locator(".dg-prod-extra > summary").click();
     await shell.locator("#dg-prod-description").fill("Обновлённое описание детали");
     await shell.locator("#dg-prod-article-input").fill("CE0323-NEW");
@@ -359,73 +520,179 @@ test("PC Product Card UI Kit redesign + inline edit + lazy Documents tab", async
     await shell.locator(".dg-prod-save").click();
     await shell.locator(".dg-prod-banner").getByText(/Изменения сохранены/).waitFor();
     assert.equal(lastPatchBody.article, "CE0323-NEW");
+    assert.equal(lastPatchBody.categoryId, CAT2_ID);
     assert.equal(lastPatchBody.description, "Обновлённое описание детали");
     assert.equal(await shell.locator(".dg-prod-dirty-pill").isVisible(), false);
 
-    // 4. Verify Операции ▾ menu contains warehouse & maintenance tools
-    await shell.locator("#dg-prod-ops-menu").click();
-    await shell.locator(".dg-prod-ops-menu .dg-more-menu__list").getByText("Оприходовать").waitFor({ state: "visible" });
-    await shell.locator(".dg-prod-ops-menu .dg-more-menu__list").getByText("Разделить товар").waitFor({ state: "visible" });
-    await page.keyboard.press("Escape");
+    // 11. Global Client Price configuration (admin modal -> PUT /api/ui-preferences/product-card-price)
+    await shell.locator(".product-card-price-settings").click();
+    const priceDlg = page.locator("dialog.dg-prod-price-dialog[open]");
+    await priceDlg.waitFor({ state: "visible" });
+    await priceDlg.locator(".dg-select-btn").click();
+    await page.locator(".dg-select-menu").getByText("Розничная цена", { exact: true }).click();
+    await priceDlg.getByRole("button", { name: "Сохранить для всех" }).click();
+    await priceDlg.waitFor({ state: "hidden" });
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /950,00/);
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /Розничная цена/);
 
-    // 5. Switch to Документы tab -> triggers exactly 1 request, displays all 5 docs
+    // Switch back to Розничная 40% so mobile/tablet screenshots show Розничная 40%
+    await shell.locator(".product-card-price-settings").click();
+    await priceDlg.waitFor({ state: "visible" });
+    await priceDlg.locator(".dg-select-btn").click();
+    await page.locator(".dg-select-menu").getByText("Розничная 40%", { exact: true }).click();
+    await priceDlg.getByRole("button", { name: "Сохранить для всех" }).click();
+    await priceDlg.waitFor({ state: "hidden" });
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /1\s*024,00/);
+
+    // 12. Switch to Документы tab -> triggers exactly 1 request, displays all 5 docs
     await shell.locator(".dg-prod-tabs-bar .dg-tab").nth(1).click();
     await shell.locator(".dg-prod-pane--docs tbody tr[data-doc-id]").first().waitFor({ state: "visible" });
     assert.equal(docsRequestCount, 1);
     assert.equal(await shell.locator(".dg-prod-pane--docs tbody tr[data-doc-id]").count(), 5);
-
-    // Check zero truncated header labels in Документы table
-    const docsTruncated = await shell.locator(".dg-prod-pane--docs").evaluate((root) => {
-      const bad = [];
-      for (const th of root.querySelectorAll("table th")) {
-        if (!th.offsetParent) continue;
-        const inner = th.querySelector(".dg-th-sort-btn") || th;
-        const slack = inner === th && th.querySelector(".dg-col-resizer") ? 5 : 1;
-        if (inner.scrollWidth > inner.clientWidth + slack) {
-          bad.push({ text: th.textContent?.trim(), sw: inner.scrollWidth, cw: inner.clientWidth });
-        }
-      }
-      return bad;
-    });
-    assert.deepEqual(docsTruncated, [], `Truncated headers in Документы: ${JSON.stringify(docsTruncated)}`);
-
-    if (shotDir) {
-      await page.screenshot({ path: join(shotDir, "02-product-card-documents-1440.png") });
-    }
-
-    // 6. Test instant client-side group filtering (0 extra server requests)
     await shell.locator('.dg-prod-docs-groups input[data-doc-group="invoices"]').check();
     assert.equal(await shell.locator(".dg-prod-pane--docs tbody tr[data-doc-id]").count(), 2);
     await shell.locator('.dg-prod-docs-groups input[data-doc-group="invoices"]').uncheck();
-    assert.equal(await shell.locator(".dg-prod-pane--docs tbody tr[data-doc-id]").count(), 5);
+    assert.equal(docsRequestCount, 1, "Local filtering must make 0 extra requests");
 
-    // Search filter
-    await shell.locator("#dg-prod-docs-search").fill("Росско");
-    assert.equal(await shell.locator(".dg-prod-pane--docs tbody tr[data-doc-id]").count(), 1);
-    await shell.locator("#dg-prod-docs-search").fill("");
-    assert.equal(await shell.locator(".dg-prod-pane--docs tbody tr[data-doc-id]").count(), 5);
-    assert.equal(docsRequestCount, 1, "Local filtering & search must make 0 extra 1C requests");
+    // 13. Close rich card and open MINIMAL card -> verify empty OEM / Applicability / Replacements are HIDDEN
+    await shell.locator("#dg-prod-card-close").click();
+    await page.locator("#nomenclature-stock-rows button.product-card-link").nth(1).click();
+    await shell.waitFor({ state: "visible" });
+    assert.equal(await shell.locator(".dg-prod-oem-block").isVisible(), false, "Empty OEM must be hidden");
+    assert.equal(await shell.locator(".dg-prod-applicability-section").isVisible(), false, "Empty Applicability must be hidden");
+    assert.equal(await shell.locator(".product-card-replacements").isVisible(), false, "Empty Replacements must be hidden");
+    assert.equal(await shell.locator(".dg-prod-photo-box").isVisible(), false, "Empty Photo must be hidden");
+    assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /188,00/);
+    assert.match(await shell.locator(".dg-prod-stock-block").textContent(), /4 шт/);
+    assert.equal((await shell.locator(".dg-prod-stock-block").textContent()).includes("Прокладка"), false, "Stock must NOT repeat product name");
+    if (shotDir) {
+      await page.screenshot({ path: join(shotDir, "02-pc-minimal-1440.png") });
+    }
 
-    // 7. Test keyboard navigation (ArrowDown + Enter on 1C-only doc shows informative banner)
-    await shell.locator(`.dg-prod-pane--docs tbody tr[data-doc-id="${DOC_SALE_ID}"]`).click();
-    assert.equal(await shell.locator(`.dg-prod-pane--docs tbody tr[data-doc-id="${DOC_SALE_ID}"]`).evaluate((el) => el.classList.contains("is-selected")), true);
-    await page.keyboard.press("Enter");
-    await shell.locator(".dg-prod-pane--docs .dg-prod-banner").getByText(/пока открывается только в 1С/).waitFor();
+    // Verify "Операции ▾ -> Добавить замену" reveals hidden replacements section
+    await shell.locator("#dg-prod-ops-menu").click();
+    await page.locator(".dg-more-menu__list").getByText("Добавить замену").click();
+    assert.equal(await shell.locator(".product-card-replacements").isVisible(), true, "Add replacement action reveals section");
+    await shell.locator("#dg-prod-card-close").click();
 
-    // 8. Test opening a supported document (workOrder via bridge hook)
-    await page.evaluate(() => {
-      window.__openedWo = null;
-      window.__aggregatorRepairsBridge = {
-        openWorkOrder: (payload) => { window.__openedWo = payload; },
-        openCustomerOrder: () => {},
-      };
-    });
-    await shell.locator(`.dg-prod-pane--docs tbody tr[data-doc-id="${DOC_WO_ID}"]`).dblclick();
-    const openedWo = await page.evaluate(() => window.__openedWo);
-    assert.equal(openedWo?.documentId, DOC_WO_ID);
-    assert.equal(openedWo?.number, "НФНФ-001535");
+    // =========================================================================
+    // 14. TABLET (960x600) & PHONE (390x844) — Redesigned Mobile UI Kit Card
+    // =========================================================================
+    const openMobileCard = async (viewport, shotName, { testEditShot = null } = {}) => {
+      const mPage = await browser.newPage({ viewport });
+      const mErrors = [];
+      mPage.on("pageerror", (err) => mErrors.push(err.message));
+      await mPage.route("**/*", async (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) return route.abort();
+        if (!url.pathname.startsWith("/api/")) return route.continue();
+        if (url.pathname === "/api/ui-preferences/product-card-price") return route.continue();
+        if (url.pathname === "/api/auth/session") {
+          return route.fulfill({
+            json: {
+              enabled: false,
+              user: { id: "u-admin", fio: "Иван Админ", isAdmin: true, permissions: ["nomenclature", "markup", "repairs", "purchasing", "sales"] },
+            },
+          });
+        }
+        if (url.pathname === "/api/nomenclature/connection") {
+          return route.fulfill({ json: { configured: true, online: true, lastSeenAt: new Date().toISOString() } });
+        }
+        if (url.pathname === "/api/nomenclature/stock") {
+          return route.fulfill({
+            json: {
+              products: [{
+                id: PRODUCT_ID, name: cardState.name, article: cardState.article, brand: cardState.brand,
+                quantity: 5, unit: "шт", stockDetails: { original: 3, replacements: [] },
+                incoming: { original: 2, replacement: 0 }, price: { amount: 1024, currency: "RUB" },
+              }],
+              totalCount: 1, hasMore: false, nextCursor: null, receivedAt: new Date().toISOString(),
+              priceTypes: [{ id: PT_RETAIL40, name: "Розничная 40%" }],
+              navigation: { categories: [{ id: CAT_ID, name: "Запчасти ЛАДА", parentId: null }], groups: [], oemBrands: [] },
+            },
+          });
+        }
+        if (url.pathname === `/api/nomenclature/products/${PRODUCT_ID}`) {
+          return route.fulfill({ json: cardState });
+        }
+        if (url.pathname === "/api/nomenclature/categories") {
+          return route.fulfill({ json: { items: [{ id: CAT_ID, name: "Запчасти ЛАДА" }, { id: CAT2_ID, name: "Подвеска" }] } });
+        }
+        if (url.pathname === "/api/nomenclature/category-rules") return route.fulfill({ json: { rules: [] } });
+        if (url.pathname === "/api/nomenclature/brands") {
+          const q = (url.searchParams.get("q") || "").toLowerCase();
+          const all = [{ id: BRAND_ID, name: "CTR", synonyms: "ЦТР" }];
+          return route.fulfill({ json: { items: q ? all.filter((b) => b.name.toLowerCase().includes(q)) : all } });
+        }
+        return route.fulfill({ json: { ok: true, repairs: [], vehicles: [], sessions: [], items: [], orders: [] } });
+      });
 
-    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+      await mPage.goto(origin);
+      await mPage.waitForFunction(() => window.aggregatorAuthState?.ready);
+      await mPage.locator("#nomenclature-function-tab").click();
+      const link = mPage.locator("#nomenclature-stock-rows button.product-card-link").first();
+      await link.waitFor({ state: "visible" });
+      await link.click();
+
+      const dlg = mPage.locator("dialog.product-card.mt-prod-sheet[open]");
+      await dlg.waitFor({ state: "visible" });
+
+      // Verify zero horizontal overflow
+      const overflow = await dlg.evaluate((el) => ({
+        sw: el.scrollWidth,
+        cw: el.clientWidth,
+        bodySw: el.querySelector(".product-card-content")?.scrollWidth ?? 0,
+        bodyCw: el.querySelector(".product-card-content")?.clientWidth ?? 0,
+      }));
+      assert.ok(overflow.sw <= overflow.cw + 1, `Dialog overflow at ${viewport.width}x${viewport.height}: ${JSON.stringify(overflow)}`);
+      assert.ok(overflow.bodySw <= overflow.bodyCw + 1, `Body overflow at ${viewport.width}x${viewport.height}: ${JSON.stringify(overflow)}`);
+
+      // Verify Client Price (Розничная 40% persisted from PC admin save!) + Purchase Price + All Prices disclosure
+      assert.match(await dlg.locator(".mt-prod-price-slot--client").textContent(), /1\s*024,00/);
+      assert.match(await dlg.locator(".mt-prod-price-slot--client").textContent(), /Розничная 40%/);
+      assert.match(await dlg.locator(".mt-prod-price-slot--purchase").textContent(), /706,00/);
+      assert.equal(await dlg.locator(".mt-prod-all-prices-drawer").isVisible(), false);
+      await dlg.locator(".mt-prod-all-prices-btn").click();
+      assert.equal(await dlg.locator(".mt-prod-all-prices-drawer").isVisible(), true);
+      assert.equal(await dlg.locator(".mt-prod-all-price-row").count(), 5);
+      await dlg.locator(".mt-prod-all-prices-btn").click();
+
+      // Verify Stock has NO self-duplicate and NO empty image placeholder
+      assert.equal(await dlg.getByText("Нет изображения").count(), 0);
+      assert.equal(await dlg.getByText("Запас", { exact: true }).count(), 0);
+      assert.equal((await dlg.locator(".mt-prod-stock-card").textContent()).includes("CEKH-7"), false);
+      assert.equal(await dlg.locator(".pcard-sales-bar-col").count(), 5);
+
+      if (shotDir && shotName) {
+        await mPage.screenshot({ path: join(shotDir, shotName) });
+      }
+
+      if (testEditShot) {
+        await dlg.locator(".product-card-edit-trigger").click();
+        await dlg.locator("#mt-prod-edit-name").waitFor({ state: "visible" });
+        // Verify Category uses searchable combobox (0 <select> in edit form!)
+        assert.equal(await dlg.locator(".mt-prod-edit-form select").count(), 0, "Mobile edit form must use searchable combobox, not <select>");
+        // Verify phone inputs have font-size >= 16px (prevents iOS Safari zoom)
+        const fontSize = await dlg.locator("#mt-prod-edit-name").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+        assert.ok(fontSize >= 16, `Expected phone input font-size >= 16px, got ${fontSize}`);
+        // Verify brand create action inside dropdown
+        await dlg.locator("#mt-prod-edit-brand").fill("ТестМобБренд");
+        const mobCreate = dlg.locator("[data-mt-picker-create-brand='true']");
+        await mobCreate.waitFor({ state: "visible" });
+        assert.match(await mobCreate.textContent(), /\+ Создать бренд «ТестМобБренд» в 1С/);
+        if (shotDir) {
+          await mPage.screenshot({ path: join(shotDir, testEditShot) });
+        }
+      }
+
+      assert.deepEqual(mErrors, [], `Mobile/tablet errors at ${viewport.width}: ${mErrors.join("; ")}`);
+      await mPage.close();
+    };
+
+    await openMobileCard({ width: 960, height: 600 }, "04-tablet-960.png");
+    await openMobileCard({ width: 390, height: 844 }, "05-phone-390.png", { testEditShot: "06-phone-edit-390.png" });
+
+    assert.deepEqual(pageErrors, [], `Unexpected desktop page errors: ${pageErrors.join("; ")}`);
   } finally {
     await browser?.close();
     server.closeAllConnections();

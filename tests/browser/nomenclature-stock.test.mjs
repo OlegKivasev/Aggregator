@@ -67,7 +67,7 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
         return route.fulfill({ contentType: "text/css", body: await readFile(process.env.REPAIRS_BOOTSTRAP_CSS_PATH) });
       }
       if (url.origin !== origin) return route.abort();
-      if (!url.pathname.startsWith("/api/") || url.pathname.startsWith("/api/nomenclature/")) return route.continue();
+      if (!url.pathname.startsWith("/api/") || url.pathname.startsWith("/api/nomenclature/") || url.pathname === "/api/ui-preferences/product-card-price") return route.continue();
       const responses = {
         "/api/auth/session": { enabled: false, user: null }, "/api/repairs": { repairs: [] },
         "/api/suppliers/sessions": { sessions: [] }, "/api/applicability/api-key": { configured: false },
@@ -812,9 +812,9 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
       assert.ok(await productDialog.evaluate((dialog) => dialog.scrollWidth === dialog.clientWidth));
       if (process.env.NOMENCLATURE_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.NOMENCLATURE_SCREENSHOT_DIR, `product-card-${width}.png`) });
     }
-    await productDialog.getByRole("button", { name: "Все цены" }).click();
+    await productDialog.getByRole("button", { name: /Все цены/ }).click();
     assert.equal(await productDialog.getByText("Цена комплекта").isVisible(), true);
-    await productDialog.getByRole("button", { name: "К карточке товара" }).click();
+    await productDialog.getByRole("button", { name: /Все цены/ }).click();
     assert.equal(cardReads.length, 1, "the price form reuses the card data");
     await productDialog.getByRole("button", { name: "История продаж" }).click();
     const history = await poll(20, 11);
@@ -853,10 +853,10 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     const previewJob = await poll(20, 12);
     assert.equal(previewJob.options.productCard.view, "preview");
     assert.equal((await publish(previewJob, preview)).status, 200);
-    const baseTable = productDialog.getByRole("region", { name: "Основные цены" });
-    await baseTable.waitFor();
+    const clientPriceSlot = productDialog.locator(".mt-prod-price-slot--client");
+    await clientPriceSlot.waitFor();
     const previewMs = performance.now() - start;
-    assert.deepEqual(await baseTable.locator("tbody tr td:first-child").allTextContents(), priceTypesForCard.slice(0, 3).map(({ name }) => name));
+    assert.match(await clientPriceSlot.textContent(), /Розничная/);
     assert.equal(await productDialog.getByText("Загружаются показатели…").isVisible(), true);
     for (const title of ["OEM-артикулы", "Применяемость", "Взаимозаменяемые товары", "Рекомендованная закупка"]) {
       assert.equal(await productDialog.getByRole("heading", { name: title, exact: true }).count(), 0);
@@ -865,34 +865,30 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     const detailsJob = await poll(20, 12);
     assert.equal(detailsJob.options.productCard.view, "details");
     const readsBeforeSettings = cardReads.length;
-    await productDialog.getByRole("button", { name: "Все цены" }).click();
-    assert.equal(await productDialog.getByRole("region", { name: "Все цены" }).locator("tbody tr").count(), 5);
-    await productDialog.getByRole("button", { name: "К карточке товара" }).click();
-    await productDialog.getByRole("button", { name: "Настройки цен" }).click();
-    await productDialog.getByLabel("Первая цена").selectOption(priceTypesForCard[4].id);
-    await productDialog.getByLabel("Вторая цена").selectOption(priceTypesForCard[4].id);
-    await productDialog.getByRole("button", { name: "Сохранить" }).click();
-    assert.equal(await productDialog.getByRole("alert").textContent(), "Для каждой строки выберите свой вид цены.");
-    await productDialog.getByLabel("Вторая цена").selectOption(priceTypesForCard[3].id);
+    await productDialog.getByRole("button", { name: /Все цены/ }).click();
+    assert.equal(await productDialog.getByRole("region", { name: "Все цены" }).locator(".mt-prod-all-price-row").count(), 5);
+    await productDialog.getByRole("button", { name: /Все цены/ }).click();
+    await productDialog.getByRole("button", { name: "Настройки клиентской цены" }).click();
+    await productDialog.getByLabel("Вид клиентской цены").selectOption(priceTypesForCard[4].id);
     assert.equal(cardReads.length, readsBeforeSettings, "viewing all prices and editing preferences reuse the preview data");
     if (process.env.NOMENCLATURE_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.NOMENCLATURE_SCREENSHOT_DIR, "product-price-settings.png") });
     await delay(900);
     assert.equal((await publish(detailsJob, { image, incoming: cardIncoming, monthlySales, average, recommendation: 0 })).status, 200);
-    assert.equal(await productDialog.getByRole("heading", { name: "Настройки цен карточки" }).isVisible(), true, "details do not reset a price edit");
-    await productDialog.getByRole("button", { name: "Сохранить" }).click();
+    assert.equal(await productDialog.getByRole("heading", { name: "Настройка клиентской цены" }).isVisible(), true, "details do not reset a price edit");
+    await productDialog.getByRole("button", { name: "Сохранить для всех" }).click();
     await productDialog.getByText("В среднем за месяц").waitFor();
     assert.equal(await productDialog.getByText("Рекомендованная закупка", { exact: true }).count(), 0);
-    assert.deepEqual(await baseTable.locator("tbody tr td:first-child").allTextContents(), ["Акционная", "Оптовая", "Безналичная"]);
+    assert.match(await clientPriceSlot.textContent(), /Акционная/);
     const fullMs = performance.now() - start;
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: product.name, exact: true }).click();
     assert.equal((await publish(await poll(20, 12), preview)).status, 200);
-    await baseTable.waitFor();
-    assert.deepEqual(await baseTable.locator("tbody tr td:first-child").allTextContents(), ["Акционная", "Оптовая", "Безналичная"]);
+    await clientPriceSlot.waitFor();
+    assert.match(await clientPriceSlot.textContent(), /Акционная/);
     assert.equal((await publish(await poll(20, 12), { image, incoming: cardIncoming, monthlySales, average, recommendation: 1 })).status, 200);
     const recommendation = productDialog.getByText("Рекомендованная закупка", { exact: true });
     await recommendation.waitFor();
-    assert.equal(await recommendation.evaluate((node) => getComputedStyle(node).color), "rgb(180, 45, 22)");
+    assert.equal(await recommendation.evaluate((node) => getComputedStyle(node).color), "rgb(180, 35, 24)");
     console.log(`Product preview: prices visible at ${previewMs.toFixed(0)} ms; details deliberately withheld, visible at ${fullMs.toFixed(0)} ms (simulated worker).`);
     await page.keyboard.press("Escape");
 
@@ -911,7 +907,7 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
       ...preview, stock: 3, stockDetails: withStockLinks.stockDetails,
       replacements: [{ id: alternate.id, name: alternate.name, article: alternate.article, brand: "" }],
     })).status, 200);
-    await baseTable.waitFor();
+    await clientPriceSlot.waitFor();
     const progressiveJob = await poll(20, 13);
     assert.equal(progressiveJob.options.productCard.view, "progressive");
     assert.equal(await poll(0, 13), null, "the card requests one follow-up job");
@@ -933,11 +929,9 @@ test("stock searches all inventory, loads on scroll and bounds DOM while retaini
     await recommendation.waitFor();
     console.log(`Progressive details: photo and sales rendered at ${detailsMs.toFixed(0)} ms, forecast at ${(performance.now() - detailsStarted).toFixed(0)} ms with a simulated delay.`);
     assert.equal(cardReads.length, beforeForecast, "the forecast uses the same browser request and worker job");
-    const cardStock = productDialog.getByRole("region", { name: "Оригинал" });
-    await cardStock.getByRole("button", { name: product.name, exact: true }).click();
-    assert.equal(cardReads.length, beforeForecast, "the current original card is already open");
+    assert.equal(await productDialog.getByRole("region", { name: "Оригинал" }).count(), 0, "Stock does not duplicate current card inside 'Оригинал'");
 
-    const incomingTrigger = productDialog.getByRole("button", { name: /К поступлению · замены/ });
+    const incomingTrigger = productDialog.getByRole("button", { name: /Замены к поступлению/ });
     await incomingTrigger.click();
     const supply = await poll(20, 13);
     assert.deepEqual(supply.options.incomingDetails, { productId: product.id, side: "replacement" });

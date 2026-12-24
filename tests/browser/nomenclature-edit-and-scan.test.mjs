@@ -52,12 +52,12 @@ test("browser scans barcode to add interchangeable product, edits product card, 
     const { token } = await keyRes.json();
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=20`, { headers: workerHeaders });
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=45`, { headers: workerHeaders });
 
     const createdBrands = [];
     const workerLoop = (async () => {
       while (!stopWorker) {
-        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=20`, { headers: workerHeaders }).catch(() => null);
+        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=45`, { headers: workerHeaders }).catch(() => null);
         if (!res || !res.ok || stopWorker) break;
         const { request: job } = await res.json();
         if (!job) continue;
@@ -216,6 +216,7 @@ test("browser scans barcode to add interchangeable product, edits product card, 
 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
+    page.setDefaultTimeout(5000);
 
     // Stub camera & ZXing to emit queued barcodes when decodeFromStream is called
     await page.addInitScript(() => {
@@ -263,13 +264,18 @@ test("browser scans barcode to add interchangeable product, edits product card, 
       return route.fulfill({ json: responses[url.pathname] ?? { articles: [], brandCounts: [], hasMore: false } });
     });
 
+    // Open product card for p1 (classic/mobile mode so we exercise camera scan & mobile edit comboboxes)
+    await page.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
     await page.goto(origin);
     await page.waitForFunction(() => window.aggregatorAuthState?.ready);
     await page.locator("#nomenclature-function-tab").click();
     await page.waitForSelector('#nomenclature-stock-rows tr');
 
-    // Open product card for p1
+    // Open product card for p1 and reveal replacements via "Операции -> Добавить замену" (hidden while empty)
     await page.locator("#nomenclature-stock-rows .product-card-link").first().click();
+    await page.waitForSelector(".product-card[open] .mt-prod-ops-toggle");
+    await page.click(".mt-prod-ops-toggle");
+    await page.locator('.mt-prod-ops-drawer button:has-text("Добавить замену")').click();
     await page.waitForSelector(".product-card[open] .product-card-replacements-scan");
     assert.equal(cardFetchCount, 1);
 
@@ -287,35 +293,41 @@ test("browser scans barcode to add interchangeable product, edits product card, 
     // 3. Edit product name, article, brand, category + apply name to replacements
     await page.click(".product-card-edit-trigger");
     await page.waitForSelector(".product-card-edit-form");
-    const nameInput = page.locator('.product-card-edit-form input[type="text"]').nth(0);
-    const articleInput = page.locator('.product-card-edit-form input[type="text"]').nth(1);
+    const nameInput = page.locator("#mt-prod-edit-name");
+    const articleInput = page.locator("#mt-prod-edit-article");
     await nameInput.fill("Фильтр масляный новый");
     await articleInput.fill("OC-90-NEW");
-    const brandInput = page.locator('.product-card-edit-form input[type="search"]');
+    const brandInput = page.locator("#mt-prod-edit-brand");
+    await brandInput.click();
     await brandInput.fill("MANN");
-    await page.waitForSelector('.product-card-brand-option:has-text("MANN-FILTER")');
-    await page.click('.product-card-brand-option:has-text("MANN-FILTER")');
+    await page.waitForSelector(`.mt-picker-option[data-combo-option-id="${brandMann}"]`);
+    await page.click(`.mt-picker-option[data-combo-option-id="${brandMann}"]`);
     assert.equal(await nameInput.inputValue(), "Фильтр масляный новый | MANN-FILTER");
-    await page.locator(".product-card-edit-form select").selectOption(catOils);
+    const catInput = page.locator("#mt-prod-edit-category");
+    await catInput.click();
+    await catInput.fill("Масл");
+    await page.waitForSelector(`.mt-picker-option[data-combo-option-id="${catOils}"]`);
+    await page.click(`.mt-picker-option[data-combo-option-id="${catOils}"]`);
     await page.locator(".product-card-edit-replacements input[type='checkbox']").check();
     await page.click('.product-card-edit-form button[type="submit"]');
 
     await page.waitForSelector('#product-card-title:has-text("Фильтр масляный новый | MANN-FILTER")');
     assert.equal(cardFetchCount, 1, "Saving edit updates card in-place without an extra GET");
-    assert.match(await page.locator(".product-card-facts").textContent(), /OC-90-NEW/);
-    assert.match(await page.locator(".product-card-facts").textContent(), /Масла/);
+    assert.match(await page.locator(".mt-prod-identity").textContent(), /OC-90-NEW/);
+    assert.match(await page.locator(".mt-prod-identity").textContent(), /Масла/);
     assert.match(await page.locator(".product-card-replacements-list").textContent(), /Фильтр масляный новый \| BOSCH/);
 
     // 3b. Verify inline brand creation inside product card edit when brand is not found
     await page.click(".product-card-edit-trigger");
     await page.waitForSelector(".product-card-edit-form");
-    await page.locator('.product-card-edit-form input[type="search"]').fill("KYB");
-    await page.waitForSelector('.product-card-edit-form .brand-creator-trigger:has-text("Создать бренд «KYB»")');
-    await page.click(".product-card-edit-form .brand-creator-trigger");
+    await page.locator("#mt-prod-edit-brand").click();
+    await page.locator("#mt-prod-edit-brand").fill("KYB");
+    await page.waitForSelector('[data-mt-picker-create-brand="true"]:has-text("Создать бренд «KYB»")');
+    await page.click('[data-mt-picker-create-brand="true"]');
     await page.waitForSelector(".product-card-edit-form .brand-creator-panel");
     await page.locator(".product-card-edit-form .brand-creator-normalize input[type='checkbox']").uncheck();
     await page.click('.product-card-edit-form .brand-creator-actions button:has-text("Создать бренд")');
-    await page.waitForFunction(() => document.querySelector('.product-card-edit-form input[type="search"]')?.value === "KYB");
+    await page.waitForFunction(() => document.querySelector("#mt-prod-edit-brand")?.value === "KYB");
     assert.equal(createdBrands.length, 1);
     assert.equal(createdBrands[0].name, "KYB");
     await page.click('.product-card-edit-actions button:has-text("Отмена")');
@@ -359,6 +371,7 @@ test("browser scans barcode to add interchangeable product, edits product card, 
   } finally {
     stopWorker = true;
     await browser.close();
+    server.closeAllConnections();
     await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH;
     else process.env.GARAGE_DB_PATH = previous;
