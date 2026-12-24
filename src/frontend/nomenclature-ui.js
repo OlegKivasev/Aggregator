@@ -2,7 +2,7 @@ import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { consumeProductCardHidScan, isProductCardHidScanArmed, isProductCardIdleDialog } from "./product-card.js?v=partial-import-6";
 import { bootstrapNomenclatureLookup, bootstrapNomenclatureSettings } from "./nomenclature-lookup-ui.js?v=hid-scan-2";
-import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=partial-import-7";
+import { bootstrapNomenclatureStock } from "./nomenclature-stock-ui.js?v=oem-import-1";
 import { bootstrapNomenclatureBrandFlow } from "./nomenclature-brand-flow.js?v=flow-scan-7";
 
 export function bootstrapNomenclature({ productPricing } = {}) {

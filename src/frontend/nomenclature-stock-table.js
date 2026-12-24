@@ -15,7 +15,7 @@ export const DEFAULT_STOCK_COLUMN_ORDER = ["name", "article", "barcode", "quanti
 export const DEFAULT_STOCK_HIDDEN_COLUMNS = ["barcode"];
 
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
-export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit, productPricing = null, onBulkRename = null, onExportExcel = null) {
+export function createStockTable(rows, before, after, selectionChanged = () => {}, onMakeInterchangeable, onMergeProducts, onBulkEdit, productPricing = null, onBulkRename = null, onExportExcel = null, onBulkOemImport = null) {
   const incomingPopover = createIncomingPopover(document.body, "nomenclature-incoming-popover", productCardButton, catalogueUrl);
   const ctxMenu = createContextMenu();
   document.body.append(ctxMenu.el);
@@ -317,6 +317,13 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
             run: () => onBulkRename(selProducts),
           });
         }
+        if (typeof onBulkOemImport === "function") {
+          items.push({
+            label: `Загрузить OEM из TXT (${selProducts.length})`,
+            icon: ICONS.doc,
+            run: () => onBulkOemImport(selProducts),
+          });
+        }
         if (typeof onExportExcel === "function") {
           items.push({
             label: `Экспорт в Excel (${selProducts.length})`,
@@ -324,6 +331,13 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
             run: () => onExportExcel(selProducts),
           });
         }
+      } else if (selProducts.length === 1 && typeof onBulkOemImport === "function") {
+        items.push({ divider: true });
+        items.push({
+          label: "Загрузить OEM из TXT",
+          icon: ICONS.doc,
+          run: () => onBulkOemImport(selProducts),
+        });
       }
       ctxMenu.open(event, items);
       return;

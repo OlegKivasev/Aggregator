@@ -23,6 +23,10 @@ export interface SearchSynonymGroup {
 export const bulkEditMaxItems = 50;
 export const bulkRenameMaxItems = 100;
 export const bulkOilSpecsMaxItems = 100;
+export const bulkOemMaxProducts = 200;
+export const bulkOemMaxBrands = 500;
+export const bulkOemMaxEntriesPerProduct = 500;
+export const bulkOemMaxTotalEntries = 10_000;
 export const splitMaxItems = 20;
 export const mergeMaxItems = 20;
 
@@ -325,7 +329,72 @@ export type ProductEditRequest =
     action: "bulkOilSpecsApply";
     actionId: string;
     items: BulkOilSpecsApplyItemInput[];
+  }
+  | {
+    action: "bulkOemPreview";
+    productIds: string[];
+    brands?: string[];
+  }
+  | {
+    action: "bulkOemApply";
+    actionId: string;
+    brands: BulkOemBrandDecisionInput[];
+    items: BulkOemApplyItemInput[];
   };
+
+export interface BulkOemPreviewProduct {
+  id: string;
+  name: string;
+  article: string;
+  isGroup: boolean;
+  deletionMark: boolean;
+  invalid: boolean;
+  existingOemCount: number;
+}
+
+export interface BulkOemCarBrand {
+  id: string;
+  name: string;
+  synonyms: string;
+}
+
+export interface BulkOemBrandResolution {
+  rawName: string;
+  key: string;
+  status: "found" | "not_found" | "ambiguous";
+  brandId: string;
+  brandName: string;
+  candidates: ReferenceOption[];
+}
+
+export interface BulkOemBrandDecisionInput {
+  rawName: string;
+  mode: "existing" | "create" | "skip";
+  brandId?: string;
+  createName?: string;
+  normalizeName?: boolean;
+}
+
+export interface BulkOemApplyEntryInput {
+  oem: string;
+  brandRawName: string;
+}
+
+export interface BulkOemApplyItemInput {
+  productId: string;
+  expectedArticle: string;
+  entries: BulkOemApplyEntryInput[];
+}
+
+export interface BulkOemApplyDetail {
+  productId: string;
+  article: string;
+  name: string;
+  added: number;
+  alreadyExists: number;
+  skipped: number;
+  error: string;
+}
 
 export interface BulkOilSpecsPreviewMatch {
   id: string;
@@ -517,6 +586,28 @@ export type ProductEditResult =
     unchangedCount?: number;
     failedCount?: number;
     errors?: BulkOilSpecsApplyErrorItem[];
+  }
+  | {
+    action: "bulkOemPreview";
+    ok: boolean;
+    error?: string;
+    products?: BulkOemPreviewProduct[];
+    carBrands?: BulkOemCarBrand[];
+    brandResolutions?: BulkOemBrandResolution[];
+  }
+  | {
+    action: "bulkOemApply";
+    ok: boolean;
+    error?: string;
+    updatedProductsCount?: number;
+    unchangedProductsCount?: number;
+    failedCount?: number;
+    addedOemCount?: number;
+    alreadyExistsCount?: number;
+    skippedByBrandCount?: number;
+    createdBrandsCount?: number;
+    createdBrands?: string[];
+    details?: BulkOemApplyDetail[];
   }
   | {
     action: "splitContext";
@@ -1793,13 +1884,132 @@ export function parseBulkOilSpecsApplyInput(value: unknown): { items: BulkOilSpe
   return { items };
 }
 
+export function parseBulkOemPreviewInput(value: unknown): { productIds: string[]; brands: string[] } {
+  const fields = objectFields(value, ["productIds", "brands"]);
+  if (!Array.isArray(fields.productIds) || fields.productIds.length === 0 || fields.productIds.length > bulkOemMaxProducts) {
+    throw new NomenclatureError(400, "invalid_bulk_oem", `Укажите от 1 до ${bulkOemMaxProducts} позиций номенклатуры.`);
+  }
+  const productIds: string[] = [];
+  const seenIds = new Set<string>();
+  for (const raw of fields.productIds) {
+    const id = parseUuid(raw);
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      productIds.push(id);
+    }
+  }
+  const brands: string[] = [];
+  if (fields.brands !== undefined) {
+    if (!Array.isArray(fields.brands) || fields.brands.length > bulkOemMaxBrands) {
+      throw new NomenclatureError(400, "invalid_bulk_oem", `Слишком много марок в одном запросе (максимум ${bulkOemMaxBrands}).`);
+    }
+    const seenBrands = new Set<string>();
+    for (const raw of fields.brands) {
+      const clean = text(raw, 100, true);
+      if (!clean) continue;
+      const key = clean.toLocaleLowerCase("ru-RU");
+      if (!seenBrands.has(key)) {
+        seenBrands.add(key);
+        brands.push(clean);
+      }
+    }
+  }
+  return { productIds, brands };
+}
+
+export function parseBulkOemApplyInput(value: unknown): {
+  brands: BulkOemBrandDecisionInput[];
+  items: BulkOemApplyItemInput[];
+} {
+  const fields = objectFields(value, ["brands", "items"]);
+  if (!Array.isArray(fields.brands) || fields.brands.length > bulkOemMaxBrands) {
+    throw new NomenclatureError(400, "invalid_bulk_oem", `Некорректный список решений по маркам (максимум ${bulkOemMaxBrands}).`);
+  }
+  if (!Array.isArray(fields.items) || fields.items.length === 0 || fields.items.length > bulkOemMaxProducts) {
+    throw new NomenclatureError(400, "invalid_bulk_oem", `Укажите от 1 до ${bulkOemMaxProducts} карточек номенклатуры для записи OEM.`);
+  }
+
+  const brands: BulkOemBrandDecisionInput[] = [];
+  const seenBrandRaw = new Set<string>();
+  for (const entry of fields.brands) {
+    const row = objectFields(entry, ["rawName", "mode", "brandId", "createName", "normalizeName"]);
+    const rawName = text(row.rawName, 100, false);
+    const mode = row.mode;
+    if (mode !== "existing" && mode !== "create" && mode !== "skip") {
+      throw new NomenclatureError(400, "invalid_bulk_oem", `Некорректный режим обработки для марки «${rawName}».`);
+    }
+    const key = rawName.toLocaleLowerCase("ru-RU");
+    if (seenBrandRaw.has(key)) continue;
+    seenBrandRaw.add(key);
+    if (mode === "existing") {
+      const brandId = parseUuid(row.brandId);
+      brands.push({ rawName, mode, brandId });
+    } else if (mode === "create") {
+      const createName = text(row.createName ?? rawName, 100, false);
+      if (row.normalizeName !== undefined && typeof row.normalizeName !== "boolean") {
+        throw new NomenclatureError(400, "invalid_bulk_oem", "Некорректный флаг нормализации имени марки.");
+      }
+      brands.push({
+        rawName,
+        mode,
+        createName,
+        normalizeName: row.normalizeName === true,
+      });
+    } else {
+      brands.push({ rawName, mode });
+    }
+  }
+
+  const items: BulkOemApplyItemInput[] = [];
+  const seenProducts = new Set<string>();
+  let totalEntries = 0;
+  for (const entry of fields.items) {
+    const row = objectFields(entry, ["productId", "expectedArticle", "entries"]);
+    const productId = parseUuid(row.productId);
+    if (seenProducts.has(productId)) continue;
+    seenProducts.add(productId);
+    const expectedArticle = row.expectedArticle === undefined || row.expectedArticle === null
+      ? ""
+      : text(row.expectedArticle, 100, true);
+    if (!Array.isArray(row.entries) || row.entries.length === 0 || row.entries.length > bulkOemMaxEntriesPerProduct) {
+      throw new NomenclatureError(
+        400,
+        "invalid_bulk_oem",
+        `Для каждого товара укажите от 1 до ${bulkOemMaxEntriesPerProduct} строк OEM.`,
+      );
+    }
+    const entries: BulkOemApplyEntryInput[] = [];
+    for (const oemRow of row.entries) {
+      const oemObj = objectFields(oemRow, ["oem", "brandRawName"]);
+      const oem = text(oemObj.oem, 150, false);
+      const brandRawName = text(oemObj.brandRawName, 100, false);
+      entries.push({ oem, brandRawName });
+      totalEntries += 1;
+      if (totalEntries > bulkOemMaxTotalEntries) {
+        throw new NomenclatureError(
+          400,
+          "invalid_bulk_oem",
+          `Превышен лимит ${bulkOemMaxTotalEntries.toLocaleString("ru-RU")} строк OEM за один запрос.`,
+        );
+      }
+    }
+    items.push({ productId, expectedArticle, entries });
+  }
+  if (items.length === 0) {
+    throw new NomenclatureError(400, "invalid_bulk_oem", "Список товаров для записи OEM пуст.");
+  }
+  return { brands, items };
+}
+
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "item", "id", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
     "category", "categoryId", "printName", "description", "noFractionalQuantity", "invalid",
     "isOilCategory", "oilSpecs", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
     "categoryUpdatedCount", "matches", "unchangedCount", "failedCount", "errors",
-    "previousName", "updatedProductsCount",
+    "previousName", "updatedProductsCount", "unchangedProductsCount",
+    "products", "carBrands", "brandResolutions",
+    "addedOemCount", "alreadyExistsCount", "skippedByBrandCount", "createdBrandsCount", "createdBrands", "details",
     "product", "barcodes", "locations", "barcode", "status", "candidates",
     "duplicateConflict", "resortingDocumentNumber", "priceDocumentNumber", "movedQuantity", "sourceRemainingStock",
     "sourceName", "sourceBrand", "sourceBrandId", "linkedCount", "createdOrUpdated",
@@ -2778,6 +2988,123 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       unchangedCount,
       failedCount,
       errors,
+    };
+  }
+  if (action === "bulkOemPreview") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 500, true);
+      return { action: "bulkOemPreview", ok: false, ...(error ? { error } : {}) };
+    }
+    if (!Array.isArray(fields.products) || fields.products.length > bulkOemMaxProducts
+      || !Array.isArray(fields.carBrands) || fields.carBrands.length > 5000
+      || !Array.isArray(fields.brandResolutions) || fields.brandResolutions.length > bulkOemMaxBrands) {
+      return invalid();
+    }
+    const products: BulkOemPreviewProduct[] = fields.products.map((entry) => {
+      const row = objectFields(entry, ["id", "name", "article", "isGroup", "deletionMark", "invalid", "existingOemCount"]);
+      const existingOemCount = Number(row.existingOemCount ?? 0);
+      if (!Number.isSafeInteger(existingOemCount) || existingOemCount < 0) return invalid();
+      return {
+        id: parseUuid(row.id),
+        name: text(row.name ?? "", 500, true),
+        article: text(row.article ?? "", 100, true),
+        isGroup: row.isGroup === true,
+        deletionMark: row.deletionMark === true,
+        invalid: row.invalid === true,
+        existingOemCount,
+      };
+    });
+    const carBrands: BulkOemCarBrand[] = fields.carBrands.map((entry) => {
+      const row = objectFields(entry, ["id", "name", "synonyms"]);
+      return {
+        id: parseUuid(row.id),
+        name: text(row.name, 100, false),
+        synonyms: text(row.synonyms ?? "", 500, true),
+      };
+    });
+    const brandResolutions: BulkOemBrandResolution[] = fields.brandResolutions.map((entry) => {
+      const row = objectFields(entry, ["rawName", "key", "status", "brandId", "brandName", "candidates"]);
+      if (row.status !== "found" && row.status !== "not_found" && row.status !== "ambiguous") return invalid();
+      if (!Array.isArray(row.candidates) || row.candidates.length > 50) return invalid();
+      const candidates: ReferenceOption[] = row.candidates.map((cand) => {
+        const c = objectFields(cand, ["id", "name"]);
+        return { id: parseUuid(c.id), name: text(c.name, 100, false) };
+      });
+      return {
+        rawName: text(row.rawName, 100, false),
+        key: text(row.key ?? "", 120, true),
+        status: row.status,
+        brandId: row.brandId ? parseUuid(row.brandId) : "",
+        brandName: text(row.brandName ?? "", 100, true),
+        candidates,
+      };
+    });
+    return {
+      action: "bulkOemPreview",
+      ok: true,
+      products,
+      carBrands,
+      brandResolutions,
+    };
+  }
+  if (action === "bulkOemApply") {
+    if (typeof fields.ok !== "boolean") return invalid();
+    if (!fields.ok) {
+      const error = fields.error === undefined ? "" : text(fields.error, 2000, true);
+      return { action: "bulkOemApply", ok: false, ...(error ? { error } : {}) };
+    }
+    const updatedProductsCount = Number(fields.updatedProductsCount ?? 0);
+    const unchangedProductsCount = Number(fields.unchangedProductsCount ?? 0);
+    const failedCount = Number(fields.failedCount ?? 0);
+    const addedOemCount = Number(fields.addedOemCount ?? 0);
+    const alreadyExistsCount = Number(fields.alreadyExistsCount ?? 0);
+    const skippedByBrandCount = Number(fields.skippedByBrandCount ?? 0);
+    const createdBrandsCount = Number(fields.createdBrandsCount ?? 0);
+    if (!Number.isSafeInteger(updatedProductsCount) || updatedProductsCount < 0
+      || !Number.isSafeInteger(unchangedProductsCount) || unchangedProductsCount < 0
+      || !Number.isSafeInteger(failedCount) || failedCount < 0
+      || !Number.isSafeInteger(addedOemCount) || addedOemCount < 0
+      || !Number.isSafeInteger(alreadyExistsCount) || alreadyExistsCount < 0
+      || !Number.isSafeInteger(skippedByBrandCount) || skippedByBrandCount < 0
+      || !Number.isSafeInteger(createdBrandsCount) || createdBrandsCount < 0
+      || !Array.isArray(fields.createdBrands) || fields.createdBrands.length > bulkOemMaxBrands
+      || !Array.isArray(fields.details) || fields.details.length > bulkOemMaxProducts) {
+      return invalid();
+    }
+    const createdBrands = fields.createdBrands.map((b) => text(b, 100, false));
+    const details: BulkOemApplyDetail[] = fields.details.map((entry) => {
+      const row = objectFields(entry, ["productId", "article", "name", "added", "alreadyExists", "skipped", "error"]);
+      const added = Number(row.added ?? 0);
+      const alreadyExists = Number(row.alreadyExists ?? 0);
+      const skipped = Number(row.skipped ?? 0);
+      if (!Number.isSafeInteger(added) || added < 0
+        || !Number.isSafeInteger(alreadyExists) || alreadyExists < 0
+        || !Number.isSafeInteger(skipped) || skipped < 0) {
+        return invalid();
+      }
+      return {
+        productId: parseUuid(row.productId),
+        article: text(row.article ?? "", 100, true),
+        name: text(row.name ?? "", 500, true),
+        added,
+        alreadyExists,
+        skipped,
+        error: text(row.error ?? "", 500, true),
+      };
+    });
+    return {
+      action: "bulkOemApply",
+      ok: true,
+      updatedProductsCount,
+      unchangedProductsCount,
+      failedCount,
+      addedOemCount,
+      alreadyExistsCount,
+      skippedByBrandCount,
+      createdBrandsCount,
+      createdBrands,
+      details,
     };
   }
   return invalid();

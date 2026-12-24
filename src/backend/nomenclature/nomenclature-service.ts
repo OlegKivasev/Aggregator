@@ -155,6 +155,8 @@ export class NomenclatureService {
           : options?.orderEdit ? "редактирование заказов и черновиков"
           : options?.productEdit?.action === "bulkOilSpecsPreview"
           || options?.productEdit?.action === "bulkOilSpecsApply" ? "массовый импорт допусков масла"
+          : options?.productEdit?.action === "bulkOemPreview"
+          || options?.productEdit?.action === "bulkOemApply" ? "массовую загрузку OEM-артикулов из TXT"
           : options?.searchMode === "oil" || options?.oilApprovedOnly ? "поиск по допускам масла"
           : (options?.productEdit?.action === "update" || options?.productEdit?.action === "createProduct") && options.productEdit.oilSpecs !== undefined ? "редактирование допусков масла"
           : options?.customers?.view === "archiveOrders" ? "архив завершённых заказов"

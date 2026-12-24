@@ -1,9 +1,11 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
-import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=dw-split-9";
+import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=oem-import-1";
 import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, isPcDesktopWorkspace, ICONS } from "./onec-ui-kit.js?v=dg-kit-26";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBulkRenameDialog } from "./nomenclature-bulk-rename-dialog.js?v=bulk-rename-3";
+import { createNomenclatureOemImportDialog, copyOemAiPrompt } from "./nomenclature-oem-import-dialog.js?v=oem-import-1";
+import { createCartToast } from "./cart-toast.js";
 import { createNomenclatureExportDialog, summarizeSelectionStock } from "./nomenclature-export-dialog.js?v=nom-export-1";
 import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dialog.js?v=oil-import-2";
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
@@ -37,7 +39,9 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   const makeInterchangeableButton = document.querySelector("#nomenclature-make-interchangeable");
   const bulkEditButton = document.querySelector("#nomenclature-bulk-edit");
   const bulkRenameButton = document.querySelector("#nomenclature-bulk-rename");
+  const bulkOemImportButton = document.querySelector("#nomenclature-bulk-oem-import");
   const clearSelectionButton = document.querySelector("#nomenclature-clear-selection");
+  const showOemToast = createCartToast(document.body);
   const createProductButton = document.querySelector("#nomenclature-create-open");
   const oilImportOpenButton = document.querySelector("#nomenclature-oil-import-open");
 
@@ -237,12 +241,19 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
         ? `Массово переименовать (${selectionCount.toLocaleString("ru-RU")})`
         : "Массово переименовать";
     }
+    if (bulkOemImportButton) {
+      bulkOemImportButton.disabled = !canAct;
+      bulkOemImportButton.textContent = canAct
+        ? `Загрузить OEM из TXT (${selectionCount.toLocaleString("ru-RU")})`
+        : "Загрузить OEM из TXT";
+    }
     paintSelectMode();
   };
   let interchangeableDialog;
   let mergeDialog;
   let bulkEditDialog;
   let bulkRenameDialog;
+  let oemImportDialog;
   const exportDialog = createNomenclatureExportDialog();
   const renderer = createStockTable(
     document.querySelector("#nomenclature-stock-rows"),
@@ -255,6 +266,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     productPricing,
     (products) => bulkRenameDialog?.open(products),
     (products) => exportDialog.open(products, { sourceLabel: "Выделенные позиции" }),
+    (products) => oemImportDialog?.open(products),
   );
   renderer.setColumnConfig(loadSavedColumnConfig());
   document.addEventListener("aggregator-desktop-workspace-changed", () => {
@@ -328,6 +340,23 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
               if (selectedProducts.length >= 1) bulkRenameDialog?.open(selectedProducts);
             },
           },
+          {
+            label: selectedProducts.length > 0
+              ? `Загрузить OEM из TXT (${selectedProducts.length.toLocaleString("ru-RU")})`
+              : "Загрузить OEM из TXT (выделите строки)",
+            icon: ICONS.doc,
+            disabled: selectedProducts.length < 1,
+            onClick: () => {
+              if (selectedProducts.length >= 1) oemImportDialog?.open(selectedProducts);
+            },
+          },
+          {
+            label: "Скопировать промпт OEM для ИИ",
+            icon: ICONS.copy,
+            onClick: () => {
+              void copyOemAiPrompt(showOemToast);
+            },
+          },
         ];
       },
     });
@@ -376,6 +405,19 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
       if (active) {
         query = normalize(input.value);
         restart();
+      }
+    },
+  });
+  oemImportDialog = createNomenclatureOemImportDialog({
+    onApplied() {
+      renderer.clearSelection();
+      exitSelectionMode();
+      if (active && loaded) {
+        navigationLoaded = false;
+        query = normalize(input.value);
+        restart();
+      } else if (!active) {
+        loaded = false;
       }
     },
   });
@@ -440,6 +482,10 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   bulkRenameButton?.addEventListener("click", () => {
     const selectedProducts = renderer.getSelectedProducts();
     if (selectedProducts.length >= 1) bulkRenameDialog.open(selectedProducts, bulkRenameButton);
+  });
+  bulkOemImportButton?.addEventListener("click", () => {
+    const selectedProducts = renderer.getSelectedProducts();
+    if (selectedProducts.length >= 1) oemImportDialog.open(selectedProducts, bulkOemImportButton);
   });
   clearSelectionButton?.addEventListener("click", () => {
     renderer.clearSelection();

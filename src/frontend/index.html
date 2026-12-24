@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=flow-scan-3" />
+    <link rel="stylesheet" href="/styles.css?v=oem-import-1" />
     <link rel="stylesheet" href="/product-card.css?v=stock-analogs-2" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-72" />
@@ -612,6 +612,7 @@
               <button type="button" class="btn btn-primary nomenclature-link-button" id="nomenclature-make-interchangeable" disabled>Сделать взаимозаменяемыми</button>
               <button type="button" class="btn btn-light nomenclature-bulk-edit-button" id="nomenclature-bulk-edit" disabled>Изменить бренд / категорию</button>
               <button type="button" class="btn btn-light nomenclature-bulk-rename-button" id="nomenclature-bulk-rename" disabled>Массово переименовать</button>
+              <button type="button" class="btn btn-light nomenclature-bulk-oem-button" id="nomenclature-bulk-oem-import" disabled>Загрузить OEM из TXT</button>
               <button type="button" class="btn btn-light nomenclature-clear-selection" id="nomenclature-clear-selection">Снять выделение</button>
             </div>
           </div>
@@ -1618,6 +1619,108 @@
           <button type="submit" class="btn btn-primary" id="nomenclature-bulk-rename-submit" disabled>Применить</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog class="supplier-note-dialog nomenclature-oem-import-dialog" id="nomenclature-oem-import-dialog" aria-labelledby="nomenclature-oem-import-title" aria-describedby="nomenclature-oem-import-subtitle">
+      <div class="nomenclature-oem-import-dialog__inner">
+        <header class="nomenclature-oem-import-dialog__header">
+          <div class="nomenclature-oem-import-dialog__titles">
+            <h2 id="nomenclature-oem-import-title">Загрузка OEM-артикулов из TXT</h2>
+            <p id="nomenclature-oem-import-subtitle" class="nomenclature-oem-import-dialog__sub"></p>
+          </div>
+          <div id="nomenclature-oem-import-header-actions" class="nomenclature-oem-import-dialog__head-actions"></div>
+        </header>
+
+        <section id="nomenclature-oem-import-step-input" class="oem-import-step">
+          <div id="nomenclature-oem-import-dropzone" class="oem-import-dropzone">
+            <div class="oem-import-dropzone__title">Выберите текстовый файл (.txt) с разобранными OEM-артикулами</div>
+            <div class="oem-import-dropzone__hint">Формат блоков: «Артикул: …» и строки «OEM | Марка автомобиля» (UTF-8). Можно перетащить файл сюда.</div>
+            <div class="oem-import-dropzone__actions">
+              <label class="dg-btn dg-btn--primary oem-import-file-btn">
+                Выбрать TXT-файл
+                <input id="nomenclature-oem-import-file" type="file" accept=".txt,text/plain" hidden>
+              </label>
+              <button type="button" class="dg-btn dg-btn--outline" id="nomenclature-oem-import-copy-prompt">Скопировать промпт для ИИ</button>
+              <button type="button" class="dg-btn dg-btn--outline" id="nomenclature-oem-import-copy-articles">Скопировать выбранные артикулы</button>
+            </div>
+          </div>
+
+          <details class="oem-import-spoiler">
+            <summary>Вставить текст TXT вручную</summary>
+            <div class="oem-import-spoiler__body">
+              <textarea id="nomenclature-oem-import-paste-text" class="oem-import-textarea" rows="7" spellcheck="false" placeholder="Артикул: 71-10231-SX&#10;AV6N19G244AAHF | Ford&#10;31404958 | Volvo"></textarea>
+              <div class="oem-import-paste-actions">
+                <button type="button" class="dg-btn dg-btn--primary" id="nomenclature-oem-import-paste-check">Проверить текст в 1С</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="oem-import-spoiler">
+            <summary>Посмотреть промпт для нейросети (PDF → TXT только OEM)</summary>
+            <div class="oem-import-spoiler__body">
+              <pre id="nomenclature-oem-import-prompt-preview" class="oem-import-prompt-preview"></pre>
+            </div>
+          </details>
+
+          <p id="nomenclature-oem-import-input-status" class="oem-import-status" role="status" aria-live="polite" hidden></p>
+        </section>
+
+        <section id="nomenclature-oem-import-step-resolve" class="oem-import-step" hidden>
+          <div id="nomenclature-oem-import-resolve-kpis" class="oem-import-kpis"></div>
+
+          <div id="nomenclature-oem-import-brands-section" class="oem-import-brands-section" hidden>
+            <div class="oem-import-brands-head">
+              <div>
+                <h3 class="oem-import-brands-title">Марки OEM, требующие решения</h3>
+                <p class="oem-import-brands-hint">Для каждой ненайденной марки выберите существующую марку из 1С, отметьте «Создать» (при необходимости поправьте название) или «Пропустить». Существующие OEM в карточках сохраняются, повторы не добавляются.</p>
+              </div>
+              <button type="button" class="dg-btn dg-btn--outline" id="nomenclature-oem-import-batch-toggle" aria-pressed="false">Изменить</button>
+            </div>
+            <div id="nomenclature-oem-import-batch-host" class="oem-import-batch-host" hidden></div>
+            <div class="oem-import-table-wrap mt-table-host">
+              <table id="nomenclature-oem-import-brands-table" class="oem-import-brands-table mt-table mt-table--card-mobile" aria-label="Сопоставление марок OEM">
+                <thead>
+                  <tr>
+                    <th scope="col" class="oem-brand-cell--check dg-batch-check-col"><input id="nomenclature-oem-import-brands-select-all" type="checkbox" aria-label="Выбрать все марки"></th>
+                    <th scope="col">Марка из файла</th>
+                    <th scope="col">Марка из 1С</th>
+                    <th scope="col">Название при создании</th>
+                    <th scope="col" class="oem-brand-cell--flag" title="Нормализовать регистр названия (Первая Заглавная)">Норм.</th>
+                    <th scope="col" class="oem-brand-cell--flag" title="Создать новую марку в справочнике автомобилей">Создать</th>
+                    <th scope="col" class="oem-brand-cell--flag" title="Пропустить строки OEM с этой маркой">Пропустить</th>
+                  </tr>
+                </thead>
+                <tbody id="nomenclature-oem-import-brands-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <details id="nomenclature-oem-import-check-details" class="oem-import-spoiler">
+            <summary id="nomenclature-oem-import-check-summary">Отчёт проверки</summary>
+            <div id="nomenclature-oem-import-check-body" class="oem-import-spoiler__body oem-check-report-body"></div>
+          </details>
+
+          <p id="nomenclature-oem-import-resolve-status" class="oem-import-status" role="status" aria-live="polite" hidden></p>
+
+          <div class="oem-import-footer">
+            <button type="button" class="dg-btn dg-btn--outline" id="nomenclature-oem-import-back">← Другой файл</button>
+            <div class="oem-import-footer__right">
+              <button type="button" class="dg-btn dg-btn--outline" id="nomenclature-oem-import-cancel">Отмена</button>
+              <button type="button" class="dg-btn dg-btn--primary" id="nomenclature-oem-import-apply" disabled>Применить в 1С</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="nomenclature-oem-import-step-report" class="oem-import-step" hidden>
+          <div id="nomenclature-oem-import-report-kpis" class="oem-import-kpis"></div>
+          <div id="nomenclature-oem-import-report-brands" class="oem-import-created-brands" hidden></div>
+          <div id="nomenclature-oem-import-report-list" class="oem-import-report-list" role="list" aria-label="Отчёт применения OEM"></div>
+          <div class="oem-import-footer">
+            <button type="button" class="dg-btn dg-btn--outline" id="nomenclature-oem-import-report-copy">Скопировать отчёт</button>
+            <button type="button" class="dg-btn dg-btn--primary" id="nomenclature-oem-import-report-done">Готово</button>
+          </div>
+        </section>
+      </div>
     </dialog>
 
     <dialog class="supplier-note-dialog nomenclature-bulk-rename-dialog nomenclature-export-dialog" id="nomenclature-export-dialog" aria-labelledby="nomenclature-export-title" aria-describedby="nomenclature-export-summary">

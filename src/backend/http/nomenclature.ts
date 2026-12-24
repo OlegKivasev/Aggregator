@@ -19,6 +19,8 @@ import {
 import {
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
+  parseBulkOemApplyInput,
+  parseBulkOemPreviewInput,
   parseBulkRenameProductsInput,
   parseBulkOilSpecsApplyInput,
   parseBulkOilSpecsPreviewInput,
@@ -169,7 +171,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (match[1] === "results" && url.search
           || match[1] === "stock-results" && ([...url.searchParams.keys()].some((key) => key !== "nextStock")
             || url.searchParams.getAll("nextStock").length > 1
-            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[0-6])$/.test(nextStock))) {
+            || nextStock !== null && !/^(?:[1-9]|[123][0-9]|4[0-7])$/.test(nextStock))) {
           throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
         }
         const result = match[1] === "stock-results" ? parseStockResult(await jsonBody(16 * 1024 * 1024), true) : parseLookupResult(await jsonBody(64 * 1024));
@@ -181,7 +183,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         const wait = url.searchParams.get("waitSeconds") ?? "20";
         const stock = url.searchParams.get("stock");
         if ([...url.searchParams.keys()].some((key) => !["waitSeconds", "stock"].includes(key)) || url.searchParams.getAll("waitSeconds").length > 1
-          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[0-6])$/.test(stock)
+          || url.searchParams.getAll("stock").length > 1 || stock !== null && !/^(?:[1-9]|[123][0-9]|4[0-7])$/.test(stock)
           || !/^(?:\d|1\d|20)$/.test(wait)) throw new NomenclatureError(400, "wait", "Ожидание должно быть от 0 до 20 секунд.");
         const release = service.beginPoll();
         const controller = new AbortController();
@@ -669,6 +671,83 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (result.action !== "lookupByPart") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует поиску карточки.");
         response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="lookupByPart"`);
         serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/oem/bulk-preview") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureAdminNomenclatureAccess();
+      const input = parseBulkOemPreviewInput(await jsonBody(128 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "bulkOemPreview",
+          productIds: input.productIds,
+          ...(input.brands.length ? { brands: input.brands } : {}),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureAdminNomenclatureAccess();
+        if (result.action !== "bulkOemPreview") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует проверке OEM-артикулов.");
+        }
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="bulkOemPreview"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "product_edit_failed", message: result.error || "Не удалось проверить OEM и марки в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            products: result.products ?? [],
+            carBrands: result.carBrands ?? [],
+            brandResolutions: result.brandResolutions ?? [],
+          });
+        }
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/oem/bulk-apply") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureAdminNomenclatureAccess();
+      const input = parseBulkOemApplyInput(await jsonBody(1024 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "bulkOemApply",
+          actionId: randomUUID(),
+          brands: input.brands,
+          items: input.items,
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureAdminNomenclatureAccess();
+        if (result.action !== "bulkOemApply") {
+          throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует массовой записи OEM-артикулов.");
+        }
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="bulkOemApply"`);
+        if (!result.ok) {
+          serveJson(response, 400, { code: "product_edit_failed", message: result.error || "Не удалось записать OEM-артикулы в 1С." });
+        } else {
+          serveJson(response, 200, {
+            ok: true,
+            updatedProductsCount: result.updatedProductsCount ?? 0,
+            unchangedProductsCount: result.unchangedProductsCount ?? 0,
+            failedCount: result.failedCount ?? 0,
+            addedOemCount: result.addedOemCount ?? 0,
+            alreadyExistsCount: result.alreadyExistsCount ?? 0,
+            skippedByBrandCount: result.skippedByBrandCount ?? 0,
+            createdBrandsCount: result.createdBrandsCount ?? 0,
+            createdBrands: result.createdBrands ?? [],
+            details: result.details ?? [],
+          });
+        }
       } finally { response.removeListener("close", abort); }
       return true;
     }
