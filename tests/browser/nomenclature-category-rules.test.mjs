@@ -272,11 +272,11 @@ test("browser auto-assigns category by name, confirms on save, allows reject/ove
     await page.keyboard.press("F2");
     const quickDialog = page.locator("#nomenclature-quick-edit-dialog[open]");
     await quickDialog.waitFor({ state: "visible" });
-    await page.waitForFunction(() => document.querySelector("#nqe-category")?.options.length >= 4);
+    await page.waitForFunction(() => document.querySelector("#nqe-category")?.value === "Товар");
 
     // 6a. Renaming in F2 immediately switches category by rule and saves it
     await quickDialog.locator("#nqe-name").fill("Фильтр масляный HYUNDAI ACCENT 1994-2010");
-    assert.equal(await quickDialog.locator("#nqe-category").inputValue(), catOilFilter);
+    assert.equal(await quickDialog.locator("#nqe-category").inputValue(), "Маслянные фильтры");
     assert.match(await quickDialog.locator("#nqe-category-hint").textContent(), /Категория подобрана автоматически.*Маслянные фильтры/);
     await quickDialog.locator("#nqe-submit").click();
     await quickDialog.waitFor({ state: "hidden" });
@@ -291,18 +291,19 @@ test("browser auto-assigns category by name, confirms on save, allows reject/ove
     await page.keyboard.press("F2");
     await quickDialog.waitFor({ state: "visible" });
     await page.waitForFunction(() => document.querySelector("#nqe-name")?.value === "Ремень генератора ВАЗ 2110");
-    assert.equal(await quickDialog.locator("#nqe-category").inputValue(), catGoods);
+    assert.equal(await quickDialog.locator("#nqe-category").inputValue(), "Товар");
     await quickDialog.locator("#nqe-submit").click();
     await quickDialog.waitFor({ state: "hidden" });
     assert.equal(patchCount, 4);
     assert.equal(cardState.categoryId, catBelts);
 
-    // 6c. Manual category override in F2 is preserved on save
+    // 6c. Manual category override in F2 via searchable combobox is preserved on save
     await page.locator("#nomenclature-stock-rows tr").first().click();
     await page.keyboard.press("F2");
     await quickDialog.waitFor({ state: "visible" });
-    await page.waitForFunction((expected) => document.querySelector("#nqe-category")?.value === expected, catBelts);
-    await quickDialog.locator("#nqe-category").selectOption(catGoods);
+    await page.waitForFunction(() => document.querySelector("#nqe-category")?.value === "Ремни");
+    await quickDialog.locator("#nqe-category").fill("Тов");
+    await quickDialog.locator(`.dg-combo__menu [data-combo-option-id="${catGoods}"]`).click();
     await quickDialog.locator("#nqe-submit").click();
     await quickDialog.waitFor({ state: "hidden" });
     assert.equal(patchCount, 5);

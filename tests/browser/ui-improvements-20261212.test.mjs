@@ -527,10 +527,11 @@ test("All 9 UI improvements: cart badge in nomenclature & card, stock row highli
     await page.keyboard.press("F2");
     const qed = page.locator("#nomenclature-quick-edit-dialog");
     await qed.waitFor({ state: "visible" });
-    await page.waitForFunction(() => document.querySelector("#nqe-category")?.value === "cat-1");
+    await page.waitForFunction(() => document.querySelector("#nqe-category")?.value === "Фильтры");
     await page.locator("#nqe-name").fill("Фильтр масляный усиленный | MANN");
     await page.locator("#nqe-article").fill("W712/75-NEW");
-    await page.locator("#nqe-category").selectOption("cat-2");
+    await page.locator("#nqe-category").fill("Масл");
+    await page.locator('#nomenclature-quick-edit-dialog .dg-combo__menu [data-combo-option-id="cat-2"]').click();
     await page.locator("#nqe-brand").fill("BOSCH");
     await page.locator("#nqe-brand-list .product-card-brand-option", { hasText: "BOSCH" }).click();
     assert.equal(await page.locator("#nqe-name").inputValue(), "Фильтр масляный усиленный | BOSCH", "Changing brand must update suffix in name");

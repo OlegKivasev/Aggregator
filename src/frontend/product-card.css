@@ -588,6 +588,13 @@
   background: var(--surface);
   color: var(--ink);
 }
+.product-card-edit-field .dg-combo.has-chevron .dg-combo__input,
+.product-card-edit-field .dg-combo.has-clear .dg-combo__input {
+  padding-right: 28px;
+}
+.product-card-edit-field .dg-combo.has-clear.has-chevron .dg-combo__input {
+  padding-right: 50px;
+}
 .product-card-brand-input-wrap {
   display: flex;
   align-items: stretch;

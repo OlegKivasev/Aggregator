@@ -1,6 +1,7 @@
 import { createCartToast } from "./cart-toast.js";
 import { createInlineBrandCreator, createInlineBrandEditor } from "./brand-creator.js?v=brand-edit-1";
 import { createPartCardBlock } from "./product-card-lookup.js";
+import { createSearchableCombobox } from "./onec-ui-kit.js";
 
 const maxBulkEditItems = 50;
 let cachedCategories = null;
@@ -48,31 +49,51 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     },
   });
   brandList?.after(brandCreator.triggerButton, brandCreator.panel, brandEditor.panel);
-  const categorySelect = document.getElementById("nomenclature-bulk-edit-category");
+  const categoryHost = document.getElementById("nomenclature-bulk-edit-category-host");
   const status = document.getElementById("nomenclature-bulk-edit-status");
   const cancelButton = document.getElementById("nomenclature-bulk-edit-cancel");
   const submitButton = document.getElementById("nomenclature-bulk-edit-submit");
   const showToast = createCartToast(document.body);
 
-  if (!dialog || !form || !summary || !list || !brandInput || !brandClear || !brandStatus || !brandList || !categorySelect || !status || !cancelButton || !submitButton) {
+  if (!dialog || !form || !summary || !list || !brandInput || !brandClear || !brandStatus || !brandList || !categoryHost || !status || !cancelButton || !submitButton) {
     return { open() {} };
   }
 
   let selectedProducts = [];
   let selectedBrandId = "";
   let selectedBrandName = "";
+  let selectedCategoryId = "";
+  let selectedCategoryName = "";
   let submitting = false;
   let opener = null;
   let brandTimer = null;
   let brandController = null;
   let categoryController = null;
 
+  const categoryCombo = createSearchableCombobox({
+    id: "nomenclature-bulk-edit-category",
+    placeholder: "Не изменять — введите для поиска…",
+    ariaLabel: "Категория",
+    emptyOptionLabel: "Не изменять",
+    emptyText: "Категории не найдены",
+    allowClear: true,
+    onSelect: (id, name) => {
+      selectedCategoryId = id || "";
+      selectedCategoryName = name || "";
+    },
+    onClear: () => {
+      selectedCategoryId = "";
+      selectedCategoryName = "";
+    },
+  });
+  categoryHost.replaceChildren(categoryCombo.el);
+
   const setBusy = (busy) => {
     submitting = busy;
     brandInput.disabled = busy;
     if (brandEdit) brandEdit.disabled = busy;
     brandClear.disabled = busy;
-    categorySelect.disabled = busy;
+    categoryCombo.setDisabled(busy);
     cancelButton.disabled = busy;
     submitButton.disabled = busy || selectedProducts.length < 1 || selectedProducts.length > maxBulkEditItems;
   };
@@ -151,7 +172,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
 
   const loadCategories = async () => {
     if (cachedCategories) {
-      categorySelect.replaceChildren(new Option("Не изменять", ""), ...cachedCategories.map((c) => new Option(c.name, c.id)));
+      categoryCombo.setOptions(cachedCategories, selectedCategoryId, selectedCategoryName);
       return;
     }
     categoryController?.abort();
@@ -167,7 +188,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
       if (!response.ok) return;
       const items = Array.isArray(payload?.items) ? payload.items : [];
       cachedCategories = items;
-      categorySelect.replaceChildren(new Option("Не изменять", ""), ...items.map((c) => new Option(c.name, c.id)));
+      categoryCombo.setOptions(items, selectedCategoryId, selectedCategoryName);
     } catch { /* Ignore abort/transient errors; user can still pick brand. */ }
   };
 
@@ -192,8 +213,9 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     brandEditor.close();
     brandStatus.textContent = "";
     brandList.replaceChildren();
-    categorySelect.replaceChildren(new Option("Не изменять", ""));
-    categorySelect.value = "";
+    selectedCategoryId = "";
+    selectedCategoryName = "";
+    categoryCombo.setOptions(cachedCategories || [], "", "");
     opener = trigger;
     summary.textContent = `Выбрано товаров: ${unique.length.toLocaleString("ru-RU")}`;
     renderProducts();
@@ -254,6 +276,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     clearTimeout(brandTimer);
     brandController?.abort();
     categoryController?.abort();
+    categoryCombo.close();
     brandEditor.close();
     selectedProducts = [];
     list.replaceChildren();
@@ -270,7 +293,13 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submitting || selectedProducts.length < 1 || selectedProducts.length > maxBulkEditItems) return;
-    const categoryId = categorySelect.value || undefined;
+    if (categoryCombo.getInputValue().trim() && !selectedCategoryId) {
+      status.textContent = "Выберите категорию из списка или очистите поле категории.";
+      status.dataset.tone = "error";
+      categoryCombo.input.focus();
+      return;
+    }
+    const categoryId = selectedCategoryId || undefined;
     if (brandInput.value.trim() && !selectedBrandId) {
       status.textContent = "Выберите бренд из списка или очистите поле бренда.";
       status.dataset.tone = "error";

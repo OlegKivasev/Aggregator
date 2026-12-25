@@ -5709,7 +5709,8 @@ th[aria-sort="descending"] .analogs-sort span::after {
   gap: 4px;
   margin: 0;
 }
-.nomenclature-quick-edit-field > span {
+.nomenclature-quick-edit-field > span,
+.nomenclature-quick-edit-field > label {
   font-size: 12px;
   font-weight: 600;
   color: #475569;
@@ -5726,6 +5727,13 @@ th[aria-sort="descending"] .analogs-sort span::after {
   color: var(--ink);
   font: inherit;
   font-size: 13.5px;
+}
+.nomenclature-quick-edit-field .dg-combo.has-chevron .dg-combo__input,
+.nomenclature-quick-edit-field .dg-combo.has-clear .dg-combo__input {
+  padding-right: 28px;
+}
+.nomenclature-quick-edit-field .dg-combo.has-clear.has-chevron .dg-combo__input {
+  padding-right: 50px;
 }
 .nomenclature-quick-edit-field input:focus,
 .nomenclature-quick-edit-field select:focus {

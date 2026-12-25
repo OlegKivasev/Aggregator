@@ -1,6 +1,7 @@
 import { createCartToast } from "./cart-toast.js";
 import { createInlineBrandCreator, replaceBrandSuffix } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
+import { createSearchableCombobox } from "./onec-ui-kit.js";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -68,13 +69,11 @@ function createQuickEditDialog() {
             <span>Артикул</span>
             <input type="text" id="nqe-article" maxlength="100" autocomplete="off" />
           </label>
-          <label class="nomenclature-quick-edit-field">
-            <span>Категория</span>
-            <select id="nqe-category">
-              <option value="">Без категории</option>
-            </select>
+          <div class="nomenclature-quick-edit-field">
+            <label for="nqe-category">Категория</label>
+            <div id="nqe-category-host"></div>
             <p class="nomenclature-quick-edit-hint" id="nqe-category-hint"></p>
-          </label>
+          </div>
         </div>
         <div class="nomenclature-quick-edit-field">
           <span>Бренд</span>
@@ -99,7 +98,7 @@ function createQuickEditDialog() {
   const closeBtn = dialog.querySelector(".nomenclature-quick-edit-close");
   const nameInput = dialog.querySelector("#nqe-name");
   const articleInput = dialog.querySelector("#nqe-article");
-  const categorySelect = dialog.querySelector("#nqe-category");
+  const categoryHost = dialog.querySelector("#nqe-category-host");
   const categoryHint = dialog.querySelector("#nqe-category-hint");
   const brandInput = dialog.querySelector("#nqe-brand");
   const brandClear = dialog.querySelector("#nqe-brand-clear");
@@ -114,6 +113,9 @@ function createQuickEditDialog() {
   let currentOnUpdated = null;
   let selectedBrandId = null;
   let selectedBrandName = "";
+  let selectedCategoryId = "";
+  let selectedCategoryName = "";
+  let categoryOptions = [];
   let loadController = null;
   let brandController = null;
   let brandTimer = null;
@@ -125,23 +127,49 @@ function createQuickEditDialog() {
   let userPickedCategoryManually = false;
   let autoChangedCategoryName = "";
 
+  const categoryCombo = createSearchableCombobox({
+    id: "nqe-category",
+    placeholder: "Без категории — введите для поиска…",
+    ariaLabel: "Категория",
+    emptyOptionLabel: "Без категории",
+    emptyText: "Категории не найдены",
+    allowClear: true,
+    onSelect: (id, name) => {
+      selectedCategoryId = id || "";
+      selectedCategoryName = name || "";
+      userPickedCategoryManually = true;
+      autoChangedCategoryName = "";
+      categoryHint.textContent = "";
+    },
+    onClear: () => {
+      selectedCategoryId = "";
+      selectedCategoryName = "";
+      userPickedCategoryManually = true;
+      autoChangedCategoryName = "";
+      categoryHint.textContent = "";
+    },
+  });
+  categoryHost.append(categoryCombo.el);
+
   const applyAutoCategoryByName = ({ force = false } = {}) => {
     if (!force && userPickedCategoryManually) return null;
     if (!activeCategoryRules.length) return null;
     const matched = matchCategoryByName(nameInput.value, activeCategoryRules);
     if (!matched || !matched.categoryId) return null;
-    const hasOption = [...categorySelect.options].some((opt) => opt.value === matched.categoryId);
-    if (!hasOption) {
+    let existing = categoryOptions.find((opt) => opt.id === matched.categoryId);
+    if (!existing) {
       if (!categoriesLoaded || matched.categoryName) {
-        categorySelect.append(new Option(matched.categoryName || "Категория", matched.categoryId));
+        existing = { id: matched.categoryId, name: matched.categoryName || "Категория" };
+        categoryOptions = [...categoryOptions, existing];
       } else {
         return null;
       }
     }
-    const changed = categorySelect.value !== matched.categoryId;
-    categorySelect.value = matched.categoryId;
-    const matchedLabel = [...categorySelect.options].find((opt) => opt.value === matched.categoryId)?.textContent
-      || matched.categoryName || "";
+    const matchedLabel = existing.name || matched.categoryName || "";
+    const changed = selectedCategoryId !== matched.categoryId;
+    selectedCategoryId = matched.categoryId;
+    selectedCategoryName = matchedLabel;
+    categoryCombo.setOptions(categoryOptions, selectedCategoryId, selectedCategoryName);
     if (changed) {
       autoChangedCategoryName = matchedLabel;
       categoryHint.textContent = `Категория подобрана автоматически: «${matchedLabel}».`;
@@ -169,7 +197,7 @@ function createQuickEditDialog() {
     saving = busy;
     nameInput.disabled = busy;
     articleInput.disabled = busy;
-    categorySelect.disabled = busy;
+    categoryCombo.setDisabled(busy);
     brandInput.disabled = busy;
     brandClear.disabled = busy;
     cancelBtn.disabled = busy;
@@ -177,16 +205,15 @@ function createQuickEditDialog() {
   };
 
   const paintCategories = (categories, selectedId, selectedName) => {
-    categorySelect.replaceChildren(new Option("Без категории", ""));
-    let found = !selectedId;
-    for (const cat of categories) {
-      if (cat.id === selectedId) found = true;
-      categorySelect.append(new Option(cat.name, cat.id));
-    }
+    const opts = Array.isArray(categories) ? categories.map((c) => ({ id: c.id, name: c.name })) : [];
+    const found = selectedId ? opts.find((c) => c.id === selectedId) : null;
     if (selectedId && !found) {
-      categorySelect.append(new Option(selectedName || "Текущая категория", selectedId));
+      opts.push({ id: selectedId, name: selectedName || "Текущая категория" });
     }
-    categorySelect.value = selectedId || "";
+    categoryOptions = opts;
+    selectedCategoryId = selectedId || "";
+    selectedCategoryName = selectedId ? (found?.name || selectedName || "Текущая категория") : "";
+    categoryCombo.setOptions(categoryOptions, selectedCategoryId, selectedCategoryName);
   };
 
   const paintBrands = (items) => {
@@ -248,12 +275,6 @@ function createQuickEditDialog() {
     applyAutoCategoryByName();
   });
 
-  categorySelect.addEventListener("change", () => {
-    userPickedCategoryManually = true;
-    autoChangedCategoryName = "";
-    categoryHint.textContent = "";
-  });
-
   brandInput.addEventListener("input", () => {
     window.clearTimeout(brandTimer);
     brandTimer = window.setTimeout(() => { void searchBrands(); }, 180);
@@ -275,6 +296,7 @@ function createQuickEditDialog() {
 
   const closeDialog = () => {
     if (saving) return;
+    categoryCombo.close();
     loadController?.abort();
     brandController?.abort();
     window.clearTimeout(brandTimer);
@@ -288,6 +310,7 @@ function createQuickEditDialog() {
       event.preventDefault();
       return;
     }
+    categoryCombo.close();
     loadController?.abort();
     brandController?.abort();
     window.clearTimeout(brandTimer);
@@ -304,6 +327,12 @@ function createQuickEditDialog() {
       nameInput.focus();
       return;
     }
+    if (categoryCombo.getInputValue().trim() && !selectedCategoryId) {
+      statusEl.textContent = "Выберите категорию из списка или очистите поле категории.";
+      statusEl.dataset.tone = "error";
+      categoryCombo.input.focus();
+      return;
+    }
     loadController?.abort();
     setBusy(true);
     statusEl.textContent = "Проверяем категорию и сохраняем в 1С…";
@@ -316,8 +345,8 @@ function createQuickEditDialog() {
         }
         applyAutoCategoryByName({ force: true });
       }
-      const selectedCategoryId = categorySelect.value || null;
-      const selectedCategoryName = categorySelect.selectedOptions[0]?.textContent || "";
+      const nextCategoryId = selectedCategoryId || null;
+      const nextCategoryName = selectedCategoryId ? selectedCategoryName : "";
       const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(currentProductId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -325,7 +354,7 @@ function createQuickEditDialog() {
           name,
           article,
           brandId: selectedBrandId,
-          categoryId: selectedCategoryId,
+          categoryId: nextCategoryId,
           applyNameToReplacements: false,
         }),
         signal: AbortSignal.timeout(35_000),
@@ -346,8 +375,8 @@ function createQuickEditDialog() {
         article: payload?.article ?? article,
         brandId: payload?.brandId ?? selectedBrandId,
         brand: payload?.brand ?? selectedBrandName,
-        categoryId: payload?.categoryId ?? selectedCategoryId,
-        category: payload?.category ?? (selectedCategoryId ? selectedCategoryName : ""),
+        categoryId: payload?.categoryId ?? nextCategoryId,
+        category: payload?.category ?? nextCategoryName,
       });
       document.dispatchEvent(new CustomEvent("aggregator-replacements-changed"));
     } catch (error) {
@@ -419,16 +448,16 @@ function createQuickEditDialog() {
           brandInput.value = selectedBrandName;
           brandClear.hidden = !selectedBrandId && !selectedBrandName;
           brandStatus.textContent = selectedBrandName ? `Текущий бренд: ${selectedBrandName}` : "Бренд не указан";
-          const preferredCatId = userPickedCategoryManually ? categorySelect.value : (card.categoryId || "");
-          const preferredCatName = userPickedCategoryManually ? "" : (card.category || "");
+          const preferredCatId = userPickedCategoryManually ? selectedCategoryId : (card.categoryId || "");
+          const preferredCatName = userPickedCategoryManually ? selectedCategoryName : (card.category || "");
           paintCategories(categories, preferredCatId, preferredCatName);
           if (userEditedName && !userPickedCategoryManually) {
             applyAutoCategoryByName();
           }
           statusEl.textContent = "";
         } else {
-          const preferredCatId = userPickedCategoryManually ? categorySelect.value : (product.categoryId || "");
-          const preferredCatName = userPickedCategoryManually ? "" : (product.category || "");
+          const preferredCatId = userPickedCategoryManually ? selectedCategoryId : (product.categoryId || "");
+          const preferredCatName = userPickedCategoryManually ? selectedCategoryName : (product.category || "");
           paintCategories(categories, preferredCatId, preferredCatName);
           if (userEditedName && !userPickedCategoryManually) {
             applyAutoCategoryByName();

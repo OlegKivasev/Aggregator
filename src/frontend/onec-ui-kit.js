@@ -2902,13 +2902,15 @@ export function createSearchableCombobox({
     if (clearBtn) clearBtn.hidden = !input.value.trim() && !selectedId;
   };
 
+  const getDropHost = () => wrap.closest("dialog[open]") || document.body;
+
   const closeMenu = () => {
     if (drop.hidden) return;
     drop.hidden = true;
     input.setAttribute("aria-expanded", "false");
     wrap.classList.remove("is-open");
     activeIndex = -1;
-    if (drop.parentElement === document.body) drop.remove();
+    if (drop.parentElement) drop.remove();
   };
 
   const pickOption = (opt) => {
@@ -3042,8 +3044,9 @@ export function createSearchableCombobox({
   };
 
   const openMenu = async ({ forceRemote = false } = {}) => {
-    if (destroyed) return;
-    if (drop.parentElement !== document.body) document.body.append(drop);
+    if (destroyed || input.disabled) return;
+    const host = getDropHost();
+    if (drop.parentElement !== host) host.append(drop);
     drop.hidden = false;
     input.setAttribute("aria-expanded", "true");
     wrap.classList.add("is-open");
@@ -3124,7 +3127,8 @@ export function createSearchableCombobox({
       }
       clearTimeout(remoteTimer);
       if (drop.hidden) {
-        if (drop.parentElement !== document.body) document.body.append(drop);
+        const host = getDropHost();
+        if (drop.parentElement !== host) host.append(drop);
         drop.hidden = false;
         input.setAttribute("aria-expanded", "true");
         wrap.classList.add("is-open");
@@ -3215,6 +3219,13 @@ export function createSearchableCombobox({
         syncClearVisibility();
       }
       if (!drop.hidden) renderMenu();
+    },
+    setDisabled(disabled) {
+      const isDisabled = Boolean(disabled);
+      input.disabled = isDisabled;
+      if (clearBtn) clearBtn.disabled = isDisabled;
+      if (chevronBtn) chevronBtn.disabled = isDisabled;
+      if (isDisabled) closeMenu();
     },
     open: () => openMenu(),
     close: closeMenu,

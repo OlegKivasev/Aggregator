@@ -372,7 +372,8 @@ test("browser scans barcode to add interchangeable product, edits product card, 
     await page.fill("#nomenclature-bulk-edit-brand", "MAHLE");
     await page.waitForSelector('#nomenclature-bulk-edit-brand-list .product-card-brand-option:has-text("MAHLE")');
     await page.click('#nomenclature-bulk-edit-brand-list .product-card-brand-option:has-text("MAHLE")');
-    await page.selectOption("#nomenclature-bulk-edit-category", catFilters);
+    await page.fill("#nomenclature-bulk-edit-category", "Фильтр");
+    await page.locator(`#nomenclature-bulk-edit-dialog .dg-combo__menu [data-combo-option-id="${catFilters}"]`).click();
     await page.click("#nomenclature-bulk-edit-submit");
     await page.waitForSelector("#nomenclature-bulk-edit-dialog", { state: "hidden" });
     assert.equal(bulkEdits.length, 1);
