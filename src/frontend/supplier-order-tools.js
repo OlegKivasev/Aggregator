@@ -571,6 +571,7 @@ function createImportLookupPicker({
   placeholder = "Найти в 1С…",
   ariaLabel = "",
   clearable = false,
+  findPlannedNewWorkOrder = null,
   onPick,
 }) {
   const wrap = node("div", undefined, "doc-picker dg-import-picker");
@@ -643,27 +644,53 @@ function createImportLookupPicker({
         list.replaceChildren(node("div", "Ничего не найдено", "dg-picker-empty"));
       } else {
         const frag = document.createDocumentFragment();
+        const plannedTop = [];
+        const restBtns = [];
         for (const it of items) {
           if (field === "supplierOrderId" && it.orderKind === "newWorkOrder") {
+            const planned = typeof findPlannedNewWorkOrder === "function"
+              ? findPlannedNewWorkOrder(it.id, it.contractId || "")
+              : null;
             const btn = node("button", undefined, "btn dg-picker-option dg-picker-option--new-wo");
             btn.type = "button";
             const main = node("span", undefined, "dg-picker-option__main");
             main.append(
               node("span", it.name, "dg-picker-option__name"),
-              node("span", "Будет создан новый заказ-наряд автоматически", "dg-picker-option__meta"),
+              node(
+                "span",
+                planned
+                  ? `Будет привязан к создаваемому заказ-наряду из заказа № ${planned.orderNum}`
+                  : "Будет создан новый заказ-наряд автоматически",
+                "dg-picker-option__meta",
+              ),
             );
-            btn.append(main, node("span", "+ Новый З-Н", "dg-picker-new-wo-badge"));
+            btn.append(
+              main,
+              node(
+                "span",
+                planned ? `З-Н из заказа № ${planned.orderNum}` : "+ Новый З-Н",
+                "dg-picker-new-wo-badge",
+              ),
+            );
             btn.onmousedown = (e) => e.preventDefault();
-            btn.onclick = () => choose(it);
-            frag.append(btn);
+            btn.onclick = () => choose(planned
+              ? {
+                ...it,
+                responsibleId: planned.performerId || "",
+                responsibleName: planned.performerName || "",
+              }
+              : it);
+            if (planned) plannedTop.push(btn);
+            else restBtns.push(btn);
           } else {
             const btn = node("button", it.name, "btn dg-picker-option");
             btn.type = "button";
             btn.onmousedown = (e) => e.preventDefault();
             btn.onclick = () => choose(it);
-            frag.append(btn);
+            restBtns.push(btn);
           }
         }
+        frag.append(...plannedTop, ...restBtns);
         list.replaceChildren(frag);
       }
       positionFloatingDropdown(list, input, { minWidth: 320, maxWidth: 560, preferredMaxHeight: 280 });
@@ -1769,9 +1796,41 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         ord.warehouse = name;
       },
     });
+    const findPlannedNewWorkOrder = (partyId, contractId = "") => {
+      if (!partyId) return null;
+      for (let i = 0; i < preparedOrders.length; i += 1) {
+        if (i === previewOrderIndex) continue;
+        const other = preparedOrders[i];
+        if (other?.newWorkOrder?.partyId === partyId && (other.newWorkOrder.contractId || "") === (contractId || "")) {
+          return {
+            orderNum: i + 1,
+            performerId: other.performerId || "",
+            performerName: other.performerName || "",
+          };
+        }
+      }
+      return null;
+    };
+
+    const syncImportNewWoNote = () => {
+      if (!ord.newWorkOrder) {
+        importNewWoNote.hidden = true;
+        return;
+      }
+      const planned = findPlannedNewWorkOrder(ord.newWorkOrder.partyId, ord.newWorkOrder.contractId || "");
+      importNewWoNote.textContent = planned
+        ? `Привязан к создаваемому заказ-наряду из заказа № ${planned.orderNum}`
+        : "+ Будет создан новый заказ-наряд автоматически";
+      importNewWoNote.hidden = false;
+      if (planned?.performerId && planned?.performerName && !ord.customerOrderResponsibleId) {
+        ord.customerOrderResponsibleId = planned.performerId;
+        ord.customerOrderResponsibleName = planned.performerName;
+      }
+    };
+
     const customerOrderWrap = node("div", undefined, "dg-so-buyer-field");
     const importNewWoNote = node("span", "+ Будет создан новый заказ-наряд автоматически", "dg-so-new-wo-note");
-    importNewWoNote.hidden = !ord.newWorkOrder;
+    syncImportNewWoNote();
 
     const performerQuickBtn = node("button", "", "dg-mechanic-quick-btn");
     performerQuickBtn.type = "button";
@@ -1846,14 +1905,15 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       placeholder: "Введите госномер автомобиля, номер или покупателя",
       ariaLabel: "Заказ покупателя",
       clearable: true,
+      findPlannedNewWorkOrder,
       onPick: ({ id, name, orderKind, contractId, responsibleId, responsibleName }) => {
         if (orderKind === "newWorkOrder" && id) {
           ord.customerOrderId = "";
           ord.customerOrderKind = "newWorkOrder";
           ord.newWorkOrder = { partyId: id, contractId: contractId || "" };
           ord.customerOrderLabel = name;
-          ord.customerOrderResponsibleId = "";
-          ord.customerOrderResponsibleName = "";
+          ord.customerOrderResponsibleId = responsibleId || "";
+          ord.customerOrderResponsibleName = responsibleName || "";
         } else {
           ord.customerOrderId = id;
           ord.customerOrderKind = id ? (orderKind || "customerOrder") : "";
@@ -1869,8 +1929,8 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         } else {
           ensurePerformersLoaded();
         }
+        syncImportNewWoNote();
         syncPerformerField();
-        importNewWoNote.hidden = !ord.newWorkOrder;
         customerOrderPicker.el.classList.toggle("is-new-work-order", Boolean(ord.newWorkOrder));
       },
     });
