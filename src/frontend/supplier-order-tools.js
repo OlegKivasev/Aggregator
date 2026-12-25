@@ -2021,9 +2021,14 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     splitBtn.disabled = true;
     splitBtn.title = "Выделите строки (клик / Ctrl+клик / Shift+клик) или нажмите ПКМ по строке, чтобы отделить товары в отдельный заказ и назначить им покупателя";
 
+    const replBtn = node("button", "Взаимозаменяемые", "dg-btn dg-btn--outline");
+    replBtn.type = "button";
+    replBtn.disabled = (ord.items || []).length !== 1;
+    replBtn.title = "Указать взаимозаменяемые товары из списка проданных для выбранной строки";
+
     const rowHint = node(
       "span",
-      "Двойной клик — редактирование · ПКМ или Ctrl/Shift+клик — отделить товары в другой заказ",
+      "Двойной клик — редактирование · ПКМ — взаимозаменяемые и отделение товаров",
       "dg-import-edit-hint",
     );
     const rowSearchCtrl = createToolbarSearch({
@@ -2041,7 +2046,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     rowSearchCtrl.setValue(previewRowSearch);
 
     const tableToolbar = createTableToolbar({
-      left: [splitBtn, rowHint],
+      left: [replBtn, splitBtn, rowHint],
       right: [rowSearchCtrl.el],
     });
 
@@ -2373,6 +2378,49 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       return items.length === 1 && (Number(items[0].quantity) || 0) > 1;
     };
 
+    const openItemReplacementsPicker = (item, tr = null) => {
+      if (!item) return;
+      openReplacementPickerDialog({
+        title: "Взаимозаменяемые товары (Проданные)",
+        baseProductId: item.productId || "",
+        baseProductName: item.name || item.matchedName || item.title || item.article || "",
+        initialMode: "sales",
+        existingIds: Array.isArray(item.replacementIds) ? item.replacementIds : [],
+        confirmLabel: item.productId ? "Связать взаимозаменяемые" : "Запомнить для связи при создании",
+        onConfirm: async (pickedItems) => {
+          const targets = pickedItems.filter((it) => it?.id && it.id !== item.productId);
+          if (!targets.length) return;
+          if (item.productId) {
+            setBanner(`Связываем взаимозаменяемые товары (${targets.length}) в 1С…`, "loading");
+            try {
+              for (const target of targets) {
+                const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(item.productId)}/replacements`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ targetId: target.id, chain: true }),
+                  signal: AbortSignal.timeout(45000),
+                });
+                const data = await res.json().catch(() => null);
+                if (!res.ok) {
+                  throw new Error(data?.message || "Не удалось связать взаимозаменяемые товары в 1С.");
+                }
+              }
+              setBanner(`Связано взаимозаменяемых товаров для «${item.name || item.article}»: ${targets.length}.`, "success");
+            } catch (err) {
+              setBanner(err instanceof Error ? err.message : "Не удалось связать взаимозаменяемые товары.", "error");
+            }
+          } else {
+            const nextIds = new Set(Array.isArray(item.replacementIds) ? item.replacementIds : []);
+            for (const target of targets) nextIds.add(target.id);
+            item.replacementIds = [...nextIds];
+            const targetTr = tr || [...tbody.querySelectorAll("tr")].find((r) => rowItemMap.get(r) === item);
+            if (targetTr) renderSingleRow(targetTr, item);
+            setBanner(`Выбрано взаимозаменяемых товаров (${item.replacementIds.length}) — свяжутся автоматически при создании карточки в 1С.`, "success");
+          }
+        },
+      });
+    };
+
     const syncSelectionUi = () => {
       for (const r of tbody.querySelectorAll("tr")) {
         const it = rowItemMap.get(r);
@@ -2381,6 +2429,22 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const n = selectedItems.size;
       splitBtn.disabled = n === 0 || !canOrderSplit();
       splitBtn.textContent = n > 1 ? `Отделить товары (${n})` : "Отделить товары";
+      const targetForRepl = n === 1
+        ? [...selectedItems][0]
+        : (n === 0 && (ord.items || []).length === 1 ? ord.items[0] : null);
+      replBtn.disabled = !targetForRepl;
+    };
+
+    replBtn.onclick = () => {
+      const orderedSelected = (ord.items || []).filter((it) => selectedItems.has(it));
+      const target = orderedSelected.length === 1
+        ? orderedSelected[0]
+        : (orderedSelected.length === 0 && (ord.items || []).length === 1 ? ord.items[0] : null);
+      if (!target) {
+        setBanner("Выберите одну строку товара, чтобы указать для неё взаимозаменяемые.", "error");
+        return;
+      }
+      openItemReplacementsPicker(target);
     };
 
     const executeSplitPlan = (plan, targetOrderIndex = -1) => {
@@ -2693,46 +2757,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       menuItems.push({
         label: "Взаимозаменяемые (Проданные…)",
         icon: ICONS.plus,
-        onClick: () => {
-          openReplacementPickerDialog({
-            title: "Взаимозаменяемые товары (Проданные)",
-            baseProductId: item.productId || "",
-            baseProductName: item.name || item.matchedName || item.title || item.article || "",
-            initialMode: "sales",
-            existingIds: Array.isArray(item.replacementIds) ? item.replacementIds : [],
-            confirmLabel: item.productId ? "Связать взаимозаменяемые" : "Запомнить для связи при создании",
-            onConfirm: async (pickedItems) => {
-              const targets = pickedItems.filter((it) => it?.id && it.id !== item.productId);
-              if (!targets.length) return;
-              if (item.productId) {
-                setBanner(`Связываем взаимозаменяемые товары (${targets.length}) в 1С…`, "loading");
-                try {
-                  for (const target of targets) {
-                    const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(item.productId)}/replacements`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ targetId: target.id, chain: true }),
-                      signal: AbortSignal.timeout(45000),
-                    });
-                    const data = await res.json().catch(() => null);
-                    if (!res.ok) {
-                      throw new Error(data?.message || "Не удалось связать взаимозаменяемые товары в 1С.");
-                    }
-                  }
-                  setBanner(`Связано взаимозаменяемых товаров для «${item.name || item.article}»: ${targets.length}.`, "success");
-                } catch (err) {
-                  setBanner(err instanceof Error ? err.message : "Не удалось связать взаимозаменяемые товары.", "error");
-                }
-              } else {
-                const nextIds = new Set(Array.isArray(item.replacementIds) ? item.replacementIds : []);
-                for (const target of targets) nextIds.add(target.id);
-                item.replacementIds = [...nextIds];
-                renderSingleRow(tr, item);
-                setBanner(`Выбрано взаимозаменяемых товаров (${item.replacementIds.length}) — свяжутся автоматически при создании карточки в 1С.`, "success");
-              }
-            },
-          });
-        },
+        onClick: () => openItemReplacementsPicker(item, tr),
       });
       menuItems.push({
         label: "Подобрать / изменить карточку в 1С",

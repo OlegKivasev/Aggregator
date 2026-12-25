@@ -878,8 +878,23 @@ export function createSupplierOrderTab({
     className: "dg-clip-btn",
   });
 
+  const replToolbarBtn = createTableActionButton({
+    label: "Взаимозаменяемые",
+    icon: ICONS.plus,
+    variant: "outline",
+    title: "Указать взаимозаменяемые товары (из списка проданных) для выбранной строки",
+  });
+  replToolbarBtn.onclick = () => {
+    const target = selectedRowRef || (model.rows.length === 1 ? model.rows[0] : null);
+    if (!target?.productId) {
+      setFeedback("Выберите строку с товаром, чтобы указать для него взаимозаменяемые.", "error");
+      return;
+    }
+    openRowReplacementsPicker(target);
+  };
+
   const panelToolbar = createTableToolbar({
-    left: [addEmptyBtn, quickCreateBtn, clipCtrl.el, moveUpBtn, moveDownBtn, delRowBtn, camScanBtn],
+    left: [addEmptyBtn, quickCreateBtn, replToolbarBtn, clipCtrl.el, moveUpBtn, moveDownBtn, delRowBtn, camScanBtn],
     right: [addBarWrap],
   }).el;
 
