@@ -13,7 +13,7 @@ import { SupplierAuthError, SupplierIntegrationError, SupplierTimeoutError } fro
 import { runSupplierSearch } from "../src/backend/suppliers/run-supplier-search.ts";
 import { getPurchaseReference } from "../src/backend/purchasing/purchase-offer.ts";
 import { isAutopiterReturnableVisible } from "../src/frontend/autopiter-return-settings.js";
-import { renderAutopiterMinOrderBadge, renderDeliveryWarehouse } from "../src/frontend/result-formatting.js";
+import { renderDeliveryWarehouse } from "../src/frontend/result-formatting.js";
 
 // Fictional SOAP fixtures; no requests to real suppliers.
 const credentials = { login: "123456", password: " test-password " };
@@ -799,11 +799,9 @@ test("Autopiter parses and renders dealer, reliable supplier, certificate, succe
   assert.match(deliveryHtml, /autopiter-badge--reliable/);
   assert.match(deliveryHtml, /autopiter-badge--dealer/);
   assert.match(deliveryHtml, /Официальный дилер/);
-  assert.match(deliveryHtml, /href="https:\/\/autopiter\.ru\/certificates\/39660\.pdf"/);
   assert.match(deliveryHtml, />96%</);
-  assert.match(deliveryHtml, /Уценка \(2\)/);
   assert.match(deliveryHtml, /★18/);
-  assert.match(renderAutopiterMinOrderBadge(rich), /×4/);
+  assert.doesNotMatch(deliveryHtml, /Серт\.|Уценка|Возврат/);
 
   assert.equal(unsafe.autopiterReliableSupplier, undefined);
   assert.equal(unsafe.autopiterStatusName, undefined);
@@ -812,6 +810,5 @@ test("Autopiter parses and renders dealer, reliable supplier, certificate, succe
   assert.equal(unsafe.autopiterMinOrderQty, undefined);
   assert.equal(unsafe.autopiterRefusalType, 3);
   assert.equal(unsafe.autopiterSalesRating, undefined);
-  assert.equal(renderAutopiterMinOrderBadge(unsafe), "");
-  assert.match(renderDeliveryWarehouse(unsafe), /Без возврата \(3\)/);
+  assert.doesNotMatch(renderDeliveryWarehouse(unsafe), /autopiter-meta|Без возврата/);
 });

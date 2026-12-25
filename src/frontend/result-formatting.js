@@ -70,17 +70,6 @@ export const renderWarehouse = (result) => {
 
 const AUTOPITER_SHIELD_ICON = '<svg class="autopiter-badge__icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M8 1.2 2.5 3.4v4.1c0 3.4 2.3 6.3 5.5 7.3 3.2-1 5.5-3.9 5.5-7.3V3.4L8 1.2Zm0 1.4 4.2 1.7v3.2c0 2.7-1.7 5-4.2 5.9-2.5-.9-4.2-3.2-4.2-5.9V4.3L8 2.6Zm2.5 3.2-3.1 3.1-1.4-1.4-.9.9 2.3 2.3 4-4-.9-.9Z"/></svg>';
 const AUTOPITER_DEALER_ICON = '<svg class="autopiter-badge__icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M4 1.5h8a1 1 0 0 1 1 1v12l-5-2.6-5 2.6v-12a1 1 0 0 1 1-1Zm4 2.2-.8 1.7-1.9.2 1.4 1.3-.3 1.9L8 7.9l1.6.9-.3-1.9 1.4-1.3-1.9-.2L8 3.7Z"/></svg>';
-const AUTOPITER_CERT_ICON = '<svg class="autopiter-badge__icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M3 1.5h7.2L13 4.3V14a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 3 14V1.5Zm1.3 1.3v10.4h7.4V5H9.5V2.8H4.3Zm1.4 4.2h4.6v1.1H5.7V7Zm0 2.4h3.2v1.1H5.7V9.4Z"/></svg>';
-
-const formatAutopiterRefusalMeta = (type) => {
-  if (!Number.isInteger(type) || type < 0) return null;
-  if (type === 0) return { label: "Возврат (0)", tone: "good", tooltip: "Тип возврата 0: возврат возможен" };
-  if (type === 1) return { label: "Возврат (1)", tone: "neutral", tooltip: "Тип возврата 1: возврат возможен (по условиям Автопитера)" };
-  if (type === 2) return { label: "Уценка (2)", tone: "warn", tooltip: "Тип возврата 2: возврат ограничен / с уценкой" };
-  if (type === 3) return { label: "Без возврата (3)", tone: "danger", tooltip: "Тип возврата 3: возврат невозможен" };
-  if (type === 4) return { label: "Невозврат (4)", tone: "danger", tooltip: "Тип возврата 4: невозвратная позиция" };
-  return { label: `Возврат (${type})`, tone: "neutral", tooltip: `Тип возврата: ${type}` };
-};
 
 export const renderAutopiterOfferBadges = (result) => {
   if (!result || result.supplier !== "autopiter") return "";
@@ -95,25 +84,11 @@ export const renderAutopiterOfferBadges = (result) => {
   const statusName = typeof result.autopiterStatusName === "string"
     ? result.autopiterStatusName.replace(/\s+/g, " ").trim()
     : "";
-  const storeType = Number.isInteger(result.autopiterStoreType) && result.autopiterStoreType >= 0
-    ? result.autopiterStoreType
-    : null;
-  if (statusName || storeType !== null) {
-    const labelText = statusName || `Склад #${storeType}`;
-    const tooltipParts = [];
-    if (statusName) tooltipParts.push(`Статус поставщика: ${statusName}`);
-    if (storeType !== null) tooltipParts.push(`Тип склада (StoreType): ${storeType}`);
-    const tip = tooltipParts.join(" · ");
+  if (statusName) {
+    const tip = `Статус поставщика: ${statusName}`;
     const isDealer = /дилер|дистриб|официальн|производ/i.test(statusName);
     badges.push(
-      `<span class="autopiter-badge ${isDealer ? "autopiter-badge--dealer" : "autopiter-badge--status"}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${AUTOPITER_DEALER_ICON}<span class="autopiter-badge__text">${escapeHtml(labelText)}</span></span>`,
-    );
-  }
-
-  const certUrl = result.autopiterCertificateUrl ? getSafeResultLink(result.autopiterCertificateUrl) : "";
-  if (certUrl) {
-    badges.push(
-      `<a class="autopiter-badge autopiter-badge--cert" href="${escapeHtml(certUrl)}" target="_blank" rel="noopener noreferrer" data-tooltip="Открыть сертификат дилера/поставщика" title="Открыть сертификат дилера/поставщика">${AUTOPITER_CERT_ICON}<span class="autopiter-badge__text">Серт.</span></a>`,
+      `<span class="autopiter-badge ${isDealer ? "autopiter-badge--dealer" : "autopiter-badge--status"}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${AUTOPITER_DEALER_ICON}<span class="autopiter-badge__text">${escapeHtml(statusName)}</span></span>`,
     );
   }
 
@@ -126,13 +101,6 @@ export const renderAutopiterOfferBadges = (result) => {
     );
   }
 
-  const refusalMeta = formatAutopiterRefusalMeta(result.autopiterRefusalType);
-  if (refusalMeta) {
-    badges.push(
-      `<span class="autopiter-badge autopiter-badge--${refusalMeta.tone}" data-tooltip="${escapeHtml(refusalMeta.tooltip)}" title="${escapeHtml(refusalMeta.tooltip)}" tabindex="0">${escapeHtml(refusalMeta.label)}</span>`,
-    );
-  }
-
   if (Number.isInteger(result.autopiterSalesRating) && result.autopiterSalesRating > 0) {
     const rating = result.autopiterSalesRating;
     const tip = `Рейтинг продаж детали: ${rating}`;
@@ -142,14 +110,6 @@ export const renderAutopiterOfferBadges = (result) => {
   }
 
   return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
-};
-
-export const renderAutopiterMinOrderBadge = (result) => {
-  if (!result || result.supplier !== "autopiter") return "";
-  const minQty = result.autopiterMinOrderQty;
-  if (!Number.isInteger(minQty) || minQty <= 1) return "";
-  const tip = `Минимальное количество / кратность заказа: ${minQty} шт.`;
-  return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">×${minQty}</span>`;
 };
 
 export const renderDeliveryWarehouse = (result) => {
