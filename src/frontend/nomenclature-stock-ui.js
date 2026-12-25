@@ -49,6 +49,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   const availability = document.querySelector("#nomenclature-availability");
   const receipts = readPeriod("receipt");
   const sales = readPeriod("sale");
+  const ordered = readPeriod("ordered");
   const salesCount = readPeriod("sales-count");
   const salesCountHeading = document.querySelector("#nomenclature-sales-count-heading");
   const salesCountError = document.querySelector("#nomenclature-sales-count-error");
@@ -111,6 +112,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
         purchaseRecommendationEnabled: Boolean(purchaseRecommendationEnabled?.checked),
         receipts: { enabled: receipts.enabled.checked, from: receipts.from.value, to: receipts.to.value },
         sales: { enabled: sales.enabled.checked, from: sales.from.value, to: sales.to.value },
+        ordered: { enabled: ordered.enabled.checked, from: ordered.from.value, to: ordered.to.value, source: ordered.source.value },
         salesCount: { enabled: salesCount.enabled.checked, from: salesCount.from.value, to: salesCount.to.value },
         sortField,
         sortDirection,
@@ -158,12 +160,13 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
       if (purchaseRecommendationEnabled && typeof saved.purchaseRecommendationEnabled === "boolean") {
         purchaseRecommendationEnabled.checked = saved.purchaseRecommendationEnabled;
       }
-      for (const [key, period] of [["receipts", receipts], ["sales", sales], ["salesCount", salesCount]]) {
+      for (const [key, period] of [["receipts", receipts], ["sales", sales], ["ordered", ordered], ["salesCount", salesCount]]) {
         const sp = saved[key];
         if (sp && typeof sp === "object") {
           if (typeof sp.enabled === "boolean") period.enabled.checked = sp.enabled;
           if (typeof sp.from === "string" && sp.from) period.from.value = sp.from;
           if (typeof sp.to === "string" && sp.to) period.to.value = sp.to;
+          if (period.source && typeof sp.source === "string" && sp.source) period.source.value = sp.source;
           period.values.hidden = !period.enabled.checked;
         }
       }
@@ -617,7 +620,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   const buildParameters = (forQuery, forCursor, includeNavigation) => {
     const parameters = new URLSearchParams();
     parameters.set("details", "1"); parameters.set("inventory", "1"); parameters.set("availability", selectedAvailability());
-    for (const [prefix, period] of [["receipt", receipts], ["sale", sales]]) {
+    for (const [prefix, period] of [["receipt", receipts], ["sale", sales], ["ordered", ordered]]) {
       if (!period.enabled.checked) continue;
       parameters.set(prefix + "From", period.from.value);
       parameters.set(prefix + "To", period.to.value);
@@ -776,12 +779,17 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
       sales.from.value = today;
       sales.to.value = today;
     }
+    if (!defaultDay || ordered.from.value === defaultDay && ordered.to.value === defaultDay) {
+      ordered.from.value = today;
+      ordered.to.value = today;
+    }
     defaultDay = today;
     filterSummary.textContent = [
       selectedAvailability() === "available" ? "В наличии" : selectedAvailability() === "absent" ? "Отсутствуют" : "Все остатки",
       receipts.enabled.checked ? "Поступления" : "",
       showPurchaseRecommendation() ? "Рекомендации по закупке" : "",
       sales.enabled.checked ? "Продажи" : "",
+      ordered.enabled.checked ? "Заказанные" : "",
       showSalesCount() ? "Количество продаж" : "",
       oemEnabled.checked ? "OEM" : "",
       selectedPrice() ? priceType.selectedOptions[0]?.textContent : "",
@@ -808,7 +816,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     syncSortHeaders();
     renderer.syncHeaderColumns();
     if (!active) return;
-    if ([receipts, sales].some(({ enabled, from, to }) => enabled.checked && (!from.value || !to.value || from.value > to.value))) {
+    if ([receipts, sales, ordered].some(({ enabled, from, to }) => enabled.checked && (!from.value || !to.value || from.value > to.value))) {
       status.textContent = "Укажите начало и конец периода.";
       status.dataset.tone = "error";
     } else void load(true);
@@ -914,7 +922,20 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
         [availabilityEnabled.checked, availability.value] = previousStockFilter;
       }
     }
-    for (const period of [receipts, sales, salesCount]) period.values.hidden = !period.enabled.checked;
+    if (event.target === ordered.enabled) {
+      if (ordered.enabled.checked) {
+        const today = stockDay.format(new Date());
+        ordered.from.value ||= today;
+        ordered.to.value ||= today;
+        if (!sales.enabled.checked) {
+          previousStockFilter = [availabilityEnabled.checked, availability.value];
+          availability.value = "all";
+        }
+      } else if (previousStockFilter && !sales.enabled.checked) {
+        [availabilityEnabled.checked, availability.value] = previousStockFilter;
+      }
+    }
+    for (const period of [receipts, sales, ordered, salesCount]) period.values.hidden = !period.enabled.checked;
     oemValues.hidden = !oemEnabled.checked;
     availability.disabled = !availabilityEnabled.checked;
     priceType.disabled = !priceEnabled.checked;
@@ -924,7 +945,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   };
   for (const control of [availabilityEnabled, availability, priceEnabled, priceType, oemEnabled, oemPresence, oemFilterBrand,
     ...(purchaseRecommendationEnabled ? [purchaseRecommendationEnabled] : []),
-    ...[receipts, sales, salesCount].flatMap(({ enabled, from, to, source }) => [enabled, from, to, ...(source ? [source] : [])])]) {
+    ...[receipts, sales, ordered, salesCount].flatMap(({ enabled, from, to, source }) => [enabled, from, to, ...(source ? [source] : [])])]) {
     control.addEventListener("change", filterChanged);
   }
   for (const button of sortButtons) button.addEventListener("click", () => {

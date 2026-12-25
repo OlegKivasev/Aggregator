@@ -12,6 +12,7 @@ import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redes
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
 import {
   buildSupplierOrderClipboard,
   formatExportMoney,
@@ -1212,6 +1213,40 @@ export function createSupplierOrderTab({
     renderRows();
   }
 
+  function openRowReplacementsPicker(row) {
+    if (!row?.productId) return;
+    rowCtx.close();
+    openReplacementPickerDialog({
+      title: "Взаимозаменяемые товары (Проданные)",
+      baseProductId: row.productId,
+      baseProductName: row.name || row.article || "",
+      initialMode: "sales",
+      confirmLabel: "Связать взаимозаменяемые",
+      onConfirm: async (pickedItems) => {
+        const targets = pickedItems.filter((it) => it?.id && it.id !== row.productId);
+        if (!targets.length) return;
+        setFeedback(`Связываем взаимозаменяемые товары (${targets.length}) в 1С…`, "loading");
+        try {
+          for (const target of targets) {
+            const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(row.productId)}/replacements`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ targetId: target.id, chain: true }),
+              signal: AbortSignal.timeout(45000),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+              throw new Error(data?.message || "Не удалось добавить взаимозаменяемый товар в 1С.");
+            }
+          }
+          setFeedback(`Связано взаимозаменяемых товаров для «${row.name || row.article}»: ${targets.length}.`, "success");
+        } catch (err) {
+          setFeedback(err instanceof Error ? err.message : "Не удалось связать взаимозаменяемые товары.", "error");
+        }
+      },
+    });
+  }
+
   function renameRowProduct(row) {
     if (!row?.productId || !canQuickEditNomenclature()) return;
     rowCtx.close();
@@ -1313,6 +1348,11 @@ export function createSupplierOrderTab({
         { divider: true },
         { label: "Переместить выше", icon: ICONS.arrowUp, disabled: !model.editable, run: () => moveSelectedRow(-1) },
         { label: "Переместить ниже", icon: ICONS.arrowDown, disabled: !model.editable, run: () => moveSelectedRow(1) },
+        ...(row.productId ? [{
+          label: "Взаимозаменяемые (Проданные…)",
+          icon: ICONS.plus,
+          run: () => openRowReplacementsPicker(row),
+        }] : []),
         ...(row.productId && canQuickEditNomenclature() ? [{
           label: "Переименовать / категория",
           kbd: "F2",

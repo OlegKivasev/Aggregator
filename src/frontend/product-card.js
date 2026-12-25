@@ -39,7 +39,8 @@ import {
   resolveCardPrices,
   saveProductCardPricePref,
 } from "./product-card-shared.js?v=pcard-redesign-4";
-import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-7";
+import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-8";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -2583,7 +2584,50 @@ function createView() {
         }
       }, "product-card-action product-card-replacements-toggle");
       toggleButton.setAttribute("aria-expanded", "false");
-      headActions.append(hidScanBtn, scanBtn, toggleButton);
+      const listPickerBtn = button("Подобрать из списка", () => {
+        if (busy || isSaving()) return;
+        const existingIds = [
+          ...(card.replacements || []).filter((r) => !stagedRemovals.has(r.id)).map((r) => r.id),
+          ...stagedAdds.keys(),
+        ];
+        openReplacementPickerDialog({
+          title: "Подбор взаимозаменяемых товаров",
+          baseProductId: productId,
+          baseProductName: card.name || "",
+          initialMode: "ordered",
+          existingIds,
+          confirmLabel: "Перенести во взаимозаменяемые",
+          onConfirm: (pickedItems) => {
+            let addedCount = 0;
+            for (const item of pickedItems) {
+              if (!item?.id || item.id === productId) continue;
+              if (stagedRemovals.has(item.id)) {
+                stagedRemovals.delete(item.id);
+                addedCount += 1;
+                continue;
+              }
+              if ((card.replacements || []).some((r) => r.id === item.id) || stagedAdds.has(item.id)) continue;
+              stagedAdds.set(item.id, {
+                id: item.id,
+                name: item.name || "",
+                article: item.article || "",
+                brand: item.brand || "",
+                automatic: false,
+                chain: Boolean(chainInput?.checked ?? true),
+              });
+              addedCount += 1;
+            }
+            if (addedCount > 0) {
+              paintTable();
+              onStageChanged();
+              showFeedback(`Добавлено во взаимозаменяемые: ${addedCount}. Нажмите «Записать», чтобы сохранить в 1С.`);
+            }
+          },
+        });
+      }, "product-card-action product-card-replacements-list-picker");
+      listPickerBtn.title = "Открыть список номенклатуры с фильтром «Заказанные за период»";
+
+      headActions.append(listPickerBtn, hidScanBtn, scanBtn, toggleButton);
       head.append(headActions);
 
       const searchForm = element("form", undefined, "product-card-picker-search");

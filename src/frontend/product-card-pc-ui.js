@@ -56,6 +56,7 @@ import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
 
 const DOCS_COL_PREFS = "autoservice.productDocsCols.v1";
 const DOCS_RAIL_KEY = "autoservice.productDocsRail.v1";
@@ -1774,7 +1775,53 @@ export function renderProductCardPc({
       }
     });
 
-    replRightControls.append(replToggleBtn, hidBtn, replSearch.el);
+    const replListPickerBtn = node("button", undefined, "dg-btn dg-btn--outline product-card-replacements-list-picker");
+    replListPickerBtn.type = "button";
+    replListPickerBtn.title = "Открыть список номенклатуры с фильтром «Заказанные за период» и подобрать взаимозаменяемые товары";
+    replListPickerBtn.append(svgIcon(ICONS.doc, "dg-btn__icon"), node("span", "Подобрать из списка"));
+    replListPickerBtn.addEventListener("click", () => {
+      if (saving || replBusy) return;
+      const existingIds = [
+        ...replRows.filter((r) => !stagedReplRemovals.has(r.id)).map((r) => r.id),
+        ...stagedReplAdds.keys(),
+      ];
+      openReplacementPickerDialog({
+        title: "Подбор взаимозаменяемых товаров",
+        baseProductId: productId,
+        baseProductName: card.name || "",
+        initialMode: "ordered",
+        existingIds,
+        confirmLabel: "Перенести во взаимозаменяемые",
+        onConfirm: (pickedItems) => {
+          let addedCount = 0;
+          for (const item of pickedItems) {
+            if (!item?.id || item.id === productId) continue;
+            if (stagedReplRemovals.has(item.id)) {
+              stagedReplRemovals.delete(item.id);
+              addedCount += 1;
+              continue;
+            }
+            if (replRows.some((r) => r.id === item.id) || stagedReplAdds.has(item.id)) continue;
+            stagedReplAdds.set(item.id, {
+              id: item.id,
+              name: item.name || "",
+              article: item.article || "",
+              brand: item.brand || "",
+              automatic: false,
+              chain: Boolean(replChainInput?.checked ?? true),
+            });
+            addedCount += 1;
+          }
+          if (addedCount > 0) {
+            paintReplTable();
+            syncDirtyState();
+            showReplFeedback(`Добавлено во взаимозаменяемые: ${addedCount}. Нажмите «Записать», чтобы сохранить изменения в 1С.`, "info");
+          }
+        },
+      });
+    });
+
+    replRightControls.append(replListPickerBtn, replToggleBtn, hidBtn, replSearch.el);
 
     const pickerForm = node("form", undefined, "product-card-picker-search");
     replPickerInput = node("input", undefined, "dg-input");

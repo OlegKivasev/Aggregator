@@ -73,6 +73,7 @@ export interface SupplierOrderImportPrepareOrder {
 export interface SupplierOrderImportCommitItem extends SupplierOrderImportPrepareItem {
   productId: string;
   name: string;
+  replacementIds?: string[];
 }
 export interface SupplierOrderImportCommitOrder {
   id: string;
@@ -690,12 +691,15 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
     const o = objectFields(entry, ["id", "baseOrderId", "number", "sourceOrderNumber", "supplier", "counterpartyId", "customerOrderId", "newWorkOrder", "performerId", "organizationId", "warehouseId", "items"]);
     if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > 500) throw invalid();
     const items: SupplierOrderImportCommitItem[] = o.items.map((it) => {
-      const x = objectFields(it, ["article", "brand", "title", "name", "productId", "quantity", "price", "deliveryDate", "returnDays"]);
+      const x = objectFields(it, ["article", "brand", "title", "name", "productId", "quantity", "price", "deliveryDate", "returnDays", "replacementIds"]);
       const qty = number(x.quantity);
       const price = x.price === null || x.price === undefined ? 0 : number(x.price);
       const returnDays = x.returnDays === null || x.returnDays === undefined ? 14 : number(x.returnDays);
       const deliveryDate = typeof x.deliveryDate === "string" && validCalendarDate(x.deliveryDate.slice(0, 10))
         ? x.deliveryDate.slice(0, 10) : "";
+      const replacementIds = Array.isArray(x.replacementIds)
+        ? [...new Set(x.replacementIds.slice(0, 100).map((id) => parseUuid(id)))]
+        : undefined;
       return {
         article: text(x.article, 128),
         brand: text(x.brand ?? "", 128),
@@ -706,6 +710,7 @@ export function parseSupplierOrderImportCommitInput(value: unknown): { orders: S
         price: Math.max(0, price),
         deliveryDate,
         returnDays: Math.max(0, Math.min(9999, Math.trunc(returnDays))),
+        ...(replacementIds && replacementIds.length > 0 ? { replacementIds } : {}),
       };
     });
     const baseOrderId = optUuid(o.baseOrderId);

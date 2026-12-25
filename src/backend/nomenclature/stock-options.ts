@@ -19,7 +19,8 @@ interface StockPeriod {
 }
 
 export const inventoryParameters = ["inventory", "receiptFrom", "receiptTo", "receiptSource",
-  "saleFrom", "saleTo", "saleSource", "salesCountFrom", "salesCountTo", "purchaseRecommendation", "oemPresence", "oemFilterBrand"];
+  "saleFrom", "saleTo", "saleSource", "orderedFrom", "orderedTo", "orderedSource",
+  "salesCountFrom", "salesCountTo", "purchaseRecommendation", "oemPresence", "oemFilterBrand"];
 
 export interface StockOptions {
   availability: "available" | "all" | "absent"; priceType: string | null;
@@ -27,6 +28,7 @@ export interface StockOptions {
   inventory?: true;
   receipts?: StockPeriod;
   sales?: StockPeriod;
+  ordered?: StockPeriod;
   salesCount?: { from: string; to: string };
   purchaseRecommendation?: true;
   oemPresence?: "present" | "absent";
@@ -45,7 +47,7 @@ export interface StockOptions {
   orderEdit?: OrderEditRequest;
 }
 
-function parsePeriod(params: URLSearchParams, prefix: "receipt" | "sale"): StockPeriod | undefined {
+function parsePeriod(params: URLSearchParams, prefix: "receipt" | "sale" | "ordered"): StockPeriod | undefined {
   const from = params.get(prefix + "From");
   const to = params.get(prefix + "To");
   const source = params.get(prefix + "Source");
@@ -87,8 +89,10 @@ export function parseStockOptions(availability: string | null, priceType: string
     options.inventory = true;
     const receipts = parsePeriod(search, "receipt");
     const sales = parsePeriod(search, "sale");
+    const ordered = parsePeriod(search, "ordered");
     if (receipts) options.receipts = receipts;
     if (sales) options.sales = sales;
+    if (ordered) options.ordered = ordered;
     const countFrom = search.get("salesCountFrom");
     const countTo = search.get("salesCountTo");
     if (countFrom !== null || countTo !== null) {

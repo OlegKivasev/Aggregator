@@ -527,6 +527,16 @@
               </div>
             </div>
             <div class="nomenclature-filter nomenclature-inventory-filter">
+              <label><input id="nomenclature-ordered-enabled" type="checkbox"> Заказанные за период</label>
+              <div class="nomenclature-filter-values" id="nomenclature-ordered-values" hidden>
+                <input id="nomenclature-ordered-from" type="date" aria-label="Заказанные с">
+                <input id="nomenclature-ordered-to" type="date" aria-label="Заказанные по">
+                <select id="nomenclature-ordered-source" aria-label="Назначение заказа">
+                  <option value="all">Все заказанные</option><option value="free">Для свободной продажи</option><option value="customer">Для заказов покупателей</option>
+                </select>
+              </div>
+            </div>
+            <div class="nomenclature-filter nomenclature-inventory-filter">
               <label><input id="nomenclature-sales-count-enabled" type="checkbox"> Количество продаж</label>
               <div class="nomenclature-filter-values" id="nomenclature-sales-count-values" hidden>
                 <input id="nomenclature-sales-count-from" type="date" aria-label="Количество продаж с">

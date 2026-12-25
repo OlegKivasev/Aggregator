@@ -67,6 +67,7 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
       || options.productEdit.description !== undefined
       || options.productEdit.noFractionalQuantity !== undefined
       || options.productEdit.invalid !== undefined);
+  if (options?.ordered) return 49;
   if (options?.productEdit?.action === "syncSearchSynonyms") return 48;
   if (options?.productEdit?.action === "bulkOemPreview"
     || options?.productEdit?.action === "bulkOemApply") return 47;

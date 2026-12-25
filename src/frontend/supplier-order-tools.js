@@ -30,6 +30,7 @@ import {
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
 import { createCartToast } from "./cart-toast.js";
 import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import {
@@ -2313,8 +2314,14 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         statusTd.append(node("span", "Новый", "dg-import-badge is-new"));
       }
 
-      const nameTd = node("td", item.name || "—", "dg-cell-editable");
+      const nameTd = node("td", undefined, "dg-cell-editable");
       nameTd.dataset.editCol = "name";
+      nameTd.append(node("span", item.name || "—"));
+      if (Array.isArray(item.replacementIds) && item.replacementIds.length > 0) {
+        const replBadge = node("span", `Замен: ${item.replacementIds.length}`, "dg-import-repl-badge");
+        replBadge.title = `Будет связано взаимозаменяемых товаров при создании карточки: ${item.replacementIds.length}`;
+        nameTd.append(replBadge);
+      }
       nameTd.title = item.found
         ? `${item.name} (найдено в 1С — двойной клик для замены)`
         : hasCandidates
@@ -2684,6 +2691,50 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       const nameTd = tr.querySelector('td[data-edit-col="name"]');
       menuItems.push({ separator: true });
       menuItems.push({
+        label: "Взаимозаменяемые (Проданные…)",
+        icon: ICONS.plus,
+        onClick: () => {
+          openReplacementPickerDialog({
+            title: "Взаимозаменяемые товары (Проданные)",
+            baseProductId: item.productId || "",
+            baseProductName: item.name || item.matchedName || item.title || item.article || "",
+            initialMode: "sales",
+            existingIds: Array.isArray(item.replacementIds) ? item.replacementIds : [],
+            confirmLabel: item.productId ? "Связать взаимозаменяемые" : "Запомнить для связи при создании",
+            onConfirm: async (pickedItems) => {
+              const targets = pickedItems.filter((it) => it?.id && it.id !== item.productId);
+              if (!targets.length) return;
+              if (item.productId) {
+                setBanner(`Связываем взаимозаменяемые товары (${targets.length}) в 1С…`, "loading");
+                try {
+                  for (const target of targets) {
+                    const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(item.productId)}/replacements`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ targetId: target.id, chain: true }),
+                      signal: AbortSignal.timeout(45000),
+                    });
+                    const data = await res.json().catch(() => null);
+                    if (!res.ok) {
+                      throw new Error(data?.message || "Не удалось связать взаимозаменяемые товары в 1С.");
+                    }
+                  }
+                  setBanner(`Связано взаимозаменяемых товаров для «${item.name || item.article}»: ${targets.length}.`, "success");
+                } catch (err) {
+                  setBanner(err instanceof Error ? err.message : "Не удалось связать взаимозаменяемые товары.", "error");
+                }
+              } else {
+                const nextIds = new Set(Array.isArray(item.replacementIds) ? item.replacementIds : []);
+                for (const target of targets) nextIds.add(target.id);
+                item.replacementIds = [...nextIds];
+                renderSingleRow(tr, item);
+                setBanner(`Выбрано взаимозаменяемых товаров (${item.replacementIds.length}) — свяжутся автоматически при создании карточки в 1С.`, "success");
+              }
+            },
+          });
+        },
+      });
+      menuItems.push({
         label: "Подобрать / изменить карточку в 1С",
         icon: ICONS.edit,
         onClick: () => {
@@ -2876,6 +2927,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
             price: Number(it.price) || 0,
             deliveryDate: it.deliveryDate || "",
             returnDays: Number(it.returnDays) || 14,
+            ...(Array.isArray(it.replacementIds) && it.replacementIds.length > 0 ? { replacementIds: it.replacementIds } : {}),
           })),
         })),
       }, ctrl.signal);

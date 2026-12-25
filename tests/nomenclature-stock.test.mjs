@@ -341,11 +341,31 @@ test("HTTP delivers stock in one waiting browser request and keeps old worker pr
       assert.equal((await request("/api/nomenclature/stock" + query)).status, 400);
     }
     assert.equal((await request("/api/nomenclature/stock", { method: "POST", ...json({}) })).status, 405);
-    assert.equal((await request("/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=48", { headers })).status, 400);
+    assert.equal((await request("/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=50", { headers })).status, 400);
     assert.equal((await request("/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=8", { headers })).status, 200);
     const latest = await (await request("/api/integration/1c/nomenclature/status", { headers })).json();
     assert.equal(latest.stockVersion, 8);
     assert.equal(latest.stockReady, true);
+    assert.equal((await request("/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=49", { headers })).status, 200);
+    const orderedResp = request("/api/nomenclature/stock?details=1&inventory=1&availability=all&orderedFrom=2026-12-25&orderedTo=2026-12-25&orderedSource=customer");
+    let orderedJob;
+    for (let index = 0; index < 100 && !orderedJob; index += 1) orderedJob = await poll("&stock=49");
+    if (!orderedJob) {
+      const r = await orderedResp;
+      assert.fail(`orderedJob was null; HTTP ${r.status}: ${await r.text()}`);
+    }
+    assert.deepEqual(orderedJob.options.ordered, { from: "2026-12-25", to: "2026-12-25", source: "customer" });
+    const postRes = await request("/api/integration/1c/nomenclature/stock-results", {
+      method: "POST",
+      ...json({ ...result(orderedJob, [{ ...product, incoming: { original: 0, replacement: 0 } }]), totalCount: 1, priceTypes: [] }, headers),
+    });
+    if (postRes.status !== 200) {
+      const bodyText = await postRes.text();
+      orderedResp.catch(() => {});
+      assert.fail(`stock-results HTTP ${postRes.status}: ${bodyText}`);
+    }
+    const orderedPage = await (await orderedResp).json();
+    assert.equal(orderedPage.products.length, 1);
   } finally {
     server.closeAllConnections(); await new Promise((done) => server.close(done));
     if (previous === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previous;
