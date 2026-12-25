@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
-import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=row-sel-2";
+import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=row-sel-3";
 import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, isPcDesktopWorkspace, ICONS } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
@@ -193,19 +193,27 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     { id: "purchaseRecommendation", name: "К закупке" },
   ];
   const loadSavedColumnConfig = () => {
-    if (!isPcDesktopWorkspace()) {
-      return { order: [...DEFAULT_STOCK_COLUMN_ORDER], hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS] };
-    }
+    const empty = {
+      order: [...DEFAULT_STOCK_COLUMN_ORDER],
+      hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS],
+      widths: {},
+      labels: {},
+      stretch: {},
+    };
+    if (!isPcDesktopWorkspace()) return empty;
     try {
       const raw = localStorage.getItem(stockColumnsStorageKey);
-      if (!raw) return { order: [...DEFAULT_STOCK_COLUMN_ORDER], hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS] };
+      if (!raw) return empty;
       const parsed = JSON.parse(raw);
       return {
         order: Array.isArray(parsed?.order) ? parsed.order : [...DEFAULT_STOCK_COLUMN_ORDER],
         hiddenIds: Array.isArray(parsed?.hiddenIds) ? parsed.hiddenIds : [...DEFAULT_STOCK_HIDDEN_COLUMNS],
+        widths: parsed?.widths && typeof parsed.widths === "object" ? parsed.widths : {},
+        labels: parsed?.labels && typeof parsed.labels === "object" ? parsed.labels : {},
+        stretch: parsed?.stretch && typeof parsed.stretch === "object" ? parsed.stretch : {},
       };
     } catch {
-      return { order: [...DEFAULT_STOCK_COLUMN_ORDER], hiddenIds: [...DEFAULT_STOCK_HIDDEN_COLUMNS] };
+      return empty;
     }
   };
   const saveColumnConfig = (cfg) => {
@@ -311,11 +319,17 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
                 defaultItems: stockColumnDefs,
                 hiddenIds: initialCfg.hiddenIds,
                 defaultHiddenIds: DEFAULT_STOCK_HIDDEN_COLUMNS,
+                widths: initialCfg.widths,
+                labels: initialCfg.labels,
+                stretch: initialCfg.stretch,
                 onPreview: (payload) => {
                   if (!payload) return;
                   renderer.setColumnConfig({
                     order: Array.isArray(payload.order) ? payload.order : initialCfg.order,
                     hiddenIds: Array.isArray(payload.hidden) ? payload.hidden : [],
+                    widths: payload.widths || {},
+                    labels: payload.labels || {},
+                    stretch: payload.stretch || {},
                   });
                 },
                 onCancel: () => {
@@ -325,6 +339,9 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
                   const nextCfg = {
                     order: Array.isArray(payload?.order) ? payload.order : initialCfg.order,
                     hiddenIds: Array.isArray(payload?.hidden) ? payload.hidden : [],
+                    widths: payload?.widths || {},
+                    labels: payload?.labels || {},
+                    stretch: payload?.stretch || {},
                   };
                   saveColumnConfig(nextCfg);
                   renderer.setColumnConfig(nextCfg);
@@ -828,6 +845,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     salesCountHeading.hidden = !showSalesCount();
     if (purchaseRecommendationHeading) purchaseRecommendationHeading.hidden = !showPurchaseRecommendation();
     salesCountError.hidden = !salesCount.enabled.checked || showSalesCount();
+    if (!showReceiptsCount() && sortField === "receiptsCount") { sortField = "id"; sortDirection = "asc"; }
     if (!showSalesCount() && sortField === "salesCount") { sortField = "id"; sortDirection = "asc"; }
     if (!showPurchaseRecommendation() && sortField === "purchaseRecommendation") { sortField = "id"; sortDirection = "asc"; }
     syncSortHeaders();

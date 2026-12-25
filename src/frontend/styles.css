@@ -1663,6 +1663,8 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 .nomenclature-stock table.has-price th:nth-child(2) { width: 20%; }
 .nomenclature-stock table.has-price th:nth-child(3) { width: 14%; }
 .nomenclature-stock table.has-price #nomenclature-stock-price-heading { width: 20%; }
+.nomenclature-stock #nomenclature-receipts-count-heading { width: 7.5rem; text-align: right; }
+.nomenclature-stock td[data-receipts-count] { text-align: right; font-variant-numeric: tabular-nums; }
 .nomenclature-stock #nomenclature-sales-count-heading { width: 7rem; }
 .nomenclature-stock td[data-sales-count] { text-align: right; font-variant-numeric: tabular-nums; }
 .nomenclature-stock #nomenclature-purchase-recommendation-heading { width: 6.5rem; }
@@ -1675,7 +1677,7 @@ body:has(.nomenclature-preview[open]) { overflow: hidden; }
 :is(.nomenclature-stock, .supplier-orders-frame) th { padding: 10px 12px; color: #526174; background: #f4f6f9; font-size: 12px; font-weight: 700; letter-spacing: 0; white-space: normal; text-transform: none; }
 :is(.nomenclature-stock, .supplier-orders-frame) .table-sort { display: flex; width: 100%; min-height: 28px; gap: 5px; text-align: left; }
 :is(.nomenclature-stock, .supplier-orders-frame) .table-sort > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.nomenclature-stock :is(#nomenclature-stock-price-heading, #nomenclature-sales-count-heading, #nomenclature-purchase-recommendation-heading) .table-sort { justify-content: flex-end; text-align: right; }
+.nomenclature-stock :is(#nomenclature-stock-price-heading, #nomenclature-receipts-count-heading, #nomenclature-sales-count-heading, #nomenclature-purchase-recommendation-heading) .table-sort { justify-content: flex-end; text-align: right; }
 .nomenclature-stock th.nomenclature-stock-split .table-sort { justify-content: center; text-align: center; min-height: auto; }
 .nomenclature-stock thead { position: sticky; top: 0; z-index: 3; }
 .nomenclature-stock td { white-space: normal; }

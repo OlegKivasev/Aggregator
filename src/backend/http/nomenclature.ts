@@ -1622,6 +1622,9 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         throw new NomenclatureError(400, "invalid_stock_filter", "Некорректный отбор номенклатуры.");
       }
       const options = url.searchParams.has("details") ? parseStockOptions(url.searchParams.get("availability"), url.searchParams.get("priceType"), url.searchParams) : undefined;
+      if (sort.field === "receiptsCount" && !options?.receipts) {
+        throw new NomenclatureError(400, "invalid_stock_sort", "Включите «Поступившие за период» и укажите период.");
+      }
       if (sort.field === "salesCount" && !options?.salesCount) {
         throw new NomenclatureError(400, "invalid_stock_sort", "Включите количество продаж и укажите период.");
       }

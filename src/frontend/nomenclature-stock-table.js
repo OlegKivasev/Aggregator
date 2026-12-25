@@ -89,6 +89,9 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   let showPurchaseRecommendation = false;
   let columnOrder = [...DEFAULT_STOCK_COLUMN_ORDER];
   let hiddenColumns = new Set(DEFAULT_STOCK_HIDDEN_COLUMNS);
+  let columnWidths = {};
+  let columnLabels = {};
+  let columnStretch = {};
   const isColumnVisible = (key) => {
     if (key === "name") return true;
     if (key === "price") return showPrice && !hiddenColumns.has("price");
@@ -111,6 +114,25 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       if (!th) continue;
       const visible = isColumnVisible(key);
       th.hidden = !visible;
+      const customW = Number(columnWidths[key]);
+      if (Number.isFinite(customW) && customW > 0) {
+        th.style.width = `${Math.round(customW)}px`;
+        th.style.minWidth = `${Math.round(customW)}px`;
+        th.style.maxWidth = `${Math.round(customW)}px`;
+      } else {
+        th.style.width = "";
+        th.style.minWidth = "";
+        th.style.maxWidth = "";
+      }
+      th.classList.toggle("is-stretch-col", Boolean(columnStretch[key]));
+      const labelTarget = th.querySelector(".table-sort > span:first-child, .nomenclature-incoming-title") || (th.childElementCount === 0 ? th : null);
+      if (labelTarget && key !== "price") {
+        if (labelTarget.dataset.defaultLabel === undefined) {
+          labelTarget.dataset.defaultLabel = labelTarget.textContent || "";
+        }
+        const customLabel = typeof columnLabels[key] === "string" ? columnLabels[key].trim() : "";
+        labelTarget.textContent = customLabel || labelTarget.dataset.defaultLabel;
+      }
       if (visible) visibleCount += 1;
       headRow.append(th);
     }
@@ -625,8 +647,16 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     getSelectedProducts,
     getAllProducts() { return [...productsById.values()]; },
     getProductById(id) { return productsById.get(id) ?? null; },
-    getColumnConfig() { return { order: [...columnOrder], hiddenIds: [...hiddenColumns] }; },
-    setColumnConfig({ order, hiddenIds } = {}) {
+    getColumnConfig() {
+      return {
+        order: [...columnOrder],
+        hiddenIds: [...hiddenColumns],
+        widths: { ...columnWidths },
+        labels: { ...columnLabels },
+        stretch: { ...columnStretch },
+      };
+    },
+    setColumnConfig({ order, hiddenIds, widths, labels, stretch } = {}) {
       if (Array.isArray(order) && order.length) {
         const valid = order.filter((k) => DEFAULT_STOCK_COLUMN_ORDER.includes(k));
         for (const k of DEFAULT_STOCK_COLUMN_ORDER) if (!valid.includes(k)) valid.push(k);
@@ -634,6 +664,25 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       }
       if (Array.isArray(hiddenIds)) {
         hiddenColumns = new Set(hiddenIds.filter((k) => k !== "name" && DEFAULT_STOCK_COLUMN_ORDER.includes(k)));
+      }
+      if (widths && typeof widths === "object") {
+        columnWidths = {};
+        for (const [k, v] of Object.entries(widths)) {
+          const n = Number(v);
+          if (DEFAULT_STOCK_COLUMN_ORDER.includes(k) && Number.isFinite(n) && n > 0) columnWidths[k] = Math.round(n);
+        }
+      }
+      if (labels && typeof labels === "object") {
+        columnLabels = {};
+        for (const [k, v] of Object.entries(labels)) {
+          if (DEFAULT_STOCK_COLUMN_ORDER.includes(k) && typeof v === "string" && v.trim()) columnLabels[k] = v.trim();
+        }
+      }
+      if (stretch && typeof stretch === "object") {
+        columnStretch = {};
+        for (const [k, v] of Object.entries(stretch)) {
+          if (DEFAULT_STOCK_COLUMN_ORDER.includes(k) && v) columnStretch[k] = true;
+        }
       }
       syncHeaderColumns();
       rendered.clear();
