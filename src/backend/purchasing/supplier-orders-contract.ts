@@ -835,7 +835,7 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
     "view", "orders", "hasMore", "id", "lastValue", "order", "counterparties",
     "users", "orderId", "productId", "added", "ok", "posted", "orderNumber", "quantity", "warning", "error", "items",
     "date", "organizationId", "organization", "warehouseId", "warehouse", "stateId", "state", "states", "vatRates",
-    "receipt", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds", "existingIds", "existingOrderItems", "updated", "errors",
+    "receipt", "header", "documentCount", "alreadyCreatedIds", "created", "alreadyExistedCount", "importedIds", "existingIds", "existingOrderItems", "updated", "errors",
   ]);
   if (data.view === "newOrder") {
     return {
