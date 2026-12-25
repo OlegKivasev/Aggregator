@@ -610,9 +610,13 @@ export function createSupplierOrderTab({
         .then((data) => {
           const items = Array.isArray(data?.items) ? data.items : [];
           if (!performerCombo.el.isConnected) return;
-          const resolvedName = model.performerName || items.find((p) => p.id === model.performerId)?.name || "";
-          if (resolvedName && !model.performerName) model.performerName = resolvedName;
-          performerCombo.setOptions(items, model.performerId || "", resolvedName);
+          if (model.performerId) {
+            const resolvedName = model.performerName || items.find((p) => p.id === model.performerId)?.name || "";
+            if (resolvedName && !model.performerName) model.performerName = resolvedName;
+            performerCombo.setOptions(items, model.performerId, resolvedName);
+          } else {
+            performerCombo.setOptions(items);
+          }
           performerCombo.el.classList.toggle("dg-required-empty", isWorkOrderLinked() && model.editable && !model.performerId);
         })
         .catch(() => { performersLoaded = false; });

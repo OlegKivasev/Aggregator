@@ -1860,6 +1860,7 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       initialValue: ord.performerId || "",
       initialLabel: ord.performerName || "",
       options: cachedImportPerformers || [],
+      loadOptions: () => loadImportPerformersOnce(),
       allowClear: true,
       showChevron: true,
       onSelect: (id, name) => {
@@ -1884,9 +1885,13 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     };
 
     const applyLoadedPerformers = (items) => {
-      const resolvedName = ord.performerName || items.find((p) => p.id === ord.performerId)?.name || "";
-      if (resolvedName && !ord.performerName) ord.performerName = resolvedName;
-      performerCombo.setOptions(items, ord.performerId || "", resolvedName);
+      if (ord.performerId) {
+        const resolvedName = ord.performerName || items.find((p) => p.id === ord.performerId)?.name || "";
+        if (resolvedName && !ord.performerName) ord.performerName = resolvedName;
+        performerCombo.setOptions(items, ord.performerId, resolvedName);
+      } else {
+        performerCombo.setOptions(items);
+      }
       syncPerformerField();
     };
     applyLoadedPerformers(cachedImportPerformers || []);
