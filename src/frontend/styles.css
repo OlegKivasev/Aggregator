@@ -3679,9 +3679,9 @@ table tbody tr:hover td {
 }
 
 .autopiter-badge--dealer {
-  border-color: #bfdbfe;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: #d8b4fe;
+  background: #f3e8ff;
+  color: #7e22ce;
 }
 
 .autopiter-badge--status {
@@ -10576,6 +10576,49 @@ dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog[open] {
 
 .results-table__row.offer-row--recommended > td:first-child {
   box-shadow: inset 3px 0 0 #d97706;
+}
+
+.offer-delivery-tabs button.offer-delivery-tab--dealer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  padding: 6px 12px;
+  border: 1px solid #c084fc;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%);
+  color: #6b21a8;
+  box-shadow: 0 1px 4px rgba(126, 34, 206, 0.14);
+}
+
+.offer-delivery-tabs button.offer-delivery-tab--dealer:hover {
+  background: linear-gradient(135deg, #f3e8ff 0%, #e9d5ff 100%);
+  border-color: #9333ea;
+  color: #581c87;
+}
+
+.offer-delivery-tabs button.offer-delivery-tab--dealer[aria-selected="true"] {
+  background: linear-gradient(135deg, #9333ea 0%, #7e22ce 100%);
+  border-color: #6b21a8;
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(126, 34, 206, 0.3);
+}
+
+.offer-delivery-tabs button.offer-delivery-tab--dealer .offer-dealer-icon {
+  flex: 0 0 auto;
+  display: block;
+}
+
+.results-table__row.offer-row--dealer > td {
+  background: #faf5ff;
+}
+
+.results-table__row.offer-row--dealer:hover > td {
+  background: #f3e8ff;
+}
+
+.results-table__row.offer-row--dealer > td:first-child {
+  box-shadow: inset 3px 0 0 #9333ea;
 }
 
 .offer-recommend-popover {

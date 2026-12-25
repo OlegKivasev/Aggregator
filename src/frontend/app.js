@@ -10,6 +10,7 @@ import {
   formatQuantity,
   formatWarehouse,
   getSafeResultLink,
+  isAutopiterDealer,
   renderDeliveryWarehouse,
   renderOfferMultiplicityBadge,
 } from "./result-formatting.js";
@@ -1368,6 +1369,7 @@ const filterOfferWindow = (items, selected, lookup) => {
   if (selected === "soon") return items.filter((result) => isOfferDueSoon(result));
   if (selected === "stock") return items.filter((result) => lookup.get(result));
   if (selected === "recommended") return items.filter((result) => isOfferRecommended(result));
+  if (selected === "dealer") return items.filter((result) => isAutopiterDealer(result));
   return items;
 };
 
@@ -1380,6 +1382,7 @@ const syncOfferTabs = (buttons, items, lookup, selected, select) => {
   const soon = buttons.find((button) => button.dataset.deliveryWindow === "soon");
   const stock = buttons.find((button) => button.dataset.deliveryWindow === "stock");
   const recommended = buttons.find((button) => button.dataset.deliveryWindow === "recommended");
+  const dealer = buttons.find((button) => button.dataset.deliveryWindow === "dealer");
   soon.hidden = !items.some((result) => isOfferDueSoon(result));
   stock.hidden = !items.some((result) => lookup.get(result));
   if (recommended) {
@@ -1388,6 +1391,13 @@ const syncOfferTabs = (buttons, items, lookup, selected, select) => {
     recommended.hidden = recCount === 0;
     const labelEl = recommended.querySelector(".offer-recommended-label");
     if (labelEl) labelEl.textContent = recCount > 0 ? `Рекомендации к покупке (${recCount})` : "Рекомендации к покупке";
+  }
+  if (dealer) {
+    let dealerCount = 0;
+    for (const item of items) if (isAutopiterDealer(item)) dealerCount += 1;
+    dealer.hidden = dealerCount === 0;
+    const labelEl = dealer.querySelector(".offer-dealer-label");
+    if (labelEl) labelEl.textContent = dealerCount > 0 ? `Дилер (${dealerCount})` : "Дилер";
   }
   const current = buttons.find((button) => button.dataset.deliveryWindow === selected);
   if (current.hidden) select("all");
@@ -1495,11 +1505,12 @@ const renderResults = () => {
     const warnings = matchProductWarnings(result);
     const warningMarkup = renderWarningBadgeHtml(warnings);
     const recommendedMatches = matchRecommendedBrands(result);
+    const dealerRow = isAutopiterDealer(result);
     const canEditRecommended = Boolean(window.aggregatorAuthState?.user?.isAdmin);
     const brandRecommendMarkup = renderBrandRecommendControlHtml(result, recommendedMatches, canEditRecommended);
 
     return `
-      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}${recommendedMatches.length ? " offer-row--recommended" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row main-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}${recommendedMatches.length ? " offer-row--recommended" : ""}${dealerRow ? " offer-row--dealer" : ""}" data-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="${isSearching ? "-1" : "0"}" aria-disabled="${isSearching}" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-column="supplier" data-label="Поставщик">${escapeHtml(supplierName)}</td>
         <td data-column="brand" data-label="Бренд"><div class="offer-brand-cell"><span class="offer-brand-cell__name">${escapeHtml(formatBrand(result.brand))}</span>${brandRecommendMarkup}</div></td>
         <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, mainStockLookup.getQuantity(result))}</td>
@@ -2565,10 +2576,11 @@ const renderAnalogRows = () => {
     const warnings = matchProductWarnings(result);
     const warningMarkup = renderWarningBadgeHtml(warnings);
     const recommendedMatches = matchRecommendedBrands(result);
+    const dealerRow = isAutopiterDealer(result);
     const canEditRecommended = Boolean(window.aggregatorAuthState?.user?.isAdmin);
     const brandRecommendMarkup = renderBrandRecommendControlHtml(result, recommendedMatches, canEditRecommended);
     return `
-      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}${recommendedMatches.length ? " offer-row--recommended" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
+      <tr class="results-table__row analogs-result-row${isBestPrice ? " is-best-price" : ""}${warnings.length ? " offer-row--has-warning" : ""}${recommendedMatches.length ? " offer-row--recommended" : ""}${dealerRow ? " offer-row--dealer" : ""}" data-analog-result-index="${resultIndices.get(result)}"${localStockAttributes(stock)} tabindex="0" aria-label="Действия для ${escapeHtml(result.title)}">
         <td data-analog-column="supplier" data-label="Поставщик">${escapeHtml(supplierNames[result.supplier] ?? result.supplier)}</td>
         <td data-analog-column="brand" data-label="Бренд"><div class="offer-brand-cell"><span class="offer-brand-cell__name">${escapeHtml(formatBrand(result.brand))}</span>${brandRecommendMarkup}</div></td>
         <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, analogStockLookup.getQuantity(result))}</td>
