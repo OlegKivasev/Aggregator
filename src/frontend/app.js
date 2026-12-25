@@ -23,7 +23,7 @@ import { setupSearchHistory } from "./search-history-ui.js";
 import { getPricingAccess } from "./pricing-access.js";
 import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=partial-import-1";
 import { bootstrapOrderHistory } from "./order-history-ui.js?v=partial-import-1";
-import { hasOfferDeliveryWarning } from "./order-notices.js";
+import { hasOfferDeliveryWarning, isRosskoPartnerOffer } from "./order-notices.js";
 import { readArticleVariants, articleVariantNotice } from "./article-search-notice.js";
 import { deliveryCalendarDay, isOfferDueSoon } from "./delivery-dates.js";
 import {
@@ -1515,7 +1515,7 @@ const renderResults = () => {
         <td data-column="brand" data-label="Бренд"><div class="offer-brand-cell"><span class="offer-brand-cell__name">${escapeHtml(formatBrand(result.brand))}</span>${brandRecommendMarkup}</div></td>
         <td data-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, mainStockLookup.getQuantity(result))}</td>
         <td data-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
-        <td data-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result) ? " delivery-date--warning" : ""}"${result.supplier === "rossko" && result.rosskoStockType === 1 ? ' title="Партнёрский склад Росско. Неточные сроки поставки"' : ""}>${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
+        <td data-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result) ? " delivery-date--warning" : ""}"${isRosskoPartnerOffer(result) ? ' title="Партнёрский склад Росско. Неточные сроки поставки"' : ""}>${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}${renderOfferMultiplicityBadge(result)}</td>
         <td data-column="markupPrice" data-label="Цена"><span class="main-result-price">${escapeHtml(formatPrice(getMarkupPrice(result, settings)))}</span>${showPurchasePrice(markupSettings) ? `<span class="main-result-purchase-price">${escapeHtml(formatPrice(result.price))}</span>` : ""}${isBestPrice ? '<span class="main-best-price">Лучшая цена</span>' : ""}</td>
         ${renderCartOfferControls(result)}
@@ -2464,7 +2464,7 @@ const renderAnalogSource = (result) => {
     ? "-"
     : formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo);
   analogsSourceDelivery.classList.toggle("delivery-date--warning", hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result));
-  analogsSourceDelivery.title = result.supplier === "rossko" && result.rosskoStockType === 1
+  analogsSourceDelivery.title = isRosskoPartnerOffer(result)
     ? "Партнёрский склад Росско. Неточные сроки поставки"
     : "";
   analogsSourceWarehouse.textContent = formatWarehouse(result.warehouse);
@@ -2585,7 +2585,7 @@ const renderAnalogRows = () => {
         <td data-analog-column="brand" data-label="Бренд"><div class="offer-brand-cell"><span class="offer-brand-cell__name">${escapeHtml(formatBrand(result.brand))}</span>${brandRecommendMarkup}</div></td>
         <td data-analog-column="article" data-label="Артикул">${renderOfferLink(result, formatArticle(result.article))}${localStockBadge(stock, result, analogStockLookup.getQuantity(result))}</td>
         <td class="analogs-result-title" data-analog-column="title" data-label="Наименование"><div class="result-title-stack"><div class="result-title-cell">${renderOfferTitleControl(result)}${photoSearchButtonMarkup}</div>${warningMarkup}</div></td>
-        <td data-analog-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result) ? " delivery-date--warning" : ""}"${result.supplier === "rossko" && result.rosskoStockType === 1 ? ' title="Партнёрский склад Росско. Неточные сроки поставки"' : ""}>${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
+        <td data-analog-column="deliveryDate" data-label="Доставка"><span class="delivery-date${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result) ? " delivery-date--warning" : ""}"${isRosskoPartnerOffer(result) ? ' title="Партнёрский склад Росско. Неточные сроки поставки"' : ""}>${escapeHtml(deliveryDate)}</span>${renderDeliveryWarehouse(result)}</td>
         <td data-analog-column="quantity" data-label="Остаток">${escapeHtml(formatQuantity(result.quantity))}${renderOfferMultiplicityBadge(result)}</td>
         <td data-analog-column="markupPrice" data-label="Цена"><span class="analogs-result-price">${escapeHtml(formatPrice(getMarkupPrice(result)))}</span>${showPurchasePrice(markupSettings) ? `<span class="analogs-result-purchase-price">${escapeHtml(formatPrice(result.price))}</span>` : ""}${isBestPrice ? '<span class="analogs-best-price">Лучшая цена</span>' : ""}</td>
         ${renderCartOfferControls(result)}

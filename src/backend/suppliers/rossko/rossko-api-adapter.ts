@@ -652,6 +652,7 @@ function normalizedResults(part: RosskoPart, requestedArticle: string, isAnalog:
     const derivedDelivery = !deliveryStart && !deliveryEnd && stock.deliveryDays !== null
       ? new Date(Date.now() + stock.deliveryDays * 86_400_000).toISOString()
       : null;
+    const isPartnerWarehouse = typeof stock.warehouse === "string" && /партн[её]р/i.test(stock.warehouse);
     const result = {
       supplier: "rossko",
       brand: part.brand,
@@ -663,10 +664,11 @@ function normalizedResults(part: RosskoPart, requestedArticle: string, isAnalog:
       warehouseFull: stock.warehouse,
       deliveryDate: deliveryStart || deliveryEnd || derivedDelivery,
       ...(deliveryStart && deliveryEnd && deliveryStart !== deliveryEnd ? { deliveryDateTo: deliveryEnd } : {}),
-      deliveryDateApproximate: stock.stockType === 0 ? false : Boolean(deliveryStart || deliveryEnd || derivedDelivery),
+      deliveryDateApproximate: isPartnerWarehouse && Boolean(deliveryStart || deliveryEnd || derivedDelivery),
       ...(stock.multiplicity && stock.multiplicity > 1 ? { rosskoMultiplicity: stock.multiplicity } : {}),
       ...(stock.stockType !== undefined && stock.stockType !== null ? { rosskoStockType: stock.stockType } : {}),
       ...(stock.extra && stock.extra > 0 ? { rosskoExtra: stock.extra } : {}),
+      ...(isPartnerWarehouse ? { rosskoPartnerWarehouse: true } : {}),
       link: portalLink(requestedArticle),
       ...(isAnalog ? { isAnalog: true } : {}),
     } satisfies NormalizedSearchResult;

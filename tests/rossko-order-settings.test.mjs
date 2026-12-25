@@ -157,13 +157,14 @@ test("Rossko parses and renders multiplicity, stock type and extra flags", () =>
     <guid>g1</guid><brand>MANN</brand><partnumber>W712</partnumber><name>Фильтр</name>
     <stocks>
       <stock><id>s1</id><price>450</price><count>10</count><multiplicity>2</multiplicity><type>0</type><extra>1</extra><delivery>1</delivery><description>Самара</description></stock>
-      <stock><id>s2</id><price>470</price><count>5</count><multiplicity>1</multiplicity><type>1</type><extra>0</extra><delivery>3</delivery><description>Партнёрский</description></stock>
+      <stock><id>s2</id><price>470</price><count>5</count><multiplicity>1</multiplicity><type>0</type><extra>0</extra><delivery>3</delivery><description>Партнерский склад</description></stock>
     </stocks>
   </Part></PartsList></SearchResult></Envelope>`;
   const [own, partner] = normalizeRosskoApiSearchResults(parseRosskoSearchParts(xml), "W712");
   assert.equal(own.rosskoMultiplicity, 2);
   assert.equal(own.rosskoStockType, 0);
   assert.equal(own.rosskoExtra, 1);
+  assert.equal(own.rosskoPartnerWarehouse, undefined);
   assert.equal(own.deliveryDateApproximate, false);
   assert.match(renderDeliveryWarehouse(own), /warehouse-code--green/);
   assert.doesNotMatch(renderDeliveryWarehouse(own), /Свой склад/);
@@ -171,10 +172,11 @@ test("Rossko parses and renders multiplicity, stock type and extra flags", () =>
   assert.match(renderOfferMultiplicityBadge(own), /×2/);
 
   assert.equal(partner.rosskoMultiplicity, undefined);
-  assert.equal(partner.rosskoStockType, 1);
+  assert.equal(partner.rosskoStockType, 0);
   assert.equal(partner.rosskoExtra, undefined);
+  assert.equal(partner.rosskoPartnerWarehouse, true);
   assert.equal(partner.deliveryDateApproximate, true);
-  assert.doesNotMatch(renderDeliveryWarehouse(partner), /warehouse-code--green|Партнёр \(1\)/);
+  assert.doesNotMatch(renderDeliveryWarehouse(partner), /warehouse-code--green/);
   assert.doesNotMatch(renderDeliveryWarehouse(partner), /Доп\./);
   assert.equal(renderOfferMultiplicityBadge(partner), "");
 });

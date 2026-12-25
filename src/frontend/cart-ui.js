@@ -1,7 +1,7 @@
 import { escapeHtml, formatArticle, formatBrand, formatPrice } from "./result-formatting.js";
 import { googleImageSearchUrl } from "./product-row-actions.js";
 import { formatDeliveryDate } from "./supplier-search-summary.js";
-import { hasOfferDeliveryWarning } from "./order-notices.js";
+import { hasOfferDeliveryWarning, isRosskoPartnerOffer } from "./order-notices.js";
 import { supplierNames, orderReceiptCard, partKomReceiptNode, forumAutoReceiptNode, supplierOrderReceiptNode } from "./order-receipts.js";
 import { setupCartTabs } from "./cart-tabs-ui.js?v=cart-actions-1";
 import { createCartToast } from "./cart-toast.js";
@@ -920,7 +920,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
               return `<tr${warnings.length ? ' class="offer-row--has-warning"' : ""}><td class="cart-item-part"><span>${escapeHtml(formatBrand(result.brand))}</span>
               <span class="cart-item-article">${escapeHtml(formatArticle(result.article))}</span></td><td class="cart-item-name"><div class="result-title-stack"><span>${escapeHtml(result.title)}</span>${renderWarningBadgeHtml(warnings)}</div>
               <span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span>
-              <span class="cart-item-warehouse"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result) ? "delivery-date--warning" : ""}"${result.supplier === "rossko" && result.rosskoStockType === 1 ? ' title="Партнёрский склад Росско. Неточные сроки поставки"' : ""}>${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span></span></td>
+              <span class="cart-item-warehouse"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result) ? "delivery-date--warning" : ""}"${isRosskoPartnerOffer(result) ? ' title="Партнёрский склад Росско. Неточные сроки поставки"' : ""}>${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span></span></td>
               <td class="cart-item-quantity" data-label="Кол-во">${quantity}</td><td class="cart-item-price" data-label="Цена, ₽">${renderPrices(result)}</td>
               <td class="cart-item-sum" data-label="Стоимость, ₽">${renderPrices(result, quantity)}</td></tr>`;
             }).join("")}

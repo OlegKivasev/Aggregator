@@ -56,12 +56,11 @@ export const renderWarehouse = (result) => {
   const tooltip = ` data-tooltip="${escapeHtml(tooltipText)}" tabindex="0"`;
 
   if (result.supplier === "rossko") {
-    const isOwn = result.rosskoStockType === 0;
-    const rosskoTip = isOwn
-      ? `${tooltipText} — собственный склад Росско`
-      : result.rosskoStockType === 1
-        ? `${tooltipText} — партнёрский склад Росско`
-        : tooltipText;
+    const isPartner = result.rosskoPartnerWarehouse === true || /партн[её]р/i.test(warehouse);
+    const isOwn = !isPartner;
+    const rosskoTip = isPartner
+      ? `${tooltipText} — партнёрский склад Росско. Неточные сроки поставки`
+      : `${tooltipText} — собственный склад Росско`;
     return `<span class="warehouse-code${isOwn ? " warehouse-code--green" : ""}" data-tooltip="${escapeHtml(rosskoTip)}" tabindex="0">${escapeHtml(warehouse)}</span>`;
   }
 

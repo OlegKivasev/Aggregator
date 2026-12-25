@@ -55,6 +55,7 @@ export interface NormalizedSearchResult {
   rosskoMultiplicity?: number | null;
   rosskoStockType?: number | null;
   rosskoExtra?: number | null;
+  rosskoPartnerWarehouse?: boolean;
   partKomSuccessPercent?: number | null;
   partKomRefusalPercent?: number | null;
   partKomBadProvider?: boolean;

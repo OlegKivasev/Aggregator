@@ -12,8 +12,14 @@ export function hasSupplierWeekendDelivery(supplier, valueFrom, valueTo = null) 
   return [0, 6].includes(lastWeekday) && to - from <= maximumSpan;
 }
 
+export function isRosskoPartnerOffer(result) {
+  if (!result || result.supplier !== "rossko") return false;
+  if (result.rosskoPartnerWarehouse === true) return true;
+  return typeof result.warehouse === "string" && /партн[её]р/i.test(result.warehouse);
+}
+
 export function hasOfferDeliveryWarning(supplier, valueFrom, valueTo = null, now = Date.now(), options = null) {
-  if (supplier === "rossko" && options?.rosskoStockType === 1) return true;
+  if (supplier === "rossko" && isRosskoPartnerOffer(options)) return true;
   if (hasSupplierWeekendDelivery(supplier, valueFrom, valueTo)) return true;
   if (supplier !== "part-kom") return false;
   const from = deliveryCalendarDay(valueFrom);
