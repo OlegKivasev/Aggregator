@@ -340,13 +340,21 @@ export function documentResult(value: unknown) {
     "needsModeChoice", "shopCount", "orderCount", "totalCount", "baseReceiptId", "baseReceiptTitle",
     "priceDocId", "priceDoc", "cells",
     "paymentDoc", "accountBalanceText", "accountBalance", "partyBalanceText", "partyBalance",
-    "file",
+    "file", "fileId",
   ]);
   const operation = str(data.operation, 25, true);
   const base = { view: "documents" as const, operation };
   if (data.error) return { ...base, error: str(data.error, 1500, true) };
   if (operation === "receiptFiles") {
     return { ...base, documentId: parseUuid(data.documentId), items: entries(data.items ?? [], 200).map(parseReceiptFileEntry) };
+  }
+  if (operation === "receiptFileUpload") {
+    return {
+      ...base,
+      documentId: parseUuid(data.documentId),
+      fileId: parseUuid(data.fileId),
+      items: entries(data.items ?? [], 200).map(parseReceiptFileEntry),
+    };
   }
   if (operation === "receiptFileDownload") {
     const f = objectFields(data.file, ["id", "name", "extension", "fileName", "size", "dataBase64"]);

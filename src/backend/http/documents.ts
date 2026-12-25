@@ -259,6 +259,88 @@ export async function serveReceiptFileDownload(
   service: NomenclatureService,
   readUser?: () => AuthenticatedUser | null | undefined,
 ): Promise<boolean> {
+  const uploadMatch = /^\/api\/purchasing\/receipts\/([^/]+)\/files$/.exec(url.pathname);
+  if (uploadMatch) {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    response.once("close", stop);
+    try {
+      if (request.method !== "POST") {
+        serveJson(response, 405, { message: "Метод не поддерживается." });
+        return true;
+      }
+      if (request.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется JSON.");
+      }
+      const checkUser = () => {
+        const user = readUser?.();
+        if (readUser && (!user || (!user.isAdmin && !user.permissions.includes("purchasing")))) {
+          throw new RequestBodyError(403, "Нет права на загрузку файлов в приходную накладную.");
+        }
+        if (user && !user.oneCUser) {
+          throw new RequestBodyError(403, "Назначьте пользователя 1С в настройках.");
+        }
+        return user;
+      };
+      const user = checkUser();
+      const documentId = parseUuid(decodeURIComponent(uploadMatch[1]));
+      const body = await readJsonBody(request, 15 * 1024 * 1024) as Record<string, unknown>;
+      const fileName = typeof body?.fileName === "string" ? body.fileName.trim() : "";
+      const description = typeof body?.description === "string" ? body.description.trim().slice(0, 500) : "";
+      const rawBase64 = typeof body?.dataBase64 === "string" ? body.dataBase64.replace(/\s+/g, "") : "";
+      if (!fileName || fileName.length > 260 || /[\0-\x1f]/.test(fileName)) {
+        throw new RequestBodyError(400, "Некорректное имя файла.");
+      }
+      if (!rawBase64 || rawBase64.length > 14_500_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(rawBase64)) {
+        throw new RequestBodyError(400, "Некорректное содержимое файла.");
+      }
+      const decodedSize = Buffer.from(rawBase64, "base64").length;
+      if (decodedSize === 0) {
+        throw new RequestBodyError(400, "Файл пустой.");
+      }
+      if (decodedSize > 10 * 1024 * 1024) {
+        throw new RequestBodyError(413, "Файл превышает 10 МБ.");
+      }
+      const result = await service.loadOrderEdit({
+        action: "documents",
+        operation: "receiptFileUpload",
+        documentId,
+        fileName,
+        description,
+        dataBase64: rawBase64,
+        actionId: randomUUID(),
+        userId: user?.oneCUser?.id ?? "",
+        userName: user?.oneCUser?.name ?? "",
+      }, controller.signal);
+      if (response.destroyed) return true;
+      checkUser();
+      if (result.view !== "documents" || result.operation !== "receiptFileUpload") {
+        throw new RequestBodyError(503, "Получен некорректный ответ от 1С.");
+      }
+      if ("error" in result && result.error) {
+        serveJson(response, 409, { message: result.error });
+        return true;
+      }
+      serveJson(response, 200, {
+        documentId: "documentId" in result ? result.documentId : documentId,
+        fileId: "fileId" in result ? result.fileId : "",
+        items: "items" in result ? result.items : [],
+      });
+      return true;
+    } catch (error) {
+      if (!response.destroyed) {
+        if (error instanceof RequestBodyError || error instanceof NomenclatureError) {
+          serveJson(response, error.statusCode, { message: error.message });
+        } else {
+          serveJson(response, 503, { message: "Не удалось загрузить файл в 1С. Попробуйте ещё раз." });
+        }
+      }
+      return true;
+    } finally {
+      response.off("close", stop);
+    }
+  }
+
   const match = /^\/api\/purchasing\/receipts\/([^/]+)\/files\/([^/]+)$/.exec(url.pathname);
   if (!match) return false;
   const controller = new AbortController();

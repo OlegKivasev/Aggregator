@@ -4844,10 +4844,92 @@ export function bootstrapReceipts(section) {
         }
       };
 
+      const UPLOAD_ICON = ["M8 10.5V3", "M5.2 5.6 8 2.8l2.8 2.8", "M3 12.8h10"];
+      const fileUploadInput = document.createElement("input");
+      fileUploadInput.type = "file";
+      fileUploadInput.multiple = true;
+      fileUploadInput.accept = ".pdf,.png,.jpg,.jpeg,.webp,.gif,.tif,.tiff,.bmp,.doc,.docx,.xls,.xlsx,.txt,.csv,.xml";
+      fileUploadInput.hidden = true;
+
+      let uploadingFiles = false;
+      const readFileAsBase64 = (file) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = typeof reader.result === "string" ? reader.result : "";
+          const commaIdx = result.indexOf(",");
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error(`Не удалось прочитать файл «${file.name}».`));
+        reader.readAsDataURL(file);
+      });
+
+      const uploadReceiptFiles = async (rawFiles) => {
+        const selected = Array.from(rawFiles || []).filter(Boolean);
+        if (!selected.length || !saved.documentId || uploadingFiles) return;
+        uploadingFiles = true;
+        uploadFileBtn.disabled = true;
+        let uploadedCount = 0;
+        let lastUploadedName = "";
+        try {
+          for (let i = 0; i < selected.length; i += 1) {
+            const file = selected[i];
+            if (file.size === 0) {
+              throw new Error(`Файл «${file.name}» пустой.`);
+            }
+            if (file.size > 10 * 1024 * 1024) {
+              throw new Error(`Файл «${file.name}» превышает 10 МБ.`);
+            }
+            const progress = selected.length > 1 ? ` (${i + 1} из ${selected.length})` : "";
+            setFilesBanner(`Загрузка файла «${file.name}»${progress}…`, "loading");
+            const dataBase64 = await readFileAsBase64(file);
+            const res = await fetch(`/api/purchasing/receipts/${encodeURIComponent(saved.documentId)}/files`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fileName: file.name, dataBase64 }),
+              signal: AbortSignal.timeout(90_000),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+              throw new Error(data?.message || `Не удалось загрузить файл «${file.name}».`);
+            }
+            filesList = Array.isArray(data?.items) ? data.items : filesList;
+            filesLoaded = true;
+            if (data?.fileId) selectedFileId = data.fileId;
+            uploadedCount += 1;
+            lastUploadedName = file.name;
+            renderFilesTable();
+          }
+          setFilesBanner(
+            uploadedCount === 1
+              ? `Файл «${lastUploadedName}» прикреплён к накладной.`
+              : `Прикреплено файлов: ${uploadedCount}.`,
+            "success",
+          );
+        } catch (err) {
+          setFilesBanner(err?.message || "Не удалось загрузить файл.", "error");
+        } finally {
+          uploadingFiles = false;
+          uploadFileBtn.disabled = false;
+          fileUploadInput.value = "";
+        }
+      };
+
+      fileUploadInput.addEventListener("change", () => {
+        if (fileUploadInput.files?.length) void uploadReceiptFiles(fileUploadInput.files);
+      });
+
+      const uploadFileBtn = createTableActionButton({
+        label: "Загрузить файл",
+        icon: UPLOAD_ICON,
+        variant: "primary",
+        title: "Прикрепить отсканированный документ или файл (до 10 МБ)",
+        onClick: () => { fileUploadInput.click(); },
+      });
+
       const openFileBtn = createTableActionButton({
         label: "Открыть",
         icon: ICONS.openDoc,
-        variant: "primary",
+        variant: "outline",
         title: "Открыть выбранный файл (Enter)",
         onClick: () => {
           const chosen = visibleFiles.find((f) => f.id === selectedFileId) || visibleFiles[0];
@@ -4883,14 +4965,26 @@ export function bootstrapReceipts(section) {
         onRefresh: () => void loadReceiptFiles(true),
       });
       const filesToolbar = createTableToolbar({
-        left: [openFileBtn, downloadFileBtn],
+        left: [uploadFileBtn, openFileBtn, downloadFileBtn],
         right: [filesSearchCtrl.el, filesMoreBtn],
         className: "dg-receipt-files-toolbar",
       });
 
       const filesScroll = node("div", undefined, "dg-scroll dg-doc-scroll dg-receipt-files-scroll");
       const filesTableHost = node("div", undefined, "dg-receipt-files-table-host");
-      filesScroll.append(filesTableHost);
+      filesScroll.append(filesTableHost, fileUploadInput);
+      filesScroll.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        filesScroll.classList.add("is-dragover");
+      });
+      filesScroll.addEventListener("dragleave", () => {
+        filesScroll.classList.remove("is-dragover");
+      });
+      filesScroll.addEventListener("drop", (e) => {
+        e.preventDefault();
+        filesScroll.classList.remove("is-dragover");
+        if (e.dataTransfer?.files?.length) void uploadReceiptFiles(e.dataTransfer.files);
+      });
 
       const filesFooter = node("footer", undefined, "dg-footer");
       const filesFooterLeft = node("div", undefined, "dg-footer__left");
