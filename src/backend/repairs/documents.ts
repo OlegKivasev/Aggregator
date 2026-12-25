@@ -151,7 +151,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
   }
   if (purchasing && operation === "get") return { operation, documentId: parseUuid(fields("documentId").documentId) };
   if (purchasing && operation === "receiptFiles") return { operation, documentId: parseUuid(fields("documentId").documentId) };
-  if (purchasing && operation === "receiptFileDownload") {
+  if (purchasing && (operation === "receiptFileDownload" || operation === "receiptFileDelete")) {
     const d = fields("documentId", "fileId");
     return { operation, documentId: parseUuid(d.documentId), fileId: parseUuid(d.fileId) };
   }
@@ -345,7 +345,7 @@ export function documentResult(value: unknown) {
   const operation = str(data.operation, 25, true);
   const base = { view: "documents" as const, operation };
   if (data.error) return { ...base, error: str(data.error, 1500, true) };
-  if (operation === "receiptFiles") {
+  if (operation === "receiptFiles" || operation === "receiptFileDelete") {
     return { ...base, documentId: parseUuid(data.documentId), items: entries(data.items ?? [], 200).map(parseReceiptFileEntry) };
   }
   if (operation === "receiptFileUpload") {

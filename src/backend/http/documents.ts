@@ -48,7 +48,7 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
           : status && user.permissions.includes("repairs") && user.canChangeRepairStatus))) {
         throw new RequestBodyError(403, "Нет права на эту операцию.");
       }
-      if (user && (status || job.operation === "save" || job.operation === "create" || job.operation === "batchAction" || job.operation === "relatedAction" || job.operation === "priceSave" || job.operation === "paymentSave") && !user.oneCUser)
+      if (user && (status || job.operation === "save" || job.operation === "create" || job.operation === "batchAction" || job.operation === "relatedAction" || job.operation === "priceSave" || job.operation === "paymentSave" || job.operation === "receiptFileDelete") && !user.oneCUser)
         throw new RequestBodyError(403, "Назначьте пользователя 1С в настройках.");
       return user;
     };

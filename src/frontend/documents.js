@@ -4768,6 +4768,7 @@ export function bootstrapReceipts(section) {
     let filesPane = null;
     let filesKbNav = null;
     let filesAbort = null;
+    let checkHasReceiptFiles = async () => false;
 
     if (saved.documentId) {
       let filesList = Array.isArray(model.files) ? [...model.files] : [];
@@ -5261,7 +5262,50 @@ export function bootstrapReceipts(section) {
 
       const filesSection = node("div", undefined, "dg-doc-section dg-receipt-files-section");
       filesSection.append(filesHead, filesToolbar.el, filesScroll);
-      filesPane.append(filesBanner, filesSection, filesFooter);
+      const filesCtxMenu = createContextMenu();
+      filesPane.append(filesBanner, filesSection, filesFooter, filesCtxMenu.el);
+      document.addEventListener("pointerdown", (e) => {
+        if (filesCtxMenu.isOpen() && !filesCtxMenu.el.contains(e.target)) filesCtxMenu.close();
+      }, true);
+
+      const markFileForDeletion = async (file) => {
+        if (!file || !saved.documentId) return;
+        const confirmed = await dgConfirmDialog({
+          title: "Пометка на удаление",
+          text: `Пометить файл «${file.fileName || file.name}» на удаление?`,
+          confirmLabel: "Пометить на удаление",
+          cancelLabel: "Отмена",
+          danger: true,
+        });
+        if (!confirmed) return;
+        setFilesBanner(`Помечаем файл «${file.fileName || file.name}» на удаление…`, "loading");
+        try {
+          const res = await api(true, {
+            operation: "receiptFileDelete",
+            documentId: saved.documentId,
+            fileId: file.id,
+          });
+          filesList = Array.isArray(res?.items) ? res.items : filesList.filter((f) => f.id !== file.id);
+          filesLoaded = true;
+          renderFilesTable();
+          setFilesBanner(`Файл «${file.fileName || file.name}» помечен на удаление.`, "success");
+        } catch (err) {
+          setFilesBanner(err?.message || "Не удалось пометить файл на удаление.", "error");
+        }
+      };
+
+      checkHasReceiptFiles = async () => {
+        if (filesLoaded) return filesList.length > 0;
+        try {
+          const res = await api(true, { operation: "receiptFiles", documentId: saved.documentId });
+          filesList = Array.isArray(res?.items) ? res.items : [];
+          filesLoaded = true;
+          sectionTabs.tabs.get("files")?.setLabel(filesTabLabel());
+          return filesList.length > 0;
+        } catch {
+          return true;
+        }
+      };
 
       const syncFilesSelection = () => {
         const hasSel = visibleFiles.some((f) => f.id === selectedFileId);
@@ -5416,6 +5460,37 @@ export function bootstrapReceipts(section) {
             const file = visibleFiles.find((f) => f.id === tr.dataset.fileId);
             if (file) openFileRecord(file, false);
           });
+          grid.tbody.addEventListener("contextmenu", (e) => {
+            const tr = e.target.closest("tr[data-file-id]");
+            if (!tr) return;
+            const file = visibleFiles.find((f) => f.id === tr.dataset.fileId);
+            if (!file) return;
+            e.preventDefault();
+            e.stopPropagation();
+            selectedFileId = file.id;
+            syncFilesSelection();
+            filesCtxMenu.open(e, [
+              {
+                label: "Открыть",
+                icon: ICONS.openDoc,
+                disabled: Boolean(file.encrypted),
+                run: () => openFileRecord(file, false),
+              },
+              {
+                label: "Скачать",
+                icon: DOWNLOAD_ICON,
+                disabled: Boolean(file.encrypted),
+                run: () => openFileRecord(file, true),
+              },
+              { divider: true },
+              {
+                label: "Пометить на удаление",
+                icon: ICONS.trash,
+                danger: true,
+                run: () => void markFileForDeletion(file),
+              },
+            ]);
+          });
         }
 
         filesTableHost.replaceChildren(grid.tableEl);
@@ -5553,6 +5628,18 @@ export function bootstrapReceipts(section) {
           message.textContent = batErr;
           message.dataset.tone = "error";
           return;
+        }
+      }
+      if (action !== "Записать") {
+        const hasFiles = await checkHasReceiptFiles();
+        if (!hasFiles) {
+          const scanned = await dgConfirmDialog({
+            title: "Подтверждение сканирования",
+            text: "Бумажный вариант приходной накладной отсканирован?",
+            confirmLabel: "Отсканирован",
+            cancelLabel: "Не отсканирован",
+          });
+          if (!scanned) return;
         }
       }
       form.inert = true;
