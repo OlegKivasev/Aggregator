@@ -636,6 +636,9 @@ export function createSupplierOrderTab({
       model.performerName = name || "";
       syncPerformerField();
       markDirty();
+      if (id && document.activeElement === performerCombo.input) {
+        performerCombo.input.blur();
+      }
     },
     onClear: () => {
       model.performerId = "";
@@ -2002,7 +2005,20 @@ export function createSupplierOrderTab({
       syncClipboardBtn();
       if (!scanner && model.editable) {
         scanner = createHidBarcodeScanner({
-          isActive: () => form.isConnected && tabMode === "work",
+          isActive: () => form.isConnected && tabMode === "work" && model.editable,
+          searchInput: () => quickPicker.input,
+          isScannableInput: (el) => form.contains(el) && (el === quickPicker.input || el.classList?.contains("dg-cell-input")),
+          canScanWhenDialogOpen: () => false,
+          onCancelInput: (el, prevVal) => {
+            el.value = prevVal;
+            if (el === quickPicker.input) {
+              const choices = quickPicker.wrap.querySelector(".doc-choices");
+              if (choices) choices.hidden = true;
+              return;
+            }
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.blur();
+          },
           onScan: (code) => void handleBarcodeScan(code),
         });
       }
