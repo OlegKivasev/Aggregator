@@ -329,6 +329,11 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
   root.dataset.paymentKind = kind;
   root.hidden = true;
 
+  const payRowCtx = createContextMenu();
+  document.addEventListener("pointerdown", (e) => {
+    if (payRowCtx.isOpen() && !payRowCtx.el.contains(e.target)) payRowCtx.close();
+  }, { capture: true, signal: controller.signal });
+
   const isEditable = () => Boolean(model.editable && !model.deletionMark && !saving);
 
   const closeActiveCell = (commit = true) => {
@@ -559,6 +564,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
 
   const render = () => {
     closeActiveCell(false);
+    payRowCtx.close();
     cleanupPickers();
     const canEdit = isEditable();
     const isCash = model.kind === "cashReceipt";
@@ -1023,12 +1029,6 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       className: "dg-ro-panel-toolbar",
     });
 
-    const payRowCtx = createContextMenu();
-    form.append(payRowCtx.el);
-    document.addEventListener("pointerdown", (e) => {
-      if (payRowCtx.isOpen() && !payRowCtx.el.contains(e.target)) payRowCtx.close();
-    }, true);
-
     const paintBreakdownTable = () => {
       closeActiveCell(false);
       const table = node("table", undefined, "dg-table dg-table--editor dg-pay-table");
@@ -1312,7 +1312,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     const fRight = node("div", undefined, "dg-footer__right");
     fRight.append(footerTotalEl);
     footer.append(fLeft, fRight);
-    frag.append(footer);
+    frag.append(footer, payRowCtx.el);
 
     root.replaceChildren(frag);
     applyDocumentLockState(root, Boolean(lockSession?.hasOthers));
@@ -1332,9 +1332,10 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     get subtitle() { return computeTabSubtitle(model); },
     get hasDraft() { return dirty; },
     show() { root.hidden = false; },
-    hide() { closeActiveCell(true); root.hidden = true; },
+    hide() { closeActiveCell(true); payRowCtx.close(); root.hidden = true; },
     destroy() {
       closeActiveCell(false);
+      payRowCtx.close();
       cleanupPickers();
       controller.abort();
       lockSession?.release();

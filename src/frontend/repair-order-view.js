@@ -1,5 +1,5 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-5";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-6";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
