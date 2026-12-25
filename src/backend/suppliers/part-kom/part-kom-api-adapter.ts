@@ -31,6 +31,13 @@ interface PartKomOffer {
   guaranteedDays?: unknown;
   flagReturnImpossible?: unknown;
   detailGroup?: unknown;
+  minQuantity?: unknown;
+  statSuccessPercent?: unknown;
+  statRefusalPercent?: unknown;
+  isBadProvider?: unknown;
+  isFastProvider?: unknown;
+  reliableBrand?: unknown;
+  warrantyId?: unknown;
 }
 
 interface PartKomArticleBrand {
@@ -76,6 +83,27 @@ function parsePartKomQuantity(value: unknown): number | null {
 
 function isPartKomReturnImpossible(value: unknown): boolean {
   return value === true || value === 1 || value === "1";
+}
+
+function isPartKomFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+
+function parsePartKomPercent(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "string" ? Number(value.replace(/\s+/g, "").replace(",", ".")) : Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) return null;
+  return Math.round(parsed);
+}
+
+function hasPartKomWarranty(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === "number") return Number.isFinite(value) && value > 0;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return Boolean(trimmed) && trimmed !== "0" && trimmed.toLowerCase() !== "false";
+  }
+  return false;
 }
 
 function parseApiDate(value: unknown): string | null {
@@ -220,6 +248,10 @@ function normalizePartKomOffer(offer: PartKomOffer, isAnalog: boolean, receivedA
     ? guaranteedDate
     : null;
   const makerId = typeof offer.makerId === "string" || typeof offer.makerId === "number" ? String(offer.makerId) : "";
+  const successPercent = parsePartKomPercent(offer.statSuccessPercent);
+  const refusalPercent = parsePartKomPercent(offer.statRefusalPercent);
+  const minQtyRaw = parsePartKomQuantity(offer.minQuantity);
+  const minOrderQty = minQtyRaw !== null && Number.isInteger(minQtyRaw) && minQtyRaw > 1 ? minQtyRaw : null;
   const result: NormalizedSearchResult = {
     supplier: "part-kom",
     brand,
@@ -232,6 +264,13 @@ function normalizePartKomOffer(offer: PartKomOffer, isAnalog: boolean, receivedA
     deliveryDateTo,
     deliveryDateApproximate: !reportedExpectedDate,
     ...(isPartKomReturnImpossible(offer.flagReturnImpossible) ? { isReturnable: false } : {}),
+    ...(successPercent !== null ? { partKomSuccessPercent: successPercent } : {}),
+    ...(refusalPercent !== null ? { partKomRefusalPercent: refusalPercent } : {}),
+    ...(isPartKomFlag(offer.isBadProvider) ? { partKomBadProvider: true } : {}),
+    ...(isPartKomFlag(offer.isFastProvider) ? { partKomFastProvider: true } : {}),
+    ...(isPartKomFlag(offer.reliableBrand) ? { partKomReliableBrand: true } : {}),
+    ...(minOrderQty !== null ? { partKomMinOrderQty: minOrderQty } : {}),
+    ...(hasPartKomWarranty(offer.warrantyId) ? { partKomWarranty: true } : {}),
     link: new URL(`/new/#/search/0/0/0/${encodeURIComponent(article.replace(/\//g, ""))}/${encodeURIComponent(makerId)}`, partKomSiteBaseUrl).toString(),
     ...(isAnalog ? { isAnalog: true } : {}),
   };

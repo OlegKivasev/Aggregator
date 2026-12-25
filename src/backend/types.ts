@@ -55,6 +55,13 @@ export interface NormalizedSearchResult {
   rosskoMultiplicity?: number | null;
   rosskoStockType?: number | null;
   rosskoExtra?: number | null;
+  partKomSuccessPercent?: number | null;
+  partKomRefusalPercent?: number | null;
+  partKomBadProvider?: boolean;
+  partKomFastProvider?: boolean;
+  partKomReliableBrand?: boolean;
+  partKomMinOrderQty?: number | null;
+  partKomWarranty?: boolean;
   link: string;
   isAnalog?: boolean;
 }

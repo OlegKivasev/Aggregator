@@ -29,6 +29,7 @@ import {
   parseRosskoXml,
 } from "../src/backend/suppliers/rossko/rossko-api-adapter.ts";
 import { parseMotorDetalQuantity } from "../src/backend/suppliers/motordetal/motordetal-api-adapter.ts";
+import { renderDeliveryWarehouse, renderOfferMultiplicityBadge } from "../src/frontend/result-formatting.js";
 import {
   createMladovSearchFailure,
   encodeWindows1251,
@@ -1476,4 +1477,69 @@ test("server entrypoint smoke test", async () => {
   }
 
   assert.equal(stderr, "");
+});
+
+test("PartKOM parses and renders stats, provider flags, reliable brand, warranty and minQuantity", () => {
+  const [rich, plain] = parsePartKomApiResults([
+    {
+      number: "333114",
+      maker: "KYB",
+      makerId: 346351,
+      providerId: 10802,
+      description: "Амортизатор",
+      price: 4200,
+      quantity: 8,
+      placement: "Москва",
+      expectedDate: "2026-12-28 12:00:00",
+      minQuantity: 2,
+      statSuccessPercent: 94,
+      statRefusalPercent: 6,
+      isBadProvider: 1,
+      isFastProvider: 1,
+      reliableBrand: 1,
+      warrantyId: 12,
+    },
+    {
+      number: "333114",
+      maker: "KYB",
+      makerId: 346351,
+      providerId: 10803,
+      description: "Амортизатор",
+      price: 4300,
+      quantity: 4,
+      placement: "Самара",
+      expectedDate: "2026-12-28 12:00:00",
+      minQuantity: 1,
+      statRefusalPercent: 0,
+      isBadProvider: 0,
+      isFastProvider: 0,
+      reliableBrand: 0,
+      warrantyId: 0,
+    },
+  ], "333114");
+
+  assert.equal(rich.partKomSuccessPercent, 94);
+  assert.equal(rich.partKomRefusalPercent, 6);
+  assert.equal(rich.partKomBadProvider, true);
+  assert.equal(rich.partKomFastProvider, true);
+  assert.equal(rich.partKomReliableBrand, true);
+  assert.equal(rich.partKomMinOrderQty, 2);
+  assert.equal(rich.partKomWarranty, true);
+
+  const deliveryHtml = renderDeliveryWarehouse(rich);
+  assert.match(deliveryHtml, /autopiter-badge--reliable/);
+  assert.match(deliveryHtml, /⚡ Быстрый/);
+  assert.match(deliveryHtml, /Риск срока/);
+  assert.match(deliveryHtml, />94%</);
+  assert.match(deliveryHtml, /Отказ 6%/);
+  assert.match(deliveryHtml, /Гарантия/);
+  assert.match(renderOfferMultiplicityBadge(rich), /×2/);
+
+  assert.equal(plain.partKomMinOrderQty, undefined);
+  assert.equal(plain.partKomBadProvider, undefined);
+  assert.equal(plain.partKomFastProvider, undefined);
+  assert.equal(plain.partKomReliableBrand, undefined);
+  assert.equal(plain.partKomWarranty, undefined);
+  assert.equal(renderOfferMultiplicityBadge(plain), "");
+  assert.doesNotMatch(renderDeliveryWarehouse(plain), /autopiter-meta/);
 });

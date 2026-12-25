@@ -141,17 +141,77 @@ export const renderRosskoOfferBadges = (result) => {
   return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
 };
 
+export const renderPartKomOfferBadges = (result) => {
+  if (!result || result.supplier !== "part-kom") return "";
+  const badges = [];
+
+  if (result.partKomReliableBrand === true) {
+    badges.push(
+      `<span class="autopiter-badge autopiter-badge--reliable" data-tooltip="Надёжный бренд (стабильное присутствие на рынке)" title="Надёжный бренд (стабильное присутствие на рынке)" tabindex="0">${AUTOPITER_SHIELD_ICON}</span>`,
+    );
+  }
+
+  if (result.partKomFastProvider === true) {
+    badges.push(
+      '<span class="autopiter-badge autopiter-badge--dealer" data-tooltip="Быстрый поставщик ПартКом" title="Быстрый поставщик ПартКом" tabindex="0">⚡ Быстрый</span>',
+    );
+  }
+
+  if (result.partKomBadProvider === true) {
+    badges.push(
+      '<span class="autopiter-badge autopiter-badge--danger" data-tooltip="Поставщик не гарантирует поставку в указанный срок" title="Поставщик не гарантирует поставку в указанный срок" tabindex="0">Риск срока</span>',
+    );
+  }
+
+  if (Number.isInteger(result.partKomSuccessPercent) && result.partKomSuccessPercent >= 0 && result.partKomSuccessPercent <= 100) {
+    const pct = result.partKomSuccessPercent;
+    const tone = pct >= 90 ? "good" : pct >= 70 ? "warn" : "danger";
+    const tip = `Успешных заказов детали: ${pct}%`;
+    badges.push(
+      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${pct}%</span>`,
+    );
+  }
+
+  if (Number.isInteger(result.partKomRefusalPercent) && result.partKomRefusalPercent > 0 && result.partKomRefusalPercent <= 100) {
+    const pct = result.partKomRefusalPercent;
+    const tone = pct >= 15 ? "danger" : "warn";
+    const tip = `Процент отказов по детали: ${pct}%`;
+    badges.push(
+      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">Отказ ${pct}%</span>`,
+    );
+  }
+
+  if (result.partKomWarranty === true) {
+    badges.push(
+      '<span class="autopiter-badge autopiter-badge--status" data-tooltip="Есть гарантия производителя" title="Есть гарантия производителя" tabindex="0">Гарантия</span>',
+    );
+  }
+
+  return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
+};
+
 export const renderOfferMultiplicityBadge = (result) => {
-  if (!result || result.supplier !== "rossko") return "";
-  const mult = result.rosskoMultiplicity;
-  if (!Number.isInteger(mult) || mult <= 1) return "";
-  const tip = `Кратность заказа Росско: ${mult} шт.`;
-  return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
+  if (!result) return "";
+  if (result.supplier === "rossko") {
+    const mult = result.rosskoMultiplicity;
+    if (!Number.isInteger(mult) || mult <= 1) return "";
+    const tip = `Кратность заказа Росско: ${mult} шт.`;
+    return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
+  }
+  if (result.supplier === "part-kom") {
+    const mult = result.partKomMinOrderQty;
+    if (!Number.isInteger(mult) || mult <= 1) return "";
+    const tip = `Минимальная партия / кратность заказа ПартКом: ${mult} шт.`;
+    return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
+  }
+  return "";
 };
 
 export const renderDeliveryWarehouse = (result) => {
   const warehouse = renderWarehouse(result);
-  const supplierMeta = renderAutopiterOfferBadges(result) || renderRosskoOfferBadges(result);
+  const supplierMeta = renderAutopiterOfferBadges(result)
+    || renderRosskoOfferBadges(result)
+    || renderPartKomOfferBadges(result);
   if (warehouse === "-" && !supplierMeta) return "";
   return `${warehouse === "-" ? "" : `<span class="delivery-warehouse">${warehouse}</span>`}${supplierMeta}`;
 };
