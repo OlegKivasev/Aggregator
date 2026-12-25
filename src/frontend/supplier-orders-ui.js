@@ -1026,7 +1026,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
           ...data.header,
           editable: true,
           incomingNumber: "",
-          incomingDate: "",
+          incomingDate: localDay(0),
           comment: "",
           upd: false,
           supplierOrderId: singleOrder ? singleOrder.orderId : "",

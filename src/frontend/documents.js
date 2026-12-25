@@ -355,7 +355,6 @@ function headerFields(purchasing, model, { onCreateCustomer } = {}) {
     const parts = [
       model.warehouse || "Склад не выбран",
       model.organization || "Организация не выбрана",
-      model.incomingNumber ? `Вх. № ${model.incomingNumber}` : "",
     ].filter(Boolean);
     extraSummary.textContent = parts.join(" · ");
     extraToggleBtn?.classList.toggle("dg-required-empty", !model.warehouseId || !model.organizationId);
@@ -412,7 +411,13 @@ function headerFields(purchasing, model, { onCreateCustomer } = {}) {
     links.supplierOrderId.value = orderDisplay;
     grid.append(field("Заказ", orderPicker));
 
-    // Collapsible secondary fields (Склад, Организация, Вх. номер, Дата вх. документа) — auto-filled & hidden by default
+    const incNumInput = input("text", model.incomingNumber, v => { model.incomingNumber = v; });
+    incNumInput.placeholder = "Номер входящей накладной…";
+    const incDateInput = input("date", model.incomingDate, v => { model.incomingDate = v; });
+    grid.append(field("Входящий номер", incNumInput));
+    grid.append(field("Дата входящего документа", incDateInput));
+
+    // Collapsible secondary fields (Склад, Организация) — auto-filled & hidden by default
     const extraBar = node("div", undefined, "dg-doc-extra-bar");
     extraToggleBtn = node("button", "▸ Доп. реквизиты", "dg-doc-extra-toggle");
     extraToggleBtn.type = "button";
@@ -424,9 +429,6 @@ function headerFields(purchasing, model, { onCreateCustomer } = {}) {
     extraFields.hidden = true;
     addTo(extraFields, "warehouseId", "Склад", true, { onPicked: () => updateExtraSummary() });
     addTo(extraFields, "organizationId", "Организация", true, { onPicked: () => updateExtraSummary() });
-    const incNumInput = input("text", model.incomingNumber, v => { model.incomingNumber = v; updateExtraSummary(); });
-    extraFields.append(field("Входящий номер", incNumInput));
-    extraFields.append(field("Дата входящего документа", input("date", model.incomingDate, v => model.incomingDate = v)));
 
     const setExtraOpen = (open) => {
       extraFields.hidden = !open;
@@ -1887,17 +1889,20 @@ export function bootstrapReceipts(section) {
             discount: Number.isFinite(Number(r?.discount)) ? Number(r.discount) : 0,
           }))
         : [];
+      const nowIso = localDate();
       edit({
         document: {
           editable: true,
           incomingNumber: "",
-          incomingDate: "",
+          incomingDate: nowIso.slice(0, 10),
           comment: "",
           upd: false,
           supplierOrderId: "",
           customerOrderId: "",
           operationName: "Поступление от поставщика",
           ...draft,
+          date: nowIso,
+          incomingDate: draft?.incomingDate || nowIso.slice(0, 10),
           rows: normalizedRows,
         },
       });
@@ -3092,7 +3097,7 @@ export function bootstrapReceipts(section) {
       organizationId: receiptDefaults?.organizationId || "",
       organization: receiptDefaults?.organization || "",
       incomingNumber: "",
-      incomingDate: "",
+      incomingDate: localDate().slice(0, 10),
       upd: false,
       vat: false,
       vatIncluded: true,
