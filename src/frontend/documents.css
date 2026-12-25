@@ -10203,8 +10203,13 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
   background: var(--dg-primary-tint, rgba(22, 91, 73, 0.06));
 }
 
+.dg-confirm-dialog.dg-file-preview-dialog {
+  width: min(640px, calc(100vw - 24px));
+  max-width: none;
+}
+
 .dg-file-preview-dialog .dg-file-preview__box {
-  width: min(600px, calc(100vw - 32px));
+  width: 100%;
 }
 
 .dg-file-preview__stage {
