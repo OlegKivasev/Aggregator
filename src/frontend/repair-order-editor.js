@@ -18,6 +18,34 @@ const missingDash = "—";
 let performersPromise = null;
 let cachedPerformers = null;
 
+const RECENT_PERFORMERS_STORAGE_KEY = "aggregator_recent_performers_v1";
+const MAX_RECENT_PERFORMERS = 5;
+let recentPerformerIdsCache = null;
+
+function getRecentPerformerIds() {
+  if (Array.isArray(recentPerformerIdsCache)) return recentPerformerIdsCache;
+  try {
+    const raw = window.localStorage?.getItem(RECENT_PERFORMERS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    recentPerformerIdsCache = Array.isArray(parsed)
+      ? parsed.filter((id) => typeof id === "string" && id.trim()).slice(0, MAX_RECENT_PERFORMERS)
+      : [];
+  } catch {
+    recentPerformerIdsCache = [];
+  }
+  return recentPerformerIdsCache;
+}
+
+function rememberRecentPerformer(id) {
+  const cleanId = typeof id === "string" ? id.trim() : "";
+  if (!cleanId) return;
+  const next = [cleanId, ...getRecentPerformerIds().filter((item) => item !== cleanId)].slice(0, MAX_RECENT_PERFORMERS);
+  recentPerformerIdsCache = next;
+  try {
+    window.localStorage?.setItem(RECENT_PERFORMERS_STORAGE_KEY, JSON.stringify(next));
+  } catch { /* ignore quota / private mode */ }
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ICON_EDIT_PATHS = ["M11.6 2.6a1.7 1.7 0 0 1 2.4 2.4L6.4 12.6l-3.1.7.7-3.1 7.6-7.6Z", "M10.2 4 12.6 6.4"];
 const CLIPBOARD_STORAGE_KEY = "aggregator_order_clipboard_v1";
@@ -835,23 +863,38 @@ export function createOrderEditorController({
     const computeOptions = (rawQuery) => {
       const q = String(rawQuery ?? "").trim().toLocaleLowerCase("ru-RU");
       const words = q ? q.split(/\s+/).filter(Boolean) : [];
-      const opts = [];
       const defaultLabel = panelItemType === "goods" ? "Не распределён" : "Не указан";
-      if (!words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w))) {
-        opts.push({ id: "", name: defaultLabel, isDefault: true });
-      }
+      const defaultMatches = !words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w));
+      const defaultOpt = defaultMatches ? { id: "", name: defaultLabel, isDefault: true, isRecent: false, isLastUsed: false } : null;
+
+      const recentIds = getRecentPerformerIds();
+      const recentRank = new Map(recentIds.map((id, idx) => [id, idx]));
+      const recentOpts = [];
+      const otherOpts = [];
+
       for (const perf of performers) {
         const lower = perf.name.toLocaleLowerCase("ru-RU");
         if (!words.length || words.every((w) => lower.includes(w))) {
-          opts.push({ id: perf.id, name: perf.name, isDefault: false });
+          const rank = recentRank.get(perf.id);
+          if (rank !== undefined) {
+            recentOpts.push({ id: perf.id, name: perf.name, isDefault: false, isRecent: true, isLastUsed: rank === 0, rank });
+          } else {
+            otherOpts.push({ id: perf.id, name: perf.name, isDefault: false, isRecent: false, isLastUsed: false });
+          }
         }
       }
+      recentOpts.sort((a, b) => a.rank - b.rank);
+
+      const opts = [...recentOpts];
+      if (defaultOpt) opts.push(defaultOpt);
+      opts.push(...otherOpts);
       return opts;
     };
 
     const commitOption = (opt) => {
       currentId = opt.id;
       committedText = opt.isDefault ? "" : opt.name;
+      if (currentId) rememberRecentPerformer(currentId);
       input.value = committedText;
       open = false;
       activeIndex = -1;
@@ -869,6 +912,26 @@ export function createOrderEditorController({
       renderList();
     };
 
+    const buildOptionButton = (opt, idx) => {
+      const btn = el("button", undefined, "order-performer-combo__option");
+      btn.type = "button";
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(opt.id === currentId));
+      if (idx === activeIndex) btn.classList.add("is-active");
+      if (opt.id === currentId) btn.classList.add("is-selected");
+      if (opt.isDefault) btn.classList.add("is-default");
+      if (opt.isRecent) btn.classList.add("is-recent");
+      btn.append(el("span", opt.name, "order-performer-combo__name"));
+      if (opt.isLastUsed) {
+        btn.append(el("span", "Последний", "order-performer-combo__badge"));
+      } else if (opt.isRecent) {
+        btn.append(el("span", "Недавний", "order-performer-combo__badge is-muted"));
+      }
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
+      btn.addEventListener("click", () => commitOption(opt));
+      return btn;
+    };
+
     const renderList = () => {
       dropdown.hidden = !open;
       input.setAttribute("aria-expanded", String(open));
@@ -883,16 +946,7 @@ export function createOrderEditorController({
         frag.append(el("div", "Сотрудники не найдены", "order-composer__status"));
       } else {
         filtered.forEach((opt, idx) => {
-          const btn = el("button", opt.name, "order-performer-combo__option");
-          btn.type = "button";
-          btn.setAttribute("role", "option");
-          btn.setAttribute("aria-selected", String(opt.id === currentId));
-          if (idx === activeIndex) btn.classList.add("is-active");
-          if (opt.id === currentId) btn.classList.add("is-selected");
-          if (opt.isDefault) btn.classList.add("is-default");
-          btn.addEventListener("mousedown", (e) => e.preventDefault());
-          btn.addEventListener("click", () => commitOption(opt));
-          frag.append(btn);
+          frag.append(buildOptionButton(opt, idx));
         });
       }
       dropdown.replaceChildren(frag);
@@ -937,16 +991,7 @@ export function createOrderEditorController({
         frag.append(el("div", "Сотрудники не найдены", "order-composer__status"));
       } else {
         filtered.forEach((opt, idx) => {
-          const btn = el("button", opt.name, "order-performer-combo__option");
-          btn.type = "button";
-          btn.setAttribute("role", "option");
-          btn.setAttribute("aria-selected", String(opt.id === currentId));
-          if (idx === activeIndex) btn.classList.add("is-active");
-          if (opt.id === currentId) btn.classList.add("is-selected");
-          if (opt.isDefault) btn.classList.add("is-default");
-          btn.addEventListener("mousedown", (e) => e.preventDefault());
-          btn.addEventListener("click", () => commitOption(opt));
-          frag.append(btn);
+          frag.append(buildOptionButton(opt, idx));
         });
       }
       dropdown.hidden = false;
@@ -985,16 +1030,7 @@ export function createOrderEditorController({
         input.setAttribute("aria-expanded", "true");
         const frag = document.createDocumentFragment();
         filtered.forEach((opt, idx) => {
-          const btn = el("button", opt.name, "order-performer-combo__option");
-          btn.type = "button";
-          btn.setAttribute("role", "option");
-          btn.setAttribute("aria-selected", String(opt.id === currentId));
-          if (idx === activeIndex) btn.classList.add("is-active");
-          if (opt.id === currentId) btn.classList.add("is-selected");
-          if (opt.isDefault) btn.classList.add("is-default");
-          btn.addEventListener("mousedown", (e) => e.preventDefault());
-          btn.addEventListener("click", () => commitOption(opt));
-          frag.append(btn);
+          frag.append(buildOptionButton(opt, idx));
         });
         dropdown.replaceChildren(frag);
         dropdown.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });

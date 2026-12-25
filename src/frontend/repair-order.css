@@ -1034,7 +1034,10 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 
 .order-performer-combo__option {
   width: 100%;
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 7px 11px;
   border: 0;
   border-bottom: 1px solid #edf1f5;
@@ -1047,10 +1050,31 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .order-performer-combo__option:last-child { border-bottom: 0; }
+.order-performer-combo__option.is-recent { background: #f8fbff; }
 .order-performer-combo__option:hover,
 .order-performer-combo__option.is-active { background: #f2f6fb; }
 .order-performer-combo__option.is-selected { font-weight: 700; color: var(--order-brand); }
 .order-performer-combo__option.is-default { color: var(--order-muted); font-style: italic; }
+.order-performer-combo__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.order-performer-combo__badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--order-brand, #0b5ed7) 12%, #ffffff);
+  color: var(--order-brand, #0b5ed7);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.order-performer-combo__badge.is-muted {
+  background: #eef2f6;
+  color: var(--order-muted, #64748b);
+}
 
 /* Admin committed rows: checkboxes, edited/deleted states, bulk & paste bars */
 .order-header-select-all {
