@@ -18,7 +18,7 @@ import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-sto
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const incomingFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
-export const DEFAULT_STOCK_COLUMN_ORDER = ["name", "article", "barcode", "quantity", "incoming", "price", "salesCount", "purchaseRecommendation"];
+export const DEFAULT_STOCK_COLUMN_ORDER = ["name", "article", "barcode", "quantity", "incoming", "receiptsCount", "price", "salesCount", "purchaseRecommendation"];
 export const DEFAULT_STOCK_HIDDEN_COLUMNS = ["barcode"];
 
 // Keep three batches in the DOM. Measured spacers preserve access to earlier rows.
@@ -84,6 +84,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   });
   let selectionAnchor;
   let showPrice = false;
+  let showReceiptsCount = false;
   let showSalesCount = false;
   let showPurchaseRecommendation = false;
   let columnOrder = [...DEFAULT_STOCK_COLUMN_ORDER];
@@ -91,6 +92,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
   const isColumnVisible = (key) => {
     if (key === "name") return true;
     if (key === "price") return showPrice && !hiddenColumns.has("price");
+    if (key === "receiptsCount") return showReceiptsCount && !hiddenColumns.has("receiptsCount");
     if (key === "salesCount") return showSalesCount && !hiddenColumns.has("salesCount");
     if (key === "purchaseRecommendation") return showPurchaseRecommendation && !hiddenColumns.has("purchaseRecommendation");
     return !hiddenColumns.has(key);
@@ -486,6 +488,14 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
               fillIncomingCell(incoming, product);
               return incoming;
             }
+            if (key === "receiptsCount") {
+              const cell = document.createElement("td");
+              cell.dataset.receiptsCount = "";
+              cell.textContent = typeof product.receiptsCount === "number"
+                ? numberFormat.format(product.receiptsCount)
+                : "—";
+              return cell;
+            }
             if (key === "price") {
               const cell = document.createElement("td");
               cell.dataset.stockPrice = "";
@@ -593,8 +603,8 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
     },
   });
   return {
-    reset(price = false, query = "", salesCount = false, purchaseRecommendation = false, oilKeys = null) {
-      incomingPopover.close(); showPrice = price; showSalesCount = salesCount; showPurchaseRecommendation = purchaseRecommendation;
+    reset(price = false, query = "", salesCount = false, purchaseRecommendation = false, oilKeys = null, receiptsCount = false) {
+      incomingPopover.close(); showPrice = price; showReceiptsCount = receiptsCount; showSalesCount = salesCount; showPurchaseRecommendation = purchaseRecommendation;
       oilMatchedKeys = oilKeys && oilKeys.size > 0 ? oilKeys : null;
       const seen = new Set();
       preparedHighlightTerms = [];

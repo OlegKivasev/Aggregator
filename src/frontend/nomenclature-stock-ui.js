@@ -1,5 +1,5 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
-import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=row-sel-1";
+import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=row-sel-2";
 import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, isPcDesktopWorkspace, ICONS } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
@@ -52,6 +52,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   const ordered = readPeriod("ordered");
   const salesCount = readPeriod("sales-count");
   const salesCountHeading = document.querySelector("#nomenclature-sales-count-heading");
+  const receiptsCountHeading = document.querySelector("#nomenclature-receipts-count-heading");
   const salesCountError = document.querySelector("#nomenclature-sales-count-error");
   const purchaseRecommendationEnabled = document.querySelector("#nomenclature-purchase-recommendation-enabled");
   const purchaseRecommendationHeading = document.querySelector("#nomenclature-purchase-recommendation-heading");
@@ -186,6 +187,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     { id: "barcode", name: "Штрихкод" },
     { id: "quantity", name: "Остаток" },
     { id: "incoming", name: "К поступлению" },
+    { id: "receiptsCount", name: "Количество поступлений" },
     { id: "price", name: "Цена" },
     { id: "salesCount", name: "Количество продаж" },
     { id: "purchaseRecommendation", name: "К закупке" },
@@ -302,16 +304,27 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
               const cfg = renderer.getColumnConfig();
               const defMap = new Map(stockColumnDefs.map((d) => [d.id, d]));
               const items = cfg.order.map((id) => defMap.get(id)).filter(Boolean);
+              const initialCfg = renderer.getColumnConfig();
               openColumnOrderDialog({
                 title: "Настройка столбцов номенклатуры",
                 items,
                 defaultItems: stockColumnDefs,
-                hiddenIds: cfg.hiddenIds,
+                hiddenIds: initialCfg.hiddenIds,
                 defaultHiddenIds: DEFAULT_STOCK_HIDDEN_COLUMNS,
-                onApply: (nextItems, nextHiddenIds) => {
+                onPreview: (payload) => {
+                  if (!payload) return;
+                  renderer.setColumnConfig({
+                    order: Array.isArray(payload.order) ? payload.order : initialCfg.order,
+                    hiddenIds: Array.isArray(payload.hidden) ? payload.hidden : [],
+                  });
+                },
+                onCancel: () => {
+                  renderer.setColumnConfig(initialCfg);
+                },
+                onApply: (payload) => {
                   const nextCfg = {
-                    order: nextItems.map((it) => it.id),
-                    hiddenIds: Array.isArray(nextHiddenIds) ? nextHiddenIds : [],
+                    order: Array.isArray(payload?.order) ? payload.order : initialCfg.order,
+                    hiddenIds: Array.isArray(payload?.hidden) ? payload.hidden : [],
                   };
                   saveColumnConfig(nextCfg);
                   renderer.setColumnConfig(nextCfg);
@@ -517,6 +530,8 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
   const stop = () => { generation += 1; clearTimeout(timer); timer = undefined; clearTimeout(prefetchTimer); prefetchTimer = undefined; controller?.abort(); controller = undefined; bufferedPage = undefined; busy = false; loading.hidden = true; moreLoading.hidden = true; retry.hidden = true; table.removeAttribute("aria-busy"); };
   const selectedPrice = () => priceEnabled.checked ? priceType.value : "";
   const selectedAvailability = () => availabilityEnabled.checked ? availability.value : "all";
+  const showReceiptsCount = () => receipts.enabled.checked && receipts.from.value !== "" && receipts.to.value !== ""
+    && receipts.from.value <= receipts.to.value;
   const showSalesCount = () => salesCount.enabled.checked && salesCount.from.value !== "" && salesCount.to.value !== ""
     && salesCount.from.value <= salesCount.to.value;
   const showPurchaseRecommendation = () => Boolean(purchaseRecommendationEnabled?.checked);
@@ -798,7 +813,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     loaded = false;
     savedScrollY = preserveScrollTop !== null ? preserveScrollTop : 0;
     pendingRestoreScrollTop = preserveScrollTop;
-    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount(), showPurchaseRecommendation(), currentOilHighlightKeys(query)); identities.clear(); cursors.clear();
+    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), query, showSalesCount(), showPurchaseRecommendation(), currentOilHighlightKeys(query), showReceiptsCount()); identities.clear(); cursors.clear();
     total = 0; nextCursor = null; blocked = false; table.hidden = !active;
     progress.textContent = "";
     priceHeading.hidden = !selectedPrice();
@@ -806,8 +821,10 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     priceHeading.title = priceLabel.textContent;
     document.querySelector("#nomenclature-stock-title").textContent = selectedAvailability() === "available" ? "Товары в наличии" : "Номенклатура";
     table.querySelector("table").classList.toggle("has-price", !!selectedPrice());
+    table.querySelector("table").classList.toggle("has-receipts-count", showReceiptsCount());
     table.querySelector("table").classList.toggle("has-sales-count", showSalesCount());
     table.querySelector("table").classList.toggle("has-purchase-recommendation", showPurchaseRecommendation());
+    if (receiptsCountHeading) receiptsCountHeading.hidden = !showReceiptsCount();
     salesCountHeading.hidden = !showSalesCount();
     if (purchaseRecommendationHeading) purchaseRecommendationHeading.hidden = !showPurchaseRecommendation();
     salesCountError.hidden = !salesCount.enabled.checked || showSalesCount();
@@ -826,7 +843,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     const nextQuery = normalize(input.value);
     if (nextQuery === query && !timer) return;
     loaded = false; savedScrollY = 0;
-    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount(), showPurchaseRecommendation(), currentOilHighlightKeys(nextQuery)); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
+    stop(); totalCount = undefined; renderer.reset(!!selectedPrice(), nextQuery, showSalesCount(), showPurchaseRecommendation(), currentOilHighlightKeys(nextQuery), showReceiptsCount()); identities.clear(); cursors.clear(); total = 0; nextCursor = null;
     table.hidden = false; blocked = true;
     status.textContent = ""; progress.textContent = "";
     timer = setTimeout(() => { query = nextQuery; restart(); }, nextQuery ? 150 : 120);
