@@ -5,6 +5,7 @@
 
 import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-2";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
+import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=import-choice-1";
 import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-9";
 import {
@@ -141,6 +142,103 @@ function createNoteEditor() {
     },
     close() { if (dialog.open) dialog.close(); },
   };
+}
+
+let cachedSearchSynonymGroups = null;
+let searchSynonymsPromise = null;
+function loadNomenclatureSearchSynonyms() {
+  if (cachedSearchSynonymGroups) return Promise.resolve(cachedSearchSynonymGroups);
+  if (!searchSynonymsPromise) {
+    searchSynonymsPromise = fetch("/api/nomenclature/search-synonyms", { headers: { Accept: "application/json" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const groups = Array.isArray(data?.groups) ? data.groups : (Array.isArray(data) ? data : []);
+        cachedSearchSynonymGroups = groups.map((g) => {
+          const raw = [g?.name, ...(Array.isArray(g?.synonyms) ? g.synonyms : [])]
+            .map((s) => String(s ?? "").trim().toLocaleLowerCase("ru-RU").replaceAll("ё", "е"))
+            .filter(Boolean);
+          return [...new Set(raw)];
+        }).filter((arr) => arr.length > 1);
+        return cachedSearchSynonymGroups;
+      })
+      .catch(() => [])
+      .finally(() => { searchSynonymsPromise = null; });
+  }
+  return searchSynonymsPromise;
+}
+
+const EN_LAYOUT = "qwertyuiop[]asdfghjkl;'zxcvbnm,./`";
+const RU_LAYOUT = "йцукенгшщзхъфывапролджэячсмитьбю.ё";
+const EN_TO_RU = new Map([...EN_LAYOUT].map((ch, i) => [ch, RU_LAYOUT[i]]));
+const RU_TO_EN = new Map([...RU_LAYOUT].map((ch, i) => [ch, EN_LAYOUT[i]]));
+const CYR_TO_LAT_LOOKALIKE = new Map([
+  ["а", "a"], ["в", "b"], ["е", "e"], ["к", "k"], ["м", "m"], ["н", "h"],
+  ["о", "o"], ["р", "p"], ["с", "c"], ["т", "t"], ["у", "y"], ["х", "x"],
+]);
+
+function normalizeSearchBase(s) {
+  return String(s ?? "").normalize("NFC").toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+}
+function swapLayout(str, map) {
+  let out = "";
+  for (const ch of str) out += map.get(ch) ?? ch;
+  return out;
+}
+function foldLookalikes(str) {
+  let out = "";
+  for (const ch of str) out += CYR_TO_LAT_LOOKALIKE.get(ch) ?? ch;
+  return out;
+}
+function expandTokenVariants(rawToken, synonymGroups) {
+  const base = normalizeSearchBase(rawToken);
+  if (!base) return { textVariants: [], compactVariants: [] };
+  const textSet = new Set([base, swapLayout(base, EN_TO_RU), swapLayout(base, RU_TO_EN)]);
+  if (Array.isArray(synonymGroups) && synonymGroups.length) {
+    const initial = [...textSet];
+    for (const grp of synonymGroups) {
+      if (initial.some((v) => v.length >= 2 && grp.some((term) => term === v || term.startsWith(v)))) {
+        for (const term of grp) textSet.add(term);
+      }
+    }
+  }
+  const compactSet = new Set();
+  for (const v of textSet) {
+    const folded = foldLookalikes(v);
+    textSet.add(folded);
+    for (const k of allCompactArticleKeys(v)) {
+      compactSet.add(k);
+      compactSet.add(foldLookalikes(k));
+    }
+    const cf = compactArticleKey(folded);
+    if (cf) compactSet.add(cf);
+  }
+  return {
+    textVariants: [...textSet].filter(Boolean),
+    compactVariants: [...compactSet].filter(Boolean),
+  };
+}
+function buildRowSearchIndex(r) {
+  const rawHay = normalizeSearchBase(`${r.name || ""} ${r.article || ""} ${r.orderNumber || ""} ${r.customerOrder || ""}`);
+  const foldedHay = foldLookalikes(rawHay);
+  const compactSet = new Set();
+  for (const k of allCompactArticleKeys(r.article || "")) {
+    compactSet.add(k);
+    compactSet.add(foldLookalikes(k));
+  }
+  const numCompact = compactArticleKey(r.orderNumber || "");
+  if (numCompact) compactSet.add(numCompact);
+  const hayCompact = foldLookalikes(compactArticleKey(rawHay));
+  if (hayCompact) compactSet.add(hayCompact);
+  return { rawHay, foldedHay, compactList: [...compactSet] };
+}
+function matchesNomenclatureSearch(rowIndex, tokens, synonymGroups) {
+  for (const rawToken of tokens) {
+    const { textVariants, compactVariants } = expandTokenVariants(rawToken, synonymGroups);
+    const hit = textVariants.some((v) => rowIndex.rawHay.includes(v) || rowIndex.foldedHay.includes(v))
+      || compactVariants.some((cv) => cv.length >= 2 && rowIndex.compactList.some((hc) => hc.includes(cv)));
+    if (!hit) return false;
+  }
+  return true;
 }
 
 let desktopSupplierOrdersBridge = null;
@@ -669,14 +767,25 @@ export function bootstrapSupplierOrders(section, productPricing) {
         return;
       }
 
-      const pickerRows = data.items.map((it, idx) => ({
-        key: `${it.orderId}:${it.productId}:${idx}`,
-        ...it,
-        maxQuantity: Number(it.quantity) || 0,
-        pickQuantity: Number(it.quantity) || 0,
-        pickPrice: Number(it.price) || 0,
-        selected: false,
-      }));
+      const pickerRows = data.items.map((it, idx) => {
+        const rowObj = {
+          key: `${it.orderId}:${it.productId}:${idx}`,
+          ...it,
+          maxQuantity: Number(it.quantity) || 0,
+          pickQuantity: Number(it.quantity) || 0,
+          pickPrice: Number(it.price) || 0,
+          selected: false,
+        };
+        rowObj._searchIdx = buildRowSearchIndex(rowObj);
+        return rowObj;
+      });
+      let synonymGroups = cachedSearchSynonymGroups || [];
+      void loadNomenclatureSearchSynonyms().then((loaded) => {
+        if (loaded?.length && dialog.isConnected) {
+          synonymGroups = loaded;
+          if (searchTerm.trim()) renderPickerRows();
+        }
+      });
 
       const dialog = node("dialog", undefined, "dg-confirm-dialog dg-multi-receipt-dialog");
       const box = node("div", undefined, "dg-confirm-dialog__box dg-multi-receipt__box");
@@ -755,12 +864,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
       };
 
       const renderPickerRows = () => {
-        const tokens = searchTerm.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const tokens = searchTerm.trim().split(/\s+/).filter(Boolean);
         const visible = pickerRows.filter((r) => {
           if (onlySelected && !r.selected) return false;
           if (!tokens.length) return true;
-          const hay = `${r.name || ""} ${r.article || ""} ${r.orderNumber || ""} ${r.customerOrder || ""}`.toLowerCase();
-          return tokens.every((t) => hay.includes(t));
+          return matchesNomenclatureSearch(r._searchIdx, tokens, synonymGroups);
         });
         const frag = document.createDocumentFragment();
         if (!visible.length) {
