@@ -9,6 +9,8 @@ import { SupplierSessionService, encodeRosskoApiCredentials } from "../src/backe
 import { SupplierSessionManager } from "../src/backend/session/session-manager.ts";
 import { EncryptedSupplierCredentialStore } from "../src/backend/session/encrypted-credential-store.ts";
 import { parseRosskoOrderSettings } from "../src/backend/purchasing/rossko-order-settings.ts";
+import { normalizeRosskoApiSearchResults, parseRosskoSearchParts } from "../src/backend/suppliers/rossko/rossko-api-adapter.ts";
+import { renderDeliveryWarehouse, renderOfferMultiplicityBadge } from "../src/frontend/result-formatting.js";
 import { SupplierAuthError } from "../src/backend/errors.ts";
 
 // Fictional account and SOAP fixtures; these tests never contact Rossko.
@@ -148,4 +150,28 @@ test("logout and request cancellation prevent late Rossko settings saves", async
       assert.equal(store.get("rossko")?.rosskoOrder, undefined);
     });
   }
+});
+
+test("Rossko parses and renders multiplicity, stock type and extra flags", () => {
+  const xml = `<Envelope><SearchResult><success>true</success><PartsList><Part>
+    <guid>g1</guid><brand>MANN</brand><partnumber>W712</partnumber><name>Фильтр</name>
+    <stocks>
+      <stock><id>s1</id><price>450</price><count>10</count><multiplicity>2</multiplicity><type>0</type><extra>1</extra><delivery>1</delivery><description>Самара</description></stock>
+      <stock><id>s2</id><price>470</price><count>5</count><multiplicity>1</multiplicity><type>1</type><extra>0</extra><delivery>3</delivery><description>Партнёрский</description></stock>
+    </stocks>
+  </Part></PartsList></SearchResult></Envelope>`;
+  const [own, partner] = normalizeRosskoApiSearchResults(parseRosskoSearchParts(xml), "W712");
+  assert.equal(own.rosskoMultiplicity, 2);
+  assert.equal(own.rosskoStockType, 0);
+  assert.equal(own.rosskoExtra, 1);
+  assert.match(renderDeliveryWarehouse(own), /Свой склад/);
+  assert.match(renderDeliveryWarehouse(own), /Доп\. \(1\)/);
+  assert.match(renderOfferMultiplicityBadge(own), /×2/);
+
+  assert.equal(partner.rosskoMultiplicity, undefined);
+  assert.equal(partner.rosskoStockType, 1);
+  assert.equal(partner.rosskoExtra, undefined);
+  assert.match(renderDeliveryWarehouse(partner), /Партнёр \(1\)/);
+  assert.doesNotMatch(renderDeliveryWarehouse(partner), /Доп\./);
+  assert.equal(renderOfferMultiplicityBadge(partner), "");
 });

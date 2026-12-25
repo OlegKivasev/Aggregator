@@ -50,6 +50,9 @@ export interface RosskoStock {
   deliveryDays: number | null;
   deliveryStart: string | null;
   deliveryEnd: string | null;
+  multiplicity?: number | null;
+  stockType?: number | null;
+  extra?: number | null;
 }
 
 export interface RosskoPart {
@@ -550,6 +553,9 @@ function parseRosskoStock(stock: XmlElement): RosskoStock | null {
   if (price === null || quantity === null || quantity === 0) {
     return null;
   }
+  const multiplicity = parseNonNegativeInteger(elementText(stock, "multiplicity"));
+  const stockType = parseNonNegativeInteger(elementText(stock, "type"));
+  const extra = parseNonNegativeInteger(elementText(stock, "extra"));
   return {
     id: elementText(stock, "id"),
     price,
@@ -558,6 +564,9 @@ function parseRosskoStock(stock: XmlElement): RosskoStock | null {
     deliveryDays: parseNonNegativeInteger(elementText(stock, "delivery")),
     deliveryStart: elementText(stock, "deliveryStart"),
     deliveryEnd: elementText(stock, "deliveryEnd"),
+    ...(multiplicity !== null && multiplicity > 1 ? { multiplicity } : {}),
+    ...(stockType !== null ? { stockType } : {}),
+    ...(extra !== null && extra > 0 ? { extra } : {}),
   };
 }
 
@@ -655,6 +664,9 @@ function normalizedResults(part: RosskoPart, requestedArticle: string, isAnalog:
       deliveryDate: deliveryStart || deliveryEnd || derivedDelivery,
       ...(deliveryStart && deliveryEnd && deliveryStart !== deliveryEnd ? { deliveryDateTo: deliveryEnd } : {}),
       deliveryDateApproximate: Boolean(deliveryStart || deliveryEnd || derivedDelivery),
+      ...(stock.multiplicity && stock.multiplicity > 1 ? { rosskoMultiplicity: stock.multiplicity } : {}),
+      ...(stock.stockType !== undefined && stock.stockType !== null ? { rosskoStockType: stock.stockType } : {}),
+      ...(stock.extra && stock.extra > 0 ? { rosskoExtra: stock.extra } : {}),
       link: portalLink(requestedArticle),
       ...(isAnalog ? { isAnalog: true } : {}),
     } satisfies NormalizedSearchResult;

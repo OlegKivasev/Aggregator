@@ -112,11 +112,48 @@ export const renderAutopiterOfferBadges = (result) => {
   return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
 };
 
+export const renderRosskoOfferBadges = (result) => {
+  if (!result || result.supplier !== "rossko") return "";
+  const badges = [];
+
+  if (Number.isInteger(result.rosskoStockType) && result.rosskoStockType >= 0) {
+    const type = result.rosskoStockType;
+    const label = type === 0 ? "Свой склад" : type === 1 ? "Партнёр (1)" : `Тип ${type}`;
+    const tone = type === 0 ? "good" : "status";
+    const tip = type === 0
+      ? "Тип склада Росско (type: 0): собственный / основной склад"
+      : type === 1
+        ? "Тип склада Росско (type: 1): партнёрский / удалённый склад"
+        : `Тип склада Росско (type): ${type}`;
+    badges.push(
+      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${escapeHtml(label)}</span>`,
+    );
+  }
+
+  if (Number.isInteger(result.rosskoExtra) && result.rosskoExtra > 0) {
+    const extra = result.rosskoExtra;
+    const tip = `Дополнительный признак Росско (extra): ${extra}`;
+    badges.push(
+      `<span class="autopiter-badge autopiter-badge--warn" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">Доп. (${extra})</span>`,
+    );
+  }
+
+  return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
+};
+
+export const renderOfferMultiplicityBadge = (result) => {
+  if (!result || result.supplier !== "rossko") return "";
+  const mult = result.rosskoMultiplicity;
+  if (!Number.isInteger(mult) || mult <= 1) return "";
+  const tip = `Кратность заказа Росско: ${mult} шт.`;
+  return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
+};
+
 export const renderDeliveryWarehouse = (result) => {
   const warehouse = renderWarehouse(result);
-  const autopiterMeta = renderAutopiterOfferBadges(result);
-  if (warehouse === "-" && !autopiterMeta) return "";
-  return `${warehouse === "-" ? "" : `<span class="delivery-warehouse">${warehouse}</span>`}${autopiterMeta}`;
+  const supplierMeta = renderAutopiterOfferBadges(result) || renderRosskoOfferBadges(result);
+  if (warehouse === "-" && !supplierMeta) return "";
+  return `${warehouse === "-" ? "" : `<span class="delivery-warehouse">${warehouse}</span>`}${supplierMeta}`;
 };
 
 export const formatPrice = (value) => {

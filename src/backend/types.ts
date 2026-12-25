@@ -52,6 +52,9 @@ export interface NormalizedSearchResult {
   autopiterMinOrderQty?: number | null;
   autopiterRefusalType?: number | null;
   autopiterSalesRating?: number | null;
+  rosskoMultiplicity?: number | null;
+  rosskoStockType?: number | null;
+  rosskoExtra?: number | null;
   link: string;
   isAnalog?: boolean;
 }
