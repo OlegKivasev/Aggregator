@@ -5602,7 +5602,7 @@ export function bootstrapReceipts(section) {
         message.dataset.tone = "error";
         return;
       }
-      const rows = model.rows.map(({ service, line, productId, quantity, price, discount, vatRateId }) => ({
+      const rows = model.rows.map(({ service, line, productId, quantity, price, discount, vatRateId, supplierOrderId: rowSupOrdId, customerOrderId: rowCustOrdId }) => ({
         service: Boolean(service),
         line: Number.isInteger(line) ? line : 0,
         productId,
@@ -5610,6 +5610,8 @@ export function bootstrapReceipts(section) {
         price,
         discount: Number.isFinite(Number(discount)) ? Number(discount) : 0,
         ...(vatRateId ? { vatRateId } : {}),
+        ...(rowSupOrdId ? { supplierOrderId: rowSupOrdId } : {}),
+        ...(rowCustOrdId ? { customerOrderId: rowCustOrdId } : {}),
       }));
       if (rows.some(row => !(row.quantity > 0 && row.price >= 0 && Number.isFinite(row.discount) && row.discount <= 100))) {
         message.textContent = "Проверьте количество, цену и скидку в товарах и услугах.";

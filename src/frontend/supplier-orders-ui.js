@@ -192,7 +192,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
   importBtn.title = "Перенести заказы из истории Агрегатора или JSON-буфера в 1С";
   importBtn.append(svgIcon(ICONS.download, "dg-btn__icon"), node("span", "Добавить из агрегатора"));
 
-  toolLeft.append(titleHeading, createBtn, reconcileBtn, importBtn);
+  const pickReceiptBtn = node("button", undefined, "dg-btn dg-btn--outline");
+  pickReceiptBtn.type = "button";
+  pickReceiptBtn.title = "Выбрать конкретные пришедшие товары из одного или нескольких заказов и создать приходную накладную";
+  pickReceiptBtn.append(svgIcon(ICONS.doc, "dg-btn__icon"), node("span", "Собрать приходную"));
+
+  toolLeft.append(titleHeading, createBtn, reconcileBtn, importBtn, pickReceiptBtn);
 
   const searchCtrl = createToolbarSearch({
     asForm: true,
@@ -632,6 +637,350 @@ export function bootstrapSupplierOrders(section, productPricing) {
         showList();
       }
     },
+  };
+
+  async function openMultiReceiptPicker(rawIds) {
+    const ids = [...new Set((rawIds || []).filter(Boolean))];
+    if (!ids.length) {
+      status.textContent = "Выделите один или несколько заказов одного поставщика (Ctrl / Shift + клик).";
+      status.dataset.tone = "error";
+      return;
+    }
+    status.textContent = `Загрузка непоступивших товаров из ${ids.length} заказ(ов)…`;
+    status.dataset.tone = "loading";
+    try {
+      const res = await fetch(`${endpoint}/prepare-multi-receipt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.header || !Array.isArray(data?.items)) {
+        throw new Error(data?.message || "Не удалось загрузить товары заказов поставщику.");
+      }
+      status.textContent = "";
+      delete status.dataset.tone;
+
+      if (!data.items.length) {
+        status.textContent = "По выбранным заказам нет непоступивших товаров.";
+        status.dataset.tone = "info";
+        return;
+      }
+
+      const pickerRows = data.items.map((it, idx) => ({
+        key: `${it.orderId}:${it.productId}:${idx}`,
+        ...it,
+        maxQuantity: Number(it.quantity) || 0,
+        pickQuantity: Number(it.quantity) || 0,
+        pickPrice: Number(it.price) || 0,
+        selected: false,
+      }));
+
+      const dialog = node("dialog", undefined, "dg-confirm-dialog dg-multi-receipt-dialog");
+      const box = node("div", undefined, "dg-confirm-dialog__box dg-multi-receipt__box");
+
+      const head = node("div", undefined, "dg-confirm-dialog__head");
+      const titleWrap = node("div", undefined, "dg-multi-receipt__title-wrap");
+      titleWrap.append(
+        node("h3", "Подбор товаров в приходную накладную", "dg-confirm-dialog__title"),
+        node("span", `${data.header.party || "Поставщик"} · заказов: ${ids.length} · позиций к поступлению: ${pickerRows.length}`, "dg-multi-receipt__subtitle"),
+      );
+      const closeX = node("button", "×", "dg-confirm-dialog__close");
+      closeX.type = "button";
+      closeX.setAttribute("aria-label", "Закрыть");
+      head.append(titleWrap, closeX);
+
+      const bar = node("div", undefined, "dg-multi-receipt__bar");
+      const searchInput = node("input", undefined, "dg-input dg-multi-receipt__search");
+      searchInput.type = "search";
+      searchInput.placeholder = "Быстрый поиск: артикул, название, № заказа, машина…";
+      searchInput.autocomplete = "off";
+
+      const filterGroup = node("div", undefined, "dg-multi-receipt__filters");
+      const btnAll = node("button", `Все (${pickerRows.length})`, "dg-btn dg-btn--outline dg-btn--sm is-active");
+      btnAll.type = "button";
+      const btnSel = node("button", "Выбранные (0)", "dg-btn dg-btn--outline dg-btn--sm");
+      btnSel.type = "button";
+      const btnClearSel = node("button", "Снять всё", "dg-btn dg-btn--ghost dg-btn--sm");
+      btnClearSel.type = "button";
+      filterGroup.append(btnAll, btnSel, btnClearSel);
+      bar.append(searchInput, filterGroup);
+
+      const tableWrap = node("div", undefined, "dg-scroll dg-multi-receipt__scroll");
+      const table = node("table", undefined, "dg-table dg-multi-receipt__table");
+      const thead = table.createTHead();
+      const hr = thead.insertRow();
+      for (const [label, cls] of [
+        ["", "dg-align-center"],
+        ["Товар", ""],
+        ["Артикул", ""],
+        ["Заказ поставщику", ""],
+        ["Покупатель / Машина", ""],
+        ["Ост.", "dg-align-right"],
+        ["В приход", "dg-align-right"],
+        ["Цена", "dg-align-right"],
+        ["Сумма", "dg-align-right"],
+      ]) {
+        const th = node("th", label, cls);
+        hr.append(th);
+      }
+      const tbody = table.createTBody();
+      tableWrap.append(table);
+
+      const foot = node("div", undefined, "dg-confirm-dialog__actions dg-multi-receipt__foot");
+      const summaryEl = node("span", "Отметьте пришедшие позиции из накладной", "dg-multi-receipt__summary");
+      const footBtns = node("div", undefined, "dg-multi-receipt__foot-btns");
+      const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
+      cancelBtn.type = "button";
+      const createReceiptBtn = node("button", "Сформировать приходную", "dg-btn dg-btn--primary");
+      createReceiptBtn.type = "button";
+      createReceiptBtn.disabled = true;
+      footBtns.append(cancelBtn, createReceiptBtn);
+      foot.append(summaryEl, footBtns);
+
+      let onlySelected = false;
+      let searchTerm = "";
+
+      const updateSummary = () => {
+        const picked = pickerRows.filter((r) => r.selected && r.pickQuantity > 0);
+        const orderSet = new Set(picked.map((r) => r.orderId));
+        const total = picked.reduce((acc, r) => acc + Math.round(r.pickQuantity * r.pickPrice * 100) / 100, 0);
+        btnSel.textContent = `Выбранные (${picked.length})`;
+        createReceiptBtn.disabled = picked.length === 0;
+        summaryEl.textContent = picked.length
+          ? `Выбрано: ${picked.length} поз. из ${orderSet.size} заказ(ов) · Итого: ${money.format(total)}`
+          : "Отметьте пришедшие позиции из накладной";
+      };
+
+      const renderPickerRows = () => {
+        const tokens = searchTerm.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const visible = pickerRows.filter((r) => {
+          if (onlySelected && !r.selected) return false;
+          if (!tokens.length) return true;
+          const hay = `${r.name || ""} ${r.article || ""} ${r.orderNumber || ""} ${r.customerOrder || ""}`.toLowerCase();
+          return tokens.every((t) => hay.includes(t));
+        });
+        const frag = document.createDocumentFragment();
+        if (!visible.length) {
+          const tr = document.createElement("tr");
+          tr.className = "dg-empty-row";
+          const td = tr.insertCell();
+          td.colSpan = 9;
+          td.textContent = onlySelected ? "Пока ничего не выбрано." : "По запросу ничего не найдено.";
+          frag.append(tr);
+        } else {
+          for (const r of visible) {
+            const tr = document.createElement("tr");
+            tr.className = r.selected ? "is-selected" : "";
+
+            const cChk = tr.insertCell();
+            cChk.className = "dg-align-center";
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.checked = r.selected;
+            chk.addEventListener("change", () => {
+              r.selected = chk.checked;
+              tr.classList.toggle("is-selected", r.selected);
+              updateSummary();
+            });
+            cChk.append(chk);
+
+            const cName = tr.insertCell();
+            cName.textContent = r.name || "—";
+
+            const cArt = tr.insertCell();
+            cArt.className = "dg-num";
+            cArt.textContent = r.article || "—";
+
+            const cOrd = tr.insertCell();
+            cOrd.className = "dg-num";
+            const dtShort = r.orderDate ? formatShortDate(r.orderDate) : "";
+            cOrd.textContent = `№ ${r.orderNumber || "—"}${dtShort ? ` от ${dtShort}` : ""}`;
+
+            const cCust = tr.insertCell();
+            cCust.textContent = r.customerOrder || "На склад";
+
+            const cRem = tr.insertCell();
+            cRem.className = "dg-align-right dg-num";
+            cRem.textContent = String(r.maxQuantity);
+
+            const cQty = tr.insertCell();
+            cQty.className = "dg-align-right";
+            const qtyInp = node("input", undefined, "dg-input dg-multi-receipt__num");
+            qtyInp.type = "number";
+            qtyInp.min = "0.001";
+            qtyInp.step = "any";
+            qtyInp.value = String(r.pickQuantity);
+            const cSum = tr.insertCell();
+            const cPrice = tr.insertCell();
+            // Reorder cells so Price is before Sum
+            tr.insertBefore(cPrice, cSum);
+            cPrice.className = "dg-align-right";
+            cSum.className = "dg-align-right dg-num";
+
+            const priceInp = node("input", undefined, "dg-input dg-multi-receipt__num dg-multi-receipt__price");
+            priceInp.type = "number";
+            priceInp.min = "0";
+            priceInp.step = "0.01";
+            priceInp.value = String(r.pickPrice);
+
+            const paintRowSum = () => {
+              cSum.textContent = money.format(Math.round(r.pickQuantity * r.pickPrice * 100) / 100);
+            };
+            paintRowSum();
+
+            qtyInp.addEventListener("input", () => {
+              const v = Number(String(qtyInp.value).replace(",", "."));
+              if (Number.isFinite(v) && v > 0) {
+                r.pickQuantity = Math.round(v * 1000) / 1000;
+                if (!r.selected) {
+                  r.selected = true;
+                  chk.checked = true;
+                  tr.classList.add("is-selected");
+                }
+                paintRowSum();
+                updateSummary();
+              }
+            });
+            priceInp.addEventListener("input", () => {
+              const v = Number(String(priceInp.value).replace(",", "."));
+              if (Number.isFinite(v) && v >= 0) {
+                r.pickPrice = Math.round(v * 100) / 100;
+                if (!r.selected) {
+                  r.selected = true;
+                  chk.checked = true;
+                  tr.classList.add("is-selected");
+                }
+                paintRowSum();
+                updateSummary();
+              }
+            });
+            qtyInp.addEventListener("click", (e) => e.stopPropagation());
+            priceInp.addEventListener("click", (e) => e.stopPropagation());
+
+            cQty.append(qtyInp);
+            cPrice.append(priceInp);
+
+            tr.addEventListener("click", (e) => {
+              if (e.target.closest("input")) return;
+              r.selected = !r.selected;
+              chk.checked = r.selected;
+              tr.classList.toggle("is-selected", r.selected);
+              updateSummary();
+            });
+
+            frag.append(tr);
+          }
+        }
+        tbody.replaceChildren(frag);
+      };
+
+      searchInput.addEventListener("input", () => {
+        searchTerm = searchInput.value;
+        renderPickerRows();
+      });
+      btnAll.onclick = () => {
+        onlySelected = false;
+        btnAll.classList.add("is-active");
+        btnSel.classList.remove("is-active");
+        renderPickerRows();
+      };
+      btnSel.onclick = () => {
+        onlySelected = true;
+        btnSel.classList.add("is-active");
+        btnAll.classList.remove("is-active");
+        renderPickerRows();
+      };
+      btnClearSel.onclick = () => {
+        for (const r of pickerRows) r.selected = false;
+        updateSummary();
+        renderPickerRows();
+      };
+
+      const closeDialog = () => {
+        if (dialog.open) dialog.close();
+        dialog.remove();
+      };
+      closeX.onclick = closeDialog;
+      cancelBtn.onclick = closeDialog;
+      dialog.addEventListener("cancel", (e) => { e.preventDefault(); closeDialog(); });
+
+      createReceiptBtn.onclick = () => {
+        const picked = pickerRows.filter((r) => r.selected && r.pickQuantity > 0);
+        if (!picked.length) return;
+        const distinctOrderIds = [...new Set(picked.map((r) => r.orderId).filter(Boolean))];
+        const distinctCustomerIds = [...new Set(picked.map((r) => r.customerOrderId).filter(Boolean))];
+        const singleOrder = distinctOrderIds.length === 1 ? picked.find((r) => r.orderId === distinctOrderIds[0]) : null;
+        const singleCustomer = distinctCustomerIds.length === 1 ? picked.find((r) => r.customerOrderId === distinctCustomerIds[0]) : null;
+
+        const draft = {
+          ...data.header,
+          editable: true,
+          incomingNumber: "",
+          incomingDate: "",
+          comment: "",
+          upd: false,
+          supplierOrderId: singleOrder ? singleOrder.orderId : "",
+          supplierOrder: singleOrder ? singleOrder.orderTitle : `Несколько заказов (${distinctOrderIds.length})`,
+          customerOrderId: singleCustomer ? singleCustomer.customerOrderId : "",
+          customerOrder: singleCustomer ? singleCustomer.customerOrder : "",
+          rows: picked.map((r) => {
+            const sum = Math.round(r.pickQuantity * r.pickPrice * 100) / 100;
+            return {
+              line: 0,
+              service: false,
+              productId: r.productId,
+              name: r.name,
+              article: r.article,
+              quantity: r.pickQuantity,
+              price: r.pickPrice,
+              discount: 0,
+              sum,
+              tax: 0,
+              total: sum,
+              rate: r.rate || 0,
+              vatRateId: r.vatRateId || "",
+              vatRateName: r.vatRateName || "",
+              vatCalc: Boolean(r.vatCalc),
+              supplierOrderId: r.orderId || "",
+              supplierOrder: r.orderNumber ? `№ ${r.orderNumber}` : (r.orderTitle || ""),
+              customerOrderId: r.customerOrderId || "",
+              customerOrder: r.customerOrder || "",
+            };
+          }),
+        };
+        closeDialog();
+        openNewReceiptFromDraft(draft);
+      };
+
+      box.append(head, bar, tableWrap, foot);
+      dialog.append(box);
+      document.body.append(dialog);
+      renderPickerRows();
+      updateSummary();
+      dialog.showModal();
+      searchInput.focus();
+    } catch (error) {
+      status.textContent = error?.message || "Не удалось открыть подбор товаров для приходной.";
+      status.dataset.tone = "error";
+    }
+  }
+
+  pickReceiptBtn.onclick = () => {
+    const selectedOrders = loadedItems.filter((it) => selectedIds.has(it.id) && !isOrderDeleted(it));
+    if (selectedOrders.length > 0) {
+      void openMultiReceiptPicker(selectedOrders.map((it) => it.id));
+      return;
+    }
+    const activeVisible = loadedItems.filter((it) => !isOrderDeleted(it));
+    const suppliers = [...new Set(activeVisible.map((it) => it.supplier).filter(Boolean))];
+    if (activeVisible.length > 0 && suppliers.length === 1) {
+      void openMultiReceiptPicker(activeVisible.map((it) => it.id));
+      return;
+    }
+    status.textContent = "Выделите заказы одного поставщика (или отфильтруйте список по одному поставщику) и нажмите «Собрать приходную».";
+    status.dataset.tone = "error";
   };
 
   async function createReceiptFromOrder(orderId) {
@@ -1300,11 +1649,22 @@ export function bootstrapSupplierOrders(section, productPricing) {
       },
     ];
 
+    const activeItems = items.filter((it) => !isOrderDeleted(it));
+    if (activeItems.length > 0) {
+      menuItems.push({ divider: true });
+      menuItems.push({
+        label: activeItems.length > 1
+          ? `Собрать приходную по подбору (${activeItems.length} зак.)…`
+          : "Собрать приходную по подбору…",
+        icon: ICONS.doc,
+        run: () => void openMultiReceiptPicker(activeItems.map((it) => it.id)),
+      });
+    }
+
     if (items.length === 1 && !isOrderDeleted(order)) {
       menuItems.push(
-        { divider: true },
         {
-          label: "Создать на основании → Приходная накладная",
+          label: "Создать на основании → Приходная накладная (все товары)",
           icon: ICONS.doc,
           run: () => void createReceiptFromOrder(order.id),
         },

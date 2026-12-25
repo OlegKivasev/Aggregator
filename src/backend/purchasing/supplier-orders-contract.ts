@@ -110,6 +110,7 @@ export type SupplierOrdersRequest =
   | { view: "newOrder" }
   | ({ view: "saveOrder"; userId: string | null; userName: string; actionId: string } & SaveSupplierOrderInput)
   | { view: "prepareReceipt"; id: string }
+  | { view: "prepareMultiReceipt"; ids: string[] }
   | { view: "reconcileData"; from: string; to: string; counterpartyIds: string[]; includeCompleted?: boolean; orderIds?: string[] }
   | { view: "importPrepare"; orders: SupplierOrderImportPrepareOrder[] }
   | { view: "importCommit"; orders: SupplierOrderImportCommitOrder[]; userId: string | null; userName: string; actionId: string }
@@ -215,6 +216,7 @@ export type SupplierOrdersResult =
   }
   | { view: "saveOrder"; orderId: string; ok: boolean; posted: boolean; warning: string; error: string; order?: SupplierOrderDetails | null }
   | { view: "prepareReceipt"; receipt: Record<string, unknown> }
+  | { view: "prepareMultiReceipt"; header: Record<string, unknown>; items: Record<string, unknown>[] }
   | {
     view: "reconcileData";
     documentCount: number;
@@ -455,7 +457,7 @@ export function supplierListCursor(read: Extract<SupplierOrdersRequest, { view: 
 export function validateSupplierOrdersResponse(read: SupplierOrdersRequest, result: SupplierOrdersResult): void {
   if (read.view !== result.view) throw invalid();
   if (read.view === "users" || read.view === "searchProducts" || read.view === "newOrder"
-    || read.view === "prepareReceipt" || read.view === "reconcileData"
+    || read.view === "prepareReceipt" || read.view === "prepareMultiReceipt" || read.view === "reconcileData"
     || read.view === "importPrepare" || read.view === "importCommit" || read.view === "saveOrder"
     || read.view === "batchSetState") return;
   if (read.view === "addProduct" && result.view === "addProduct") {
@@ -866,6 +868,14 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
   if (data.view === "prepareReceipt") {
     if (!data.receipt || typeof data.receipt !== "object" || Array.isArray(data.receipt)) throw invalid();
     return { view: "prepareReceipt", receipt: data.receipt as Record<string, unknown> };
+  }
+  if (data.view === "prepareMultiReceipt") {
+    if (!data.header || typeof data.header !== "object" || Array.isArray(data.header) || !Array.isArray(data.items)) throw invalid();
+    return {
+      view: "prepareMultiReceipt",
+      header: data.header as Record<string, unknown>,
+      items: data.items.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object" && !Array.isArray(x)),
+    };
   }
   if (data.view === "reconcileData") {
     if (!Array.isArray(data.counterparties)) throw invalid();

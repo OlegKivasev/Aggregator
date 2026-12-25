@@ -58,14 +58,16 @@ const receiptFields = [...header, "supplierOrderId", "customerOrderId", "incomin
 function receiptInput(data: Record<string, unknown>) {
   const seen = new Set<string>();
   const rows = entries(data.rows, 1000).map((entry) => {
-    const row = objectFields(entry, ["service", "line", "productId", "quantity", "price", "discount", "vatRateId"]);
+    const row = objectFields(entry, ["service", "line", "productId", "quantity", "price", "discount", "vatRateId", "supplierOrderId", "customerOrderId"]);
     const line = num(row.line, 0, 100000);
     const key = String(flag(row.service)) + "/" + line;
     if (!Number.isInteger(line) || line && seen.has(key)) fail("Дублирование строки накладной.");
     seen.add(key);
     return { service: flag(row.service), line, productId: parseUuid(row.productId),
       quantity: decimal(row.quantity, 0.001, 1e9, 3), price: decimal(row.price, 0, 1e12, 2), discount: decimal(row.discount, -1000, 100, 2),
-      ...(row.vatRateId === undefined ? {} : { vatRateId: optId(row.vatRateId) }) };
+      ...(row.vatRateId === undefined ? {} : { vatRateId: optId(row.vatRateId) }),
+      ...(row.supplierOrderId === undefined ? {} : { supplierOrderId: optId(row.supplierOrderId) }),
+      ...(row.customerOrderId === undefined ? {} : { customerOrderId: optId(row.customerOrderId) }) };
   });
   return { supplierOrderId: optId(data.supplierOrderId), customerOrderId: data.customerOrderId ? optId(data.customerOrderId) : "",
     incomingNumber: str(data.incomingNumber, 30),

@@ -47,6 +47,7 @@ const orderImportCommitRoute = "/api/purchasing/supplier-orders/import/commit";
 const orderImportCheckExistingRoute = "/api/purchasing/supplier-orders/import/check-existing";
 const orderBatchStateRoute = "/api/purchasing/supplier-orders/batch-state";
 const orderPrepareReceiptRoute = /^\/api\/purchasing\/supplier-orders\/([^/]+)\/prepare-receipt$/;
+const orderPrepareMultiReceiptRoute = "/api/purchasing/supplier-orders/prepare-multi-receipt";
 
 export interface SupplierOrdersExtras {
   application?: AggregatorApplication;
@@ -190,6 +191,36 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
       if (error instanceof NomenclatureError || error instanceof RequestBodyError) {
         serveJson(response, error.statusCode, { code: error instanceof NomenclatureError ? error.code : "invalid_body", message: error.message });
       } else { reportError(); serveJson(response, 500, { message: "Не удалось сохранить заказ поставщику." }); }
+    } finally { response.removeListener("close", abort); }
+    return;
+  }
+
+  // --- Prepare Multi-Order Receipt Picker ("Собрать приходную по подбору из заказов") ---
+  if (url.pathname === orderPrepareMultiReceiptRoute) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      if (!recheckAccess()) throw new NomenclatureError(403, "forbidden", "Нет доступа к закупкам.");
+      const body = await readJsonBody(request, 64 * 1024) as { ids?: unknown };
+      if (!Array.isArray(body?.ids) || !body.ids.length || body.ids.length > 100) {
+        throw new NomenclatureError(400, "invalid_request", "Выберите от 1 до 100 заказов поставщику.");
+      }
+      const ids = [...new Set(body.ids.map((raw) => parseUuid(raw)))];
+      const result = await service.loadSupplierOrders({ view: "prepareMultiReceipt", ids }, controller.signal);
+      if (response.destroyed) return;
+      if (result.view !== "prepareMultiReceipt") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует подбору приходной.");
+      serveJson(response, 200, result);
+    } catch (error) {
+      if (response.destroyed) return;
+      if (error instanceof NomenclatureError) serveJson(response, error.statusCode, { code: error.code, message: error.message });
+      else if (error instanceof RequestBodyError) serveJson(response, error.statusCode, { message: error.message });
+      else { reportError(); serveJson(response, 500, { message: "Не удалось загрузить товары заказов поставщику." }); }
     } finally { response.removeListener("close", abort); }
     return;
   }
