@@ -4852,6 +4852,14 @@ export function bootstrapReceipts(section) {
       fileUploadInput.hidden = true;
 
       let uploadingFiles = false;
+      const IMAGE_EXT_RE = /\.(jpe?g|png|webp|bmp|gif)$/i;
+      const isPreviewableImageFile = (file) => Boolean(
+        file && (
+          (typeof file.type === "string" && /^image\/(jpeg|png|webp|bmp|gif)$/i.test(file.type))
+          || IMAGE_EXT_RE.test(file.name || "")
+        ),
+      );
+
       const readFileAsBase64 = (file) => new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => {
@@ -4861,6 +4869,157 @@ export function bootstrapReceipts(section) {
         };
         reader.onerror = () => reject(new Error(`Не удалось прочитать файл «${file.name}».`));
         reader.readAsDataURL(file);
+      });
+
+      const rotateImageToBase64 = (img, angle, file) => new Promise((resolve, reject) => {
+        const normalized = ((angle % 360) + 360) % 360;
+        const swap = normalized === 90 || normalized === 270;
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          reject(new Error(`Не удалось обработать изображение «${file.name}».`));
+          return;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = swap ? h : w;
+        canvas.height = swap ? w : h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Браузер не поддерживает обработку изображения."));
+          return;
+        }
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate((normalized * Math.PI) / 180);
+        ctx.drawImage(img, -w / 2, -h / 2);
+        const mime = /^image\/png$/i.test(file.type) || /\.png$/i.test(file.name)
+          ? "image/png"
+          : /^image\/webp$/i.test(file.type) || /\.webp$/i.test(file.name)
+            ? "image/webp"
+            : "image/jpeg";
+        const dataUrl = mime === "image/png" ? canvas.toDataURL(mime) : canvas.toDataURL(mime, 0.92);
+        const commaIdx = dataUrl.indexOf(",");
+        resolve(commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl);
+      });
+
+      const previewAndRotateImageFile = (file, index, total) => new Promise((resolve) => {
+        const objectUrl = URL.createObjectURL(file);
+        const dialog = node("dialog", undefined, "dg-confirm-dialog dg-file-preview-dialog");
+        const box = node("div", undefined, "dg-confirm-dialog__box dg-file-preview__box");
+        const head = node("div", undefined, "dg-confirm-dialog__head");
+        const titleText = total > 1
+          ? `Предпросмотр фото (${index + 1} из ${total}): ${file.name}`
+          : `Предпросмотр фото: ${file.name}`;
+        head.append(node("h3", titleText, "dg-confirm-dialog__title"));
+        const closeX = node("button", "×", "dg-confirm-dialog__close");
+        closeX.type = "button";
+        closeX.setAttribute("aria-label", "Отмена");
+        head.append(closeX);
+
+        const stage = node("div", undefined, "dg-file-preview__stage");
+        const previewCanvas = document.createElement("canvas");
+        previewCanvas.className = "dg-file-preview__canvas";
+        stage.append(previewCanvas);
+
+        const img = new Image();
+        let angle = 0;
+        let imageLoaded = false;
+
+        const paintPreview = () => {
+          if (!imageLoaded) return;
+          const normalized = ((angle % 360) + 360) % 360;
+          const swap = normalized === 90 || normalized === 270;
+          const nw = img.naturalWidth || 1;
+          const nh = img.naturalHeight || 1;
+          const maxW = 540;
+          const maxH = 380;
+          const srcW = swap ? nh : nw;
+          const srcH = swap ? nw : nh;
+          const scale = Math.min(1, maxW / srcW, maxH / srcH);
+          const cw = Math.max(1, Math.round(srcW * scale));
+          const ch = Math.max(1, Math.round(srcH * scale));
+          previewCanvas.width = cw;
+          previewCanvas.height = ch;
+          const ctx = previewCanvas.getContext("2d");
+          if (!ctx) return;
+          ctx.clearRect(0, 0, cw, ch);
+          ctx.save();
+          ctx.translate(cw / 2, ch / 2);
+          ctx.rotate((normalized * Math.PI) / 180);
+          const dw = Math.round(nw * scale);
+          const dh = Math.round(nh * scale);
+          ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+          ctx.restore();
+          angleBadge.textContent = normalized ? `${normalized}°` : "";
+          angleBadge.hidden = !normalized;
+        };
+
+        const actions = node("div", undefined, "dg-confirm-dialog__actions dg-file-preview__actions");
+        const leftTools = node("div", undefined, "dg-file-preview__rotate-group");
+        const rotLeftBtn = node("button", "⟲ Влево", "dg-btn dg-btn--outline");
+        rotLeftBtn.type = "button";
+        rotLeftBtn.title = "Повернуть на 90° против часовой (←)";
+        const rotRightBtn = node("button", "⟳ Вправо", "dg-btn dg-btn--outline");
+        rotRightBtn.type = "button";
+        rotRightBtn.title = "Повернуть на 90° по часовой (→)";
+        const angleBadge = node("span", "", "dg-file-preview__angle");
+        angleBadge.hidden = true;
+        leftTools.append(rotLeftBtn, rotRightBtn, angleBadge);
+
+        const rightTools = node("div", undefined, "dg-file-preview__confirm-group");
+        const cancelBtn = node("button", total > 1 ? "Пропустить" : "Отмена", "dg-btn dg-btn--outline");
+        cancelBtn.type = "button";
+        const uploadBtn = node("button", "Загрузить", "dg-btn dg-btn--primary");
+        uploadBtn.type = "button";
+        rightTools.append(cancelBtn, uploadBtn);
+        actions.append(leftTools, rightTools);
+
+        const finish = (decision) => {
+          URL.revokeObjectURL(objectUrl);
+          if (dialog.open) dialog.close();
+          dialog.remove();
+          resolve(decision);
+        };
+
+        rotLeftBtn.onclick = () => { angle = (angle + 270) % 360; paintPreview(); };
+        rotRightBtn.onclick = () => { angle = (angle + 90) % 360; paintPreview(); };
+        closeX.onclick = () => finish(null);
+        cancelBtn.onclick = () => finish(null);
+        uploadBtn.onclick = async () => {
+          if (!imageLoaded || angle === 0) {
+            finish({ fileName: file.name, rotate: false, img: null, angle: 0 });
+            return;
+          }
+          uploadBtn.disabled = true;
+          try {
+            const dataBase64 = await rotateImageToBase64(img, angle, file);
+            finish({ fileName: file.name, rotate: true, dataBase64 });
+          } catch {
+            finish({ fileName: file.name, rotate: false, img: null, angle: 0 });
+          }
+        };
+        dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+        dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(null); });
+        dialog.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowLeft") { e.preventDefault(); angle = (angle + 270) % 360; paintPreview(); }
+          else if (e.key === "ArrowRight") { e.preventDefault(); angle = (angle + 90) % 360; paintPreview(); }
+        });
+
+        img.onload = () => {
+          imageLoaded = true;
+          paintPreview();
+        };
+        img.onerror = () => {
+          stage.textContent = "Не удалось отобразить предпросмотр. Файл можно загрузить без поворота.";
+          rotLeftBtn.disabled = true;
+          rotRightBtn.disabled = true;
+        };
+        img.src = objectUrl;
+
+        box.append(head, stage, actions);
+        dialog.append(box);
+        document.body.append(dialog);
+        dialog.showModal();
+        uploadBtn.focus();
       });
 
       const uploadReceiptFiles = async (rawFiles) => {
@@ -4879,9 +5038,19 @@ export function bootstrapReceipts(section) {
             if (file.size > 10 * 1024 * 1024) {
               throw new Error(`Файл «${file.name}» превышает 10 МБ.`);
             }
+            let dataBase64 = "";
+            if (isPreviewableImageFile(file)) {
+              const decision = await previewAndRotateImageFile(file, i, selected.length);
+              if (!decision) continue;
+              dataBase64 = decision.rotate ? decision.dataBase64 : await readFileAsBase64(file);
+            } else {
+              dataBase64 = await readFileAsBase64(file);
+            }
+            if (Math.ceil((dataBase64.length * 3) / 4) > 10 * 1024 * 1024) {
+              throw new Error(`Файл «${file.name}» после поворота превышает 10 МБ.`);
+            }
             const progress = selected.length > 1 ? ` (${i + 1} из ${selected.length})` : "";
             setFilesBanner(`Загрузка файла «${file.name}»${progress}…`, "loading");
-            const dataBase64 = await readFileAsBase64(file);
             const res = await fetch(`/api/purchasing/receipts/${encodeURIComponent(saved.documentId)}/files`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -4899,12 +5068,16 @@ export function bootstrapReceipts(section) {
             lastUploadedName = file.name;
             renderFilesTable();
           }
-          setFilesBanner(
-            uploadedCount === 1
-              ? `Файл «${lastUploadedName}» прикреплён к накладной.`
-              : `Прикреплено файлов: ${uploadedCount}.`,
-            "success",
-          );
+          if (uploadedCount > 0) {
+            setFilesBanner(
+              uploadedCount === 1
+                ? `Файл «${lastUploadedName}» прикреплён к накладной.`
+                : `Прикреплено файлов: ${uploadedCount}.`,
+              "success",
+            );
+          } else {
+            setFilesBanner("");
+          }
         } catch (err) {
           setFilesBanner(err?.message || "Не удалось загрузить файл.", "error");
         } finally {
