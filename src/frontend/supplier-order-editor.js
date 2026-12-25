@@ -12,7 +12,7 @@ import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redes
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
-import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
 import {
   buildSupplierOrderClipboard,
   formatExportMoney,

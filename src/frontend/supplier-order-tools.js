@@ -30,7 +30,7 @@ import {
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
-import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
 import { createCartToast } from "./cart-toast.js";
 import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import {

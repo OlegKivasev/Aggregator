@@ -56,7 +56,7 @@ import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
-import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
 
 const DOCS_COL_PREFS = "autoservice.productDocsCols.v1";
 const DOCS_RAIL_KEY = "autoservice.productDocsRail.v1";

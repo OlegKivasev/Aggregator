@@ -39,8 +39,8 @@ import {
   resolveCardPrices,
   saveProductCardPricePref,
 } from "./product-card-shared.js?v=pcard-redesign-4";
-import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-8";
-import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-1";
+import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-9";
+import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
