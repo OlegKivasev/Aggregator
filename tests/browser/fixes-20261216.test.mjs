@@ -286,8 +286,8 @@ test("E2E all 6 fixes: VAZ cart match, interchangeable cart badge, direct suppli
                       total: 1200,
                       posted: true,
                       deletionMark: false,
-                      pricesSet: true,
-                      needsPrices: false,
+                      pricesSet: false,
+                      needsPrices: true,
                     },
                     {
                       id: receiptShopId,
@@ -341,8 +341,8 @@ test("E2E all 6 fixes: VAZ cart match, interchangeable cart badge, direct suppli
                     vatIncluded: false,
                     editable: true,
                     total: isClientOnly ? 1200 : 2400,
-                    pricesSet: isClientOnly,
-                    needsPrices: !isClientOnly,
+                    pricesSet: false,
+                    needsPrices: true,
                     rows: [
                       {
                         name: "Уплотнитель стекла | LADA",
@@ -588,16 +588,16 @@ test("E2E all 6 fixes: VAZ cart match, interchangeable cart badge, direct suppli
     await page.click("#cart-order-cancel");
     if (await page.locator("#cart-modal[open]").count()) await page.click("#cart-close");
 
-    // 4 & 5. Приходные накладные: Нет цен only for shop receipt + hover/click replacements popover -> product card
+    // 4 & 5. Приходные накладные: Нет цен for all receipts (including client-order) + hover/click replacements popover -> product card
     await openSection("receipts", "receipts-function-tab");
     await page.waitForSelector(`tr[data-receipt-id="${receiptClientOnlyId}"]`);
-    assert.equal(await page.locator(`tr[data-receipt-id="${receiptClientOnlyId}"] .dg-price-warn-badge`).count(), 0);
+    assert.equal(await page.locator(`tr[data-receipt-id="${receiptClientOnlyId}"] .dg-price-warn-badge`).count(), 1);
     assert.equal(await page.locator(`tr[data-receipt-id="${receiptShopId}"] .dg-price-warn-badge`).count(), 1);
 
-    // Open client-only receipt -> banner must remain hidden; test hover & click on replacement stock number
+    // Open client-only receipt -> banner must be visible too; test hover & click on replacement stock number
     await page.dblclick(`tr[data-receipt-id="${receiptClientOnlyId}"]`);
     await page.waitForSelector(".dg-stock-repl-trigger");
-    assert.equal(await page.locator(".dg-price-alert:not([hidden])").count(), 0);
+    await page.locator(".dg-price-alert:not([hidden])").waitFor({ state: "visible" });
 
     // Hover over replacement count -> popover appears with clickable link
     const replTrigger = page.locator(".dg-stock-repl-trigger").first();

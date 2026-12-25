@@ -2203,11 +2203,7 @@ export function bootstrapReceipts(section) {
     addFact("Организация", item.organization);
     addFact("Сумма", `${money.format(item.total)} ₽`, "dg-inspector__sum");
     if (item.posted && !item.deletionMark) {
-      if (item.needsPrices === false) {
-        addFact("Цены", "Не требуются (под заказ)", "dg-inspector__price-ok");
-      } else {
-        addFact("Цены", item.pricesSet === false ? "Не установлены" : "Установлены", item.pricesSet === false ? "dg-inspector__price-warn" : "dg-inspector__price-ok");
-      }
+      addFact("Цены", item.pricesSet === false ? "Не установлены" : "Установлены", item.pricesSet === false ? "dg-inspector__price-warn" : "dg-inspector__price-ok");
     }
 
     const openBtn = node("button", "Открыть накладную", "dg-btn dg-btn--outline dg-inspector__open");
@@ -2215,7 +2211,7 @@ export function bootstrapReceipts(section) {
     openBtn.onclick = () => load(false, item.id);
 
     frag.append(head, dl, openBtn);
-    if (item.posted && !item.deletionMark && item.pricesSet === false && item.needsPrices !== false) {
+    if (item.posted && !item.deletionMark && item.pricesSet === false) {
       const setPricesBtn = node("button", "Установить цены", "dg-btn dg-btn--warn dg-inspector__open");
       setPricesBtn.type = "button";
       setPricesBtn.onclick = () => { void startPriceSettingFromReceipt(item.id); };
@@ -3222,11 +3218,7 @@ export function bootstrapReceipts(section) {
     });
 
     const syncReceiptPriceBanner = () => {
-      const goodsRows = model.rows.filter((r) => !r.service);
-      const hasShopGoods = model.needsPrices === false
-        ? false
-        : goodsRows.some((r) => !String(r.buyer || "").trim() && !r.buyerOrderId);
-      const showWarn = Boolean(saved.documentId && model.posted && model.editable && model.pricesSet === false && hasShopGoods);
+      const showWarn = Boolean(saved.documentId && model.posted && model.editable && model.pricesSet === false);
       priceAlertBar.hidden = !showWarn;
       if (saved.documentId && model.priceDocId) {
         priceStatusChip.hidden = false;
@@ -5967,12 +5959,11 @@ export function bootstrapReceipts(section) {
           }
           const listItem = loadedItems.find(x => x.id === receiptId);
           if (listItem) {
-            const effectivePricesSet = listItem.needsPrices === false ? true : hasPostedPrices;
-            listItem.pricesSet = effectivePricesSet;
+            listItem.pricesSet = hasPostedPrices;
             const listRow = rowById.get(receiptId);
             if (listRow) {
               const existingBadge = listRow.querySelector(".dg-price-warn-badge");
-              if (effectivePricesSet) existingBadge?.remove();
+              if (hasPostedPrices) existingBadge?.remove();
               else if (!existingBadge && listItem.posted && !listItem.deletionMark) {
                 const partyTd = listRow.querySelector('[data-dg-cell="party"]');
                 if (partyTd) {
