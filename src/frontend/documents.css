@@ -10361,3 +10361,72 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
 }
 
 
+
+/* Product Card: Barcodes tab (PC UI Kit) */
+.dg-prod-pane--barcodes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 18px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+.dg-prod-barcodes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dg-prod-barcodes-head__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dg-prod-barcodes-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--dg-ink);
+}
+.dg-prod-barcodes-sub {
+  font-size: 12.5px;
+  color: var(--dg-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-prod-barcodes-empty {
+  padding: 28px 16px;
+  text-align: center;
+  border: 1px dashed var(--dg-border);
+  border-radius: 8px;
+  color: var(--dg-ink-muted);
+  background: var(--dg-surface-2, #f8fafc);
+  font-size: 13.5px;
+}
+.dg-prod-barcodes-table-wrap {
+  border: 1px solid var(--dg-border);
+  border-radius: 8px;
+  overflow: auto;
+  background: var(--dg-surface, #fff);
+}
+.dg-prod-barcodes-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.dg-prod-barcodes-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--dg-ink);
+  letter-spacing: 0.02em;
+  user-select: all;
+}
+.dg-prod-barcodes-col-act {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}

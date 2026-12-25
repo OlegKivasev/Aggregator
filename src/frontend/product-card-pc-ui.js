@@ -317,9 +317,21 @@ export function renderProductCardPc({
   const tabsLeft = node("div", undefined, "dg-prod-tabs-bar__left");
   const tabsRight = node("div", undefined, "dg-prod-tabs-bar__right");
 
-  let activeTab = page.pcActiveTab === "documents" && canShowDocumentsTab ? "documents" : "main";
+  const barcodesList = Array.isArray(card.barcodes) ? card.barcodes : [];
+  let activeTab = page.pcActiveTab === "documents" && canShowDocumentsTab
+    ? "documents"
+    : page.pcActiveTab === "barcodes"
+      ? "barcodes"
+      : "main";
   const tabDefs = [
     { id: "main", label: "Основное", active: activeTab === "main", onClick: () => switchTab("main") },
+    {
+      id: "barcodes",
+      label: barcodesList.length ? `Штрихкоды (${barcodesList.length})` : "Штрихкоды",
+      icon: ICONS.barcode,
+      active: activeTab === "barcodes",
+      onClick: () => switchTab("barcodes"),
+    },
   ];
   if (canShowDocumentsTab) {
     tabDefs.push({
@@ -2434,7 +2446,81 @@ export function renderProductCardPc({
   page.paintRecommendation(card.recommendation);
 
   // ==========================================================================
-  // TAB 2: ДОКУМЕНТЫ («Документы по номенклатуре»)
+  // TAB 2: ШТРИХКОДЫ («Штрихкоды номенклатуры»)
+  // ==========================================================================
+  const barcodesPane = node("div", undefined, "dg-prod-pane dg-prod-pane--barcodes");
+  barcodesPane.hidden = true;
+
+  const barcodesHead = node("div", undefined, "dg-prod-barcodes-head");
+  const barcodesTitleWrap = node("div", undefined, "dg-prod-barcodes-head__info");
+  barcodesTitleWrap.append(
+    node("h3", barcodesList.length ? `Штрихкоды (${barcodesList.length})` : "Штрихкоды", "dg-prod-barcodes-title"),
+    node("span", card.name || "", "dg-prod-barcodes-sub"),
+  );
+  barcodesHead.append(barcodesTitleWrap);
+
+  if (barcodesList.length > 0) {
+    const copyAllBtn = node("button", "Копировать все", "dg-btn dg-btn--outline dg-btn--sm");
+    copyAllBtn.type = "button";
+    copyAllBtn.addEventListener("click", () => {
+      const text = barcodesList.map((b) => b.code).filter(Boolean).join("\n");
+      if (!text) return;
+      navigator.clipboard?.writeText(text).then(() => {
+        const prev = copyAllBtn.textContent;
+        copyAllBtn.textContent = "Скопировано";
+        setTimeout(() => { copyAllBtn.textContent = prev; }, 1400);
+      }).catch(() => {});
+    });
+    barcodesHead.append(copyAllBtn);
+  }
+  barcodesPane.append(barcodesHead);
+
+  if (!barcodesList.length) {
+    barcodesPane.append(node("div", "У этой номенклатуры нет штрихкодов в 1С.", "dg-prod-barcodes-empty"));
+  } else {
+    const tableWrap = node("div", undefined, "dg-prod-barcodes-table-wrap");
+    const table = node("table", undefined, "dg-table dg-prod-barcodes-table");
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    hr.append(
+      node("th", "№", "dg-col-idx"),
+      node("th", "Штрихкод"),
+      node("th", "Ед. изм."),
+      node("th", "Характеристика"),
+      node("th", "", "dg-prod-barcodes-col-act"),
+    );
+    thead.append(hr);
+    const tbody = document.createElement("tbody");
+    barcodesList.forEach((item, idx) => {
+      const tr = document.createElement("tr");
+      tr.append(node("td", String(idx + 1), "dg-col-idx"));
+      const codeTd = node("td", undefined, "dg-prod-barcodes-code-cell");
+      const codeEl = node("code", item.code || "—", "dg-prod-barcodes-code");
+      codeTd.append(codeEl);
+      tr.append(codeTd);
+      tr.append(node("td", item.unit || card.unit || "—"));
+      tr.append(node("td", item.characteristic || "—"));
+      const actTd = node("td", undefined, "dg-prod-barcodes-col-act");
+      const copyBtn = node("button", "Копировать", "dg-btn dg-btn--ghost dg-btn--xs");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", () => {
+        if (!item.code) return;
+        navigator.clipboard?.writeText(item.code).then(() => {
+          copyBtn.textContent = "Скопировано";
+          setTimeout(() => { copyBtn.textContent = "Копировать"; }, 1400);
+        }).catch(() => {});
+      });
+      actTd.append(copyBtn);
+      tr.append(actTd);
+      tbody.append(tr);
+    });
+    table.append(thead, tbody);
+    tableWrap.append(table);
+    barcodesPane.append(tableWrap);
+  }
+
+  // ==========================================================================
+  // TAB 3: ДОКУМЕНТЫ («Документы по номенклатуре»)
   // ==========================================================================
   const docsPane = node("div", undefined, "dg-prod-pane dg-prod-pane--docs");
   docsPane.hidden = true;
@@ -3116,6 +3202,7 @@ export function renderProductCardPc({
       entry.setActive(id === nextTab);
     }
     mainPane.hidden = nextTab !== "main";
+    barcodesPane.hidden = nextTab !== "barcodes";
     docsPane.hidden = nextTab !== "documents";
     if (nextTab === "documents") {
       void loadDocumentsTab(false);
@@ -3169,9 +3256,11 @@ export function renderProductCardPc({
     window.removeEventListener("aggregator-nomenclature-stock-changed", onExternalOrderOrStockChange);
   });
 
-  shell.append(tabsBar, mainPane, docsPane);
+  shell.append(tabsBar, mainPane, barcodesPane, docsPane);
   if (activeTab === "documents") {
     switchTab("documents");
+  } else if (activeTab === "barcodes") {
+    switchTab("barcodes");
   }
 
   return {

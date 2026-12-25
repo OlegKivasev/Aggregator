@@ -3448,3 +3448,64 @@ dialog.product-card.mt-prod-sheet > .product-card-content {
     gap: 8px;
   }
 }
+
+/* Product Card: Mobile / Tablet Barcodes view */
+.mt-prod-barcodes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mt-prod-barcodes__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mt-prod-barcodes__count {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--mt-ink-muted, var(--dg-ink-muted, #526174));
+}
+.mt-prod-barcodes__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mt-prod-barcodes__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--mt-border, var(--line));
+  border-radius: 10px;
+  background: var(--mt-surface, var(--surface));
+}
+.mt-prod-barcodes__info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.mt-prod-barcodes__code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--mt-ink, var(--ink));
+  word-break: break-all;
+  user-select: all;
+}
+.mt-prod-barcodes__meta {
+  font-size: 12.5px;
+  color: var(--mt-ink-muted, #526174);
+}
+.mt-prod-barcodes__copy {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding-inline: 12px;
+}

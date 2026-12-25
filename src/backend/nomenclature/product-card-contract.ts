@@ -70,7 +70,7 @@ function parseDetails(fields: Record<string, unknown>) {
 function parseCard(value: unknown) {
   const fields = objectFields(value, ["code", "type", "typeName", "name", "printName", "description", "noFractionalQuantity", "invalid",
     "article", "brand", "brandId", "category", "categoryId", "isOilCategory", "oilSpecs", "battery", "unit", "stock", "stockDetails",
-    ...detailFields, "period", "prices", "oem", "applicability", "replacements", "canEditReplacements", "canEditProduct", "detailsPending", "priceTypes", "defaultPriceTypes"]);
+    ...detailFields, "period", "prices", "oem", "applicability", "barcodes", "replacements", "canEditReplacements", "canEditProduct", "detailsPending", "priceTypes", "defaultPriceTypes"]);
   const stock = number(fields.stock, 0);
   const dates = objectFields(fields.period, ["from", "to"]);
   if (fields.detailsPending !== undefined && typeof fields.detailsPending !== "boolean") return invalid();
@@ -132,6 +132,16 @@ function parseCard(value: unknown) {
       return { make: label(row.make, 150), model: label(row.model, 300), from: label(row.from, 10), to: label(row.to, 10),
         body: label(row.body, 150), bodyCode: label(row.bodyCode, 150), engine: label(row.engine, 100),
         engineCode: label(row.engineCode, 150), note: label(row.note) };
+    }),
+    ...(fields.barcodes === undefined ? {} : {
+      barcodes: rows(fields.barcodes, 500, (value) => {
+        const row = objectFields(value, ["code", "unit", "characteristic"]);
+        return {
+          code: label(row.code, 200),
+          unit: label(row.unit, 100),
+          characteristic: label(row.characteristic, 150),
+        };
+      }),
     }),
     replacements: rows(fields.replacements, 10000, (value) => {
       const row = objectFields(value, ["id", "name", "article", "brand", "automatic"]);
@@ -230,6 +240,7 @@ export function productCardForRepair(result: ProductCardResult, visibility: { hi
     canEditReplacements: false,
     canEditProduct: false,
     image: null, oem: visibility.hideArticle ? [] : card.oem,
+    ...(card.barcodes === undefined ? {} : { barcodes: visibility.hideArticle ? [] : card.barcodes }),
     stockDetails: { ...card.stockDetails, replacements: card.stockDetails.replacements.map((row) => repairProductForUser(row, visibility)) },
     replacements: card.replacements.map((row) => ({ ...repairProductForUser(row, visibility), brand: visibility.hideBrand ? "" : row.brand })),
   } };

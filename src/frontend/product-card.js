@@ -804,6 +804,55 @@ function createView() {
     void load();
   }
 
+  function showProductBarcodes(page, card, trigger) {
+    const body = subview(page, "Штрихкоды", trigger, card.name || "");
+    const wrap = element("div", undefined, "mt-prod-barcodes");
+    const barcodesList = Array.isArray(card.barcodes) ? card.barcodes : [];
+
+    if (!barcodesList.length) {
+      wrap.append(status("У этой номенклатуры нет штрихкодов в 1С."));
+      body.append(wrap);
+      return;
+    }
+
+    if (barcodesList.length > 1) {
+      const topBar = element("div", undefined, "mt-prod-barcodes__bar");
+      topBar.append(element("span", `Всего штрихкодов: ${barcodesList.length}`, "mt-prod-barcodes__count"));
+      const copyAllBtn = button("Копировать все", () => {
+        const text = barcodesList.map((b) => b.code).filter(Boolean).join("\n");
+        if (!text) return;
+        navigator.clipboard?.writeText(text).then(() => {
+          copyAllBtn.textContent = "Скопировано";
+          setTimeout(() => { copyAllBtn.textContent = "Копировать все"; }, 1400);
+        }).catch(() => {});
+      }, "mt-btn mt-btn--ghost");
+      topBar.append(copyAllBtn);
+      wrap.append(topBar);
+    }
+
+    const listEl = element("ul", undefined, "mt-prod-barcodes__list");
+    for (const item of barcodesList) {
+      const li = element("li", undefined, "mt-prod-barcodes__item");
+      const info = element("div", undefined, "mt-prod-barcodes__info");
+      info.append(element("code", item.code || "—", "mt-prod-barcodes__code"));
+      const metaParts = [item.unit || card.unit || "", item.characteristic || ""].filter(Boolean);
+      if (metaParts.length) {
+        info.append(element("span", metaParts.join(" · "), "mt-prod-barcodes__meta"));
+      }
+      const copyBtn = button("Копировать", () => {
+        if (!item.code) return;
+        navigator.clipboard?.writeText(item.code).then(() => {
+          copyBtn.textContent = "Скопировано";
+          setTimeout(() => { copyBtn.textContent = "Копировать"; }, 1400);
+        }).catch(() => {});
+      }, "mt-btn mt-btn--ghost mt-prod-barcodes__copy");
+      li.append(info, copyBtn);
+      listEl.append(li);
+    }
+    wrap.append(listEl);
+    body.append(wrap);
+  }
+
   function showProductDocuments(page, card, productId, trigger) {
     const body = subview(page, "Документы по номенклатуре", trigger, card.name || "");
     const wrap = element("div", undefined, "mt-prod-docs");
@@ -3266,6 +3315,14 @@ function createView() {
       analogsTrigger.title = "Проверить аналоги товара на складе 1С";
       primaryTools.push(analogsTrigger);
     }
+    const mobileBarcodesList = Array.isArray(card.barcodes) ? card.barcodes : [];
+    const barcodesLabel = mobileBarcodesList.length ? `Штрихкоды (${mobileBarcodesList.length})` : "Штрихкоды";
+    const barcodesTrigger = iconButton(barcodesLabel, ICONS.scanner, () => {
+      showProductBarcodes(page, card, barcodesTrigger);
+    }, "mt-btn product-card-barcodes-trigger");
+    barcodesTrigger.title = "Все штрихкоды номенклатуры из 1С";
+    primaryTools.push(barcodesTrigger);
+
     const canShowMobileDocuments = canUseNomenclatureActions && Boolean(productId) && page.url.startsWith("/api/nomenclature/");
     if (canShowMobileDocuments) {
       const docsLabel = page.documentsCache ? `Документы (${page.documentsCache.items.length})` : "Документы";
