@@ -1879,7 +1879,7 @@ export function bootstrapReceipts(section) {
       if (section.hidden) {
         document.getElementById("receipts-function-tab")?.click();
       }
-      edit({ document: draft });
+      edit({ document: { editable: true, ...draft } });
     },
     openReceiptById(receiptId) {
       if (!receiptId) return;
@@ -3073,6 +3073,9 @@ export function bootstrapReceipts(section) {
       editable: true,
       operationName: "Поступление от поставщика",
     };
+    if (!saved.documentId && model.editable === undefined) {
+      model.editable = true;
+    }
     if (!Array.isArray(model.vatRates) || !model.vatRates.length) {
       model.vatRates = receiptDefaults?.vatRates || [];
     }
