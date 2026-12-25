@@ -663,7 +663,7 @@ function normalizedResults(part: RosskoPart, requestedArticle: string, isAnalog:
       warehouseFull: stock.warehouse,
       deliveryDate: deliveryStart || deliveryEnd || derivedDelivery,
       ...(deliveryStart && deliveryEnd && deliveryStart !== deliveryEnd ? { deliveryDateTo: deliveryEnd } : {}),
-      deliveryDateApproximate: Boolean(deliveryStart || deliveryEnd || derivedDelivery),
+      deliveryDateApproximate: stock.stockType === 0 ? false : Boolean(deliveryStart || deliveryEnd || derivedDelivery),
       ...(stock.multiplicity && stock.multiplicity > 1 ? { rosskoMultiplicity: stock.multiplicity } : {}),
       ...(stock.stockType !== undefined && stock.stockType !== null ? { rosskoStockType: stock.stockType } : {}),
       ...(stock.extra && stock.extra > 0 ? { rosskoExtra: stock.extra } : {}),

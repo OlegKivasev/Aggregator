@@ -920,7 +920,7 @@ export const bootstrapCart = ({ getMarkupPrice, showPurchasePrice, openPricing, 
               return `<tr${warnings.length ? ' class="offer-row--has-warning"' : ""}><td class="cart-item-part"><span>${escapeHtml(formatBrand(result.brand))}</span>
               <span class="cart-item-article">${escapeHtml(formatArticle(result.article))}</span></td><td class="cart-item-name"><div class="result-title-stack"><span>${escapeHtml(result.title)}</span>${renderWarningBadgeHtml(warnings)}</div>
               <span class="cart-item-warehouse">${escapeHtml(result.warehouse ?? "Склад не указан")}</span>
-              <span class="cart-item-warehouse"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo) ? "delivery-date--warning" : ""}">${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span></span></td>
+              <span class="cart-item-warehouse"><span class="${hasOfferDeliveryWarning(result.supplier, result.deliveryDate, result.deliveryDateTo, undefined, result) ? "delivery-date--warning" : ""}"${result.supplier === "rossko" && result.rosskoStockType === 1 ? ' title="Партнёрский склад Росско. Неточные сроки поставки"' : ""}>${escapeHtml(formatDeliveryDate(result.deliveryDate, result.deliveryDateApproximate, result.deliveryDateTo))}</span></span></td>
               <td class="cart-item-quantity" data-label="Кол-во">${quantity}</td><td class="cart-item-price" data-label="Цена, ₽">${renderPrices(result)}</td>
               <td class="cart-item-sum" data-label="Стоимость, ₽">${renderPrices(result, quantity)}</td></tr>`;
             }).join("")}

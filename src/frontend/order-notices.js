@@ -12,7 +12,8 @@ export function hasSupplierWeekendDelivery(supplier, valueFrom, valueTo = null) 
   return [0, 6].includes(lastWeekday) && to - from <= maximumSpan;
 }
 
-export function hasOfferDeliveryWarning(supplier, valueFrom, valueTo = null, now = Date.now()) {
+export function hasOfferDeliveryWarning(supplier, valueFrom, valueTo = null, now = Date.now(), options = null) {
+  if (supplier === "rossko" && options?.rosskoStockType === 1) return true;
   if (hasSupplierWeekendDelivery(supplier, valueFrom, valueTo)) return true;
   if (supplier !== "part-kom") return false;
   const from = deliveryCalendarDay(valueFrom);
