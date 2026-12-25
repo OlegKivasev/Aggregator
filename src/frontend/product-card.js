@@ -144,6 +144,9 @@ const ICONS = {
   minimize: ["M3 11.5h10"],
   scanner: ["M2.5 3.5v9", "M5.5 3.5v9", "M8 3.5v9", "M11 3.5v9", "M13.5 3.5v9"],
   battery: ["M2 5.2h10.8a1 1 0 0 1 1 1v3.6a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6.2a1 1 0 0 1 1-1Z", "M14.5 7v2", "M4.8 6.8v2.4M3.6 8h2.4", "M8.8 8h2.2"],
+  documents: ["M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z", "M9.5 2.5V6H13", "M5.5 9h5", "M5.5 11.5h3.5"],
+  refresh: ["M13 8a5 5 0 1 1-1.3-3.4", "M13 2.8v2.7h-2.7"],
+  tree: ["M4 3v10", "M4 6.5h4.5", "M4 11h4.5", "M9 5h4v3H9Z", "M9 9.5h4v3H9Z"],
 };
 
 function facts(entries) {
@@ -524,6 +527,7 @@ function createView() {
     }
     page.detailsStream?.close();
     page.historyRequest?.abort();
+    page.documentsRequest?.abort();
     page.editRequest?.abort();
     page.drafts?.split?.view?.abort();
     page.drafts?.merge?.view?.abort();
@@ -720,6 +724,7 @@ function createView() {
       }
     } else {
       page.historyRequest?.abort();
+      page.documentsRequest?.abort();
       page.editRequest?.abort();
     }
     page.activeView = "main";
@@ -797,6 +802,362 @@ function createView() {
     }
     form.addEventListener("submit", (event) => { event.preventDefault(); void load(); });
     void load();
+  }
+
+  function showProductDocuments(page, card, productId, trigger) {
+    const body = subview(page, "Документы по номенклатуре", trigger, card.name || "");
+    const wrap = element("div", undefined, "mt-prod-docs");
+
+    const DOC_GROUPS = [
+      { key: "all", label: "Все" },
+      { key: "orders", label: "Заказы и счета" },
+      { key: "invoices", label: "Накладные" },
+      { key: "retail", label: "Розница" },
+      { key: "other", label: "Другие виды" },
+    ];
+    const PERIOD_PRESETS = [
+      { key: "all", label: "Всё" },
+      { key: "7d", label: "7 дн." },
+      { key: "30d", label: "30 дн." },
+      { key: "month", label: "Месяц" },
+      { key: "year", label: "Год" },
+    ];
+    const localDayOffset = (offsetDays) => {
+      const d = new Date();
+      d.setDate(d.getDate() + offsetDays);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+    const monthStart = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+    };
+    const moneyFmt = new Intl.NumberFormat("ru-RU", {
+      style: "currency",
+      currency: "RUB",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const formatDocDate = (iso) => {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+      const dayIso = iso.slice(0, 10);
+      const todayIso = localDayOffset(0);
+      const dd = String(d.getDate()).padStart(2, "0");
+      const mm = String(d.getMonth() + 1).padStart(2, "0");
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mi = String(d.getMinutes()).padStart(2, "0");
+      if (dayIso === todayIso) return `Сегодня, ${hh}:${mi}`;
+      return `${dd}.${mm}.${yyyy}`;
+    };
+
+    let allItems = page.documentsCache ? [...page.documentsCache.items] : [];
+    let truncated = Boolean(page.documentsCache?.truncated);
+    let loading = false;
+    let activeGroup = "all";
+    let activePeriod = "all";
+    let searchText = "";
+
+    // Search + Refresh row
+    const searchRow = element("div", undefined, "mt-prod-docs-search-row");
+    const searchBox = element("div", undefined, "mt-prod-docs-search-box");
+    const searchInput = element("input", undefined, "mt-input mt-prod-docs-search-input");
+    searchInput.type = "search";
+    searchInput.placeholder = "Номер, контрагент, операция…";
+    searchInput.setAttribute("aria-label", "Поиск по документам номенклатуры");
+    searchInput.addEventListener("input", () => {
+      searchText = searchInput.value.trim().toLowerCase();
+      renderList();
+    });
+    searchBox.append(searchInput);
+
+    const refreshBtn = element("button", undefined, "mt-icon-btn mt-prod-docs-refresh");
+    refreshBtn.type = "button";
+    refreshBtn.title = "Обновить документы из 1С";
+    refreshBtn.setAttribute("aria-label", "Обновить документы из 1С");
+    refreshBtn.append(iconSvg(ICONS.refresh));
+    refreshBtn.addEventListener("click", () => void loadDocs(true));
+    searchRow.append(searchBox, refreshBtn);
+
+    // Group filter chips
+    const groupsRow = element("div", undefined, "mt-prod-docs-chips");
+    groupsRow.setAttribute("role", "tablist");
+    groupsRow.setAttribute("aria-label", "Группы документов");
+    const groupButtons = new Map();
+    for (const g of DOC_GROUPS) {
+      const btn = element("button", g.label, `mt-prod-docs-chip${g.key === activeGroup ? " is-active" : ""}`);
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        activeGroup = g.key;
+        syncChips();
+        renderList();
+      });
+      groupButtons.set(g.key, btn);
+      groupsRow.append(btn);
+    }
+
+    // Period filter pills
+    const periodsRow = element("div", undefined, "mt-prod-docs-periods");
+    const periodButtons = new Map();
+    for (const p of PERIOD_PRESETS) {
+      const btn = element("button", p.label, `mt-prod-docs-period${p.key === activePeriod ? " is-active" : ""}`);
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        activePeriod = p.key;
+        syncChips();
+        renderList();
+      });
+      periodButtons.set(p.key, btn);
+      periodsRow.append(btn);
+    }
+
+    const banner = element("p", "", "mt-prod-docs-banner");
+    banner.hidden = true;
+    const setBanner = (text, tone = "info") => {
+      banner.textContent = text || "";
+      banner.dataset.tone = text ? tone : "";
+      banner.hidden = !text;
+    };
+
+    const summaryBar = element("div", "", "mt-prod-docs-summary");
+    const listHost = element("div", undefined, "mt-prod-docs-list");
+
+    wrap.append(searchRow, groupsRow, periodsRow, banner, summaryBar, listHost);
+    body.append(wrap);
+
+    const syncChips = () => {
+      const counts = { all: allItems.length, orders: 0, invoices: 0, retail: 0, other: 0 };
+      for (const it of allItems) {
+        if (counts[it.group] !== undefined) counts[it.group] += 1;
+        else counts.other += 1;
+      }
+      for (const g of DOC_GROUPS) {
+        const btn = groupButtons.get(g.key);
+        if (!btn) continue;
+        btn.classList.toggle("is-active", g.key === activeGroup);
+        btn.setAttribute("aria-selected", String(g.key === activeGroup));
+        const cnt = counts[g.key] || 0;
+        btn.textContent = allItems.length ? `${g.label} (${cnt})` : g.label;
+      }
+      for (const p of PERIOD_PRESETS) {
+        const btn = periodButtons.get(p.key);
+        if (!btn) continue;
+        btn.classList.toggle("is-active", p.key === activePeriod);
+        btn.setAttribute("aria-pressed", String(p.key === activePeriod));
+      }
+    };
+
+    const getDateFrom = () => {
+      if (activePeriod === "7d") return localDayOffset(-6);
+      if (activePeriod === "30d") return localDayOffset(-29);
+      if (activePeriod === "month") return monthStart();
+      if (activePeriod === "year") return `${localDayOffset(0).slice(0, 4)}-01-01`;
+      return "";
+    };
+
+    const openDocRow = async (row) => {
+      if (!row) return;
+      if (!row.openable) {
+        setBanner(`Документ «${row.documentType} № ${row.number || "—"}» пока открывается только в 1С.`, "info");
+        return;
+      }
+      setBanner("");
+      if (row.docKind === "receipt") {
+        if (dialog.open) dialog.close();
+        const m = await import("./documents.js");
+        m.openReceiptDocument?.(row.id);
+      } else if (row.docKind === "priceSetting") {
+        if (dialog.open) dialog.close();
+        const m = await import("./documents.js");
+        m.openPriceSettingDocument?.(row.id);
+      } else if (row.docKind === "supplierOrder") {
+        if (dialog.open) dialog.close();
+        window.dispatchEvent(new CustomEvent("aggregator-open-supplier-order", { detail: { id: row.id } }));
+      } else if (row.docKind === "workOrder") {
+        window.__aggregatorRepairsBridge?.openWorkOrder({
+          documentId: row.id,
+          number: row.number,
+          date: row.date,
+          vehicleName: row.counterparty,
+        });
+      } else if (row.docKind === "customerOrder") {
+        window.__aggregatorRepairsBridge?.openCustomerOrder({
+          documentId: row.id,
+          number: row.number,
+          date: row.date,
+          customerName: row.counterparty,
+        });
+      } else if (row.docKind === "inventory") {
+        if (dialog.open) dialog.close();
+        const m = await import("./inventory-ui.js?v=inv-8");
+        document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "inventory" } }));
+        document.getElementById("inventory-function-tab")?.click();
+        m.openInventoryDocument?.(row.id);
+      }
+    };
+
+    const openRelatedRow = async (row) => {
+      if (!row) return;
+      const m = await import("./documents.js");
+      m.openRelatedDocsForDocument?.(row.id, `${row.documentType} № ${row.number || "—"} от ${formatDocDate(row.date)}`);
+    };
+
+    const renderList = () => {
+      syncChips();
+      const dateFrom = getDateFrom();
+      const filtered = allItems.filter((it) => {
+        if (activeGroup !== "all" && it.group !== activeGroup) return false;
+        const day = it.date ? it.date.slice(0, 10) : "";
+        if (dateFrom && day && day < dateFrom) return false;
+        if (searchText) {
+          const hay = `${it.number || ""} ${formatDocDate(it.date)} ${it.documentType || ""} ${it.operation || ""} ${it.counterparty || ""} ${it.organization || ""} ${it.comment || ""} ${it.amount ?? ""}`.toLowerCase();
+          if (!hay.includes(searchText)) return false;
+        }
+        return true;
+      });
+      filtered.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+
+      if (loading && !allItems.length) {
+        summaryBar.textContent = "";
+        listHost.replaceChildren(status("Загружаются документы по номенклатуре из 1С…"));
+        return;
+      }
+
+      const shown = filtered.length;
+      const total = allItems.length;
+      let sumQty = 0;
+      let hasQty = false;
+      let sumAmt = 0;
+      let hasAmt = false;
+      for (const r of filtered) {
+        if (r.quantity != null) { sumQty += r.quantity; hasQty = true; }
+        if (r.amount != null) { sumAmt += r.amount; hasAmt = true; }
+      }
+      const summaryParts = [
+        shown === total
+          ? `Всего: ${total}${truncated ? "+" : ""}`
+          : `Показано: ${shown} из ${total}${truncated ? "+" : ""}`,
+      ];
+      if (hasQty) summaryParts.push(`Кол-во: ${quantity.format(sumQty)}${card.unit ? ` ${card.unit}` : ""}`);
+      if (hasAmt) summaryParts.push(`Сумма: ${moneyFmt.format(sumAmt)}`);
+      summaryBar.textContent = summaryParts.join(" · ");
+
+      if (!filtered.length) {
+        listHost.replaceChildren(status(allItems.length
+          ? "По выбранным фильтрам документы не найдены."
+          : "По этой номенклатуре документов в 1С нет."));
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      for (const row of filtered) {
+        const cardEl = element(
+          "article",
+          undefined,
+          `mt-prod-doc-card${row.openable ? " is-openable" : ""}${row.deletionMark ? " is-deleted" : !row.posted ? " is-draft" : ""}`,
+        );
+
+        const topRow = element("div", undefined, "mt-prod-doc-card__top");
+        const titleGroup = element("div", undefined, "mt-prod-doc-card__title-group");
+        const statusDot = element("span", row.deletionMark ? "×" : row.posted ? "✓" : "•",
+          `mt-prod-doc-status ${row.deletionMark ? "is-deleted" : row.posted ? "is-posted" : "is-draft"}`);
+        statusDot.title = row.deletionMark ? "Помечен на удаление" : row.posted ? "Проведён" : "Не проведён";
+        const typeEl = element("strong", row.documentType || "Документ", "mt-prod-doc-card__type");
+        titleGroup.append(statusDot, typeEl);
+        const dateEl = element("span", formatDocDate(row.date), "mt-prod-doc-card__date");
+        topRow.append(titleGroup, dateEl);
+
+        const midRow = element("div", undefined, "mt-prod-doc-card__mid");
+        const metaLeft = element("div", undefined, "mt-prod-doc-card__meta");
+        if (row.number) metaLeft.append(element("span", `№ ${row.number}`, "mt-prod-doc-card__num"));
+        if (row.operation) metaLeft.append(element("span", row.operation, "mt-prod-doc-card__op"));
+
+        const figures = element("div", undefined, "mt-prod-doc-card__figures");
+        if (row.quantity != null) {
+          figures.append(element("span", `${quantity.format(row.quantity)}${card.unit ? ` ${card.unit}` : ""}`, "mt-prod-doc-card__qty"));
+        }
+        if (row.amount != null) {
+          figures.append(element("span", moneyFmt.format(row.amount), "mt-prod-doc-card__amt"));
+        }
+        midRow.append(metaLeft, figures);
+        cardEl.append(topRow, midRow);
+
+        if (row.counterparty || row.organization) {
+          const partyRow = element("div", undefined, "mt-prod-doc-card__party");
+          if (row.counterparty) partyRow.append(element("span", row.counterparty, "mt-prod-doc-card__counterparty"));
+          if (row.organization) partyRow.append(element("span", row.organization, "mt-prod-doc-card__org"));
+          cardEl.append(partyRow);
+        }
+        if (row.comment && row.comment.trim()) {
+          cardEl.append(element("div", row.comment.trim(), "mt-prod-doc-card__comment"));
+        }
+
+        const footRow = element("div", undefined, "mt-prod-doc-card__foot");
+        const relBtn = element("button", undefined, "mt-prod-doc-link");
+        relBtn.type = "button";
+        relBtn.append(iconSvg(ICONS.tree), element("span", "Связанные"));
+        relBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          void openRelatedRow(row);
+        });
+        footRow.append(relBtn);
+        if (row.openable) {
+          const openBtn = element("button", "Открыть ›", "mt-prod-doc-link mt-prod-doc-link--primary");
+          openBtn.type = "button";
+          openBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            void openDocRow(row);
+          });
+          footRow.append(openBtn);
+        } else {
+          footRow.append(element("span", "Только в 1С", "mt-prod-doc-only-1c"));
+        }
+        cardEl.append(footRow);
+
+        cardEl.addEventListener("click", () => void openDocRow(row));
+        frag.append(cardEl);
+      }
+      listHost.replaceChildren(frag);
+    };
+
+    const loadDocs = async (force = false) => {
+      if (page.documentsCache && !force) {
+        allItems = [...page.documentsCache.items];
+        truncated = Boolean(page.documentsCache.truncated);
+        setBanner(truncated ? "Показаны 1 000 последних документов по номенклатуре." : "", "info");
+        renderList();
+        return;
+      }
+      page.documentsRequest?.abort();
+      const request = new AbortController();
+      page.documentsRequest = request;
+      loading = true;
+      refreshBtn.disabled = true;
+      setBanner("Загружаются документы по номенклатуре из 1С…", "info");
+      renderList();
+      try {
+        const data = await read(
+          `/api/nomenclature/products/${encodeURIComponent(productId)}/documents`,
+          AbortSignal.any([page.controller.signal, request.signal]),
+        );
+        if (request.signal.aborted || current !== page) return;
+        allItems = Array.isArray(data?.items) ? data.items : [];
+        truncated = Boolean(data?.truncated);
+        page.documentsCache = { items: allItems, truncated };
+        setBanner(truncated ? "Показаны 1 000 последних документов по номенклатуре." : "", "info");
+      } catch (error) {
+        if (!request.signal.aborted && current === page) {
+          setBanner(error instanceof Error ? error.message : "Не удалось загрузить документы по номенклатуре.", "error");
+        }
+      } finally {
+        loading = false;
+        refreshBtn.disabled = false;
+        if (!request.signal.aborted && current === page) renderList();
+      }
+    };
+
+    void loadDocs(false);
   }
 
   function showPriceSettings(page, card, refresh, trigger) {
@@ -2904,6 +3265,15 @@ function createView() {
       ), "mt-btn product-card-stock-analogs-trigger");
       analogsTrigger.title = "Проверить аналоги товара на складе 1С";
       primaryTools.push(analogsTrigger);
+    }
+    const canShowMobileDocuments = canUseNomenclatureActions && Boolean(productId) && page.url.startsWith("/api/nomenclature/");
+    if (canShowMobileDocuments) {
+      const docsLabel = page.documentsCache ? `Документы (${page.documentsCache.items.length})` : "Документы";
+      const docsTrigger = iconButton(docsLabel, ICONS.documents, () => {
+        showProductDocuments(page, card, productId, docsTrigger);
+      }, "mt-btn product-card-documents-trigger");
+      docsTrigger.title = "Документы по номенклатуре из 1С";
+      primaryTools.push(docsTrigger);
     }
 
     let replacementsSectionEl = null;
