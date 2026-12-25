@@ -780,31 +780,39 @@ export function bootstrapSupplierOrders(section, productPricing) {
         return rowObj;
       });
       let synonymGroups = cachedSearchSynonymGroups || [];
-      void loadNomenclatureSearchSynonyms().then((loaded) => {
-        if (loaded?.length && dialog.isConnected) {
-          synonymGroups = loaded;
-          if (searchTerm.trim()) renderPickerRows();
-        }
-      });
+      const tabKey = `new:multi-receipt-${++newTabSeq}`;
+      const shell = node("div", undefined, "dg-shell dg-doc-form dg-multi-receipt-tab");
 
-      const dialog = node("dialog", undefined, "dg-confirm-dialog dg-multi-receipt-dialog");
-      const box = node("div", undefined, "dg-confirm-dialog__box dg-multi-receipt__box");
+      const commands = node("header", undefined, "dg-toolbar dg-doc-toolbar");
+      const cmdLeft = node("div", undefined, "dg-toolbar__left");
+      const cmdRight = node("div", undefined, "dg-toolbar__right");
 
-      const head = node("div", undefined, "dg-confirm-dialog__head");
-      const titleWrap = node("div", undefined, "dg-multi-receipt__title-wrap");
-      titleWrap.append(
-        node("h3", "Подбор товаров в приходную накладную", "dg-confirm-dialog__title"),
-        node("span", `${data.header.party || "Поставщик"} · заказов: ${ids.length} · позиций к поступлению: ${pickerRows.length}`, "dg-multi-receipt__subtitle"),
-      );
-      const closeX = node("button", "×", "dg-confirm-dialog__close");
-      closeX.type = "button";
-      closeX.setAttribute("aria-label", "Закрыть");
-      head.append(titleWrap, closeX);
+      const backBtn = node("button", "← К списку", "dg-btn dg-btn--ghost");
+      backBtn.type = "button";
+      backBtn.onclick = () => showList();
+
+      const heading = node("h3", "Подбор товаров в приходную", "dg-doc-title");
+      const partyPill = node("span", data.header.party || "Поставщик", "dg-pill dg-pill--new");
+      const metaSpan = node("span", `Заказов: ${ids.length} · К поступлению: ${pickerRows.length}`, "dg-multi-receipt__subtitle");
+      cmdLeft.append(backBtn, heading, partyPill, metaSpan);
+
+      const createReceiptBtn = node("button", "Сформировать приходную", "dg-btn dg-btn--primary");
+      createReceiptBtn.type = "button";
+      createReceiptBtn.disabled = true;
+
+      const closeTabBtn = node("button", "×", "dg-btn dg-btn--ghost dg-ro-close-btn");
+      closeTabBtn.type = "button";
+      closeTabBtn.title = "Закрыть вкладку";
+      closeTabBtn.setAttribute("aria-label", "Закрыть вкладку");
+      closeTabBtn.onclick = () => { void closeTab(tabKey, false); };
+
+      cmdRight.append(createReceiptBtn, closeTabBtn);
+      commands.append(cmdLeft, cmdRight);
 
       const bar = node("div", undefined, "dg-multi-receipt__bar");
       const searchInput = node("input", undefined, "dg-input dg-multi-receipt__search");
       searchInput.type = "search";
-      searchInput.placeholder = "Быстрый поиск: артикул, название, № заказа, машина…";
+      searchInput.placeholder = "Быстрый поиск: артикул, название, синоним, № заказа, машина…";
       searchInput.autocomplete = "off";
 
       const filterGroup = node("div", undefined, "dg-multi-receipt__filters");
@@ -821,36 +829,36 @@ export function bootstrapSupplierOrders(section, productPricing) {
       const table = node("table", undefined, "dg-table dg-multi-receipt__table");
       const thead = table.createTHead();
       const hr = thead.insertRow();
-      for (const [label, cls] of [
-        ["", "dg-align-center"],
-        ["Товар", ""],
-        ["Артикул", ""],
-        ["Заказ поставщику", ""],
-        ["Покупатель / Машина", ""],
-        ["Ост.", "dg-align-right"],
-        ["В приход", "dg-align-right"],
-        ["Цена", "dg-align-right"],
-        ["Сумма", "dg-align-right"],
+      for (const [label, cls, width] of [
+        ["", "dg-align-center", "38px"],
+        ["Товар", "", ""],
+        ["Артикул", "", "175px"],
+        ["Заказ поставщику", "", "190px"],
+        ["Покупатель / Машина", "", "210px"],
+        ["Ост.", "dg-align-right", "68px"],
+        ["В приход", "dg-align-right", "96px"],
+        ["Цена", "dg-align-right", "114px"],
+        ["Сумма", "dg-align-right", "114px"],
       ]) {
         const th = node("th", label, cls);
+        if (width) th.style.width = width;
         hr.append(th);
       }
       const tbody = table.createTBody();
       tableWrap.append(table);
 
-      const foot = node("div", undefined, "dg-confirm-dialog__actions dg-multi-receipt__foot");
+      const foot = node("footer", undefined, "dg-footer dg-multi-receipt__foot");
       const summaryEl = node("span", "Отметьте пришедшие позиции из накладной", "dg-multi-receipt__summary");
       const footBtns = node("div", undefined, "dg-multi-receipt__foot-btns");
-      const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--outline");
-      cancelBtn.type = "button";
-      const createReceiptBtn = node("button", "Сформировать приходную", "dg-btn dg-btn--primary");
-      createReceiptBtn.type = "button";
-      createReceiptBtn.disabled = true;
-      footBtns.append(cancelBtn, createReceiptBtn);
+      const createReceiptFootBtn = node("button", "Сформировать приходную", "dg-btn dg-btn--primary");
+      createReceiptFootBtn.type = "button";
+      createReceiptFootBtn.disabled = true;
+      footBtns.append(createReceiptFootBtn);
       foot.append(summaryEl, footBtns);
 
       let onlySelected = false;
       let searchTerm = "";
+      let isTabActive = false;
 
       const updateSummary = () => {
         const picked = pickerRows.filter((r) => r.selected && r.pickQuantity > 0);
@@ -858,9 +866,11 @@ export function bootstrapSupplierOrders(section, productPricing) {
         const total = picked.reduce((acc, r) => acc + Math.round(r.pickQuantity * r.pickPrice * 100) / 100, 0);
         btnSel.textContent = `Выбранные (${picked.length})`;
         createReceiptBtn.disabled = picked.length === 0;
+        createReceiptFootBtn.disabled = picked.length === 0;
         summaryEl.textContent = picked.length
           ? `Выбрано: ${picked.length} поз. из ${orderSet.size} заказ(ов) · Итого: ${money.format(total)}`
           : "Отметьте пришедшие позиции из накладной";
+        notifyTabsChanged();
       };
 
       const renderPickerRows = () => {
@@ -923,7 +933,6 @@ export function bootstrapSupplierOrders(section, productPricing) {
             qtyInp.value = String(r.pickQuantity);
             const cSum = tr.insertCell();
             const cPrice = tr.insertCell();
-            // Reorder cells so Price is before Sum
             tr.insertBefore(cPrice, cSum);
             cPrice.className = "dg-align-right";
             cSum.className = "dg-align-right dg-num";
@@ -1007,15 +1016,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
         renderPickerRows();
       };
 
-      const closeDialog = () => {
-        if (dialog.open) dialog.close();
-        dialog.remove();
-      };
-      closeX.onclick = closeDialog;
-      cancelBtn.onclick = closeDialog;
-      dialog.addEventListener("cancel", (e) => { e.preventDefault(); closeDialog(); });
-
-      createReceiptBtn.onclick = () => {
+      const submitPickedReceipt = () => {
         const picked = pickerRows.filter((r) => r.selected && r.pickQuantity > 0);
         if (!picked.length) return;
         const distinctOrderIds = [...new Set(picked.map((r) => r.orderId).filter(Boolean))];
@@ -1059,17 +1060,54 @@ export function bootstrapSupplierOrders(section, productPricing) {
             };
           }),
         };
-        closeDialog();
+        void closeTab(tabKey, true);
         openNewReceiptFromDraft(draft);
       };
 
-      box.append(head, bar, tableWrap, foot);
-      dialog.append(box);
-      document.body.append(dialog);
+      createReceiptBtn.onclick = submitPickedReceipt;
+      createReceiptFootBtn.onclick = submitPickedReceipt;
+
+      shell.append(commands, bar, tableWrap, foot);
       renderPickerRows();
+
+      const tab = {
+        key: tabKey,
+        form: shell,
+        getMeta() {
+          const pickedCount = pickerRows.filter((r) => r.selected && r.pickQuantity > 0).length;
+          return {
+            key: tabKey,
+            title: pickedCount > 0 ? `Подбор в приходную (${pickedCount})` : "Подбор в приходную",
+            subtitle: data.header.party || "",
+            hasDraft: pickedCount > 0,
+          };
+        },
+        isDirty() {
+          return pickerRows.some((r) => r.selected && r.pickQuantity > 0);
+        },
+        activate() {
+          isTabActive = true;
+          requestAnimationFrame(() => { if (isTabActive && shell.isConnected) searchInput.focus(); });
+        },
+        deactivate() {
+          isTabActive = false;
+        },
+        destroy() {
+          isTabActive = false;
+          shell.remove();
+        },
+      };
+
+      void loadNomenclatureSearchSynonyms().then((loaded) => {
+        if (loaded?.length && shell.isConnected) {
+          synonymGroups = loaded;
+          if (searchTerm.trim()) renderPickerRows();
+        }
+      });
+
+      openTabs.set(tabKey, tab);
+      activateTab(tabKey);
       updateSummary();
-      dialog.showModal();
-      searchInput.focus();
     } catch (error) {
       status.textContent = error?.message || "Не удалось открыть подбор товаров для приходной.";
       status.dataset.tone = "error";
