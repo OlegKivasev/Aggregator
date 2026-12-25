@@ -197,13 +197,56 @@ function normalizeOffer(offer: XmlElement, requestedArticle: string, analogBrand
   if (!/^\d+$/.test(refusal) || !Number.isSafeInteger(Number(refusal))) throw autopiterOfferError("TypeRefusal");
   if (rawQuantity && (quantity === null || !Number.isSafeInteger(quantity))) throw autopiterOfferError("NumberOfAvailable");
   if (currency && currency !== "RUB") throw autopiterOfferError("CurrencyName");
+  const refusalType = Number(refusal);
+  const reliableRaw = text(offer, "IsReliableSupplier").toLowerCase();
+  const autopiterReliableSupplier = reliableRaw === "true" || reliableRaw === "1";
+  const rawStatusName = text(offer, "NameStatus").replace(/\s+/g, " ").trim();
+  const autopiterStatusName = rawStatusName && rawStatusName.length <= 120 ? rawStatusName : null;
+  const rawStoreType = text(offer, "StoreType");
+  const autopiterStoreType = /^\d+$/.test(rawStoreType) && Number.isSafeInteger(Number(rawStoreType))
+    ? Number(rawStoreType)
+    : null;
+  const rawCertUrl = text(offer, "CertificateUrl");
+  let autopiterCertificateUrl: string | null = null;
+  if (rawCertUrl && rawCertUrl.length <= 2048) {
+    try {
+      const parsed = new URL(rawCertUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        autopiterCertificateUrl = parsed.toString();
+      }
+    } catch { /* ignore invalid certificate URL */ }
+  }
+  const rawSuccess = text(offer, "SuccessfulOrdersProcent");
+  const successVal = /^\d+$/.test(rawSuccess) ? Number(rawSuccess) : NaN;
+  const autopiterSuccessPercent = Number.isSafeInteger(successVal) && successVal >= 0 && successVal <= 100
+    ? successVal
+    : null;
+  const rawMinSales = text(offer, "MinNumberOfSales");
+  const minSalesVal = /^\d+$/.test(rawMinSales) ? Number(rawMinSales) : NaN;
+  const autopiterMinOrderQty = Number.isSafeInteger(minSalesVal) && minSalesVal > 1
+    ? minSalesVal
+    : null;
+  const rawSalesRating = text(offer, "SalesRating");
+  const salesRatingVal = /^\d+$/.test(rawSalesRating) ? Number(rawSalesRating) : NaN;
+  const autopiterSalesRating = Number.isSafeInteger(salesRatingVal) && salesRatingVal > 0
+    ? salesRatingVal
+    : null;
+
   const date = deliveryDate(text(offer, "DeliveryDate"));
   const result: NormalizedSearchResult = {
     supplier: "autopiter", brand, article, title, price,
     quantity: quantity && quantity > 0 ? quantity : null,
     warehouse: text(offer, "Region") || null,
     deliveryDate: date, deliveryDateApproximate: false,
-    isReturnable: Number(refusal) !== 3 && Number(refusal) !== 4,
+    isReturnable: refusalType !== 3 && refusalType !== 4,
+    autopiterRefusalType: refusalType,
+    ...(autopiterReliableSupplier ? { autopiterReliableSupplier: true } : {}),
+    ...(autopiterStatusName ? { autopiterStatusName } : {}),
+    ...(autopiterStoreType !== null ? { autopiterStoreType } : {}),
+    ...(autopiterCertificateUrl ? { autopiterCertificateUrl } : {}),
+    ...(autopiterSuccessPercent !== null ? { autopiterSuccessPercent } : {}),
+    ...(autopiterMinOrderQty !== null ? { autopiterMinOrderQty } : {}),
+    ...(autopiterSalesRating !== null ? { autopiterSalesRating } : {}),
     link: "https://autopiter.ru/",
     ...(analogBrand !== undefined ? { isAnalog: true } : {}),
   };

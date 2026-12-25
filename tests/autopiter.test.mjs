@@ -13,6 +13,7 @@ import { SupplierAuthError, SupplierIntegrationError, SupplierTimeoutError } fro
 import { runSupplierSearch } from "../src/backend/suppliers/run-supplier-search.ts";
 import { getPurchaseReference } from "../src/backend/purchasing/purchase-offer.ts";
 import { isAutopiterReturnableVisible } from "../src/frontend/autopiter-return-settings.js";
+import { renderAutopiterMinOrderBadge, renderDeliveryWarehouse } from "../src/frontend/result-formatting.js";
 
 // Fictional SOAP fixtures; no requests to real suppliers.
 const credentials = { login: "123456", password: " test-password " };
@@ -209,7 +210,7 @@ test("Autopiter prices every exact catalog once, filters other articles and repl
   assert.ok(calls.slice(1).every((call) => call.params.SearchCross === "0" && call.params.Currency === "РУБ"));
   assert.equal(results.length, 2);
   assert.deepEqual(results[0], { supplier: "autopiter", article: "A-1", brand: "TEST", title: "Тестовый фильтр & комплект", price: 125.5,
-    quantity: 7, warehouse: "Тестовый склад", deliveryDate: "2026-11-10T00:00:00.000Z", deliveryDateApproximate: false, isReturnable: true, link: "https://autopiter.ru/" });
+    quantity: 7, warehouse: "Тестовый склад", deliveryDate: "2026-11-10T00:00:00.000Z", deliveryDateApproximate: false, isReturnable: true, autopiterRefusalType: 1, link: "https://autopiter.ru/" });
   assert.deepEqual(getPurchaseReference(results[0]), { supplier: "autopiter", detailUid: "fixture-detail", sellerId: "10" });
   assert.equal(JSON.stringify(results[0]).includes("detailUid"), false);
   assert.equal(typeof adapter.searchAnalogs, "function");
@@ -761,4 +762,56 @@ test("Autopiter credentials survive restart encrypted and logout prevents late a
     assert.equal(sessions.getAutopiterCookie(), null);
     assert.equal(sessions.getSession("autopiter").authorized, false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("Autopiter parses and renders dealer, reliable supplier, certificate, success rate, min order, refusal type and sales rating", async () => {
+  const [rich, unsafe] = await searchOffers(
+    offer({
+      IsReliableSupplier: "true",
+      NameStatus: "Официальный дилер",
+      StoreType: "2",
+      CertificateUrl: "https://autopiter.ru/certificates/39660.pdf",
+      SuccessfulOrdersProcent: "96",
+      MinNumberOfSales: "4",
+      TypeRefusal: "2",
+      SalesRating: "18",
+    }) + offer({
+      IsReliableSupplier: "false",
+      NameStatus: "  ",
+      CertificateUrl: "javascript:alert(1)",
+      SuccessfulOrdersProcent: "150",
+      MinNumberOfSales: "1",
+      TypeRefusal: "3",
+      SalesRating: "0",
+    }),
+  );
+
+  assert.equal(rich.autopiterReliableSupplier, true);
+  assert.equal(rich.autopiterStatusName, "Официальный дилер");
+  assert.equal(rich.autopiterStoreType, 2);
+  assert.equal(rich.autopiterCertificateUrl, "https://autopiter.ru/certificates/39660.pdf");
+  assert.equal(rich.autopiterSuccessPercent, 96);
+  assert.equal(rich.autopiterMinOrderQty, 4);
+  assert.equal(rich.autopiterRefusalType, 2);
+  assert.equal(rich.autopiterSalesRating, 18);
+
+  const deliveryHtml = renderDeliveryWarehouse(rich);
+  assert.match(deliveryHtml, /autopiter-badge--reliable/);
+  assert.match(deliveryHtml, /autopiter-badge--dealer/);
+  assert.match(deliveryHtml, /Официальный дилер/);
+  assert.match(deliveryHtml, /href="https:\/\/autopiter\.ru\/certificates\/39660\.pdf"/);
+  assert.match(deliveryHtml, />96%</);
+  assert.match(deliveryHtml, /Уценка \(2\)/);
+  assert.match(deliveryHtml, /★18/);
+  assert.match(renderAutopiterMinOrderBadge(rich), /×4/);
+
+  assert.equal(unsafe.autopiterReliableSupplier, undefined);
+  assert.equal(unsafe.autopiterStatusName, undefined);
+  assert.equal(unsafe.autopiterCertificateUrl, undefined);
+  assert.equal(unsafe.autopiterSuccessPercent, undefined);
+  assert.equal(unsafe.autopiterMinOrderQty, undefined);
+  assert.equal(unsafe.autopiterRefusalType, 3);
+  assert.equal(unsafe.autopiterSalesRating, undefined);
+  assert.equal(renderAutopiterMinOrderBadge(unsafe), "");
+  assert.match(renderDeliveryWarehouse(unsafe), /Без возврата \(3\)/);
 });

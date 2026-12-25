@@ -44,6 +44,14 @@ export interface NormalizedSearchResult {
   deliveryDateTo?: string | null;
   deliveryDateApproximate: boolean;
   isReturnable?: boolean;
+  autopiterReliableSupplier?: boolean;
+  autopiterStatusName?: string | null;
+  autopiterStoreType?: number | null;
+  autopiterCertificateUrl?: string | null;
+  autopiterSuccessPercent?: number | null;
+  autopiterMinOrderQty?: number | null;
+  autopiterRefusalType?: number | null;
+  autopiterSalesRating?: number | null;
   link: string;
   isAnalog?: boolean;
 }
