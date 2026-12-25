@@ -4450,6 +4450,65 @@ export function triggerPcCellEdit(cell) {
 }
 
 /**
+ * Unified 1C PC table inline cell stepping:
+ * Moves inline editing from currentKey to the next/previous editable cell in the same row
+ * (following an optional explicit fieldOrder, e.g. ["name", "performer", "price", "multiplier"],
+ * or DOM order of [data-dg-edit-cell] cells). When wrapToNextRow is true, wraps across rows.
+ */
+export function stepPcRowCellEditor(
+  tr,
+  currentKey,
+  dir = 1,
+  {
+    fieldOrder = null,
+    wrapToNextRow = true,
+    skipRowSelector = ".is-removing, .order-inline-subrow, .dg-inline-add-row",
+    siblingFilter = null,
+  } = {},
+) {
+  if (!tr || !tr.isConnected) return false;
+  const domCells = [...tr.querySelectorAll("[data-dg-edit-cell]")];
+  const cellByKey = new Map(domCells.map((c) => [c.dataset.dgEditCell, c]));
+  const orderedCells = Array.isArray(fieldOrder) && fieldOrder.length
+    ? fieldOrder.map((key) => cellByKey.get(key)).filter(Boolean)
+    : domCells;
+  const pos = orderedCells.findIndex((c) => c.dataset.dgEditCell === currentKey);
+  if (pos >= 0) {
+    const next = orderedCells[pos + dir];
+    if (next) return triggerPcCellEdit(next);
+  } else if (Array.isArray(fieldOrder) && fieldOrder.length) {
+    const keyPos = fieldOrder.indexOf(currentKey);
+    if (keyPos >= 0) {
+      for (let i = keyPos + dir; i >= 0 && i < fieldOrder.length; i += dir) {
+        const candidate = cellByKey.get(fieldOrder[i]);
+        if (candidate) return triggerPcCellEdit(candidate);
+      }
+    }
+  }
+  if (!wrapToNextRow) return false;
+  let sibling = dir > 0 ? tr.nextElementSibling : tr.previousElementSibling;
+  while (sibling) {
+    const skipped = (skipRowSelector && sibling.matches?.(skipRowSelector))
+      || (typeof siblingFilter === "function" && !siblingFilter(sibling));
+    if (!skipped) {
+      const sibDom = [...sibling.querySelectorAll("[data-dg-edit-cell]")];
+      const sibMap = new Map(sibDom.map((c) => [c.dataset.dgEditCell, c]));
+      const sibOrdered = Array.isArray(fieldOrder) && fieldOrder.length
+        ? fieldOrder.map((key) => sibMap.get(key)).filter(Boolean)
+        : sibDom;
+      if (sibOrdered.length) {
+        const target = dir > 0
+          ? (sibOrdered.find((c) => c.dataset.dgEditCell !== "name") || sibOrdered[0])
+          : sibOrdered[sibOrdered.length - 1];
+        return triggerPcCellEdit(target);
+      }
+    }
+    sibling = dir > 0 ? sibling.nextElementSibling : sibling.previousElementSibling;
+  }
+  return false;
+}
+
+/**
  * Returns true if the user currently has a non-empty native text selection inside containerEl
  * (e.g. after dragging mouse across a product name or article to copy it).
  */

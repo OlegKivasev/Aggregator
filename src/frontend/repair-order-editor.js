@@ -5,6 +5,7 @@ import {
   createPickerCreateProductAction,
   attachPcCellEditTrigger,
   triggerPcCellEdit,
+  stepPcRowCellEditor,
   formatShortFio,
   readSharedClipboard,
   writeSharedClipboard,
@@ -772,6 +773,7 @@ export function createOrderEditorController({
     if (row.itemType === "work") {
       row.basePrice = rawPrice;
       row.price = applyWorkCardMarkup(rawPrice);
+      row.focusCellKey = "performer";
     } else {
       row.price = rawPrice;
     }
@@ -795,7 +797,10 @@ export function createOrderEditorController({
     row.article = "";
     row.stock = null;
     row.price = 0;
-    if (row.itemType === "work") row.basePrice = 0;
+    if (row.itemType === "work") {
+      row.basePrice = 0;
+      row.focusCellKey = "performer";
+    }
     notify();
   };
 
@@ -1798,36 +1803,8 @@ export function createOrderEditorController({
   };
 
   // --- PC-only 1C click-to-edit cell helpers (matching Приходная накладная UI Kit) ---
-  const stepRowCellEditor = (tr, currentKey, dir) => {
-    if (!tr || !tr.isConnected) return;
-    const cells = [...tr.querySelectorAll("[data-dg-edit-cell]")];
-    const pos = cells.findIndex((c) => c.dataset.dgEditCell === currentKey);
-    if (pos >= 0) {
-      const next = cells[pos + dir];
-      if (next) {
-        triggerPcCellEdit(next);
-        return;
-      }
-    }
-    let sibling = dir > 0 ? tr.nextElementSibling : tr.previousElementSibling;
-    while (sibling) {
-      if (
-        !sibling.classList.contains("is-removing")
-        && !sibling.classList.contains("order-inline-subrow")
-        && !sibling.classList.contains("dg-inline-add-row")
-      ) {
-        const sibCells = [...sibling.querySelectorAll("[data-dg-edit-cell]")];
-        if (sibCells.length) {
-          const target = dir > 0
-            ? (sibCells.find((c) => c.dataset.dgEditCell !== "name") || sibCells[0])
-            : sibCells[sibCells.length - 1];
-          triggerPcCellEdit(target);
-          return;
-        }
-      }
-      sibling = dir > 0 ? sibling.nextElementSibling : sibling.previousElementSibling;
-    }
-  };
+  const WORK_INLINE_STEP_ORDER = ["name", "performer", "price", "multiplier", "quantity"];
+  const stepRowCellEditor = (tr, currentKey, dir, opts = {}) => stepPcRowCellEditor(tr, currentKey, dir, opts);
 
   const calcGoodsPriceFromSum = (nextSum, qty, discountPercent, discountAmount, discountMode) => {
     const safeQty = qty > 0 ? qty : 1;
@@ -1858,6 +1835,8 @@ export function createOrderEditorController({
     onCommit,
     onRevert,
     paintDisplay,
+    advanceOnEnter = false,
+    stepOrder = null,
   }) => {
     cell.classList.add("dg-cell-editable");
     cell.dataset.dgEditCell = cellKey;
@@ -1895,6 +1874,9 @@ export function createOrderEditorController({
         if (e.key === "Enter") {
           e.preventDefault();
           finish(true);
+          if (advanceOnEnter) {
+            stepRowCellEditor(tr, cellKey, 1, { fieldOrder: stepOrder, wrapToNextRow: false });
+          }
         } else if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -1902,7 +1884,7 @@ export function createOrderEditorController({
         } else if (e.key === "Tab") {
           e.preventDefault();
           finish(true);
-          stepRowCellEditor(tr, cellKey, e.shiftKey ? -1 : 1);
+          stepRowCellEditor(tr, cellKey, e.shiftKey ? -1 : 1, { fieldOrder: stepOrder });
         }
       });
       input.addEventListener("blur", () => finish(true));
@@ -2084,6 +2066,8 @@ export function createOrderEditorController({
     getPerformerName,
     onPick,
     paintDisplay,
+    advanceOnPick = false,
+    stepOrder = null,
   }) => {
     cell.classList.add("dg-cell-editable");
     cell.dataset.dgEditCell = "performer";
@@ -2105,6 +2089,9 @@ export function createOrderEditorController({
       const combo = buildPerformerCombobox(getPerformerId(), (val, labelName) => {
         onPick(val, labelName);
         finish();
+        if (advanceOnPick && val) {
+          stepRowCellEditor(tr, "performer", 1, { fieldOrder: stepOrder, wrapToNextRow: false });
+        }
       }, { panelItemType, fallbackName: getPerformerName() });
 
       const inp = combo.querySelector("input");
@@ -2119,7 +2106,7 @@ export function createOrderEditorController({
         } else if (e.key === "Tab") {
           e.preventDefault();
           finish();
-          stepRowCellEditor(tr, "performer", e.shiftKey ? -1 : 1);
+          stepRowCellEditor(tr, "performer", e.shiftKey ? -1 : 1, { fieldOrder: stepOrder });
         }
       }, true);
       combo.addEventListener("focusout", () => {
@@ -2491,6 +2478,8 @@ export function createOrderEditorController({
                     notifySaveBar();
                   },
                   paintDisplay: paintPerf,
+                  advanceOnPick: isWorkRow,
+                  stepOrder: isWorkRow ? WORK_INLINE_STEP_ORDER : null,
                 });
               }
               tr.append(perfCell);
@@ -2534,6 +2523,8 @@ export function createOrderEditorController({
                   min: "0",
                   step: "0.01",
                   dataAttr: "data-order-row-price",
+                  advanceOnEnter: isWorkRow,
+                  stepOrder: isWorkRow ? WORK_INLINE_STEP_ORDER : null,
                   getInitialValue: () => row.price,
                   captureSnapshot: () => ({ price: row.price, basePrice: row.basePrice, discountAmount: row.discountAmount }),
                   onInput(val) {
@@ -2657,6 +2648,7 @@ export function createOrderEditorController({
                 step: "any",
                 dataAttr: "data-order-row-qty",
                 dataAttrVal: col.key,
+                stepOrder: isWorkRow ? WORK_INLINE_STEP_ORDER : null,
                 getInitialValue: () => row.quantity,
                 captureSnapshot: () => ({ quantity: row.quantity, discountAmount: row.discountAmount }),
                 onInput(val) {
@@ -3060,6 +3052,16 @@ export function createOrderEditorController({
         }
       }
       frag.append(tr);
+      if (pcInline && row.focusCellKey) {
+        const targetKey = row.focusCellKey;
+        row.focusCellKey = "";
+        requestAnimationFrame(() => {
+          if (!tr.isConnected) return;
+          const targetCell = tr.querySelector(`[data-dg-edit-cell="${targetKey}"]`);
+          if (targetCell) triggerPcCellEdit(targetCell);
+          else stepRowCellEditor(tr, "name", 1, { fieldOrder: WORK_INLINE_STEP_ORDER, wrapToNextRow: false });
+        });
+      }
 
       // Optional sub-row for Admin inline «Новая работа в 1С»
       if (isAdmin && openWorkCreateTarget?.kind === "newRow" && openWorkCreateTarget.localId === row.localId) {

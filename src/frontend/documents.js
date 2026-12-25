@@ -27,6 +27,7 @@ import {
   attachPcListKeyboardNav,
   attachPcCellEditTrigger,
   triggerPcCellEdit,
+  stepPcRowCellEditor,
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
   formatShortFio,
@@ -4359,20 +4360,10 @@ export function bootstrapReceipts(section) {
           cell.classList.toggle("dg-cell-required", isCellRequiredMissing(key) && activeCellEditor?.td !== cell);
         };
         const editableOrder = ["name", ...numKeys, "sum"];
-        const stepCellEditor = (curTr, curKey, dir) => {
-          const pos = editableOrder.indexOf(curKey);
-          if (pos < 0) return;
-          const nextPos = pos + dir;
-          if (nextPos >= 0 && nextPos < editableOrder.length) {
-            triggerPcCellEdit(curTr.querySelector(`td[data-dg-edit-cell="${editableOrder[nextPos]}"]`));
-            return;
-          }
-          const siblingTr = dir > 0 ? curTr.nextElementSibling : curTr.previousElementSibling;
-          if (siblingTr?.dataset?.dgRow === "1") {
-            const targetKey = dir > 0 ? editableOrder[1] : editableOrder[editableOrder.length - 1];
-            triggerPcCellEdit(siblingTr.querySelector(`td[data-dg-edit-cell="${targetKey}"]`));
-          }
-        };
+        const stepCellEditor = (curTr, curKey, dir) => stepPcRowCellEditor(curTr, curKey, dir, {
+          fieldOrder: editableOrder,
+          siblingFilter: (s) => s.dataset?.dgRow === "1",
+        });
 
         const openNumericEditor = (cell, key) => {
           if (!model.editable) return;

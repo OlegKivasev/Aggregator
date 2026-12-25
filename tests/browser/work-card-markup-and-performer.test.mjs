@@ -292,18 +292,17 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
 
     const row1 = page.locator('#repair-order-work tr.order-inline-row').first();
     const perfCell1 = row1.locator('td[data-dg-edit-cell="performer"]');
-    assert.equal((await perfCell1.innerText()).trim(), "—", "New work performer must be empty dash, NOT Ответственный");
-    assert.equal(await perfCell1.evaluate((el) => el.classList.contains("dg-cell-required")), true, "Empty work performer cell must be highlighted red as unfilled");
-    assert.equal(await perfCell1.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(254, 242, 242)", "Empty work performer cell must have red tint background");
-
-    // Verify dropdown default option is «Не указан» and placeholder is «Выберите исполнителя»
-    await perfCell1.dblclick();
+    // After picking a work, 1C-style inline chain immediately opens Performer combobox (empty, NOT Ответственный)
     const perfComboInput = perfCell1.locator('[data-order-performer-input="true"]');
+    await perfComboInput.waitFor({ state: "visible" });
+    assert.equal(await perfComboInput.inputValue(), "", "New work performer must be empty, NOT Ответственный");
     assert.equal(await perfComboInput.getAttribute("placeholder"), "Выберите исполнителя");
     const defaultOptText = await perfCell1.locator('.order-performer-combo__option.is-default').innerText();
     assert.equal(defaultOptText.trim(), "Не указан");
     await perfComboInput.press("Escape");
+    assert.equal((await perfCell1.innerText()).trim(), "—", "New work performer must be empty dash, NOT Ответственный");
     assert.equal(await perfCell1.evaluate((el) => el.classList.contains("dg-cell-required")), true, "Closing combobox without picking must keep red empty highlight");
+    assert.equal(await perfCell1.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(254, 242, 242)", "Empty work performer cell must have red tint background");
 
     // Enter 100 in Price cell -> must become 105,00 (card +5% markup)
     const priceCell1 = row1.locator('td[data-dg-edit-cell="price"]');
