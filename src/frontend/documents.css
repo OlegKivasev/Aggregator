@@ -10204,7 +10204,7 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
 }
 
 .dg-confirm-dialog.dg-file-preview-dialog {
-  width: min(640px, calc(100vw - 24px));
+  width: min(980px, calc(100vw - 24px));
   max-width: none;
 }
 
@@ -10216,23 +10216,45 @@ html.desktop-workspace dialog.product-card.product-card--pc-ui:not(.product-card
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 200px;
-  max-height: 410px;
-  padding: 14px;
+  height: min(68vh, 620px);
+  padding: 12px;
   background: #f1f5f9;
-  overflow: hidden;
+  overflow: auto;
   color: var(--dg-ink-secondary, #475569);
   font-size: 13px;
   text-align: center;
+  user-select: none;
+}
+
+.dg-file-preview__stage.is-zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+  cursor: grab;
+}
+
+.dg-file-preview__stage.is-panning {
+  cursor: grabbing;
 }
 
 .dg-file-preview__canvas {
   display: block;
-  max-width: 100%;
-  max-height: 380px;
+  margin: auto;
+  flex: 0 0 auto;
   border-radius: 6px;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
   background: #fff;
+}
+
+.dg-file-preview__zoom-btn {
+  min-width: 30px;
+  padding-inline: 8px;
+  font-weight: 700;
+}
+
+.dg-file-preview__zoom-reset {
+  min-width: 54px;
+  padding-inline: 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 .dg-file-preview__actions {

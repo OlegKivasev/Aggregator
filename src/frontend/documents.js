@@ -4922,6 +4922,7 @@ export function bootstrapReceipts(section) {
 
         const img = new Image();
         let angle = 0;
+        let zoom = 1; // 1 = fit to stage; >1 = zoomed in
         let imageLoaded = false;
 
         const paintPreview = () => {
@@ -4930,28 +4931,84 @@ export function bootstrapReceipts(section) {
           const swap = normalized === 90 || normalized === 270;
           const nw = img.naturalWidth || 1;
           const nh = img.naturalHeight || 1;
-          const maxW = 540;
-          const maxH = 380;
+          const stageW = Math.max(320, (stage.clientWidth || 860) - 24);
+          const stageH = Math.max(260, (stage.clientHeight || 520) - 24);
           const srcW = swap ? nh : nw;
           const srcH = swap ? nw : nh;
-          const scale = Math.min(1, maxW / srcW, maxH / srcH);
-          const cw = Math.max(1, Math.round(srcW * scale));
-          const ch = Math.max(1, Math.round(srcH * scale));
-          previewCanvas.width = cw;
-          previewCanvas.height = ch;
+          const fitScale = Math.min(1, stageW / srcW, stageH / srcH);
+          const displayScale = fitScale * zoom;
+          const cssW = Math.max(1, Math.round(srcW * displayScale));
+          const cssH = Math.max(1, Math.round(srcH * displayScale));
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          // Cap backing store to avoid giant canvases on 4x zoom while keeping text razor-sharp
+          const maxCanvasDim = 4096;
+          const backingScale = Math.min(dpr, maxCanvasDim / Math.max(cssW, cssH));
+          previewCanvas.width = Math.max(1, Math.round(cssW * backingScale));
+          previewCanvas.height = Math.max(1, Math.round(cssH * backingScale));
+          previewCanvas.style.width = `${cssW}px`;
+          previewCanvas.style.height = `${cssH}px`;
           const ctx = previewCanvas.getContext("2d");
           if (!ctx) return;
-          ctx.clearRect(0, 0, cw, ch);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
           ctx.save();
-          ctx.translate(cw / 2, ch / 2);
+          ctx.translate(previewCanvas.width / 2, previewCanvas.height / 2);
           ctx.rotate((normalized * Math.PI) / 180);
-          const dw = Math.round(nw * scale);
-          const dh = Math.round(nh * scale);
+          const dw = nw * displayScale * backingScale;
+          const dh = nh * displayScale * backingScale;
           ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
           ctx.restore();
+          stage.classList.toggle("is-zoomed", zoom > 1.01);
+          zoomResetBtn.textContent = `${Math.round(zoom * 100)}%`;
           angleBadge.textContent = normalized ? `${normalized}°` : "";
           angleBadge.hidden = !normalized;
         };
+
+        const setZoom = (nextZoom) => {
+          const clamped = Math.max(0.5, Math.min(4, Math.round(nextZoom * 100) / 100));
+          if (clamped === zoom) return;
+          const prevRatioX = stage.scrollWidth > stage.clientWidth
+            ? (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth
+            : 0.5;
+          const prevRatioY = stage.scrollHeight > stage.clientHeight
+            ? (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight
+            : 0.5;
+          zoom = clamped;
+          paintPreview();
+          if (zoom > 1) {
+            stage.scrollLeft = Math.max(0, prevRatioX * stage.scrollWidth - stage.clientWidth / 2);
+            stage.scrollTop = Math.max(0, prevRatioY * stage.scrollHeight - stage.clientHeight / 2);
+          }
+        };
+
+        // Mouse wheel zoom + click-and-drag panning
+        stage.addEventListener("wheel", (e) => {
+          if (!imageLoaded) return;
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.25 : 0.8;
+          setZoom(zoom * factor);
+        }, { passive: false });
+
+        let panState = null;
+        stage.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0 || zoom <= 1.01) return;
+          panState = { x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+          stage.classList.add("is-panning");
+          stage.setPointerCapture?.(e.pointerId);
+        });
+        stage.addEventListener("pointermove", (e) => {
+          if (!panState) return;
+          stage.scrollLeft = panState.left - (e.clientX - panState.x);
+          stage.scrollTop = panState.top - (e.clientY - panState.y);
+        });
+        const stopPan = () => {
+          if (!panState) return;
+          panState = null;
+          stage.classList.remove("is-panning");
+        };
+        stage.addEventListener("pointerup", stopPan);
+        stage.addEventListener("pointercancel", stopPan);
 
         const actions = node("div", undefined, "dg-confirm-dialog__actions dg-file-preview__actions");
         const leftTools = node("div", undefined, "dg-file-preview__rotate-group");
@@ -4963,7 +5020,18 @@ export function bootstrapReceipts(section) {
         rotRightBtn.title = "Повернуть на 90° по часовой (→)";
         const angleBadge = node("span", "", "dg-file-preview__angle");
         angleBadge.hidden = true;
-        leftTools.append(rotLeftBtn, rotRightBtn, angleBadge);
+
+        const zoomOutBtn = node("button", "−", "dg-btn dg-btn--outline dg-file-preview__zoom-btn");
+        zoomOutBtn.type = "button";
+        zoomOutBtn.title = "Уменьшить (-)";
+        const zoomResetBtn = node("button", "100%", "dg-btn dg-btn--outline dg-file-preview__zoom-reset");
+        zoomResetBtn.type = "button";
+        zoomResetBtn.title = "Сбросить масштаб / 200%";
+        const zoomInBtn = node("button", "+", "dg-btn dg-btn--outline dg-file-preview__zoom-btn");
+        zoomInBtn.type = "button";
+        zoomInBtn.title = "Увеличить (+)";
+
+        leftTools.append(rotLeftBtn, rotRightBtn, angleBadge, zoomOutBtn, zoomResetBtn, zoomInBtn);
 
         const rightTools = node("div", undefined, "dg-file-preview__confirm-group");
         const cancelBtn = node("button", total > 1 ? "Пропустить" : "Отмена", "dg-btn dg-btn--outline");
@@ -4982,6 +5050,9 @@ export function bootstrapReceipts(section) {
 
         rotLeftBtn.onclick = () => { angle = (angle + 270) % 360; paintPreview(); };
         rotRightBtn.onclick = () => { angle = (angle + 90) % 360; paintPreview(); };
+        zoomOutBtn.onclick = () => setZoom(zoom / 1.35);
+        zoomInBtn.onclick = () => setZoom(zoom * 1.35);
+        zoomResetBtn.onclick = () => setZoom(zoom > 1.05 ? 1 : 2);
         closeX.onclick = () => finish(null);
         cancelBtn.onclick = () => finish(null);
         uploadBtn.onclick = async () => {
@@ -5002,6 +5073,9 @@ export function bootstrapReceipts(section) {
         dialog.addEventListener("keydown", (e) => {
           if (e.key === "ArrowLeft") { e.preventDefault(); angle = (angle + 270) % 360; paintPreview(); }
           else if (e.key === "ArrowRight") { e.preventDefault(); angle = (angle + 90) % 360; paintPreview(); }
+          else if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(zoom * 1.35); }
+          else if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoom(zoom / 1.35); }
+          else if (e.key === "0") { e.preventDefault(); setZoom(1); }
         });
 
         img.onload = () => {
