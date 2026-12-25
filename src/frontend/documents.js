@@ -4777,10 +4777,11 @@ export function bootstrapReceipts(section) {
     let filesKbNav = null;
     let filesAbort = null;
     let checkHasReceiptFiles = async () => false;
+    let pendingUploadFiles = [];
 
-    if (saved.documentId) {
+    {
       let filesList = Array.isArray(model.files) ? [...model.files] : [];
-      let filesLoaded = Array.isArray(model.files);
+      let filesLoaded = !saved.documentId || Array.isArray(model.files);
       let filesLoading = false;
       let filesQuery = "";
       let filesSortKey = "modifiedAt";
@@ -4789,7 +4790,10 @@ export function bootstrapReceipts(section) {
       let visibleFiles = [];
       let fileRowEls = [];
 
-      const filesTabLabel = () => (filesList.length > 0 ? `Файлы (${filesList.length})` : "Файлы");
+      const filesTabLabel = () => {
+        const total = filesList.length + pendingUploadFiles.length;
+        return total > 0 ? `Файлы (${total})` : "Файлы";
+      };
       const PAPERCLIP_ICON = ["M12.2 6.3 6.8 11.7a2 2 0 1 1-2.8-2.8l6.2-6.2a3.2 3.2 0 1 1 4.5 4.5l-6.4 6.4a4.4 4.4 0 0 1-6.2-6.2l5.6-5.6"];
       const DOWNLOAD_ICON = ["M8 2.5v7.5", "M5.2 7.4 8 10.2l2.8-2.8", "M3 12.8h10"];
 
@@ -4815,8 +4819,10 @@ export function bootstrapReceipts(section) {
       filesPane = node("div", undefined, "dg-receipt-files-pane");
       filesPane.hidden = true;
 
-      const filesSubtitleText = `Присоединенные файлы: Приходная накладная № ${model.number || "—"}`
-        + (model.incomingNumber ? ` (вх. ${model.incomingNumber})` : "");
+      const filesSubtitleText = saved.documentId
+        ? (`Присоединенные файлы: Приходная накладная № ${model.number || "—"}`
+          + (model.incomingNumber ? ` (вх. ${model.incomingNumber})` : ""))
+        : "Присоединенные файлы: Новая приходная накладная (файлы загрузятся в 1С при записи/проведении)";
       const filesHead = node("div", filesSubtitleText, "dg-receipt-files-head");
 
       const filesBanner = node("div", "", "dg-banner");
@@ -5107,7 +5113,7 @@ export function bootstrapReceipts(section) {
 
       const uploadReceiptFiles = async (rawFiles) => {
         const selected = Array.from(rawFiles || []).filter(Boolean);
-        if (!selected.length || !saved.documentId || uploadingFiles) return;
+        if (!selected.length || uploadingFiles) return;
         uploadingFiles = true;
         uploadFileBtn.disabled = true;
         let uploadedCount = 0;
@@ -5129,8 +5135,33 @@ export function bootstrapReceipts(section) {
             } else {
               dataBase64 = await readFileAsBase64(file);
             }
-            if (Math.ceil((dataBase64.length * 3) / 4) > 10 * 1024 * 1024) {
+            const decodedBytes = Math.ceil((dataBase64.length * 3) / 4);
+            if (decodedBytes > 10 * 1024 * 1024) {
               throw new Error(`Файл «${file.name}» после поворота превышает 10 МБ.`);
+            }
+            if (!saved.documentId) {
+              const dotIdx = file.name.lastIndexOf(".");
+              const ext = dotIdx > 0 ? file.name.slice(dotIdx + 1).toLowerCase() : "";
+              const baseName = dotIdx > 0 ? file.name.slice(0, dotIdx) : file.name;
+              const pendingId = `pending:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+              pendingUploadFiles.push({
+                id: pendingId,
+                pending: true,
+                name: baseName,
+                fileName: file.name,
+                extension: ext,
+                size: decodedBytes,
+                modifiedAt: new Date().toISOString(),
+                editor: "Ожидает записи",
+                description: "Будет загружен в 1С при записи или проведении",
+                dataBase64,
+              });
+              selectedFileId = pendingId;
+              uploadedCount += 1;
+              lastUploadedName = file.name;
+              markDirty();
+              renderFilesTable();
+              continue;
             }
             const progress = selected.length > 1 ? ` (${i + 1} из ${selected.length})` : "";
             setFilesBanner(`Загрузка файла «${file.name}»${progress}…`, "loading");
@@ -5152,12 +5183,22 @@ export function bootstrapReceipts(section) {
             renderFilesTable();
           }
           if (uploadedCount > 0) {
-            setFilesBanner(
-              uploadedCount === 1
-                ? `Файл «${lastUploadedName}» прикреплён к накладной.`
-                : `Прикреплено файлов: ${uploadedCount}.`,
-              "success",
-            );
+            if (!saved.documentId) {
+              setFilesBanner(
+                uploadedCount === 1
+                  ? `Файл «${lastUploadedName}» добавлен. Нажмите «Записать» или «Провести», чтобы сохранить накладную и прикрепить файл в 1С.`
+                  : `Добавлено файлов: ${uploadedCount}. Нажмите «Записать» или «Провести», чтобы сохранить накладную и прикрепить файлы в 1С.`,
+                "success",
+              );
+            } else {
+              const postHint = !model.posted ? " Нажмите «Провести» или «Провести и закрыть», чтобы провести накладную." : "";
+              setFilesBanner(
+                (uploadedCount === 1
+                  ? `Файл «${lastUploadedName}» прикреплён к накладной.`
+                  : `Прикреплено файлов: ${uploadedCount}.`) + postHint,
+                "success",
+              );
+            }
           } else {
             setFilesBanner("");
           }
@@ -5277,7 +5318,14 @@ export function bootstrapReceipts(section) {
       }, true);
 
       const markFileForDeletion = async (file) => {
-        if (!file || !saved.documentId) return;
+        if (!file) return;
+        if (file.pending) {
+          pendingUploadFiles = pendingUploadFiles.filter((f) => f.id !== file.id);
+          renderFilesTable();
+          setFilesBanner(`Файл «${file.fileName || file.name}» убран из очереди загрузки.`, "info");
+          return;
+        }
+        if (!saved.documentId) return;
         const confirmed = await dgConfirmDialog({
           title: "Пометка на удаление",
           text: `Пометить файл «${file.fileName || file.name}» на удаление?`,
@@ -5303,6 +5351,8 @@ export function bootstrapReceipts(section) {
       };
 
       checkHasReceiptFiles = async () => {
+        if (pendingUploadFiles.length > 0) return true;
+        if (!saved.documentId) return false;
         if (filesLoaded) return filesList.length > 0;
         try {
           const res = await api(true, { operation: "receiptFiles", documentId: saved.documentId });
@@ -5316,9 +5366,10 @@ export function bootstrapReceipts(section) {
       };
 
       const syncFilesSelection = () => {
-        const hasSel = visibleFiles.some((f) => f.id === selectedFileId);
-        openFileBtn.disabled = !hasSel;
-        downloadFileBtn.disabled = !hasSel;
+        const chosen = visibleFiles.find((f) => f.id === selectedFileId);
+        const canOpen = Boolean(chosen && !chosen.pending);
+        openFileBtn.disabled = !canOpen;
+        downloadFileBtn.disabled = !canOpen;
         for (const tr of fileRowEls) {
           tr.classList.toggle("is-selected", tr.dataset.fileId === selectedFileId);
         }
@@ -5335,14 +5386,15 @@ export function bootstrapReceipts(section) {
 
       const renderFilesTable = () => {
         sectionTabs.tabs.get("files")?.setLabel(filesTabLabel());
+        const combinedFiles = [...pendingUploadFiles, ...filesList];
         const q = filesQuery;
         const filtered = q
-          ? filesList.filter((f) => (
+          ? combinedFiles.filter((f) => (
             `${f.name || ""} ${f.fileName || ""} ${f.extension || ""} ${f.editor || ""} ${f.description || ""}`
               .toLowerCase()
               .includes(q)
           ))
-          : [...filesList];
+          : [...combinedFiles];
 
         filtered.sort((a, b) => {
           const av = filesSortKey === "size" ? (Number(a.size) || 0) : (a[filesSortKey] ?? "");
@@ -5422,17 +5474,18 @@ export function bootstrapReceipts(section) {
             const actWrap = node("div", undefined, "dg-file-actions-cell");
             const ext = String(file.extension || "").trim().toLowerCase().replace(/^\.+/, "");
             const previewable = PREVIEWABLE_FILE_EXTS.has(ext);
-            const rowOpenBtn = node("button", previewable ? "Открыть" : "Скачать", "dg-btn dg-btn--outline dg-btn--sm");
+            const rowOpenBtn = node("button", file.pending ? "Убрать" : (previewable ? "Открыть" : "Скачать"), "dg-btn dg-btn--outline dg-btn--sm");
             rowOpenBtn.type = "button";
             rowOpenBtn.disabled = Boolean(file.encrypted);
             rowOpenBtn.addEventListener("click", (e) => {
               e.stopPropagation();
               selectedFileId = file.id;
               syncFilesSelection();
-              openFileRecord(file, !previewable);
+              if (file.pending) void markFileForDeletion(file);
+              else openFileRecord(file, !previewable);
             });
             actWrap.append(rowOpenBtn);
-            if (previewable) {
+            if (previewable && !file.pending) {
               const rowDlBtn = node("button", undefined, "dg-btn dg-btn--ghost dg-btn--sm dg-file-dl-btn");
               rowDlBtn.type = "button";
               rowDlBtn.title = "Скачать файл";
@@ -5466,7 +5519,7 @@ export function bootstrapReceipts(section) {
             const tr = e.target.closest("tr[data-file-id]");
             if (!tr) return;
             const file = visibleFiles.find((f) => f.id === tr.dataset.fileId);
-            if (file) openFileRecord(file, false);
+            if (file && !file.pending) openFileRecord(file, false);
           });
           grid.tbody.addEventListener("contextmenu", (e) => {
             const tr = e.target.closest("tr[data-file-id]");
@@ -5477,39 +5530,49 @@ export function bootstrapReceipts(section) {
             e.stopPropagation();
             selectedFileId = file.id;
             syncFilesSelection();
-            filesCtxMenu.open(e, [
-              {
-                label: "Открыть",
-                icon: ICONS.openDoc,
-                disabled: Boolean(file.encrypted),
-                run: () => openFileRecord(file, false),
-              },
-              {
-                label: "Скачать",
-                icon: DOWNLOAD_ICON,
-                disabled: Boolean(file.encrypted),
-                run: () => openFileRecord(file, true),
-              },
-              { divider: true },
-              {
-                label: "Пометить на удаление",
-                icon: ICONS.trash,
-                danger: true,
-                run: () => void markFileForDeletion(file),
-              },
-            ]);
+            filesCtxMenu.open(e, file.pending
+              ? [{
+                  label: "Убрать из очереди",
+                  icon: ICONS.trash,
+                  danger: true,
+                  run: () => void markFileForDeletion(file),
+                }]
+              : [
+                  {
+                    label: "Открыть",
+                    icon: ICONS.openDoc,
+                    disabled: Boolean(file.encrypted),
+                    run: () => openFileRecord(file, false),
+                  },
+                  {
+                    label: "Скачать",
+                    icon: DOWNLOAD_ICON,
+                    disabled: Boolean(file.encrypted),
+                    run: () => openFileRecord(file, true),
+                  },
+                  { divider: true },
+                  {
+                    label: "Пометить на удаление",
+                    icon: ICONS.trash,
+                    danger: true,
+                    run: () => void markFileForDeletion(file),
+                  },
+                ]);
           });
         }
 
         filesTableHost.replaceChildren(grid.tableEl);
         filesCountMeta.textContent = q
-          ? `Показано: ${visibleFiles.length} из ${filesList.length}`
-          : `Всего файлов: ${filesList.length}`;
+          ? `Показано: ${visibleFiles.length} из ${combinedFiles.length}`
+          : `Всего файлов: ${combinedFiles.length}`;
         syncFilesSelection();
       };
 
       const loadReceiptFiles = async (force = false) => {
-        if (!saved.documentId) return;
+        if (!saved.documentId) {
+          renderFilesTable();
+          return;
+        }
         if (filesLoaded && !force) {
           renderFilesTable();
           return;
@@ -5662,6 +5725,23 @@ export function bootstrapReceipts(section) {
           rows,
           ...(batteryBanner.hasBatteries() ? { batterySerials: batteryBanner.getSlotsPayload() } : {}),
           post: action !== "Записать" });
+        if (result.documentId && pendingUploadFiles.length > 0) {
+          message.textContent = `Прикрепление файлов (${pendingUploadFiles.length}) в 1С…`;
+          const queued = [...pendingUploadFiles];
+          pendingUploadFiles = [];
+          for (const pf of queued) {
+            const upRes = await fetch(`/api/purchasing/receipts/${encodeURIComponent(result.documentId)}/files`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fileName: pf.fileName, dataBase64: pf.dataBase64 }),
+              signal: AbortSignal.timeout(90_000),
+            });
+            if (!upRes.ok) {
+              const errData = await upRes.json().catch(() => null);
+              throw new Error(errData?.message || `Накладная сохранена, но не удалось прикрепить файл «${pf.fileName}».`);
+            }
+          }
+        }
         stale = true;
         tabDirty = false;
         if (result.documentId) goodsCache.set(result.documentId, result.document.rows || []);
@@ -5852,7 +5932,24 @@ export function bootstrapReceipts(section) {
           }
         }
         if (priceStatusChanged) {
-          stale = true;
+          if (result.documentId && pendingUploadFiles.length > 0) {
+          message.textContent = `Прикрепление файлов (${pendingUploadFiles.length}) в 1С…`;
+          const queued = [...pendingUploadFiles];
+          pendingUploadFiles = [];
+          for (const pf of queued) {
+            const upRes = await fetch(`/api/purchasing/receipts/${encodeURIComponent(result.documentId)}/files`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fileName: pf.fileName, dataBase64: pf.dataBase64 }),
+              signal: AbortSignal.timeout(90_000),
+            });
+            if (!upRes.ok) {
+              const errData = await upRes.json().catch(() => null);
+              throw new Error(errData?.message || `Накладная сохранена, но не удалось прикрепить файл «${pf.fileName}».`);
+            }
+          }
+        }
+        stale = true;
           const activePrice = relItems.find(x => x.kind === "priceSetting" && !x.deletionMark && x.posted)
             || relItems.find(x => x.kind === "priceSetting" && !x.deletionMark);
           const hasPostedPrices = Boolean(activePrice && activePrice.posted);
@@ -6919,6 +7016,23 @@ export function bootstrapReceipts(section) {
             };
           }),
         });
+        if (result.documentId && pendingUploadFiles.length > 0) {
+          message.textContent = `Прикрепление файлов (${pendingUploadFiles.length}) в 1С…`;
+          const queued = [...pendingUploadFiles];
+          pendingUploadFiles = [];
+          for (const pf of queued) {
+            const upRes = await fetch(`/api/purchasing/receipts/${encodeURIComponent(result.documentId)}/files`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fileName: pf.fileName, dataBase64: pf.dataBase64 }),
+              signal: AbortSignal.timeout(90_000),
+            });
+            if (!upRes.ok) {
+              const errData = await upRes.json().catch(() => null);
+              throw new Error(errData?.message || `Накладная сохранена, но не удалось прикрепить файл «${pf.fileName}».`);
+            }
+          }
+        }
         stale = true;
         tabDirty = false;
         // Notify open parent receipt tab & loaded list row immediately so "Нет цен" disappears!

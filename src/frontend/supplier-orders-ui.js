@@ -1020,9 +1020,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
         const picked = pickerRows.filter((r) => r.selected && r.pickQuantity > 0);
         if (!picked.length) return;
         const distinctOrderIds = [...new Set(picked.map((r) => r.orderId).filter(Boolean))];
-        const distinctCustomerIds = [...new Set(picked.map((r) => r.customerOrderId).filter(Boolean))];
         const singleOrder = distinctOrderIds.length === 1 ? picked.find((r) => r.orderId === distinctOrderIds[0]) : null;
-        const singleCustomer = distinctCustomerIds.length === 1 ? picked.find((r) => r.customerOrderId === distinctCustomerIds[0]) : null;
 
         const draft = {
           ...data.header,
@@ -1033,8 +1031,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
           upd: false,
           supplierOrderId: singleOrder ? singleOrder.orderId : "",
           supplierOrder: singleOrder ? singleOrder.orderTitle : `Несколько заказов (${distinctOrderIds.length})`,
-          customerOrderId: singleCustomer ? singleCustomer.customerOrderId : "",
-          customerOrder: singleCustomer ? singleCustomer.customerOrder : "",
+          customerOrderId: "",
+          customerOrder: "",
           rows: picked.map((r) => {
             const sum = Math.round(r.pickQuantity * r.pickPrice * 100) / 100;
             return {
