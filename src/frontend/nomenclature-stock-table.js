@@ -12,7 +12,7 @@ import {
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 
 const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });

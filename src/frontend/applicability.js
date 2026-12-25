@@ -57,7 +57,7 @@ import { bootstrapInventory } from "./inventory-ui.js?v=inv-8";
 import { bootstrapRmk } from "./rmk-ui.js?v=rmk-2";
 import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-2";
-import { attachPcRowSelectionGuard, hasActiveTextSelectionIn } from "./onec-ui-kit.js?v=dg-kit-28";
+import { attachPcRowSelectionGuard, hasActiveTextSelectionIn } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
 const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
 const receiptUi = bootstrapReceipts(document.getElementById("receipts-function"));

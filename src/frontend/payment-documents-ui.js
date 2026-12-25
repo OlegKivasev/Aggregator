@@ -29,7 +29,7 @@ import {
   attachPcRowSelectionGuard,
   createContextMenu,
   attachManualTableColumnResizers,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController

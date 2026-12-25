@@ -47,7 +47,7 @@ import {
   positionFloatingDropdown,
   createPickerCreateProductAction,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 

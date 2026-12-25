@@ -16,7 +16,7 @@ import {
   positionFloatingDropdown, createPickerCreateProductAction,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";

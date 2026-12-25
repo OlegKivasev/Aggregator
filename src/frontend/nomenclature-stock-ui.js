@@ -1,6 +1,6 @@
 import { createNomenclatureNavigation } from "./nomenclature-navigation.js?v=dg-nom-2";
 import { createStockTable, DEFAULT_STOCK_COLUMN_ORDER, DEFAULT_STOCK_HIDDEN_COLUMNS } from "./nomenclature-stock-table.js?v=row-sel-1";
-import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, isPcDesktopWorkspace, ICONS } from "./onec-ui-kit.js?v=dg-kit-28";
+import { createListNavCluster, createMoreMenuButton, openColumnOrderDialog, isPcDesktopWorkspace, ICONS } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createNomenclatureInterchangeableDialog } from "./nomenclature-interchangeable-dialog.js?v=interchangeable-1";
 import { createNomenclatureBulkEditDialog } from "./nomenclature-bulk-edit-dialog.js?v=brand-edit-1";
 import { createNomenclatureBulkRenameDialog } from "./nomenclature-bulk-rename-dialog.js?v=bulk-rename-3";

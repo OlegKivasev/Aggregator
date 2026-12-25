@@ -30,7 +30,7 @@ import {
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -2812,6 +2812,14 @@ export function bootstrapReceipts(section) {
     onDelete: () => {
       if (!selectedIds.size) return false;
       void runBatchAction("toggleDeletionMark", [...selectedIds]);
+      return true;
+    },
+    onSelectAll: () => {
+      if (!loadedItems.length) return false;
+      selectedIds.clear();
+      for (const it of loadedItems) selectedIds.add(it.id);
+      lastSelectedId = loadedItems[loadedItems.length - 1].id;
+      syncSelectionUI();
       return true;
     },
   });

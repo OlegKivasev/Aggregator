@@ -32,7 +32,7 @@ import {
   acquireDocumentLock,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -194,8 +194,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
 
   const pickReceiptBtn = node("button", undefined, "dg-btn dg-btn--outline");
   pickReceiptBtn.type = "button";
-  pickReceiptBtn.title = "Выбрать конкретные пришедшие товары из одного или нескольких заказов и создать приходную накладную";
-  pickReceiptBtn.append(svgIcon(ICONS.doc, "dg-btn__icon"), node("span", "Собрать приходную"));
+  pickReceiptBtn.title = "Выбрать пришедшие товары из одного или нескольких заказов и создать приходную накладную";
+  pickReceiptBtn.append(svgIcon(ICONS.doc, "dg-btn__icon"), node("span", "Приходная из заказов"));
 
   toolLeft.append(titleHeading, createBtn, reconcileBtn, importBtn, pickReceiptBtn);
 
@@ -968,18 +968,18 @@ export function bootstrapSupplierOrders(section, productPricing) {
   }
 
   pickReceiptBtn.onclick = () => {
-    const selectedOrders = loadedItems.filter((it) => selectedIds.has(it.id) && !isOrderDeleted(it));
+    const selectedOrders = visibleOrders.filter((it) => selectedIds.has(it.id) && !isOrderDeleted(it));
     if (selectedOrders.length > 0) {
       void openMultiReceiptPicker(selectedOrders.map((it) => it.id));
       return;
     }
-    const activeVisible = loadedItems.filter((it) => !isOrderDeleted(it));
+    const activeVisible = visibleOrders.filter((it) => !isOrderDeleted(it));
     const suppliers = [...new Set(activeVisible.map((it) => it.supplier).filter(Boolean))];
     if (activeVisible.length > 0 && suppliers.length === 1) {
       void openMultiReceiptPicker(activeVisible.map((it) => it.id));
       return;
     }
-    status.textContent = "Выделите заказы одного поставщика (или отфильтруйте список по одному поставщику) и нажмите «Собрать приходную».";
+    status.textContent = "Выделите заказы одного поставщика (или отфильтруйте список по одному поставщику) и нажмите «Приходная из заказов».";
     status.dataset.tone = "error";
   };
 
@@ -1654,8 +1654,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
       menuItems.push({ divider: true });
       menuItems.push({
         label: activeItems.length > 1
-          ? `Собрать приходную по подбору (${activeItems.length} зак.)…`
-          : "Собрать приходную по подбору…",
+          ? `Приходная из заказов (${activeItems.length} зак.)…`
+          : "Приходная по подбору…",
         icon: ICONS.doc,
         run: () => void openMultiReceiptPicker(activeItems.map((it) => it.id)),
       });
@@ -2178,6 +2178,14 @@ export function bootstrapSupplierOrders(section, productPricing) {
     onDelete: () => {
       if (!selectedIds.size) return false;
       void runBatchOrderAction("toggleDeletionMark", [...selectedIds]);
+      return true;
+    },
+    onSelectAll: () => {
+      if (!visibleOrders.length) return false;
+      selectedIds.clear();
+      for (const ord of visibleOrders) selectedIds.add(ord.id);
+      lastSelectedId = visibleOrders[visibleOrders.length - 1].id;
+      syncSelectionUI();
       return true;
     },
   });

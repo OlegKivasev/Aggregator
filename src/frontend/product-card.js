@@ -21,7 +21,7 @@ import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=partial-import-1";
-import { copyText, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-28";
+import { copyText, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-29";
 import {
   createMobileDisclosure,
   createMobilePickerCreateAction,

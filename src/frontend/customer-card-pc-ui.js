@@ -28,7 +28,7 @@ import {
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 import { formatDocumentFullTitle } from "./customer-history-view.js?v=customers-5";
 
 const CONTRACTS_COL_PREFS = "autoservice.customerContractsCols.v1";

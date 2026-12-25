@@ -47,7 +47,7 @@ import {
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
   formatShortFio,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });

@@ -32,7 +32,7 @@ import {
   createCollapsibleFilterRail,
   attachPcListKeyboardNav,
   copyText,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 import {
   canConfigureGlobalClientPrice,
   findPurchasePriceRow,

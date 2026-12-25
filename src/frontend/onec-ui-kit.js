@@ -4329,12 +4329,17 @@ export function attachPcListKeyboardNav({
   moveSelection,
   openSelected,
   onDelete = null,
+  onSelectAll = null,
   openOnF2 = true,
   allowInsideDialog = false,
 } = {}) {
   const onKeyDown = (event) => {
     if (event.defaultPrevented) return;
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.altKey) return;
+    const isSelectAll = (event.ctrlKey || event.metaKey)
+      && !event.shiftKey
+      && (event.code === "KeyA" || String(event.key || "").toLowerCase() === "a" || String(event.key || "").toLowerCase() === "ф");
+    if ((event.ctrlKey || event.metaKey) && !isSelectAll) return;
     const isDesktop = document.documentElement.classList.contains("desktop-workspace")
       || (typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1201px)").matches);
     if (!isDesktop) return;
@@ -4348,6 +4353,17 @@ export function attachPcListKeyboardNav({
       if (event.key === "Enter" && target.closest("button, a") && !target.closest("tbody tr, li[data-customer-id]")) {
         return;
       }
+    }
+
+    if (isSelectAll) {
+      if (typeof onSelectAll === "function") {
+        const handled = onSelectAll(event);
+        if (handled !== false) {
+          event.preventDefault();
+          try { window.getSelection?.()?.removeAllRanges?.(); } catch { /* ignore */ }
+        }
+      }
+      return;
     }
 
     if (event.key === "ArrowDown") {

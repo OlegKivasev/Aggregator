@@ -30,7 +30,7 @@ import {
   createUiKitSelect,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-28";
+} from "./onec-ui-kit.js?v=dg-kit-29";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-6";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
@@ -1574,6 +1574,15 @@ export function createRepairsPcJournal({
       const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
       if (!targets.length) return false;
       void runBatchDocAction("toggleDeletionMark", targets);
+      return true;
+    },
+    onSelectAll: () => {
+      const rows = currentRowList();
+      if (!rows.length) return false;
+      selectedIds.clear();
+      for (const r of rows) selectedIds.add(r.documentId);
+      lastSelectedId = rows[rows.length - 1].documentId;
+      syncSelectionDom();
       return true;
     },
   });
