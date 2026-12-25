@@ -1879,7 +1879,28 @@ export function bootstrapReceipts(section) {
       if (section.hidden) {
         document.getElementById("receipts-function-tab")?.click();
       }
-      edit({ document: { editable: true, ...draft } });
+      const normalizedRows = Array.isArray(draft?.rows)
+        ? draft.rows.map((r) => ({
+            ...r,
+            service: Boolean(r?.service),
+            line: Number.isInteger(r?.line) ? r.line : 0,
+            discount: Number.isFinite(Number(r?.discount)) ? Number(r.discount) : 0,
+          }))
+        : [];
+      edit({
+        document: {
+          editable: true,
+          incomingNumber: "",
+          incomingDate: "",
+          comment: "",
+          upd: false,
+          supplierOrderId: "",
+          customerOrderId: "",
+          operationName: "Поступление от поставщика",
+          ...draft,
+          rows: normalizedRows,
+        },
+      });
     },
     openReceiptById(receiptId) {
       if (!receiptId) return;
@@ -5146,15 +5167,34 @@ export function bootstrapReceipts(section) {
       if (form.inert || !model.editable || !event.submitter) return;
       closeActiveCellEditor(true);
       const action = event.submitter.textContent;
-      const { date, partyId, contractId, organizationId, warehouseId, supplierOrderId, customerOrderId = "", incomingNumber, incomingDate, comment, upd } = model;
+      const {
+        date,
+        partyId,
+        contractId,
+        organizationId,
+        warehouseId,
+        supplierOrderId = "",
+        customerOrderId = "",
+        incomingNumber = "",
+        incomingDate = "",
+        comment = "",
+        upd = false,
+      } = model;
       if (!warehouseId || !organizationId) {
         headerNode._expandExtra?.();
         message.textContent = "Укажите склад и организацию в дополнительных реквизитах.";
         message.dataset.tone = "error";
         return;
       }
-      const rows = model.rows.map(({ service, line, productId, quantity, price, discount, vatRateId }) =>
-        ({ service, line, productId, quantity, price, discount, ...(vatRateId ? { vatRateId } : {}) }));
+      const rows = model.rows.map(({ service, line, productId, quantity, price, discount, vatRateId }) => ({
+        service: Boolean(service),
+        line: Number.isInteger(line) ? line : 0,
+        productId,
+        quantity,
+        price,
+        discount: Number.isFinite(Number(discount)) ? Number(discount) : 0,
+        ...(vatRateId ? { vatRateId } : {}),
+      }));
       if (rows.some(row => !(row.quantity > 0 && row.price >= 0 && Number.isFinite(row.discount) && row.discount <= 100))) {
         message.textContent = "Проверьте количество, цену и скидку в товарах и услугах.";
         message.dataset.tone = "error";
