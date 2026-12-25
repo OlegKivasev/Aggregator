@@ -65,6 +65,16 @@ export const renderWarehouse = (result) => {
     return `<span class="warehouse-code${isOwn ? " warehouse-code--green" : ""}" data-tooltip="${escapeHtml(rosskoTip)}" tabindex="0">${escapeHtml(warehouse)}</span>`;
   }
 
+  if (result.supplier === "armtek") {
+    const isOwn = result.armtekOwnWarehouse === true;
+    const armtekTip = isOwn
+      ? `${tooltipText} — собственный склад Armtek`
+      : result.armtekPartnerWarehouse === true
+        ? `${tooltipText} — партнёрский склад Armtek`
+        : tooltipText;
+    return `<span class="warehouse-code${isOwn ? " warehouse-code--green" : ""}" data-tooltip="${escapeHtml(armtekTip)}" tabindex="0">${escapeHtml(warehouse)}</span>`;
+  }
+
   if (result.supplier !== "stparts") {
     return `<span class="warehouse-code"${tooltip}>${escapeHtml(warehouse)}</span>`;
   }
@@ -181,6 +191,28 @@ export const renderPartKomOfferBadges = (result) => {
   return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
 };
 
+export const renderArmtekOfferBadges = (result) => {
+  if (!result || result.supplier !== "armtek") return "";
+  const badges = [];
+
+  if (result.armtekPartnerWarehouse === true) {
+    badges.push(
+      '<span class="autopiter-badge autopiter-badge--status" data-tooltip="Партнёрский склад Armtek (PARNR)" tabindex="0">Партнёр</span>',
+    );
+  }
+
+  if (Number.isInteger(result.armtekSuccessPercent) && result.armtekSuccessPercent >= 0 && result.armtekSuccessPercent <= 100) {
+    const pct = result.armtekSuccessPercent;
+    const tone = pct >= 90 ? "good" : pct >= 70 ? "warn" : "danger";
+    const tip = `Вероятность поставки Armtek (VENSL): ${pct}%`;
+    badges.push(
+      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" tabindex="0">${pct}%</span>`,
+    );
+  }
+
+  return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
+};
+
 export const renderOfferMultiplicityBadge = (result) => {
   if (!result) return "";
   if (result.supplier === "rossko") {
@@ -195,6 +227,25 @@ export const renderOfferMultiplicityBadge = (result) => {
     const tip = `Минимальная партия / кратность заказа ПартКом: ${mult} шт.`;
     return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
   }
+  if (result.supplier === "armtek") {
+    const mult = Number.isInteger(result.armtekMultiplicity) && result.armtekMultiplicity > 1 ? result.armtekMultiplicity : null;
+    const minQty = Number.isInteger(result.armtekMinOrderQty) && result.armtekMinOrderQty > 1 ? result.armtekMinOrderQty : null;
+    if (!mult && !minQty) return "";
+    if (mult && minQty && mult === minQty) {
+      const tip = `Кратность и мин. заказ Armtek (RDPRF/MINBM): ${mult} шт.`;
+      return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
+    }
+    const parts = [];
+    if (mult) {
+      const tip = `Кратность заказа Armtek (RDPRF): ${mult} шт.`;
+      parts.push(`<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`);
+    }
+    if (minQty) {
+      const tip = `Минимальное количество к заказу Armtek (MINBM): ${minQty} шт.`;
+      parts.push(`<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" tabindex="0">от ${minQty}</span>`);
+    }
+    return parts.join("");
+  }
   return "";
 };
 
@@ -202,7 +253,8 @@ export const renderDeliveryWarehouse = (result) => {
   const warehouse = renderWarehouse(result);
   const supplierMeta = renderAutopiterOfferBadges(result)
     || renderRosskoOfferBadges(result)
-    || renderPartKomOfferBadges(result);
+    || renderPartKomOfferBadges(result)
+    || renderArmtekOfferBadges(result);
   if (warehouse === "-" && !supplierMeta) return "";
   return `${warehouse === "-" ? "" : `<span class="delivery-warehouse">${warehouse}</span>`}${supplierMeta}`;
 };

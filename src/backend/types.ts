@@ -62,6 +62,11 @@ export interface NormalizedSearchResult {
   partKomReliableBrand?: boolean;
   partKomMinOrderQty?: number | null;
   partKomWarranty?: boolean;
+  armtekSuccessPercent?: number | null;
+  armtekPartnerWarehouse?: boolean;
+  armtekOwnWarehouse?: boolean;
+  armtekMultiplicity?: number | null;
+  armtekMinOrderQty?: number | null;
   link: string;
   isAnalog?: boolean;
 }

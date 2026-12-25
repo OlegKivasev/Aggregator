@@ -57,6 +57,10 @@ interface ArmtekSearchItem {
   KEYZAK?: string;
   WAREHOUSE?: string;
   WAREHOUSE_NAME?: string;
+  VENSL?: unknown;
+  PARNR?: unknown;
+  RDPRF?: unknown;
+  MINBM?: unknown;
 }
 
 interface ArmtekStoreItem {
@@ -144,6 +148,38 @@ export function isArmtekReturnImpossible(value: unknown): boolean {
     return Number.isFinite(value) && value === 0;
   }
   return typeof value === "string" && /^0+$/.test(value.trim());
+}
+
+function parseArmtekPercent(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const normalized = typeof value === "string" ? value.replace(/\s+/g, "").replace(",", ".").replace(/%$/, "") : value;
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) return null;
+  return Math.round(parsed);
+}
+
+function parseArmtekPositiveInt(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const normalized = typeof value === "string" ? value.replace(/\s+/g, "").replace(",", ".") : value;
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 1 || parsed > Number.MAX_SAFE_INTEGER) return null;
+  return parsed;
+}
+
+function parseArmtekPartnerFlag(value: unknown): "partner" | "own" | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "boolean") return value ? "partner" : "own";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    return value > 0 ? "partner" : "own";
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^0+$/.test(trimmed) || trimmed.toLowerCase() === "false") return "own";
+    return "partner";
+  }
+  return null;
 }
 
 function parseArmtekDate(value: string | undefined): string | null {
@@ -587,6 +623,11 @@ function normalizeArmtekResult(
     return null;
   }
 
+  const successPercent = parseArmtekPercent(item.VENSL);
+  const partnerFlag = parseArmtekPartnerFlag(item.PARNR);
+  const multiplicity = parseArmtekPositiveInt(item.RDPRF);
+  const minOrderQty = parseArmtekPositiveInt(item.MINBM);
+
   const result: NormalizedSearchResult = {
     supplier: "armtek",
     brand,
@@ -598,6 +639,11 @@ function normalizeArmtekResult(
     warehouse: getArmtekWarehouse(item, storeNames),
     deliveryDateApproximate: false,
     ...(isArmtekReturnImpossible(item.RETDAYS) ? { isReturnable: false } : {}),
+    ...(successPercent !== null ? { armtekSuccessPercent: successPercent } : {}),
+    ...(partnerFlag === "partner" ? { armtekPartnerWarehouse: true } : {}),
+    ...(partnerFlag === "own" ? { armtekOwnWarehouse: true } : {}),
+    ...(multiplicity !== null ? { armtekMultiplicity: multiplicity } : {}),
+    ...(minOrderQty !== null ? { armtekMinOrderQty: minOrderQty } : {}),
     link: buildArmtekResultLink(article),
     ...(isAnalog ? { isAnalog: true } : {}),
   };

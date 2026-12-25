@@ -1543,3 +1543,35 @@ test("PartKOM parses and renders stats, provider flags, reliable brand, warranty
   assert.equal(renderOfferMultiplicityBadge(plain), "");
   assert.doesNotMatch(renderDeliveryWarehouse(plain), /autopiter-meta/);
 });
+
+test("Armtek renders VENSL, PARNR, RDPRF and MINBM badges", () => {
+  const partner = {
+    supplier: "armtek",
+    warehouse: "Склад партнёра",
+    armtekSuccessPercent: 86,
+    armtekPartnerWarehouse: true,
+    armtekMultiplicity: 2,
+    armtekMinOrderQty: 4,
+  };
+  const own = {
+    supplier: "armtek",
+    warehouse: "Самара",
+    armtekSuccessPercent: 98,
+    armtekOwnWarehouse: true,
+    armtekMultiplicity: 2,
+    armtekMinOrderQty: 2,
+  };
+
+  const partnerHtml = renderDeliveryWarehouse(partner);
+  assert.match(partnerHtml, /Партнёр/);
+  assert.match(partnerHtml, />86%</);
+  assert.match(renderOfferMultiplicityBadge(partner), /×2/);
+  assert.match(renderOfferMultiplicityBadge(partner), /от 4/);
+
+  const ownHtml = renderDeliveryWarehouse(own);
+  assert.match(ownHtml, /warehouse-code--green/);
+  assert.match(ownHtml, />98%</);
+  assert.doesNotMatch(ownHtml, /Партнёр/);
+  assert.match(renderOfferMultiplicityBadge(own), /×2/);
+  assert.doesNotMatch(renderOfferMultiplicityBadge(own), /от 2/);
+});
