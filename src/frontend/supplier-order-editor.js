@@ -35,6 +35,7 @@ import {
   playScanErrorSound,
   copyText,
   createContextMenu,
+  createSearchableCombobox,
   createDataGridTable,
   compareGridValues,
   createVatModeDropdown,
@@ -302,6 +303,10 @@ export function createSupplierOrderTab({
     customerOrderId: initialOrder?.customerOrderId || "",
     customerOrder: initialOrder?.buyer || "",
     customerOrderKind: initialOrder?.customerOrderKind || "",
+    performerId: initialOrder?.performerId || "",
+    performerName: initialOrder?.performerName || "",
+    customerOrderResponsibleId: initialOrder?.customerOrderResponsibleId || "",
+    customerOrderResponsibleName: initialOrder?.customerOrderResponsibleName || "",
     newWorkOrder: null,
     organizationId: initialOrder?.organizationId || newTemplate?.organizationId || "",
     organization: initialOrder?.organization || newTemplate?.organization || "",
@@ -562,6 +567,8 @@ export function createSupplierOrderTab({
     placeholder: "Номер машины, покупатель, незавершённый З-Н или З-П",
     onPicked(item) {
       model.customerOrderKind = item ? (item.orderKind || "customerOrder") : "";
+      model.customerOrderResponsibleId = item?.orderKind === "workOrder" ? (item.responsibleId || "") : "";
+      model.customerOrderResponsibleName = item?.orderKind === "workOrder" ? (item.responsibleName || "") : "";
       syncBuyerLink();
       markDirty();
     },
@@ -574,35 +581,75 @@ export function createSupplierOrderTab({
   const isWorkOrderLinked = () =>
     Boolean((model.customerOrderId && model.customerOrderKind === "workOrder") || (model.newWorkOrder && !model.customerOrderId));
 
-  const performerSelect = document.createElement("select");
-  performerSelect.className = "dg-select";
-  performerSelect.disabled = !model.editable;
-  performerSelect.setAttribute("aria-label", "Ответственный механик");
-  const performerField = docField("Ответственный механик", performerSelect);
+  const performerQuickBtn = node("button", "", "dg-mechanic-quick-btn");
+  performerQuickBtn.type = "button";
+  performerQuickBtn.disabled = !model.editable;
+  performerQuickBtn.hidden = true;
+  performerQuickBtn.title = "Назначить механика, уже указанного ответственным в заказ-наряде";
+
+  const performerHead = node("div", undefined, "dg-mechanic-field-head");
+  performerHead.append(node("span", "Ответственный механик", "dg-field__label"), performerQuickBtn);
+
+  const performerField = node("div", undefined, "dg-field");
   let performersLoaded = false;
 
   const syncPerformerField = () => {
     const needed = isWorkOrderLinked();
     performerField.hidden = !needed;
-    performerSelect.classList.toggle("dg-required-empty", needed && model.editable && !model.performerId);
+    performerCombo.el.classList.toggle("dg-required-empty", needed && model.editable && !model.performerId);
+    const hasAssigned = Boolean(needed && model.customerOrderResponsibleId && model.customerOrderResponsibleName);
+    performerQuickBtn.hidden = !hasAssigned;
+    if (hasAssigned) {
+      performerQuickBtn.textContent = `Назначенный на машину: ${model.customerOrderResponsibleName}`;
+      performerQuickBtn.classList.toggle("is-selected", model.performerId === model.customerOrderResponsibleId);
+    }
     if (needed && !performersLoaded) {
       performersLoaded = true;
       void fetch("/api/repairs/performers", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           const items = Array.isArray(data?.items) ? data.items : [];
-          if (!performerSelect.isConnected) return;
-          performerSelect.replaceChildren(new Option("Выберите механика…", ""));
-          for (const p of items) performerSelect.append(new Option(p.name, p.id));
-          performerSelect.value = model.performerId || "";
-          performerSelect.classList.toggle("dg-required-empty", isWorkOrderLinked() && model.editable && !model.performerId);
+          if (!performerCombo.el.isConnected) return;
+          const resolvedName = model.performerName || items.find((p) => p.id === model.performerId)?.name || "";
+          if (resolvedName && !model.performerName) model.performerName = resolvedName;
+          performerCombo.setOptions(items, model.performerId || "", resolvedName);
+          performerCombo.el.classList.toggle("dg-required-empty", isWorkOrderLinked() && model.editable && !model.performerId);
         })
         .catch(() => { performersLoaded = false; });
     }
   };
-  performerSelect.replaceChildren(new Option("Выберите механика…", ""));
-  performerSelect.onchange = () => {
-    model.performerId = performerSelect.value || "";
+
+  const performerCombo = createSearchableCombobox({
+    placeholder: "Введите ФИО или выберите механика…",
+    ariaLabel: "Ответственный механик",
+    emptyText: "Механик не найден",
+    initialValue: model.performerId || "",
+    initialLabel: model.performerName || "",
+    allowClear: true,
+    showChevron: true,
+    onSelect: (id, name) => {
+      model.performerId = id || "";
+      model.performerName = name || "";
+      syncPerformerField();
+      markDirty();
+    },
+    onClear: () => {
+      model.performerId = "";
+      model.performerName = "";
+      syncPerformerField();
+      markDirty();
+    },
+  });
+  if (!model.editable) {
+    performerCombo.input.disabled = true;
+  }
+  performerField.append(performerHead, performerCombo.el);
+
+  performerQuickBtn.onclick = () => {
+    if (!model.editable || !model.customerOrderResponsibleId) return;
+    model.performerId = model.customerOrderResponsibleId;
+    model.performerName = model.customerOrderResponsibleName || "";
+    performerCombo.setValue(model.performerId, model.performerName);
     syncPerformerField();
     markDirty();
   };
@@ -616,7 +663,10 @@ export function createSupplierOrderTab({
     buyerPicker.wrap.classList.toggle("is-new-work-order", Boolean(model.newWorkOrder));
     if (!isWorkOrderLinked()) {
       model.performerId = "";
-      performerSelect.value = "";
+      model.performerName = "";
+      model.customerOrderResponsibleId = "";
+      model.customerOrderResponsibleName = "";
+      performerCombo.setValue("", "");
     }
     syncPerformerField();
   };
@@ -1700,10 +1750,15 @@ export function createSupplierOrderTab({
         return;
       }
     }
-    if (post && isWorkOrderLinked() && !model.performerId) {
+    if (isWorkOrderLinked() && !model.performerId) {
       syncPerformerField();
-      setFeedback("Выберите ответственного механика для заказ-наряда перед проведением.", "error");
-      performerSelect.focus();
+      setFeedback(
+        post
+          ? "Выберите ответственного механика для заказ-наряда перед проведением."
+          : "Выберите ответственного механика для заказ-наряда перед сохранением.",
+        "error",
+      );
+      performerCombo.input.focus();
       return;
     }
     saving = true;
@@ -1767,8 +1822,13 @@ export function createSupplierOrderTab({
         model.customerOrderId = o.customerOrderId || "";
         model.customerOrder = o.buyer || "";
         model.customerOrderKind = o.customerOrderKind || "";
+        model.performerId = o.performerId || model.performerId || "";
+        model.performerName = o.performerName || model.performerName || "";
+        model.customerOrderResponsibleId = o.customerOrderResponsibleId || "";
+        model.customerOrderResponsibleName = o.customerOrderResponsibleName || "";
         model.newWorkOrder = null;
         buyerPicker.input.value = model.customerOrder;
+        performerCombo.setValue(model.performerId, model.performerName);
         syncBuyerLink();
         model.rows = Array.isArray(o.products) ? o.products.map(normalizeRow) : model.rows;
         syncProofs();
@@ -1953,6 +2013,7 @@ export function createSupplierOrderTab({
     },
     destroy({ keepLock = false } = {}) {
       this.deactivate();
+      performerCombo.destroy();
       cancelBarcodeScanner?.();
       if (!keepLock) lockSession?.release();
       window.removeEventListener("aggregator-clipboard-changed", onClipChange);

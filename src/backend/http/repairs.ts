@@ -363,9 +363,14 @@ export async function serveRepairs(
         }
       } finally { response.removeListener("close", stop); }
     } else if (performersRoute) {
-      const current = currentRepairsPermissionUser();
-      if (!canEditOrderDrafts(current) && !canEditPermanentOrders(current)) {
-        throw new RepairRefreshError(403, "Нет прав на редактирование заказов.");
+      const current = readCurrentUser ? readCurrentUser() : user;
+      if (readCurrentUser && (!current || current.id !== ownerId)) {
+        throw new RepairRefreshError(403, "Доступ изменился.");
+      }
+      const canPurchasing = Boolean(current?.isAdmin || current?.permissions.includes("purchasing"));
+      const canRepairsEdit = Boolean(current?.isAdmin || (current?.permissions.includes("repairs") && (canEditOrderDrafts(current) || canEditPermanentOrders(current))));
+      if (current && !canPurchasing && !canRepairsEdit) {
+        throw new RepairRefreshError(403, "Нет прав на выбор механиков.");
       }
       const started = performance.now();
       const abort = new AbortController();

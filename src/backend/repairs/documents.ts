@@ -582,7 +582,7 @@ export function documentResult(value: unknown) {
   }
   if (operation === "lookup" || operation === "states") {
     const items = entries(data.items, 200).map(entry => {
-      const x = objectFields(entry, ["id", "name", "vat", "current", "completed", "completionVariant", "article", "contractId", "contract", "orderKind", "stock"]);
+      const x = objectFields(entry, ["id", "name", "vat", "current", "completed", "completionVariant", "article", "contractId", "contract", "orderKind", "stock", "responsibleId", "responsibleName"]);
       const completionVariant = x.completionVariant === undefined ? undefined : str(x.completionVariant, 20);
       if (completionVariant && completionVariant !== "success" && completionVariant !== "cancelled") fail();
       return { id: parseUuid(x.id), name: str(x.name, 500, true), ...(x.vat === undefined ? {} : { vat: flag(x.vat) }),
@@ -592,7 +592,9 @@ export function documentResult(value: unknown) {
         ...(x.article === undefined ? {} : { article: str(x.article) }),
         ...(x.contractId === undefined ? {} : { contractId: optId(x.contractId), contract: str(x.contract, 300) }),
         ...(x.orderKind === undefined ? {} : { orderKind: str(x.orderKind, 30) }),
-        ...(x.stock === undefined ? {} : { stock: num(x.stock, -1e9) }) };
+        ...(x.stock === undefined ? {} : { stock: num(x.stock, -1e9) }),
+        ...(x.responsibleId === undefined ? {} : { responsibleId: optId(x.responsibleId) }),
+        ...(x.responsibleName === undefined ? {} : { responsibleName: str(x.responsibleName, 200) }) };
     });
     return { ...base, items, ...(operation === "states" ? { documentId: parseUuid(data.documentId), version: str(data.version, 100, true) } : {}) };
   }

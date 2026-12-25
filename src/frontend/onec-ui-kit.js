@@ -2873,7 +2873,7 @@ export function createSearchableCombobox({
     chevronBtn.type = "button";
     chevronBtn.tabIndex = -1;
     chevronBtn.setAttribute("aria-hidden", "true");
-    chevronBtn.append(svgIcon(["M4 6l4 4 4-4"], "dg-combo__icon"));
+    chevronBtn.append(svgIcon(ICONS.chevronDown, "dg-combo__icon"));
   }
 
   const drop = node("div", undefined, "doc-choices dg-dropdown__menu dg-select-menu dg-combo__menu");

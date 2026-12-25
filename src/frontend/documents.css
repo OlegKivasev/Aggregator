@@ -3532,7 +3532,8 @@ html.desktop-workspace .dg-mobile-scan-btn {
   border-bottom: 1.5px dotted #dc2626;
   pointer-events: none;
 }
-.doc-picker.dg-required-empty::after {
+.doc-picker.dg-required-empty::after,
+.dg-combo.dg-required-empty::after {
   content: "";
   position: absolute;
   left: 8px;
@@ -3540,6 +3541,49 @@ html.desktop-workspace .dg-mobile-scan-btn {
   bottom: 4px;
   border-bottom: 1.5px dotted #dc2626;
   pointer-events: none;
+}
+.dg-combo.dg-required-empty .dg-combo__input {
+  border-color: #f87171;
+}
+.dg-mechanic-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dg-mechanic-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--dg-border-strong, #cbd5e1);
+  border-radius: 999px;
+  background: var(--dg-surface-subtle, #f8fafc);
+  color: var(--dg-accent-dark, #0f766e);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dg-mechanic-quick-btn:hover:not(:disabled) {
+  background: var(--dg-accent-soft, #e6f4f1);
+  border-color: var(--dg-accent, #0f766e);
+}
+.dg-mechanic-quick-btn.is-selected {
+  background: var(--dg-accent, #0f766e);
+  border-color: var(--dg-accent, #0f766e);
+  color: #ffffff;
+}
+.dg-mechanic-quick-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .business-document input.dg-required-empty {
   background-image: radial-gradient(circle, #dc2626 0.85px, transparent 0.9px) !important;

@@ -23,6 +23,7 @@ import {
   createTableToolbar,
   createDocHeaderGroup,
   createContextMenu,
+  createSearchableCombobox,
   applyPcRowSelectionClick,
   positionFloatingDropdown,
   createPickerCreateProductAction,
@@ -612,6 +613,8 @@ function createImportLookupPicker({
       name: curName,
       orderKind: item?.orderKind || "",
       contractId: item?.contractId || "",
+      responsibleId: item?.responsibleId || "",
+      responsibleName: item?.responsibleName || "",
     });
   };
 
@@ -1681,6 +1684,9 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     ord.customerOrderLabel = ord.customerOrderLabel || "";
     ord.newWorkOrder = ord.newWorkOrder || null;
     ord.performerId = ord.performerId || "";
+    ord.performerName = ord.performerName || "";
+    ord.customerOrderResponsibleId = ord.customerOrderResponsibleId || "";
+    ord.customerOrderResponsibleName = ord.customerOrderResponsibleName || "";
     ord.organizationId = ord.organizationId || "";
     ord.organization = ord.organization || "";
     ord.warehouseId = ord.warehouseId || "";
@@ -1767,32 +1773,68 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     const importNewWoNote = node("span", "+ Будет создан новый заказ-наряд автоматически", "dg-so-new-wo-note");
     importNewWoNote.hidden = !ord.newWorkOrder;
 
-    const performerSelect = document.createElement("select");
-    performerSelect.className = "dg-select";
-    performerSelect.setAttribute("aria-label", "Ответственный механик");
-    const populatePerformerOptions = (items) => {
-      performerSelect.replaceChildren(new Option("Выберите механика…", ""));
-      for (const p of items) {
-        performerSelect.append(new Option(p.name, p.id));
-      }
-      performerSelect.value = ord.performerId || "";
-      syncPerformerField();
-    };
-    const performerFieldRow = makeFieldRow("Ответственный механик", performerSelect, "dg-field--span2");
+    const performerQuickBtn = node("button", "", "dg-mechanic-quick-btn");
+    performerQuickBtn.type = "button";
+    performerQuickBtn.hidden = true;
+    performerQuickBtn.title = "Назначить механика, уже указанного ответственным в заказ-наряде";
+
+    const performerHead = node("div", undefined, "dg-mechanic-field-head");
+    performerHead.append(node("span", "Ответственный механик", "dg-field__label"), performerQuickBtn);
+
+    const performerFieldRow = node("div", undefined, "dg-field dg-field--span2");
     const syncPerformerField = () => {
       const needed = importOrderNeedsMechanic(ord);
       performerFieldRow.hidden = !needed;
-      performerSelect.classList.toggle("dg-required-empty", needed && !ord.performerId);
+      performerCombo.el.classList.toggle("dg-required-empty", needed && !ord.performerId);
+      const hasAssigned = Boolean(needed && ord.customerOrderResponsibleId && ord.customerOrderResponsibleName);
+      performerQuickBtn.hidden = !hasAssigned;
+      if (hasAssigned) {
+        performerQuickBtn.textContent = `Назначенный на машину: ${ord.customerOrderResponsibleName}`;
+        performerQuickBtn.classList.toggle("is-selected", ord.performerId === ord.customerOrderResponsibleId);
+      }
     };
-    performerSelect.onchange = () => {
-      ord.performerId = performerSelect.value || "";
+
+    const performerCombo = createSearchableCombobox({
+      placeholder: "Введите ФИО или выберите механика…",
+      ariaLabel: "Ответственный механик",
+      emptyText: "Механик не найден",
+      initialValue: ord.performerId || "",
+      initialLabel: ord.performerName || "",
+      options: cachedImportPerformers || [],
+      allowClear: true,
+      showChevron: true,
+      onSelect: (id, name) => {
+        ord.performerId = id || "";
+        ord.performerName = name || "";
+        syncPerformerField();
+      },
+      onClear: () => {
+        ord.performerId = "";
+        ord.performerName = "";
+        syncPerformerField();
+      },
+    });
+    performerFieldRow.append(performerHead, performerCombo.el);
+
+    performerQuickBtn.onclick = () => {
+      if (!ord.customerOrderResponsibleId) return;
+      ord.performerId = ord.customerOrderResponsibleId;
+      ord.performerName = ord.customerOrderResponsibleName || "";
+      performerCombo.setValue(ord.performerId, ord.performerName);
       syncPerformerField();
     };
-    populatePerformerOptions(cachedImportPerformers || []);
+
+    const applyLoadedPerformers = (items) => {
+      const resolvedName = ord.performerName || items.find((p) => p.id === ord.performerId)?.name || "";
+      if (resolvedName && !ord.performerName) ord.performerName = resolvedName;
+      performerCombo.setOptions(items, ord.performerId || "", resolvedName);
+      syncPerformerField();
+    };
+    applyLoadedPerformers(cachedImportPerformers || []);
     const ensurePerformersLoaded = () => {
       if (cachedImportPerformers) return;
       void loadImportPerformersOnce().then((items) => {
-        if (performerSelect.isConnected) populatePerformerOptions(items);
+        if (performerCombo.el.isConnected) applyLoadedPerformers(items);
       });
     };
     if (importOrderNeedsMechanic(ord)) ensurePerformersLoaded();
@@ -1804,21 +1846,26 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       placeholder: "Введите госномер автомобиля, номер или покупателя",
       ariaLabel: "Заказ покупателя",
       clearable: true,
-      onPick: ({ id, name, orderKind, contractId }) => {
+      onPick: ({ id, name, orderKind, contractId, responsibleId, responsibleName }) => {
         if (orderKind === "newWorkOrder" && id) {
           ord.customerOrderId = "";
           ord.customerOrderKind = "newWorkOrder";
           ord.newWorkOrder = { partyId: id, contractId: contractId || "" };
           ord.customerOrderLabel = name;
+          ord.customerOrderResponsibleId = "";
+          ord.customerOrderResponsibleName = "";
         } else {
           ord.customerOrderId = id;
           ord.customerOrderKind = id ? (orderKind || "customerOrder") : "";
           ord.newWorkOrder = null;
           ord.customerOrderLabel = name;
+          ord.customerOrderResponsibleId = orderKind === "workOrder" ? (responsibleId || "") : "";
+          ord.customerOrderResponsibleName = orderKind === "workOrder" ? (responsibleName || "") : "";
         }
         if (!importOrderNeedsMechanic(ord)) {
           ord.performerId = "";
-          performerSelect.value = "";
+          ord.performerName = "";
+          performerCombo.setValue("", "");
         } else {
           ensurePerformersLoaded();
         }
@@ -1829,7 +1876,12 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
     });
     customerOrderPicker.el.classList.toggle("is-new-work-order", Boolean(ord.newWorkOrder));
     customerOrderWrap.append(customerOrderPicker.el, importNewWoNote);
-    previewCleanups.push(() => orgPicker.destroy(), () => whPicker.destroy(), () => customerOrderPicker.destroy());
+    previewCleanups.push(
+      () => orgPicker.destroy(),
+      () => whPicker.destroy(),
+      () => customerOrderPicker.destroy(),
+      () => performerCombo.destroy(),
+    );
 
     const cpReadonly = node("div", ord.counterpartyName || supName, "dg-field__readonly");
     cpReadonly.title = ord.counterpartyName || supName;
@@ -2724,9 +2776,9 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       }
       const ordTitle = missingOrd.sourceOrderNumber || missingOrd.number || `№${missingIdx + 1}`;
       setBanner(`Выберите ответственного механика для заказ-наряда (заказ «${ordTitle}») перед проведением.`, "error");
-      const perfEl = body.querySelector('select[aria-label="Ответственный механик"]');
+      const perfEl = body.querySelector('input[aria-label="Ответственный механик"]');
       if (perfEl) {
-        perfEl.classList.add("dg-required-empty");
+        perfEl.closest(".dg-combo")?.classList.add("dg-required-empty");
         perfEl.focus();
       }
       return;

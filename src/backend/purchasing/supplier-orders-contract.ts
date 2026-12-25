@@ -173,6 +173,10 @@ export type SupplierOrderDetails = Summary & {
   states?: SupplierOrderStateOption[];
   customerOrderId?: string;
   customerOrderKind?: string;
+  performerId?: string;
+  performerName?: string;
+  customerOrderResponsibleId?: string;
+  customerOrderResponsibleName?: string;
   organizationId?: string;
   organization?: string;
   warehouseId?: string;
@@ -755,7 +759,8 @@ function parseOrderDetails(rawOrder: unknown, expectedId: string): SupplierOrder
   if (rawOrder === null || rawOrder === undefined) return null;
   const item = objectFields(rawOrder, [
     ...summaryFields, "market", "contract", "contractName", "partyId", "contractId", "stateId", "states",
-    "customerOrderId", "customerOrderKind", "organizationId", "organization", "warehouseId", "warehouse",
+    "customerOrderId", "customerOrderKind", "performerId", "performerName",
+    "customerOrderResponsibleId", "customerOrderResponsibleName", "organizationId", "organization", "warehouseId", "warehouse",
     "incomingNumber", "incomingDate", "comment", "baseDocId", "baseDocTitle", "baseDocKind",
     "vat", "vatIncluded", "vatRates", "fixedReturnDays", "taxTotal", "editable", "version", "products",
   ]);
@@ -809,6 +814,10 @@ function parseOrderDetails(rawOrder: unknown, expectedId: string): SupplierOrder
     ...(item.states === undefined ? {} : { states: parseStatesList(item.states) }),
     ...(item.customerOrderId === undefined ? {} : { customerOrderId: optUuid(item.customerOrderId) }),
     ...(item.customerOrderKind === undefined ? {} : { customerOrderKind: text(item.customerOrderKind, 30) }),
+    ...(item.performerId === undefined ? {} : { performerId: optUuid(item.performerId) }),
+    ...(item.performerName === undefined ? {} : { performerName: text(item.performerName, 200) }),
+    ...(item.customerOrderResponsibleId === undefined ? {} : { customerOrderResponsibleId: optUuid(item.customerOrderResponsibleId) }),
+    ...(item.customerOrderResponsibleName === undefined ? {} : { customerOrderResponsibleName: text(item.customerOrderResponsibleName, 200) }),
     ...(item.organizationId === undefined ? {} : { organizationId: optUuid(item.organizationId) }),
     ...(item.organization === undefined ? {} : { organization: text(item.organization, 300) }),
     ...(item.warehouseId === undefined ? {} : { warehouseId: optUuid(item.warehouseId) }),

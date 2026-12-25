@@ -476,7 +476,9 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
       await page.screenshot({ path: join(process.env.CAPTURE_SCREENSHOT_DIR, "supplier-import-step2.png") });
     }
 
-    // Link Customer Order via lookup picker — verify BOTH existing order AND "+ Новый З-Н" option!
+    // Link Customer Order via lookup picker — verify BOTH existing order (with assigned mechanic quick-btn) AND "+ Новый З-Н" option!
+    const assignedMechId = randomUUID();
+    const otherMechId = randomUUID();
     const coInput = importDialog.locator("input[aria-label='Заказ покупателя']");
     const coFocus = coInput.focus();
     const lookupJob = await claimFor((j) => j.options?.orderEdit?.operation === "lookup");
@@ -485,13 +487,49 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
       view: "documents",
       operation: "lookup",
       items: [
-        { id: customerOrderId, name: "Заказ-наряд 000412 · А777АА63 · Иванов И.И.", orderKind: "workOrder" },
+        {
+          id: customerOrderId,
+          name: "Заказ-наряд 000412 · А777АА63 · Иванов И.И.",
+          orderKind: "workOrder",
+          responsibleId: assignedMechId,
+          responsibleName: "Сидоров С.С.",
+        },
         { id: newWoPartyId, name: "Петров П.П. · ВАЗ 2110 · К123АВ34", contractId: newWoContractId, contract: "ВАЗ 2110", orderKind: "newWorkOrder" },
       ],
     });
     await coFocus;
 
-    // First verify selecting "+ Новый З-Н" option displays the explicit "Будет создан новый заказ-наряд" note
+    // First select existing work order -> loads performers, shows searchable combobox + quick button "Назначенный на машину: Сидоров С.С."
+    const existingWoOption = importDialog.locator(".doc-choices button.dg-picker-option", { hasText: "000412" });
+    await existingWoOption.waitFor({ state: "visible" });
+    await existingWoOption.click();
+    const perfJob = await claimFor((j) => j.options?.orderEdit?.action === "listPerformers");
+    await replyDoc(perfJob, {
+      view: "listPerformers",
+      items: [
+        { id: assignedMechId, name: "Сидоров С.С." },
+        { id: otherMechId, name: "Кузнецов К.К." },
+      ],
+    });
+    const quickMechBtn = importDialog.locator(".dg-mechanic-quick-btn");
+    await quickMechBtn.waitFor({ state: "visible" });
+    assert.match(await quickMechBtn.textContent(), /Назначенный на машину: Сидоров С\.С\./);
+    const mechInput = importDialog.locator("input[aria-label='Ответственный механик']");
+    await mechInput.waitFor({ state: "visible" });
+    await quickMechBtn.click();
+    assert.equal(await mechInput.inputValue(), "Сидоров С.С.");
+    assert.equal(await quickMechBtn.evaluate((el) => el.classList.contains("is-selected")), true);
+
+    // Now switch to "+ Новый З-Н" -> quick button hides, searchable combobox filters by typed text
+    await coInput.focus();
+    const lookupJob2 = await claimFor((j) => j.options?.orderEdit?.operation === "lookup");
+    await replyDoc(lookupJob2, {
+      view: "documents",
+      operation: "lookup",
+      items: [
+        { id: newWoPartyId, name: "Петров П.П. · ВАЗ 2110 · К123АВ34", contractId: newWoContractId, contract: "ВАЗ 2110", orderKind: "newWorkOrder" },
+      ],
+    });
     const newWoOption = importDialog.locator(".doc-choices button.dg-picker-option--new-wo", { hasText: "К123АВ34" });
     await newWoOption.waitFor({ state: "visible" });
     assert.match(await newWoOption.textContent(), /\+ Новый З-Н/);
@@ -500,18 +538,34 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     assert.match(await coInput.inputValue(), /К123АВ34/);
     await importDialog.locator(".dg-so-new-wo-note").waitFor({ state: "visible" });
     assert.match(await importDialog.locator(".dg-so-new-wo-note").textContent(), /Будет создан новый заказ-наряд/);
+    assert.equal(await quickMechBtn.isVisible(), false, "Quick button hides for new work order");
+
+    // Clear mechanic -> commit must be blocked until mechanic is chosen
+    await importDialog.locator(".dg-combo__clear").click();
+    assert.equal(await mechInput.inputValue(), "");
+    await primaryBtn.click();
+    await importDialog.locator(".dg-banner[data-tone='error']").waitFor({ state: "visible" });
+    assert.match(await importDialog.locator(".dg-banner").textContent(), /Выберите ответственного механика/);
+
+    // Type to filter suggestions and pick "Кузнецов К.К."
+    await mechInput.fill("Куз");
+    const mechOpt = page.locator(".dg-combo__menu button.dg-picker-option", { hasText: "Кузнецов К.К." });
+    await mechOpt.waitFor({ state: "visible" });
+    await mechOpt.click();
+    assert.equal(await mechInput.inputValue(), "Кузнецов К.К.");
 
     if (process.env.CAPTURE_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.CAPTURE_SCREENSHOT_DIR, "supplier-import-new-wo.png") });
     }
 
-    // Commit import -> verify organizationId, warehouseId, and newWorkOrder (partyId + contractId) are forwarded!
+    // Commit import -> verify organizationId, warehouseId, performerId, and newWorkOrder (partyId + contractId) are forwarded!
     const commitClick = primaryBtn.click();
     const commitJob = await claimFor((j) => j.options?.supplierOrders?.view === "importCommit");
     const committedOrd = commitJob.options.supplierOrders.orders[0];
     assert.equal(committedOrd.organizationId, orgId);
     assert.equal(committedOrd.warehouseId, whId);
     assert.equal(committedOrd.customerOrderId, "");
+    assert.equal(committedOrd.performerId, otherMechId);
     assert.deepEqual(committedOrd.newWorkOrder, { partyId: newWoPartyId, contractId: newWoContractId });
     await reply(commitJob, {
       view: "importCommit",
@@ -594,15 +648,37 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     await editorForm.locator(".dg-so-new-wo-note").waitFor({ state: "visible" });
     assert.match(await editorForm.locator(".dg-so-new-wo-note").textContent(), /Будет создан новый заказ-наряд/);
 
+    const editorPerfJob = await claimFor((j) => j.options?.orderEdit?.action === "listPerformers");
+    await replyDoc(editorPerfJob, {
+      view: "listPerformers",
+      items: [
+        { id: assignedMechId, name: "Сидоров С.С." },
+        { id: otherMechId, name: "Кузнецов К.К." },
+      ],
+    });
+
+    // Verify BOTH "Записать" and "Провести" are blocked when mechanic is not selected
+    await editorForm.getByRole("button", { name: "Записать", exact: true }).click();
+    await editorForm.locator(".dg-banner[data-tone='error']").waitFor({ state: "visible" });
+    assert.match(await editorForm.locator(".dg-banner").textContent(), /Выберите ответственного механика/);
+
+    const editorMechInput = editorForm.locator("input[aria-label='Ответственный механик']");
+    await editorMechInput.fill("Сид");
+    const editorMechOpt = page.locator(".dg-combo__menu button.dg-picker-option", { hasText: "Сидоров С.С." });
+    await editorMechOpt.waitFor({ state: "visible" });
+    await editorMechOpt.click();
+    assert.equal(await editorMechInput.inputValue(), "Сидоров С.С.");
+
     if (process.env.CAPTURE_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.CAPTURE_SCREENSHOT_DIR, "supplier-editor-new-wo.png") });
     }
 
-    // Click "Провести" -> verify saveOrder receives newWorkOrder and updates link to "Открыть заказ-наряд"
+    // Click "Провести" -> verify saveOrder receives newWorkOrder and performerId, and updates link to "Открыть заказ-наряд"
     const postBtn = editorForm.getByRole("button", { name: "Провести", exact: true });
     const postClick = postBtn.click();
     const saveJob = await claimFor((j) => j.options?.supplierOrders?.view === "saveOrder");
     assert.equal(saveJob.options.supplierOrders.customerOrderId, "");
+    assert.equal(saveJob.options.supplierOrders.performerId, assignedMechId);
     assert.deepEqual(saveJob.options.supplierOrders.newWorkOrder, { partyId: newWoPartyId, contractId: newWoContractId });
     const savedId = randomUUID();
     await reply(saveJob, {

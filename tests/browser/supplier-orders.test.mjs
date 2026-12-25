@@ -539,8 +539,9 @@ test("posting supplier order with selected customer order sends lineNumber, refr
     await orderTab.waitFor({ state: "visible" });
 
     // Select an existing work order in "Заказ покупателя" picker
+    const assignedMechanicId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const buyerInput = orderTab.locator('.dg-so-buyer-field input');
-    await buyerInput.fill("777");
+    await buyerInput.focus();
     const lookupJob = await claim(46, 5);
     assert.equal(lookupJob.options.orderEdit?.action, "documents");
     assert.equal(lookupJob.options.orderEdit?.operation, "lookup");
@@ -548,12 +549,33 @@ test("posting supplier order with selected customer order sends lineNumber, refr
       orderEdit: {
         view: "documents",
         operation: "lookup",
-        items: [{ id: customerOrderId, name: "ЗН-000777 · Иванов", orderKind: "workOrder" }],
+        items: [{
+          id: customerOrderId,
+          name: "ЗН-000777 · Иванов",
+          orderKind: "workOrder",
+          responsibleId: assignedMechanicId,
+          responsibleName: "Петров П.П.",
+        }],
       },
     })).status, 200);
     const option = orderTab.locator(".dg-so-buyer-field button", { hasText: "ЗН-000777" });
     await option.waitFor({ state: "visible" });
     await option.click();
+
+    const perfJob = await claim(46, 5);
+    assert.equal(perfJob.options.orderEdit?.action, "listPerformers");
+    assert.equal((await reply(perfJob, {
+      orderEdit: {
+        view: "listPerformers",
+        items: [{ id: assignedMechanicId, name: "Петров П.П." }],
+      },
+    })).status, 200);
+
+    // Click quick-select button for the vehicle's assigned mechanic
+    const quickBtn = orderTab.locator(".dg-mechanic-quick-btn");
+    await quickBtn.waitFor({ state: "visible" });
+    assert.match(await quickBtn.textContent(), /Назначенный на машину: Петров П\.П\./);
+    await quickBtn.click();
 
     // First attempt: 1C returns a sync warning (e.g. completed work order) -> tab stays open and displays warning
     await orderTab.getByRole("button", { name: "Провести и закрыть" }).click();
@@ -561,6 +583,7 @@ test("posting supplier order with selected customer order sends lineNumber, refr
     assert.equal(warnSaveJob.options.supplierOrders.view, "saveOrder");
     assert.equal(warnSaveJob.options.supplierOrders.post, true);
     assert.equal(warnSaveJob.options.supplierOrders.customerOrderId, customerOrderId);
+    assert.equal(warnSaveJob.options.supplierOrders.performerId, assignedMechanicId);
     assert.equal(warnSaveJob.options.supplierOrders.rows[0].lineNumber, 3);
     assert.equal((await reply(warnSaveJob, {
       supplierOrders: {
