@@ -194,7 +194,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
 
   const pickReceiptBtn = node("button", undefined, "dg-btn dg-btn--outline");
   pickReceiptBtn.type = "button";
-  pickReceiptBtn.title = "Выбрать пришедшие товары из одного или нескольких заказов и создать приходную накладную";
+  pickReceiptBtn.hidden = true;
+  pickReceiptBtn.title = "Выбрать пришедшие товары из выделенных заказов и создать приходную накладную";
   pickReceiptBtn.append(svgIcon(ICONS.doc, "dg-btn__icon"), node("span", "Приходная из заказов"));
 
   toolLeft.append(titleHeading, createBtn, reconcileBtn, importBtn, pickReceiptBtn);
@@ -1233,6 +1234,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
       tr.setAttribute("aria-selected", String(sel));
     }
     selChip.hidden = true;
+    const selectedActiveCount = visibleOrders.filter((it) => selectedIds.has(it.id) && !isOrderDeleted(it)).length;
+    pickReceiptBtn.hidden = selectedActiveCount < 2;
+    const pickLabel = pickReceiptBtn.querySelector("span");
+    if (pickLabel) {
+      pickLabel.textContent = selectedActiveCount >= 2 ? `Приходная из заказов (${selectedActiveCount})` : "Приходная из заказов";
+    }
   }
 
   function clearSelection() {
