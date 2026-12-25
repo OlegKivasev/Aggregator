@@ -652,7 +652,7 @@ test("PC, Tablet and Mobile Product Card UI Kit redesign + global client price +
     await shell.waitFor({ state: "visible" });
     assert.equal(await shell.locator(".dg-prod-oem-block").isVisible(), false, "Empty OEM must be hidden");
     assert.equal(await shell.locator(".dg-prod-applicability-section").isVisible(), false, "Empty Applicability must be hidden");
-    assert.equal(await shell.locator(".product-card-replacements").isVisible(), false, "Empty Replacements must be hidden");
+    assert.equal(await shell.locator(".product-card-replacements").isVisible(), true, "Empty Replacements must stay visible when editable so user can add first replacement");
     assert.equal(await shell.locator(".dg-prod-photo-box").isVisible(), false, "Empty Photo must be hidden");
     assert.match(await shell.locator(".dg-prod-price-slot--client").textContent(), /188,00/);
     assert.match(await shell.locator(".dg-prod-stock-block").textContent(), /4 шт/);

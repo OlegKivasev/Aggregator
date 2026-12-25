@@ -3440,8 +3440,7 @@ function createView() {
         onStageChanged: syncMobileSaveBar,
       });
       replacementsSectionEl = replCtrlRef.el;
-      // Hide empty replacements section until user explicitly chooses "Добавить замену"
-      replacementsSectionEl.hidden = card.replacements.length === 0;
+      replacementsSectionEl.hidden = card.replacements.length === 0 && !canManageReplacements;
       revealMobileReplacements = () => {
         replacementsSectionEl.hidden = false;
         const toggleBtn = replacementsSectionEl.querySelector(".product-card-replacements-toggle");

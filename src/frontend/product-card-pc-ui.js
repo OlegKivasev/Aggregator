@@ -1960,7 +1960,7 @@ export function renderProductCardPc({
   const paintReplTable = () => {
     const displayedRows = getDisplayedReplRows();
     const activeCount = getActiveReplCount();
-    replBlock.hidden = displayedRows.length === 0 && !replSectionForcedOpen;
+    replBlock.hidden = displayedRows.length === 0 && !canManageReplacements && !replSectionForcedOpen;
     replCountBadge.textContent = activeCount ? String(activeCount) : "";
     replCountBadge.hidden = !activeCount;
     if (!displayedRows.length) {
