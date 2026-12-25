@@ -60,6 +60,14 @@ export function bootstrapNomenclatureLookup() {
   };
   const showProduct = (product) => {
     currentProductId = product.id ?? null;
+    if (document.documentElement.classList.contains("desktop-workspace")) {
+      choices.hidden = true;
+      card.hidden = true;
+      retry.hidden = true;
+      feedback("");
+      openProductCard(product, scanButton);
+      return;
+    }
     if (product.id) {
       const openBtn = document.createElement("button");
       openBtn.type = "button";
