@@ -55,6 +55,16 @@ export const renderWarehouse = (result) => {
   const tooltipText = warehouseFull === "-" ? warehouse : warehouseFull;
   const tooltip = ` data-tooltip="${escapeHtml(tooltipText)}" tabindex="0"`;
 
+  if (result.supplier === "rossko") {
+    const isOwn = result.rosskoStockType === 0;
+    const rosskoTip = isOwn
+      ? `${tooltipText} — собственный склад Росско`
+      : result.rosskoStockType === 1
+        ? `${tooltipText} — партнёрский склад Росско`
+        : tooltipText;
+    return `<span class="warehouse-code${isOwn ? " warehouse-code--green" : ""}" data-tooltip="${escapeHtml(rosskoTip)}" tabindex="0">${escapeHtml(warehouse)}</span>`;
+  }
+
   if (result.supplier !== "stparts") {
     return `<span class="warehouse-code"${tooltip}>${escapeHtml(warehouse)}</span>`;
   }
@@ -77,7 +87,7 @@ export const renderAutopiterOfferBadges = (result) => {
 
   if (result.autopiterReliableSupplier === true) {
     badges.push(
-      `<span class="autopiter-badge autopiter-badge--reliable" data-tooltip="Надёжный поставщик Автопитера" title="Надёжный поставщик Автопитера" tabindex="0">${AUTOPITER_SHIELD_ICON}</span>`,
+      `<span class="autopiter-badge autopiter-badge--reliable" data-tooltip="Надёжный поставщик Автопитера" tabindex="0">${AUTOPITER_SHIELD_ICON}</span>`,
     );
   }
 
@@ -88,7 +98,7 @@ export const renderAutopiterOfferBadges = (result) => {
     const tip = `Статус поставщика: ${statusName}`;
     const isDealer = /дилер|дистриб|официальн|производ/i.test(statusName);
     badges.push(
-      `<span class="autopiter-badge ${isDealer ? "autopiter-badge--dealer" : "autopiter-badge--status"}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${AUTOPITER_DEALER_ICON}<span class="autopiter-badge__text">${escapeHtml(statusName)}</span></span>`,
+      `<span class="autopiter-badge ${isDealer ? "autopiter-badge--dealer" : "autopiter-badge--status"}" data-tooltip="${escapeHtml(tip)}" tabindex="0">${AUTOPITER_DEALER_ICON}<span class="autopiter-badge__text">${escapeHtml(statusName)}</span></span>`,
     );
   }
 
@@ -97,7 +107,7 @@ export const renderAutopiterOfferBadges = (result) => {
     const tone = pct >= 90 ? "good" : pct >= 70 ? "warn" : "danger";
     const tip = `Успешных заказов: ${pct}%`;
     badges.push(
-      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${pct}%</span>`,
+      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" tabindex="0">${pct}%</span>`,
     );
   }
 
@@ -105,7 +115,7 @@ export const renderAutopiterOfferBadges = (result) => {
     const rating = result.autopiterSalesRating;
     const tip = `Рейтинг продаж детали: ${rating}`;
     badges.push(
-      `<span class="autopiter-badge autopiter-badge--rating" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">★${rating}</span>`,
+      `<span class="autopiter-badge autopiter-badge--rating" data-tooltip="${escapeHtml(tip)}" tabindex="0">★${rating}</span>`,
     );
   }
 
@@ -114,31 +124,12 @@ export const renderAutopiterOfferBadges = (result) => {
 
 export const renderRosskoOfferBadges = (result) => {
   if (!result || result.supplier !== "rossko") return "";
-  const badges = [];
-
-  if (Number.isInteger(result.rosskoStockType) && result.rosskoStockType >= 0) {
-    const type = result.rosskoStockType;
-    const label = type === 0 ? "Свой склад" : type === 1 ? "Партнёр (1)" : `Тип ${type}`;
-    const tone = type === 0 ? "good" : "status";
-    const tip = type === 0
-      ? "Тип склада Росско (type: 0): собственный / основной склад"
-      : type === 1
-        ? "Тип склада Росско (type: 1): партнёрский / удалённый склад"
-        : `Тип склада Росско (type): ${type}`;
-    badges.push(
-      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${escapeHtml(label)}</span>`,
-    );
-  }
-
   if (Number.isInteger(result.rosskoExtra) && result.rosskoExtra > 0) {
     const extra = result.rosskoExtra;
     const tip = `Дополнительный признак Росско (extra): ${extra}`;
-    badges.push(
-      `<span class="autopiter-badge autopiter-badge--warn" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">Доп. (${extra})</span>`,
-    );
+    return `<span class="autopiter-meta"><span class="autopiter-badge autopiter-badge--warn" data-tooltip="${escapeHtml(tip)}" tabindex="0">Доп. (${extra})</span></span>`;
   }
-
-  return badges.length ? `<span class="autopiter-meta">${badges.join("")}</span>` : "";
+  return "";
 };
 
 export const renderPartKomOfferBadges = (result) => {
@@ -147,19 +138,19 @@ export const renderPartKomOfferBadges = (result) => {
 
   if (result.partKomReliableBrand === true) {
     badges.push(
-      `<span class="autopiter-badge autopiter-badge--reliable" data-tooltip="Надёжный бренд (стабильное присутствие на рынке)" title="Надёжный бренд (стабильное присутствие на рынке)" tabindex="0">${AUTOPITER_SHIELD_ICON}</span>`,
+      `<span class="autopiter-badge autopiter-badge--reliable" data-tooltip="Надёжный бренд (стабильное присутствие на рынке)" tabindex="0">${AUTOPITER_SHIELD_ICON}</span>`,
     );
   }
 
   if (result.partKomFastProvider === true) {
     badges.push(
-      '<span class="autopiter-badge autopiter-badge--dealer" data-tooltip="Быстрый поставщик ПартКом" title="Быстрый поставщик ПартКом" tabindex="0">⚡ Быстрый</span>',
+      '<span class="autopiter-badge autopiter-badge--dealer" data-tooltip="Быстрый поставщик ПартКом" tabindex="0">⚡ Быстрый</span>',
     );
   }
 
   if (result.partKomBadProvider === true) {
     badges.push(
-      '<span class="autopiter-badge autopiter-badge--danger" data-tooltip="Поставщик не гарантирует поставку в указанный срок" title="Поставщик не гарантирует поставку в указанный срок" tabindex="0">Риск срока</span>',
+      '<span class="autopiter-badge autopiter-badge--danger" data-tooltip="Поставщик не гарантирует поставку в указанный срок" tabindex="0">Риск срока</span>',
     );
   }
 
@@ -168,7 +159,7 @@ export const renderPartKomOfferBadges = (result) => {
     const tone = pct >= 90 ? "good" : pct >= 70 ? "warn" : "danger";
     const tip = `Успешных заказов детали: ${pct}%`;
     badges.push(
-      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">${pct}%</span>`,
+      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" tabindex="0">${pct}%</span>`,
     );
   }
 
@@ -177,13 +168,13 @@ export const renderPartKomOfferBadges = (result) => {
     const tone = pct >= 15 ? "danger" : "warn";
     const tip = `Процент отказов по детали: ${pct}%`;
     badges.push(
-      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">Отказ ${pct}%</span>`,
+      `<span class="autopiter-badge autopiter-badge--${tone}" data-tooltip="${escapeHtml(tip)}" tabindex="0">Отказ ${pct}%</span>`,
     );
   }
 
   if (result.partKomWarranty === true) {
     badges.push(
-      '<span class="autopiter-badge autopiter-badge--status" data-tooltip="Есть гарантия производителя" title="Есть гарантия производителя" tabindex="0">Гарантия</span>',
+      '<span class="autopiter-badge autopiter-badge--status" data-tooltip="Есть гарантия производителя" tabindex="0">Гарантия</span>',
     );
   }
 
@@ -196,13 +187,13 @@ export const renderOfferMultiplicityBadge = (result) => {
     const mult = result.rosskoMultiplicity;
     if (!Number.isInteger(mult) || mult <= 1) return "";
     const tip = `Кратность заказа Росско: ${mult} шт.`;
-    return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
+    return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
   }
   if (result.supplier === "part-kom") {
     const mult = result.partKomMinOrderQty;
     if (!Number.isInteger(mult) || mult <= 1) return "";
     const tip = `Минимальная партия / кратность заказа ПартКом: ${mult} шт.`;
-    return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" title="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
+    return `<span class="autopiter-badge autopiter-badge--min-qty" data-tooltip="${escapeHtml(tip)}" tabindex="0">×${mult}</span>`;
   }
   return "";
 };

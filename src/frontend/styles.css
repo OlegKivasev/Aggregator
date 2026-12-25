@@ -3630,6 +3630,11 @@ table tbody tr:hover td {
   font-weight: inherit;
 }
 
+.delivery-warehouse .warehouse-code.warehouse-code--green {
+  color: #15803d;
+  font-weight: 700;
+}
+
 .delivery-warehouse .warehouse-rating,
 .delivery-warehouse .warehouse-rating__star {
   margin-left: 0;

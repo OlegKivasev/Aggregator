@@ -165,7 +165,8 @@ test("Rossko parses and renders multiplicity, stock type and extra flags", () =>
   assert.equal(own.rosskoStockType, 0);
   assert.equal(own.rosskoExtra, 1);
   assert.equal(own.deliveryDateApproximate, false);
-  assert.match(renderDeliveryWarehouse(own), /Свой склад/);
+  assert.match(renderDeliveryWarehouse(own), /warehouse-code--green/);
+  assert.doesNotMatch(renderDeliveryWarehouse(own), /Свой склад/);
   assert.match(renderDeliveryWarehouse(own), /Доп\. \(1\)/);
   assert.match(renderOfferMultiplicityBadge(own), /×2/);
 
@@ -173,7 +174,7 @@ test("Rossko parses and renders multiplicity, stock type and extra flags", () =>
   assert.equal(partner.rosskoStockType, 1);
   assert.equal(partner.rosskoExtra, undefined);
   assert.equal(partner.deliveryDateApproximate, true);
-  assert.match(renderDeliveryWarehouse(partner), /Партнёр \(1\)/);
+  assert.doesNotMatch(renderDeliveryWarehouse(partner), /warehouse-code--green|Партнёр \(1\)/);
   assert.doesNotMatch(renderDeliveryWarehouse(partner), /Доп\./);
   assert.equal(renderOfferMultiplicityBadge(partner), "");
 });
