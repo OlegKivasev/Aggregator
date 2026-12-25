@@ -294,6 +294,14 @@ test("ImportedSupplierOrders detects newly appended items, quantity increases, a
     ]);
     assert.equal(ev[0].status, "partial");
     assert.deepEqual(ev[0].remainingItems, [{ index: 1, quantity: 1 }]);
+
+    // 3. Unmarking a deleted-in-1C order resets status to "new" and clears snapshot/items
+    const removed = store.unmarkImported([baseId]);
+    assert.deepEqual(removed, [baseId]);
+    ev = store.evaluateOrders([
+      { id: baseId, items: [{ article: "21090-6205012-10", brand: "LADA", quantity: 1 }] },
+    ]);
+    assert.equal(ev[0].status, "new");
   } finally {
     store.close();
     await rm(dir, { recursive: true, force: true });

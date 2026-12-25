@@ -364,10 +364,12 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
         const st = evalById.get(o.id.toLowerCase())?.status ?? "new";
         return st === "new";
       });
-      const orderIdsToQueryOnec = [...new Set([
-        ...unimportedOrders.map((o) => o.id),
-        ...legacyIds,
-      ])];
+      const trackedIds = [...new Set(
+        evaluations
+          .filter((e) => e.status === "imported" || e.status === "legacy" || e.status === "partial")
+          .map((e) => e.id),
+      )];
+      const orderIdsToQueryOnec = [...new Set(parsedOrders.map((o) => o.id))];
       const counterpartyIds = [...new Set(
         unimportedOrders
           .filter((o) => o.items.length > 0)
@@ -422,10 +424,17 @@ export async function serveSupplierOrders(request: IncomingMessage, response: Se
                 extras.importedSupplierOrders.recordImportedOrderItems(fetchedRecords, { mode: "replace", onlyIfUntracked: true });
               }
             }
-            if (Array.isArray(oneCData.existingIds) && oneCData.existingIds.length > 0) {
+            if (Array.isArray(oneCData.existingIds)) {
               existingInOnecIds = oneCData.existingIds.map((id) => id.toLowerCase());
+              const existingSet = new Set(existingInOnecIds);
               if (extras?.importedSupplierOrders) {
-                extras.importedSupplierOrders.markImported(existingInOnecIds);
+                const deletedInOnec = trackedIds.filter((id) => !existingSet.has(id));
+                if (deletedInOnec.length) {
+                  extras.importedSupplierOrders.unmarkImported(deletedInOnec);
+                }
+                if (existingInOnecIds.length) {
+                  extras.importedSupplierOrders.markImported(existingInOnecIds);
+                }
               }
             }
             if (extras?.importedSupplierOrders) {

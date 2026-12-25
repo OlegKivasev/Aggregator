@@ -143,6 +143,32 @@ export class ImportedSupplierOrders {
     return unique;
   }
 
+  unmarkImported(orderIds: readonly string[]): string[] {
+    const unique = [...new Set(orderIds.map((id) => id.toLowerCase()))];
+    if (!unique.length) return [];
+    const removed: string[] = [];
+    const delOrder = this.database.prepare("DELETE FROM imported_supplier_orders WHERE order_id = ?");
+    const delSnap = this.database.prepare("DELETE FROM imported_supplier_order_snapshots WHERE order_id = ?");
+    const delItems = this.database.prepare("DELETE FROM imported_supplier_order_items WHERE order_id = ?");
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      for (const id of unique) {
+        const r1 = delOrder.run(id);
+        const r2 = delSnap.run(id);
+        const r3 = delItems.run(id);
+        if (r1.changes > 0 || r2.changes > 0 || r3.changes > 0) removed.push(id);
+      }
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+    if (removed.length && this.changes.listenerCount("imported")) {
+      this.changes.emit("imported", removed);
+    }
+    return removed;
+  }
+
   recordImportedOrderItems(
     entries: readonly ImportedOrderItemsRecord[],
     options: { mode?: "add" | "replace"; onlyIfUntracked?: boolean } = {},

@@ -150,9 +150,16 @@ export async function serveImportedSupplierOrdersCheck(
       const orders = parseCheckOrders(body.orders);
       let evaluations = importedOrders.evaluateOrders(orders);
 
-      // Backfill legacy orders (imported before item-level tracking) from 1C once, if 1C is online.
+      // Reconcile tracked orders (imported, legacy, partial) against 1C when online:
+      // 1) If a supplier order was marked for deletion or deleted in 1C, unmark it so it can be re-imported.
+      // 2) Backfill legacy orders (imported before item-level tracking) from 1C once.
+      const trackedIds = [...new Set(
+        evaluations
+          .filter((e) => e.status === "imported" || e.status === "legacy" || e.status === "partial")
+          .map((e) => e.id),
+      )];
       const legacyIds = [...new Set(evaluations.filter((e) => e.status === "legacy").map((e) => e.id))];
-      if (legacyIds.length && nomenclature?.state().online) {
+      if (trackedIds.length && nomenclature?.state().online) {
         try {
           const today = todayIsoDay();
           const oneCData = await nomenclature.loadSupplierOrders(
@@ -162,53 +169,63 @@ export async function serveImportedSupplierOrdersCheck(
               to: today,
               counterpartyIds: [],
               includeCompleted: true,
-              orderIds: legacyIds,
+              orderIds: trackedIds,
             },
             AbortSignal.timeout(20_000),
           );
-          let backfilled = false;
-          if (!response.destroyed && oneCData.view === "reconcileData" && Array.isArray(oneCData.existingOrderItems)) {
-            if (oneCData.existingOrderItems.length) {
-              importedOrders.recordImportedOrderItems(
-                oneCData.existingOrderItems.map((entry) => ({
-                  orderId: entry.id,
-                  items: entry.items,
-                })),
-                { mode: "replace", onlyIfUntracked: true },
-              );
-              backfilled = true;
-            }
-          } else if (!response.destroyed && oneCData.view === "reconcileData" && oneCData.existingOrderItems === undefined) {
-            // Fallback for older 1C worker (before existingOrderItems support): read each legacy order once via view="order".
-            const toFetch = legacyIds.slice(0, 20);
-            const fetchedRecords: ImportedOrderItemsRecord[] = [];
-            const concurrency = 4;
-            for (let i = 0; i < toFetch.length && !response.destroyed; i += concurrency) {
-              const chunk = toFetch.slice(i, i + concurrency);
-              const results = await Promise.allSettled(
-                chunk.map((id) => nomenclature.loadSupplierOrders({ view: "order", id }, AbortSignal.timeout(10_000))),
-              );
-              for (let j = 0; j < results.length; j += 1) {
-                const res = results[j]!;
-                if (res.status !== "fulfilled" || res.value.view !== "order" || !res.value.order) continue;
-                const doc = res.value.order;
-                if (doc.deletionMark) continue;
-                const docItems = (doc.products || [])
-                  .filter((p) => !p.cancelled && Number(p.quantity) > 0 && p.article)
-                  .map((p) => ({ article: p.article, brand: "", quantity: Number(p.quantity) }));
-                fetchedRecords.push({ orderId: chunk[j]!, items: docItems });
+          let changedInRegistry = false;
+          if (!response.destroyed && oneCData.view === "reconcileData") {
+            if (Array.isArray(oneCData.existingIds)) {
+              const existingSet = new Set(oneCData.existingIds.map((id) => id.toLowerCase()));
+              const deletedInOnec = trackedIds.filter((id) => !existingSet.has(id));
+              if (deletedInOnec.length) {
+                const removed = importedOrders.unmarkImported(deletedInOnec);
+                if (removed.length) changedInRegistry = true;
               }
             }
-            if (fetchedRecords.length) {
-              importedOrders.recordImportedOrderItems(fetchedRecords, { mode: "replace", onlyIfUntracked: true });
-              backfilled = true;
+            if (Array.isArray(oneCData.existingOrderItems)) {
+              if (oneCData.existingOrderItems.length) {
+                importedOrders.recordImportedOrderItems(
+                  oneCData.existingOrderItems.map((entry) => ({
+                    orderId: entry.id,
+                    items: entry.items,
+                  })),
+                  { mode: "replace", onlyIfUntracked: true },
+                );
+                changedInRegistry = true;
+              }
+            } else if (oneCData.existingOrderItems === undefined && legacyIds.length) {
+              // Fallback for older 1C worker (before existingOrderItems support): read each legacy order once via view="order".
+              const toFetch = legacyIds.slice(0, 20);
+              const fetchedRecords: ImportedOrderItemsRecord[] = [];
+              const concurrency = 4;
+              for (let i = 0; i < toFetch.length && !response.destroyed; i += concurrency) {
+                const chunk = toFetch.slice(i, i + concurrency);
+                const results = await Promise.allSettled(
+                  chunk.map((id) => nomenclature.loadSupplierOrders({ view: "order", id }, AbortSignal.timeout(10_000))),
+                );
+                for (let j = 0; j < results.length; j += 1) {
+                  const res = results[j]!;
+                  if (res.status !== "fulfilled" || res.value.view !== "order" || !res.value.order) continue;
+                  const doc = res.value.order;
+                  if (doc.deletionMark) continue;
+                  const docItems = (doc.products || [])
+                    .filter((p) => !p.cancelled && Number(p.quantity) > 0 && p.article)
+                    .map((p) => ({ article: p.article, brand: "", quantity: Number(p.quantity) }));
+                  fetchedRecords.push({ orderId: chunk[j]!, items: docItems });
+                }
+              }
+              if (fetchedRecords.length) {
+                importedOrders.recordImportedOrderItems(fetchedRecords, { mode: "replace", onlyIfUntracked: true });
+                changedInRegistry = true;
+              }
             }
           }
-          if (backfilled && !response.destroyed) {
+          if (changedInRegistry && !response.destroyed) {
             evaluations = importedOrders.evaluateOrders(orders);
           }
         } catch {
-          // Graceful fallback: keep legacy orders treated as imported when 1C is busy/offline.
+          // Graceful fallback: keep SQLite state when 1C is busy/offline.
         }
       }
 
