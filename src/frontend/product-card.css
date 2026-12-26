@@ -807,7 +807,13 @@
   align-items: center;
   gap: .35rem;
 }
-.category-rule-category,
+.category-rule-category {
+  min-width: 0;
+  width: 100%;
+}
+.category-rule-category .dg-combo__input {
+  font-size: .84rem;
+}
 .category-rule-triggers {
   min-width: 0;
   width: 100%;

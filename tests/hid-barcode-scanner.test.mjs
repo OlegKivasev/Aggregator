@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeHidScannerKey, normalizeScannedBarcode } from "../src/frontend/hid-barcode-scanner.js";
+import { createHidBarcodeScanner, decodeHidScannerKey, normalizeScannedBarcode } from "../src/frontend/hid-barcode-scanner.js";
 
 test("decodeHidScannerKey decodes physical digits, numpad, letters, and punctuation regardless of Russian layout", () => {
   assert.equal(decodeHidScannerKey({ key: "4", code: "Digit4", shiftKey: false }), "4");
@@ -37,4 +37,91 @@ test("normalizeScannedBarcode strips control characters, trims whitespace, and c
   assert.equal(normalizeScannedBarcode("\u0002ABC-123\u0003"), "ABC-123");
   assert.equal(normalizeScannedBarcode("   "), "");
   assert.equal(normalizeScannedBarcode("1".repeat(250)).length, 200);
+});
+
+test("createHidBarcodeScanner intercepts F7 prefix both outside inputs and inside an editable form input", () => {
+  const prevDocument = globalThis.document;
+  const prevElement = globalThis.Element;
+  class FakeElement {
+    constructor(tagName, value = "") {
+      this.tagName = tagName;
+      this.value = value;
+      this.readOnly = false;
+      this.disabled = false;
+      this.isContentEditable = false;
+    }
+    getAttribute() { return "text"; }
+  }
+  const listeners = new Map();
+  const bodyEl = new FakeElement("BODY");
+  const headerInput = new FakeElement("INPUT", "Иванов");
+  globalThis.Element = FakeElement;
+  globalThis.document = {
+    activeElement: bodyEl,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type); },
+  };
+
+  let clock = 1000;
+  const scanned = [];
+  const scanner = createHidBarcodeScanner({
+    isActive: () => true,
+    onScan: (code) => scanned.push(code),
+    now: () => clock,
+  });
+
+  const fire = (key, code, target) => {
+    let defaultPrevented = false;
+    let stopped = false;
+    const ev = {
+      key,
+      code,
+      target,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      shiftKey: false,
+      repeat: false,
+      isComposing: false,
+      preventDefault() { defaultPrevented = true; },
+      stopImmediatePropagation() { stopped = true; },
+    };
+    listeners.get("keydown")(ev);
+    return { defaultPrevented, stopped };
+  };
+
+  try {
+    // 1. F7 + barcode + Enter outside inputs
+    assert.equal(fire("F7", "F7", bodyEl).defaultPrevented, true);
+    for (const d of "2000043626425") {
+      clock += 8;
+      fire(d, `Digit${d}`, bodyEl);
+    }
+    clock += 10;
+    assert.equal(fire("Enter", "Enter", bodyEl).defaultPrevented, true);
+    assert.deepEqual(scanned, ["2000043626425"]);
+
+    // 2. F7 + barcode + Enter while focused inside an editable header input (e.g. Customer field)
+    clock += 500;
+    globalThis.document.activeElement = headerInput;
+    assert.equal(fire("F7", "F7", headerInput).defaultPrevented, true);
+    for (const d of "4607001234567") {
+      clock += 8;
+      assert.equal(fire(d, `Digit${d}`, headerInput).defaultPrevented, true);
+    }
+    clock += 10;
+    assert.equal(fire("Enter", "Enter", headerInput).defaultPrevented, true);
+    assert.deepEqual(scanned, ["2000043626425", "4607001234567"]);
+    assert.equal(headerInput.value, "Иванов");
+
+    // 3. Normal typing in the editable input after F7 window expires is NOT prevented
+    clock += 500;
+    assert.equal(fire("a", "KeyA", headerInput).defaultPrevented, false);
+  } finally {
+    scanner.destroy();
+    globalThis.document = prevDocument;
+    globalThis.Element = prevElement;
+  }
 });

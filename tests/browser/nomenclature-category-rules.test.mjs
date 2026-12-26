@@ -211,7 +211,8 @@ test("browser auto-assigns category by name, confirms on save, allows reject/ove
     await page.getByRole("button", { name: "Настроить правила автоподбора категорий" }).click();
     await page.getByRole("button", { name: "+ Добавить правило" }).click();
     const firstRuleRow = page.locator(".category-rule-row").first();
-    await firstRuleRow.locator(".category-rule-category").selectOption(catBelts);
+    await firstRuleRow.locator(".category-rule-category input").fill("Рем");
+    await page.locator(`.dg-combo__menu [data-combo-option-id="${catBelts}"]`).click();
     await firstRuleRow.locator(".category-rule-triggers").fill("ремень генератора, ремень грм");
     await page.getByRole("button", { name: "Сохранить правила" }).click();
     await page.locator(".category-rules-panel").waitFor({ state: "hidden" });

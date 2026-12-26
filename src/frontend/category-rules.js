@@ -1,3 +1,5 @@
+import { createSearchableCombobox } from "./onec-ui-kit.js?v=dg-kit-29";
+
 export function normalizeCategoryText(text) {
   const raw = String(text ?? "").toLowerCase().replace(/ё/g, "е");
   const cleaned = raw.replace(/[^0-9a-zа-я]+/g, " ").trim().replace(/\s+/g, " ");
@@ -64,6 +66,12 @@ export function renderCategoryRulesEditor({
   }));
   const categoryList = Array.isArray(categories) ? categories : [];
   const categoryMap = new Map(categoryList.map((c) => [c.id, c.name]));
+  const baseCategoryOptions = categoryList.map((c) => ({ id: c.id, name: c.name }));
+  let activeCombos = [];
+  const destroyCombos = () => {
+    for (const combo of activeCombos) combo.destroy();
+    activeCombos = [];
+  };
 
   const wrap = el("div", undefined, "category-rules-editor");
   const hint = el(
@@ -137,6 +145,7 @@ export function renderCategoryRulesEditor({
   };
 
   const paintList = () => {
+    destroyCombos();
     const q = searchInput.value.trim().toLowerCase();
     listWrap.replaceChildren();
     const frag = document.createDocumentFragment();
@@ -160,21 +169,26 @@ export function renderCategoryRulesEditor({
         updateTest();
       });
 
-      const catSelect = el("select", undefined, "category-rule-category");
-      catSelect.setAttribute("aria-label", "Категория правила");
-      catSelect.append(new Option("Выберите категорию…", ""));
-      for (const cat of categoryList) {
-        catSelect.append(new Option(cat.name, cat.id));
-      }
-      if (rule.categoryId && !categoryMap.has(rule.categoryId) && rule.categoryName) {
-        catSelect.append(new Option(rule.categoryName, rule.categoryId));
-      }
-      catSelect.value = rule.categoryId;
-      catSelect.addEventListener("change", () => {
-        rule.categoryId = catSelect.value;
-        rule.categoryName = categoryMap.get(catSelect.value) || "";
-        updateTest();
+      const rowOptions = (rule.categoryId && !categoryMap.has(rule.categoryId) && rule.categoryName)
+        ? [...baseCategoryOptions, { id: rule.categoryId, name: rule.categoryName }]
+        : baseCategoryOptions;
+      const catCombo = createSearchableCombobox({
+        placeholder: "Начните ввод категории…",
+        ariaLabel: "Категория правила",
+        emptyText: "Категории не найдены",
+        emptyOptionLabel: "Без категории",
+        initialValue: rule.categoryId,
+        initialLabel: catName,
+        options: rowOptions,
+        allowClear: true,
+        className: "category-rule-category",
+        onSelect: (id, name) => {
+          rule.categoryId = id || "";
+          rule.categoryName = id ? (categoryMap.get(id) || name || "") : "";
+          updateTest();
+        },
       });
+      activeCombos.push(catCombo);
 
       const trigInput = el("input", undefined, "category-rule-triggers");
       trigInput.type = "text";
@@ -223,7 +237,7 @@ export function renderCategoryRulesEditor({
       });
 
       rowBtns.append(upBtn, downBtn, delBtn);
-      row.append(activeCheck, catSelect, trigInput, rowBtns);
+      row.append(activeCheck, catCombo.el, trigInput, rowBtns);
       frag.append(row);
     });
 
@@ -238,8 +252,8 @@ export function renderCategoryRulesEditor({
     working.unshift({ categoryId: "", categoryName: "", triggers: "", active: true });
     searchInput.value = "";
     paintList();
-    const firstSelect = listWrap.querySelector(".category-rule-category");
-    firstSelect?.focus();
+    const firstInput = listWrap.querySelector(".category-rule-category input");
+    firstInput?.focus();
   });
 
   searchInput.addEventListener("input", paintList);
@@ -309,6 +323,7 @@ export function renderCategoryRulesEditor({
       const saved = Array.isArray(payload?.rules) ? payload.rules : [];
       document.dispatchEvent(new CustomEvent("aggregator-category-rules-changed", { detail: { rules: saved } }));
       onSaved?.(saved);
+      destroyCombos();
       onClose?.();
     } catch (error) {
       showStatus(error instanceof Error ? error.message : "Не удалось сохранить правила.", true);
@@ -319,7 +334,10 @@ export function renderCategoryRulesEditor({
     }
   });
 
-  cancelBtn.addEventListener("click", () => onClose?.());
+  cancelBtn.addEventListener("click", () => {
+    destroyCombos();
+    onClose?.();
+  });
 
   paintList();
   updateTest();

@@ -637,7 +637,17 @@ export function createOrder(workOrder, onCreated) {
     const cmdLeft = node("div", undefined, "dg-toolbar__left");
     const cmdRight = node("div", undefined, "dg-toolbar__right");
 
+    let draftScanner = null;
+    let draftCleanedUp = false;
+    const cleanupDraftResources = () => {
+      if (draftCleanedUp) return;
+      draftCleanedUp = true;
+      draftScanner?.destroy();
+      draftScanner = null;
+      document.removeEventListener("pointerdown", onOrderDocPointerDown, true);
+    };
     const closeTab = () => {
+      cleanupDraftResources();
       draftBridge.closeDraftTab(draftKey);
     };
     const backBtn = node("button", "← К списку", "dg-btn dg-btn--ghost");
@@ -1548,7 +1558,122 @@ export function createOrder(workOrder, onCreated) {
       }
     });
 
-    sectionWrap.append(tabsHost, tableBar, scroll, footer);
+    const scanMatchesBar = node("div", undefined, "dg-scan-matches");
+    scanMatchesBar.hidden = true;
+
+    const addOrIncrementDraftProduct = (item) => {
+      if (!item?.id) return;
+      scanMatchesBar.hidden = true;
+      scanMatchesBar.replaceChildren();
+      activeLinesTab = "goods";
+      const existing = model.goods.find((r) => r.productId === item.id);
+      let targetRow = existing;
+      if (existing) {
+        existing.quantity = Math.round(((Number(existing.quantity) || 0) + 1) * 1000) / 1000;
+        if (typeof item.stock === "number") existing.stock = item.stock;
+        setBanner(`Отсканировано: «${existing.product}» — количество увеличено до ${qtyFmt.format(existing.quantity)}.`, "info");
+      } else {
+        targetRow = {
+          productId: item.id,
+          product: item.name || "",
+          article: item.article || "",
+          ...(typeof item.stock === "number" ? { stock: item.stock } : {}),
+          quantity: 1,
+          price: Number(item.price) || 0,
+        };
+        model.goods.unshift(targetRow);
+        setBanner(`Добавлено по штрихкоду: «${targetRow.product}» (1 шт., ${money.format(targetRow.price)} ₽).`, "info");
+      }
+      selectedRows.clear();
+      selectedRows.add(targetRow);
+      anchorRow = targetRow;
+      renderRows();
+      draftBridge.notifyOrdersChange?.();
+    };
+
+    const draftScanQueue = [];
+    let draftScanBusy = false;
+    const drainDraftScanQueue = async () => {
+      if (draftScanBusy || !form.isConnected || form.inert) return;
+      draftScanBusy = true;
+      try {
+        while (draftScanQueue.length && form.isConnected && !form.inert) {
+          const code = draftScanQueue.shift();
+          setBanner(`Поиск по штрихкоду «${code}»…`, "info");
+          try {
+            const { items } = await api(false, {
+              operation: "lookup",
+              field: "productId",
+              partyId: model.partyId || "",
+              query: code,
+              date: model.date || localDate(),
+              barcode: true,
+            });
+            if (!form.isConnected) return;
+            if (items.length === 1) {
+              addOrIncrementDraftProduct(items[0]);
+            } else if (items.length > 1) {
+              setBanner("", "info");
+              scanMatchesBar.replaceChildren(
+                node("span", `Найдено по штрихкоду «${code}»:`, "dg-scan-matches__label"),
+                ...items.slice(0, 8).map((item) => {
+                  const b = node("button", [item.name, item.article].filter(Boolean).join(" · "), "dg-btn dg-btn--outline");
+                  b.type = "button";
+                  b.onclick = () => addOrIncrementDraftProduct(item);
+                  return b;
+                }),
+                (() => {
+                  const cancel = node("button", "×", "dg-btn dg-btn--subtle");
+                  cancel.type = "button";
+                  cancel.onclick = () => { scanMatchesBar.hidden = true; scanMatchesBar.replaceChildren(); };
+                  return cancel;
+                })(),
+              );
+              scanMatchesBar.hidden = false;
+            } else {
+              playScanErrorSound();
+              setBanner(`Товар со штрихкодом «${code}» не найден в 1С.`, "error");
+            }
+          } catch (error) {
+            if (form.isConnected) {
+              playScanErrorSound();
+              setBanner(error?.message || "Ошибка поиска по штрихкоду.", "error");
+            }
+          }
+        }
+      } finally {
+        draftScanBusy = false;
+      }
+    };
+
+    draftScanner = createHidBarcodeScanner({
+      isActive: () => (
+        form.isConnected
+        && !form.hidden
+        && !form.closest("[hidden]")
+        && !form.inert
+        && !document.querySelector("dialog[open]")
+      ),
+      searchInput: () => lineSearchCtrl.input,
+      isScannableInput: (el) => form.contains(el) && el.classList?.contains("dg-cell-input"),
+      canScanWhenDialogOpen: () => false,
+      onCancelInput: (el, prevVal) => {
+        if (el === lineSearchCtrl.input) {
+          lineSearchCtrl.input.value = prevVal ?? "";
+          lineSearchCtrl.input.dispatchEvent(new Event("input", { bubbles: true }));
+          return;
+        }
+        el.value = prevVal ?? "";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.blur();
+      },
+      onScan: (code) => {
+        if (draftScanQueue.length < 20) draftScanQueue.push(code);
+        void drainDraftScanQueue();
+      },
+    });
+
+    sectionWrap.append(tabsHost, tableBar, scanMatchesBar, scroll, footer);
     form.append(commands, banner, headerWrap, sectionWrap);
     renderRows();
 
@@ -1605,6 +1730,7 @@ export function createOrder(workOrder, onCreated) {
           post: shouldPost,
           workOrder,
         });
+        cleanupDraftResources();
         draftBridge.closeDraftTab(draftKey);
         if (submitMode === "postAndClose") {
           document.dispatchEvent(new Event("orders-updated"));

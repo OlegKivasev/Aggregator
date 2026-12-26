@@ -3,6 +3,7 @@ import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { createOilSpecsEditor, isOilCategoryName } from "./oil-specs.js?v=oil-5";
+import { createSearchableCombobox } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -175,23 +176,34 @@ export function openCreateNomenclatureDialog({
 
   topGrid.append(articleField, brandField);
 
-  // Category select (auto-matched from name)
-  const catField = el("label", undefined, "product-card-edit-field");
+  // Category searchable combobox (auto-matched from name)
+  const catField = el("div", undefined, "product-card-edit-field");
   const catHead = el("div", undefined, "product-receipt-price-head");
   catHead.append(el("span", "Категория", "product-card-edit-label"));
   const catAutoHint = el("span", "", "product-card-muted");
   catHead.append(catAutoHint);
-  const catSelect = el("select");
-  const emptyCatOpt = document.createElement("option");
-  emptyCatOpt.value = "";
-  emptyCatOpt.textContent = "Автоподбор / Без категории";
-  catSelect.append(emptyCatOpt);
-  catField.append(catHead, catSelect);
+  let selectedCategoryId = "";
+  let selectedCategoryName = "";
+  const catCombo = createSearchableCombobox({
+    placeholder: "Автоподбор / Начните ввод категории…",
+    ariaLabel: "Категория",
+    emptyText: "Категории не найдены",
+    emptyOptionLabel: "Автоподбор / Без категории",
+    allowClear: true,
+    onSelect: (id, name) => {
+      selectedCategoryId = id || "";
+      selectedCategoryName = name || "";
+      manualCategorySelected = Boolean(selectedCategoryId);
+      catAutoHint.textContent = "";
+      syncOilEditorVisibility();
+    },
+  });
+  catField.append(catHead, catCombo.el);
 
   const oilEditor = createOilSpecsEditor(null, { idPrefix: "product-create-oil" });
   oilEditor.setVisible(false);
   const syncOilEditorVisibility = () => {
-    const selectedName = catSelect.selectedOptions[0]?.textContent || "";
+    const selectedName = selectedCategoryName || "";
     const matchedName = catAutoHint.textContent.replace(/^Подобрано автоматически:\s*/, "");
     oilEditor.setVisible(isOilCategoryName(selectedName) || isOilCategoryName(matchedName) || oilEditor.hasAny());
   };
@@ -353,7 +365,9 @@ export function openCreateNomenclatureDialog({
     if (manualCategorySelected || !categoryRules.length) return;
     const matched = matchCategoryByName(nameInput.value, categoryRules);
     if (matched) {
-      catSelect.value = matched.categoryId;
+      selectedCategoryId = matched.categoryId;
+      selectedCategoryName = matched.categoryName || "";
+      catCombo.setValue(selectedCategoryId, selectedCategoryName);
       catAutoHint.textContent = `Подобрано автоматически: ${matched.categoryName}`;
     } else {
       catAutoHint.textContent = "";
@@ -364,11 +378,6 @@ export function openCreateNomenclatureDialog({
   nameInput.addEventListener("input", () => {
     showFeedback("");
     applyAutoCategory();
-  });
-  catSelect.addEventListener("change", () => {
-    manualCategorySelected = Boolean(catSelect.value);
-    catAutoHint.textContent = "";
-    syncOilEditorVisibility();
   });
 
   // Footer actions
@@ -419,7 +428,7 @@ export function openCreateNomenclatureDialog({
           name,
           article,
           brandId: selectedBrand?.id ?? null,
-          categoryId: catSelect.value || null,
+          categoryId: selectedCategoryId || null,
           barcode,
           generateBarcode: !barcode && genBarcodeCheck.checked,
           integerOnly: intOnlyCheck.checked,
@@ -468,6 +477,7 @@ export function openCreateNomenclatureDialog({
   dialog.addEventListener("close", () => {
     clearTimeout(brandSearchTimer);
     brandAbort?.abort();
+    catCombo.destroy();
     activeMiniPricing?.destroy();
     cancelBarcodeScanner();
     controller.abort();
@@ -483,12 +493,7 @@ export function openCreateNomenclatureDialog({
   void loadMeta(apiBase, controller.signal).then((meta) => {
     if (controller.signal.aborted) return;
     categoryRules = meta.categoryRules;
-    for (const cat of meta.categories) {
-      const opt = document.createElement("option");
-      opt.value = cat.id;
-      opt.textContent = cat.name;
-      catSelect.append(opt);
-    }
+    catCombo.setOptions((meta.categories || []).map((cat) => ({ id: cat.id, name: cat.name })));
     applyAutoCategory();
   }).catch(() => {});
 }

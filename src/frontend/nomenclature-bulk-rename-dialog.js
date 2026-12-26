@@ -1,6 +1,7 @@
 import { createCartToast } from "./cart-toast.js";
 import { allCompactArticleKeys } from "./article-variants.js";
 import { matchCategoryByName } from "./category-rules.js";
+import { createSearchableCombobox } from "./onec-ui-kit.js?v=dg-kit-29";
 
 export const maxBulkRenameItems = 100;
 
@@ -240,21 +241,23 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   let previewRows = [];
   let categoryRules = [];
   let categories = [];
-  let categoryOptionsTemplate = null;
+  let categoryOptionsList = [];
   let rowCategoryUpdaters = [];
+  let rowCombos = [];
   let submitting = false;
   let opener = null;
   let rulesController = null;
   let categoriesController = null;
 
+  const destroyRowCombos = () => {
+    for (const combo of rowCombos) combo.destroy();
+    rowCombos = [];
+  };
+
   const rebuildCategoryOptionsTemplate = () => {
-    const frag = document.createDocumentFragment();
-    frag.append(new Option("Без смены", ""));
-    for (const cat of categories) {
-      if (!cat?.id) continue;
-      frag.append(new Option(cat.name || cat.id, cat.id));
-    }
-    categoryOptionsTemplate = frag;
+    categoryOptionsList = categories
+      .filter((cat) => Boolean(cat?.id))
+      .map((cat) => ({ id: cat.id, name: cat.name || cat.id }));
   };
 
   const refreshCategoryControls = (rebuildOptions = false) => {
@@ -299,6 +302,9 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
     for (const el of tbody.querySelectorAll("input, select")) {
       el.disabled = busy;
     }
+    for (const combo of rowCombos) {
+      combo.setDisabled(busy);
+    }
     cancelButton.disabled = busy;
     syncSubmitState();
   };
@@ -309,6 +315,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
   };
 
   const renderTable = () => {
+    destroyRowCombos();
     tbody.replaceChildren();
     rowCategoryUpdaters = [];
     const frag = document.createDocumentFragment();
@@ -353,55 +360,64 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
 
       const tdCat = document.createElement("td");
       tdCat.className = "bulk-rename-cell--cat";
-      const catSelect = document.createElement("select");
-      catSelect.className = "bulk-rename-cat-select";
-      catSelect.disabled = submitting;
-      catSelect.setAttribute("aria-label", `Категория для ${row.product.name || row.product.article}`);
-      tdCat.append(catSelect);
+      const catCombo = createSearchableCombobox({
+        placeholder: "Без смены",
+        ariaLabel: `Категория для ${row.product.name || row.product.article}`,
+        emptyText: "Категории не найдены",
+        emptyOptionLabel: "Без смены",
+        options: categoryOptionsList,
+        allowClear: true,
+        className: "bulk-rename-cat-select",
+        onSelect: (chosenId) => {
+          const chosen = chosenId || "";
+          const matchedRule = resolveCategoryPreview(row.newBaseName);
+          const autoId = matchedRule ? matchedRule.categoryId : "";
+          row.manualCategoryId = chosen === autoId ? undefined : chosen;
+          syncCategoryControl(false);
+        },
+      });
+      catCombo.setDisabled(submitting);
+      rowCombos.push(catCombo);
+      tdCat.append(catCombo.el);
 
       const syncCategoryControl = (rebuildOptions = false) => {
         const matchedRule = resolveCategoryPreview(row.newBaseName);
         const isManual = row.manualCategoryId !== undefined;
         const effectiveId = isManual ? row.manualCategoryId : (matchedRule ? matchedRule.categoryId : "");
-        if (rebuildOptions || catSelect.options.length === 0) {
-          if (categoryOptionsTemplate) {
-            catSelect.replaceChildren(categoryOptionsTemplate.cloneNode(true));
+        let opts = categoryOptionsList;
+        let selectedText = "";
+        if (effectiveId) {
+          const found = categoryOptionsList.find((o) => o.id === effectiveId);
+          if (found) {
+            selectedText = found.name;
           } else {
-            catSelect.replaceChildren(new Option("Без смены", ""));
+            selectedText = (matchedRule && matchedRule.categoryId === effectiveId && matchedRule.categoryName)
+              ? matchedRule.categoryName
+              : effectiveId;
+            opts = [...categoryOptionsList, { id: effectiveId, name: selectedText }];
           }
         }
-        if (effectiveId && !Array.from(catSelect.options).some((opt) => opt.value === effectiveId)) {
-          const fallbackLabel = (matchedRule && matchedRule.categoryId === effectiveId && matchedRule.categoryName)
-            ? matchedRule.categoryName
-            : effectiveId;
-          catSelect.append(new Option(fallbackLabel, effectiveId));
+        if (rebuildOptions || opts !== categoryOptionsList) {
+          catCombo.setOptions(opts, effectiveId, selectedText);
+        } else {
+          catCombo.setValue(effectiveId, selectedText);
         }
-        catSelect.value = effectiveId;
-        catSelect.className = "bulk-rename-cat-select";
+        catCombo.el.classList.remove("bulk-rename-cat-select--manual", "bulk-rename-cat-select--matched", "bulk-rename-cat-select--muted");
         if (isManual) {
-          catSelect.classList.add(effectiveId ? "bulk-rename-cat-select--manual" : "bulk-rename-cat-select--muted");
-          const selectedText = catSelect.selectedOptions?.[0]?.textContent || "";
-          catSelect.title = effectiveId
+          catCombo.el.classList.add(effectiveId ? "bulk-rename-cat-select--manual" : "bulk-rename-cat-select--muted");
+          catCombo.input.title = effectiveId
             ? `Выбрано вручную: ${selectedText}`
             : "Смена категории отменена вручную";
         } else if (matchedRule) {
-          catSelect.classList.add("bulk-rename-cat-select--matched");
-          catSelect.title = `Подобрано по правилам: ${matchedRule.categoryName || matchedRule.categoryId} (можно изменить)`;
+          catCombo.el.classList.add("bulk-rename-cat-select--matched");
+          catCombo.input.title = `Подобрано по правилам: ${matchedRule.categoryName || matchedRule.categoryId} (можно изменить)`;
         } else {
-          catSelect.classList.add("bulk-rename-cat-select--muted");
-          catSelect.title = autoCategoryCheckbox?.checked
+          catCombo.el.classList.add("bulk-rename-cat-select--muted");
+          catCombo.input.title = autoCategoryCheckbox?.checked
             ? "Категория по правилам не найдена — можно выбрать вручную"
             : "Автоподбор выключен — можно выбрать категорию вручную";
         }
       };
-
-      catSelect.addEventListener("change", () => {
-        const chosen = catSelect.value;
-        const matchedRule = resolveCategoryPreview(row.newBaseName);
-        const autoId = matchedRule ? matchedRule.categoryId : "";
-        row.manualCategoryId = chosen === autoId ? undefined : chosen;
-        syncCategoryControl(false);
-      });
 
       rowCategoryUpdaters.push(syncCategoryControl);
 
@@ -620,6 +636,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
     if (submitting) event.preventDefault();
   });
   dialog.addEventListener("close", () => {
+    destroyRowCombos();
     rulesController?.abort();
     categoriesController?.abort();
     selectedProducts = [];

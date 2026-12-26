@@ -10355,27 +10355,24 @@ dialog.supplier-note-dialog.nomenclature-bulk-rename-dialog[open] {
 
 .bulk-rename-cat-select {
   width: 100%;
-  max-width: 210px;
-  padding: 5px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  font: inherit;
-  color: var(--ink);
-  background: var(--surface);
-  text-overflow: ellipsis;
+  max-width: 220px;
 }
 
-.bulk-rename-cat-select--matched {
+.bulk-rename-cat-select .dg-combo__input {
+  font-size: .84rem;
+}
+
+.bulk-rename-cat-select--matched .dg-combo__input {
   font-weight: 600;
 }
 
-.bulk-rename-cat-select--manual {
+.bulk-rename-cat-select--manual .dg-combo__input {
   font-weight: 600;
   border-color: var(--accent, #0f766e);
   background: color-mix(in srgb, var(--accent, #0f766e) 8%, var(--surface));
 }
 
-.bulk-rename-cat-select--muted {
+.bulk-rename-cat-select--muted .dg-combo__input {
   color: var(--muted);
 }
 

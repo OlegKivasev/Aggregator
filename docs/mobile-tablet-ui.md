@@ -48,6 +48,8 @@
 | Инлайн-подтверждение действия (без `window.confirm`) | `createMobileConfirmBar({ text, confirmLabel, cancelLabel, danger, onConfirm, onCancel })` | `.mt-confirm`, `.mt-confirm__text`, `.mt-confirm__actions` |
 | Поля ввода, вводимые комбобоксы, раскрывашки, списки, уведомления | `createMobileSearchableCombobox(...)`, `createMobilePickerCreateAction(...)`, `createMobileDisclosure(...)` | `.mt-field`, `.mt-field__label`, `.mt-input`, `.mt-textarea`, `.mt-select`, `.mt-combo`, `.mt-picker-dropdown`, `.mt-picker-option`, `.mt-picker-create-footer`, `.mt-picker-create-btn`, `.mt-disclosure`, `.mt-metric-grid`, `.mt-feedback` (`--ok`, `--error`, `--warn`), `.mt-card`, `.mt-card-list` |
 
+> **Обязательное правило для выбора категорий:** во всех мобильных и планшетных формах выбор категории номенклатуры **обязан** использовать вводимый комбобокс с мгновенным поиском и подсказками (`createMobileSearchableCombobox` с локальной фильтрацией), а не нативный `<select>` с длинным списком.
+
 ---
 
 ## 3. Единая палитра и полное соответствие ПК UI Kit

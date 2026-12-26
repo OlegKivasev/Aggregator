@@ -114,6 +114,7 @@ export function createHidBarcodeScanner({
   let lastKeyAt = 0;
   let f7PrefixAt = 0;
   let f7FlushTimer = null;
+  let f7InEditableInput = false;
 
   const clearF7Timer = () => {
     if (f7FlushTimer !== null) {
@@ -131,6 +132,7 @@ export function createHidBarcodeScanner({
     firstKeyAt = 0;
     lastKeyAt = 0;
     f7PrefixAt = 0;
+    f7InEditableInput = false;
   };
 
   const resolveSearchInput = () => {
@@ -139,30 +141,32 @@ export function createHidBarcodeScanner({
   };
 
   const isContextAllowed = (target) => {
-    if (!isActive()) return { allowed: false, inSearch: false, searchEl: null };
+    if (!isActive()) return { allowed: false, blockedByOverlay: true, editable: false, inSearch: false, searchEl: null };
 
     // Ignore when settings drawer or blocking modal dialogs are open.
     const settingsDrawer = document.querySelector("#settings-drawer");
-    if (settingsDrawer && !settingsDrawer.hidden) return { allowed: false, inSearch: false, searchEl: null };
+    if (settingsDrawer && !settingsDrawer.hidden) {
+      return { allowed: false, blockedByOverlay: true, editable: false, inSearch: false, searchEl: null };
+    }
 
     const openDialogs = [...document.querySelectorAll("dialog[open]")];
     if (openDialogs.length > 0) {
       const blocked = openDialogs.some((openDialog) => !canScanWhenDialogOpen?.(openDialog));
-      if (blocked) return { allowed: false, inSearch: false, searchEl: null };
+      if (blocked) return { allowed: false, blockedByOverlay: true, editable: false, inSearch: false, searchEl: null };
     }
 
     const activeElement = target instanceof Element ? target : document.activeElement;
     const currentSearch = resolveSearchInput();
     if (currentSearch && activeElement === currentSearch) {
-      return { allowed: true, inSearch: true, searchEl: currentSearch };
+      return { allowed: true, blockedByOverlay: false, editable: false, inSearch: true, searchEl: currentSearch };
     }
     if (typeof isScannableInput === "function" && activeElement && isScannableInput(activeElement)) {
-      return { allowed: true, inSearch: true, searchEl: activeElement };
+      return { allowed: true, blockedByOverlay: false, editable: false, inSearch: true, searchEl: activeElement };
     }
     if (isEditableElement(activeElement)) {
-      return { allowed: false, inSearch: false, searchEl: null };
+      return { allowed: false, blockedByOverlay: false, editable: true, inSearch: false, searchEl: null };
     }
-    return { allowed: true, inSearch: false, searchEl: null };
+    return { allowed: true, blockedByOverlay: false, editable: false, inSearch: false, searchEl: null };
   };
 
   let burstSearchEl = null;
@@ -184,30 +188,38 @@ export function createHidBarcodeScanner({
 
   const onKeyDown = (event) => {
     const ctx = isContextAllowed(event.target);
-    if (!ctx.allowed) {
+    const ts = now();
+
+    // 1C-style F7 prefix: prevent browser Caret Browsing popup and arm scanner capture
+    // even when focus happens to sit inside a form input (e.g. Customer/Date on a new order).
+    if (!ctx.blockedByOverlay && event.key === "F7" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      reset();
+      f7PrefixAt = ts;
+      lastKeyAt = ts;
+      f7InEditableInput = ctx.editable;
+      inSearchInput = ctx.inSearch;
+      burstSearchEl = ctx.searchEl;
+      if (ctx.inSearch && ctx.searchEl) searchValueBeforeBurst = ctx.searchEl.value;
+      return;
+    }
+
+    const activeF7Editable = ctx.editable && f7InEditableInput && f7PrefixAt > 0 && (
+      buffer.length === 0
+        ? (ts - f7PrefixAt) <= F7_PREFIX_WINDOW_MS
+        : (ts - lastKeyAt) <= MAX_INTER_KEY_MS
+    );
+
+    if (!ctx.allowed && !activeF7Editable) {
       if (isActive() && event.key === "F7" && !event.ctrlKey && !event.altKey && !event.metaKey) {
         event.preventDefault();
       }
-      if (buffer) reset();
+      if (buffer || f7PrefixAt > 0) reset();
       return;
     }
 
     if (event.repeat) {
       if (buffer) reset();
-      return;
-    }
-
-    const ts = now();
-
-    // 1C-style F7 prefix: prevent browser Caret Browsing popup and arm scanner capture.
-    if (event.key === "F7" && !event.ctrlKey && !event.altKey && !event.metaKey) {
-      event.preventDefault();
-      reset();
-      f7PrefixAt = ts;
-      lastKeyAt = ts;
-      inSearchInput = ctx.inSearch;
-      burstSearchEl = ctx.searchEl;
-      if (ctx.inSearch && ctx.searchEl) searchValueBeforeBurst = ctx.searchEl.value;
       return;
     }
 
@@ -251,7 +263,10 @@ export function createHidBarcodeScanner({
       searchValueBeforeBurst = ctx.inSearch && ctx.searchEl ? ctx.searchEl.value : "";
       allFast = true;
       firstKeyAt = ts;
-      if (!hasActiveF7) f7PrefixAt = 0;
+      if (!hasActiveF7) {
+        f7PrefixAt = 0;
+        f7InEditableInput = false;
+      }
     } else {
       if (buffer.length < MAX_BARCODE_LENGTH) {
         buffer += ch;
@@ -259,9 +274,9 @@ export function createHidBarcodeScanner({
     }
     lastKeyAt = ts;
 
-    // When armed via 1C F7 prefix inside the search box, suppress typing into the input directly
-    // so the stock list is neither cleared nor re-queried.
-    if (f7PrefixAt > 0 && ctx.inSearch) {
+    // When armed via 1C F7 prefix inside a search box or editable header input, suppress typing
+    // into the input directly so the field is neither overwritten nor re-queried.
+    if (f7PrefixAt > 0 && (ctx.inSearch || f7InEditableInput)) {
       event.preventDefault();
     }
 
