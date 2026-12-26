@@ -27,6 +27,7 @@ import {
   triggerPcCellEdit,
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
+  attachPcSelectAllShortcut,
   createContextMenu,
   attachManualTableColumnResizers,
 } from "./onec-ui-kit.js?v=dg-kit-29";
@@ -1065,6 +1066,18 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           rowEl.classList.toggle("is-selected", selectedRowIdxs.has(Number(rowEl.dataset.payRowIdx)));
         }
       };
+      tableHost._paySelectAllShortcut?.destroy?.();
+      tableHost._paySelectAllShortcut = attachPcSelectAllShortcut({
+        isActive: () => tbody.isConnected && !tableHost.hidden && !tableHost.closest("[hidden]"),
+        onSelectAll: () => {
+          if (!model.rows.length) return false;
+          selectedRowIdxs.clear();
+          for (let i = 0; i < model.rows.length; i += 1) selectedRowIdxs.add(i);
+          anchorIdx = model.rows.length - 1;
+          syncPaySelDom();
+          return true;
+        },
+      });
       if (!model.rows.length) {
         const er = tbody.insertRow();
         er.className = "dg-empty-row";

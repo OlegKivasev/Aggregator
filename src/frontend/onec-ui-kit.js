@@ -4335,6 +4335,58 @@ export function createStockReplacementTrigger({
  * Works whenever the list is active on desktop, even if focus is outside tbody (e.g. after switching tabs),
  * while safely ignoring text inputs, selects, open modals, and open context menus.
  */
+export function isPcSelectAllShortcut(event) {
+  return Boolean(
+    event
+    && (event.ctrlKey || event.metaKey)
+    && !event.altKey
+    && !event.shiftKey
+    && (event.code === "KeyA" || String(event.key || "").toLowerCase() === "a" || String(event.key || "").toLowerCase() === "ф"),
+  );
+}
+
+/**
+ * Unified 1C PC table Ctrl+A / Cmd+A select-all shortcut:
+ * Works on desktop whenever the table is active, intercepts Ctrl+A (including Russian layout Ctrl+Ф)
+ * before the browser selects page text, clears any residual text selection, and calls onSelectAll().
+ * Safely ignores text inputs, textareas, selects, contenteditable elements, open context/dropdown menus,
+ * and blocking modal dialogs (unless allowInsideDialog or isDialogAllowed permits the open dialog).
+ */
+export function attachPcSelectAllShortcut({
+  isActive,
+  onSelectAll,
+  allowInsideDialog = false,
+  isDialogAllowed = null,
+} = {}) {
+  if (typeof onSelectAll !== "function") return { destroy() {} };
+  const onKeyDown = (event) => {
+    if (event.defaultPrevented || !isPcSelectAllShortcut(event)) return;
+    const isDesktop = document.documentElement.classList.contains("desktop-workspace")
+      || (typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1201px)").matches);
+    if (!isDesktop) return;
+    if (typeof isActive === "function" && !isActive()) return;
+    const openDialogs = [...document.querySelectorAll("dialog[open]")];
+    if (openDialogs.length > 0 && !allowInsideDialog) {
+      const blocked = openDialogs.some((d) => !(typeof isDialogAllowed === "function" && isDialogAllowed(d)));
+      if (blocked) return;
+    }
+    if (document.querySelector(".dg-ctx-menu:not([hidden]), .dg-select-menu:not([hidden])")) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']")) return;
+    const handled = onSelectAll(event);
+    if (handled !== false) {
+      event.preventDefault();
+      try { window.getSelection?.()?.removeAllRanges?.(); } catch { /* ignore */ }
+    }
+  };
+  document.addEventListener("keydown", onKeyDown);
+  return {
+    destroy() {
+      document.removeEventListener("keydown", onKeyDown);
+    },
+  };
+}
+
 export function attachPcListKeyboardNav({
   isActive,
   moveSelection,
@@ -4347,9 +4399,7 @@ export function attachPcListKeyboardNav({
   const onKeyDown = (event) => {
     if (event.defaultPrevented) return;
     if (event.altKey) return;
-    const isSelectAll = (event.ctrlKey || event.metaKey)
-      && !event.shiftKey
-      && (event.code === "KeyA" || String(event.key || "").toLowerCase() === "a" || String(event.key || "").toLowerCase() === "ф");
+    const isSelectAll = isPcSelectAllShortcut(event);
     if ((event.ctrlKey || event.metaKey) && !isSelectAll) return;
     const isDesktop = document.documentElement.classList.contains("desktop-workspace")
       || (typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1201px)").matches);

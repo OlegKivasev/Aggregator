@@ -46,6 +46,7 @@ import {
   attachPcCellEditTrigger,
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
+  attachPcSelectAllShortcut,
   formatShortFio,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
@@ -779,6 +780,38 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (current?.editor?.isAdmin && dialog.open && !dialog.closest("[hidden]")) {
         void current.editor.handleBarcodeScan(barcode);
       }
+    },
+  });
+
+  attachPcSelectAllShortcut({
+    isActive: () => Boolean(
+      current?.editor?.isAdmin
+      && dialog.open
+      && !dialog.closest("[hidden]")
+      && isPcTab(),
+    ),
+    isDialogAllowed: (openDialog) => (
+      openDialog === dialog
+      || openDialog.classList.contains("product-card--workspace-tab")
+    ),
+    onSelectAll: () => {
+      const activeIdx = current?.activeTab ?? 0;
+      const activePanel = panels[activeIdx];
+      if (!activePanel || activePanel.hidden) return false;
+      if (activeIdx === 2) {
+        const rows = [...activePanel.querySelectorAll("tr.repair-order-undistributed__row[data-undistributed-key]")];
+        if (!rows.length) return false;
+        activePanel.dispatchEvent(new CustomEvent("ro-select-all-undistributed"));
+        return true;
+      }
+      const panelItemType = activeIdx === 1 ? "work" : "goods";
+      const rows = [...activePanel.querySelectorAll("tr.order-committed-row:not(.is-removing)")];
+      const keys = rows.map((r) => r.dataset.committedRowKey || "").filter(Boolean);
+      if (!keys.length) return false;
+      current.editor.selectCommittedKeys(panelItemType, keys, { silent: true });
+      for (const rowEl of rows) rowEl.classList.add("is-selected");
+      activePanel.dispatchEvent(new CustomEvent("ro-committed-selection-sync", { detail: { count: keys.length } }));
+      return true;
     },
   });
 
@@ -1766,6 +1799,20 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       syncCommittedSelectionDom(selectedSet);
       onSelectionChanged?.(selectedSet.size);
     });
+
+    const hostPanel = tbody.closest(".repair-order-panel") || panels[panelItemType === "work" ? 1 : 0];
+    if (hostPanel) {
+      hostPanel.onCommittedSelectionSync = (count) => {
+        if (!tbody.isConnected) return;
+        onSelectionChanged?.(count);
+      };
+      if (!hostPanel._roCommittedSyncBound) {
+        hostPanel._roCommittedSyncBound = true;
+        hostPanel.addEventListener("ro-committed-selection-sync", (ev) => {
+          hostPanel.onCommittedSelectionSync?.(Number(ev.detail?.count) || 0);
+        });
+      }
+    }
 
     tbody.addEventListener("contextmenu", (event) => {
       if (!current) return;
@@ -3382,6 +3429,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         anchorKey = res.anchorKey;
         syncSelectionUi();
       });
+      panel.onSelectAllUndistributed = () => {
+        if (!tbody.isConnected || !orderedKeys.length) return;
+        selectedSet.clear();
+        for (const k of orderedKeys) selectedSet.add(k);
+        anchorKey = orderedKeys[orderedKeys.length - 1];
+        syncSelectionUi();
+      };
+      if (!panel._roUndistSelectAllBound) {
+        panel._roUndistSelectAllBound = true;
+        panel.addEventListener("ro-select-all-undistributed", () => panel.onSelectAllUndistributed?.());
+      }
     }
     table.append(thead, tbody);
     tableHost.append(table);

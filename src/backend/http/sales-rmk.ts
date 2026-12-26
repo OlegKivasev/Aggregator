@@ -26,7 +26,8 @@ export async function serveSalesRmk(
     const job = rmkInput(await readJsonBody(request, 2 * 1024 * 1024));
     const check = () => {
       const user = readUser?.();
-      if (readUser && (!user || user.id !== initial?.id || user.oneCUser?.id !== initial?.oneCUser?.id || (!user.isAdmin && !user.permissions.includes("sales")))) {
+      const canScanForOrders = job.operation === "scanBarcode" && Boolean(user?.permissions.includes("repairs"));
+      if (readUser && (!user || user.id !== initial?.id || user.oneCUser?.id !== initial?.oneCUser?.id || (!user.isAdmin && !user.permissions.includes("sales") && !canScanForOrders))) {
         throw new RequestBodyError(403, "Доступ к кассе РМК разрешён только пользователям с правом «Продажи».");
       }
       if (user && (job.operation === "submitCheck" || job.operation === "openShift" || job.operation === "closeShift") && !user.oneCUser) {

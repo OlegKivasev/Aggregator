@@ -25,6 +25,7 @@ import {
   positionFloatingDropdown, createPickerCreateProductAction,
   createStockReplacementsPopover, createStockReplacementTrigger,
   attachPcListKeyboardNav,
+  attachPcSelectAllShortcut,
   attachPcCellEditTrigger,
   triggerPcCellEdit,
   stepPcRowCellEditor,
@@ -638,12 +639,15 @@ export function createOrder(workOrder, onCreated) {
     const cmdRight = node("div", undefined, "dg-toolbar__right");
 
     let draftScanner = null;
+    let draftSelectAllShortcut = null;
     let draftCleanedUp = false;
     const cleanupDraftResources = () => {
       if (draftCleanedUp) return;
       draftCleanedUp = true;
       draftScanner?.destroy();
       draftScanner = null;
+      draftSelectAllShortcut?.destroy();
+      draftSelectAllShortcut = null;
       document.removeEventListener("pointerdown", onOrderDocPointerDown, true);
     };
     const closeTab = () => {
@@ -1591,6 +1595,40 @@ export function createOrder(workOrder, onCreated) {
       draftBridge.notifyOrdersChange?.();
     };
 
+    const lookupDraftBarcodeItems = async (code) => {
+      try {
+        const res = await fetch("/api/sales/rmk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operation: "scanBarcode", barcode: code }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (res.ok) {
+          const payload = await res.json().catch(() => null);
+          if (Array.isArray(payload?.items)) {
+            return payload.items.map((it) => ({
+              id: it.id,
+              name: it.name || "",
+              article: it.article || "",
+              ...(typeof it.quantity === "number" ? { stock: it.quantity } : {}),
+              price: Number(it.cardPrice || it.cashPrice) || 0,
+            }));
+          }
+        }
+      } catch {
+        // Fallback to standard documents lookup below.
+      }
+      const { items } = await api(false, {
+        operation: "lookup",
+        field: "productId",
+        partyId: model.partyId || "",
+        query: code,
+        date: model.date || localDate(),
+        barcode: true,
+      });
+      return Array.isArray(items) ? items : [];
+    };
+
     const draftScanQueue = [];
     let draftScanBusy = false;
     const drainDraftScanQueue = async () => {
@@ -1601,14 +1639,7 @@ export function createOrder(workOrder, onCreated) {
           const code = draftScanQueue.shift();
           setBanner(`Поиск по штрихкоду «${code}»…`, "info");
           try {
-            const { items } = await api(false, {
-              operation: "lookup",
-              field: "productId",
-              partyId: model.partyId || "",
-              query: code,
-              date: model.date || localDate(),
-              barcode: true,
-            });
+            const items = await lookupDraftBarcodeItems(code);
             if (!form.isConnected) return;
             if (items.length === 1) {
               addOrIncrementDraftProduct(items[0]);
@@ -1670,6 +1701,24 @@ export function createOrder(workOrder, onCreated) {
       onScan: (code) => {
         if (draftScanQueue.length < 20) draftScanQueue.push(code);
         void drainDraftScanQueue();
+      },
+    });
+
+    draftSelectAllShortcut = attachPcSelectAllShortcut({
+      isActive: () => (
+        form.isConnected
+        && !form.hidden
+        && !form.closest("[hidden]")
+        && !form.inert
+      ),
+      onSelectAll: () => {
+        const rows = [...rowMap.values()];
+        if (!rows.length) return false;
+        selectedRows.clear();
+        for (const r of rows) selectedRows.add(r);
+        anchorRow = rows[rows.length - 1];
+        syncSelDom();
+        return true;
       },
     });
 
@@ -3199,6 +3248,7 @@ export function bootstrapReceipts(section) {
 
     let tabDirty = false;
     let tabScanner = null;
+    let editorSelectAllShortcut = null;
     let lockHandedOff = false;
     const selectedRows = new Set();
     let selectedRowRef = null;
@@ -4065,6 +4115,20 @@ export function bootstrapReceipts(section) {
       }
     }
     const armScanner = () => {
+      if (!editorSelectAllShortcut) {
+        editorSelectAllShortcut = attachPcSelectAllShortcut({
+          isActive: () => activeTabKey === targetKey && activeFormSection === "main" && form.isConnected && !form.hidden && !form.closest("[hidden]") && !form.inert,
+          onSelectAll: () => {
+            const rows = [...editorRowMap.values()];
+            if (!rows.length) return false;
+            selectedRows.clear();
+            for (const r of rows) selectedRows.add(r);
+            selectedRowRef = rows[rows.length - 1];
+            syncEditorRowSelection();
+            return true;
+          },
+        });
+      }
       if (!model.editable || tabScanner) return;
       tabScanner = createHidBarcodeScanner({
         isActive: () => activeTabKey === targetKey && activeFormSection === "main" && form.isConnected && !form.inert && model.editable && !document.querySelector("dialog[open]"),
@@ -4089,6 +4153,8 @@ export function bootstrapReceipts(section) {
       });
     };
     const disarmScanner = () => {
+      editorSelectAllShortcut?.destroy();
+      editorSelectAllShortcut = null;
       tabScanner?.destroy();
       tabScanner = null;
       cancelBarcodeScanner();

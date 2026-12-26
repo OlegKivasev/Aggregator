@@ -623,6 +623,18 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       void openProductCard(product, catalogueUrl(product));
       return true;
     },
+    onSelectAll: () => {
+      if (!productsById.size) return false;
+      selected.clear();
+      let lastId;
+      for (const id of productsById.keys()) {
+        selected.add(id);
+        lastId = id;
+      }
+      selectionAnchor = lastId;
+      paintSelection();
+      return true;
+    },
   });
   return {
     reset(price = false, query = "", salesCount = false, purchaseRecommendation = false, oilKeys = null, receiptsCount = false) {

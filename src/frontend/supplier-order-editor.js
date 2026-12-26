@@ -49,6 +49,7 @@ import {
   positionFloatingDropdown,
   createPickerCreateProductAction,
   applyPcRowSelectionClick,
+  attachPcSelectAllShortcut,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
@@ -368,6 +369,7 @@ export function createSupplierOrderTab({
   let goodsSortDir = "asc";
   let saving = false;
   let scanner = null;
+  let selectAllShortcut = null;
 
   const form = node("form", undefined, "dg-shell dg-doc-form dg-supplier-order-form");
   form.noValidate = true;
@@ -2058,6 +2060,19 @@ export function createSupplierOrderTab({
     },
     activate() {
       syncClipboardBtn();
+      if (!selectAllShortcut) {
+        selectAllShortcut = attachPcSelectAllShortcut({
+          isActive: () => form.isConnected && !form.hidden && !form.closest("[hidden]") && tabMode === "work",
+          onSelectAll: () => {
+            if (!model.rows.length) return false;
+            selectedRows.clear();
+            for (const r of model.rows) selectedRows.add(r);
+            selectedRowRef = model.rows[model.rows.length - 1];
+            syncRowSelVisuals();
+            return true;
+          },
+        });
+      }
       if (!scanner && model.editable) {
         scanner = createHidBarcodeScanner({
           isActive: () => form.isConnected && tabMode === "work" && model.editable,
@@ -2079,6 +2094,8 @@ export function createSupplierOrderTab({
       }
     },
     deactivate() {
+      selectAllShortcut?.destroy?.();
+      selectAllShortcut = null;
       scanner?.destroy?.();
       scanner = null;
       stockPopover.close();

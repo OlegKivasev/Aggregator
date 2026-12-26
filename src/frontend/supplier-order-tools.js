@@ -25,6 +25,7 @@ import {
   createContextMenu,
   createSearchableCombobox,
   applyPcRowSelectionClick,
+  attachPcSelectAllShortcut,
   positionFloatingDropdown,
   createPickerCreateProductAction,
 } from "./onec-ui-kit.js?v=dg-kit-29";
@@ -2708,6 +2709,22 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       });
       selectionAnchorItem = res.anchorKey;
       syncSelectionUi();
+    });
+
+    if (dialog._importPreviewSelectAllShortcut) {
+      dialog._importPreviewSelectAllShortcut.destroy();
+    }
+    dialog._importPreviewSelectAllShortcut = attachPcSelectAllShortcut({
+      isActive: () => tbody.isConnected && dialog.open && !tbody.closest("[hidden]"),
+      isDialogAllowed: (d) => d === dialog,
+      onSelectAll: () => {
+        if (!visibleItems.length) return false;
+        selectedItems.clear();
+        for (const it of visibleItems) selectedItems.add(it);
+        selectionAnchorItem = visibleItems[visibleItems.length - 1];
+        syncSelectionUi();
+        return true;
+      },
     });
 
     tbody.addEventListener("contextmenu", (e) => {

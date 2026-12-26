@@ -15,6 +15,7 @@ import {
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
   attachPcListKeyboardNav,
+  attachPcSelectAllShortcut,
   applyPcRowSelectionClick,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
@@ -975,6 +976,14 @@ export function bootstrapInventory(section) {
     onDelete: () => {
       if (!selectedListIds.size) return false;
       void runListBatchDeleteMark([...selectedListIds]);
+      return true;
+    },
+    onSelectAll: () => {
+      if (!listItems.length) return false;
+      selectedListIds.clear();
+      for (const it of listItems) selectedListIds.add(it.id);
+      lastSelectedListId = listItems[listItems.length - 1].id;
+      syncListSelectionUI();
       return true;
     },
   });
@@ -3167,6 +3176,18 @@ export function bootstrapInventory(section) {
       onScan: (barcode) => enqueueBarcodeScan(barcode),
     });
 
+    const selectAllShortcut = attachPcSelectAllShortcut({
+      isActive: () => !destroyed && sectionActive && activeTabKey === key && !root.hidden && root.isConnected,
+      onSelectAll: () => {
+        if (!cachedVisibleRows.length) return false;
+        selectedRowUids.clear();
+        for (const r of cachedVisibleRows) selectedRowUids.add(r._uid);
+        lastSelectedRowUid = cachedVisibleRows[cachedVisibleRows.length - 1]._uid;
+        syncRowSelectionDOM();
+        return true;
+      },
+    });
+
     const onDocKeydown = (e) => {
       if (destroyed || !sectionActive || activeTabKey !== key || root.hidden) return;
       if (e.key === "F7" && !document.querySelector("dialog[open]")) {
@@ -3480,6 +3501,7 @@ export function bootstrapInventory(section) {
       clearTimeout(pendingMetricsTimer);
       if (virtScrollRaf) { cancelAnimationFrame(virtScrollRaf); virtScrollRaf = 0; }
       hidScanner.destroy();
+      selectAllShortcut.destroy();
       lockSession?.release();
       lockSession = null;
       document.removeEventListener("keydown", onDocKeydown);
