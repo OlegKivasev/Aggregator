@@ -1,6 +1,7 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-2";
+import { catalogueUrl, openProductCard, productCardButton } from "./product-card.js?v=pcard-redesign-2";
+import { productRowActions } from "./product-row-actions.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import {
@@ -610,7 +611,7 @@ async function loadOrderDefaults(date) {
   return orderDefaultsPending;
 }
 
-export function createOrder(workOrder, onCreated) {
+export function createOrder(workOrder, onCreated, { productPricing = null } = {}) {
   const model = {
     date: localDate(),
     workOrder,
@@ -1286,7 +1287,46 @@ export function createOrder(workOrder, onCreated) {
             syncSelDom();
           }
           const targets = filtered.filter((r) => selectedRows.has(r));
-          rowCtx.open(ev, [
+          const ctxItems = [];
+          if (activeLinesTab !== "works" && rowObj.productId) {
+            ctxItems.push({
+              label: "Карточка товара",
+              icon: ICONS.externalLink,
+              run: () => {
+                void openProductCard(
+                  { id: rowObj.productId, name: rowObj.product || "", article: rowObj.article || "" },
+                  catalogueUrl({ id: rowObj.productId }),
+                );
+              },
+            });
+          }
+          if (activeLinesTab !== "works" && rowObj.productId && canQuickEditNomenclature()) {
+            ctxItems.push({
+              label: "Переименовать / редактировать товар",
+              icon: ICONS.pencil,
+              kbd: "F2",
+              run: () => openQuickEditProductDialog(
+                { id: rowObj.productId, name: rowObj.product || "", article: rowObj.article || "" },
+                {
+                  onUpdated(updated) {
+                    if (!updated) return;
+                    if (updated.name) rowObj.product = updated.name;
+                    if (updated.article !== undefined) rowObj.article = updated.article;
+                    renderRows();
+                  },
+                },
+              ),
+            });
+          }
+          if (activeLinesTab !== "works" && rowObj.article && productPricing?.available()) {
+            ctxItems.push({
+              label: "Найти в Проценке",
+              icon: ICONS.search,
+              run: () => productPricing.open(rowObj.article),
+            });
+          }
+          if (ctxItems.length) ctxItems.push({ divider: true });
+          ctxItems.push(
             { label: "Копировать", icon: ICONS.copy, kbd: "F9", run: copySelectedOrderRows },
             { label: "Вставить", icon: ICONS.paste, disabled: !(readSharedClipboard()?.items?.length > 0), run: pasteOrderRows },
             { divider: true },
@@ -1297,7 +1337,8 @@ export function createOrder(workOrder, onCreated) {
               danger: true,
               run: () => deleteOrderRows(targets.length ? targets : [rowObj]),
             },
-          ]);
+          );
+          rowCtx.open(ev, ctxItems);
         });
 
         let tdArt = null;
@@ -1366,7 +1407,30 @@ export function createOrder(workOrder, onCreated) {
             tdName.dataset.dgEditCell = "name";
             const paintName = () => {
               tdName.classList.remove("dg-cell-editing");
-              tdName.replaceChildren(node("span", rowObj.product || (activeLinesTab === "works" ? "Выберите работу…" : "Выберите товар…"), rowObj.product ? "dg-ed-name-text" : "dg-empty-cell"));
+              const wrap = node("div", undefined, "repair-order-line-name-row dg-ro-name-edit-wrap");
+              wrap.append(node("span", rowObj.product || (activeLinesTab === "works" ? "Выберите работу…" : "Выберите товар…"), rowObj.product ? "dg-ed-name-text" : "dg-empty-cell"));
+              if (activeLinesTab !== "works" && rowObj.productId) {
+                const cardBtn = productCardButton(
+                  { id: rowObj.productId, name: rowObj.product || "", article: rowObj.article || "" },
+                  catalogueUrl({ id: rowObj.productId }),
+                );
+                cardBtn.className = "dg-ed-open-card";
+                cardBtn.textContent = "";
+                cardBtn.title = "Открыть карточку товара";
+                cardBtn.setAttribute("aria-label", `Открыть карточку: ${rowObj.product || ""}`);
+                cardBtn.append(svgIcon(["M6 3.5h6.5V10", "M12.5 3.5 5 11", "M11 12.5H3.5V5"], "dg-icon"));
+                cardBtn.addEventListener("click", (e) => e.stopPropagation());
+                wrap.append(cardBtn);
+              }
+              if (activeLinesTab !== "works" && rowObj.article) {
+                const actions = productRowActions(
+                  { name: rowObj.product || "", article: rowObj.article },
+                  productPricing?.available() ? (article) => productPricing.open(article) : undefined,
+                );
+                actions.addEventListener("click", (e) => e.stopPropagation());
+                wrap.append(actions);
+              }
+              tdName.replaceChildren(wrap);
               tdName.title = rowObj.product || "";
             };
             paintName();

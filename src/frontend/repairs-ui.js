@@ -723,7 +723,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       orderView.openCustomerOrder({ documentId, number: "", date: new Date().toISOString() }, createButton);
       if (workOrder) void refresh({ live: true });
       else void loadOpenOrders();
-    });
+    }, { productPricing });
   };
   document.addEventListener("orders-updated", (event) => {
     const detail = event?.detail && typeof event.detail === "object" ? event.detail : null;
