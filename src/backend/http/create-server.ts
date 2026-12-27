@@ -456,7 +456,7 @@ export function createAggregatorServer({
 
     let authenticatedUser: AuthenticatedUser | null = null;
     const integrationRequest = url.pathname.startsWith("/api/integration/1c/");
-    if (auth && !integrationRequest && auth.enforceDeviceAccess(request, response, url)) {
+    if (auth && !integrationRequest && await auth.enforceDeviceAccess(request, response, url)) {
       return;
     }
     const publicThemeRead = url.pathname === "/api/ui-preferences/theme" && request.method === "GET";

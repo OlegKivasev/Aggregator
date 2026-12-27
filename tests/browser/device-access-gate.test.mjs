@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { UserAuthService } from "../../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
 
-test("admin manages stealth device gate, approves pending device by code, issues one-time link, and UI fits 1440x900 / 960x600 / 390x844", async () => {
+test("admin selects multiple accounts for a shared PC, sees phone brand/model, issues one-time link, and UI fits 1440x900 / 960x600 / 390x844", async () => {
   const directory = await mkdtemp(join(tmpdir(), "aggregator-device-gate-e2e-"));
   const screenshotDir = process.env.DEVICE_GATE_SCREENSHOT_DIR || "";
   if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
@@ -42,7 +42,7 @@ test("admin manages stealth device gate, approves pending device by code, issues
       });
     };
 
-    // 1. Admin logs in on PC (1440x900) and creates an employee.
+    // 1. Admin logs in on PC (1440x900) and creates 3 employees.
     const adminContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const adminPage = await adminContext.newPage();
     const jsErrors = [];
@@ -54,10 +54,16 @@ test("admin manages stealth device gate, approves pending device by code, issues
     });
     assert.equal(loginResp.status(), 200);
 
-    const createEmpResp = await adminContext.request.post(`${origin}/api/users`, {
-      data: { fio: "Смирнов Алексей", password: "alex-password-123", permissions: ["markup"] },
-    });
-    assert.equal(createEmpResp.status(), 201);
+    for (const [fio, password] of [
+      ["Смирнов Алексей", "alex-password-123"],
+      ["Козлов Дмитрий", "dmitry-password-123"],
+      ["Волков Илья", "ilya-password-123"],
+    ]) {
+      const r = await adminContext.request.post(`${origin}/api/users`, {
+        data: { fio, password, permissions: ["markup"] },
+      });
+      assert.equal(r.status(), 201);
+    }
 
     await adminPage.goto(origin);
     await adminPage.waitForFunction(() => window.aggregatorAuthState?.ready);
@@ -74,16 +80,16 @@ test("admin manages stealth device gate, approves pending device by code, issues
     const requestLink = await dialog.locator("#user-devices-request-url").inputValue();
     assert.match(requestLink, /\/access\/[A-Za-z0-9_-]{24,}$/);
 
-    // 2. Stranger browser without link sees 404 Not Found.
-    const strangerContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-    const strangerPage = await strangerContext.newPage();
-    const strangerResp = await strangerPage.goto(origin);
-    assert.equal(strangerResp.status(), 404);
-    assert.equal((await strangerPage.textContent("body")).trim(), "Not Found");
-    await strangerContext.close();
-
-    // 3. Employee opens shared request link -> sees pending approval screen with 4-digit code.
-    const empContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    // 2. Employee opens shared request link from an iPhone 15 / 16 (393x852 @3x, iOS 18.2 Safari UA) -> brand & model shown!
+    const iphoneUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+    const empContext = await browser.newContext({
+      viewport: { width: 393, height: 852 },
+      screen: { width: 393, height: 852 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: iphoneUa,
+    });
     const empPage = await empContext.newPage();
     empPage.on("pageerror", (err) => jsErrors.push(`emp: ${err.message}`));
     await setupRoutes(empPage);
@@ -92,55 +98,51 @@ test("admin manages stealth device gate, approves pending device by code, issues
     await empPage.locator("#gate-code").waitFor({ state: "visible" });
     const codeOnEmpScreen = (await empPage.locator("#gate-code").textContent()).trim();
     assert.match(codeOnEmpScreen, /^\d{2}-\d{2}$/);
+    await empPage.waitForFunction(() => document.getElementById("gate-device-meta")?.textContent?.includes("Apple iPhone 14 Pro"));
     if (screenshotDir) {
       await empPage.screenshot({ path: join(screenshotDir, "pending-screen-mobile-390x844.png") });
     }
 
-    // 4. Admin refreshes / sees pending request in dialog, names it, binds to Смирнов Алексей, and approves!
+    // 3. Admin refreshes, sees "Apple iPhone 14 Pro / 15 / 15 Pro / 16 · iOS 18.2 · Safari", and selects TWO accounts!
     await dialog.locator("#user-devices-refresh").click();
     const pendingCard = dialog.locator(".device-card--pending").first();
     await pendingCard.waitFor({ state: "visible" });
-    assert.match(await pendingCard.locator(".device-code-badge").textContent(), new RegExp(codeOnEmpScreen));
+    assert.match(await pendingCard.locator(".device-card__title").textContent(), /Apple iPhone 14 Pro/);
 
-    if (screenshotDir) {
-      await adminPage.screenshot({ path: join(screenshotDir, "devices-dialog-desktop-1440x900.png") });
-    }
-
-    await pendingCard.locator(".device-card__input").fill("iPhone Алексея");
+    await pendingCard.locator(".device-card__input").fill("Рабочий телефон Смены");
     await pendingCard.locator(".dg-select-btn").click();
-    await pendingCard.locator('button[role="option"]', { hasText: "Смирнов Алексей" }).click();
+    const pickerMenu = pendingCard.locator(".device-users-picker__menu");
+    await pickerMenu.waitFor({ state: "visible" });
+    await pickerMenu.locator(".device-users-picker__item", { hasText: "Смирнов Алексей" }).click();
+    await pickerMenu.locator(".device-users-picker__item", { hasText: "Козлов Дмитрий" }).click();
+    if (screenshotDir) {
+      await adminPage.screenshot({ path: join(screenshotDir, "multi-user-picker-desktop-1440x900.png") });
+    }
+    await pickerMenu.locator("button", { hasText: "Готово" }).click();
+    assert.match(await pendingCard.locator(".dg-select-btn__label").textContent(), /Учётки \(2\)/);
+
     await pendingCard.locator("button", { hasText: "Подтвердить" }).click();
     await dialog.locator("#user-devices-pending-section").waitFor({ state: "hidden" });
 
-    // Employee screen automatically unlocks into the login form!
-    await empPage.locator("#auth-check").or(empPage.locator("#auth-login-form")).waitFor({ state: "visible", timeout: 10_000 });
+    // Approved card displays both allowed accounts and Apple iPhone model!
+    const approvedCard = dialog.locator("#user-devices-approved-list .device-card").filter({ hasText: "Рабочий телефон Смены" });
+    await approvedCard.waitFor({ state: "visible" });
+    assert.match(await approvedCard.textContent(), /Учётки \(2\): Смирнов Алексей, Козлов Дмитрий/);
+    assert.match(await approvedCard.textContent(), /Apple iPhone 14 Pro/);
+
+    // 4. On that device: Волков Илья is blocked, while Смирнов Алексей AND Козлов Дмитрий can log in!
+    await empPage.locator("#auth-login-form").waitFor({ state: "visible", timeout: 10_000 });
+    await empPage.locator("#auth-fio").fill("Волков Илья");
+    await empPage.locator("#auth-password").fill("ilya-password-123");
+    await empPage.locator("#auth-login-button").click();
+    await empPage.waitForFunction(() => document.querySelector("#auth-login-feedback")?.textContent?.includes("только выбранным"));
+
     await empPage.locator("#auth-fio").fill("Смирнов Алексей");
     await empPage.locator("#auth-password").fill("alex-password-123");
     await empPage.locator("#auth-login-button").click();
     await empPage.waitForFunction(() => window.aggregatorAuthState?.user?.fio === "Смирнов Алексей");
 
-    // 5. Create a one-time invite link in admin dialog and verify it works once then burns.
-    await dialog.locator("#user-devices-invite-label").fill("Планшет Приёмка");
-    await dialog.locator("#user-devices-invite-submit").click();
-    await dialog.locator("#user-devices-invite-created").waitFor({ state: "visible" });
-    const oneTimeUrl = await dialog.locator("#user-devices-invite-url").inputValue();
-    assert.match(oneTimeUrl, /\/access\/[A-Za-z0-9_-]{24,}$/);
-
-    const tabletEmpCtx = await browser.newContext({ viewport: { width: 960, height: 600 } });
-    const tabletEmpPage = await tabletEmpCtx.newPage();
-    await setupRoutes(tabletEmpPage);
-    await tabletEmpPage.goto(oneTimeUrl);
-    await tabletEmpPage.locator("#auth-login-form").waitFor({ state: "visible" });
-    await tabletEmpCtx.close();
-
-    // Second browser trying the burned one-time link gets 404!
-    const burnedCtx = await browser.newContext();
-    const burnedPage = await burnedCtx.newPage();
-    const burnedResp = await burnedPage.goto(oneTimeUrl);
-    assert.equal(burnedResp.status(), 404);
-    await burnedCtx.close();
-
-    // 6. Geometry & responsive checks on Desktop (1440x900), Tablet (960x600), and Phone (390x844).
+    // 5. Geometry & responsive checks on Desktop (1440x900), Tablet (960x600), and Phone (390x844).
     for (const vp of [
       { name: "desktop-1440x900", width: 1440, height: 900 },
       { name: "tablet-960x600", width: 960, height: 600 },

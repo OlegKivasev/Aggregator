@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, t
 import { isIP } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { RequestBodyError } from "../http/request-body.ts";
+import { readJsonBody, RequestBodyError } from "../http/request-body.ts";
 import { appendSetCookie, serveJson, serveStealthNotFound } from "../http/responses.ts";
 import { expandIpv6Groups, extractRequestClientIp } from "./ip-access.ts";
 
@@ -15,12 +15,14 @@ const deviceSeenPersistIntervalMs = 5 * 60 * 1000;
 const maxDeviceCookiesToInspect = 4;
 const maxPendingDevicesGlobal = 200;
 const maxActiveInvitesGlobal = 200;
+const maxBoundUsersPerDevice = 100;
 const rateLimitWindowMs = 15 * 60 * 1000;
 const maxTokenMissesPerIp = 12;
 const maxPendingRequestsPerIp = 8;
 const maxRateLimitBuckets = 4_000;
-const maxLabelLength = 120;
+const maxLabelLength = 140;
 const maxUserAgentLength = 512;
+const maxModelHintLength = 96;
 const encryptedTokenPrefix = "enc:v1:";
 const tokenAad = Buffer.from("autoservice-aggregator:device-gate-request-token:v1", "utf8");
 
@@ -31,9 +33,11 @@ export interface TrustedDeviceRecord {
   tokenHash: string;
   status: DeviceStatus;
   label: string;
-  boundUserId: string | null;
+  boundUserIds: string[];
+  allowedUserSet: ReadonlySet<string> | null;
   verificationCode: string | null;
   userAgent: string | null;
+  deviceInfo: string | null;
   createdIp: string | null;
   lastIp: string | null;
   lastUserId: string | null;
@@ -51,8 +55,10 @@ export interface PublicDeviceView {
   status: DeviceStatus;
   label: string;
   boundUserId: string | null;
+  boundUserIds: string[];
   verificationCode: string | null;
   userAgent: string | null;
+  deviceInfo: string;
   createdIp: string | null;
   lastIp: string | null;
   lastUserId: string | null;
@@ -68,6 +74,7 @@ export interface DeviceInviteView {
   id: string;
   label: string;
   boundUserId: string | null;
+  boundUserIds: string[];
   createdByFio: string;
   createdAt: string;
   expiresAt: string;
@@ -100,6 +107,17 @@ export interface DeviceGateEventRecord {
   userAgent: string | null;
   details: string | null;
   now: number;
+}
+
+export interface DeviceHardwareSignals {
+  userAgent: string | null;
+  model?: string | null;
+  platform?: string | null;
+  platformVersion?: string | null;
+  screenWidth?: number | null;
+  screenHeight?: number | null;
+  pixelRatio?: number | null;
+  maxTouchPoints?: number | null;
 }
 
 interface RateBucket {
@@ -175,6 +193,13 @@ function sanitizeLabel(raw: unknown, fallback = ""): string {
   return cleaned;
 }
 
+function cleanHintString(raw: unknown, maxLen = maxModelHintLength): string | null {
+  if (typeof raw !== "string") return null;
+  const unquoted = raw.trim().replace(/^"(.*)"$/, "$1").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!unquoted) return null;
+  return unquoted.slice(0, maxLen);
+}
+
 function requestUserAgent(request: IncomingMessage): string | null {
   const raw = request.headers["user-agent"];
   if (typeof raw !== "string") return null;
@@ -182,22 +207,336 @@ function requestUserAgent(request: IncomingMessage): string | null {
   return cleaned ? cleaned.slice(0, maxUserAgentLength) : null;
 }
 
+function extractHeaderClientHints(request: IncomingMessage): DeviceHardwareSignals {
+  const rawModel = Array.isArray(request.headers["sec-ch-ua-model"])
+    ? request.headers["sec-ch-ua-model"][0]
+    : request.headers["sec-ch-ua-model"];
+  const rawPlat = Array.isArray(request.headers["sec-ch-ua-platform"])
+    ? request.headers["sec-ch-ua-platform"][0]
+    : request.headers["sec-ch-ua-platform"];
+  const rawPlatVer = Array.isArray(request.headers["sec-ch-ua-platform-version"])
+    ? request.headers["sec-ch-ua-platform-version"][0]
+    : request.headers["sec-ch-ua-platform-version"];
+  return {
+    userAgent: requestUserAgent(request),
+    model: cleanHintString(rawModel),
+    platform: cleanHintString(rawPlat, 48),
+    platformVersion: cleanHintString(rawPlatVer, 32),
+  };
+}
+
+const SAMSUNG_KNOWN_MODELS: readonly [RegExp, string][] = [
+  [/^SM-S938/i, "Samsung Galaxy S25 Ultra"],
+  [/^SM-S936/i, "Samsung Galaxy S25+"],
+  [/^SM-S931/i, "Samsung Galaxy S25"],
+  [/^SM-S928/i, "Samsung Galaxy S24 Ultra"],
+  [/^SM-S926/i, "Samsung Galaxy S24+"],
+  [/^SM-S921/i, "Samsung Galaxy S24"],
+  [/^SM-S721/i, "Samsung Galaxy S24 FE"],
+  [/^SM-S918/i, "Samsung Galaxy S23 Ultra"],
+  [/^SM-S916/i, "Samsung Galaxy S23+"],
+  [/^SM-S911/i, "Samsung Galaxy S23"],
+  [/^SM-S711/i, "Samsung Galaxy S23 FE"],
+  [/^SM-S908/i, "Samsung Galaxy S22 Ultra"],
+  [/^SM-S906/i, "Samsung Galaxy S22+"],
+  [/^SM-S901/i, "Samsung Galaxy S22"],
+  [/^SM-G998/i, "Samsung Galaxy S21 Ultra"],
+  [/^SM-G991/i, "Samsung Galaxy S21"],
+  [/^SM-G990/i, "Samsung Galaxy S21 FE"],
+  [/^SM-A556/i, "Samsung Galaxy A55"],
+  [/^SM-A546/i, "Samsung Galaxy A54"],
+  [/^SM-A536/i, "Samsung Galaxy A53"],
+  [/^SM-A525|^SM-A528/i, "Samsung Galaxy A52"],
+  [/^SM-A356/i, "Samsung Galaxy A35"],
+  [/^SM-A346/i, "Samsung Galaxy A34"],
+  [/^SM-A256/i, "Samsung Galaxy A25"],
+  [/^SM-A245/i, "Samsung Galaxy A24"],
+  [/^SM-A155|^SM-A156/i, "Samsung Galaxy A15"],
+  [/^SM-A145|^SM-A146/i, "Samsung Galaxy A14"],
+  [/^SM-F956/i, "Samsung Galaxy Z Fold6"],
+  [/^SM-F946/i, "Samsung Galaxy Z Fold5"],
+  [/^SM-F741/i, "Samsung Galaxy Z Flip6"],
+  [/^SM-F731/i, "Samsung Galaxy Z Flip5"],
+];
+
+function classifyAndroidBrandAndModel(rawModel: string): string | null {
+  const model = rawModel.replace(/\s+Build\/.*$/i, "").trim();
+  if (!model || model === "K" || model.length < 2) return null;
+  if (/^(?:wv|Mobile|Linux|Android|U|[a-z]{2}[-_][A-Z]{2})$/i.test(model)) return null;
+
+  for (const [pattern, marketingName] of SAMSUNG_KNOWN_MODELS) {
+    if (pattern.test(model)) return `${marketingName} (${model})`;
+  }
+  if (/^(?:SM-|GT-|SCH-|SGH-)/i.test(model)) return `Samsung (${model})`;
+  if (/^samsung\b/i.test(model)) return model;
+  if (/^Pixel\b/i.test(model)) return `Google ${model}`;
+  if (/^(?:Xiaomi|Redmi|POCO)\b/i.test(model)) return /^Xiaomi\b/i.test(model) ? model : `Xiaomi ${model}`;
+  if (/^Mi\s+\d/i.test(model)) return `Xiaomi ${model}`;
+  if (/^(?:(?:21|22|23|24|25|26)\d{2}[A-Z0-9]{4,8}|M2[01]\d{2}[A-Z0-9]{3,7})$/.test(model)) {
+    return `Xiaomi / Redmi (${model})`;
+  }
+  if (/^HUAWEI\b/i.test(model)) return model;
+  if (/^(?:VOG-|ELE-|ELS-|NOH-|CET-|ALN-|BRA-|LYA-|MAR-|STK-|JNY-|ANA-|OCE-|ADU-|PGT-)/i.test(model)) {
+    return `Huawei (${model})`;
+  }
+  if (/^HONOR\b/i.test(model)) return model;
+  if (/^(?:CRT-|ALI-|ANY-|ELP-|CMA-|BVL-|REA-|RMO-|FNE-|VER-|LGE-AN|TFY-|ntn-)/i.test(model)) {
+    return `HONOR (${model})`;
+  }
+  if (/^OnePlus\b/i.test(model)) return model;
+  if (/^(?:LE21|NE22|PHB110|PJD110|PJZ110|KB20|IN20|GM19|HD19|CPH24(?:47|49|51)|CPH25(?:73|81|83)|CPH26(?:09|49|53))/i.test(model)) {
+    return `OnePlus (${model})`;
+  }
+  if (/^CPH\d{4}/i.test(model)) return `OPPO / OnePlus (${model})`;
+  if (/^RMX\d{4}/i.test(model)) return `realme (${model})`;
+  if (/^realme\b/i.test(model)) return model;
+  if (/^V2\d{3}[A-Z]?$/i.test(model)) return `vivo (${model})`;
+  if (/^vivo\b/i.test(model)) return model;
+  if (/^TECNO\b/i.test(model)) return model;
+  if (/^Infinix\b/i.test(model)) return model;
+  if (/^(?:ASUS_|AI22|AI23|AI24)/i.test(model)) return `ASUS (${model})`;
+  if (/^(?:XT\d{4}|moto\b)/i.test(model)) return /^moto/i.test(model) ? `Motorola ${model}` : `Motorola (${model})`;
+  if (/^(?:A063|A065|A142|A059)/i.test(model)) return `Nothing Phone (${model})`;
+  return model;
+}
+
+function extractAndroidModelFromUa(ua: string): string | null {
+  const match = /\(([^)]*Android[^)]*)\)/i.exec(ua);
+  if (!match) return null;
+  const parts = match[1]!.split(";").map((s) => s.trim()).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const token = parts[i]!;
+    if (/^Android\b/i.test(token) || /^Linux$/i.test(token) || /^U$/i.test(token) || /^wv$/i.test(token)) continue;
+    if (/^[a-z]{2}[-_][a-z]{2}$/i.test(token)) continue;
+    const cleaned = token.replace(/\s*Build\/.*$/i, "").trim();
+    const classified = classifyAndroidBrandAndModel(cleaned);
+    if (classified) return classified;
+  }
+  return null;
+}
+
+function inferAppleDeviceByScreen(
+  kind: "iPhone" | "iPad",
+  screenWidth?: number | null,
+  screenHeight?: number | null,
+  pixelRatio?: number | null,
+): string {
+  const w = Number(screenWidth ?? 0);
+  const h = Number(screenHeight ?? 0);
+  const dpr = Number(pixelRatio ?? 0);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return kind === "iPad" ? "Apple iPad" : "Apple iPhone";
+  }
+  const shortSide = Math.round(Math.min(w, h));
+  const longSide = Math.round(Math.max(w, h));
+  const roundedDpr = dpr > 0 ? Math.round(dpr) : 0;
+
+  if (kind === "iPhone") {
+    if (shortSide === 440 && longSide === 956) return "Apple iPhone 16 Pro Max";
+    if (shortSide === 402 && longSide === 874) return "Apple iPhone 16 Pro";
+    if (shortSide === 430 && longSide === 932) return "Apple iPhone 14 Pro Max / 15–16 Plus / 15 Pro Max";
+    if (shortSide === 393 && longSide === 852) return "Apple iPhone 14 Pro / 15 / 15 Pro / 16";
+    if (shortSide === 428 && longSide === 926) return "Apple iPhone 12–13 Pro Max / 14 Plus";
+    if (shortSide === 390 && longSide === 844) return "Apple iPhone 12 / 13 / 14";
+    if (shortSide === 360 && longSide === 780) return "Apple iPhone 12 mini / 13 mini";
+    if (shortSide === 375 && longSide === 812) return "Apple iPhone X / XS / 11 Pro / mini";
+    if (shortSide === 414 && longSide === 896) {
+      return roundedDpr >= 3 ? "Apple iPhone XS Max / 11 Pro Max" : "Apple iPhone XR / 11";
+    }
+    if (shortSide === 414 && longSide === 736) return "Apple iPhone 6s–8 Plus";
+    if (shortSide === 375 && longSide === 667) return "Apple iPhone SE / 7 / 8";
+    if (shortSide === 320 && longSide === 568) return "Apple iPhone SE (1-го пок.)";
+    return `Apple iPhone (${shortSide}×${longSide})`;
+  }
+
+  if (shortSide === 1032 && longSide === 1376) return "Apple iPad Pro 13\" (M4)";
+  if (shortSide === 1024 && longSide === 1366) return "Apple iPad Pro 12.9\"";
+  if (shortSide === 834 && longSide === 1210) return "Apple iPad Pro 11\" (M4)";
+  if (shortSide === 834 && longSide === 1194) return "Apple iPad Pro 11\"";
+  if (shortSide === 820 && longSide === 1180) return "Apple iPad Air / iPad 10";
+  if (shortSide === 810 && longSide === 1080) return "Apple iPad 10.2\"";
+  if (shortSide === 744 && longSide === 1133) return "Apple iPad mini";
+  if (shortSide === 768 && longSide === 1024) return "Apple iPad";
+  return `Apple iPad (${shortSide}×${longSide})`;
+}
+
+function detectBrowserName(ua: string): string {
+  if (/YaBrowser\//i.test(ua)) return "Яндекс.Браузер";
+  if (/EdgA?\//i.test(ua)) return "Edge";
+  if (/OPR\/|Opera/i.test(ua)) return "Opera";
+  if (/SamsungBrowser\//i.test(ua)) return "Samsung Internet";
+  if (/CriOS\//i.test(ua)) return "Chrome";
+  if (/FxiOS\//i.test(ua)) return "Firefox";
+  if (/Chrome\//i.test(ua) && !/Chromium\//i.test(ua)) return "Chrome";
+  if (/Firefox\//i.test(ua)) return "Firefox";
+  if (/Safari\//i.test(ua)) return "Safari";
+  return "Браузер";
+}
+
+export function formatDeviceHardwareSummary(signals: DeviceHardwareSignals): string {
+  const ua = signals.userAgent ?? "";
+  if (!ua && !signals.model && !signals.platform) return "Неизвестное устройство";
+
+  const browser = ua ? detectBrowserName(ua) : "Браузер";
+  const touchPoints = Number(signals.maxTouchPoints ?? 0);
+  const isIpadDesktopMode = /Macintosh/i.test(ua) && touchPoints > 1;
+
+  if (/iPhone|iPod/i.test(ua)) {
+    const verMatch = /CPU iPhone OS (\d+)[._](\d+)/i.exec(ua);
+    const iosVer = verMatch ? `iOS ${verMatch[1]}.${verMatch[2]}` : "iOS";
+    const appleModel = inferAppleDeviceByScreen("iPhone", signals.screenWidth, signals.screenHeight, signals.pixelRatio);
+    return `${appleModel} · ${iosVer} · ${browser}`;
+  }
+
+  if (/iPad/i.test(ua) || isIpadDesktopMode) {
+    const verMatch = /OS (\d+)[._](\d+)/i.exec(ua);
+    const ipadVer = verMatch && !isIpadDesktopMode ? `iPadOS ${verMatch[1]}.${verMatch[2]}` : "iPadOS";
+    const appleModel = inferAppleDeviceByScreen("iPad", signals.screenWidth, signals.screenHeight, signals.pixelRatio);
+    return `${appleModel} · ${ipadVer} · ${browser}`;
+  }
+
+  if (/Android/i.test(ua) || /^Android$/i.test(signals.platform ?? "")) {
+    const hintModel = signals.model ? classifyAndroidBrandAndModel(signals.model) : null;
+    const uaModel = ua ? extractAndroidModelFromUa(ua) : null;
+    const phoneModel = hintModel ?? uaModel;
+
+    let androidVer = "Android";
+    const platVerMajor = signals.platformVersion ? Number.parseInt(signals.platformVersion.split(".")[0]!, 10) : Number.NaN;
+    if (Number.isFinite(platVerMajor) && platVerMajor > 0) {
+      androidVer = `Android ${platVerMajor}`;
+    } else {
+      const uaVer = /Android\s+(\d+(?:\.\d+)?)/i.exec(ua);
+      if (uaVer && uaVer[1] !== "10") {
+        androidVer = `Android ${uaVer[1]}`;
+      } else if (uaVer) {
+        androidVer = !/\bAndroid 10;\s*K\b/i.test(ua) ? "Android 10" : "Android";
+      }
+    }
+    return phoneModel ? `${phoneModel} · ${androidVer} · ${browser}` : `Android-смартфон · ${androidVer} · ${browser}`;
+  }
+
+  if (/Windows/i.test(ua) || /^Windows$/i.test(signals.platform ?? "")) {
+    const major = signals.platformVersion ? Number.parseInt(signals.platformVersion.split(".")[0]!, 10) : Number.NaN;
+    let winName = "Windows";
+    if (Number.isFinite(major) && major > 0) {
+      winName = major >= 13 ? "Windows 11" : "Windows 10";
+    }
+    return `${browser} · ${winName}`;
+  }
+
+  if (/Mac OS X|Macintosh/i.test(ua) || /^macOS$/i.test(signals.platform ?? "")) {
+    return `${browser} · Apple Mac`;
+  }
+
+  if (/Linux/i.test(ua) || /^Linux$/i.test(signals.platform ?? "")) {
+    return `${browser} · Linux`;
+  }
+
+  return browser;
+}
+
 function summarizeUserAgent(ua: string | null): string {
-  if (!ua) return "Неизвестный браузер";
-  let browser = "Браузер";
-  if (/YaBrowser\//i.test(ua)) browser = "Яндекс.Браузер";
-  else if (/Edg\//i.test(ua)) browser = "Edge";
-  else if (/OPR\/|Opera/i.test(ua)) browser = "Opera";
-  else if (/Chrome\//i.test(ua) && !/Chromium\//i.test(ua)) browser = "Chrome";
-  else if (/Firefox\//i.test(ua)) browser = "Firefox";
-  else if (/Safari\//i.test(ua)) browser = "Safari";
-  let os = "";
-  if (/iPhone|iPad|iPod/i.test(ua)) os = /iPad/i.test(ua) ? "iPad" : "iPhone";
-  else if (/Android/i.test(ua)) os = "Android";
-  else if (/Windows/i.test(ua)) os = "Windows";
-  else if (/Mac OS X|Macintosh/i.test(ua)) os = "macOS";
-  else if (/Linux/i.test(ua)) os = "Linux";
-  return os ? `${browser} · ${os}` : browser;
+  return formatDeviceHardwareSummary({ userAgent: ua });
+}
+
+function maybeUpgradeAutoLabel(currentLabel: string, prevInfo: string | null, nextInfo: string, ua: string | null): string {
+  if (!nextInfo) return currentLabel;
+  const legacyShort = (() => {
+    if (!ua) return "";
+    const browser = detectBrowserName(ua);
+    let os = "";
+    if (/iPhone|iPad|iPod/i.test(ua)) os = /iPad/i.test(ua) ? "iPad" : "iPhone";
+    else if (/Android/i.test(ua)) os = "Android";
+    else if (/Windows/i.test(ua)) os = "Windows";
+    else if (/Mac OS X|Macintosh/i.test(ua)) os = "macOS";
+    else if (/Linux/i.test(ua)) os = "Linux";
+    return os ? `${browser} · ${os}` : browser;
+  })();
+
+  const autoCandidates = [prevInfo, summarizeUserAgent(ua), legacyShort].filter((s): s is string => Boolean(s));
+  for (const candidate of autoCandidates) {
+    if (currentLabel === candidate) return nextInfo;
+    if (currentLabel === `Устройство администратора (${candidate})`) {
+      return `Устройство администратора (${nextInfo})`;
+    }
+    if (currentLabel === `Аварийный доступ администратора (${candidate})`) {
+      return `Аварийный доступ администратора (${nextInfo})`;
+    }
+  }
+  return currentLabel;
+}
+
+function parseStoredBoundUserIds(rawJson: unknown, legacySingle: unknown): string[] {
+  if (typeof rawJson === "string" && rawJson.trim()) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) {
+        const clean = [...new Set(parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0))];
+        return clean;
+      }
+    } catch {
+      // Fall back to legacySingle below.
+    }
+  }
+  if (typeof legacySingle === "string" && legacySingle.trim()) {
+    return [legacySingle.trim()];
+  }
+  return [];
+}
+
+function buildAllowedSet(ids: readonly string[]): ReadonlySet<string> | null {
+  return ids.length > 0 ? new Set(ids) : null;
+}
+
+function serializeBoundUserIds(ids: readonly string[]): { json: string | null; single: string | null } {
+  if (ids.length === 0) return { json: null, single: null };
+  return {
+    json: JSON.stringify(ids),
+    single: ids.length === 1 ? ids[0]! : null,
+  };
+}
+
+function parsePayloadBoundUserIds(
+  body: Record<string, unknown>,
+  validateBoundUser: (userId: string) => { id: string; fio: string } | null,
+): { provided: boolean; ids: string[]; fios: string[] } {
+  if (body.boundUserIds !== undefined) {
+    if (body.boundUserIds === null) return { provided: true, ids: [], fios: [] };
+    if (!Array.isArray(body.boundUserIds)) {
+      throw new RequestBodyError(400, "boundUserIds должен быть списком ID пользователей.");
+    }
+    if (body.boundUserIds.length > maxBoundUsersPerDevice) {
+      throw new RequestBodyError(400, "Слишком много выбранных пользователей для одного устройства.");
+    }
+    const ids: string[] = [];
+    const fios: string[] = [];
+    const seen = new Set<string>();
+    for (const rawId of body.boundUserIds) {
+      if (typeof rawId !== "string") throw new RequestBodyError(400, "Некорректный ID сотрудника.");
+      const trimmed = rawId.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      const target = validateBoundUser(trimmed);
+      if (!target) throw new RequestBodyError(404, "Один из выбранных сотрудников не найден.");
+      seen.add(target.id);
+      ids.push(target.id);
+      fios.push(target.fio);
+    }
+    return { provided: true, ids, fios };
+  }
+
+  if (body.boundUserId !== undefined) {
+    if (body.boundUserId === null || body.boundUserId === "") {
+      return { provided: true, ids: [], fios: [] };
+    }
+    if (typeof body.boundUserId !== "string") {
+      throw new RequestBodyError(400, "Некорректный пользователь привязки.");
+    }
+    const target = validateBoundUser(body.boundUserId.trim());
+    if (!target) throw new RequestBodyError(404, "Выбранный сотрудник не найден.");
+    return { provided: true, ids: [target.id], fios: [target.fio] };
+  }
+
+  return { provided: false, ids: [], fios: [] };
 }
 
 function escapeHtml(text: string): string {
@@ -251,6 +590,7 @@ function drainUnreadBody(request: IncomingMessage): void {
 function sendNoStoreRedirect(response: ServerResponse, location: string): void {
   const headers: Record<string, string> = {
     Location: location,
+    "Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version",
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
@@ -382,11 +722,42 @@ function renderPendingApprovalHtml(code: string, deviceSummary: string, nonce: s
       <span class="gate-code-label">Код сверки устройства</span>
       <div class="gate-code-value" id="gate-code">${safeCode}</div>
     </div>
-    <div class="gate-meta">${safeDevice}</div>
+    <div class="gate-meta" id="gate-device-meta">${safeDevice}</div>
     <button type="button" class="gate-btn" id="gate-check">Проверить статус</button>
   </main>
   <script nonce="${nonce}">
     (() => {
+      const sendHint = async () => {
+        try {
+          const payload = {
+            screenWidth: window.screen?.width || 0,
+            screenHeight: window.screen?.height || 0,
+            pixelRatio: window.devicePixelRatio || 1,
+            maxTouchPoints: navigator.maxTouchPoints || 0,
+          };
+          if (navigator.userAgentData?.getHighEntropyValues) {
+            const hi = await navigator.userAgentData.getHighEntropyValues(["model", "platform", "platformVersion"]);
+            if (hi.model) payload.model = hi.model;
+            if (hi.platform) payload.platform = hi.platform;
+            if (hi.platformVersion) payload.platformVersion = hi.platformVersion;
+          }
+          const res = await fetch("/api/device-access/client-hint", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const el = document.getElementById("gate-device-meta");
+            if (el && typeof data?.deviceInfo === "string" && data.deviceInfo) {
+              el.textContent = data.deviceInfo;
+            }
+          }
+        } catch { /* Non-critical */ }
+      };
+      void sendHint();
+
       let busy = false;
       const check = async () => {
         if (busy) return;
@@ -428,13 +799,16 @@ function renderPendingApprovalHtml(code: string, deviceSummary: string, nonce: s
 }
 
 function toPublicDeviceView(device: TrustedDeviceRecord, currentDeviceId: string | null): PublicDeviceView {
+  const deviceInfo = device.deviceInfo || summarizeUserAgent(device.userAgent);
   return {
     id: device.id,
     status: device.status,
     label: device.label,
-    boundUserId: device.boundUserId,
+    boundUserId: device.boundUserIds.length === 1 ? device.boundUserIds[0]! : null,
+    boundUserIds: [...device.boundUserIds],
     verificationCode: device.verificationCode,
     userAgent: device.userAgent,
+    deviceInfo,
     createdIp: device.createdIp,
     lastIp: device.lastIp,
     lastUserId: device.lastUserId,
@@ -470,6 +844,7 @@ export class DeviceAccessGate {
   private readonly updateDeviceSeenStatement: StatementSync;
   private readonly updateDeviceExpiryStatement: StatementSync;
   private readonly updateDeviceUserStatement: StatementSync;
+  private readonly updateDeviceInfoStatement: StatementSync;
   private readonly approveDeviceStatement: StatementSync;
   private readonly updateDeviceMetaStatement: StatementSync;
   private readonly deleteDeviceStatement: StatementSync;
@@ -478,6 +853,7 @@ export class DeviceAccessGate {
   private readonly findActiveInviteByHashStatement: StatementSync;
   private readonly consumeInviteStatement: StatementSync;
   private readonly listActiveInvitesStatement: StatementSync;
+  private readonly updateInviteBoundUsersStatement: StatementSync;
   private readonly deleteInviteStatement: StatementSync;
   private readonly deleteExpiredInvitesStatement: StatementSync;
 
@@ -514,8 +890,10 @@ export class DeviceAccessGate {
         status TEXT NOT NULL,
         label TEXT NOT NULL DEFAULT '',
         bound_user_id TEXT,
+        bound_user_ids TEXT,
         verification_code TEXT,
         user_agent TEXT,
+        device_info TEXT,
         created_ip TEXT,
         last_ip TEXT,
         last_user_id TEXT,
@@ -538,6 +916,7 @@ export class DeviceAccessGate {
         token_hash TEXT NOT NULL UNIQUE,
         label TEXT NOT NULL DEFAULT '',
         bound_user_id TEXT,
+        bound_user_ids TEXT,
         created_by_fio TEXT NOT NULL,
         created_at_ms INTEGER NOT NULL,
         expires_at_ms INTEGER NOT NULL,
@@ -548,6 +927,29 @@ export class DeviceAccessGate {
       CREATE INDEX IF NOT EXISTS idx_aggregator_device_invites_active
         ON aggregator_device_invites (used_at_ms, expires_at_ms DESC);
     `);
+
+    const deviceCols = new Set(
+      this.database.prepare("PRAGMA table_info(aggregator_trusted_devices)").all().map((c) => String(c.name)),
+    );
+    if (!deviceCols.has("bound_user_ids")) {
+      this.database.exec("ALTER TABLE aggregator_trusted_devices ADD COLUMN bound_user_ids TEXT");
+      this.database.exec(
+        "UPDATE aggregator_trusted_devices SET bound_user_ids = json_array(bound_user_id) WHERE bound_user_id IS NOT NULL AND bound_user_ids IS NULL",
+      );
+    }
+    if (!deviceCols.has("device_info")) {
+      this.database.exec("ALTER TABLE aggregator_trusted_devices ADD COLUMN device_info TEXT");
+    }
+
+    const inviteCols = new Set(
+      this.database.prepare("PRAGMA table_info(aggregator_device_invites)").all().map((c) => String(c.name)),
+    );
+    if (!inviteCols.has("bound_user_ids")) {
+      this.database.exec("ALTER TABLE aggregator_device_invites ADD COLUMN bound_user_ids TEXT");
+      this.database.exec(
+        "UPDATE aggregator_device_invites SET bound_user_ids = json_array(bound_user_id) WHERE bound_user_id IS NOT NULL AND bound_user_ids IS NULL",
+      );
+    }
 
     this.upsertConfigStatement = this.database.prepare(`
       INSERT INTO aggregator_device_gate_config (
@@ -563,9 +965,9 @@ export class DeviceAccessGate {
     `);
     this.insertDeviceStatement = this.database.prepare(`
       INSERT INTO aggregator_trusted_devices (
-        id, token_hash, status, label, bound_user_id, verification_code, user_agent, created_ip, last_ip,
-        last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio, last_seen_ms, expires_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, token_hash, status, label, bound_user_id, bound_user_ids, verification_code, user_agent, device_info,
+        created_ip, last_ip, last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio, last_seen_ms, expires_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.updateDeviceSeenStatement = this.database.prepare(
       "UPDATE aggregator_trusted_devices SET last_seen_ms = ?, last_ip = ? WHERE id = ?",
@@ -576,11 +978,15 @@ export class DeviceAccessGate {
     this.updateDeviceUserStatement = this.database.prepare(
       "UPDATE aggregator_trusted_devices SET last_user_id = ?, last_user_fio = ?, last_seen_ms = ?, last_ip = ? WHERE id = ?",
     );
+    this.updateDeviceInfoStatement = this.database.prepare(
+      "UPDATE aggregator_trusted_devices SET device_info = ?, label = ?, user_agent = COALESCE(?, user_agent) WHERE id = ?",
+    );
     this.approveDeviceStatement = this.database.prepare(`
       UPDATE aggregator_trusted_devices
       SET status = 'approved',
           label = ?,
           bound_user_id = ?,
+          bound_user_ids = ?,
           verification_code = NULL,
           approved_at_ms = ?,
           approved_by_fio = ?,
@@ -588,17 +994,17 @@ export class DeviceAccessGate {
       WHERE id = ?
     `);
     this.updateDeviceMetaStatement = this.database.prepare(
-      "UPDATE aggregator_trusted_devices SET label = ?, bound_user_id = ? WHERE id = ?",
+      "UPDATE aggregator_trusted_devices SET label = ?, bound_user_id = ?, bound_user_ids = ? WHERE id = ?",
     );
     this.deleteDeviceStatement = this.database.prepare("DELETE FROM aggregator_trusted_devices WHERE id = ?");
     this.deleteExpiredDevicesStatement = this.database.prepare("DELETE FROM aggregator_trusted_devices WHERE expires_at_ms <= ?");
     this.insertInviteStatement = this.database.prepare(`
       INSERT INTO aggregator_device_invites (
-        id, token_hash, label, bound_user_id, created_by_fio, created_at_ms, expires_at_ms, used_at_ms, used_device_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+        id, token_hash, label, bound_user_id, bound_user_ids, created_by_fio, created_at_ms, expires_at_ms, used_at_ms, used_device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
     `);
     this.findActiveInviteByHashStatement = this.database.prepare(`
-      SELECT id, label, bound_user_id, created_by_fio, created_at_ms, expires_at_ms
+      SELECT id, label, bound_user_id, bound_user_ids, created_by_fio, created_at_ms, expires_at_ms
       FROM aggregator_device_invites
       WHERE token_hash = ? AND used_at_ms IS NULL AND expires_at_ms > ?
     `);
@@ -608,11 +1014,14 @@ export class DeviceAccessGate {
       WHERE id = ? AND used_at_ms IS NULL AND expires_at_ms > ?
     `);
     this.listActiveInvitesStatement = this.database.prepare(`
-      SELECT id, label, bound_user_id, created_by_fio, created_at_ms, expires_at_ms
+      SELECT id, label, bound_user_id, bound_user_ids, created_by_fio, created_at_ms, expires_at_ms
       FROM aggregator_device_invites
       WHERE used_at_ms IS NULL AND expires_at_ms > ?
       ORDER BY created_at_ms DESC
     `);
+    this.updateInviteBoundUsersStatement = this.database.prepare(
+      "UPDATE aggregator_device_invites SET bound_user_id = ?, bound_user_ids = ? WHERE id = ?",
+    );
     this.deleteInviteStatement = this.database.prepare(
       "DELETE FROM aggregator_device_invites WHERE id = ? AND used_at_ms IS NULL",
     );
@@ -625,6 +1034,11 @@ export class DeviceAccessGate {
 
   get isEnabled(): boolean {
     return this.enabled;
+  }
+
+  isUserAllowedOnDevice(device: TrustedDeviceRecord | null, userId: string): boolean {
+    if (!device) return false;
+    return device.allowedUserSet === null || device.allowedUserSet.has(userId);
   }
 
   private loadInitialState(): void {
@@ -671,8 +1085,8 @@ export class DeviceAccessGate {
 
     const rows = this.database
       .prepare(`
-        SELECT id, token_hash, status, label, bound_user_id, verification_code, user_agent, created_ip, last_ip,
-               last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio, last_seen_ms, expires_at_ms
+        SELECT id, token_hash, status, label, bound_user_id, bound_user_ids, verification_code, user_agent, device_info,
+               created_ip, last_ip, last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio, last_seen_ms, expires_at_ms
         FROM aggregator_trusted_devices
         WHERE expires_at_ms > ?
       `)
@@ -682,14 +1096,19 @@ export class DeviceAccessGate {
       if (typeof row.id !== "string" || typeof row.token_hash !== "string") continue;
       const status: DeviceStatus = row.status === "approved" ? "approved" : "pending";
       const lastSeenMs = Number(row.last_seen_ms);
+      const boundUserIds = parseStoredBoundUserIds(row.bound_user_ids, row.bound_user_id);
+      const ua = typeof row.user_agent === "string" ? row.user_agent : null;
+      const storedInfo = typeof row.device_info === "string" && row.device_info ? row.device_info : null;
       const record: TrustedDeviceRecord = {
         id: row.id,
         tokenHash: row.token_hash,
         status,
         label: typeof row.label === "string" ? row.label : "",
-        boundUserId: typeof row.bound_user_id === "string" ? row.bound_user_id : null,
+        boundUserIds,
+        allowedUserSet: buildAllowedSet(boundUserIds),
         verificationCode: typeof row.verification_code === "string" ? row.verification_code : null,
-        userAgent: typeof row.user_agent === "string" ? row.user_agent : null,
+        userAgent: ua,
+        deviceInfo: storedInfo ?? (ua ? summarizeUserAgent(ua) : null),
         createdIp: typeof row.created_ip === "string" ? row.created_ip : null,
         lastIp: typeof row.last_ip === "string" ? row.last_ip : null,
         lastUserId: typeof row.last_user_id === "string" ? row.last_user_id : null,
@@ -766,11 +1185,27 @@ export class DeviceAccessGate {
     return null;
   }
 
+  private maybeRefreshDeviceHintsFromHeaders(device: TrustedDeviceRecord, request: IncomingMessage): void {
+    const hints = extractHeaderClientHints(request);
+    if (!hints.model && !hints.platformVersion) return;
+    const nextInfo = formatDeviceHardwareSummary({
+      ...hints,
+      userAgent: hints.userAgent ?? device.userAgent,
+    });
+    if (!nextInfo || nextInfo === device.deviceInfo) return;
+    const nextLabel = maybeUpgradeAutoLabel(device.label, device.deviceInfo, nextInfo, hints.userAgent ?? device.userAgent);
+    device.deviceInfo = nextInfo;
+    device.label = nextLabel;
+    if (hints.userAgent) device.userAgent = hints.userAgent;
+    this.updateDeviceInfoStatement.run(nextInfo, nextLabel, hints.userAgent, device.id);
+  }
+
   getApprovedDevice(request: IncomingMessage, response?: ServerResponse): TrustedDeviceRecord | null {
     const now = this.now();
     const resolved = this.resolveCookieDevice(request, now);
     if (!resolved || resolved.device.status !== "approved") return null;
     const { device, rawToken } = resolved;
+    this.maybeRefreshDeviceHintsFromHeaders(device, request);
     const ip = extractRequestClientIp(request);
     const ipChanged = Boolean(ip && ip !== device.lastIp);
     device.lastSeenMs = now;
@@ -808,19 +1243,24 @@ export class DeviceAccessGate {
     request: IncomingMessage;
     response: ServerResponse;
     label: string;
-    boundUserId: string | null;
+    boundUserIds: string[];
     approvedByFio: string;
     now: number;
   }): TrustedDeviceRecord {
-    const { request, response, label, boundUserId, approvedByFio, now } = params;
+    const { request, response, label, boundUserIds, approvedByFio, now } = params;
     const ip = extractRequestClientIp(request);
-    const ua = requestUserAgent(request);
+    const headerHints = extractHeaderClientHints(request);
+    const ua = headerHints.userAgent;
+    const detectedInfo = formatDeviceHardwareSummary(headerHints);
+    const serialized = serializeBoundUserIds(boundUserIds);
     const existing = this.resolveCookieDevice(request, now);
     if (existing) {
       const { device, rawToken } = existing;
       device.status = "approved";
-      device.label = label || device.label || summarizeUserAgent(ua);
-      device.boundUserId = boundUserId;
+      device.deviceInfo = device.deviceInfo && device.deviceInfo.length > detectedInfo.length ? device.deviceInfo : detectedInfo;
+      device.label = label || device.label || device.deviceInfo;
+      device.boundUserIds = [...boundUserIds];
+      device.allowedUserSet = buildAllowedSet(boundUserIds);
       device.verificationCode = null;
       device.approvedAtMs = now;
       device.approvedByFio = approvedByFio;
@@ -829,7 +1269,16 @@ export class DeviceAccessGate {
       device.lastIp = ip;
       if (ua) device.userAgent = ua;
       device.expiresAtMs = now + approvedDeviceLifetimeMs;
-      this.approveDeviceStatement.run(device.label, device.boundUserId, now, approvedByFio, device.expiresAtMs, device.id);
+      this.approveDeviceStatement.run(
+        device.label,
+        serialized.single,
+        serialized.json,
+        now,
+        approvedByFio,
+        device.expiresAtMs,
+        device.id,
+      );
+      this.updateDeviceInfoStatement.run(device.deviceInfo, device.label, ua, device.id);
       this.updateDeviceSeenStatement.run(now, ip, device.id);
       setDeviceCookie(response, rawToken, approvedDeviceLifetimeMs / 1000);
       return device;
@@ -838,16 +1287,18 @@ export class DeviceAccessGate {
     const id = randomBytes(16).toString("hex");
     const rawToken = generateUrlToken();
     const tokenHash = hashDeviceSecret("cookie", rawToken);
-    const finalLabel = label || summarizeUserAgent(ua);
+    const finalLabel = label || detectedInfo;
     const expiresAtMs = now + approvedDeviceLifetimeMs;
     const device: TrustedDeviceRecord = {
       id,
       tokenHash,
       status: "approved",
       label: finalLabel,
-      boundUserId,
+      boundUserIds: [...boundUserIds],
+      allowedUserSet: buildAllowedSet(boundUserIds),
       verificationCode: null,
       userAgent: ua,
+      deviceInfo: detectedInfo,
       createdIp: ip,
       lastIp: ip,
       lastUserId: null,
@@ -864,9 +1315,11 @@ export class DeviceAccessGate {
       device.tokenHash,
       device.status,
       device.label,
-      device.boundUserId,
+      serialized.single,
+      serialized.json,
       null,
       device.userAgent,
+      device.deviceInfo,
       device.createdIp,
       device.lastIp,
       null,
@@ -907,6 +1360,66 @@ export class DeviceAccessGate {
     }
   }
 
+  async serveClientHintEndpoint(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname !== "/api/device-access/client-hint") return false;
+    if ((request.method ?? "GET").toUpperCase() !== "POST") {
+      drainUnreadBody(request);
+      serveStealthNotFound(response);
+      return true;
+    }
+    const now = this.now();
+    const resolved = this.resolveCookieDevice(request, now);
+    if (!resolved) {
+      drainUnreadBody(request);
+      serveStealthNotFound(response);
+      return true;
+    }
+    try {
+      const payload = await readJsonBody(request, 2048);
+      const body = payload && typeof payload === "object" && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : {};
+      const headerHints = extractHeaderClientHints(request);
+      const screenWidth = typeof body.screenWidth === "number" && Number.isFinite(body.screenWidth) && body.screenWidth > 0 && body.screenWidth <= 10_000
+        ? body.screenWidth
+        : null;
+      const screenHeight = typeof body.screenHeight === "number" && Number.isFinite(body.screenHeight) && body.screenHeight > 0 && body.screenHeight <= 10_000
+        ? body.screenHeight
+        : null;
+      const pixelRatio = typeof body.pixelRatio === "number" && Number.isFinite(body.pixelRatio) && body.pixelRatio > 0 && body.pixelRatio <= 10
+        ? body.pixelRatio
+        : null;
+      const maxTouchPoints = typeof body.maxTouchPoints === "number" && Number.isFinite(body.maxTouchPoints) && body.maxTouchPoints >= 0 && body.maxTouchPoints <= 32
+        ? Math.trunc(body.maxTouchPoints)
+        : null;
+
+      const { device } = resolved;
+      const ua = headerHints.userAgent ?? device.userAgent;
+      const nextInfo = formatDeviceHardwareSummary({
+        userAgent: ua,
+        model: cleanHintString(body.model) ?? headerHints.model,
+        platform: cleanHintString(body.platform, 48) ?? headerHints.platform,
+        platformVersion: cleanHintString(body.platformVersion, 32) ?? headerHints.platformVersion,
+        screenWidth,
+        screenHeight,
+        pixelRatio,
+        maxTouchPoints,
+      });
+      if (nextInfo && nextInfo !== device.deviceInfo) {
+        const nextLabel = maybeUpgradeAutoLabel(device.label, device.deviceInfo, nextInfo, ua);
+        device.deviceInfo = nextInfo;
+        device.label = nextLabel;
+        if (ua) device.userAgent = ua;
+        this.updateDeviceInfoStatement.run(nextInfo, nextLabel, ua, device.id);
+      }
+      response.setHeader("Cache-Control", "no-store");
+      serveJson(response, 200, { ok: true, deviceInfo: device.deviceInfo ?? nextInfo });
+    } catch {
+      serveJson(response, 400, { message: "Invalid device hint" });
+    }
+    return true;
+  }
+
   servePublicEndpoint(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
     const method = (request.method ?? "GET").toUpperCase();
     const isGetOrHead = method === "GET" || method === "HEAD";
@@ -924,13 +1437,15 @@ export class DeviceAccessGate {
         serveStealthNotFound(response);
         return true;
       }
+      this.maybeRefreshDeviceHintsFromHeaders(resolved.device, request);
       response.setHeader("Cache-Control", "no-store");
       if (resolved.device.status === "approved") {
-        serveJson(response, 200, { status: "approved" });
+        serveJson(response, 200, { status: "approved", deviceInfo: resolved.device.deviceInfo });
       } else {
         serveJson(response, 200, {
           status: "pending",
           verificationCode: resolved.device.verificationCode,
+          deviceInfo: resolved.device.deviceInfo,
         });
       }
       return true;
@@ -948,6 +1463,7 @@ export class DeviceAccessGate {
         serveStealthNotFound(response, headOnly);
         return true;
       }
+      this.maybeRefreshDeviceHintsFromHeaders(resolved.device, request);
       if (resolved.device.status === "approved") {
         sendNoStoreRedirect(response, "/");
         return true;
@@ -956,12 +1472,13 @@ export class DeviceAccessGate {
       const html = Buffer.from(
         renderPendingApprovalHtml(
           resolved.device.verificationCode ?? "00-00",
-          summarizeUserAgent(resolved.device.userAgent),
+          resolved.device.deviceInfo ?? summarizeUserAgent(resolved.device.userAgent),
           nonce,
         ),
         "utf8",
       );
       const headers: Record<string, string> = {
+        "Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version",
         "Cache-Control": "no-store",
         "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
         "Content-Type": "text/html; charset=utf-8",
@@ -997,7 +1514,9 @@ export class DeviceAccessGate {
 
     const now = this.now();
     const ip = extractRequestClientIp(request);
-    const ua = requestUserAgent(request);
+    const headerHints = extractHeaderClientHints(request);
+    const ua = headerHints.userAgent;
+    const detectedInfo = formatDeviceHardwareSummary(headerHints);
 
     if (this.isRateLimited(this.tokenMissBuckets, ip, maxTokenMissesPerIp, now)) {
       serveStealthNotFound(response, headOnly);
@@ -1011,8 +1530,8 @@ export class DeviceAccessGate {
       const device = this.registerOrUpgradeApprovedDevice({
         request,
         response,
-        label: `Аварийный доступ администратора (${summarizeUserAgent(ua)})`,
-        boundUserId: null,
+        label: `Аварийный доступ администратора (${detectedInfo})`,
+        boundUserIds: [],
         approvedByFio: "Мастер-ключ администратора",
         now,
       });
@@ -1035,7 +1554,7 @@ export class DeviceAccessGate {
     const inviteRow = this.findActiveInviteByHashStatement.get(inviteHash, now) as Record<string, unknown> | undefined;
     if (inviteRow && typeof inviteRow.id === "string") {
       const inviteLabel = typeof inviteRow.label === "string" ? inviteRow.label : "";
-      const boundUserId = typeof inviteRow.bound_user_id === "string" ? inviteRow.bound_user_id : null;
+      const boundUserIds = parseStoredBoundUserIds(inviteRow.bound_user_ids, inviteRow.bound_user_id);
       const createdByFio = typeof inviteRow.created_by_fio === "string" ? inviteRow.created_by_fio : "Администратор";
       const provisionalId = randomBytes(16).toString("hex");
       const consumed = Number(this.consumeInviteStatement.run(now, provisionalId, inviteRow.id, now).changes ?? 0);
@@ -1043,13 +1562,13 @@ export class DeviceAccessGate {
         const device = this.registerOrUpgradeApprovedDevice({
           request,
           response,
-          label: inviteLabel || summarizeUserAgent(ua),
-          boundUserId,
+          label: inviteLabel || detectedInfo,
+          boundUserIds,
           approvedByFio: createdByFio,
           now,
         });
         this.recordEvent({
-          userId: boundUserId,
+          userId: boundUserIds.length === 1 ? boundUserIds[0]! : null,
           fio: createdByFio,
           eventType: "device_invite_used",
           success: true,
@@ -1067,6 +1586,7 @@ export class DeviceAccessGate {
     if (this.requestLinkEnabled && constantTimeHashMatch("request", candidateToken, this.requestTokenHash)) {
       const existing = this.resolveCookieDevice(request, now);
       if (existing) {
+        this.maybeRefreshDeviceHintsFromHeaders(existing.device, request);
         if (existing.device.status === "approved") {
           sendNoStoreRedirect(response, "/");
           return true;
@@ -1088,15 +1608,16 @@ export class DeviceAccessGate {
       const tokenHash = hashDeviceSecret("cookie", rawCookieToken);
       const verificationCode = generateVerificationCode();
       const expiresAtMs = now + pendingDeviceLifetimeMs;
-      const label = summarizeUserAgent(ua);
       const pending: TrustedDeviceRecord = {
         id,
         tokenHash,
         status: "pending",
-        label,
-        boundUserId: null,
+        label: detectedInfo,
+        boundUserIds: [],
+        allowedUserSet: null,
         verificationCode,
         userAgent: ua,
+        deviceInfo: detectedInfo,
         createdIp: ip,
         lastIp: ip,
         lastUserId: null,
@@ -1114,8 +1635,10 @@ export class DeviceAccessGate {
         pending.status,
         pending.label,
         null,
+        null,
         pending.verificationCode,
         pending.userAgent,
+        pending.deviceInfo,
         pending.createdIp,
         pending.lastIp,
         null,
@@ -1136,7 +1659,7 @@ export class DeviceAccessGate {
         success: true,
         ip,
         userAgent: ua,
-        details: `Запрос доступа нового устройства (${label}, код сверки ${verificationCode})`,
+        details: `Запрос доступа нового устройства (${detectedInfo}, код сверки ${verificationCode})`,
         now,
       });
       sendNoStoreRedirect(response, "/access/pending");
@@ -1150,7 +1673,6 @@ export class DeviceAccessGate {
 
   enforceRequest(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
     if (!this.enabled) {
-      // Touch lastSeen in O(1) memory if browser already carries a device cookie.
       this.getApprovedDevice(request, response);
       return true;
     }
@@ -1200,14 +1722,18 @@ export class DeviceAccessGate {
     });
 
     const inviteRows = this.listActiveInvitesStatement.all(now) as Record<string, unknown>[];
-    const activeInvites: DeviceInviteView[] = inviteRows.map((row) => ({
-      id: String(row.id),
-      label: typeof row.label === "string" ? row.label : "",
-      boundUserId: typeof row.bound_user_id === "string" ? row.bound_user_id : null,
-      createdByFio: typeof row.created_by_fio === "string" ? row.created_by_fio : "Администратор",
-      createdAt: new Date(Number(row.created_at_ms)).toISOString(),
-      expiresAt: new Date(Number(row.expires_at_ms)).toISOString(),
-    }));
+    const activeInvites: DeviceInviteView[] = inviteRows.map((row) => {
+      const boundUserIds = parseStoredBoundUserIds(row.bound_user_ids, row.bound_user_id);
+      return {
+        id: String(row.id),
+        label: typeof row.label === "string" ? row.label : "",
+        boundUserId: boundUserIds.length === 1 ? boundUserIds[0]! : null,
+        boundUserIds,
+        createdByFio: typeof row.created_by_fio === "string" ? row.created_by_fio : "Администратор",
+        createdAt: new Date(Number(row.created_at_ms)).toISOString(),
+        expiresAt: new Date(Number(row.expires_at_ms)).toISOString(),
+      };
+    });
 
     return {
       config: {
@@ -1253,20 +1779,23 @@ export class DeviceAccessGate {
     if (this.enabled) {
       const current = this.resolveCookieDevice(request, now);
       if (!current || current.device.status !== "approved") {
-        const ua = requestUserAgent(request);
+        const detected = formatDeviceHardwareSummary(extractHeaderClientHints(request));
         const enrolled = this.registerOrUpgradeApprovedDevice({
           request,
           response,
-          label: `Устройство администратора (${summarizeUserAgent(ua)})`,
-          boundUserId: null,
+          label: `Устройство администратора (${detected})`,
+          boundUserIds: [],
           approvedByFio: adminFio,
           now,
         });
         this.recordAuthenticatedUser(enrolled, adminId, adminFio, extractRequestClientIp(request), now);
         autoEnrolledId = enrolled.id;
-      } else if (current.device.boundUserId !== null && current.device.boundUserId !== adminId) {
-        current.device.boundUserId = null;
-        this.updateDeviceMetaStatement.run(current.device.label, null, current.device.id);
+      } else if (current.device.allowedUserSet !== null && !current.device.allowedUserSet.has(adminId)) {
+        const nextIds = [...current.device.boundUserIds, adminId];
+        const serialized = serializeBoundUserIds(nextIds);
+        current.device.boundUserIds = nextIds;
+        current.device.allowedUserSet = buildAllowedSet(nextIds);
+        this.updateDeviceMetaStatement.run(current.device.label, serialized.single, serialized.json, current.device.id);
       }
     }
 
@@ -1353,15 +1882,10 @@ export class DeviceAccessGate {
     }
     const body = (payload as Record<string, unknown> | undefined) ?? {};
     const label = sanitizeLabel(body.label, "");
-    let boundUserId: string | null = null;
-    let boundFio: string | null = null;
-    if (body.boundUserId !== undefined && body.boundUserId !== null && body.boundUserId !== "") {
-      if (typeof body.boundUserId !== "string") throw new RequestBodyError(400, "Некорректный пользователь привязки.");
-      const targetUser = validateBoundUser(body.boundUserId);
-      if (!targetUser) throw new RequestBodyError(404, "Выбранный сотрудник не найден.");
-      boundUserId = targetUser.id;
-      boundFio = targetUser.fio;
-    }
+    const parsedUsers = parsePayloadBoundUserIds(body, validateBoundUser);
+    const boundUserIds = parsedUsers.provided ? parsedUsers.ids : [];
+    const boundFios = parsedUsers.fios;
+
     const rawTtl = body.ttlMinutes === undefined ? 60 : Number(body.ttlMinutes);
     if (!Number.isFinite(rawTtl) || rawTtl < 5 || rawTtl > 10_080) {
       throw new RequestBodyError(400, "Срок действия ссылки должен быть от 5 минут до 7 дней.");
@@ -1380,16 +1904,17 @@ export class DeviceAccessGate {
     const token = generateUrlToken();
     const tokenHash = hashDeviceSecret("invite", token);
     const expiresAtMs = now + ttlMinutes * 60_000;
-    const effectiveLabel = label || (boundFio ? `Устройство: ${boundFio}` : "");
-    this.insertInviteStatement.run(id, tokenHash, effectiveLabel, boundUserId, adminFio, now, expiresAtMs);
+    const effectiveLabel = label || (boundFios.length === 1 ? `Устройство: ${boundFios[0]}` : "");
+    const serialized = serializeBoundUserIds(boundUserIds);
+    this.insertInviteStatement.run(id, tokenHash, effectiveLabel, serialized.single, serialized.json, adminFio, now, expiresAtMs);
     this.recordEvent({
-      userId: boundUserId ?? adminId,
+      userId: boundUserIds.length === 1 ? boundUserIds[0]! : adminId,
       fio: adminFio,
       eventType: "device_invite_created",
       success: true,
       ip: extractRequestClientIp(request),
       userAgent: requestUserAgent(request),
-      details: `Создана одноразовая ссылка (${effectiveLabel || "без названия"}, срок ${ttlMinutes} мин.)`,
+      details: `Создана одноразовая ссылка (${effectiveLabel || "без названия"}${boundFios.length > 0 ? `, доступ: ${boundFios.join(", ")}` : ", все сотрудники"}, срок ${ttlMinutes} мин.)`,
       now,
     });
     return {
@@ -1397,7 +1922,8 @@ export class DeviceAccessGate {
       invite: {
         id,
         label: effectiveLabel,
-        boundUserId,
+        boundUserId: serialized.single,
+        boundUserIds,
         createdByFio: adminFio,
         createdAt: new Date(now).toISOString(),
         expiresAt: new Date(expiresAtMs).toISOString(),
@@ -1429,38 +1955,38 @@ export class DeviceAccessGate {
     if (!device || device.expiresAtMs <= now) {
       throw new RequestBodyError(404, "Запрос устройства не найден или истёк.");
     }
-    let boundUserId: string | null = device.boundUserId;
-    let boundFio: string | null = null;
-    if (body.boundUserId !== undefined) {
-      if (body.boundUserId === null || body.boundUserId === "") {
-        boundUserId = null;
-      } else if (typeof body.boundUserId === "string") {
-        const target = validateBoundUser(body.boundUserId);
-        if (!target) throw new RequestBodyError(404, "Выбранный сотрудник не найден.");
-        boundUserId = target.id;
-        boundFio = target.fio;
-      } else {
-        throw new RequestBodyError(400, "Некорректный пользователь привязки.");
-      }
-    }
+    const parsedUsers = parsePayloadBoundUserIds(body, validateBoundUser);
+    const boundUserIds = parsedUsers.provided ? parsedUsers.ids : device.boundUserIds;
+    const boundFios = parsedUsers.fios;
+    const serialized = serializeBoundUserIds(boundUserIds);
+
     const customLabel = body.label !== undefined ? sanitizeLabel(body.label, "") : "";
     device.status = "approved";
-    device.label = customLabel || device.label || summarizeUserAgent(device.userAgent);
-    device.boundUserId = boundUserId;
+    device.label = customLabel || device.deviceInfo || device.label || summarizeUserAgent(device.userAgent);
+    device.boundUserIds = [...boundUserIds];
+    device.allowedUserSet = buildAllowedSet(boundUserIds);
     device.verificationCode = null;
     device.approvedAtMs = now;
     device.approvedByFio = adminFio;
     device.expiresAtMs = now + approvedDeviceLifetimeMs;
-    this.approveDeviceStatement.run(device.label, device.boundUserId, now, adminFio, device.expiresAtMs, device.id);
+    this.approveDeviceStatement.run(
+      device.label,
+      serialized.single,
+      serialized.json,
+      now,
+      adminFio,
+      device.expiresAtMs,
+      device.id,
+    );
 
     this.recordEvent({
-      userId: boundUserId ?? adminId,
+      userId: boundUserIds.length === 1 ? boundUserIds[0]! : adminId,
       fio: adminFio,
       eventType: "device_approved",
       success: true,
       ip: extractRequestClientIp(request),
       userAgent: requestUserAgent(request),
-      details: `Подтверждено устройство «${device.label}»${boundFio ? ` (привязано к: ${boundFio})` : " (общий доступ)"}`,
+      details: `Подтверждено устройство «${device.label}»${boundFios.length > 0 ? ` (доступ: ${boundFios.join(", ")})` : " (все сотрудники)"}`,
       now,
     });
     const current = this.resolveCookieDevice(request, now);
@@ -1487,27 +2013,23 @@ export class DeviceAccessGate {
     const current = this.resolveCookieDevice(request, now);
     const isCurrent = current?.device.id === device.id;
 
-    let nextBoundUserId = device.boundUserId;
-    if (body.boundUserId !== undefined) {
-      if (body.boundUserId === null || body.boundUserId === "") {
-        nextBoundUserId = null;
-      } else if (typeof body.boundUserId === "string") {
-        const target = validateBoundUser(body.boundUserId);
-        if (!target) throw new RequestBodyError(404, "Выбранный сотрудник не найден.");
-        if (isCurrent && target.id !== adminId) {
-          throw new RequestBodyError(400, "Нельзя привязать ваше текущее устройство администратора к другому сотруднику.");
-        }
-        nextBoundUserId = target.id;
-      } else {
-        throw new RequestBodyError(400, "Некорректный пользователь привязки.");
-      }
+    const parsedUsers = parsePayloadBoundUserIds(body, validateBoundUser);
+    let nextBoundUserIds = parsedUsers.provided ? parsedUsers.ids : device.boundUserIds;
+    if (isCurrent && nextBoundUserIds.length > 0 && !nextBoundUserIds.includes(adminId)) {
+      throw new RequestBodyError(
+        400,
+        "Чтобы не потерять доступ с вашего текущего устройства, включите свою учётную запись администратора в список разрешённых или выберите «Все сотрудники».",
+      );
     }
+
     const nextLabel = body.label !== undefined
-      ? (sanitizeLabel(body.label, "") || summarizeUserAgent(device.userAgent))
+      ? (sanitizeLabel(body.label, "") || device.deviceInfo || summarizeUserAgent(device.userAgent))
       : device.label;
+    const serialized = serializeBoundUserIds(nextBoundUserIds);
     device.label = nextLabel;
-    device.boundUserId = nextBoundUserId;
-    this.updateDeviceMetaStatement.run(device.label, device.boundUserId, device.id);
+    device.boundUserIds = [...nextBoundUserIds];
+    device.allowedUserSet = buildAllowedSet(nextBoundUserIds);
+    this.updateDeviceMetaStatement.run(device.label, serialized.single, serialized.json, device.id);
     return toPublicDeviceView(device, current?.device.id ?? null);
   }
 
@@ -1531,7 +2053,7 @@ export class DeviceAccessGate {
     this.devicesByHash.delete(device.tokenHash);
     this.deleteDeviceStatement.run(device.id);
     this.recordEvent({
-      userId: device.boundUserId ?? device.lastUserId ?? adminId,
+      userId: (device.boundUserIds.length === 1 ? device.boundUserIds[0] : null) ?? device.lastUserId ?? adminId,
       fio: adminFio,
       eventType: wasPending ? "device_rejected" : "device_revoked",
       success: true,
@@ -1552,15 +2074,38 @@ export class DeviceAccessGate {
   }): number {
     const { userId, deletedFio, adminFio, request } = params;
     const now = this.now();
-    let count = 0;
+    let revokedCount = 0;
     for (const device of [...this.devicesById.values()]) {
-      if (device.boundUserId !== userId) continue;
-      this.devicesById.delete(device.id);
-      this.devicesByHash.delete(device.tokenHash);
-      this.deleteDeviceStatement.run(device.id);
-      count += 1;
+      if (!device.allowedUserSet || !device.allowedUserSet.has(userId)) continue;
+      const remaining = device.boundUserIds.filter((id) => id !== userId);
+      if (remaining.length === 0) {
+        this.devicesById.delete(device.id);
+        this.devicesByHash.delete(device.tokenHash);
+        this.deleteDeviceStatement.run(device.id);
+        revokedCount += 1;
+      } else {
+        const serialized = serializeBoundUserIds(remaining);
+        device.boundUserIds = remaining;
+        device.allowedUserSet = buildAllowedSet(remaining);
+        this.updateDeviceMetaStatement.run(device.label, serialized.single, serialized.json, device.id);
+      }
     }
-    if (count > 0) {
+
+    const inviteRows = this.listActiveInvitesStatement.all(now) as Record<string, unknown>[];
+    for (const row of inviteRows) {
+      const inviteId = String(row.id);
+      const boundIds = parseStoredBoundUserIds(row.bound_user_ids, row.bound_user_id);
+      if (!boundIds.includes(userId)) continue;
+      const remaining = boundIds.filter((id) => id !== userId);
+      if (remaining.length === 0) {
+        this.deleteInviteStatement.run(inviteId);
+      } else {
+        const serialized = serializeBoundUserIds(remaining);
+        this.updateInviteBoundUsersStatement.run(serialized.single, serialized.json, inviteId);
+      }
+    }
+
+    if (revokedCount > 0) {
       this.recordEvent({
         userId: null,
         fio: deletedFio,
@@ -1568,10 +2113,10 @@ export class DeviceAccessGate {
         success: true,
         ip: request ? extractRequestClientIp(request) : null,
         userAgent: request ? requestUserAgent(request) : null,
-        details: `Автоматически отозвано привязанных устройств при удалении сотрудника: ${count} (${adminFio})`,
+        details: `Автоматически отозвано личных устройств при удалении сотрудника: ${revokedCount} (${adminFio})`,
         now,
       });
     }
-    return count;
+    return revokedCount;
   }
 }

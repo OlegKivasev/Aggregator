@@ -1049,7 +1049,7 @@ export class UserAuthService {
         continue;
       }
       const user = storedUser(row);
-      if (this.deviceGate.isEnabled && trustedDevice?.boundUserId && trustedDevice.boundUserId !== user.id) {
+      if (this.deviceGate.isEnabled && !this.deviceGate.isUserAllowedOnDevice(trustedDevice, user.id)) {
         return null;
       }
       // Verify session matches the user's current password hash and, when 2FA is active, the current 2FA secret hash.
@@ -1098,7 +1098,10 @@ export class UserAuthService {
     return null;
   }
 
-  enforceDeviceAccess(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
+  async enforceDeviceAccess(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (await this.deviceGate.serveClientHintEndpoint(request, response, url)) {
+      return true;
+    }
     if (this.deviceGate.servePublicEndpoint(request, response, url)) {
       return true;
     }
@@ -1329,11 +1332,11 @@ export class UserAuthService {
       response.setHeader("Cache-Control", "no-store");
     }
     if (url.pathname === "/api/auth/users" && request.method === "GET") {
-      const boundUserId = this.deviceGate.isEnabled
-        ? (this.deviceGate.getApprovedDevice(request)?.boundUserId ?? null)
+      const allowedSet = this.deviceGate.isEnabled
+        ? (this.deviceGate.getApprovedDevice(request)?.allowedUserSet ?? null)
         : null;
       const users = this.listUsers()
-        .filter((user) => !user.isAdmin && (!boundUserId || user.id === boundUserId))
+        .filter((user) => !user.isAdmin && (!allowedSet || allowedSet.has(user.id)))
         .map(({ fio }) => ({ fio }));
       serveJson(response, 200, { users });
       return true;
@@ -1434,7 +1437,7 @@ export class UserAuthService {
           return true;
         }
         const loginDevice = this.deviceGate.isEnabled ? this.deviceGate.getApprovedDevice(request) : null;
-        if (this.deviceGate.isEnabled && (!loginDevice || (loginDevice.boundUserId !== null && loginDevice.boundUserId !== user.id))) {
+        if (this.deviceGate.isEnabled && !this.deviceGate.isUserAllowedOnDevice(loginDevice, user.id)) {
           const deniedNow = this.now();
           this.recordAuthEvent({
             userId: user.id,
@@ -1443,10 +1446,10 @@ export class UserAuthService {
             success: false,
             ip,
             userAgent,
-            details: "Отказ во входе: устройство привязано к другому сотруднику",
+            details: "Отказ во входе: учётная запись не входит в список разрешённых для этого устройства",
             now: deniedNow,
           });
-          serveJson(response, 403, { message: "С этого устройства разрешён вход только привязанному сотруднику." });
+          serveJson(response, 403, { message: "С этого устройства разрешён вход только выбранным сотрудникам." });
           return true;
         }
         if (user.totpEnabled) {
@@ -1610,7 +1613,7 @@ export class UserAuthService {
           return true;
         }
         const totpDevice = this.deviceGate.isEnabled ? this.deviceGate.getApprovedDevice(request) : null;
-        if (this.deviceGate.isEnabled && (!totpDevice || (totpDevice.boundUserId !== null && totpDevice.boundUserId !== user.id))) {
+        if (this.deviceGate.isEnabled && !this.deviceGate.isUserAllowedOnDevice(totpDevice, user.id)) {
           this.totpChallenges.delete(challengeToken);
           this.recordAuthEvent({
             userId: user.id,
@@ -1619,10 +1622,10 @@ export class UserAuthService {
             success: false,
             ip,
             userAgent,
-            details: "Отказ в подтверждении 2FA: устройство привязано к другому сотруднику",
+            details: "Отказ в подтверждении 2FA: учётная запись не входит в список разрешённых для этого устройства",
             now,
           });
-          serveJson(response, 403, { message: "С этого устройства разрешён вход только привязанному сотруднику.", challengeExpired: true });
+          serveJson(response, 403, { message: "С этого устройства разрешён вход только выбранным сотрудникам.", challengeExpired: true });
           return true;
         }
         const check = verifyTotpCode(activeTotpSecret, code, now, {

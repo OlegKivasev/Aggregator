@@ -1,4 +1,11 @@
-import { copyText, createUiKitSelect, dgConfirmDialog } from "./onec-ui-kit.js";
+import {
+  copyText,
+  createUiKitSelect,
+  dgConfirmDialog,
+  ICONS,
+  positionFloatingDropdown,
+  svgIcon,
+} from "./onec-ui-kit.js";
 
 const pad2 = (n) => String(n).padStart(2, "0");
 
@@ -9,25 +16,262 @@ const formatDateTime = (iso) => {
   return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
 
-const summarizeUa = (ua) => {
-  if (typeof ua !== "string" || !ua.trim()) return "Неизвестный браузер";
-  let browser = "Браузер";
-  if (/YaBrowser\//i.test(ua)) browser = "Яндекс.Браузер";
-  else if (/Edg\//i.test(ua)) browser = "Edge";
-  else if (/OPR\/|Opera/i.test(ua)) browser = "Opera";
-  else if (/Chrome\//i.test(ua) && !/Chromium\//i.test(ua)) browser = "Chrome";
-  else if (/Firefox\//i.test(ua)) browser = "Firefox";
-  else if (/Safari\//i.test(ua)) browser = "Safari";
-  let os = "";
-  if (/iPhone|iPad|iPod/i.test(ua)) os = /iPad/i.test(ua) ? "iPad" : "iPhone";
-  else if (/Android/i.test(ua)) os = "Android";
-  else if (/Windows/i.test(ua)) os = "Windows";
-  else if (/Mac OS X|Macintosh/i.test(ua)) os = "macOS";
-  else if (/Linux/i.test(ua)) os = "Linux";
-  return os ? `${browser} · ${os}` : browser;
-};
-
 const buildAccessUrl = (token) => `${window.location.origin}/access/${token}`;
+
+const DEVICE_HINT_STORAGE_KEY = "autoservice.deviceHintSentV1";
+
+export async function reportClientDeviceHintOnce() {
+  try {
+    const payload = {
+      screenWidth: window.screen?.width || 0,
+      screenHeight: window.screen?.height || 0,
+      pixelRatio: window.devicePixelRatio || 1,
+      maxTouchPoints: navigator.maxTouchPoints || 0,
+    };
+    if (navigator.userAgentData?.getHighEntropyValues) {
+      try {
+        const hi = await navigator.userAgentData.getHighEntropyValues(["model", "platform", "platformVersion"]);
+        if (hi.model) payload.model = hi.model;
+        if (hi.platform) payload.platform = hi.platform;
+        if (hi.platformVersion) payload.platformVersion = hi.platformVersion;
+      } catch {
+        // High-entropy client hints unsupported or declined.
+      }
+    }
+    const fingerprint = JSON.stringify(payload);
+    try {
+      if (window.sessionStorage.getItem(DEVICE_HINT_STORAGE_KEY) === fingerprint) return;
+    } catch { /* Ignore storage restrictions. */ }
+    const res = await fetch("/api/device-access/client-hint", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: fingerprint,
+    });
+    if (res.ok) {
+      try {
+        window.sessionStorage.setItem(DEVICE_HINT_STORAGE_KEY, fingerprint);
+      } catch { /* Ignore storage restrictions. */ }
+    }
+  } catch {
+    // Non-critical background hint.
+  }
+}
+
+function createAllowedUsersPicker({
+  ariaLabel = "Разрешённые учётные записи",
+  users = [],
+  valueIds = [],
+  requiredAdminId = null,
+} = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = "dg-dropdown dg-uiselect device-users-picker";
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "dg-select-btn";
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.setAttribute("aria-expanded", "false");
+  if (ariaLabel) trigger.setAttribute("aria-label", ariaLabel);
+
+  const labelEl = document.createElement("span");
+  labelEl.className = "dg-select-btn__label";
+  const arrowEl = svgIcon(ICONS.chevronDown, "dg-select-btn__arrow");
+  trigger.append(labelEl, arrowEl);
+
+  const menu = document.createElement("div");
+  menu.className = "dg-dropdown__menu dg-select-menu device-users-picker__menu";
+  menu.hidden = true;
+  wrap.append(trigger, menu);
+
+  let currentUsers = Array.isArray(users) ? [...users] : [];
+  let selectedSet = new Set(Array.isArray(valueIds) ? valueIds.filter(Boolean) : []);
+
+  const validSelectedIds = () => {
+    const known = new Set(currentUsers.map((u) => u.id));
+    const list = [];
+    for (const id of selectedSet) {
+      if (known.has(id)) list.push(id);
+    }
+    return list;
+  };
+
+  const syncTriggerLabel = () => {
+    const ids = validSelectedIds();
+    if (ids.length === 0) {
+      labelEl.textContent = "Все сотрудники (любая учётка)";
+      trigger.title = "С этого устройства может войти любой сотрудник под своим паролем";
+      return;
+    }
+    const names = ids
+      .map((id) => currentUsers.find((u) => u.id === id)?.fio)
+      .filter(Boolean);
+    if (names.length === 1) {
+      labelEl.textContent = `Только: ${names[0]}`;
+      trigger.title = `Только: ${names[0]}`;
+    } else if (names.length === 2) {
+      labelEl.textContent = `Учётки (2): ${names.join(", ")}`;
+      trigger.title = `Разрешённые учётки: ${names.join(", ")}`;
+    } else {
+      labelEl.textContent = `Учётки (${names.length}): ${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+      trigger.title = `Разрешённые учётки: ${names.join(", ")}`;
+    }
+  };
+
+  const close = () => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  };
+
+  const renderMenu = () => {
+    const frag = document.createDocumentFragment();
+    const ids = validSelectedIds();
+    const isAll = ids.length === 0;
+
+    const allRow = document.createElement("label");
+    allRow.className = `device-users-picker__item device-users-picker__item--all${isAll ? " is-checked" : ""}`;
+    const allCheck = document.createElement("input");
+    allCheck.type = "checkbox";
+    allCheck.checked = isAll;
+    allCheck.addEventListener("change", () => {
+      if (allCheck.checked) {
+        selectedSet.clear();
+        syncTriggerLabel();
+        renderMenu();
+      } else if (currentUsers.length > 0) {
+        const firstId = requiredAdminId || currentUsers[0].id;
+        selectedSet = new Set([firstId]);
+        syncTriggerLabel();
+        renderMenu();
+      }
+    });
+    const allText = document.createElement("span");
+    allText.textContent = "Все сотрудники (без ограничения по учёткам)";
+    allRow.append(allCheck, allText);
+    frag.append(allRow);
+
+    const divider = document.createElement("div");
+    divider.className = "device-users-picker__divider";
+    frag.append(divider);
+
+    const listBox = document.createElement("div");
+    listBox.className = "device-users-picker__list";
+    for (const user of currentUsers) {
+      const checked = selectedSet.has(user.id);
+      const row = document.createElement("label");
+      row.className = `device-users-picker__item${checked ? " is-checked" : ""}`;
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = checked;
+      cb.dataset.userId = user.id;
+      const isLockedSelfAdmin = Boolean(requiredAdminId && user.id === requiredAdminId && selectedSet.size > 0 && checked);
+      if (isLockedSelfAdmin && selectedSet.size > 1) {
+        cb.title = "На вашем текущем устройстве при выборе отдельных сотрудников ваша учётная запись остаётся включённой";
+      }
+      cb.addEventListener("change", () => {
+        if (cb.checked) {
+          selectedSet.add(user.id);
+          if (requiredAdminId) selectedSet.add(requiredAdminId);
+        } else {
+          if (requiredAdminId && user.id === requiredAdminId && selectedSet.size > 1) {
+            cb.checked = true;
+            return;
+          }
+          selectedSet.delete(user.id);
+        }
+        syncTriggerLabel();
+        renderMenu();
+      });
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "device-users-picker__name";
+      nameSpan.textContent = user.isAdmin ? `${user.fio} (администратор)` : user.fio;
+      row.append(cb, nameSpan);
+      listBox.append(row);
+    }
+    frag.append(listBox);
+
+    const foot = document.createElement("div");
+    foot.className = "device-users-picker__footer";
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn btn-light device-users-picker__btn";
+    clearBtn.textContent = "Разрешить всем";
+    clearBtn.disabled = isAll;
+    clearBtn.addEventListener("click", () => {
+      selectedSet.clear();
+      syncTriggerLabel();
+      renderMenu();
+    });
+
+    const doneBtn = document.createElement("button");
+    doneBtn.type = "button";
+    doneBtn.className = "btn btn-primary device-users-picker__btn";
+    doneBtn.textContent = "Готово";
+    doneBtn.addEventListener("click", () => {
+      close();
+      trigger.focus();
+    });
+
+    foot.append(clearBtn, doneBtn);
+    frag.append(foot);
+    menu.replaceChildren(frag);
+  };
+
+  const open = () => {
+    renderMenu();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    const minW = Math.max(250, Math.round(trigger.getBoundingClientRect().width));
+    positionFloatingDropdown(menu, trigger, { minWidth: minW, maxWidth: 440, preferredMaxHeight: 340 });
+  };
+
+  const onDocPointerDown = (ev) => {
+    if (!menu.hidden && !wrap.contains(ev.target)) close();
+  };
+  const onDocKeyDown = (ev) => {
+    if (!menu.hidden && ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+      trigger.focus();
+    }
+  };
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+  document.addEventListener("keydown", onDocKeyDown, true);
+
+  trigger.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (menu.hidden) open();
+    else close();
+  });
+
+  syncTriggerLabel();
+
+  return {
+    el: wrap,
+    trigger,
+    menu,
+    getValues: () => validSelectedIds(),
+    setValues(nextIds) {
+      selectedSet = new Set(Array.isArray(nextIds) ? nextIds.filter(Boolean) : []);
+      syncTriggerLabel();
+      if (!menu.hidden) renderMenu();
+    },
+    setUsers(nextUsers, nextIds) {
+      currentUsers = Array.isArray(nextUsers) ? [...nextUsers] : [];
+      if (nextIds !== undefined) {
+        selectedSet = new Set(Array.isArray(nextIds) ? nextIds.filter(Boolean) : []);
+      }
+      syncTriggerLabel();
+      if (!menu.hidden) renderMenu();
+    },
+    destroy() {
+      document.removeEventListener("pointerdown", onDocPointerDown, true);
+      document.removeEventListener("keydown", onDocKeyDown, true);
+    },
+  };
+}
 
 export function setupDeviceAccessUi(messageFor) {
   const openBtn = document.querySelector("#user-devices-open");
@@ -81,6 +325,13 @@ export function setupDeviceAccessUi(messageFor) {
   let knownUsers = [];
   let loading = false;
   let pollTimer = null;
+  const activePickers = [];
+
+  const cleanupPickers = () => {
+    while (activePickers.length > 0) {
+      activePickers.pop()?.destroy?.();
+    }
+  };
 
   const setFeedback = (msg, state = "") => {
     if (!feedbackEl) return;
@@ -101,20 +352,12 @@ export function setupDeviceAccessUi(messageFor) {
     }
   };
 
-  const userSelectOptions = () => [
-    { value: "", label: "Любой сотрудник (общий ПК)" },
-    ...knownUsers.map((u) => ({
-      value: u.id,
-      label: u.isAdmin ? `${u.fio} (администратор)` : u.fio,
-    })),
-  ];
-
-  const inviteUserSelect = createUiKitSelect({
-    ariaLabel: "Привязка устройства к сотруднику",
-    options: [{ value: "", label: "Любой сотрудник (общий ПК)" }],
-    value: "",
+  const inviteUsersPicker = createAllowedUsersPicker({
+    ariaLabel: "Какие учётные записи смогут входить с этого устройства",
+    users: [],
+    valueIds: [],
   });
-  inviteUserHost?.replaceChildren(inviteUserSelect.el);
+  inviteUserHost?.replaceChildren(inviteUsersPicker.el);
 
   const inviteTtlSelect = createUiKitSelect({
     ariaLabel: "Срок действия одноразовой ссылки",
@@ -128,19 +371,55 @@ export function setupDeviceAccessUi(messageFor) {
   });
   inviteTtlHost?.replaceChildren(inviteTtlSelect.el);
 
-  const findUserFio = (userId) => {
-    if (!userId) return "Любой сотрудник";
-    const found = knownUsers.find((u) => u.id === userId);
-    return found ? `Только: ${found.fio}` : "Привязанный сотрудник";
+  const resolveBoundIds = (obj) => {
+    if (Array.isArray(obj?.boundUserIds) && obj.boundUserIds.length > 0) {
+      return obj.boundUserIds;
+    }
+    if (typeof obj?.boundUserId === "string" && obj.boundUserId) {
+      return [obj.boundUserId];
+    }
+    return [];
+  };
+
+  const describeBoundUsers = (ids) => {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return { short: "Любой сотрудник", full: "Разрешён вход всем сотрудникам" };
+    }
+    const names = ids
+      .map((id) => knownUsers.find((u) => u.id === id)?.fio)
+      .filter(Boolean);
+    if (names.length === 0) {
+      return { short: `Выбрано учёток: ${ids.length}`, full: `Выбрано учёток: ${ids.length}` };
+    }
+    if (names.length === 1) {
+      return { short: `Только: ${names[0]}`, full: `Разрешён вход только: ${names[0]}` };
+    }
+    if (names.length <= 3) {
+      return {
+        short: `Учётки (${names.length}): ${names.join(", ")}`,
+        full: `Разрешённые учётки (${names.length}): ${names.join(", ")}`,
+      };
+    }
+    return {
+      short: `Учётки (${names.length}): ${names.slice(0, 2).join(", ")} +${names.length - 2}`,
+      full: `Разрешённые учётки (${names.length}): ${names.join(", ")}`,
+    };
   };
 
   const isInteractingWithList = () => {
     if (!dialog.open) return false;
     const active = document.activeElement;
-    if (active && (pendingList?.contains(active) || approvedList?.contains(active)) && (active.tagName === "INPUT" || active.getAttribute("aria-expanded") === "true")) {
+    if (
+      active
+      && (pendingList?.contains(active) || approvedList?.contains(active))
+      && (active.tagName === "INPUT" || active.getAttribute("aria-expanded") === "true")
+    ) {
       return true;
     }
-    return Boolean(dialog.querySelector('.dg-select-menu:not([hidden])'));
+    if (approvedList?.querySelector(".device-card__edit:not([hidden])")) {
+      return true;
+    }
+    return Boolean(dialog.querySelector(".dg-select-menu:not([hidden])"));
   };
 
   const renderGateHeader = (config) => {
@@ -187,7 +466,6 @@ export function setupDeviceAccessUi(messageFor) {
     pendingList.replaceChildren();
     if (items.length === 0) return;
 
-    const options = userSelectOptions();
     const frag = document.createDocumentFragment();
     for (const item of items) {
       const card = document.createElement("article");
@@ -201,9 +479,10 @@ export function setupDeviceAccessUi(messageFor) {
       codeBadge.className = "device-code-badge";
       codeBadge.textContent = `Код: ${item.verificationCode || "—"}`;
 
+      const deviceModelText = item.deviceInfo || item.label || "Новое устройство";
       const titleText = document.createElement("strong");
       titleText.className = "device-card__title";
-      titleText.textContent = summarizeUa(item.userAgent);
+      titleText.textContent = deviceModelText;
 
       const timeEl = document.createElement("span");
       timeEl.className = "device-card__meta-time";
@@ -217,15 +496,16 @@ export function setupDeviceAccessUi(messageFor) {
       const labelInput = document.createElement("input");
       labelInput.type = "text";
       labelInput.className = "dg-input device-card__input";
-      labelInput.maxLength = 120;
-      labelInput.placeholder = "Название (например: Телефон Иванова)";
-      labelInput.value = item.label || summarizeUa(item.userAgent);
+      labelInput.maxLength = 140;
+      labelInput.placeholder = "Название (например: ПК Магазин или Телефон Иванова)";
+      labelInput.value = item.label || deviceModelText;
 
-      const bindSelect = createUiKitSelect({
+      const bindPicker = createAllowedUsersPicker({
         ariaLabel: "Кому разрешён вход с этого устройства",
-        options,
-        value: item.boundUserId || "",
+        users: knownUsers,
+        valueIds: resolveBoundIds(item),
       });
+      activePickers.push(bindPicker);
 
       const actions = document.createElement("div");
       actions.className = "device-card__actions";
@@ -245,7 +525,7 @@ export function setupDeviceAccessUi(messageFor) {
             body: JSON.stringify({
               id: item.id,
               label: labelInput.value.trim(),
-              boundUserId: bindSelect.getValue() || null,
+              boundUserIds: bindPicker.getValues(),
             }),
           });
           if (!res.ok) throw new Error(await messageFor(res, "Не удалось подтвердить устройство."));
@@ -283,7 +563,7 @@ export function setupDeviceAccessUi(messageFor) {
       });
 
       actions.append(approveBtn, rejectBtn);
-      controls.append(labelInput, bindSelect.el, actions);
+      controls.append(labelInput, bindPicker.el, actions);
       card.append(top, controls);
       frag.append(card);
     }
@@ -305,9 +585,11 @@ export function setupDeviceAccessUi(messageFor) {
       info.className = "device-invite-row__info";
       const name = document.createElement("strong");
       name.textContent = inv.label || "Одноразовая ссылка";
+      const boundDesc = describeBoundUsers(resolveBoundIds(inv));
       const sub = document.createElement("span");
       sub.className = "device-invite-row__meta";
-      sub.textContent = `${findUserFio(inv.boundUserId)} · действует до ${formatDateTime(inv.expiresAt)}`;
+      sub.textContent = `${boundDesc.short} · действует до ${formatDateTime(inv.expiresAt)}`;
+      sub.title = boundDesc.full;
       info.append(name, sub);
 
       const revokeBtn = document.createElement("button");
@@ -348,7 +630,7 @@ export function setupDeviceAccessUi(messageFor) {
       return;
     }
 
-    const options = userSelectOptions();
+    const currentAdminId = window.aggregatorAuthState?.user?.id || null;
     const frag = document.createDocumentFragment();
     for (const item of items) {
       const card = document.createElement("article");
@@ -360,9 +642,10 @@ export function setupDeviceAccessUi(messageFor) {
 
       const titleWrap = document.createElement("div");
       titleWrap.className = "device-card__title-group";
+      const deviceModelText = item.deviceInfo || "Устройство";
       const titleText = document.createElement("strong");
       titleText.className = "device-card__title";
-      titleText.textContent = item.label || summarizeUa(item.userAgent);
+      titleText.textContent = item.label || deviceModelText;
       titleWrap.append(titleText);
 
       if (item.isCurrent) {
@@ -372,14 +655,17 @@ export function setupDeviceAccessUi(messageFor) {
         titleWrap.append(curBadge);
       }
 
+      const boundIds = resolveBoundIds(item);
+      const boundDesc = describeBoundUsers(boundIds);
       const bindBadge = document.createElement("span");
-      bindBadge.className = `device-pill ${item.boundUserId ? "device-pill--bound" : "device-pill--shared"}`;
-      bindBadge.textContent = findUserFio(item.boundUserId);
+      bindBadge.className = `device-pill ${boundIds.length > 0 ? "device-pill--bound" : "device-pill--shared"}`;
+      bindBadge.textContent = boundDesc.short;
+      bindBadge.title = boundDesc.full;
       titleWrap.append(bindBadge);
 
       const meta = document.createElement("div");
       meta.className = "device-card__meta";
-      const parts = [summarizeUa(item.userAgent)];
+      const parts = [deviceModelText];
       if (item.lastIp) parts.push(`IP: ${item.lastIp}`);
       if (item.lastUserFio) parts.push(`Входил: ${item.lastUserFio}`);
       parts.push(`Активность: ${formatDateTime(item.lastSeenAt)}`);
@@ -394,17 +680,17 @@ export function setupDeviceAccessUi(messageFor) {
       const editInput = document.createElement("input");
       editInput.type = "text";
       editInput.className = "dg-input device-card__input";
-      editInput.maxLength = 120;
+      editInput.maxLength = 140;
       editInput.value = item.label || "";
       editInput.placeholder = "Название устройства";
 
-      const editSelect = createUiKitSelect({
-        ariaLabel: "Привязка устройства к сотруднику",
-        options: item.isCurrent
-          ? options.filter((opt) => !opt.value || knownUsers.find((u) => u.id === opt.value)?.isAdmin)
-          : options,
-        value: item.boundUserId || "",
+      const editPicker = createAllowedUsersPicker({
+        ariaLabel: "Разрешённые учётные записи для этого устройства",
+        users: knownUsers,
+        valueIds: boundIds,
+        requiredAdminId: item.isCurrent ? currentAdminId : null,
       });
+      activePickers.push(editPicker);
 
       const editSaveBtn = document.createElement("button");
       editSaveBtn.type = "button";
@@ -419,7 +705,7 @@ export function setupDeviceAccessUi(messageFor) {
       const editActions = document.createElement("div");
       editActions.className = "device-card__actions";
       editActions.append(editSaveBtn, editCancelBtn);
-      editBox.append(editInput, editSelect.el, editActions);
+      editBox.append(editInput, editPicker.el, editActions);
 
       const footerActions = document.createElement("div");
       footerActions.className = "device-card__footer-actions";
@@ -435,7 +721,7 @@ export function setupDeviceAccessUi(messageFor) {
 
       editCancelBtn.addEventListener("click", () => {
         editInput.value = item.label || "";
-        editSelect.setValue(item.boundUserId || "");
+        editPicker.setValues(boundIds);
         editBox.hidden = true;
       });
 
@@ -449,7 +735,7 @@ export function setupDeviceAccessUi(messageFor) {
             body: JSON.stringify({
               id: item.id,
               label: editInput.value.trim(),
-              boundUserId: editSelect.getValue() || null,
+              boundUserIds: editPicker.getValues(),
             }),
           });
           if (!res.ok) throw new Error(await messageFor(res, "Не удалось обновить устройство."));
@@ -473,7 +759,7 @@ export function setupDeviceAccessUi(messageFor) {
       revokeBtn.addEventListener("click", async () => {
         const confirmed = await dgConfirmDialog({
           title: "Отозвать доступ устройства?",
-          text: `Устройство «${item.label || summarizeUa(item.userAgent)}» сразу потеряет доступ к сайту и увидит страницу 404.`,
+          text: `Устройство «${item.label || deviceModelText}» сразу потеряет доступ к сайту и увидит страницу 404.`,
           confirmLabel: "Отозвать доступ",
           cancelLabel: "Отмена",
           danger: true,
@@ -504,11 +790,12 @@ export function setupDeviceAccessUi(messageFor) {
   };
 
   const renderAll = (data) => {
+    cleanupPickers();
     snapshot = data;
     if (Array.isArray(data.users)) {
       knownUsers = data.users;
-      const prevVal = inviteUserSelect.getValue();
-      inviteUserSelect.setOptions(userSelectOptions(), prevVal);
+      const prevVals = inviteUsersPicker.getValues();
+      inviteUsersPicker.setUsers(knownUsers, prevVals);
     }
     applySummary({
       enabled: data.config?.enabled,
@@ -570,7 +857,7 @@ export function setupDeviceAccessUi(messageFor) {
     if (masterCreatedBox) masterCreatedBox.hidden = true;
     if (!dialog.open) dialog.showModal();
     startPolling();
-    void loadSnapshot();
+    void reportClientDeviceHintOnce().then(() => loadSnapshot());
   });
 
   refreshBtn?.addEventListener("click", () => {
@@ -584,6 +871,7 @@ export function setupDeviceAccessUi(messageFor) {
 
   dialog.addEventListener("close", () => {
     stopPolling();
+    cleanupPickers();
   });
 
   dialog.addEventListener("keydown", (ev) => {
@@ -612,7 +900,9 @@ export function setupDeviceAccessUi(messageFor) {
       });
       if (!res.ok) throw new Error(await messageFor(res, "Не удалось изменить режим защиты."));
       const data = await res.json();
+      await reportClientDeviceHintOnce();
       renderAll({ ...data, users: knownUsers });
+      void loadSnapshot({ silent: true });
       setFeedback(
         data.config?.enabled
           ? "Скрытый режим включён. Ваше устройство добавлено в доверенные, для посторонних сайт отдаёт 404."
@@ -694,7 +984,7 @@ export function setupDeviceAccessUi(messageFor) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           label: inviteLabelInput?.value.trim() || "",
-          boundUserId: inviteUserSelect.getValue() || null,
+          boundUserIds: inviteUsersPicker.getValues(),
           ttlMinutes: Number(inviteTtlSelect.getValue() || 60),
         }),
       });

@@ -15,6 +15,7 @@ export const contentSecurityPolicy = [
 ].join("; ");
 
 export const securityHeaders = {
+  "Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version",
   "Content-Security-Policy": contentSecurityPolicy,
   "Permissions-Policy": "camera=(self), microphone=(), geolocation=(), payment=()",
   "Referrer-Policy": "no-referrer",

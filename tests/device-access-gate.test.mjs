@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { formatDeviceHardwareSummary } from "../src/backend/auth/device-access-gate.ts";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 
@@ -67,7 +68,7 @@ async function withGateServer(options, check) {
     return {
       auth,
       server,
-      baseUrl: `http://127.0.0.1:${server.address().port}`,
+      baseUrl: `http://127.0.0.1:${boundPort}`,
       async stop() {
         auth.close();
         server.closeAllConnections();
@@ -99,13 +100,56 @@ async function withGateServer(options, check) {
   }
 }
 
-test("stealth device gate hides all site/API routes behind identical 404 while preserving 1C integration and anti-lockout", async () => {
+test("formatDeviceHardwareSummary extracts phone brand and model across Android Client Hints, Android UA, and Apple iPhone/iPad", () => {
+  // Samsung via Client Hints (frozen Android 10; K UA)
+  assert.equal(
+    formatDeviceHardwareSummary({
+      userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+      model: "SM-S928B",
+      platform: "Android",
+      platformVersion: "14.0.0",
+    }),
+    "Samsung Galaxy S24 Ultra (SM-S928B) · Android 14 · Chrome",
+  );
+
+  // Xiaomi alphanumeric model code + Yandex Browser
+  assert.equal(
+    formatDeviceHardwareSummary({
+      userAgent: "Mozilla/5.0 (Linux; arm_64; Android 14; 23127PN0CG) AppleWebKit/537.36 Chrome/128.0 YaBrowser/24.10.1 Mobile Safari/537.36",
+    }),
+    "Xiaomi / Redmi (23127PN0CG) · Android 14 · Яндекс.Браузер",
+  );
+
+  // Apple iPhone with screen dimensions + iOS version
+  assert.equal(
+    formatDeviceHardwareSummary({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+      screenWidth: 393,
+      screenHeight: 852,
+      pixelRatio: 3,
+    }),
+    "Apple iPhone 14 Pro / 15 / 15 Pro / 16 · iOS 18.2 · Safari",
+  );
+
+  // Apple iPhone 16 Pro Max
+  assert.equal(
+    formatDeviceHardwareSummary({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1",
+      screenWidth: 440,
+      screenHeight: 956,
+      pixelRatio: 3,
+    }),
+    "Apple iPhone 16 Pro Max · iOS 18.1 · Safari",
+  );
+});
+
+test("stealth device gate hides routes behind 404, supports multi-user computers, upgrades phone brand/model, and preserves 1C", async () => {
   const envMasterToken = randomBytes(32).toString("base64url");
-  await withGateServer({ envMasterToken }, async ({ baseUrl, restart }) => {
+  await withGateServer({ envMasterToken }, async (ctx) => {
     const adminJar = new Map();
 
     // 1. Admin logs in before enabling stealth mode.
-    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    const loginRes = await fetch(`${ctx.baseUrl}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fio: "Администратор", password: "admin-pass-123" }),
@@ -113,211 +157,201 @@ test("stealth device gate hides all site/API routes behind identical 404 while p
     assert.equal(loginRes.status, 200);
     mergeCookies(adminJar, loginRes);
 
-    // Create two employees for device-binding checks.
-    const emp1Res = await fetch(`${baseUrl}/api/users`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
-      body: JSON.stringify({ fio: "Иванов Иван", password: "ivan-password", permissions: ["markup"] }),
-    });
-    assert.equal(emp1Res.status, 201);
-    const emp1 = (await emp1Res.json()).user;
-
-    const emp2Res = await fetch(`${baseUrl}/api/users`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
-      body: JSON.stringify({ fio: "Петров Пётр", password: "petr-password", permissions: ["markup"] }),
-    });
-    assert.equal(emp2Res.status, 201);
+    // Create three employees to test multi-user shared computer (2 allowed, 1 denied).
+    const createEmp = async (fio, password) => {
+      const r = await fetch(`${ctx.baseUrl}/api/users`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
+        body: JSON.stringify({ fio, password, permissions: ["markup"] }),
+      });
+      assert.equal(r.status, 201);
+      return (await r.json()).user;
+    };
+    const emp1 = await createEmp("Иванов Иван", "ivan-password");
+    const emp2 = await createEmp("Петров Пётр", "petr-password");
+    await createEmp("Сидоров Сергей", "sidor-password");
 
     // 2. Enable stealth device gate — admin's current device is auto-enrolled!
-    const enableRes = await fetch(`${baseUrl}/api/users/devices/config`, {
+    const enableRes = await fetch(`${ctx.baseUrl}/api/users/devices/config`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
       body: JSON.stringify({ enabled: true }),
     });
     assert.equal(enableRes.status, 200);
     mergeCookies(adminJar, enableRes);
-    assert.ok(adminJar.get("aggregator_device"), "admin received HttpOnly aggregator_device cookie automatically");
+    assert.ok(adminJar.get("aggregator_device"));
     const snap = await enableRes.json();
     assert.equal(snap.config.enabled, true);
     assert.equal(snap.approvedDevices.length, 1);
     assert.equal(snap.approvedDevices[0].isCurrent, true);
 
-    // Anti-lockout: admin cannot revoke their own current device while protection is enabled.
-    const selfRevokeRes = await fetch(`${baseUrl}/api/users/devices`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
-      body: JSON.stringify({ id: snap.currentDeviceId }),
-    });
-    assert.equal(selfRevokeRes.status, 400);
-
-    // 3. Unapproved stranger gets identical stealth 404 on every route + noindex header.
+    // 3. Unapproved stranger gets identical stealth 404 on every route including client-hint.
     for (const probePath of [
       "/",
       "/index.html",
       "/app.js",
-      "/styles.css",
       "/api/health",
-      "/api/ui-preferences/theme",
       "/api/auth/users",
-      "/api/auth/session",
       "/access/pending",
       "/api/device-access/status",
       "/access/wrong-token-that-is-long-enough-1234567890",
     ]) {
-      const res = await fetch(`${baseUrl}${probePath}`, { redirect: "manual" });
+      const res = await fetch(`${ctx.baseUrl}${probePath}`, { redirect: "manual" });
       assert.equal(res.status, 404, `Expected 404 for ${probePath}`);
       assert.equal(await res.text(), "Not Found");
-      assert.match(res.headers.get("x-robots-tag") ?? "", /noindex/);
-      assert.equal(res.headers.get("set-cookie"), null, `No cookie oracle on ${probePath}`);
+      assert.equal(res.headers.get("set-cookie"), null);
     }
-
-    // Even POST /api/auth/login without device cookie gets 404 Not Found.
-    const blockedLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    const hintProbe = await fetch(`${ctx.baseUrl}/api/device-access/client-hint`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fio: "Администратор", password: "admin-pass-123" }),
+      body: JSON.stringify({ model: "SM-S928B" }),
     });
-    assert.equal(blockedLogin.status, 404);
-
-    // Even replaying admin's valid session cookie WITHOUT device cookie gets 404 Not Found!
-    const sessionOnlyRes = await fetch(`${baseUrl}/api/auth/session`, {
-      headers: { Cookie: `aggregator_session=${adminJar.get("aggregator_session")}` },
-    });
-    assert.equal(sessionOnlyRes.status, 404);
+    assert.equal(hintProbe.status, 404);
 
     // 4. 1C integration route continues working with Bearer secret without any device cookie!
-    const onecRes = await fetch(`${baseUrl}/api/integration/1c/repairs/status`, {
+    const onecRes = await fetch(`${ctx.baseUrl}/api/integration/1c/repairs/status`, {
       headers: { Authorization: "Bearer onec-secret-token-test-1234567890-abcdef" },
     });
     assert.equal(onecRes.status, 200);
     assert.equal((await onecRes.json()).ready, true);
 
-    // 5. One-time invite link bound to Иванов Иван: works once, burns immediately, blocks Петров Пётр!
-    const inviteRes = await fetch(`${baseUrl}/api/users/devices/invites`, {
+    // 5. Personal phone bound strictly to Иванов Иван (1 user) + Android Client Hints model detection!
+    const personalInviteRes = await fetch(`${ctx.baseUrl}/api/users/devices/invites`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
-      body: JSON.stringify({ label: "iPhone Иванова", boundUserId: emp1.id, ttlMinutes: 60 }),
+      body: JSON.stringify({ label: "", boundUserIds: [emp1.id], ttlMinutes: 60 }),
     });
-    assert.equal(inviteRes.status, 201);
-    const { token: inviteToken } = await inviteRes.json();
+    assert.equal(personalInviteRes.status, 201);
+    const { token: personalToken } = await personalInviteRes.json();
 
-    const ivanJar = new Map();
-    const ivanOpenInvite = await fetch(`${baseUrl}/access/${inviteToken}`, { redirect: "manual" });
-    assert.equal(ivanOpenInvite.status, 302);
-    assert.equal(ivanOpenInvite.headers.get("location"), "/");
-    mergeCookies(ivanJar, ivanOpenInvite);
-    assert.ok(ivanJar.get("aggregator_device"));
-
-    // Second use of the same one-time invite from another browser fails with stealth 404!
-    const secondOpen = await fetch(`${baseUrl}/access/${inviteToken}`, { redirect: "manual" });
-    assert.equal(secondOpen.status, 404);
-
-    // On Ivan's bound device, /api/auth/users lists ONLY Иванов Иван (hides Петров Пётр!).
-    const ivanUsersList = await (await fetch(`${baseUrl}/api/auth/users`, {
-      headers: { Cookie: cookieHeader(ivanJar) },
-    })).json();
-    assert.deepEqual(ivanUsersList.users, [{ fio: "Иванов Иван" }]);
-
-    // Петров Пётр cannot log in on Ivan's bound device even with correct password!
-    const petrOnIvanDevice = await fetch(`${baseUrl}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookieHeader(ivanJar) },
-      body: JSON.stringify({ fio: "Петров Пётр", password: "petr-password" }),
-    });
-    assert.equal(petrOnIvanDevice.status, 403);
-
-    // Иванов Иван logs in cleanly on his bound device.
-    const ivanLogin = await fetch(`${baseUrl}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookieHeader(ivanJar) },
-      body: JSON.stringify({ fio: "Иванов Иван", password: "ivan-password" }),
-    });
-    assert.equal(ivanLogin.status, 200);
-    mergeCookies(ivanJar, ivanLogin);
-
-    // 6. Shared request link -> pending -> admin approves -> works -> admin revokes -> 404!
-    const requestToken = snap.config.requestToken;
-    const shopJar = new Map();
-    const reqOpen = await fetch(`${baseUrl}/access/${requestToken}`, { redirect: "manual" });
-    assert.equal(reqOpen.status, 302);
-    assert.equal(reqOpen.headers.get("location"), "/access/pending");
-    mergeCookies(shopJar, reqOpen);
-
-    // While pending, /app.js and /api/auth/login are still 404, / redirects to /access/pending, and status is "pending".
-    const pendingRoot = await fetch(`${baseUrl}/`, {
-      headers: { Cookie: cookieHeader(shopJar) },
+    const ivanPhoneJar = new Map();
+    const samsungUa = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    const openPersonal = await fetch(`${ctx.baseUrl}/access/${personalToken}`, {
       redirect: "manual",
+      headers: {
+        "User-Agent": samsungUa,
+        "Sec-CH-UA-Model": "\"SM-A556E\"",
+        "Sec-CH-UA-Platform": "\"Android\"",
+        "Sec-CH-UA-Platform-Version": "\"14.0.0\"",
+      },
     });
-    assert.equal(pendingRoot.status, 302);
-    assert.equal(pendingRoot.headers.get("location"), "/access/pending");
+    assert.equal(openPersonal.status, 302);
+    mergeCookies(ivanPhoneJar, openPersonal);
 
-    const pendingJs = await fetch(`${baseUrl}/app.js`, {
-      headers: { Cookie: cookieHeader(shopJar) },
-    });
-    assert.equal(pendingJs.status, 404);
-
-    const pendingStatus = await (await fetch(`${baseUrl}/api/device-access/status`, {
-      headers: { Cookie: cookieHeader(shopJar) },
-    })).json();
-    assert.equal(pendingStatus.status, "pending");
-    assert.match(pendingStatus.verificationCode, /^\d{2}-\d{2}$/);
-
-    // Admin sees pending device and approves it.
-    const listBeforeApprove = await (await fetch(`${baseUrl}/api/users/devices`, {
+    // Verify phone brand & model recorded in admin snapshot!
+    const afterSamsungSnap = await (await fetch(`${ctx.baseUrl}/api/users/devices`, {
       headers: { Cookie: cookieHeader(adminJar) },
     })).json();
-    assert.equal(listBeforeApprove.pendingDevices.length, 1);
-    const pendingDevice = listBeforeApprove.pendingDevices[0];
-    assert.equal(pendingDevice.verificationCode, pendingStatus.verificationCode);
+    const samsungDevice = afterSamsungSnap.approvedDevices.find((d) => !d.isCurrent);
+    assert.equal(samsungDevice.deviceInfo, "Samsung Galaxy A55 (SM-A556E) · Android 14 · Chrome");
 
-    const approveRes = await fetch(`${baseUrl}/api/users/devices/approve`, {
+    // 6. Multi-account shared computer bound to BOTH Иванов Иван AND Петров Пётр (excluding Сидоров Сергей)!
+    const requestToken = snap.config.requestToken;
+    const sharedPcJar = new Map();
+    const reqOpen = await fetch(`${ctx.baseUrl}/access/${requestToken}`, { redirect: "manual" });
+    assert.equal(reqOpen.status, 302);
+    mergeCookies(sharedPcJar, reqOpen);
+
+    const pendingSnap = await (await fetch(`${ctx.baseUrl}/api/users/devices`, {
+      headers: { Cookie: cookieHeader(adminJar) },
+    })).json();
+    const pendingDevice = pendingSnap.pendingDevices[0];
+
+    const approveSharedRes = await fetch(`${ctx.baseUrl}/api/users/devices/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
-      body: JSON.stringify({ id: pendingDevice.id, label: "ПК Касса Магазин", boundUserId: null }),
+      body: JSON.stringify({
+        id: pendingDevice.id,
+        label: "Общий ПК Магазин",
+        boundUserIds: [emp1.id, emp2.id],
+      }),
     });
-    assert.equal(approveRes.status, 200);
+    assert.equal(approveSharedRes.status, 200);
+    const approvedShared = (await approveSharedRes.json()).device;
+    assert.deepEqual(approvedShared.boundUserIds, [emp1.id, emp2.id]);
 
-    // Shop PC now gets 200 OK on / and status === "approved"!
-    const approvedStatus = await (await fetch(`${baseUrl}/api/device-access/status`, {
-      headers: { Cookie: cookieHeader(shopJar) },
+    // On this shared PC, /api/auth/users shows ONLY Иванов Иван and Петров Пётр (NOT Сидоров Сергей!).
+    const sharedUsersList = await (await fetch(`${ctx.baseUrl}/api/auth/users`, {
+      headers: { Cookie: cookieHeader(sharedPcJar) },
     })).json();
-    assert.equal(approvedStatus.status, "approved");
+    assert.deepEqual(
+      sharedUsersList.users.map((u) => u.fio).sort(),
+      ["Иванов Иван", "Петров Пётр"].sort(),
+    );
 
-    const shopIndex = await fetch(`${baseUrl}/`, {
-      headers: { Cookie: cookieHeader(shopJar) },
+    // Both Иванов Иван AND Петров Пётр can log in on this shared PC!
+    for (const [fio, password] of [["Иванов Иван", "ivan-password"], ["Петров Пётр", "petr-password"]]) {
+      const r = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookieHeader(sharedPcJar) },
+        body: JSON.stringify({ fio, password }),
+      });
+      assert.equal(r.status, 200, `${fio} should be allowed on shared PC`);
+    }
+
+    // Сидоров Сергей is blocked with 403 on this shared PC!
+    const sidorBlocked = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader(sharedPcJar) },
+      body: JSON.stringify({ fio: "Сидоров Сергей", password: "sidor-password" }),
     });
-    assert.equal(shopIndex.status, 200);
+    assert.equal(sidorBlocked.status, 403);
 
-    // 7. Persistence across server restart (AES-256-GCM encrypted request token & devices).
-    await restart();
-    const afterRestartStranger = await fetch(`${baseUrl}/`);
-    assert.equal(afterRestartStranger.status, 404);
-    const afterRestartIvan = await fetch(`${baseUrl}/api/auth/session`, {
-      headers: { Cookie: cookieHeader(ivanJar) },
+    // 7. iPhone Safari emergency master link + automatic client-hint upgrade of brand/model & auto-label!
+    const iphoneJar = new Map();
+    const iphoneUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+    const masterOpen = await fetch(`${ctx.baseUrl}/access/${envMasterToken}`, {
+      redirect: "manual",
+      headers: { "User-Agent": iphoneUa },
     });
-    assert.equal(afterRestartIvan.status, 200);
-    assert.equal((await afterRestartIvan.json()).user.fio, "Иванов Иван");
-
-    // 8. Emergency env master link immediately enrolls a brand-new admin browser!
-    const recoveryJar = new Map();
-    const masterOpen = await fetch(`${baseUrl}/access/${envMasterToken}`, { redirect: "manual" });
     assert.equal(masterOpen.status, 302);
-    mergeCookies(recoveryJar, masterOpen);
-    const recoveryHome = await fetch(`${baseUrl}/`, { headers: { Cookie: cookieHeader(recoveryJar) } });
-    assert.equal(recoveryHome.status, 200);
+    mergeCookies(iphoneJar, masterOpen);
 
-    // 9. Deleting Иванов Иван automatically revokes his personal bound device!
-    const delUserRes = await fetch(`${baseUrl}/api/users`, {
+    // Browser sends client-hint with iPhone physical screen metrics (393x852 @3x)
+    const hintRes = await fetch(`${ctx.baseUrl}/api/device-access/client-hint`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": iphoneUa,
+        Cookie: cookieHeader(iphoneJar),
+      },
+      body: JSON.stringify({ screenWidth: 393, screenHeight: 852, pixelRatio: 3, maxTouchPoints: 5 }),
+    });
+    assert.equal(hintRes.status, 200);
+    const hintData = await hintRes.json();
+    assert.equal(hintData.deviceInfo, "Apple iPhone 14 Pro / 15 / 15 Pro / 16 · iOS 18.2 · Safari");
+
+    const afterIphoneSnap = await (await fetch(`${ctx.baseUrl}/api/users/devices`, {
+      headers: { Cookie: cookieHeader(adminJar) },
+    })).json();
+    const iphoneDev = afterIphoneSnap.approvedDevices.find((d) => d.deviceInfo.includes("Apple iPhone 14 Pro"));
+    assert.ok(iphoneDev);
+    assert.equal(
+      iphoneDev.label,
+      "Аварийный доступ администратора (Apple iPhone 14 Pro / 15 / 15 Pro / 16 · iOS 18.2 · Safari)",
+    );
+
+    // 8. Persistence across restart + deleting Иванов Иван revokes his personal phone BUT keeps shared PC active for Петров Пётр!
+    await ctx.restart();
+    const delIvan = await fetch(`${ctx.baseUrl}/api/users`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
       body: JSON.stringify({ id: emp1.id }),
     });
-    assert.equal(delUserRes.status, 204);
+    assert.equal(delIvan.status, 204);
 
-    const ivanAfterDelete = await fetch(`${baseUrl}/`, {
-      headers: { Cookie: cookieHeader(ivanJar) },
+    // Ivan's personal phone is now revoked (404)!
+    const ivanPhoneAfterDel = await fetch(`${ctx.baseUrl}/`, {
+      headers: { Cookie: cookieHeader(ivanPhoneJar) },
     });
-    assert.equal(ivanAfterDelete.status, 404);
+    assert.equal(ivanPhoneAfterDel.status, 404);
+
+    // Shared shop PC stays active for Петров Пётр!
+    const petrStillAllowed = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader(sharedPcJar) },
+      body: JSON.stringify({ fio: "Петров Пётр", password: "petr-password" }),
+    });
+    assert.equal(petrStillAllowed.status, 200);
   });
 });

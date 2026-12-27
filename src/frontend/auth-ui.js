@@ -1,6 +1,6 @@
 import { setupUserListOrder } from "./user-list-order.js";
 import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-8";
-import { setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-1";
+import { reportClientDeviceHintOnce, setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-2";
 import { getPricingAccess } from "./pricing-access.js";
 
 const authScreen = document.querySelector("#auth-screen");
@@ -69,6 +69,7 @@ const messageFor = async (response, fallback) => {
 
 const positionsUi = setupUserPositions(messageFor);
 const deviceAccessUi = setupDeviceAccessUi(messageFor);
+void reportClientDeviceHintOnce();
 
 const accessLabel = (user) => user.isAdmin ? "Администратор" : user.permissions.map((permission) => ({
   markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи / РМК (Касса)", customers: "Покупатели", personnel: "Персонал",
