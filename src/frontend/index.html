@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=auth-2fa-history-6" />
+    <link rel="stylesheet" href="/styles.css?v=auth-device-gate-1" />
     <link rel="stylesheet" href="/product-card.css?v=pcard-redesign-4" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-82" />
@@ -2012,6 +2012,7 @@
               <div class="users-settings__actions">
                 <button class="btn btn-primary users-settings__create" id="user-create-open" type="button" aria-haspopup="dialog" aria-controls="user-create-dialog">Создать пользователя</button>
                 <button class="btn btn-light" id="user-positions-open" type="button" aria-haspopup="dialog" aria-controls="user-positions-dialog">Должности</button>
+                <button class="btn btn-light user-devices-open-btn" id="user-devices-open" type="button" aria-haspopup="dialog" aria-controls="user-devices-dialog"><span>Доступ и устройства</span><span class="user-devices-pending-badge" id="user-devices-pending-badge" hidden></span></button>
                 <button class="btn btn-light" id="users-auth-history-all" type="button" aria-haspopup="dialog" aria-controls="user-auth-history-dialog">Журнал входов</button>
               </div>
             </div>
@@ -2680,6 +2681,123 @@
       </footer>
     </dialog>
 
+    <dialog class="user-create-dialog user-devices-dialog" id="user-devices-dialog" aria-labelledby="user-devices-title">
+      <header class="user-create-dialog__header user-devices-dialog__header">
+        <div>
+          <h2 id="user-devices-title">Доступ и устройства</h2>
+          <p class="settings-drawer__hint user-devices-dialog__subtitle">Скрытие сайта от посторонних (404), секретные ссылки подключения и подтверждение устройств</p>
+        </div>
+        <div class="user-auth-history-dialog__head-actions">
+          <button class="btn btn-light" type="button" id="user-devices-refresh">Обновить</button>
+          <button class="btn btn-light settings-close" type="button" data-user-devices-close aria-label="Закрыть управление устройствами">×</button>
+        </div>
+      </header>
+
+      <p class="auth-feedback" id="user-devices-feedback" role="status" aria-live="polite"></p>
+
+      <div class="user-devices-dialog__body">
+        <section class="device-section device-gate-banner" id="user-devices-gate-card">
+          <div class="device-gate-banner__info">
+            <div class="device-gate-banner__head">
+              <span class="device-gate-pill device-gate-pill--off" id="user-devices-gate-badge">Проверка…</span>
+            </div>
+            <p class="settings-drawer__hint" id="user-devices-gate-desc"></p>
+          </div>
+          <div class="device-gate-banner__action">
+            <button class="btn btn-primary" type="button" id="user-devices-gate-toggle">Включить скрытый режим</button>
+          </div>
+        </section>
+
+        <section class="device-section device-section--pending" id="user-devices-pending-section" hidden>
+          <div class="device-section__head">
+            <h3>Ожидают вашего подтверждения <span class="device-count-pill device-count-pill--warn" id="user-devices-pending-count">0</span></h3>
+            <p class="settings-drawer__hint">Сверьте 4-значный код с экраном сотрудника и нажмите «Подтвердить».</p>
+          </div>
+          <div class="device-cards-list" id="user-devices-pending-list"></div>
+        </section>
+
+        <div class="device-connect-grid">
+          <section class="device-section">
+            <div class="device-section__head">
+              <h3>Одноразовая ссылка для устройства</h3>
+              <p class="settings-drawer__hint">Активирует ровно одно устройство при первом открытии и сразу сгорает.</p>
+            </div>
+            <form class="device-invite-form" id="user-devices-invite-form">
+              <label class="dg-field">
+                <span class="dg-field__label">Название устройства</span>
+                <input class="dg-input" id="user-devices-invite-label" type="text" maxlength="120" autocomplete="off" placeholder="Например: ПК Касса или iPhone Алексея">
+              </label>
+              <div class="device-invite-form__row">
+                <div class="dg-field">
+                  <span class="dg-field__label">Кто может входить</span>
+                  <div id="user-devices-invite-user-host"></div>
+                </div>
+                <div class="dg-field">
+                  <span class="dg-field__label">Срок действия</span>
+                  <div id="user-devices-invite-ttl-host"></div>
+                </div>
+              </div>
+              <button class="btn btn-primary" type="submit" id="user-devices-invite-submit">Создать одноразовую ссылку</button>
+            </form>
+            <div class="device-secret-box" id="user-devices-invite-created" hidden>
+              <span class="dg-field__label">Готовая одноразовая ссылка (сгорит после 1 открытия)</span>
+              <div class="device-secret-box__row">
+                <input class="dg-input" id="user-devices-invite-url" type="text" readonly autocomplete="off" spellcheck="false">
+                <button class="btn btn-light" type="button" id="user-devices-invite-copy">Копировать</button>
+              </div>
+            </div>
+            <div class="device-invites-active" id="user-devices-invites-wrap" hidden>
+              <span class="dg-field__label">Активные неиспользованные ссылки</span>
+              <div class="device-invites-list" id="user-devices-invites-list"></div>
+            </div>
+          </section>
+
+          <section class="device-section">
+            <div class="device-section__head">
+              <h3>Ссылка для подачи заявки</h3>
+              <p class="settings-drawer__hint">По этой ссылке новое устройство показывает код сверки и ждёт вашего нажатия «Подтвердить».</p>
+            </div>
+            <label class="device-toggle-check">
+              <input type="checkbox" id="user-devices-request-enabled" checked>
+              <span>Разрешить подачу заявок по этой ссылке</span>
+            </label>
+            <div class="device-secret-box">
+              <div class="device-secret-box__row">
+                <input class="dg-input" id="user-devices-request-url" type="text" readonly autocomplete="off" spellcheck="false">
+                <button class="btn btn-light" type="button" id="user-devices-request-copy">Копировать</button>
+              </div>
+              <div class="device-secret-box__actions">
+                <button class="btn btn-light" type="button" id="user-devices-request-rotate">Сменить ссылку</button>
+              </div>
+            </div>
+
+            <div class="device-master-block">
+              <div class="device-section__head">
+                <h4>Аварийная мастер-ссылка администратора</h4>
+                <p class="settings-drawer__hint" id="user-devices-master-status"></p>
+              </div>
+              <button class="btn btn-light" type="button" id="user-devices-master-generate">Выпустить аварийную мастер-ссылку</button>
+              <div class="device-secret-box" id="user-devices-master-created" hidden>
+                <span class="dg-field__label">Сохраните в менеджере паролей (показывается один раз)</span>
+                <div class="device-secret-box__row">
+                  <input class="dg-input" id="user-devices-master-url" type="text" readonly autocomplete="off" spellcheck="false">
+                  <button class="btn btn-light" type="button" id="user-devices-master-copy">Копировать</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section class="device-section">
+          <div class="device-section__head">
+            <h3>Подтверждённые устройства <span class="device-count-pill" id="user-devices-approved-count">0</span></h3>
+            <p class="settings-drawer__hint">Только с этих браузеров и телефонов открывается сайт при включённом скрытом режиме.</p>
+          </div>
+          <div class="device-cards-list" id="user-devices-approved-list"></div>
+        </section>
+      </div>
+    </dialog>
+
     <dialog class="user-create-dialog user-positions-dialog" id="user-positions-dialog" aria-labelledby="user-positions-title">
       <header class="user-positions-dialog__header">
         <div class="user-positions-dialog__heading">
@@ -3341,7 +3459,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=auth-rmk-shift-3"></script>
+    <script type="module" src="/auth-ui.js?v=auth-device-gate-1"></script>
     <dialog class="autopiter-return-dialog" id="autopiter-return-dialog" aria-labelledby="autopiter-return-dialog-title">
       <div class="autopiter-return-dialog__header">
         <div>

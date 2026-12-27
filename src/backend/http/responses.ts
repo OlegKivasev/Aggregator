@@ -20,7 +20,37 @@ export const securityHeaders = {
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
+  "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
 };
+
+const stealthNotFoundBody = Buffer.from("Not Found", "utf8");
+
+export function appendSetCookie(response: ServerResponse, cookieValue: string): void {
+  const existing = response.getHeader("Set-Cookie");
+  if (existing === undefined) {
+    response.setHeader("Set-Cookie", cookieValue);
+  } else if (Array.isArray(existing)) {
+    response.setHeader("Set-Cookie", [...existing.map(String), cookieValue]);
+  } else {
+    response.setHeader("Set-Cookie", [String(existing), cookieValue]);
+  }
+}
+
+export function serveStealthNotFound(response: ServerResponse, headOnly = false): void {
+  const headers: Record<string, string> = {
+    "Cache-Control": "no-store",
+    "Content-Type": "text/plain; charset=utf-8",
+    "Content-Length": String(stealthNotFoundBody.length),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
+  };
+  if (process.env.NODE_ENV === "production") {
+    headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+  }
+  response.writeHead(404, headers);
+  response.end(headOnly ? undefined : stealthNotFoundBody);
+}
 
 export function responseSecurityHeaders(): Record<string, string> {
   return process.env.NODE_ENV === "production"

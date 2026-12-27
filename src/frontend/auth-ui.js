@@ -1,5 +1,6 @@
 import { setupUserListOrder } from "./user-list-order.js";
 import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-8";
+import { setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-1";
 import { getPricingAccess } from "./pricing-access.js";
 
 const authScreen = document.querySelector("#auth-screen");
@@ -67,6 +68,7 @@ const messageFor = async (response, fallback) => {
 };
 
 const positionsUi = setupUserPositions(messageFor);
+const deviceAccessUi = setupDeviceAccessUi(messageFor);
 
 const accessLabel = (user) => user.isAdmin ? "Администратор" : user.permissions.map((permission) => ({
   markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи / РМК (Касса)", customers: "Покупатели", personnel: "Персонал",
@@ -117,6 +119,16 @@ const AUTH_EVENT_META = {
   totp_disabled: { label: "Отключён Google Authenticator", badge: "2FA выкл", tone: "warn", itemClass: "auth-history-item--security" },
   auto_logout_schedule_updated: { label: "Изменено расписание автовыхода", badge: "Расписание", tone: "info", itemClass: "auth-history-item--security" },
   ip_restrictions_updated: { label: "Изменены ограничения по IP", badge: "IP-доступ", tone: "info", itemClass: "auth-history-item--security" },
+  device_gate_toggled: { label: "Изменён скрытый режим устройств", badge: "Шлюз", tone: "info", itemClass: "auth-history-item--security" },
+  device_pending_requested: { label: "Запрос доступа нового устройства", badge: "Заявка", tone: "warn", itemClass: "auth-history-item--security" },
+  device_approved: { label: "Подтверждено устройство", badge: "Устройство", tone: "ok", itemClass: "auth-history-item--security" },
+  device_rejected: { label: "Отклонён запрос устройства", badge: "Отклонено", tone: "fail", itemClass: "auth-history-item--failure" },
+  device_revoked: { label: "Отозван доступ устройства", badge: "Отзыв", tone: "warn", itemClass: "auth-history-item--security" },
+  device_invite_created: { label: "Создана одноразовая ссылка", badge: "Инвайт", tone: "info", itemClass: "auth-history-item--security" },
+  device_invite_used: { label: "Вход по одноразовой ссылке", badge: "Инвайт", tone: "ok", itemClass: "auth-history-item--security" },
+  device_master_enrolled: { label: "Вход по аварийной мастер-ссылке", badge: "Мастер-ключ", tone: "info", itemClass: "auth-history-item--security" },
+  device_link_rotated: { label: "Обновлена секретная ссылка доступа", badge: "Ротация", tone: "info", itemClass: "auth-history-item--security" },
+  device_user_mismatch: { label: "Попытка входа с чужого устройства", badge: "Чужое устр.", tone: "fail", itemClass: "auth-history-item--failure" },
 };
 
 const PERMISSION_LABELS = {
@@ -224,7 +236,7 @@ const sendPresencePing = () => {
   lastPresencePingAt = now;
   fetch("/api/auth/ping", { method: "POST", cache: "no-store" })
     .then(async (response) => {
-      if (response.status === 401 && window.aggregatorAuthState?.user?.fio) {
+      if ((response.status === 401 || response.status === 404) && window.aggregatorAuthState?.user?.fio) {
         stopPresenceHeartbeat();
         purgeCrossAccountBrowserState({ suppressPagehideSave: true });
         window.location.reload();
@@ -1048,6 +1060,9 @@ const loadUsers = async ({ presenceOnly = false } = {}) => {
   if (!Array.isArray(payload?.users)) throw new Error("Некорректный список пользователей.");
   if (typeof payload.currentRequestIp === "string") {
     currentAdminRequestIp = payload.currentRequestIp;
+  }
+  if (payload.deviceGateSummary) {
+    deviceAccessUi.applySummary(payload.deviceGateSummary);
   }
   lastUsersPresenceRefreshAt = Date.now();
   if (presenceOnly && userPresenceBindings.size === payload.users.length

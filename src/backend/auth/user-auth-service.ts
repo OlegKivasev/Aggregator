@@ -5,7 +5,8 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readJsonBody, RequestBodyError } from "../http/request-body.ts";
-import { serveJson } from "../http/responses.ts";
+import { appendSetCookie, serveJson } from "../http/responses.ts";
+import { DeviceAccessGate } from "./device-access-gate.ts";
 import {
   buildOtpAuthUri,
   decodeBase32,
@@ -68,7 +69,17 @@ export type AuthEventType =
   | "totp_reset"
   | "totp_disabled"
   | "auto_logout_schedule_updated"
-  | "ip_restrictions_updated";
+  | "ip_restrictions_updated"
+  | "device_gate_toggled"
+  | "device_pending_requested"
+  | "device_approved"
+  | "device_rejected"
+  | "device_revoked"
+  | "device_invite_created"
+  | "device_invite_used"
+  | "device_master_enrolled"
+  | "device_link_rotated"
+  | "device_user_mismatch";
 
 export interface AutoLogoutEvent {
   userId: string;
@@ -395,12 +406,12 @@ function cookieValues(request: IncomingMessage): string[] {
 
 function setSessionCookie(response: ServerResponse, token: string): void {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  response.setHeader("Set-Cookie", `${sessionCookie}=${token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${sessionLifetimeMs / 1000}`);
+  appendSetCookie(response, `${sessionCookie}=${token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${sessionLifetimeMs / 1000}`);
 }
 
 function clearSessionCookie(response: ServerResponse): void {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  response.setHeader("Set-Cookie", `${sessionCookie}=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`);
+  appendSetCookie(response, `${sessionCookie}=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`);
 }
 
 function sessionTokenHash(token: string): string {
@@ -559,6 +570,7 @@ function canUseRmkInSession(sessionUser: AuthenticatedUser): boolean {
 
 export class UserAuthService {
   readonly enabled: boolean;
+  readonly deviceGate: DeviceAccessGate;
   private readonly database: DatabaseSync;
   private readonly encryptionKey: Buffer | null;
   private readonly positions: UserPositionStore;
@@ -778,6 +790,12 @@ export class UserAuthService {
     this.insertAuthEventStatement = this.database.prepare(
       "INSERT INTO aggregator_auth_events (user_id, fio, event_type, success, ip, user_agent, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    this.deviceGate = new DeviceAccessGate({
+      database: this.database,
+      encryptionKey: this.encryptionKey,
+      now: this.now,
+      recordEvent: (event) => this.recordAuthEvent(event),
+    });
     this.deleteExpiredSessionsStatement.run(this.now());
     const hasExistingUsers = Boolean(this.database.prepare("SELECT 1 FROM aggregator_users LIMIT 1").get());
     // Fail closed: once any user exists in SQLite, authentication and 2FA remain active even if AGGREGATOR_ADMIN_PASSWORD is removed.
@@ -1012,6 +1030,8 @@ export class UserAuthService {
     response?: ServerResponse,
   ): { user: AuthenticatedUser; token: string; tokenHash: string } | null {
     if (!this.enabled) return null;
+    const trustedDevice = this.deviceGate.getApprovedDevice(request, response);
+    if (this.deviceGate.isEnabled && !trustedDevice) return null;
     const tokens = cookieValues(request);
     if (tokens.length === 0) return null;
     const now = this.now();
@@ -1029,6 +1049,9 @@ export class UserAuthService {
         continue;
       }
       const user = storedUser(row);
+      if (this.deviceGate.isEnabled && trustedDevice?.boundUserId && trustedDevice.boundUserId !== user.id) {
+        return null;
+      }
       // Verify session matches the user's current password hash and, when 2FA is active, the current 2FA secret hash.
       if (typeof session.password_hash === "string" && session.password_hash !== user.passwordHash) {
         this.deleteSessionStatement.run(tokenHash);
@@ -1057,6 +1080,8 @@ export class UserAuthService {
           continue;
         }
       }
+      const reqIp = clientIp(request);
+      this.deviceGate.recordAuthenticatedUser(trustedDevice, user.id, user.fio, reqIp, now);
       if (response) {
         this.recordUserActivity(session.user_id, now);
         if (!response.headersSent && session.expires_at <= now + sessionLifetimeMs - sessionRenewIntervalMs) {
@@ -1064,13 +1089,20 @@ export class UserAuthService {
           setSessionCookie(response, token);
         }
       }
-      const sessionUser = publicSessionUser(user, clientIp(request));
+      const sessionUser = publicSessionUser(user, reqIp);
       if (canUseRmkInSession(sessionUser)) {
         this.rmkActiveUsers.add(user.id);
       }
       return { user: sessionUser, token, tokenHash };
     }
     return null;
+  }
+
+  enforceDeviceAccess(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
+    if (this.deviceGate.servePublicEndpoint(request, response, url)) {
+      return true;
+    }
+    return !this.deviceGate.enforceRequest(request, response, url);
   }
 
   currentUser(request: IncomingMessage, response?: ServerResponse): AuthenticatedUser | null {
@@ -1269,18 +1301,26 @@ export class UserAuthService {
       user.passwordHash,
       user.totpEnabled ? totpSecretHash : null,
     );
+    const reqIp = clientIp(request);
+    this.deviceGate.recordAuthenticatedUser(this.deviceGate.getApprovedDevice(request), user.id, user.fio, reqIp, issuedAt);
     this.recordUserActivity(user.id, issuedAt, true);
     this.recordAuthEvent({
       userId: user.id,
       fio: user.fio,
       eventType: "login_success",
       success: true,
-      ip: clientIp(request),
+      ip: reqIp,
       userAgent: requestUserAgent(request),
       details,
       now: issuedAt,
     });
     setSessionCookie(response, token);
+  }
+
+  private findBasicUserById(userId: string): { id: string; fio: string } | null {
+    const row = this.findByIdStatement.get(userId) as Record<string, unknown> | undefined;
+    if (!row || typeof row.id !== "string" || typeof row.fio !== "string") return null;
+    return { id: row.id, fio: row.fio };
   }
 
   async serve(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
@@ -1289,7 +1329,13 @@ export class UserAuthService {
       response.setHeader("Cache-Control", "no-store");
     }
     if (url.pathname === "/api/auth/users" && request.method === "GET") {
-      serveJson(response, 200, { users: this.listUsers().filter((user) => !user.isAdmin).map(({ fio }) => ({ fio })) });
+      const boundUserId = this.deviceGate.isEnabled
+        ? (this.deviceGate.getApprovedDevice(request)?.boundUserId ?? null)
+        : null;
+      const users = this.listUsers()
+        .filter((user) => !user.isAdmin && (!boundUserId || user.id === boundUserId))
+        .map(({ fio }) => ({ fio }));
+      serveJson(response, 200, { users });
       return true;
     }
     if (url.pathname === "/api/auth/session" && request.method === "GET") {
@@ -1385,6 +1431,22 @@ export class UserAuthService {
             now: failAt,
           });
           serveJson(response, 401, { message: "Неверные ФИО или пароль." });
+          return true;
+        }
+        const loginDevice = this.deviceGate.isEnabled ? this.deviceGate.getApprovedDevice(request) : null;
+        if (this.deviceGate.isEnabled && (!loginDevice || (loginDevice.boundUserId !== null && loginDevice.boundUserId !== user.id))) {
+          const deniedNow = this.now();
+          this.recordAuthEvent({
+            userId: user.id,
+            fio: user.fio,
+            eventType: "device_user_mismatch",
+            success: false,
+            ip,
+            userAgent,
+            details: "Отказ во входе: устройство привязано к другому сотруднику",
+            now: deniedNow,
+          });
+          serveJson(response, 403, { message: "С этого устройства разрешён вход только привязанному сотруднику." });
           return true;
         }
         if (user.totpEnabled) {
@@ -1545,6 +1607,22 @@ export class UserAuthService {
         ) {
           this.totpChallenges.delete(challengeToken);
           serveJson(response, 401, { message: "Сессия подтверждения недействительна. Введите пароль заново.", challengeExpired: true });
+          return true;
+        }
+        const totpDevice = this.deviceGate.isEnabled ? this.deviceGate.getApprovedDevice(request) : null;
+        if (this.deviceGate.isEnabled && (!totpDevice || (totpDevice.boundUserId !== null && totpDevice.boundUserId !== user.id))) {
+          this.totpChallenges.delete(challengeToken);
+          this.recordAuthEvent({
+            userId: user.id,
+            fio: user.fio,
+            eventType: "device_user_mismatch",
+            success: false,
+            ip,
+            userAgent,
+            details: "Отказ в подтверждении 2FA: устройство привязано к другому сотруднику",
+            now,
+          });
+          serveJson(response, 403, { message: "С этого устройства разрешён вход только привязанному сотруднику.", challengeExpired: true });
           return true;
         }
         const check = verifyTotpCode(activeTotpSecret, code, now, {
@@ -1754,6 +1832,82 @@ export class UserAuthService {
       serveJson(response, 200, this.getAuthHistory({ userId, category, limit, offset }));
       return true;
     }
+    if (url.pathname === "/api/users/devices" || url.pathname.startsWith("/api/users/devices/")) {
+      const admin = this.requireAdmin(request, response);
+      if (!admin) return true;
+      const validateBoundUser = (id: string) => this.findBasicUserById(id);
+      try {
+        if (url.pathname === "/api/users/devices" && request.method === "GET") {
+          serveJson(response, 200, {
+            ...this.deviceGate.getAdminSnapshot(request),
+            users: this.listUsers(false).map((u) => ({ id: u.id, fio: u.fio, isAdmin: u.isAdmin })),
+          });
+        } else if (url.pathname === "/api/users/devices/config" && request.method === "PATCH") {
+          const snapshot = this.deviceGate.updateConfig({
+            payload: await readRequiredJsonBody(request, 16 * 1024),
+            adminId: admin.id,
+            adminFio: admin.fio,
+            request,
+            response,
+          });
+          serveJson(response, 200, snapshot);
+        } else if (url.pathname === "/api/users/devices/request-link/rotate" && request.method === "POST") {
+          await readRequiredJsonBody(request, 4 * 1024);
+          serveJson(response, 200, { config: this.deviceGate.rotateRequestToken(admin.id, admin.fio, request) });
+        } else if (url.pathname === "/api/users/devices/master-link" && request.method === "POST") {
+          await readRequiredJsonBody(request, 4 * 1024);
+          serveJson(response, 200, this.deviceGate.rotateMasterToken(admin.id, admin.fio, request));
+        } else if (url.pathname === "/api/users/devices/invites" && request.method === "POST") {
+          const created = this.deviceGate.createInvite({
+            payload: await readRequiredJsonBody(request, 16 * 1024),
+            adminId: admin.id,
+            adminFio: admin.fio,
+            request,
+            validateBoundUser,
+          });
+          serveJson(response, 201, created);
+        } else if (url.pathname === "/api/users/devices/invites" && request.method === "DELETE") {
+          const body = await readRequiredJsonBody(request, 16 * 1024);
+          const id = body && typeof body === "object" && !Array.isArray(body) && typeof (body as Record<string, unknown>).id === "string"
+            ? ((body as Record<string, unknown>).id as string)
+            : "";
+          this.deviceGate.deleteInvite(id);
+          serveJson(response, 200, { ok: true });
+        } else if (url.pathname === "/api/users/devices/approve" && request.method === "POST") {
+          const approved = this.deviceGate.approveDevice({
+            payload: await readRequiredJsonBody(request, 16 * 1024),
+            adminId: admin.id,
+            adminFio: admin.fio,
+            request,
+            validateBoundUser,
+          });
+          serveJson(response, 200, { device: approved });
+        } else if (url.pathname === "/api/users/devices" && request.method === "PATCH") {
+          const updated = this.deviceGate.updateDevice({
+            payload: await readRequiredJsonBody(request, 16 * 1024),
+            adminId: admin.id,
+            request,
+            validateBoundUser,
+          });
+          serveJson(response, 200, { device: updated });
+        } else if (url.pathname === "/api/users/devices" && request.method === "DELETE") {
+          const body = await readRequiredJsonBody(request, 16 * 1024);
+          const id = body && typeof body === "object" && !Array.isArray(body) && typeof (body as Record<string, unknown>).id === "string"
+            ? ((body as Record<string, unknown>).id as string)
+            : "";
+          this.deviceGate.revokeDevice({ id, adminId: admin.id, adminFio: admin.fio, request });
+          serveJson(response, 200, { ok: true });
+        } else {
+          serveJson(response, 405, { message: "Method not allowed" });
+        }
+      } catch (error) {
+        const status = error instanceof RequestBodyError ? error.statusCode : 400;
+        serveJson(response, status, {
+          message: error instanceof Error ? error.message : "Не удалось выполнить операцию с устройством.",
+        });
+      }
+      return true;
+    }
     if (positionsRoute) {
       if (!this.requireAdmin(request, response)) return true;
       try {
@@ -1788,10 +1942,16 @@ export class UserAuthService {
             serveJson(response, 200, { ok: true });
           }
         } else if (request.method === "GET") {
+          const deviceSnapshot = this.deviceGate.getAdminSnapshot(request);
           serveJson(response, 200, {
             users: this.listUsers(true),
             positions: this.positions.list(),
             currentRequestIp: clientIp(request),
+            deviceGateSummary: {
+              enabled: deviceSnapshot.config.enabled,
+              pendingCount: deviceSnapshot.pendingDevices.length,
+              approvedCount: deviceSnapshot.approvedDevices.length,
+            },
           });
         } else if (request.method === "POST") {
           const payload = await readRequiredJsonBody(request);
@@ -1809,7 +1969,7 @@ export class UserAuthService {
           if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "id is required");
           const value = payload as Record<string, unknown>;
           if (typeof value.id !== "string") throw new RequestBodyError(400, "id is required");
-          this.deleteUser(value.id, user.id);
+          this.deleteUser(value.id, user.id, user.fio, request);
           serveJson(response, 204, null);
         } else {
           response.setHeader("Allow", "GET, POST, PATCH, DELETE");
@@ -2014,11 +2174,11 @@ export class UserAuthService {
     if (category === "logins") {
       clauses.push("event_type IN ('login_success', 'login_2fa_required')");
     } else if (category === "failures") {
-      clauses.push("event_type IN ('login_failed', 'login_2fa_failed', 'login_rate_limited')");
+      clauses.push("event_type IN ('login_failed', 'login_2fa_failed', 'login_rate_limited', 'device_user_mismatch', 'device_rejected')");
     } else if (category === "logouts") {
       clauses.push("event_type IN ('logout', 'auto_logout', 'auto_shift_closed', 'force_logout')");
     } else if (category === "security") {
-      clauses.push("event_type IN ('totp_enabled', 'totp_reset', 'totp_disabled', 'auto_logout_schedule_updated', 'ip_restrictions_updated', 'force_logout')");
+      clauses.push("event_type IN ('totp_enabled', 'totp_reset', 'totp_disabled', 'auto_logout_schedule_updated', 'ip_restrictions_updated', 'force_logout', 'device_gate_toggled', 'device_pending_requested', 'device_approved', 'device_rejected', 'device_revoked', 'device_invite_created', 'device_invite_used', 'device_master_enrolled', 'device_link_rotated', 'device_user_mismatch')");
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const totalRow = this.database.prepare(`SELECT COUNT(*) AS total FROM aggregator_auth_events ${where}`).get(...params) as { total?: number } | undefined;
@@ -2215,11 +2375,17 @@ export class UserAuthService {
     return this.userWithPresence(storedUser(this.findByIdStatement.get(id)!), now);
   }
 
-  private deleteUser(id: string, currentUserId: string): void {
+  private deleteUser(id: string, currentUserId: string, adminFio = "Администратор", request?: IncomingMessage): void {
     const row = this.findByIdStatement.get(id) as Record<string, unknown> | undefined;
     if (!row) throw new Error("User not found");
     const user = storedUser(row);
     if (id === currentUserId || user.isAdmin) throw new Error("Администратора удалить нельзя.");
+    this.deviceGate.revokeDevicesBoundToDeletedUser({
+      userId: id,
+      deletedFio: user.fio,
+      adminFio,
+      request,
+    });
     this.database.prepare("DELETE FROM aggregator_users WHERE id = ?").run(id);
     this.database.prepare("DELETE FROM aggregator_user_order WHERE user_id = ?").run(id);
     this.deleteUserSessionsStatement.run(id);
