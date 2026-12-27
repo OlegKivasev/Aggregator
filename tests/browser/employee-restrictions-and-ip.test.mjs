@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { chromium } from "playwright";
 import { UserAuthService } from "../../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
+import { attachPurchaseReference } from "../../src/backend/purchasing/purchase-offer.ts";
 
 const integrationSecret = "browser-emp-restrictions-ip-secret-32bytes";
 
@@ -17,9 +18,44 @@ test("store employee order restrictions, locked statuses, and workplace vs home 
   process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
   process.env.ONEC_REPAIRS_INTEGRATION_SECRET = integrationSecret;
 
+  const sampleOffer = attachPurchaseReference({
+    supplier: "rossko",
+    brand: "MANN",
+    article: "W71295",
+    title: "Фильтр масляный MANN W712/95",
+    price: 520,
+    quantity: 6,
+    deliveryDate: "2026-12-29",
+    warehouse: "Склад Центр",
+  }, { supplier: "rossko", partGuid: "fixture-guid", stockId: "fixture-stock" });
+
   const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", "admin-pass-123");
   const server = createAggregatorServer({
-    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    application: {
+      streamSearch: async (_query, emit) => {
+        emit({ type: "supplier_started", supplier: "rossko" });
+        emit({ type: "result", result: sampleOffer });
+        emit({ type: "supplier_completed", supplier: "rossko", count: 1 });
+        emit({ type: "done" });
+      },
+      listSupplierSessions: () => [
+        { supplier: "rossko", authorized: true, lastCheckedAt: null, lastAuthorizedAt: null },
+      ],
+      partKomOrderHistory: async () => ({ orders: [], limited: false }),
+      supplierOrderHistory: async () => ({ orders: [], limited: false }),
+      realCartOrder: {
+        refresh: async (lines) => lines,
+        choices: async () => ({}),
+        prepare: async (_supplier, lines) => async () => ({
+          confirmed: lines.map((item) => ({
+            id: item.id,
+            acceptedQuantity: item.quantity,
+            orderIds: ["RSK-777"],
+          })),
+          rejected: [],
+        }),
+      },
+    },
     publicDir: resolve("src/frontend"),
     auth,
   });
@@ -304,6 +340,7 @@ test("store employee order restrictions, locked statuses, and workplace vs home 
     const posForm = posDialog.locator("#user-positions-form");
     await posForm.waitFor({ state: "visible" });
     await posForm.locator('input[name="name"]').fill("Сотрудник магазина");
+    await posForm.locator('[data-pricing-preset="full_with_order"]').click();
     await posForm.locator('[data-position-section="repairs"]').click();
 
     const storePresetBtn = posForm.locator('[data-repairs-preset="store_employee"]');
@@ -471,6 +508,24 @@ test("store employee order restrictions, locked statuses, and workplace vs home 
     assert.equal(await homePage.locator("#repairs-function-tab").isHidden(), true);
     assert.equal(await homePage.locator("#markup-function-tab").isHidden(), false);
     assert.equal(await homePage.locator("#nomenclature-function-tab").isHidden(), false);
+
+    // Pricing ("Проценка") is enabled on home IP -> ALL position pricingSettings (order history, cart, checkout, garage) MUST be available without IP restriction!
+    assert.equal(await homePage.locator("#history-toggle").isVisible(), true);
+    assert.equal(await homePage.locator("#garage-toggle").isVisible(), true);
+    await homePage.locator("#article-input").fill("W71295");
+    await homePage.locator("#submit-button").click();
+    await homePage.locator("#results-body .cart-offer-button").first().waitFor({ state: "visible" });
+    assert.equal(await homePage.locator("#results-body .cart-quantity").first().isVisible(), true);
+    assert.equal(await homePage.locator("#results-body .garage-offer-button").first().isVisible(), true);
+    await homePage.locator("#results-body .cart-offer-button").first().click();
+    await homePage.locator("#cart-toggle").waitFor({ state: "visible" });
+    await homePage.locator("#cart-toggle").click();
+    await homePage.locator("#cart-modal").waitFor({ state: "visible" });
+    assert.equal(await homePage.locator("#cart-checkout").isVisible(), true);
+    await homePage.locator("#cart-close").click();
+    await homePage.locator("#history-toggle").click();
+    await homePage.locator("#history-modal").waitFor({ state: "visible" });
+    await homePage.locator("#history-close").click();
 
     await homePage.locator("#nomenclature-function-tab").click();
     await homePage.locator("#nomenclature-function").waitFor({ state: "visible" });

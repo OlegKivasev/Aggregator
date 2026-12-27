@@ -165,9 +165,9 @@ test("flexible IP restrictions switch store employee between full workplace mode
         },
         pricingSettings: {
           canUseCart: true,
-          canOrder: false,
+          canOrder: true,
           canViewOrderHistory: true,
-          canViewOrderNotifications: false,
+          canViewOrderNotifications: true,
           canUseSearchHistory: true,
           canUseGarage: true,
         },
@@ -260,9 +260,12 @@ test("flexible IP restrictions switch store employee between full workplace mode
     assert.equal("ipRestricted" in homeSession.user, false);
     assert.equal("remoteReadOnly" in homeSession.user, false);
     assert.equal(homeSession.user.readOnly, true);
-    assert.equal(homeSession.user.pricingSettings.canUseCart, false);
-    assert.equal(homeSession.user.pricingSettings.canUseGarage, false);
-    assert.equal(homeSession.user.pricingSettings.canViewOrderHistory, false);
+    assert.equal(homeSession.user.pricingSettings.canUseCart, true);
+    assert.equal(homeSession.user.pricingSettings.canOrder, true);
+    assert.equal(homeSession.user.pricingSettings.canUseGarage, true);
+    assert.equal(homeSession.user.pricingSettings.canViewOrderHistory, true);
+    assert.equal(homeSession.user.pricingSettings.canViewOrderNotifications, true);
+    assert.equal(homeSession.user.pricingSettings.canUseSearchHistory, true);
 
     // Work orders & documents completely blocked (403) from home IP
     assert.equal((await request("/api/repairs", { headers: homeHeaders })).status, 403);
@@ -330,10 +333,32 @@ test("flexible IP restrictions switch store employee between full workplace mode
     assert.equal(homeCardBody.canEditProduct, false);
     assert.equal(homeCardBody.canEditReplacements, false);
 
-    // Every mutation endpoint from home IP fails closed with neutral 403 forbidden (never mentioning IP or home access)
+    // Pricing ("Проценка") features — cart, tabs, order history checks, cancellations, garage — work in full per position settings without IP restriction
+    assert.equal((await request("/api/cart", { headers: homeHeaders })).status, 200);
+    const homeTabsGet = await request("/api/cart/tabs", { headers: homeHeaders });
+    assert.equal(homeTabsGet.status, 200);
+    const homeTabsState = await homeTabsGet.json();
+    assert.equal((await request("/api/cart/tabs", {
+      method: "PUT",
+      ...json({ revision: homeTabsState.revision, tabs: [] }, homeHeaders),
+    })).status, 200);
+    assert.equal((await request("/api/order-cancellations", { headers: homeHeaders })).status, 200);
+    assert.equal((await request("/api/order-cancellations/seen", {
+      method: "POST",
+      ...json({ notices: [{ id: randomUUID(), revision: 1 }] }, homeHeaders),
+    })).status, 200);
+    assert.equal((await request("/api/order-history/imported-orders/check", {
+      method: "POST",
+      ...json({ orders: [] }, homeHeaders),
+    })).status, 200);
+    const homeVehicleRes = await request("/api/garage/vehicles", {
+      method: "POST",
+      ...json({ name: "Домашний подбор авто" }, homeHeaders),
+    });
+    assert.equal(homeVehicleRes.status, 201);
+
+    // 1C catalog mutation endpoints from home IP still fail closed with neutral 403 forbidden (never mentioning IP or home access)
     for (const [path, method, payload] of [
-      ["/api/garage/vehicles", "POST", { name: "Домашний авто" }],
-      ["/api/cart/items", "POST", { item: {} }],
       ["/api/nomenclature/products", "POST", { name: "Новый товар" }],
       [`/api/nomenclature/products/${productId}`, "PATCH", { name: "Переименование" }],
     ]) {
@@ -343,6 +368,31 @@ test("flexible IP restrictions switch store employee between full workplace mode
       assert.equal(errBody.code, "forbidden");
       assert.doesNotMatch(errBody.message, /IP|домашн|внешн|рабоч/i);
     }
+
+    // If the position disables supplier ordering (canOrder: false), /api/cart/order is 403 on both workplace and home IP
+    const posPatchRes = await request("/api/users/positions", {
+      method: "PATCH",
+      ...json({
+        id: position.id,
+        name: position.name,
+        hideArticle: false,
+        hideBrand: false,
+        showAllOpenRepairs: true,
+        canChangeRepairStatus: true,
+        canAddOrderDrafts: false,
+        repairSettings: position.repairSettings,
+        pricingSettings: {
+          ...position.pricingSettings,
+          canUseCart: true,
+          canOrder: false,
+        },
+      }, adminCookie),
+    });
+    assert.equal(posPatchRes.status, 200);
+    assert.equal((await request("/api/cart/order", {
+      method: "POST",
+      ...json({ revision: 0, supplier: "rossko", itemIds: [], details: {} }, homeHeaders),
+    })).status, 403);
   });
 });
 

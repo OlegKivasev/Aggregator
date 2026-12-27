@@ -208,8 +208,16 @@ function isAllowedRemoteReadOnlyRequest(url: URL, method = "GET"): boolean {
   const upper = method.toUpperCase();
   if (upper === "GET" || upper === "HEAD" || upper === "OPTIONS") return true;
   const { pathname } = url;
+  // Pricing ("Проценка") features — cart, supplier ordering, order history, notifications, and garage —
+  // are governed solely by the user's position pricingSettings (authorizePricingFeature), never restricted by IP.
+  if (pathname === "/api/cart" || pathname.startsWith("/api/cart/")) return true;
+  if (pathname === "/api/garage" || pathname.startsWith("/api/garage/")) return true;
   if (upper === "POST") {
     return pathname === "/api/search/local-stock"
+      || pathname === "/api/order-cancellations/seen"
+      || pathname === "/api/notifications/orders/seen"
+      || pathname === "/api/order-history/imported-orders/check"
+      || pathname === "/api/suppliers/sessions/validate"
       || pathname === "/api/nomenclature/replacements/stock-analogs"
       || pathname === "/api/applicability/search"
       || pathname === "/api/nomenclature/lookups"

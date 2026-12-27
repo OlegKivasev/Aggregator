@@ -106,16 +106,6 @@ export interface AuthenticatedUser {
 export function resolvePricingAccess(user: AuthenticatedUser | null | undefined): PricingPositionSettings {
   if (!user || user.isAdmin) return FULL_PRICING_SETTINGS;
   const settings = user.pricingSettings ?? DEFAULT_EMPLOYEE_PRICING_SETTINGS;
-  if (user.readOnly === true) {
-    return {
-      canUseCart: false,
-      canOrder: false,
-      canViewOrderHistory: false,
-      canViewOrderNotifications: false,
-      canUseSearchHistory: settings.canUseSearchHistory === true,
-      canUseGarage: false,
-    };
-  }
   const canUseCart = settings.canUseCart === true;
   return {
     canUseCart,
@@ -529,16 +519,6 @@ function publicSessionUser(user: StoredUser, requestIp: string): AuthenticatedUs
     ...sanitized,
     permissions: sanitized.permissions.filter((perm) => remoteAllowed.has(perm)),
     ...(readOnly ? { readOnly: true } : {}),
-    ...(readOnly && sanitized.pricingSettings ? {
-      pricingSettings: {
-        canUseCart: false,
-        canOrder: false,
-        canViewOrderHistory: false,
-        canViewOrderNotifications: false,
-        canUseSearchHistory: false,
-        canUseGarage: false,
-      },
-    } : {}),
   };
 }
 

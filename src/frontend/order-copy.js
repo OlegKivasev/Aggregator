@@ -221,7 +221,7 @@ function canDirectImportToSupplierOrder() {
   const auth = typeof window !== "undefined" ? window.aggregatorAuthState : null;
   if (!auth?.enabled) return true;
   const user = auth.user;
-  return Boolean(user && (user.isAdmin || (Array.isArray(user.permissions) && user.permissions.includes("purchasing"))));
+  return Boolean(user && (user.isAdmin || (!user.readOnly && Array.isArray(user.permissions) && user.permissions.includes("purchasing"))));
 }
 
 async function openDirectSupplierOrderImport(payloads, onDone) {

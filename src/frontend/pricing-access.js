@@ -75,14 +75,7 @@ export function getPricingAccess(user = typeof window !== "undefined" ? window.a
   if (!Array.isArray(user.permissions) || !user.permissions.includes("markup")) {
     return { ...SEARCH_ONLY_PRICING_SETTINGS };
   }
-  const normalized = normalizePricingSettings(user.pricingSettings);
-  if (user.readOnly === true) {
-    return {
-      ...SEARCH_ONLY_PRICING_SETTINGS,
-      canUseSearchHistory: normalized.canUseSearchHistory,
-    };
-  }
-  return normalized;
+  return normalizePricingSettings(user.pricingSettings);
 }
 
 export function formatPricingBadge(settings) {

@@ -485,7 +485,7 @@ const renderUsers = (users) => {
         chip.className = "users-list__chip users-list__chip--ip";
         const ipCount = Array.isArray(user.ipRestrictions.allowedIps) ? user.ipRestrictions.allowedIps.length : 0;
         const remoteCount = Array.isArray(user.ipRestrictions.remotePermissions) ? user.ipRestrictions.remotePermissions.length : 0;
-        const remoteLabel = user.ipRestrictions.remoteReadOnly !== false ? "дома: только просмотр" : `дома: ${remoteCount} разд.`;
+        const remoteLabel = user.ipRestrictions.remoteReadOnly !== false ? "дома: 1С только просмотр" : `дома: ${remoteCount} разд.`;
         chip.textContent = `IP-доступ (${ipCount} IP · ${remoteLabel})`;
         securityChips.append(chip);
       }
@@ -530,7 +530,7 @@ const renderUsers = (users) => {
               <input type="checkbox" name="ipRestrictionsEnabled">
               <span>Ограничить полный доступ рабочими IP-адресами</span>
             </label>
-            <p class="settings-drawer__hint users-ip-access-box__hint">На рабочих IP доступны все выданные сотруднику разделы (включая «Заказ-наряды»). С домашнего компьютера открываются только отмеченные ниже разделы без возможности менять данные.</p>
+            <p class="settings-drawer__hint users-ip-access-box__hint">На рабочих IP доступны все выданные сотруднику разделы (включая «Заказ-наряды»). Вне рабочих IP открываются отмеченные ниже разделы; в «Проценке» работает весь настроенный в должности функционал (корзина, заказы поставщикам, история заказов, уведомления, гараж).</p>
             <div class="users-ip-access-box__details" data-user-ip-details hidden>
               <label class="field users-ip-access-box__field">
                 <span>Рабочие IP-адреса или подсети CIDR (через запятую или с новой строки)</span>
@@ -539,7 +539,7 @@ const renderUsers = (users) => {
               <div class="users-ip-access-box__suggestions" data-user-ip-suggestions></div>
               <label class="users-ip-access-box__toggle users-ip-access-box__readonly">
                 <input type="checkbox" name="ipRemoteReadOnly" checked>
-                <span>Вне рабочих IP (дома) — только просмотр (запретить изменение любых данных)</span>
+                <span>Вне рабочих IP (дома) — только просмотр данных 1С (запретить изменение номенклатуры и документов 1С)</span>
               </label>
               <div class="users-ip-access-box__perms-wrap">
                 <span class="users-ip-access-box__perms-title">Разделы, доступные вне рабочих IP (дома):</span>
