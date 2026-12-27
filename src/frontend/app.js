@@ -22,7 +22,7 @@ import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { getPricingAccess } from "./pricing-access.js";
 import { bootstrapCart, renderCartOfferControls } from "./cart-ui.js?v=partial-import-1";
-import { bootstrapOrderHistory } from "./order-history-ui.js?v=partial-import-1";
+import { bootstrapOrderHistory } from "./order-history-ui.js?v=partial-import-2";
 import { hasOfferDeliveryWarning, isRosskoPartnerOffer } from "./order-notices.js";
 import { readArticleVariants, articleVariantNotice } from "./article-search-notice.js";
 import { deliveryCalendarDay, isOfferDueSoon } from "./delivery-dates.js";

@@ -602,7 +602,9 @@ export function bootstrapPersonnel(section) {
     });
   }
 
+  let lastRankingLoadAt = 0;
   async function loadRanking() {
+    lastRankingLoadAt = Date.now();
     const from = dateFromInput.value;
     const to = dateToInput.value;
     if (!from || !to) {
@@ -1400,14 +1402,14 @@ export function bootstrapPersonnel(section) {
   syncPresetState();
 
   return {
-    setActive(name) {
+    setActive(name, options = {}) {
       const next = name === "personnel";
       active = next;
       if (!active) {
         hidePopover();
         return;
       }
-      if (!loadedOnce) {
+      if (!options?.skipSectionRefresh && !refreshButton.disabled && Date.now() - lastRankingLoadAt >= 250) {
         loadRanking();
       }
     },

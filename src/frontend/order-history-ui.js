@@ -742,7 +742,7 @@ export function bootstrapOrderHistory() {
     showFilters();
     paintCancellations();
     if (!checkingCancellations) scanCancellations();
-    if (!histories.size) load();
+    load();
   });
   document.addEventListener("aggregator-history-tab-closed", () => {
     resetHistorySession();

@@ -7,7 +7,7 @@ import {
 } from "./customer-history-view.js?v=customers-5";
 import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
-import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-7";
+import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-8";
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -428,6 +428,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     const controller = new AbortController();
     listController = controller;
     listLoading = true;
+    if (!append && !prepend) lastListLoadAt = Date.now();
     listAutoLoadPaused = false;
 
     if (append) {
@@ -731,10 +732,15 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     }
   };
 
+  let lastListLoadAt = 0;
+  let lastCardLoadAt = 0;
+  let cardLoading = false;
   const loadCard = async (customerId) => {
     cardController?.abort();
     const controller = new AbortController();
     cardController = controller;
+    cardLoading = true;
+    lastCardLoadAt = Date.now();
     setDetailFeedback("Загружаем карточку покупателя из 1С…", "info");
     try {
       const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}`, {
@@ -764,6 +770,8 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       const errMsg = error?.name === "TimeoutError" ? "1С не ответила вовремя." : (error?.message || "Не удалось загрузить карточку покупателя.");
       setDetailFeedback(errMsg, "error");
       if (isDesktopListMode()) pcCard?.setBanner(errMsg, "error");
+    } finally {
+      if (controller === cardController) cardLoading = false;
     }
   };
 
@@ -965,7 +973,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
         flow.onCancel?.();
         return;
       }
-      if (!listLoaded) void loadList();
+      if (!listLoading && Date.now() - lastListLoadAt >= 250) void loadList();
     },
     onAfterSaveAndClose: (saved) => {
       if (!pickerReturnFlow) return false;
@@ -1223,6 +1231,9 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     focusCustomer() {
       if (mode === "list") return;
       if (isDesktopListMode()) pcCard?.focusCustomer?.();
+      if (currentCustomerId && !pcCard?.isDirty?.() && !cardLoading && Date.now() - lastCardLoadAt >= 250) {
+        void loadCard(currentCustomerId);
+      }
     },
     focusContract() {
       if (mode === "list") return;
@@ -1240,10 +1251,21 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   };
 
   return {
-    setActive(isActive) {
+    setActive(isActive, options = {}) {
       active = Boolean(isActive);
-      if (active && mode === "list" && !listLoaded) {
-        void loadList();
+      if (!active || options?.skipSectionRefresh) return;
+      if (mode === "list") {
+        if (!listLoading && Date.now() - lastListLoadAt >= 250) {
+          void loadList();
+        }
+      } else if (currentCustomerId && !pcCard?.isDirty?.() && !cardLoading && Date.now() - lastCardLoadAt >= 250) {
+        void loadCard(currentCustomerId);
+        if (mode === "history") {
+          for (const key of [...historyCache.keys()]) {
+            if (key.startsWith(`${currentCustomerId}|`)) historyCache.delete(key);
+          }
+          void loadHistory(currentCustomerId, currentContractId || "", "", { resetTab: false, resetSearch: false, force: true });
+        }
       }
     },
     openFromRepair,

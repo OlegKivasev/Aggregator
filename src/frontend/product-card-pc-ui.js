@@ -55,7 +55,7 @@ import { googleImageSearchUrl } from "./product-row-actions.js";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
-import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
+import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-3";
 import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
 
 const DOCS_COL_PREFS = "autoservice.productDocsCols.v1";
@@ -2934,7 +2934,7 @@ export function renderProductCardPc({
         customerName: row.counterparty,
       });
     } else if (row.docKind === "inventory") {
-      const m = await import("./inventory-ui.js?v=inv-8");
+      const m = await import("./inventory-ui.js?v=inv-9");
       document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "inventory" } }));
       m.openInventoryDocument?.(row.id);
     }

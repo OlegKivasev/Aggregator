@@ -3,11 +3,11 @@
 // Built on unified 1C UI Kit (onec-ui-kit.js + documents.css)
 // ============================================================================
 
-import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-3";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
 import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=import-choice-1";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-9";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-10";
 import {
   money,
   qtyFmt,
@@ -574,6 +574,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
     document.dispatchEvent(new CustomEvent("dw-supplier-orders-changed"));
   };
 
+  let lastListLoadAt = 0;
+  function triggerListRefresh() {
+    if (!active || listRead || Date.now() - lastListLoadAt < 250) return;
+    void loadList();
+  }
+
   function showList(targetPane = null) {
     // If called from a sub-tab mounted inside splitHost (e.g. clicking "← К списку"), return splitHost to journal list while keeping main section untouched!
     if (splitHost && (targetPane === "split" || (targetPane === null && splitHost.key !== null && splitHost.key !== activeTabKey))) {
@@ -585,12 +591,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
         splitHost.hostEl.replaceChildren(journal);
       }
       notifyTabsChanged();
-      if (stale || !loadedOnce) void loadList();
+      triggerListRefresh();
       return;
     }
     if (splitHost && splitHost.key === null) {
       // Journal list is already visible in splitHost
-      if (stale || !loadedOnce) void loadList();
+      triggerListRefresh();
       return;
     }
     if (activeTabKey && openTabs.has(activeTabKey)) {
@@ -601,10 +607,10 @@ export function bootstrapSupplierOrders(section, productPricing) {
       section.replaceChildren(journal);
     }
     notifyTabsChanged();
-    if (stale || !loadedOnce) void loadList();
+    triggerListRefresh();
   }
 
-  function activateTab(key, { forceMain = false } = {}) {
+  function activateTab(key, { forceMain = false, refresh = true } = {}) {
     if (!key) {
       showList(forceMain ? "main" : null);
       return;
@@ -614,6 +620,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     if (splitHost && !forceMain) {
       if (splitHost.key === key) {
         tab.activate();
+        if (refresh) tab.reloadFromServer?.();
         return;
       }
       if (activeTabKey !== key && splitHost.key === null) {
@@ -623,6 +630,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
         splitHost.key = key;
         splitHost.hostEl.replaceChildren(tab.form);
         tab.activate();
+        if (refresh) tab.reloadFromServer?.();
         notifyTabsChanged();
         return;
       }
@@ -635,6 +643,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     activeTabKey = key;
     section.replaceChildren(tab.form);
     tab.activate();
+    if (refresh) tab.reloadFromServer?.();
     notifyTabsChanged();
   }
 
@@ -653,6 +662,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       const tab = openTabs.get(normalizedKey);
       hostEl.replaceChildren(tab.form);
       tab.activate();
+      tab.reloadFromServer?.();
     }
     notifyTabsChanged();
     return true;
@@ -1214,7 +1224,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       onMetaChanged: () => notifyTabsChanged(),
     });
     openTabs.set(tabKey, tab);
-    if (!skipActivate) activateTab(tabKey);
+    if (!skipActivate) activateTab(tabKey, { refresh: false });
     else notifyTabsChanged();
   }
 
@@ -2037,6 +2047,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
     const controller = new AbortController();
     const request = { controller, key, append };
     listRead = request;
+    if (!append) lastListLoadAt = Date.now();
     refresh.setRefreshDisabled(true);
     rows.setAttribute("aria-busy", "true");
     if (append) {
@@ -2446,14 +2457,20 @@ export function bootstrapSupplierOrders(section, productPricing) {
   document.addEventListener("aggregator-auth-ready", clear);
 
   return {
-    setActive(name) {
+    setActive(name, options = {}) {
       const user = window.aggregatorAuthState?.user;
       const allowed = user?.isAdmin || user?.permissions?.includes("purchasing");
       const next = name === "purchasing" && !section.hidden && allowed;
-      if (next && !active) {
+      if (next) {
         active = true;
-        if (!activeTabKey) void loadList();
-      } else if (!next && active) {
+        if (!options?.skipSectionRefresh) {
+          if (activeTabKey && openTabs.has(activeTabKey)) {
+            openTabs.get(activeTabKey).reloadFromServer?.();
+          } else {
+            triggerListRefresh();
+          }
+        }
+      } else if (active) {
         active = false;
         ctxMenu.close();
         closeGoodsPopover();

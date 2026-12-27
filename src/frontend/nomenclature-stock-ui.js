@@ -11,7 +11,7 @@ import { createNomenclatureOilImportDialog } from "./nomenclature-oil-import-dia
 import { createNomenclatureMergeDialog } from "./nomenclature-merge-dialog.js?v=hid-scan-1";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
-import { openProductCard } from "./product-card.js?v=pcard-redesign-2";
+import { openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { clearAllDockedCards } from "./nomenclature-card-dock.js?v=dw-1";
 import { parseOilQueryTokens, SAE_PRESETS } from "./oil-specs.js?v=oil-5";
 
@@ -800,7 +800,9 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
       }
     }
   };
+  let lastRestartAt = 0;
   const restart = ({ preserveScrollTop = null } = {}) => {
+    lastRestartAt = Date.now();
     saveNomenclatureFilters();
     const today = stockDay.format(new Date());
     if (!defaultDay || receipts.from.value === defaultDay && receipts.to.value === defaultDay) {
@@ -1078,19 +1080,35 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
         restart();
       }
     },
-    setActive(name) {
+    setActive(name, options = {}) {
       const selected = name === "nomenclature";
-      if (active === selected) return;
-      active = selected;
-      if (active) {
-        if (!loaded) { navigationLoaded = false; query = normalize(input.value); restart(); }
-        else {
-          table.hidden = false;
-          restorePosition();
-          if (nextCursor && !blocked) void load();
+      if (!selected) {
+        if (active) {
+          active = false;
+          stop();
         }
-      } else {
-        stop();
+        return;
+      }
+      const wasActive = active;
+      active = true;
+      if (!loaded) {
+        navigationLoaded = false;
+        query = normalize(input.value);
+        restart();
+        return;
+      }
+      const shouldForceRefresh = !options?.skipSectionRefresh
+        && (isPcDesktopWorkspace() || Boolean(window.aggregatorAuthState?.enabled))
+        && Date.now() - lastRestartAt >= 300;
+      if (shouldForceRefresh) {
+        const scrollToKeep = wasActive
+          ? (isPcDesktopWorkspace() ? window.scrollY : savedScrollY)
+          : savedScrollY;
+        restart({ preserveScrollTop: scrollToKeep || null });
+      } else if (!wasActive) {
+        table.hidden = false;
+        restorePosition();
+        if (nextCursor && !blocked) void load();
       }
     },
   };

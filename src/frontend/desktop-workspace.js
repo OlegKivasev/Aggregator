@@ -5,7 +5,7 @@ import {
   getDesktopProductCards,
   restoreDesktopProductCards,
   suspendActiveDesktopProductCard,
-} from "./product-card.js?v=pcard-redesign-2";
+} from "./product-card.js?v=pcard-redesign-3";
 import {
   activateDesktopRepairOrder,
   closeDesktopRepairOrder,
@@ -13,7 +13,7 @@ import {
   getDesktopRepairOrders,
   restoreDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=partial-import-16";
+} from "./repair-order-view.js?v=partial-import-17";
 import {
   activateDesktopReceipt,
   closeDesktopReceipt,
@@ -28,7 +28,7 @@ import {
   closeDesktopInventory,
   getDesktopInventories,
   openInventoryDocument,
-} from "./inventory-ui.js?v=inv-8";
+} from "./inventory-ui.js?v=inv-9";
 import {
   activateDesktopSupplierOrder,
   closeDesktopSupplierOrder,
@@ -36,14 +36,14 @@ import {
   mountDesktopSupplierOrderInto,
   restoreDesktopSupplierOrderTabs,
   unmountDesktopSupplierOrderSplit,
-} from "./supplier-orders-ui.js?v=partial-import-5";
+} from "./supplier-orders-ui.js?v=partial-import-6";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,
   exitDesktopPaymentDocHost,
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
-} from "./payment-documents-ui.js?v=pay-7";
+} from "./payment-documents-ui.js?v=pay-8";
 import { getPricingAccess } from "./pricing-access.js";
 
 const POINTER_FINE_MEDIA = "(hover: hover) and (pointer: fine)";
@@ -1651,7 +1651,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
             hasDraft: tab.isDirty,
             isActive: activeView === "function" && activeFunctionKey === "receipts" && receiptState.activeKey === tab.key,
             onSelect: () => {
-              focusFunctionTab("receipts");
+              focusFunctionTab("receipts", { skipSectionRefresh: true });
               activateDesktopReceipt(tab.key);
             },
             onClose: () => closeDesktopReceipt(tab.key),
@@ -1683,7 +1683,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
             hasDraft: tab.isDirty,
             isActive: activeView === "function" && activeFunctionKey === "inventory" && inventoryState.activeKey === tab.key,
             onSelect: () => {
-              focusFunctionTab("inventory");
+              focusFunctionTab("inventory", { skipSectionRefresh: true });
               activateDesktopInventory(tab.key);
             },
             onClose: () => closeDesktopInventory(tab.key),
@@ -1717,7 +1717,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
             hasDraft: tab.isDirty,
             isActive: activeView === "function" && activeFunctionKey === "purchasing" && supplierOrderState.activeKey === tab.key,
             onSelect: () => {
-              focusFunctionTab("purchasing");
+              focusFunctionTab("purchasing", { skipSectionRefresh: true });
               activateDesktopSupplierOrder(tab.key);
             },
             onClose: () => closeDesktopSupplierOrder(tab.key),
@@ -1739,7 +1739,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           icon: "customers",
           isActive: false,
           onSelect: () => {
-            focusFunctionTab("customers");
+            focusFunctionTab("customers", { skipSectionRefresh: true });
             bridge.closeCustomer?.();
           },
         });
@@ -1750,7 +1750,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           icon: "document",
           isActive: isCustomersActive && !state.contractActive,
           onSelect: () => {
-            focusFunctionTab("customers");
+            focusFunctionTab("customers", { skipSectionRefresh: true });
             bridge.focusCustomer?.();
           },
           onClose: () => {
@@ -1765,7 +1765,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
             icon: "document",
             isActive: isCustomersActive && Boolean(state.contractActive),
             onSelect: () => {
-              focusFunctionTab("customers");
+              focusFunctionTab("customers", { skipSectionRefresh: true });
               bridge.focusContract?.();
             },
             onClose: () => {
@@ -2466,7 +2466,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     }, 0);
   });
 
-  function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null } = {}) {
+  function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null, skipSectionRefresh = false } = {}) {
     if (!FUNCTION_META[functionKey] || !isFunctionAllowed(functionKey)) return;
     if (splitState && !splitSyncing) {
       const inSplit = isPaneForFunction(splitState.primary, functionKey)
@@ -2506,7 +2506,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     internalActivatingKey = functionKey;
     try {
-      activateFunction(baseFunctionKey(functionKey));
+      activateFunction(baseFunctionKey(functionKey), {
+        skipSectionRefresh: Boolean(skipSectionRefresh || hydratingState || restoringSubtabs),
+      });
     } finally {
       internalActivatingKey = null;
     }
@@ -3382,7 +3384,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function openCustomerFromPalette(customer) {
     if (!customer?.id) return;
-    focusFunctionTab("customers");
+    focusFunctionTab("customers", { skipSectionRefresh: true });
     window.__aggregatorCustomersBridge?.openCustomer?.(customer.id, customer.name || "");
   }
 

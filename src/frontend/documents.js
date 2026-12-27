@@ -1,6 +1,6 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
-import { catalogueUrl, openProductCard, productCardButton } from "./product-card.js?v=pcard-redesign-2";
+import { catalogueUrl, openProductCard, productCardButton } from "./product-card.js?v=pcard-redesign-3";
 import { productRowActions } from "./product-row-actions.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
@@ -1980,6 +1980,11 @@ export function bootstrapReceipts(section) {
     }
     return false;
   };
+  let lastListLoadAt = 0;
+  const triggerReceiptsListRefresh = () => {
+    if (!journal.isConnected || pending || Date.now() - lastListLoadAt < 250) return;
+    load();
+  };
   let splitHost = null; // null | { hostEl: HTMLElement, key: string | null }
   const showList = (targetPane = null) => {
     if (splitHost && (targetPane === "split" || (targetPane === null && splitHost.key !== null && splitHost.key !== activeTabKey))) {
@@ -1991,11 +1996,11 @@ export function bootstrapReceipts(section) {
         splitHost.hostEl.replaceChildren(journal);
       }
       notifyTabsChanged();
-      if (stale || !loaded) load();
+      triggerReceiptsListRefresh();
       return;
     }
     if (splitHost && splitHost.key === null) {
-      if (stale || !loaded) load();
+      triggerReceiptsListRefresh();
       return;
     }
     if (activeTabKey && openTabs.has(activeTabKey)) {
@@ -2006,9 +2011,9 @@ export function bootstrapReceipts(section) {
       section.replaceChildren(journal);
     }
     notifyTabsChanged();
-    if (stale || !loaded) load();
+    triggerReceiptsListRefresh();
   };
-  const activateTab = (key, { forceMain = false } = {}) => {
+  const activateTab = (key, { forceMain = false, refresh = true } = {}) => {
     if (!key) {
       showList(forceMain ? "main" : null);
       return;
@@ -2018,6 +2023,7 @@ export function bootstrapReceipts(section) {
     if (splitHost && !forceMain) {
       if (splitHost.key === key) {
         tab.activate();
+        if (refresh) tab.reloadFromServer?.();
         return;
       }
       if (activeTabKey !== key && splitHost.key === null) {
@@ -2026,6 +2032,7 @@ export function bootstrapReceipts(section) {
         splitHost.key = key;
         splitHost.hostEl.replaceChildren(tab.form);
         tab.activate();
+        if (refresh) tab.reloadFromServer?.();
         notifyTabsChanged();
         return;
       }
@@ -2038,6 +2045,7 @@ export function bootstrapReceipts(section) {
     activeTabKey = key;
     section.replaceChildren(tab.form);
     tab.activate();
+    if (refresh) tab.reloadFromServer?.();
     notifyTabsChanged();
   };
   const mountSplit = (key, hostEl) => {
@@ -2055,6 +2063,7 @@ export function bootstrapReceipts(section) {
       const tab = openTabs.get(normalizedKey);
       hostEl.replaceChildren(tab.form);
       tab.activate();
+      tab.reloadFromServer?.();
     }
     notifyTabsChanged();
     return true;
@@ -3111,6 +3120,7 @@ export function bootstrapReceipts(section) {
       closeGoodsPopover();
     }
     const controller = pending = new AbortController();
+    if (!append && !documentId) lastListLoadAt = Date.now();
     if (append) {
       loadingMore = true;
       scrollLoader.hidden = false;
@@ -6032,10 +6042,25 @@ export function bootstrapReceipts(section) {
       }
     };
 
+    const mountedAt = Date.now();
+    let reloading = false;
     const tabEntry = {
       key: targetKey,
       form,
       isDirty: () => tabDirty,
+      reloadFromServer: () => {
+        if (!saved.documentId || tabDirty || reloading || form.inert || Date.now() - mountedAt < 350) return;
+        reloading = true;
+        void api(true, { operation: "get", documentId: saved.documentId })
+          .then((fresh) => {
+            if (!openTabs.has(targetKey) || tabDirty || form.inert || !fresh?.document) return;
+            if (Array.isArray(fresh.document.rows)) goodsCache.set(saved.documentId, fresh.document.rows);
+            lockHandedOff = true;
+            edit(fresh, "", targetKey, lockSession);
+          })
+          .catch(() => {})
+          .finally(() => { reloading = false; });
+      },
       getMeta() {
         const shortNum = model.number ? `Приходная № ${model.number}` : "Новая приходная";
         const fullTitle = saved.documentId ? `Приходная накладная № ${model.number}` : "Новая приходная накладная";
@@ -6070,7 +6095,7 @@ export function bootstrapReceipts(section) {
     };
     openTabs.set(targetKey, tabEntry);
     renderRows();
-    activateTab(targetKey);
+    activateTab(targetKey, { refresh: false });
   }
 
   // --- 8. Related Documents Tree Modal ("Связанные документы" with full 1C selection & ПКМ actions) ---
@@ -6142,7 +6167,7 @@ export function bootstrapReceipts(section) {
       } else if (it.kind === "customerOrder") {
         window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
       } else if (it.kind === "cashReceipt" || it.kind === "bankReceipt") {
-        void import("./payment-documents-ui.js?v=pay-7").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
+        void import("./payment-documents-ui.js?v=pay-8").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
       }
     };
 
@@ -7362,10 +7387,24 @@ export function bootstrapReceipts(section) {
       }
     };
 
+    const mountedAt = Date.now();
+    let reloading = false;
     const tabEntry = {
       key: targetKey,
       form,
       isDirty: () => tabDirty,
+      reloadFromServer: () => {
+        if (!model.priceDocId || tabDirty || reloading || form.inert || Date.now() - mountedAt < 350) return;
+        reloading = true;
+        void api(true, { operation: "pricePrepare", priceDocId: model.priceDocId, mode: "all" })
+          .then((fresh) => {
+            if (!openTabs.has(targetKey) || tabDirty || form.inert || !fresh?.priceDoc) return;
+            lockHandedOff = true;
+            openPriceSettingTab(fresh, "", targetKey, lockSession);
+          })
+          .catch(() => {})
+          .finally(() => { reloading = false; });
+      },
       getMeta() {
         const shortNum = model.number ? `Установка цен № ${model.number}` : "Установка цен (новая)";
         const fullTitle = model.priceDocId ? `Установка цен № ${model.number}` : "Установка цен (создание)";
@@ -7387,12 +7426,19 @@ export function bootstrapReceipts(section) {
     };
     openTabs.set(targetKey, tabEntry);
     paintPriceTable();
-    activateTab(targetKey);
+    activateTab(targetKey, { refresh: false });
   }
 
   window.addEventListener("beforeunload", event => { if (hasAnyDirtyTab()) { event.preventDefault(); event.returnValue = ""; } });
   return {
-    setActive(name) { if (name === "receipts" && !loaded && !pending && journal.isConnected) load(); },
+    setActive(name, options = {}) {
+      if (name !== "receipts" || options?.skipSectionRefresh) return;
+      if (activeTabKey && openTabs.has(activeTabKey)) {
+        openTabs.get(activeTabKey).reloadFromServer?.();
+      } else {
+        triggerReceiptsListRefresh();
+      }
+    },
     openReceiptById(receiptId) { if (receiptId) void load(receiptId); },
   };
 }

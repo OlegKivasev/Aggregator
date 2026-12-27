@@ -19,7 +19,7 @@ import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { canCheckStockAnalogs, openStockAnalogsDialog } from "./nomenclature-stock-analogs-dialog.js?v=stock-analogs-2";
 import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?v=dw-1";
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
-import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
+import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-3";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=partial-import-1";
 import { copyText, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-29";
 import {
@@ -627,6 +627,24 @@ function createView() {
       notifyCardsChange();
     }
   };
+  const isPageCleanMain = (page) => Boolean(
+    page
+    && page.activeView === "main"
+    && !hasAnyDraft(page)
+    && !page.pcView?.isDirty?.()
+    && !page.mobileHasUnsavedEdits,
+  );
+
+  const refreshPageOnFocus = (page) => {
+    if (!isPageCleanMain(page) || page.loadingInFlight) return;
+    if (page.lastLoadedAt && Date.now() - page.lastLoadedAt < 300) return;
+    page.detailsStream?.close();
+    if (page.controller?.signal?.aborted) {
+      page.controller = new AbortController();
+    }
+    void load(page, { preserveExistingDom: Boolean(page.cardData) }).finally(() => notifyCardsChange());
+  };
+
   const restorePage = (url, trigger) => {
     const page = suspendedPages.get(url);
     if (!page) return;
@@ -663,6 +681,7 @@ function createView() {
       dialog.scrollTop = targetScroll;
       close.focus();
     }
+    refreshPageOnFocus(page);
   };
 
   const status = (text, error = false) => {
@@ -1040,7 +1059,7 @@ function createView() {
         });
       } else if (row.docKind === "inventory") {
         if (dialog.open) dialog.close();
-        const m = await import("./inventory-ui.js?v=inv-8");
+        const m = await import("./inventory-ui.js?v=inv-9");
         document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "inventory" } }));
         document.getElementById("inventory-function-tab")?.click();
         m.openInventoryDocument?.(row.id);
@@ -3592,18 +3611,27 @@ function createView() {
     };
   }
 
-  async function load(page) {
-    if (current === page) changeContent(status("Загружается карточка товара…"));
+  async function load(page, { preserveExistingDom = false } = {}) {
+    page.loadingInFlight = true;
+    if (current === page && !preserveExistingDom) changeContent(status("Загружается карточка товара…"));
     try {
       const card = await read(page.url, page.controller.signal);
       if (page.controller.signal.aborted) return;
+      if (preserveExistingDom && !isPageCleanMain(page)) return;
+      const savedWinScroll = preserveExistingDom && dialog.classList.contains("product-card--workspace-tab") ? window.scrollY : null;
+      const savedDlgScroll = preserveExistingDom && !dialog.classList.contains("product-card--workspace-tab") ? dialog.scrollTop : null;
       render(page, card);
+      if (savedWinScroll !== null) {
+        requestAnimationFrame(() => window.scrollTo({ top: savedWinScroll, behavior: "instant" }));
+      } else if (savedDlgScroll !== null) {
+        dialog.scrollTop = savedDlgScroll;
+      }
       if (card.detailsPending) {
         if (card.progressiveDetails) loadProgressiveDetails(page);
         else void loadDetails(page);
       }
     } catch (error) {
-      if (!page.controller.signal.aborted) {
+      if (!page.controller.signal.aborted && !preserveExistingDom) {
         const nodes = [
           status(error.name === "TimeoutError" ? "1С не ответила вовремя." : error.message, true),
           button("Повторить", () => void load(page)),
@@ -3611,6 +3639,9 @@ function createView() {
         if (current === page) changeContent(...nodes);
         else page.suspendedNodes = nodes;
       }
+    } finally {
+      page.loadingInFlight = false;
+      page.lastLoadedAt = Date.now();
     }
   }
   const stop = () => {
@@ -3645,6 +3676,7 @@ function createView() {
       if (current && current.url === url) {
         if (!dialog.open) showDialogForCurrentMode();
         else notifyCardsChange();
+        refreshPageOnFocus(current);
         return;
       }
       restorePage(url);
@@ -3708,6 +3740,7 @@ function createView() {
     },
     open(product, trigger, url) {
       if (dialog.open && current?.url === url) {
+        refreshPageOnFocus(current);
         if (dialog.classList.contains("product-card--workspace-tab")) window.scrollTo({ top: 0, behavior: "instant" });
         else { dialog.scrollTop = 0; close.focus(); }
         return;

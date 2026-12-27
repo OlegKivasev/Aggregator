@@ -117,7 +117,9 @@ export function bootstrapBatteries(sectionEl, {
     return payload;
   };
 
+  let lastBatteryLoadAt = 0;
   const loadData = async ({ silent = false } = {}) => {
+    lastBatteryLoadAt = Date.now();
     loadController?.abort();
     const controller = new AbortController();
     loadController = controller;
@@ -887,13 +889,14 @@ export function bootstrapBatteries(sectionEl, {
   };
 
   const api = {
-    setActive(name) {
+    setActive(name, options = {}) {
       const isNowActive = name === "batteries";
-      if (isNowActive === active) return;
       active = isNowActive;
       if (active) {
         buildUi();
-        void loadData();
+        if (!options?.skipSectionRefresh && !loading && Date.now() - lastBatteryLoadAt >= 250) {
+          void loadData({ silent: rawItems.length > 0 });
+        }
       }
     },
     openFilteredByProduct({ productId = "", productName = "" } = {}) {

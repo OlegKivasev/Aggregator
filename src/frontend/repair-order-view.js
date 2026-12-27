@@ -1,10 +1,10 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-7";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-8";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-2";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-7";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
-import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-2";
+import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
@@ -4034,6 +4034,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const load = async (view) => {
     const seq = (view.reloadSeq || 0) + 1;
     view.reloadSeq = seq;
+    view.loadingInFlight = true;
     const isReload = Boolean(view.data);
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(63_000)]);
     view.statusText = isReload ? "Обновляется заказ-наряд из 1С…" : "Загружается заказ-наряд из 1С…";
@@ -4073,6 +4074,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (response.status === 404) {
         view.directLoad = true;
         view.isArchive = true;
+        view.loadingInFlight = false;
         return loadDirectOrder(view);
       }
       if (!response.ok) throw new Error((await response.json()).message);
@@ -4126,6 +4128,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         retry.hidden = false;
       }
     } finally {
+      if (view.reloadSeq === seq) {
+        view.loadingInFlight = false;
+        view.lastLoadedAt = Date.now();
+      }
       if (current === view) dialog.removeAttribute("aria-busy");
     }
   };
@@ -4133,6 +4139,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const loadDirectOrder = async (view) => {
     const seq = (view.reloadSeq || 0) + 1;
     view.reloadSeq = seq;
+    view.loadingInFlight = true;
     const isReload = Boolean(view.data);
     const isOrder = view.documentType === "order";
     const signal = AbortSignal.any([view.controller.signal, AbortSignal.timeout(40_000)]);
@@ -4218,6 +4225,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         retry.hidden = false;
       }
     } finally {
+      if (view.reloadSeq === seq) {
+        view.loadingInFlight = false;
+        view.lastLoadedAt = Date.now();
+      }
       if (current === view) dialog.removeAttribute("aria-busy");
     }
   };
@@ -4352,6 +4363,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
   };
 
+  const refreshOrderViewOnFocus = (view) => {
+    if (!view || view.loadingInFlight || hasUnsavedOrderChanges(view)) return;
+    if (view.lastLoadedAt && Date.now() - view.lastLoadedAt < 250) return;
+    view.stale = false;
+    if (view.controller?.signal?.aborted) {
+      view.controller = new AbortController();
+    }
+    if (useDirectLoad(view)) void loadDirectOrder(view);
+    else void load(view);
+  };
+
   const restoreOrder = (documentId, trigger) => {
     if (draftTabs.has(documentId)) {
       if (current) {
@@ -4382,11 +4404,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       activeDraftKey = null;
     }
     if (current?.card?.documentId === documentId) {
-      if (current.stale && !hasUnsavedOrderChanges(current)) {
-        current.stale = false;
-        if (useDirectLoad(current)) void loadDirectOrder(current);
-        else void load(current);
-      }
+      refreshOrderViewOnFocus(current);
       if (!dialog.open) showDialogForCurrentMode();
       else notifyOrdersChange();
       return true;
@@ -4408,11 +4426,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     current = view;
     mountDialogForCurrentMode();
     hydrateDialogFromView(view);
-    if (view.stale && !hasUnsavedOrderChanges(view)) {
-      view.stale = false;
-      if (useDirectLoad(view)) void loadDirectOrder(view);
-      else void load(view);
-    }
+    refreshOrderViewOnFocus(view);
     const tabMode = showDialogForCurrentMode();
     if (tabMode) {
       requestAnimationFrame(() => window.scrollTo({ top: view.scrollTop || 0, behavior: "instant" }));
@@ -4603,6 +4617,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
     const docId = card.documentId;
     if (current?.card?.documentId === docId) {
+      refreshOrderViewOnFocus(current);
       const tabMode = showDialogForCurrentMode();
       if (tabMode) window.scrollTo({ top: 0, behavior: "instant" });
       else scrollContainer.scrollTop = 0;

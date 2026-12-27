@@ -516,6 +516,7 @@ export function bootstrapSales(section) {
     const controller = new AbortController();
     state.abortController = controller;
     state.loading = true;
+    state.lastLoadedAt = Date.now();
     if (refreshButton) refreshButton.disabled = true;
     showFeedback("");
     if (!state.loaded) renderTable();
@@ -1368,12 +1369,12 @@ export function bootstrapSales(section) {
   });
 
   return {
-    setActive(name) {
+    setActive(name, options = {}) {
       const isSales = name === "sales";
       state.activeFunction = isSales;
       if (isSales) {
         syncAdminVisibility();
-        if (!state.loaded) {
+        if (!options?.skipSectionRefresh && !state.loading && (!state.lastLoadedAt || Date.now() - state.lastLoadedAt >= 250)) {
           loadCertificates(false);
         } else {
           renderTable();

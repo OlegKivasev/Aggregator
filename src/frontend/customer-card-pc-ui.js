@@ -2031,6 +2031,9 @@ export function createCustomerCardPcView({
     setTab(tab) {
       switchTab(tab);
     },
+    isDirty() {
+      return Boolean(dirty || contractDirty || isNewCustomer || isNewContract || saving);
+    },
     getTabsState() {
       return {
         customerTitle: isNewCustomer ? "Новый покупатель" : (currentCustomer?.name || draft.name || "Покупатель"),

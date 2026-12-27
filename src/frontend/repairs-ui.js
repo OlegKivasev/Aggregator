@@ -1,8 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-16";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-11";
+import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-17";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-12";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -2181,11 +2181,16 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     pcJournal?.sync();
   };
 
-  const setActive = (value) => {
+  const setActive = (value, options = {}) => {
     active = value === "repairs";
-    if (active && view.mode === "active" && !document.hidden) {
+    if (!active || options?.skipSectionRefresh || document.hidden) return;
+    if (view.mode === "archive") {
+      if (!archiveLoading) void loadArchive();
+    } else if (view.mode === "orders") {
+      if (!openOrdersLoading) void loadOpenOrders();
+    } else {
       void refresh({ background: true });
-      if (isPcDenseMode() && !openOrdersLoaded && !openOrdersLoading) {
+      if (isPcDenseMode() && !openOrdersLoading && !mergedOpenOrdersInFlight) {
         void loadOpenOrdersMergedPc();
       }
     }

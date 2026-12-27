@@ -14,7 +14,7 @@ import {
   stockQuantity,
 } from "./stock-details.js?v=split-stock-1";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
-import { openProductCard } from "./product-card.js?v=pcard-redesign-2";
+import { openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js";
 import {
   formatCertificatesButtonLabel,
@@ -2484,8 +2484,10 @@ export function bootstrapRmk(section) {
   };
 
   // ==================== Инициализация из 1С ====================
+  let lastBootstrapAt = 0;
   async function loadBootstrap(settingId = "") {
     state.loading = true;
+    lastBootstrapAt = Date.now();
     renderHeader();
     try {
       const requestedSettingId = settingId || getSavedDeviceSettingId();
@@ -2516,16 +2518,18 @@ export function bootstrapRmk(section) {
   }
 
   return {
-    setActive(name) {
+    setActive(name, options = {}) {
       const nextActive = name === "rmk";
-      if (state.active === nextActive) return;
+      const changed = state.active !== nextActive;
       state.active = nextActive;
-      closeMenus();
-      closeStockPopover();
+      if (changed) {
+        closeMenus();
+        closeStockPopover();
+      }
       if (nextActive) {
         render();
-        if (!state.bootstrapped || !state.shift || state.settings.length === 0) {
-          loadBootstrap();
+        if (!options?.skipSectionRefresh && !state.loading && Date.now() - lastBootstrapAt >= 250) {
+          loadBootstrap(state.activeSettingId);
         }
       }
     },

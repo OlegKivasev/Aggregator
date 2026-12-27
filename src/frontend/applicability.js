@@ -5,13 +5,13 @@ import { applicabilityFileMaxBytes, decodeApplicabilityFile, parseApplicabilityF
 import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-16";
-import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-1";
-import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-5";
-import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-2";
-import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-1";
-import { bootstrapCustomers } from "./customers-ui.js?v=customers-9";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=partial-import-18";
+import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-17";
+import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
+import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-6";
+import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
+import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
+import { bootstrapCustomers } from "./customers-ui.js?v=customers-10";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=partial-import-19";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -53,10 +53,10 @@ const nomenclatureFunction = document.querySelector("#nomenclature-function");
 const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature({ productPricing });
 import { bootstrapReceipts } from "./documents.js";
-import { bootstrapInventory } from "./inventory-ui.js?v=inv-8";
-import { bootstrapRmk } from "./rmk-ui.js?v=rmk-2";
-import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-2";
-import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-2";
+import { bootstrapInventory } from "./inventory-ui.js?v=inv-9";
+import { bootstrapRmk } from "./rmk-ui.js?v=rmk-3";
+import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-3";
+import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { attachPcRowSelectionGuard, hasActiveTextSelectionIn } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createBrandsDirectory } from "./nomenclature-brands-dialog.js";
 const brandsDirectory = createBrandsDirectory({ onBrandRenamed: () => document.dispatchEvent(new Event("brand-renamed")) });
@@ -272,7 +272,7 @@ const getActiveTab = () => tabs.find((tab) => tab.id === activeTabId);
 let currentFunctionName = "markup";
 let desktopWorkspace = null;
 
-const setActiveFunction = (name) => {
+const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
   const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", personnel: "personnel" };
   const hasFnPerm = (key) => {
@@ -312,17 +312,17 @@ const setActiveFunction = (name) => {
     renderActiveTab();
     skuInput.focus();
   }
-  repairsUi.setActive(name);
-  nomenclatureUi.setActive(name);
-  supplierOrdersUi.setActive(name);
-  receiptUi.setActive(name);
-  inventoryUi.setActive(name);
-  rmkUi.setActive(name);
-  batteriesUi.setActive(name);
-  if (name === "brands") brandsDirectory.open();
-  personnelUi.setActive(name);
-  salesUi.setActive(name);
-  customersUi?.setActive(name === "customers");
+  repairsUi.setActive(name, options);
+  nomenclatureUi.setActive(name, options);
+  supplierOrdersUi.setActive(name, options);
+  receiptUi.setActive(name, options);
+  inventoryUi.setActive(name, options);
+  rmkUi.setActive(name, options);
+  batteriesUi.setActive(name, options);
+  if (name === "brands" && !options?.skipSectionRefresh) brandsDirectory.open();
+  personnelUi.setActive(name, options);
+  salesUi.setActive(name, options);
+  customersUi?.setActive(name === "customers", options);
   document.dispatchEvent(new CustomEvent("aggregator-cart-tab-active", { detail: { active: name === "cart" } }));
   document.dispatchEvent(new CustomEvent("aggregator-history-tab-active", { detail: { active: name === "history" } }));
   desktopWorkspace?.onFunctionActivated(name);
@@ -2217,7 +2217,7 @@ const syncVisibleFunctions = (names) => {
 };
 
 desktopWorkspace = bootstrapDesktopWorkspace({
-  activateFunction: (name) => setActiveFunction(name),
+  activateFunction: (name, options) => setActiveFunction(name, options),
   getCurrentFunction: () => currentFunctionName,
   syncVisibleFunctions,
 });

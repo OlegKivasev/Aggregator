@@ -1,5 +1,5 @@
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-3";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import {
   money, qtyFmt, amount,
@@ -453,6 +453,12 @@ export function bootstrapInventory(section) {
   // Per user instruction: NO 7-day default period! Default = all time.
   const listQuery = { query: "", warehouse: "", organization: "", from: "", to: "", deviations: "" };
   let listLoaded = false;
+  let listLoading = false;
+  let lastListLoadAt = 0;
+  const triggerInvListRefresh = () => {
+    if (listLoading || Date.now() - lastListLoadAt < 250) return;
+    void loadList(false);
+  };
   let listPending = null;
   let listTimer = null;
   let listOffset = 0;
@@ -904,6 +910,10 @@ export function bootstrapInventory(section) {
       listOffset = 0;
       showListFeedback("Загрузка списка инвентаризаций…", false);
     }
+    if (!append) {
+      listLoading = true;
+      lastListLoadAt = Date.now();
+    }
     try {
       const res = await invApi({
         operation: "list",
@@ -935,6 +945,7 @@ export function bootstrapInventory(section) {
       showListFeedback(err.message || "Ошибка загрузки инвентаризаций.", true);
     } finally {
       listLoadingMore = false;
+      if (!append) listLoading = false;
     }
   }
 
@@ -989,24 +1000,26 @@ export function bootstrapInventory(section) {
   });
 
   // ===================== DOCUMENT TAB EDITOR =====================
-  function showList() {
+  function showList({ refresh = true } = {}) {
     activeTabKey = null;
     listView.hidden = false;
     docHost.hidden = true;
     for (const tab of openTabs.values()) tab.el.hidden = true;
     renderLocalTabStrip();
     notifyWorkspace();
+    if (refresh && sectionActive) triggerInvListRefresh();
   }
 
-  function showTab(key) {
+  function showTab(key, { refresh = true } = {}) {
     const tab = openTabs.get(key);
-    if (!tab) { showList(); return; }
+    if (!tab) { showList({ refresh }); return; }
     activeTabKey = key;
     listView.hidden = true;
     docHost.hidden = false;
     for (const [k, t] of openTabs) t.el.hidden = k !== key;
     renderLocalTabStrip();
     notifyWorkspace();
+    if (refresh) tab.reloadFromServer?.();
   }
 
   async function closeTab(key) {
@@ -1048,7 +1061,7 @@ export function bootstrapInventory(section) {
     const tab = createInventoryDocumentTab(key, documentId);
     openTabs.set(key, tab);
     docHost.append(tab.el);
-    showTab(key);
+    showTab(key, { refresh: false });
     await tab.load();
     return tab;
   }
@@ -3349,7 +3362,11 @@ export function bootstrapInventory(section) {
     }
 
     // --- Load Document from 1C ---
+    let loadingDoc = false;
+    let lastDocLoadAt = 0;
     async function load(reuseExistingLock = false) {
+      loadingDoc = true;
+      lastDocLoadAt = Date.now();
       showToast("Загрузка инвентаризации из 1С…", "info", 0);
       try {
         const shouldLock = Boolean(docId) && !reuseExistingLock;
@@ -3518,7 +3535,21 @@ export function bootstrapInventory(section) {
       getTitle,
       getSubtitle,
       isDirty: () => dirty,
-      load,
+      load: async (reuseExistingLock = false) => {
+        try {
+          return await load(reuseExistingLock);
+        } finally {
+          loadingDoc = false;
+          lastDocLoadAt = Date.now();
+        }
+      },
+      reloadFromServer() {
+        if (!docId || dirty || saving || destroyed || loadingDoc || Date.now() - lastDocLoadAt < 350) return;
+        void load(true).finally(() => {
+          loadingDoc = false;
+          lastDocLoadAt = Date.now();
+        });
+      },
       destroy,
     };
   }
@@ -3541,10 +3572,16 @@ export function bootstrapInventory(section) {
   };
 
   return {
-    setActive(name) {
+    setActive(name, options = {}) {
       sectionActive = name === "inventory";
       if (sectionActive) {
-        if (!listLoaded) void loadList(false);
+        if (!options?.skipSectionRefresh) {
+          if (activeTabKey && openTabs.has(activeTabKey)) {
+            openTabs.get(activeTabKey).reloadFromServer?.();
+          } else {
+            triggerInvListRefresh();
+          }
+        }
         renderLocalTabStrip();
       }
     },

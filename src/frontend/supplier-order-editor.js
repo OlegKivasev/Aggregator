@@ -8,7 +8,7 @@ import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { productRowActions } from "./product-row-actions.js";
-import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-2";
+import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-3";
 import { createWarningBadgeElement, matchProductWarnings } from "./product-warnings.js";
 import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
@@ -2036,6 +2036,8 @@ export function createSupplierOrderTab({
   document.addEventListener("keydown", onDocKey);
   document.addEventListener("aggregator-product-warnings-changed", onWarningsChanged);
 
+  const mountedAt = Date.now();
+  let reloading = false;
   buildGoodsTableStructure();
   renderRows();
   syncActionButtons();
@@ -2046,8 +2048,11 @@ export function createSupplierOrderTab({
     getId: () => model.id,
     isDirty: () => tabDirty,
     reloadFromServer() {
-      if (!model.id || tabDirty || saving) return;
-      void onReloadWithLock?.(model.id, lockSession);
+      if (!model.id || tabDirty || saving || reloading || Date.now() - mountedAt < 350) return;
+      reloading = true;
+      Promise.resolve(onReloadWithLock?.(model.id, lockSession)).finally(() => {
+        reloading = false;
+      });
     },
     getMeta() {
       return {

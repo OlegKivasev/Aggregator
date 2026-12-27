@@ -1340,6 +1340,8 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     applyDocumentLockState(root, Boolean(lockSession?.hasOthers));
   };
 
+  let lastLoadedAt = Date.now();
+  let reloading = false;
   render();
   if (documentId) {
     void acquireLockIfExisting();
@@ -1353,6 +1355,28 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     get title() { return computeTabTitle(model, documentId); },
     get subtitle() { return computeTabSubtitle(model); },
     get hasDraft() { return dirty; },
+    async reloadFromServer() {
+      if (!documentId || dirty || saving || reloading || Date.now() - lastLoadedAt < 350) return;
+      reloading = true;
+      try {
+        const payload = await paymentApi({
+          operation: "paymentPrepare",
+          kind: model.kind,
+          documentId,
+        }, controller.signal);
+        if (!documentId || dirty || saving || !payload?.paymentDoc) return;
+        lastLoadedAt = Date.now();
+        version = payload.version || version;
+        model = structuredClone(payload.paymentDoc);
+        feedback = null;
+        render();
+        notifyTabsChanged();
+      } catch {
+        // Keep current rendered payment form on transient error.
+      } finally {
+        reloading = false;
+      }
+    },
     show() { root.hidden = false; },
     hide() { closeActiveCell(true); payRowCtx.close(); root.hidden = true; },
     destroy() {
@@ -1377,6 +1401,7 @@ function mountAndActivateTab(tab) {
   activeTabKey = tab.key;
   tab.show();
   host.hidden = false;
+  void tab.reloadFromServer?.();
   notifyTabsChanged();
 }
 
