@@ -6,6 +6,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readJsonBody, RequestBodyError } from "../http/request-body.ts";
 import { serveJson } from "../http/responses.ts";
 import {
+  buildOtpAuthUri,
+  formatTotpSecretForDisplay,
+  generateTotpSecret,
+  normalizeTotpCode,
+  renderQrCodeSvg,
+  verifyTotpCode,
+} from "./totp.ts";
+import {
   DEFAULT_EMPLOYEE_PRICING_SETTINGS,
   FULL_PRICING_SETTINGS,
   parsePositionId,
@@ -33,6 +41,32 @@ function scryptAsync(password: string, salt: Buffer, keylen: number): Promise<Bu
 export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers"] as const;
 export type UserPermission = typeof userPermissions[number];
 
+export type AuthEventType =
+  | "login_success"
+  | "login_failed"
+  | "login_2fa_required"
+  | "login_2fa_failed"
+  | "login_rate_limited"
+  | "logout"
+  | "auto_logout"
+  | "force_logout"
+  | "totp_enabled"
+  | "totp_reset"
+  | "totp_disabled"
+  | "auto_logout_schedule_updated";
+
+export interface AuthHistoryEntry {
+  id: number;
+  userId: string | null;
+  fio: string;
+  eventType: AuthEventType;
+  success: boolean;
+  ip: string | null;
+  userAgent: string | null;
+  details: string | null;
+  createdAt: string;
+}
+
 export interface AuthenticatedUser {
   id: string;
   fio: string;
@@ -46,6 +80,8 @@ export interface AuthenticatedUser {
   repairSettings?: RepairPositionSettings;
   pricingSettings?: PricingPositionSettings;
   oneCUser?: { id: string; name: string };
+  totpEnabled?: boolean;
+  autoLogoutTime?: string | null;
   lastSeenAt?: string | null;
   online?: boolean;
 }
@@ -70,12 +106,31 @@ export interface UserInput {
   permissions: UserPermission[];
   positionId?: string | null;
   oneCUser?: { id: string; name: string } | null;
+  autoLogoutTime?: string | null;
 }
 
 interface StoredUser extends AuthenticatedUser {
   passwordHash: string;
   passwordSalt: string;
+  totpSecret: string | null;
+  totpPendingSecret: string | null;
+  totpLastStep: number | null;
+  lastAutoLogoutAt: number | null;
   lastSeenMs: number | null;
+}
+
+interface TotpChallenge {
+  userId: string;
+  fio: string;
+  ip: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+interface AutoLogoutScheduleEntry {
+  fio: string;
+  time: string;
+  lastCutoffMs: number | null;
 }
 
 const sessionCookie = "aggregator_session";
@@ -92,6 +147,15 @@ const loginWindowMs = 15 * 60 * 1000;
 const maxFailedLoginsPerAccount = 5;
 const maxFailedLoginsPerIp = 20;
 const maxRateLimitEntries = 5_000;
+const totpChallengeTtlMs = 5 * 60 * 1000;
+const maxTotpChallengeAttempts = 5;
+const maxTotpChallenges = 2_000;
+const samaraOffsetMs = 4 * 60 * 60 * 1000;
+const dayMs = 24 * 60 * 60 * 1000;
+const autoLogoutCheckIntervalMs = 30 * 1000;
+const authHistoryMaxRows = 50_000;
+const authHistoryPruneEveryWrites = 250;
+const maxUserAgentLength = 512;
 
 interface RateLimitBucket {
   count: number;
@@ -209,6 +273,36 @@ function parseOneCUser(value: unknown): { id: string; name: string } | null | un
   return { id: entry.id.toLowerCase(), name };
 }
 
+export function parseAutoLogoutTime(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") throw new RequestBodyError(400, "autoLogoutTime must be HH:MM or null");
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+    throw new RequestBodyError(400, "Время автоматического выхода должно быть в формате ЧЧ:ММ (например, 00:00).");
+  }
+  return trimmed;
+}
+
+/** Most recent daily cutoff timestamp (UTC ms) for a HH:MM schedule in Samara time (UTC+4). */
+export function mostRecentDailyCutoffMs(timeHHMM: string, nowMs: number): number {
+  const hours = Number(timeHHMM.slice(0, 2));
+  const minutes = Number(timeHHMM.slice(3, 5));
+  const localNow = nowMs + samaraOffsetMs;
+  const localMidnight = Math.floor(localNow / dayMs) * dayMs;
+  const todayCutoffLocal = localMidnight + (hours * 60 + minutes) * 60_000;
+  const cutoffLocal = localNow >= todayCutoffLocal ? todayCutoffLocal : todayCutoffLocal - dayMs;
+  return cutoffLocal - samaraOffsetMs;
+}
+
+function requestUserAgent(request: IncomingMessage | null | undefined): string | null {
+  const raw = request?.headers?.["user-agent"];
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  return cleaned ? cleaned.slice(0, maxUserAgentLength) : null;
+}
+
 function storedUser(row: Record<string, unknown>): StoredUser {
   if (typeof row.id !== "string" || typeof row.fio !== "string" || typeof row.password_hash !== "string"
     || typeof row.password_salt !== "string" || (row.is_admin !== 0 && row.is_admin !== 1) || typeof row.permissions !== "string") {
@@ -222,6 +316,10 @@ function storedUser(row: Record<string, unknown>): StoredUser {
   }
   const oneCUser = typeof row.onec_user_id === "string" && row.onec_user_id && typeof row.onec_user_name === "string" && row.onec_user_name
     ? { id: row.onec_user_id, name: row.onec_user_name } : undefined;
+  const totpEnabled = row.totp_enabled === 1 && typeof row.totp_secret === "string" && row.totp_secret.length > 0;
+  const autoLogoutTime = typeof row.auto_logout_time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.auto_logout_time)
+    ? row.auto_logout_time
+    : null;
   return {
     id: row.id,
     fio: row.fio,
@@ -237,14 +335,29 @@ function storedUser(row: Record<string, unknown>): StoredUser {
       ...storedPricingSettings(row.pricing_settings),
     } : {}),
     ...(oneCUser ? { oneCUser } : {}),
+    totpEnabled,
+    autoLogoutTime,
     lastSeenMs: typeof row.last_seen_at === "number" && Number.isFinite(row.last_seen_at) ? row.last_seen_at : null,
     passwordHash: row.password_hash,
     passwordSalt: row.password_salt,
+    totpSecret: typeof row.totp_secret === "string" && row.totp_secret ? row.totp_secret : null,
+    totpPendingSecret: typeof row.totp_pending_secret === "string" && row.totp_pending_secret ? row.totp_pending_secret : null,
+    totpLastStep: typeof row.totp_last_step === "number" && Number.isFinite(row.totp_last_step) ? row.totp_last_step : null,
+    lastAutoLogoutAt: typeof row.last_auto_logout_at === "number" && Number.isFinite(row.last_auto_logout_at) ? row.last_auto_logout_at : null,
   };
 }
 
 function publicUser(user: StoredUser): AuthenticatedUser {
-  const { passwordHash, passwordSalt, lastSeenMs, ...visible } = user;
+  const {
+    passwordHash,
+    passwordSalt,
+    totpSecret,
+    totpPendingSecret,
+    totpLastStep,
+    lastAutoLogoutAt,
+    lastSeenMs,
+    ...visible
+  } = user;
   return visible;
 }
 
@@ -261,14 +374,27 @@ export class UserAuthService {
   private readonly deleteSessionStatement: StatementSync;
   private readonly deleteExpiredSessionsStatement: StatementSync;
   private readonly deleteUserSessionsStatement: StatementSync;
+  private readonly deleteUserSessionsBeforeStatement: StatementSync;
+  private readonly deleteOtherUserSessionsStatement: StatementSync;
   private readonly countActiveUserSessionsStatement: StatementSync;
   private readonly listActiveSessionUsersStatement: StatementSync;
   private readonly updateLastSeenStatement: StatementSync;
+  private readonly updateLastAutoLogoutStatement: StatementSync;
+  private readonly updateTotpPendingStatement: StatementSync;
+  private readonly activateTotpStatement: StatementSync;
+  private readonly disableTotpStatement: StatementSync;
+  private readonly updateTotpLastStepStatement: StatementSync;
+  private readonly insertAuthEventStatement: StatementSync;
   private readonly loginFailures = new Map<string, RateLimitBucket>();
+  private readonly totpChallenges = new Map<string, TotpChallenge>();
+  private readonly autoLogoutSchedules = new Map<string, AutoLogoutScheduleEntry>();
   private readonly lastSeenInMemory = new Map<string, number>();
   private readonly lastSeenPersistedAt = new Map<string, number>();
   private readonly loggedOutUsers = new Set<string>();
   private readonly now: () => number;
+  private autoLogoutTimer: ReturnType<typeof setInterval> | null = null;
+  private authEventsWritten = 0;
+  private closed = false;
 
   constructor(path: string, adminFio: string, adminPassword: string | null, now: () => number = () => Date.now()) {
     this.enabled = adminPassword !== null;
@@ -299,12 +425,40 @@ export class UserAuthService {
         user_id TEXT PRIMARY KEY NOT NULL,
         position INTEGER NOT NULL CHECK (position >= 0)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS aggregator_auth_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT,
+        fio TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        success INTEGER NOT NULL CHECK (success IN (0, 1)),
+        ip TEXT,
+        user_agent TEXT,
+        details TEXT,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS aggregator_auth_events_user_time_idx ON aggregator_auth_events (user_id, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS aggregator_auth_events_time_idx ON aggregator_auth_events (created_at DESC, id DESC);
     `);
     this.positions = new UserPositionStore(this.database);
     const userColumns = new Set(this.database.prepare("PRAGMA table_info(aggregator_users)").all().map((column) => column.name));
     if (!userColumns.has("onec_user_id")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_id TEXT");
     if (!userColumns.has("onec_user_name")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN onec_user_name TEXT");
     if (!userColumns.has("last_seen_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN last_seen_at INTEGER");
+    if (!userColumns.has("totp_secret")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_secret TEXT");
+    if (!userColumns.has("totp_enabled")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
+    if (!userColumns.has("totp_pending_secret")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_pending_secret TEXT");
+    if (!userColumns.has("totp_last_step")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_last_step INTEGER");
+    if (!userColumns.has("auto_logout_time")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN auto_logout_time TEXT");
+    if (!userColumns.has("last_auto_logout_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN last_auto_logout_at INTEGER");
+    const sessionColumns = new Set(this.database.prepare("PRAGMA table_info(aggregator_sessions)").all().map((column) => column.name));
+    if (!sessionColumns.has("created_at_ms")) {
+      this.database.exec("ALTER TABLE aggregator_sessions ADD COLUMN created_at_ms INTEGER");
+      const updateSessionCreatedMs = this.database.prepare("UPDATE aggregator_sessions SET created_at_ms = ? WHERE token_hash = ?");
+      for (const row of this.database.prepare("SELECT token_hash, created_at FROM aggregator_sessions WHERE created_at_ms IS NULL").all()) {
+        const parsed = typeof row.created_at === "string" ? Date.parse(row.created_at) : Number.NaN;
+        updateSessionCreatedMs.run(Number.isFinite(parsed) ? parsed : this.now(), row.token_hash as string);
+      }
+    }
     // Strip removed testRepairs permission from existing users so stored records stay readable.
     this.database.exec("BEGIN IMMEDIATE");
     try {
@@ -321,22 +475,35 @@ export class UserAuthService {
       throw error;
     }
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
-      u.position_id, u.onec_user_id, u.onec_user_name, u.last_seen_at, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
+      u.position_id, u.onec_user_id, u.onec_user_name, u.last_seen_at,
+      u.totp_secret, u.totp_enabled, u.totp_pending_secret, u.totp_last_step,
+      u.auto_logout_time, u.last_auto_logout_at,
+      p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);
     this.listStatement = this.database.prepare(`${selectUser}
       LEFT JOIN aggregator_user_order o ON o.user_id = u.id
       ORDER BY o.position IS NULL, o.position, u.is_admin DESC, u.fio_key ASC`);
-    this.findSessionStatement = this.database.prepare("SELECT user_id, expires_at FROM aggregator_sessions WHERE token_hash = ?");
-    this.createSessionStatement = this.database.prepare("INSERT INTO aggregator_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)");
+    this.findSessionStatement = this.database.prepare("SELECT user_id, expires_at, created_at_ms FROM aggregator_sessions WHERE token_hash = ?");
+    this.createSessionStatement = this.database.prepare("INSERT INTO aggregator_sessions (token_hash, user_id, expires_at, created_at, created_at_ms) VALUES (?, ?, ?, ?, ?)");
     this.extendSessionStatement = this.database.prepare("UPDATE aggregator_sessions SET expires_at = ? WHERE token_hash = ?");
     this.deleteSessionStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE token_hash = ?");
     this.deleteExpiredSessionsStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE expires_at <= ?");
     this.deleteUserSessionsStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE user_id = ?");
+    this.deleteUserSessionsBeforeStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE user_id = ? AND COALESCE(created_at_ms, 0) < ?");
+    this.deleteOtherUserSessionsStatement = this.database.prepare("DELETE FROM aggregator_sessions WHERE user_id = ? AND token_hash != ?");
     this.countActiveUserSessionsStatement = this.database.prepare("SELECT 1 FROM aggregator_sessions WHERE user_id = ? AND expires_at > ? LIMIT 1");
     this.listActiveSessionUsersStatement = this.database.prepare("SELECT DISTINCT user_id FROM aggregator_sessions WHERE expires_at > ?");
     this.updateLastSeenStatement = this.database.prepare("UPDATE aggregator_users SET last_seen_at = ? WHERE id = ?");
+    this.updateLastAutoLogoutStatement = this.database.prepare("UPDATE aggregator_users SET last_auto_logout_at = ? WHERE id = ?");
+    this.updateTotpPendingStatement = this.database.prepare("UPDATE aggregator_users SET totp_pending_secret = ? WHERE id = ?");
+    this.activateTotpStatement = this.database.prepare("UPDATE aggregator_users SET totp_secret = ?, totp_enabled = 1, totp_pending_secret = NULL, totp_last_step = ? WHERE id = ?");
+    this.disableTotpStatement = this.database.prepare("UPDATE aggregator_users SET totp_secret = NULL, totp_enabled = 0, totp_pending_secret = NULL, totp_last_step = NULL WHERE id = ?");
+    this.updateTotpLastStepStatement = this.database.prepare("UPDATE aggregator_users SET totp_last_step = ? WHERE id = ?");
+    this.insertAuthEventStatement = this.database.prepare(
+      "INSERT INTO aggregator_auth_events (user_id, fio, event_type, success, ip, user_agent, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    );
     this.deleteExpiredSessionsStatement.run(this.now());
     if (this.enabled) {
       const existingAdmin = this.database.prepare("SELECT id FROM aggregator_users WHERE is_admin = 1 LIMIT 1").get();
@@ -347,10 +514,104 @@ export class UserAuthService {
           .run(randomBytes(16).toString("hex"), validateFio(adminFio), fioKey(adminFio), hash, salt, JSON.stringify(userPermissions), new Date().toISOString());
       }
     }
+    this.reloadAutoLogoutSchedules();
+    this.runScheduledAutoLogouts();
+    if (this.enabled) {
+      this.autoLogoutTimer = setInterval(() => {
+        try { this.runScheduledAutoLogouts(); } catch { /* Keep timer alive on transient errors. */ }
+      }, autoLogoutCheckIntervalMs);
+      this.autoLogoutTimer.unref();
+    }
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.autoLogoutTimer !== null) {
+      clearInterval(this.autoLogoutTimer);
+      this.autoLogoutTimer = null;
+    }
     this.database.close();
+  }
+
+  private reloadAutoLogoutSchedules(): void {
+    this.autoLogoutSchedules.clear();
+    const rows = this.database
+      .prepare("SELECT id, fio, auto_logout_time, last_auto_logout_at FROM aggregator_users WHERE auto_logout_time IS NOT NULL")
+      .all();
+    for (const row of rows) {
+      if (typeof row.id === "string" && typeof row.fio === "string" && typeof row.auto_logout_time === "string") {
+        this.autoLogoutSchedules.set(row.id, {
+          fio: row.fio,
+          time: row.auto_logout_time,
+          lastCutoffMs: typeof row.last_auto_logout_at === "number" && Number.isFinite(row.last_auto_logout_at)
+            ? row.last_auto_logout_at
+            : null,
+        });
+      }
+    }
+  }
+
+  private enforceAutoLogoutEntry(userId: string, entry: AutoLogoutScheduleEntry, now: number): number {
+    const cutoffMs = mostRecentDailyCutoffMs(entry.time, now);
+    if (entry.lastCutoffMs !== null && entry.lastCutoffMs >= cutoffMs) return 0;
+    const deleted = Number(this.deleteUserSessionsBeforeStatement.run(userId, cutoffMs).changes ?? 0);
+    this.updateLastAutoLogoutStatement.run(cutoffMs, userId);
+    entry.lastCutoffMs = cutoffMs;
+    if (deleted > 0) {
+      if (!this.countActiveUserSessionsStatement.get(userId, now)) {
+        this.loggedOutUsers.add(userId);
+      }
+      this.recordAuthEvent({
+        userId,
+        fio: entry.fio,
+        eventType: "auto_logout",
+        success: true,
+        details: `Автовыход по расписанию (${entry.time}, завершено сессий: ${deleted})`,
+        now,
+      });
+    }
+    return deleted;
+  }
+
+  runScheduledAutoLogouts(): number {
+    if (this.autoLogoutSchedules.size === 0) return 0;
+    const now = this.now();
+    let totalRevoked = 0;
+    for (const [userId, entry] of this.autoLogoutSchedules) {
+      totalRevoked += this.enforceAutoLogoutEntry(userId, entry, now);
+    }
+    return totalRevoked;
+  }
+
+  private recordAuthEvent(params: {
+    userId: string | null;
+    fio: string;
+    eventType: AuthEventType;
+    success: boolean;
+    ip?: string | null;
+    userAgent?: string | null;
+    details?: string | null;
+    now?: number;
+  }): void {
+    const timestamp = params.now ?? this.now();
+    this.insertAuthEventStatement.run(
+      params.userId,
+      params.fio,
+      params.eventType,
+      params.success ? 1 : 0,
+      params.ip ?? null,
+      params.userAgent ?? null,
+      params.details ?? null,
+      timestamp,
+    );
+    this.authEventsWritten += 1;
+    if (this.authEventsWritten >= authHistoryPruneEveryWrites) {
+      this.authEventsWritten = 0;
+      this.database.prepare(
+        "DELETE FROM aggregator_auth_events WHERE id <= (SELECT id FROM aggregator_auth_events ORDER BY id DESC LIMIT 1 OFFSET ?)",
+      ).run(authHistoryMaxRows);
+    }
   }
 
   private recordUserActivity(userId: string, now: number, forcePersist = false): void {
@@ -401,6 +662,24 @@ export class UserAuthService {
       this.deleteSessionStatement.run(tokenHash);
       return null;
     }
+    const user = storedUser(row);
+    if (user.autoLogoutTime) {
+      const cutoffMs = mostRecentDailyCutoffMs(user.autoLogoutTime, now);
+      const createdAtMs = typeof session.created_at_ms === "number" && Number.isFinite(session.created_at_ms)
+        ? session.created_at_ms
+        : 0;
+      if (createdAtMs < cutoffMs) {
+        const scheduleEntry = this.autoLogoutSchedules.get(user.id) ?? {
+          fio: user.fio,
+          time: user.autoLogoutTime,
+          lastCutoffMs: user.lastAutoLogoutAt,
+        };
+        this.autoLogoutSchedules.set(user.id, scheduleEntry);
+        this.enforceAutoLogoutEntry(user.id, scheduleEntry, now);
+        this.deleteSessionStatement.run(tokenHash);
+        return null;
+      }
+    }
     if (response) {
       this.recordUserActivity(session.user_id, now);
       if (!response.headersSent && session.expires_at <= now + sessionLifetimeMs - sessionRenewIntervalMs) {
@@ -408,7 +687,7 @@ export class UserAuthService {
         setSessionCookie(response, token);
       }
     }
-    return publicUser(storedUser(row));
+    return publicUser(user);
   }
 
   private requireAdmin(request: IncomingMessage, response: ServerResponse): AuthenticatedUser | null {
@@ -475,9 +754,53 @@ export class UserAuthService {
     this.loginFailures.delete(`acc:${ip}:${accountKey}`);
   }
 
+  private pruneTotpChallenges(now: number): void {
+    for (const [token, challenge] of this.totpChallenges) {
+      if (challenge.expiresAt <= now) this.totpChallenges.delete(token);
+    }
+    while (this.totpChallenges.size >= maxTotpChallenges) {
+      const oldest = this.totpChallenges.keys().next().value;
+      if (!oldest) break;
+      this.totpChallenges.delete(oldest);
+    }
+  }
+
+  private createTotpChallenge(user: StoredUser, ip: string, now: number): string {
+    this.pruneTotpChallenges(now);
+    const token = randomBytes(32).toString("base64url");
+    this.totpChallenges.set(token, {
+      userId: user.id,
+      fio: user.fio,
+      ip,
+      expiresAt: now + totpChallengeTtlMs,
+      attempts: 0,
+    });
+    return token;
+  }
+
+  private issueSession(user: StoredUser, request: IncomingMessage, response: ServerResponse, details: string): void {
+    const token = randomBytes(32).toString("base64url");
+    const issuedAt = this.now();
+    const expiresAt = issuedAt + sessionLifetimeMs;
+    this.deleteExpiredSessionsStatement.run(issuedAt);
+    this.createSessionStatement.run(sessionTokenHash(token), user.id, expiresAt, new Date(issuedAt).toISOString(), issuedAt);
+    this.recordUserActivity(user.id, issuedAt, true);
+    this.recordAuthEvent({
+      userId: user.id,
+      fio: user.fio,
+      eventType: "login_success",
+      success: true,
+      ip: clientIp(request),
+      userAgent: requestUserAgent(request),
+      details,
+      now: issuedAt,
+    });
+    setSessionCookie(response, token);
+  }
+
   async serve(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     const positionsRoute = url.pathname === "/api/users/positions";
-    if (url.pathname.startsWith("/api/auth") || url.pathname === "/api/users" || url.pathname === "/api/users/order" || positionsRoute) {
+    if (url.pathname.startsWith("/api/auth") || url.pathname === "/api/users" || url.pathname.startsWith("/api/users/")) {
       response.setHeader("Cache-Control", "no-store");
     }
     if (url.pathname === "/api/auth/users" && request.method === "GET") {
@@ -501,19 +824,31 @@ export class UserAuthService {
       try {
         const payload = await readJsonBody(request);
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "fio and password are required");
-        const fio = validateFio((payload as Record<string, unknown>).fio);
-        const password = validatePassword((payload as Record<string, unknown>).password, true)!;
+        const body = payload as Record<string, unknown>;
+        const fio = validateFio(body.fio);
+        const password = validatePassword(body.password, true)!;
         const ip = clientIp(request);
+        const userAgent = requestUserAgent(request);
         const accountKey = fioKey(fio);
         const now = this.now();
+        const row = this.findByFioStatement.get(accountKey) as Record<string, unknown> | undefined;
+        const user = row ? storedUser(row) : null;
         const retryAfter = this.loginRetryAfterSeconds(ip, accountKey, now);
         if (retryAfter !== null) {
+          this.recordAuthEvent({
+            userId: user?.id ?? null,
+            fio: user?.fio ?? fio,
+            eventType: "login_rate_limited",
+            success: false,
+            ip,
+            userAgent,
+            details: `Блокировка входа (${retryAfter} сек.)`,
+            now,
+          });
           response.setHeader("Retry-After", String(retryAfter));
           serveJson(response, 429, { message: "Слишком много неудачных попыток входа. Повторите позже." });
           return true;
         }
-        const row = this.findByFioStatement.get(accountKey) as Record<string, unknown> | undefined;
-        const user = row ? storedUser(row) : null;
         let verified = false;
         if (this.enabled && user) {
           verified = await verifyPasswordAsync(password, user.passwordHash, user.passwordSalt);
@@ -522,21 +857,153 @@ export class UserAuthService {
           timingSafeEqual(dummy, dummyHash);
         }
         if (!this.enabled || !user || !verified) {
-          this.recordLoginFailure(ip, accountKey, this.now());
+          const failAt = this.now();
+          this.recordLoginFailure(ip, accountKey, failAt);
+          this.recordAuthEvent({
+            userId: user?.id ?? null,
+            fio: user?.fio ?? fio,
+            eventType: "login_failed",
+            success: false,
+            ip,
+            userAgent,
+            details: user ? "Неверный пароль" : "Пользователь не найден",
+            now: failAt,
+          });
           serveJson(response, 401, { message: "Неверные ФИО или пароль." });
           return true;
         }
+        if (user.totpEnabled && user.totpSecret) {
+          const inlineCode = typeof body.totpCode === "string" ? body.totpCode : "";
+          const verifyNow = this.now();
+          if (!inlineCode) {
+            const challengeToken = this.createTotpChallenge(user, ip, verifyNow);
+            this.recordAuthEvent({
+              userId: user.id,
+              fio: user.fio,
+              eventType: "login_2fa_required",
+              success: true,
+              ip,
+              userAgent,
+              details: "Пароль верный, ожидание кода Google Authenticator",
+              now: verifyNow,
+            });
+            serveJson(response, 200, { requiresTotp: true, challengeToken, fio: user.fio });
+            return true;
+          }
+          const check = verifyTotpCode(user.totpSecret, inlineCode, verifyNow, {
+            window: 1,
+            lastAcceptedStep: user.totpLastStep,
+          });
+          if (!check.valid) {
+            this.recordLoginFailure(ip, accountKey, verifyNow);
+            this.recordAuthEvent({
+              userId: user.id,
+              fio: user.fio,
+              eventType: "login_2fa_failed",
+              success: false,
+              ip,
+              userAgent,
+              details: "Неверный код Google Authenticator",
+              now: verifyNow,
+            });
+            serveJson(response, 401, { message: "Неверный код из Google Authenticator." });
+            return true;
+          }
+          this.updateTotpLastStepStatement.run(check.step, user.id);
+          this.clearAccountLoginFailures(ip, accountKey);
+          this.issueSession(user, request, response, "Вход с Google Authenticator (2FA)");
+          serveJson(response, 200, { user: publicUser(user) });
+          return true;
+        }
         this.clearAccountLoginFailures(ip, accountKey);
-        const token = randomBytes(32).toString("base64url");
-        const issuedAt = this.now();
-        const expiresAt = issuedAt + sessionLifetimeMs;
-        this.deleteExpiredSessionsStatement.run(issuedAt);
-        this.createSessionStatement.run(sessionTokenHash(token), user.id, expiresAt, new Date(issuedAt).toISOString());
-        this.recordUserActivity(user.id, issuedAt, true);
-        setSessionCookie(response, token);
+        this.issueSession(user, request, response, "Вход по паролю");
         serveJson(response, 200, { user: publicUser(user) });
       } catch (error) {
         serveJson(response, error instanceof RequestBodyError ? error.statusCode : 400, { message: error instanceof RequestBodyError ? error.message : "Неверный запрос авторизации." });
+      }
+      return true;
+    }
+    if (url.pathname === "/api/auth/login/totp" && request.method === "POST") {
+      try {
+        const payload = await readJsonBody(request);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          throw new RequestBodyError(400, "challengeToken and code are required");
+        }
+        const body = payload as Record<string, unknown>;
+        const challengeToken = typeof body.challengeToken === "string" ? body.challengeToken : "";
+        const code = typeof body.code === "string" ? body.code : "";
+        if (!challengeToken || !code) {
+          throw new RequestBodyError(400, "Введите 6-значный код из Google Authenticator.");
+        }
+        const now = this.now();
+        this.pruneTotpChallenges(now);
+        const challenge = this.totpChallenges.get(challengeToken);
+        const ip = clientIp(request);
+        const userAgent = requestUserAgent(request);
+        if (!challenge || challenge.expiresAt <= now) {
+          this.totpChallenges.delete(challengeToken);
+          serveJson(response, 401, { message: "Сессия подтверждения истекла. Введите пароль заново." });
+          return true;
+        }
+        const accountKey = fioKey(challenge.fio);
+        const retryAfter = this.loginRetryAfterSeconds(ip, accountKey, now);
+        if (retryAfter !== null) {
+          this.recordAuthEvent({
+            userId: challenge.userId,
+            fio: challenge.fio,
+            eventType: "login_rate_limited",
+            success: false,
+            ip,
+            userAgent,
+            details: `Блокировка 2FA (${retryAfter} сек.)`,
+            now,
+          });
+          response.setHeader("Retry-After", String(retryAfter));
+          serveJson(response, 429, { message: "Слишком много неудачных попыток входа. Повторите позже." });
+          return true;
+        }
+        const row = this.findByIdStatement.get(challenge.userId) as Record<string, unknown> | undefined;
+        const user = row ? storedUser(row) : null;
+        if (!this.enabled || !user || !user.totpEnabled || !user.totpSecret) {
+          this.totpChallenges.delete(challengeToken);
+          serveJson(response, 401, { message: "Сессия подтверждения недействительна. Введите пароль заново." });
+          return true;
+        }
+        const check = verifyTotpCode(user.totpSecret, code, now, {
+          window: 1,
+          lastAcceptedStep: user.totpLastStep,
+        });
+        if (!check.valid) {
+          challenge.attempts += 1;
+          if (challenge.attempts >= maxTotpChallengeAttempts) {
+            this.totpChallenges.delete(challengeToken);
+          }
+          this.recordLoginFailure(ip, accountKey, now);
+          this.recordAuthEvent({
+            userId: user.id,
+            fio: user.fio,
+            eventType: "login_2fa_failed",
+            success: false,
+            ip,
+            userAgent,
+            details: "Неверный код Google Authenticator",
+            now,
+          });
+          serveJson(response, 401, {
+            message: challenge.attempts >= maxTotpChallengeAttempts
+              ? "Превышено число попыток ввода кода. Введите пароль заново."
+              : "Неверный код из Google Authenticator.",
+            challengeExpired: challenge.attempts >= maxTotpChallengeAttempts,
+          });
+          return true;
+        }
+        this.totpChallenges.delete(challengeToken);
+        this.updateTotpLastStepStatement.run(check.step, user.id);
+        this.clearAccountLoginFailures(ip, accountKey);
+        this.issueSession(user, request, response, "Вход с Google Authenticator (2FA)");
+        serveJson(response, 200, { user: publicUser(user) });
+      } catch (error) {
+        serveJson(response, error instanceof RequestBodyError ? error.statusCode : 400, { message: error instanceof RequestBodyError ? error.message : "Неверный запрос подтверждения 2FA." });
       }
       return true;
     }
@@ -548,6 +1015,18 @@ export class UserAuthService {
         this.deleteSessionStatement.run(tokenHash);
         if (session && typeof session.user_id === "string") {
           const now = this.now();
+          const row = this.findByIdStatement.get(session.user_id) as Record<string, unknown> | undefined;
+          const fio = row && typeof row.fio === "string" ? row.fio : "Пользователь";
+          this.recordAuthEvent({
+            userId: session.user_id,
+            fio,
+            eventType: "logout",
+            success: true,
+            ip: clientIp(request),
+            userAgent: requestUserAgent(request),
+            details: "Выход вручную",
+            now,
+          });
           if (!this.countActiveUserSessionsStatement.get(session.user_id, now)) {
             this.loggedOutUsers.add(session.user_id);
           }
@@ -555,6 +1034,91 @@ export class UserAuthService {
       }
       clearSessionCookie(response);
       serveJson(response, 200, { ok: true });
+      return true;
+    }
+    if (url.pathname === "/api/users/totp/setup" && request.method === "POST") {
+      const admin = this.requireAdmin(request, response);
+      if (!admin) return true;
+      try {
+        const payload = await readJsonBody(request, 16 * 1024);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof (payload as Record<string, unknown>).id !== "string") {
+          throw new RequestBodyError(400, "id is required");
+        }
+        const result = this.setupUserTotp((payload as Record<string, unknown>).id as string);
+        serveJson(response, 200, result);
+      } catch (error) {
+        const status = error instanceof RequestBodyError ? error.statusCode : error instanceof Error && error.message === "User not found" ? 404 : 400;
+        serveJson(response, status, { message: error instanceof Error ? error.message : "Не удалось подготовить 2FA." });
+      }
+      return true;
+    }
+    if (url.pathname === "/api/users/totp/confirm" && request.method === "POST") {
+      const admin = this.requireAdmin(request, response);
+      if (!admin) return true;
+      try {
+        const payload = await readJsonBody(request, 16 * 1024);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          throw new RequestBodyError(400, "id and code are required");
+        }
+        const body = payload as Record<string, unknown>;
+        if (typeof body.id !== "string" || typeof body.code !== "string") {
+          throw new RequestBodyError(400, "id and code are required");
+        }
+        const updated = this.confirmUserTotp(body.id, body.code, admin, request);
+        serveJson(response, 200, { user: updated });
+      } catch (error) {
+        const status = error instanceof RequestBodyError ? error.statusCode : error instanceof Error && error.message === "User not found" ? 404 : 400;
+        serveJson(response, status, { message: error instanceof Error ? error.message : "Не удалось подтвердить 2FA." });
+      }
+      return true;
+    }
+    if (url.pathname === "/api/users/totp/disable" && request.method === "POST") {
+      const admin = this.requireAdmin(request, response);
+      if (!admin) return true;
+      try {
+        const payload = await readJsonBody(request, 16 * 1024);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof (payload as Record<string, unknown>).id !== "string") {
+          throw new RequestBodyError(400, "id is required");
+        }
+        const updated = this.disableUserTotp((payload as Record<string, unknown>).id as string, admin, request);
+        serveJson(response, 200, { user: updated });
+      } catch (error) {
+        const status = error instanceof RequestBodyError ? error.statusCode : error instanceof Error && error.message === "User not found" ? 404 : 400;
+        serveJson(response, status, { message: error instanceof Error ? error.message : "Не удалось отключить 2FA." });
+      }
+      return true;
+    }
+    if (url.pathname === "/api/users/logout-all" && request.method === "POST") {
+      const admin = this.requireAdmin(request, response);
+      if (!admin) return true;
+      try {
+        const payload = await readJsonBody(request, 16 * 1024);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof (payload as Record<string, unknown>).id !== "string") {
+          throw new RequestBodyError(400, "id is required");
+        }
+        const currentToken = cookieValue(request);
+        const result = this.forceLogoutUser(
+          (payload as Record<string, unknown>).id as string,
+          admin,
+          request,
+          currentToken ? sessionTokenHash(currentToken) : null,
+        );
+        serveJson(response, 200, result);
+      } catch (error) {
+        const status = error instanceof RequestBodyError ? error.statusCode : error instanceof Error && error.message === "User not found" ? 404 : 400;
+        serveJson(response, status, { message: error instanceof Error ? error.message : "Не удалось завершить сессии." });
+      }
+      return true;
+    }
+    if (url.pathname === "/api/users/auth-history" && request.method === "GET") {
+      if (!this.requireAdmin(request, response)) return true;
+      const userId = url.searchParams.get("userId")?.trim() || null;
+      const category = url.searchParams.get("category")?.trim() || "all";
+      const limitRaw = Number(url.searchParams.get("limit") ?? 50);
+      const offsetRaw = Number(url.searchParams.get("offset") ?? 0);
+      const limit = Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.trunc(limitRaw))) : 50;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.trunc(offsetRaw)) : 0;
+      serveJson(response, 200, this.getAuthHistory({ userId, category, limit, offset }));
       return true;
     }
     if (positionsRoute) {
@@ -602,7 +1166,7 @@ export class UserAuthService {
           const value = payload as Record<string, unknown>;
           if (typeof value.id !== "string") throw new RequestBodyError(400, "id is required");
           const input = this.parseUserInput(payload, false);
-          serveJson(response, 200, { user: this.updateUser(value.id, input) });
+          serveJson(response, 200, { user: this.updateUser(value.id, input, user, request) });
         } else if (request.method === "DELETE") {
           const payload = await readJsonBody(request);
           if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "id is required");
@@ -635,10 +1199,173 @@ export class UserAuthService {
       fio: validateFio(value.fio), password: validatePassword(value.password, passwordRequired), permissions: parsePermissions(value.permissions),
       positionId: value.positionId == null ? value.positionId : parsePositionId(value.positionId),
       oneCUser: parseOneCUser(value.oneCUser),
+      autoLogoutTime: parseAutoLogoutTime(value.autoLogoutTime),
     };
   }
 
+  private setupUserTotp(id: string): {
+    secret: string;
+    formattedSecret: string;
+    otpauthUri: string;
+    qrSvg: string;
+    alreadyEnabled: boolean;
+  } {
+    const row = this.findByIdStatement.get(id) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("User not found");
+    const user = storedUser(row);
+    const secret = generateTotpSecret();
+    this.updateTotpPendingStatement.run(secret, id);
+    const otpauthUri = buildOtpAuthUri(user.fio, secret);
+    return {
+      secret,
+      formattedSecret: formatTotpSecretForDisplay(secret),
+      otpauthUri,
+      qrSvg: renderQrCodeSvg(otpauthUri),
+      alreadyEnabled: Boolean(user.totpEnabled),
+    };
+  }
+
+  private confirmUserTotp(
+    id: string,
+    code: string,
+    admin: AuthenticatedUser,
+    request: IncomingMessage,
+  ): AuthenticatedUser {
+    const row = this.findByIdStatement.get(id) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("User not found");
+    const user = storedUser(row);
+    if (!user.totpPendingSecret) {
+      throw new RequestBodyError(400, "Сначала нажмите «Настроить Google Authenticator», чтобы сгенерировать QR-код.");
+    }
+    const normalized = normalizeTotpCode(code);
+    if (!normalized) {
+      throw new RequestBodyError(400, "Введите 6-значный код из Google Authenticator.");
+    }
+    const now = this.now();
+    const check = verifyTotpCode(user.totpPendingSecret, normalized, now, { window: 1 });
+    if (!check.valid) {
+      throw new RequestBodyError(400, "Код не подошёл. Проверьте время на телефоне и введите текущий 6-значный код.");
+    }
+    const wasEnabled = Boolean(user.totpEnabled);
+    this.activateTotpStatement.run(user.totpPendingSecret, check.step, id);
+    if (id !== admin.id) {
+      this.deleteUserSessionsStatement.run(id);
+      this.loggedOutUsers.add(id);
+    }
+    this.recordAuthEvent({
+      userId: id,
+      fio: user.fio,
+      eventType: wasEnabled ? "totp_reset" : "totp_enabled",
+      success: true,
+      ip: clientIp(request),
+      userAgent: requestUserAgent(request),
+      details: `${wasEnabled ? "Перевыпустил" : "Подключил"} Google Authenticator: ${admin.fio}`,
+      now,
+    });
+    return this.userWithPresence(storedUser(this.findByIdStatement.get(id)!), now);
+  }
+
+  private disableUserTotp(
+    id: string,
+    admin: AuthenticatedUser,
+    request: IncomingMessage,
+  ): AuthenticatedUser {
+    const row = this.findByIdStatement.get(id) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("User not found");
+    const user = storedUser(row);
+    this.disableTotpStatement.run(id);
+    const now = this.now();
+    this.recordAuthEvent({
+      userId: id,
+      fio: user.fio,
+      eventType: "totp_disabled",
+      success: true,
+      ip: clientIp(request),
+      userAgent: requestUserAgent(request),
+      details: `Отключил Google Authenticator: ${admin.fio}`,
+      now,
+    });
+    return this.userWithPresence(storedUser(this.findByIdStatement.get(id)!), now);
+  }
+
+  private forceLogoutUser(
+    id: string,
+    admin: AuthenticatedUser,
+    request: IncomingMessage,
+    currentAdminTokenHash: string | null,
+  ): { revokedCount: number; user: AuthenticatedUser } {
+    const row = this.findByIdStatement.get(id) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("User not found");
+    const user = storedUser(row);
+    const now = this.now();
+    const revokedCount = id === admin.id && currentAdminTokenHash
+      ? Number(this.deleteOtherUserSessionsStatement.run(id, currentAdminTokenHash).changes ?? 0)
+      : Number(this.deleteUserSessionsStatement.run(id).changes ?? 0);
+    if (id !== admin.id) {
+      this.loggedOutUsers.add(id);
+    }
+    this.recordAuthEvent({
+      userId: id,
+      fio: user.fio,
+      eventType: "force_logout",
+      success: true,
+      ip: clientIp(request),
+      userAgent: requestUserAgent(request),
+      details: `Принудительный выход со всех устройств (${admin.fio}, сессий: ${revokedCount})`,
+      now,
+    });
+    return {
+      revokedCount,
+      user: this.userWithPresence(storedUser(this.findByIdStatement.get(id)!), now),
+    };
+  }
+
+  getAuthHistory(options: {
+    userId?: string | null;
+    category?: string;
+    limit?: number;
+    offset?: number;
+  }): { events: AuthHistoryEntry[]; total: number; hasMore: boolean } {
+    const limit = Math.min(200, Math.max(1, options.limit ?? 50));
+    const offset = Math.max(0, options.offset ?? 0);
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+    if (options.userId) {
+      clauses.push("user_id = ?");
+      params.push(options.userId);
+    }
+    const category = options.category ?? "all";
+    if (category === "logins") {
+      clauses.push("event_type IN ('login_success', 'login_2fa_required')");
+    } else if (category === "failures") {
+      clauses.push("event_type IN ('login_failed', 'login_2fa_failed', 'login_rate_limited')");
+    } else if (category === "logouts") {
+      clauses.push("event_type IN ('logout', 'auto_logout', 'force_logout')");
+    } else if (category === "security") {
+      clauses.push("event_type IN ('totp_enabled', 'totp_reset', 'totp_disabled', 'auto_logout_schedule_updated', 'force_logout')");
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const totalRow = this.database.prepare(`SELECT COUNT(*) AS total FROM aggregator_auth_events ${where}`).get(...params) as { total?: number } | undefined;
+    const total = typeof totalRow?.total === "number" ? totalRow.total : 0;
+    const rows = this.database
+      .prepare(`SELECT id, user_id, fio, event_type, success, ip, user_agent, details, created_at FROM aggregator_auth_events ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset);
+    const events: AuthHistoryEntry[] = rows.map((row) => ({
+      id: Number(row.id),
+      userId: typeof row.user_id === "string" ? row.user_id : null,
+      fio: String(row.fio ?? ""),
+      eventType: String(row.event_type) as AuthEventType,
+      success: row.success === 1,
+      ip: typeof row.ip === "string" ? row.ip : null,
+      userAgent: typeof row.user_agent === "string" ? row.user_agent : null,
+      details: typeof row.details === "string" ? row.details : null,
+      createdAt: new Date(Number(row.created_at)).toISOString(),
+    }));
+    return { events, total, hasMore: offset + events.length < total };
+  }
+
   private listUsers(includePresence = false): AuthenticatedUser[] {
+    if (includePresence) this.runScheduledAutoLogouts();
     const now = includePresence ? this.now() : 0;
     const activeSessionUsers = includePresence
       ? new Set(
@@ -682,32 +1409,78 @@ export class UserAuthService {
     if (input.positionId) this.positions.requireExisting(input.positionId);
     const { hash, salt } = hashPassword(input.password);
     const id = randomBytes(16).toString("hex");
-    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
-      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date().toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null);
+    const now = this.now();
+    const autoLogoutTime = input.autoLogoutTime ?? null;
+    const lastAutoLogoutAt = autoLogoutTime ? mostRecentDailyCutoffMs(autoLogoutTime, now) : null;
+    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name, auto_logout_time, last_auto_logout_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date(now).toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null, autoLogoutTime, lastAutoLogoutAt);
+    if (autoLogoutTime) {
+      this.autoLogoutSchedules.set(id, { fio: input.fio, time: autoLogoutTime, lastCutoffMs: lastAutoLogoutAt });
+    }
     return publicUser(storedUser(this.findByIdStatement.get(id)!));
   }
 
-  private updateUser(id: string, input: UserInput): AuthenticatedUser {
+  private updateUser(id: string, input: UserInput, admin?: AuthenticatedUser, request?: IncomingMessage): AuthenticatedUser {
     const row = this.findByIdStatement.get(id) as Record<string, unknown> | undefined;
     if (!row) throw new Error("User not found");
     const existing = storedUser(row);
     const duplicate = this.findByFioStatement.get(fioKey(input.fio)) as Record<string, unknown> | undefined;
     if (duplicate && duplicate.id !== id) throw new Error("User with this FIO already exists");
     if (input.positionId) this.positions.requireExisting(input.positionId);
+    const now = this.now();
     const credentials = input.password ? hashPassword(input.password) : { hash: existing.passwordHash, salt: existing.passwordSalt };
+    const autoLogoutProvided = input.autoLogoutTime !== undefined;
+    const nextAutoLogoutTime = autoLogoutProvided ? (input.autoLogoutTime ?? null) : (existing.autoLogoutTime ?? null);
+    const autoLogoutChanged = autoLogoutProvided && nextAutoLogoutTime !== (existing.autoLogoutTime ?? null);
+    const nextLastAutoLogoutAt = autoLogoutChanged
+      ? (nextAutoLogoutTime ? mostRecentDailyCutoffMs(nextAutoLogoutTime, now) : null)
+      : existing.lastAutoLogoutAt;
     this.database.prepare(`UPDATE aggregator_users SET fio = ?, fio_key = ?, password_hash = ?, password_salt = ?, permissions = ?,
       position_id = CASE WHEN ? THEN ? ELSE position_id END,
       onec_user_id = CASE WHEN ? THEN ? ELSE onec_user_id END,
-      onec_user_name = CASE WHEN ? THEN ? ELSE onec_user_name END WHERE id = ?`)
+      onec_user_name = CASE WHEN ? THEN ? ELSE onec_user_name END,
+      auto_logout_time = CASE WHEN ? THEN ? ELSE auto_logout_time END,
+      last_auto_logout_at = CASE WHEN ? THEN ? ELSE last_auto_logout_at END WHERE id = ?`)
       .run(input.fio, fioKey(input.fio), credentials.hash, credentials.salt, JSON.stringify(input.permissions),
         Number(input.positionId !== undefined), input.positionId ?? null,
         Number(input.oneCUser !== undefined), input.oneCUser?.id ?? null,
-        Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null, id);
+        Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null,
+        Number(autoLogoutProvided), nextAutoLogoutTime,
+        Number(autoLogoutChanged), nextLastAutoLogoutAt, id);
+    if (nextAutoLogoutTime) {
+      this.autoLogoutSchedules.set(id, { fio: input.fio, time: nextAutoLogoutTime, lastCutoffMs: nextLastAutoLogoutAt });
+    } else {
+      this.autoLogoutSchedules.delete(id);
+    }
+    if (autoLogoutChanged) {
+      this.recordAuthEvent({
+        userId: id,
+        fio: input.fio,
+        eventType: "auto_logout_schedule_updated",
+        success: true,
+        ip: request ? clientIp(request) : null,
+        userAgent: requestUserAgent(request),
+        details: nextAutoLogoutTime
+          ? `Ежедневный автовыход в ${nextAutoLogoutTime} (Самара, UTC+4)${admin ? ` · ${admin.fio}` : ""}`
+          : `Автовыход по расписанию отключён${admin ? ` · ${admin.fio}` : ""}`,
+        now,
+      });
+    }
     if (input.password) {
       this.deleteUserSessionsStatement.run(id);
       this.loggedOutUsers.add(id);
+      this.recordAuthEvent({
+        userId: id,
+        fio: input.fio,
+        eventType: "force_logout",
+        success: true,
+        ip: request ? clientIp(request) : null,
+        userAgent: requestUserAgent(request),
+        details: `Сброс сессий при смене пароля${admin ? ` (${admin.fio})` : ""}`,
+        now,
+      });
     }
-    return this.userWithPresence(storedUser(this.findByIdStatement.get(id)!), this.now());
+    return this.userWithPresence(storedUser(this.findByIdStatement.get(id)!), now);
   }
 
   private deleteUser(id: string, currentUserId: string): void {
@@ -718,6 +1491,7 @@ export class UserAuthService {
     this.database.prepare("DELETE FROM aggregator_users WHERE id = ?").run(id);
     this.database.prepare("DELETE FROM aggregator_user_order WHERE user_id = ?").run(id);
     this.deleteUserSessionsStatement.run(id);
+    this.autoLogoutSchedules.delete(id);
     this.loggedOutUsers.delete(id);
     this.lastSeenInMemory.delete(id);
     this.lastSeenPersistedAt.delete(id);

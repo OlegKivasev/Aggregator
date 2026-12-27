@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=autopiter-meta-3" />
+    <link rel="stylesheet" href="/styles.css?v=auth-2fa-history-1" />
     <link rel="stylesheet" href="/product-card.css?v=pcard-redesign-4" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-81" />
@@ -39,6 +39,15 @@
           <label class="field" for="auth-fio"><span>ФИО</span><span class="auth-fio-picker"><input id="auth-fio" type="text" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="auth-fio-options" aria-expanded="false" maxlength="256" required><button class="auth-fio-picker__toggle" id="auth-fio-toggle" type="button" aria-label="Показать список пользователей" aria-controls="auth-fio-options" aria-expanded="false"></button><div class="search-history__panel auth-fio-picker__panel" id="auth-fio-options" role="listbox" aria-label="Пользователи" hidden></div></span></label>
           <label class="field" for="auth-password"><span>Пароль</span><span class="password-field"><input id="auth-password" type="password" autocomplete="current-password" minlength="3" maxlength="4096" required><button class="password-toggle" type="button" aria-label="Показать пароль" aria-controls="auth-password"><span aria-hidden="true">&#128065;</span></button></span></label>
           <button class="btn btn-primary" type="submit" id="auth-login-button">Войти</button>
+        </form>
+        <form class="auth-form auth-totp-form" id="auth-totp-form" hidden>
+          <p class="auth-totp-form__user" id="auth-totp-user"></p>
+          <p class="settings-drawer__hint">Откройте приложение Google Authenticator и введите текущий 6-значный код.</p>
+          <label class="field" for="auth-totp-code"><span>Код из Google Authenticator</span><input id="auth-totp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="000 000" required></label>
+          <div class="auth-totp-form__actions">
+            <button class="btn btn-primary" type="submit" id="auth-totp-submit">Подтвердить вход</button>
+            <button class="btn btn-light" type="button" id="auth-totp-back">Назад</button>
+          </div>
         </form>
         <p class="auth-feedback" id="auth-login-feedback" role="status" aria-live="polite"></p>
       </section>
@@ -2003,6 +2012,7 @@
               <div class="users-settings__actions">
                 <button class="btn btn-primary users-settings__create" id="user-create-open" type="button" aria-haspopup="dialog" aria-controls="user-create-dialog">Создать пользователя</button>
                 <button class="btn btn-light" id="user-positions-open" type="button" aria-haspopup="dialog" aria-controls="user-positions-dialog">Должности</button>
+                <button class="btn btn-light" id="users-auth-history-all" type="button" aria-haspopup="dialog" aria-controls="user-auth-history-dialog">Журнал входов</button>
               </div>
             </div>
             <p class="auth-feedback" id="users-feedback" role="status" aria-live="polite"></p>
@@ -2603,6 +2613,69 @@
       </form>
     </dialog>
 
+    <dialog class="user-create-dialog user-totp-dialog" id="user-totp-dialog" aria-labelledby="user-totp-title">
+      <header class="user-create-dialog__header">
+        <div>
+          <h2 id="user-totp-title">Google Authenticator (2FA)</h2>
+          <p class="settings-drawer__hint user-totp-dialog__subtitle" id="user-totp-subtitle"></p>
+        </div>
+        <button class="btn btn-light settings-close" type="button" data-user-totp-close aria-label="Закрыть настройку 2FA">×</button>
+      </header>
+      <div class="user-totp-dialog__body">
+        <p class="settings-drawer__hint" id="user-totp-warning" hidden></p>
+        <ol class="user-totp-dialog__steps">
+          <li>Установите приложение <strong>Google Authenticator</strong> на телефон сотрудника.</li>
+          <li>Нажмите «+» → «Сканировать QR-код» и наведите камеру на код ниже (или введите ключ вручную).</li>
+          <li>Введите 6-значный код из приложения для подтверждения и включения защиты.</li>
+        </ol>
+        <div class="user-totp-dialog__qr-wrap">
+          <div class="user-totp-dialog__qr" id="user-totp-qr"></div>
+          <div class="user-totp-dialog__key-box">
+            <span class="user-totp-dialog__key-label">Ключ для ручного ввода</span>
+            <code class="user-totp-dialog__key" id="user-totp-secret"></code>
+            <button class="btn btn-light btn-sm" type="button" id="user-totp-copy">Копировать ключ</button>
+          </div>
+        </div>
+        <form class="auth-form user-totp-dialog__confirm" id="user-totp-confirm-form">
+          <label class="field" for="user-totp-confirm-code">
+            <span>Код подтверждения (6 цифр)</span>
+            <input id="user-totp-confirm-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="000 000" required>
+          </label>
+          <p class="auth-feedback" id="user-totp-feedback" role="status" aria-live="polite"></p>
+          <footer class="auth-actions user-create-dialog__actions">
+            <button class="btn btn-light" type="button" data-user-totp-close>Отмена</button>
+            <button class="btn btn-primary" type="submit" id="user-totp-confirm-submit">Подтвердить и включить 2FA</button>
+          </footer>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog class="user-create-dialog user-auth-history-dialog" id="user-auth-history-dialog" aria-labelledby="user-auth-history-title">
+      <header class="user-create-dialog__header">
+        <div>
+          <h2 id="user-auth-history-title">История входов</h2>
+          <p class="settings-drawer__hint user-auth-history-dialog__subtitle" id="user-auth-history-subtitle"></p>
+        </div>
+        <div class="user-auth-history-dialog__head-actions">
+          <button class="btn btn-light" type="button" id="user-auth-history-refresh">Обновить</button>
+          <button class="btn btn-light settings-close" type="button" data-user-auth-history-close aria-label="Закрыть историю входов">×</button>
+        </div>
+      </header>
+      <div class="user-auth-history-dialog__filters" id="user-auth-history-filters" role="tablist" aria-label="Фильтр событий">
+        <button type="button" class="auth-history-filter is-active" data-history-category="all" role="tab" aria-selected="true">Все</button>
+        <button type="button" class="auth-history-filter" data-history-category="logins" role="tab" aria-selected="false">Входы</button>
+        <button type="button" class="auth-history-filter" data-history-category="failures" role="tab" aria-selected="false">Ошибки</button>
+        <button type="button" class="auth-history-filter" data-history-category="logouts" role="tab" aria-selected="false">Выходы</button>
+        <button type="button" class="auth-history-filter" data-history-category="security" role="tab" aria-selected="false">Безопасность</button>
+      </div>
+      <p class="auth-feedback" id="user-auth-history-feedback" role="status" aria-live="polite"></p>
+      <div class="auth-history-list" id="user-auth-history-list"></div>
+      <footer class="user-auth-history-dialog__footer">
+        <span class="panel__meta" id="user-auth-history-count"></span>
+        <button class="btn btn-light" type="button" id="user-auth-history-more" hidden>Показать ещё</button>
+      </footer>
+    </dialog>
+
     <dialog class="user-create-dialog user-positions-dialog" id="user-positions-dialog" aria-labelledby="user-positions-title">
       <header class="user-positions-dialog__header">
         <div class="user-positions-dialog__heading">
@@ -3175,7 +3248,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=partial-import-3"></script>
+    <script type="module" src="/auth-ui.js?v=auth-2fa-history-1"></script>
     <dialog class="autopiter-return-dialog" id="autopiter-return-dialog" aria-labelledby="autopiter-return-dialog-title">
       <div class="autopiter-return-dialog__header">
         <div>

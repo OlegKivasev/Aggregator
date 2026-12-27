@@ -4,6 +4,11 @@ import { getPricingAccess } from "./pricing-access.js";
 
 const authScreen = document.querySelector("#auth-screen");
 const loginForm = document.querySelector("#auth-login-form");
+const totpForm = document.querySelector("#auth-totp-form");
+const totpUserLabel = document.querySelector("#auth-totp-user");
+const totpCodeInput = document.querySelector("#auth-totp-code");
+const totpSubmitButton = document.querySelector("#auth-totp-submit");
+const totpBackButton = document.querySelector("#auth-totp-back");
 const fioInput = document.querySelector("#auth-fio");
 const fioOptions = document.querySelector("#auth-fio-options");
 const fioPicker = document.querySelector(".auth-fio-picker");
@@ -18,6 +23,7 @@ const settingsDrawer = document.querySelector("#settings-drawer");
 const usersSettings = document.querySelector("#users-settings");
 const usersList = document.querySelector("#users-list");
 const usersFeedback = document.querySelector("#users-feedback");
+const usersAuthHistoryAllButton = document.querySelector("#users-auth-history-all");
 const userCreateForm = document.querySelector("#user-create-form");
 const userCreateDialog = document.querySelector("#user-create-dialog");
 const userCreateOpen = document.querySelector("#user-create-open");
@@ -28,6 +34,27 @@ const userFioInput = document.querySelector("#user-fio");
 const userPasswordInput = document.querySelector("#user-password");
 const userPositionInput = document.querySelector("#user-position");
 const permissionInputs = [...document.querySelectorAll("#user-permissions input[type=checkbox]")];
+const userTotpDialog = document.querySelector("#user-totp-dialog");
+const userTotpSubtitle = document.querySelector("#user-totp-subtitle");
+const userTotpWarning = document.querySelector("#user-totp-warning");
+const userTotpQr = document.querySelector("#user-totp-qr");
+const userTotpSecret = document.querySelector("#user-totp-secret");
+const userTotpCopyButton = document.querySelector("#user-totp-copy");
+const userTotpConfirmForm = document.querySelector("#user-totp-confirm-form");
+const userTotpConfirmCode = document.querySelector("#user-totp-confirm-code");
+const userTotpConfirmSubmit = document.querySelector("#user-totp-confirm-submit");
+const userTotpFeedback = document.querySelector("#user-totp-feedback");
+const userTotpCloseButtons = [...document.querySelectorAll("[data-user-totp-close]")];
+const userAuthHistoryDialog = document.querySelector("#user-auth-history-dialog");
+const userAuthHistoryTitle = document.querySelector("#user-auth-history-title");
+const userAuthHistorySubtitle = document.querySelector("#user-auth-history-subtitle");
+const userAuthHistoryRefresh = document.querySelector("#user-auth-history-refresh");
+const userAuthHistoryFilters = document.querySelector("#user-auth-history-filters");
+const userAuthHistoryFeedback = document.querySelector("#user-auth-history-feedback");
+const userAuthHistoryList = document.querySelector("#user-auth-history-list");
+const userAuthHistoryCount = document.querySelector("#user-auth-history-count");
+const userAuthHistoryMore = document.querySelector("#user-auth-history-more");
+const userAuthHistoryCloseButtons = [...document.querySelectorAll("[data-user-auth-history-close]")];
 
 const messageFor = async (response, fallback) => {
   try {
@@ -49,6 +76,45 @@ const SHORT_MONTHS_RU = ["янв", "фев", "мар", "апр", "мая", "ию
 const pad2 = (value) => String(value).padStart(2, "0");
 
 const formatExactDateTime = (date) => `${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}.${date.getFullYear()}, ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+
+const formatExactDateTimeWithSeconds = (iso) => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso ?? "");
+  return `${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}.${date.getFullYear()}, ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+};
+
+const formatUserAgentSummary = (ua) => {
+  if (typeof ua !== "string" || !ua.trim()) return "";
+  let browser = "Браузер";
+  if (/YaBrowser\//i.test(ua)) browser = "Яндекс.Браузер";
+  else if (/Edg\//i.test(ua)) browser = "Edge";
+  else if (/OPR\/|Opera/i.test(ua)) browser = "Opera";
+  else if (/Chrome\//i.test(ua) && !/Chromium\//i.test(ua)) browser = "Chrome";
+  else if (/Firefox\//i.test(ua)) browser = "Firefox";
+  else if (/Safari\//i.test(ua)) browser = "Safari";
+  let os = "";
+  if (/iPhone|iPad|iPod/i.test(ua)) os = /iPad/i.test(ua) ? "iPad" : "iPhone";
+  else if (/Android/i.test(ua)) os = "Android";
+  else if (/Windows/i.test(ua)) os = "Windows";
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = "macOS";
+  else if (/Linux/i.test(ua)) os = "Linux";
+  return os ? `${browser} · ${os}` : browser;
+};
+
+const AUTH_EVENT_META = {
+  login_success: { label: "Успешный вход", badge: "Вход", tone: "ok", itemClass: "" },
+  login_failed: { label: "Неудачный вход", badge: "Ошибка", tone: "fail", itemClass: "auth-history-item--failure" },
+  login_2fa_required: { label: "Запрошен код 2FA", badge: "2FA", tone: "info", itemClass: "auth-history-item--security" },
+  login_2fa_failed: { label: "Неверный код 2FA", badge: "Ошибка 2FA", tone: "fail", itemClass: "auth-history-item--failure" },
+  login_rate_limited: { label: "Блокировка входа", badge: "Лимит", tone: "fail", itemClass: "auth-history-item--failure" },
+  logout: { label: "Выход из аккаунта", badge: "Выход", tone: "warn", itemClass: "auth-history-item--logout" },
+  auto_logout: { label: "Автовыход по расписанию", badge: "Автовыход", tone: "warn", itemClass: "auth-history-item--logout" },
+  force_logout: { label: "Принудительный выход", badge: "Сброс сессий", tone: "warn", itemClass: "auth-history-item--logout" },
+  totp_enabled: { label: "Подключён Google Authenticator", badge: "2FA вкл", tone: "info", itemClass: "auth-history-item--security" },
+  totp_reset: { label: "Перевыпущен Google Authenticator", badge: "2FA обновл", tone: "info", itemClass: "auth-history-item--security" },
+  totp_disabled: { label: "Отключён Google Authenticator", badge: "2FA выкл", tone: "warn", itemClass: "auth-history-item--security" },
+  auto_logout_schedule_updated: { label: "Изменено расписание автовыхода", badge: "Расписание", tone: "info", itemClass: "auth-history-item--security" },
+};
 
 const formatUserPresence = (user, nowMs = Date.now()) => {
   const seenDate = typeof user?.lastSeenAt === "string" && user.lastSeenAt ? new Date(user.lastSeenAt) : null;
@@ -109,7 +175,14 @@ const sendPresencePing = () => {
   const now = Date.now();
   if (now - lastPresencePingAt < 30_000) return;
   lastPresencePingAt = now;
-  fetch("/api/auth/ping", { method: "POST", cache: "no-store" }).catch(() => {});
+  fetch("/api/auth/ping", { method: "POST", cache: "no-store" })
+    .then((response) => {
+      if (response.status === 401 && window.aggregatorAuthState?.user?.fio) {
+        stopPresenceHeartbeat();
+        window.location.reload();
+      }
+    })
+    .catch(() => {});
 };
 
 const startPresenceHeartbeat = () => {
@@ -332,7 +405,25 @@ const renderUsers = (users) => {
       oneCSummary.hidden = !oneCSummary.textContent;
     };
     updateOneCSummary();
-    info.append(titleRow, positionSummary, oneCSummary, permissions);
+    const securityChips = document.createElement("div");
+    securityChips.className = "users-list__security-chips";
+    const updateSecurityChips = () => {
+      securityChips.replaceChildren();
+      if (user.totpEnabled) {
+        const chip = document.createElement("span");
+        chip.className = "users-list__chip users-list__chip--2fa";
+        chip.textContent = "2FA: Google Authenticator";
+        securityChips.append(chip);
+      }
+      if (user.autoLogoutTime) {
+        const chip = document.createElement("span");
+        chip.className = "users-list__chip users-list__chip--logout";
+        chip.textContent = `Автовыход: ${user.autoLogoutTime}`;
+        securityChips.append(chip);
+      }
+    };
+    updateSecurityChips();
+    info.append(titleRow, positionSummary, oneCSummary, permissions, securityChips);
     summary.append(info);
     const handle = document.createElement("button");
     handle.type = "button";
@@ -359,6 +450,29 @@ const renderUsers = (users) => {
       <label class="field"><span>Новый пароль</span><span class="password-field"><input name="password" type="password" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" minlength="3" maxlength="4096"><button class="password-toggle" type="button" aria-label="Показать пароль" aria-pressed="false"><span aria-hidden="true">&#128065;</span></button></span></label>
       <p class="settings-drawer__hint">Оставьте пароль пустым, чтобы сохранить текущий.</p>
       <fieldset class="supplier-options__list"><legend>Доступные формы</legend></fieldset>
+      <div class="users-security-card" data-user-security-card>
+        <button type="button" class="users-security-card__header" data-user-security-toggle aria-expanded="false">
+          <span class="users-security-card__title">Безопасность, 2FA и автовыход</span>
+          <span class="users-security-card__status" data-user-totp-status></span>
+        </button>
+        <div class="users-security-card__body" data-user-security-body hidden>
+          <div class="users-auto-logout-row">
+            <label class="users-auto-logout-row__toggle">
+              <input type="checkbox" name="autoLogoutEnabled">
+              <span>Автовыход ежедневно в</span>
+            </label>
+            <input class="users-auto-logout-row__time" type="time" name="autoLogoutTime" value="00:00" aria-label="Время автоматического выхода" title="Завершает все сессии сотрудника со всех устройств ежедневно в это время (Самара, UTC+4)">
+            <button class="btn btn-light users-auto-logout-row__preset" type="button" data-auto-logout-midnight title="Установить выход в полночь (00:00)">00:00</button>
+            <span class="users-auto-logout-row__tz">Самара, со всех устройств</span>
+          </div>
+          <div class="users-security-card__actions">
+            <button class="btn btn-light" type="button" data-user-totp-setup></button>
+            <button class="btn btn-light" type="button" data-user-totp-disable hidden>Отключить 2FA</button>
+            <button class="btn btn-light" type="button" data-user-auth-history>История входов</button>
+            <button class="btn btn-light" type="button" data-user-logout-all>Выйти со всех устройств</button>
+          </div>
+        </div>
+      </div>
       <div class="auth-actions"><button class="btn btn-primary" type="submit">Сохранить</button></div>
       <p class="auth-feedback" role="status" aria-live="polite"></p>`;
     const fioInput = form.elements.namedItem("fio");
@@ -370,6 +484,47 @@ const renderUsers = (users) => {
     if (oneCUserSelect) {
       fillOneCUserSelect(oneCUserSelect, cachedOneCUsers ?? [], user.oneCUser ?? null);
     }
+    const autoLogoutEnabledInput = form.elements.namedItem("autoLogoutEnabled");
+    const autoLogoutTimeInput = form.elements.namedItem("autoLogoutTime");
+    const autoLogoutMidnightBtn = form.querySelector("[data-auto-logout-midnight]");
+    const securityToggleBtn = form.querySelector("[data-user-security-toggle]");
+    const securityBodyEl = form.querySelector("[data-user-security-body]");
+    securityToggleBtn?.addEventListener("click", () => {
+      const nextOpen = securityBodyEl.hidden;
+      securityBodyEl.hidden = !nextOpen;
+      securityToggleBtn.setAttribute("aria-expanded", String(nextOpen));
+    });
+    const syncAutoLogoutControls = () => {
+      autoLogoutEnabledInput.checked = Boolean(user.autoLogoutTime);
+      autoLogoutTimeInput.value = user.autoLogoutTime || "00:00";
+      autoLogoutTimeInput.disabled = !autoLogoutEnabledInput.checked;
+    };
+    syncAutoLogoutControls();
+    autoLogoutEnabledInput.addEventListener("change", () => {
+      autoLogoutTimeInput.disabled = !autoLogoutEnabledInput.checked;
+      if (autoLogoutEnabledInput.checked && !autoLogoutTimeInput.value) {
+        autoLogoutTimeInput.value = "00:00";
+      }
+    });
+    autoLogoutMidnightBtn.addEventListener("click", () => {
+      autoLogoutEnabledInput.checked = true;
+      autoLogoutTimeInput.disabled = false;
+      autoLogoutTimeInput.value = "00:00";
+    });
+    const totpStatusEl = form.querySelector("[data-user-totp-status]");
+    const totpSetupBtn = form.querySelector("[data-user-totp-setup]");
+    const totpDisableBtn = form.querySelector("[data-user-totp-disable]");
+    const authHistoryBtn = form.querySelector("[data-user-auth-history]");
+    const logoutAllBtn = form.querySelector("[data-user-logout-all]");
+    const syncTotpUi = () => {
+      const enabled = Boolean(user.totpEnabled);
+      totpStatusEl.textContent = enabled ? "2FA: Включена" : "2FA: Выключена";
+      totpStatusEl.dataset.enabled = enabled ? "true" : "false";
+      totpSetupBtn.textContent = enabled ? "Перевыпустить QR-код" : "Настроить Google Authenticator";
+      totpDisableBtn.hidden = !enabled;
+      updateSecurityChips();
+    };
+    syncTotpUi();
     const passwordInput = form.elements.namedItem("password");
     passwordInput.id = `user-edit-password-${usersList.children.length}`;
     const passwordToggle = form.querySelector(".password-toggle");
@@ -410,6 +565,73 @@ const renderUsers = (users) => {
     const feedback = form.querySelector(".auth-feedback");
     const saveButton = form.querySelector('[type="submit"]');
     const actions = form.querySelector(".auth-actions");
+    totpSetupBtn.addEventListener("click", () => {
+      void openUserTotpSetup(user, (updatedUser) => {
+        Object.assign(user, updatedUser);
+        syncTotpUi();
+        applyPresenceElement(presenceBadge, presenceText, user);
+        const allUsers = [...userPresenceBindings.values()].map((entry) => entry.user);
+        updateOnlineSummary(allUsers);
+        feedback.textContent = "Google Authenticator (2FA) активирован.";
+        feedback.dataset.state = "success";
+      });
+    });
+    totpDisableBtn.addEventListener("click", async () => {
+      if (!window.confirm(`Отключить двухфакторную аутентификацию Google Authenticator для «${user.fio}»?`)) return;
+      totpDisableBtn.disabled = true;
+      feedback.textContent = "";
+      delete feedback.dataset.state;
+      try {
+        const response = await fetch("/api/users/totp/disable", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: user.id }),
+        });
+        if (!response.ok) throw new Error(await messageFor(response, "Не удалось отключить 2FA."));
+        const payload = await response.json();
+        Object.assign(user, payload.user);
+        syncTotpUi();
+        feedback.textContent = "Двухфакторная аутентификация отключена.";
+        feedback.dataset.state = "success";
+      } catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : "Не удалось отключить 2FA.";
+      } finally {
+        totpDisableBtn.disabled = false;
+      }
+    });
+    authHistoryBtn.addEventListener("click", () => {
+      void openUserAuthHistory({ userId: user.id, fio: user.fio });
+    });
+    logoutAllBtn.addEventListener("click", async () => {
+      if (!window.confirm(`Завершить все активные сессии пользователя «${user.fio}» на всех устройствах?`)) return;
+      logoutAllBtn.disabled = true;
+      feedback.textContent = "";
+      delete feedback.dataset.state;
+      try {
+        const response = await fetch("/api/users/logout-all", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: user.id }),
+        });
+        if (!response.ok) throw new Error(await messageFor(response, "Не удалось завершить сессии."));
+        const payload = await response.json();
+        if (payload?.user) {
+          Object.assign(user, payload.user);
+          applyPresenceElement(presenceBadge, presenceText, user);
+          const allUsers = [...userPresenceBindings.values()].map((entry) => entry.user);
+          updateOnlineSummary(allUsers);
+        }
+        const count = Number(payload?.revokedCount ?? 0);
+        feedback.textContent = count > 0
+          ? `Сессии завершены (${count}). Пользователю потребуется войти заново.`
+          : "Активных сессий на других устройствах не найдено.";
+        feedback.dataset.state = "success";
+      } catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : "Не удалось завершить сессии.";
+      } finally {
+        logoutAllBtn.disabled = false;
+      }
+    });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       feedback.textContent = "";
@@ -423,6 +645,7 @@ const renderUsers = (users) => {
           ...(passwordInput.value ? { password: passwordInput.value } : {}),
           positionId: positionInput.value || null,
           permissions: [...fieldset.querySelectorAll("input:checked")].map((input) => input.value),
+          autoLogoutTime: autoLogoutEnabledInput.checked ? (autoLogoutTimeInput.value || "00:00") : null,
         };
         if (oneCUserSelect) {
           const selectedOption = oneCUserSelect.selectedOptions[0];
@@ -445,6 +668,8 @@ const renderUsers = (users) => {
         user.repairSettings = payload.user.repairSettings;
         user.pricingSettings = payload.user.pricingSettings;
         user.oneCUser = payload.user.oneCUser;
+        user.totpEnabled = payload.user.totpEnabled;
+        user.autoLogoutTime = payload.user.autoLogoutTime;
         user.lastSeenAt = payload.user.lastSeenAt;
         user.online = payload.user.online;
         fio.textContent = user.fio;
@@ -457,6 +682,8 @@ const renderUsers = (users) => {
         permissions.textContent = accessLabel(user);
         positionsUi.updateSummary(positionSummary, user.positionId);
         updateOneCSummary();
+        syncAutoLogoutControls();
+        syncTotpUi();
         passwordInput.value = "";
         hidePassword();
         if (window.aggregatorAuthState?.user?.id === user.id) applyAccess(user);
@@ -753,10 +980,263 @@ userCreateForm?.addEventListener("submit", async (event) => {
   }
 });
 
+let totpDialogState = null;
+
+const renderQrSvgSafely = (container, svgMarkup) => {
+  container.replaceChildren();
+  if (typeof svgMarkup !== "string" || !svgMarkup.trim()) return;
+  const parsed = new DOMParser().parseFromString(svgMarkup, "image/svg+xml");
+  const svg = parsed.documentElement;
+  if (svg && svg.tagName.toLowerCase() === "svg") {
+    container.append(document.importNode(svg, true));
+  }
+};
+
+const openUserTotpSetup = async (user, onConfirmed) => {
+  if (!userTotpDialog) return;
+  totpDialogState = { user, secret: "", onConfirmed };
+  userTotpSubtitle.textContent = user.fio;
+  userTotpWarning.hidden = !user.totpEnabled;
+  userTotpWarning.textContent = user.totpEnabled
+    ? "У пользователя уже включена 2FA. Пока вы не подтвердите новый код, продолжит действовать старый ключ."
+    : "";
+  userTotpQr.replaceChildren();
+  userTotpSecret.textContent = "Генерация ключа…";
+  userTotpConfirmCode.value = "";
+  userTotpFeedback.textContent = "";
+  delete userTotpFeedback.dataset.state;
+  userTotpConfirmSubmit.disabled = true;
+  if (!userTotpDialog.open) userTotpDialog.showModal();
+  try {
+    const response = await fetch("/api/users/totp/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id }),
+    });
+    if (!response.ok) throw new Error(await messageFor(response, "Не удалось сгенерировать QR-код."));
+    const payload = await response.json();
+    if (!totpDialogState || totpDialogState.user.id !== user.id) return;
+    totpDialogState.secret = payload.secret || "";
+    userTotpSecret.textContent = payload.formattedSecret || payload.secret || "";
+    renderQrSvgSafely(userTotpQr, payload.qrSvg);
+    userTotpConfirmSubmit.disabled = false;
+    userTotpConfirmCode.focus();
+  } catch (error) {
+    userTotpSecret.textContent = "";
+    userTotpFeedback.textContent = error instanceof Error ? error.message : "Не удалось сгенерировать QR-код.";
+  }
+};
+
+for (const button of userTotpCloseButtons) {
+  button.addEventListener("click", () => userTotpDialog?.close());
+}
+userTotpDialog?.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" || event.key === "Tab") event.stopPropagation();
+});
+userTotpDialog?.addEventListener("close", () => {
+  totpDialogState = null;
+  userTotpConfirmCode.value = "";
+  userTotpFeedback.textContent = "";
+  delete userTotpFeedback.dataset.state;
+});
+userTotpCopyButton?.addEventListener("click", async () => {
+  if (!totpDialogState?.secret) return;
+  try {
+    await navigator.clipboard.writeText(totpDialogState.secret);
+    userTotpFeedback.textContent = "Ключ скопирован в буфер обмена.";
+    userTotpFeedback.dataset.state = "success";
+  } catch {
+    userTotpFeedback.textContent = "Не удалось скопировать ключ. Выделите и скопируйте его вручную.";
+    delete userTotpFeedback.dataset.state;
+  }
+});
+userTotpConfirmForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!totpDialogState) return;
+  userTotpConfirmSubmit.disabled = true;
+  userTotpFeedback.textContent = "";
+  delete userTotpFeedback.dataset.state;
+  try {
+    const response = await fetch("/api/users/totp/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: totpDialogState.user.id, code: userTotpConfirmCode.value }),
+    });
+    if (!response.ok) throw new Error(await messageFor(response, "Не удалось подтвердить код."));
+    const payload = await response.json();
+    const callback = totpDialogState.onConfirmed;
+    userTotpDialog.close();
+    if (callback && payload?.user) callback(payload.user);
+  } catch (error) {
+    userTotpFeedback.textContent = error instanceof Error ? error.message : "Не удалось подтвердить код.";
+    userTotpConfirmCode.focus();
+  } finally {
+    userTotpConfirmSubmit.disabled = false;
+  }
+});
+
+let authHistoryState = { userId: null, fio: "", category: "all", offset: 0, total: 0, loading: false };
+
+const renderAuthHistoryItems = (events, append) => {
+  if (!append) userAuthHistoryList.replaceChildren();
+  if (!append && events.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "auth-history-empty";
+    empty.textContent = "Событий по выбранному фильтру пока нет.";
+    userAuthHistoryList.append(empty);
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  for (const item of events) {
+    const meta = AUTH_EVENT_META[item.eventType] ?? {
+      label: item.eventType,
+      badge: item.success ? "ОК" : "Ошибка",
+      tone: item.success ? "ok" : "fail",
+      itemClass: item.success ? "" : "auth-history-item--failure",
+    };
+    const card = document.createElement("article");
+    card.className = `auth-history-item ${meta.itemClass}`.trim();
+    const top = document.createElement("div");
+    top.className = "auth-history-item__top";
+    const title = document.createElement("div");
+    title.className = "auth-history-item__title";
+    const badge = document.createElement("span");
+    badge.className = `auth-history-item__badge auth-history-item__badge--${meta.tone}`;
+    badge.textContent = meta.badge;
+    const label = document.createElement("span");
+    label.textContent = authHistoryState.userId ? meta.label : `${item.fio} — ${meta.label}`;
+    title.append(badge, label);
+    const time = document.createElement("time");
+    time.className = "auth-history-item__time";
+    time.dateTime = item.createdAt;
+    time.textContent = formatExactDateTimeWithSeconds(item.createdAt);
+    top.append(title, time);
+    const metaRow = document.createElement("div");
+    metaRow.className = "auth-history-item__meta";
+    if (item.details) {
+      const detailsSpan = document.createElement("span");
+      detailsSpan.textContent = item.details;
+      metaRow.append(detailsSpan);
+    }
+    if (item.ip) {
+      const ipSpan = document.createElement("span");
+      ipSpan.textContent = `IP: ${item.ip}`;
+      metaRow.append(ipSpan);
+    }
+    if (item.userAgent) {
+      const uaSpan = document.createElement("span");
+      uaSpan.textContent = formatUserAgentSummary(item.userAgent);
+      uaSpan.title = item.userAgent;
+      metaRow.append(uaSpan);
+    }
+    card.append(top);
+    if (metaRow.childElementCount > 0) card.append(metaRow);
+    fragment.append(card);
+  }
+  userAuthHistoryList.append(fragment);
+};
+
+const fetchUserAuthHistory = async ({ append = false } = {}) => {
+  if (authHistoryState.loading) return;
+  authHistoryState.loading = true;
+  userAuthHistoryFeedback.textContent = "";
+  userAuthHistoryRefresh.disabled = true;
+  userAuthHistoryMore.disabled = true;
+  const offset = append ? authHistoryState.offset : 0;
+  const params = new URLSearchParams({
+    category: authHistoryState.category,
+    limit: "50",
+    offset: String(offset),
+  });
+  if (authHistoryState.userId) params.set("userId", authHistoryState.userId);
+  try {
+    const response = await fetch(`/api/users/auth-history?${params.toString()}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(await messageFor(response, "Не удалось загрузить историю входов."));
+    const payload = await response.json();
+    const events = Array.isArray(payload?.events) ? payload.events : [];
+    authHistoryState.offset = offset + events.length;
+    authHistoryState.total = Number(payload?.total ?? events.length);
+    renderAuthHistoryItems(events, append);
+    userAuthHistoryCount.textContent = authHistoryState.total > 0
+      ? `Показано ${Math.min(authHistoryState.offset, authHistoryState.total)} из ${authHistoryState.total}`
+      : "Записей: 0";
+    userAuthHistoryMore.hidden = !payload?.hasMore;
+  } catch (error) {
+    userAuthHistoryFeedback.textContent = error instanceof Error ? error.message : "Не удалось загрузить историю входов.";
+  } finally {
+    authHistoryState.loading = false;
+    userAuthHistoryRefresh.disabled = false;
+    userAuthHistoryMore.disabled = false;
+  }
+};
+
+const openUserAuthHistory = async ({ userId = null, fio = "" } = {}) => {
+  if (!userAuthHistoryDialog) return;
+  authHistoryState = { userId, fio, category: "all", offset: 0, total: 0, loading: false };
+  userAuthHistoryTitle.textContent = userId ? `История входов: ${fio}` : "Журнал всех входов и авторизаций";
+  userAuthHistorySubtitle.textContent = userId
+    ? "Все попытки входа, 2FA, ручные и автоматические выходы, изменения безопасности"
+    : "Общая история авторизаций по всем учётным записям";
+  userAuthHistoryFilters?.querySelectorAll("[data-history-category]").forEach((btn) => {
+    const active = btn.dataset.historyCategory === "all";
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  userAuthHistoryList.replaceChildren();
+  userAuthHistoryCount.textContent = "Загрузка…";
+  userAuthHistoryMore.hidden = true;
+  if (!userAuthHistoryDialog.open) userAuthHistoryDialog.showModal();
+  await fetchUserAuthHistory({ append: false });
+};
+
+usersAuthHistoryAllButton?.addEventListener("click", () => {
+  void openUserAuthHistory({ userId: null, fio: "" });
+});
+userAuthHistoryRefresh?.addEventListener("click", () => {
+  void fetchUserAuthHistory({ append: false });
+});
+userAuthHistoryMore?.addEventListener("click", () => {
+  void fetchUserAuthHistory({ append: true });
+});
+userAuthHistoryFilters?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-history-category]");
+  if (!button) return;
+  const nextCategory = button.dataset.historyCategory || "all";
+  if (nextCategory === authHistoryState.category) return;
+  authHistoryState.category = nextCategory;
+  userAuthHistoryFilters.querySelectorAll("[data-history-category]").forEach((btn) => {
+    const active = btn === button;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  void fetchUserAuthHistory({ append: false });
+});
+for (const button of userAuthHistoryCloseButtons) {
+  button.addEventListener("click", () => userAuthHistoryDialog?.close());
+}
+userAuthHistoryDialog?.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" || event.key === "Tab") event.stopPropagation();
+});
+
 logoutButton?.addEventListener("click", async () => {
   stopPresenceHeartbeat();
   await fetch("/api/auth/logout", { method: "POST" });
   window.location.reload();
+});
+
+let pendingTotpChallengeToken = null;
+
+const resetLoginToPasswordStep = ({ keepFeedback = false } = {}) => {
+  pendingTotpChallengeToken = null;
+  if (totpForm) totpForm.hidden = true;
+  if (loginForm) loginForm.hidden = false;
+  if (totpCodeInput) totpCodeInput.value = "";
+  if (!keepFeedback && loginFeedback) loginFeedback.textContent = "";
+  passwordInput?.focus();
+};
+
+totpBackButton?.addEventListener("click", () => {
+  resetLoginToPasswordStep();
 });
 
 loginForm?.addEventListener("submit", async (event) => {
@@ -773,9 +1253,55 @@ loginForm?.addEventListener("submit", async (event) => {
       loginFeedback.textContent = await messageFor(response, "Не удалось войти.");
       return;
     }
+    const payload = await response.json().catch(() => null);
+    if (payload?.requiresTotp && typeof payload.challengeToken === "string") {
+      pendingTotpChallengeToken = payload.challengeToken;
+      if (totpUserLabel) totpUserLabel.textContent = payload.fio || fioInput.value.trim();
+      loginForm.hidden = true;
+      totpForm.hidden = false;
+      totpCodeInput.value = "";
+      totpCodeInput.focus();
+      return;
+    }
     window.location.reload();
   } finally {
     loginButton.disabled = false;
+  }
+});
+
+totpForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!pendingTotpChallengeToken) {
+    resetLoginToPasswordStep();
+    return;
+  }
+  totpSubmitButton.disabled = true;
+  loginFeedback.textContent = "";
+  try {
+    const response = await fetch("/api/auth/login/totp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        challengeToken: pendingTotpChallengeToken,
+        code: totpCodeInput.value,
+      }),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      loginFeedback.textContent = typeof payload?.message === "string"
+        ? payload.message
+        : "Неверный код из Google Authenticator.";
+      if (payload?.challengeExpired) {
+        resetLoginToPasswordStep({ keepFeedback: true });
+      } else {
+        totpCodeInput.select();
+        totpCodeInput.focus();
+      }
+      return;
+    }
+    window.location.reload();
+  } finally {
+    totpSubmitButton.disabled = false;
   }
 });
 
