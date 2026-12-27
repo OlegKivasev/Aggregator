@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getGarageDatabasePath, readAggregatorAdminConfig, readPort } from "./config.ts";
+import { getGarageDatabasePath, readAggregatorAdminConfig, readPort, supplierCredentialsEncryptionKey } from "./config.ts";
 import { UserAuthService } from "./auth/user-auth-service.ts";
 import { createAggregatorServer, type AggregatorApplication } from "./http/create-server.ts";
 import { createOrderNotifications } from "./notifications/create-order-notifications.ts";
@@ -51,7 +51,17 @@ const host = "127.0.0.1";
 
 const port = readPort();
 const adminConfig = readAggregatorAdminConfig();
-const auth = new UserAuthService(getGarageDatabasePath(), adminConfig?.fio ?? "Администратор", adminConfig?.password ?? null);
+const auth = new UserAuthService(
+  getGarageDatabasePath(),
+  adminConfig?.fio ?? "Администратор",
+  adminConfig?.password ?? null,
+  () => Date.now(),
+  supplierCredentialsEncryptionKey,
+);
+if (process.env.NODE_ENV?.trim() === "production" && (!auth.enabled || !auth.hasAdmin())) {
+  auth.close();
+  throw new Error("AGGREGATOR_ADMIN_PASSWORD is required in production");
+}
 
 const application: AggregatorApplication = {
   getRosskoOrderSettings,

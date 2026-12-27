@@ -129,9 +129,6 @@ export function readAggregatorAdminConfig(): { fio: string; password: string } |
   const rawPassword = process.env.AGGREGATOR_ADMIN_PASSWORD;
   const rawFio = process.env.AGGREGATOR_ADMIN_FIO?.trim() || "Администратор";
   if (rawPassword === undefined || rawPassword === "") {
-    if (configuredNodeEnvironment === "production") {
-      throw new Error("AGGREGATOR_ADMIN_PASSWORD is required in production");
-    }
     return null;
   }
   if (rawPassword.length < 3 || rawPassword.length > 4096 || /[\u0000-\u001f\u007f]/.test(rawPassword)) {

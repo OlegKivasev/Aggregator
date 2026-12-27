@@ -488,6 +488,10 @@ export function createAggregatorServer({
     )) {
       return;
     }
+    if (integrationRequest) {
+      serveJson(response, 404, { message: "Маршрут интеграции 1С не найден." });
+      return;
+    }
     if (url.pathname === "/api/batteries" || url.pathname.startsWith("/api/batteries/")) {
       await serveBatteries(request, response, url, nomenclature,
         authenticatedUser?.fio ?? "Администратор",

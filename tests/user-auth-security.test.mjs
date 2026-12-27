@@ -473,3 +473,391 @@ test("2FA cannot be bypassed via challenge cookie, IP switching, distributed bru
     assert.equal(sixthIpAttempt.status, 429);
   });
 });
+
+test("2FA fails closed on corrupted totp_secret, rejects unverified DB sessions, and keeps auth enabled without env password", async () => {
+  const startMs = Date.parse("2026-12-27T13:00:00+04:00");
+  await withControlledServer(startMs, async ({ baseUrl, getNow, advanceMs }) => {
+    const dbPath = process.env.GARAGE_DB_PATH;
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-password-123")).cookie;
+
+    const { user: emp } = await (await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Морозов Павел", password: "emp-password-123", permissions: ["repairs"] }),
+    })).json();
+
+    // Enable 2FA for employee.
+    const setup = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id }),
+    })).json();
+    assert.equal((await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, code: generateTotpCode(setup.secret, totpStepForTime(getNow())) }),
+    })).status, 200);
+    advanceMs(30_000);
+
+    // 1. Forged/restored session row in aggregator_sessions without matching totp_secret_hash MUST be rejected & purged.
+    const { createHash } = await import("node:crypto");
+    const forgedRawToken = "forged-pre2fa-session-token-0123456789abcdef";
+    const forgedHash = createHash("sha256").update(forgedRawToken).digest("hex");
+    const db1 = new DatabaseSync(dbPath);
+    try {
+      db1.prepare("INSERT INTO aggregator_sessions (token_hash, user_id, expires_at, created_at, created_at_ms) VALUES (?, ?, ?, ?, ?)")
+        .run(forgedHash, emp.id, getNow() + 86_400_000, new Date(getNow()).toISOString(), getNow());
+    } finally {
+      db1.close();
+    }
+    const forgedPing = await fetch(`${baseUrl}/api/auth/ping`, {
+      method: "POST",
+      headers: { Cookie: `aggregator_session=${forgedRawToken}` },
+    });
+    assert.equal(forgedPing.status, 401);
+
+    // 2. Malformed non-string inline totpCode must be rejected with 400 (never silently ignored).
+    for (const badTotpCode of [123456, ["123456"], { code: "123456" }, true]) {
+      const badTypeResp = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fio: "Морозов Павел", password: "emp-password-123", totpCode: badTotpCode }),
+      });
+      assert.equal(badTypeResp.status, 400);
+      assert.equal(badTypeResp.headers.get("set-cookie"), null);
+    }
+
+    // 3. Corrupted or cleared totp_secret while totp_enabled != 0 MUST FAIL CLOSED (never fall back to password-only!).
+    const db2 = new DatabaseSync(dbPath);
+    try {
+      db2.prepare("UPDATE aggregator_users SET totp_secret = NULL WHERE id = ?").run(emp.id);
+    } finally {
+      db2.close();
+    }
+    const corruptedLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Морозов Павел", password: "emp-password-123" }),
+    });
+    assert.equal(corruptedLogin.status, 401);
+    assert.equal(corruptedLogin.headers.get("set-cookie"), null);
+
+    // Restore valid secret via fresh admin setup/confirm and verify restart WITHOUT adminPassword keeps auth & 2FA enabled!
+    const resetSetup = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id }),
+    })).json();
+    // 5 wrong confirmation attempts burn the pending QR secret.
+    for (let i = 0; i < 5; i += 1) {
+      const wrongConfirm = await fetch(`${baseUrl}/api/users/totp/confirm`, {
+        method: "POST",
+        headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ id: emp.id, code: "000000" }),
+      });
+      assert.equal(wrongConfirm.status, 400);
+    }
+    const burnedConfirm = await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, code: generateTotpCode(resetSetup.secret, totpStepForTime(getNow())) }),
+    });
+    assert.equal(burnedConfirm.status, 400);
+
+    const freshSetup2 = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id }),
+    })).json();
+    assert.equal((await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, code: generateTotpCode(freshSetup2.secret, totpStepForTime(getNow())) }),
+    })).status, 200);
+
+    // 4. Restarting UserAuthService with adminPassword = null on an existing DB MUST stay enabled and enforce 2FA!
+    const noEnvPassAuth = new UserAuthService(dbPath, "Администратор", null, getNow);
+    const noEnvServer = createAggregatorServer({
+      application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+      publicDir: resolve("src/frontend"),
+      auth: noEnvPassAuth,
+    });
+    await new Promise((resolvePromise, reject) => {
+      noEnvServer.once("error", reject);
+      noEnvServer.listen(0, "127.0.0.1", resolvePromise);
+    });
+    try {
+      assert.equal(noEnvPassAuth.enabled, true);
+      const restartUrl = `http://127.0.0.1:${noEnvServer.address().port}`;
+      assert.equal((await fetch(`${restartUrl}/api/repairs`)).status, 401);
+      const step1AfterRestart = await login(restartUrl, "Морозов Павел", "emp-password-123");
+      assert.equal(step1AfterRestart.status, 200);
+      assert.equal(step1AfterRestart.payload.requiresTotp, true);
+      assert.equal(step1AfterRestart.cookie, null);
+    } finally {
+      noEnvPassAuth.close();
+      noEnvServer.closeAllConnections();
+      await new Promise((resolvePromise) => noEnvServer.close(resolvePromise));
+    }
+  });
+});
+
+test("2FA lockout persists in SQLite across restarts, resists rate-limit cache eviction and IPv6 /64 rotation, and escalates exponentially", async () => {
+  const startMs = Date.parse("2026-12-27T14:00:00+04:00");
+  await withControlledServer(startMs, async ({ baseUrl, auth, getNow, advanceMs }) => {
+    const dbPath = process.env.GARAGE_DB_PATH;
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-password-123")).cookie;
+    const { user: emp } = await (await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Волков Дмитрий", password: "emp-password-123", permissions: ["repairs"] }),
+    })).json();
+    const setup = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id }),
+    })).json();
+    assert.equal((await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, code: generateTotpCode(setup.secret, totpStepForTime(getNow())) }),
+    })).status, 200);
+    advanceMs(30_000);
+
+    // 5 failed 2FA attempts lock the account for 15 minutes (900s).
+    for (let i = 1; i <= 5; i += 1) {
+      const resp = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": `203.0.113.${i}` },
+        body: JSON.stringify({ fio: "Волков Дмитрий", password: "emp-password-123", totpCode: "000000" }),
+      });
+      assert.equal(resp.status, 401);
+    }
+
+    // Flood IPv6 /64 addresses: verify single /64 subnet shares one IP rate-limit bucket (20 failed logins -> 21st is 429).
+    for (let i = 1; i <= 20; i += 1) {
+      const resp = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": `2001:db8:abcd:1234::${i.toString(16)}` },
+        body: JSON.stringify({ fio: `Неизвестный ${i}`, password: "wrong-password" }),
+      });
+      assert.equal(resp.status, 401);
+    }
+    const ipv6SubnetBlocked = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "2001:db8:abcd:1234::ffff" },
+      body: JSON.stringify({ fio: "Неизвестный 99", password: "wrong-password" }),
+    });
+    assert.equal(ipv6SubnetBlocked.status, 429);
+
+    // Restart UserAuthService completely (wiping all in-memory maps!) -> SQLite 2FA lockout MUST still block valid code!
+    const restartedAuth = new UserAuthService(dbPath, "Администратор", "admin-password-123", getNow);
+    const restartedServer = createAggregatorServer({
+      application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+      publicDir: resolve("src/frontend"),
+      auth: restartedAuth,
+    });
+    await new Promise((resolvePromise, reject) => {
+      restartedServer.once("error", reject);
+      restartedServer.listen(0, "127.0.0.1", resolvePromise);
+    });
+    try {
+      const restartUrl = `http://127.0.0.1:${restartedServer.address().port}`;
+      const stillLocked = await fetch(`${restartUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.200" },
+        body: JSON.stringify({
+          fio: "Волков Дмитрий",
+          password: "emp-password-123",
+          totpCode: generateTotpCode(setup.secret, totpStepForTime(getNow())),
+        }),
+      });
+      assert.equal(stillLocked.status, 429);
+
+      // Advance past initial 15-minute lockout -> 6th consecutive failure escalates lockout to 30 minutes (1800s)!
+      advanceMs(15 * 60 * 1000 + 1_000);
+      const sixthFail = await fetch(`${restartUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.201" },
+        body: JSON.stringify({ fio: "Волков Дмитрий", password: "emp-password-123", totpCode: "000000" }),
+      });
+      assert.equal(sixthFail.status, 401);
+
+      const escalatedBlock = await fetch(`${restartUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.202" },
+        body: JSON.stringify({
+          fio: "Волков Дмитрий",
+          password: "emp-password-123",
+          totpCode: generateTotpCode(setup.secret, totpStepForTime(getNow())),
+        }),
+      });
+      assert.equal(escalatedBlock.status, 429);
+      assert.ok(Number(escalatedBlock.headers.get("retry-after")) > 900);
+
+      // After 30 minutes + 1s, valid 2FA login succeeds and resets the failure counter.
+      advanceMs(30 * 60 * 1000 + 1_000);
+      const validAfterCooldown = await fetch(`${restartUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.203" },
+        body: JSON.stringify({
+          fio: "Волков Дмитрий",
+          password: "emp-password-123",
+          totpCode: generateTotpCode(setup.secret, totpStepForTime(getNow())),
+        }),
+      });
+      assert.equal(validAfterCooldown.status, 200);
+      assert.ok(validAfterCooldown.headers.get("set-cookie"));
+    } finally {
+      restartedAuth.close();
+      restartedServer.closeAllConnections();
+      await new Promise((resolvePromise) => restartedServer.close(resolvePromise));
+    }
+    void auth;
+  });
+});
+
+test("TOTP secrets encrypt with AES-256-GCM bound to user ID, block row-swapping, survive shadowed cookies, and prevent scrypt TOCTOU", async () => {
+  const { randomBytes } = await import("node:crypto");
+  const directory = await mkdtemp(join(tmpdir(), "aggregator-auth-gcm-"));
+  const dbPath = join(directory, "garage.sqlite");
+  const previousPath = process.env.GARAGE_DB_PATH;
+  process.env.GARAGE_DB_PATH = dbPath;
+  let currentNow = Date.parse("2026-12-27T15:00:00+04:00");
+  const encKey = randomBytes(32);
+
+  // Start without encryption key first to create a legacy plaintext TOTP secret, then migrate on restart with encKey.
+  let auth = new UserAuthService(dbPath, "Администратор", "admin-password-123", () => currentNow);
+  let server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  await new Promise((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolvePromise);
+  });
+  try {
+    let baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const adminCookie = (await login(baseUrl, "Администратор", "admin-password-123")).cookie;
+    const { user: userA } = await (await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Сотрудник Альфа", password: "alpha-password-123", permissions: ["repairs"] }),
+    })).json();
+    const { user: userB } = await (await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Сотрудник Бета", password: "beta-password-123", permissions: ["repairs"] }),
+    })).json();
+
+    const setupA = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: userA.id }),
+    })).json();
+    assert.equal((await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: userA.id, code: generateTotpCode(setupA.secret, totpStepForTime(currentNow)) }),
+    })).status, 200);
+
+    // Close unencrypted instance and reopen WITH AES-256-GCM encryptionKey -> migrates plaintext totp_secret in place!
+    auth.close();
+    server.closeAllConnections();
+    await new Promise((resolvePromise) => server.close(resolvePromise));
+
+    auth = new UserAuthService(dbPath, "Администратор", "admin-password-123", () => currentNow, encKey);
+    server = createAggregatorServer({
+      application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+      publicDir: resolve("src/frontend"),
+      auth,
+    });
+    await new Promise((resolvePromise, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolvePromise);
+    });
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    // Verify raw SQLite row no longer contains plaintext Base32 secret.
+    const dbCheck = new DatabaseSync(dbPath);
+    let encryptedSecretA;
+    try {
+      const rowA = dbCheck.prepare("SELECT totp_secret FROM aggregator_users WHERE id = ?").get(userA.id);
+      encryptedSecretA = rowA.totp_secret;
+      assert.equal(typeof encryptedSecretA, "string");
+      assert.equal(encryptedSecretA.includes(setupA.secret), false);
+      assert.match(encryptedSecretA, /^enc:v1:/);
+    } finally {
+      dbCheck.close();
+    }
+
+    // Migrated userA still logs in cleanly with 2FA, and shadowed duplicate cookie works & logs out cleanly.
+    currentNow += 30_000;
+    const loginA = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fio: "Сотрудник Альфа",
+        password: "alpha-password-123",
+        totpCode: generateTotpCode(setupA.secret, totpStepForTime(currentNow)),
+      }),
+    });
+    assert.equal(loginA.status, 200);
+    const cookieA = loginA.headers.get("set-cookie").split(";", 1)[0];
+    const shadowedHeader = `aggregator_session=tossed-stale-subdomain-token; ${cookieA}`;
+    assert.equal((await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: shadowedHeader } })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/auth/logout`, { method: "POST", headers: { Cookie: shadowedHeader } })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: cookieA } })).status, 401);
+
+    // Async scrypt TOCTOU test on userB: initiate password-only login right before admin confirms 2FA for userB.
+    const setupB = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: userB.id }),
+    })).json();
+    const inFlightLoginPromise = login(baseUrl, "Сотрудник Бета", "beta-password-123");
+    const confirmBPromise = fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: userB.id, code: generateTotpCode(setupB.secret, totpStepForTime(currentNow)) }),
+    });
+    const [inFlightLogin, confirmB] = await Promise.all([inFlightLoginPromise, confirmBPromise]);
+    assert.equal(confirmB.status, 200);
+    // Regardless of which finished first: if login finished before confirmB, confirmB revoked the pre-2FA session;
+    // if scrypt finished after confirmB, fresh DB re-read demanded 2FA (no cookie). Either way userB has NO valid pre-2FA session!
+    if (inFlightLogin.cookie) {
+      const pingB = await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: inFlightLogin.cookie } });
+      assert.equal(pingB.status, 401);
+    } else {
+      assert.equal(inFlightLogin.payload.requiresTotp, true);
+    }
+
+    // Cross-row secret swap attack: copy userA's encrypted totp_secret into userB's row -> GCM AAD mismatch fails closed!
+    const dbSwap = new DatabaseSync(dbPath);
+    try {
+      dbSwap.prepare("UPDATE aggregator_users SET totp_secret = ? WHERE id = ?").run(encryptedSecretA, userB.id);
+    } finally {
+      dbSwap.close();
+    }
+    currentNow += 30_000;
+    const swappedAttempt = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fio: "Сотрудник Бета",
+        password: "beta-password-123",
+        totpCode: generateTotpCode(setupA.secret, totpStepForTime(currentNow)),
+      }),
+    });
+    assert.equal(swappedAttempt.status, 401);
+    assert.equal(swappedAttempt.headers.get("set-cookie"), null);
+  } finally {
+    auth.close();
+    server.closeAllConnections();
+    await new Promise((resolvePromise) => server.close(resolvePromise));
+    if (previousPath === undefined) delete process.env.GARAGE_DB_PATH;
+    else process.env.GARAGE_DB_PATH = previousPath;
+    await rm(directory, { recursive: true, force: true });
+  }
+});

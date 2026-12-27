@@ -75,9 +75,17 @@ export function generateTotpCode(secretBase32: string, step: number): string {
 }
 
 export function normalizeTotpCode(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || value.length > 32) return null;
   const cleaned = value.replace(/[\s-]+/g, "");
   return /^\d{6}$/.test(cleaned) ? cleaned : null;
+}
+
+export function isValidTotpSecretBase32(secretBase32: string): boolean {
+  try {
+    return decodeBase32(secretBase32).length >= 10;
+  } catch {
+    return false;
+  }
 }
 
 export function verifyTotpCode(
@@ -88,20 +96,26 @@ export function verifyTotpCode(
 ): { valid: true; step: number } | { valid: false } {
   const normalized = normalizeTotpCode(code);
   if (!normalized) return { valid: false };
-  const window = options.window ?? 1;
+  const window = Math.max(0, Math.min(2, Math.trunc(options.window ?? 1)));
   const currentStep = totpStepForTime(nowMs);
   const providedBuf = Buffer.from(normalized, "utf8");
-  for (let delta = -window; delta <= window; delta += 1) {
-    const step = currentStep + delta;
-    if (step < 0) continue;
-    if (options.lastAcceptedStep != null && step <= options.lastAcceptedStep) continue;
-    const expected = generateTotpCode(secretBase32, step);
-    const expectedBuf = Buffer.from(expected, "utf8");
-    if (expectedBuf.length === providedBuf.length && timingSafeEqual(expectedBuf, providedBuf)) {
-      return { valid: true, step };
+  let matchedStep: number | null = null;
+  try {
+    for (let delta = -window; delta <= window; delta += 1) {
+      const step = currentStep + delta;
+      if (step < 0) continue;
+      const expected = generateTotpCode(secretBase32, step);
+      const expectedBuf = Buffer.from(expected, "utf8");
+      const matches = expectedBuf.length === providedBuf.length && timingSafeEqual(expectedBuf, providedBuf);
+      const freshStep = options.lastAcceptedStep == null || step > options.lastAcceptedStep;
+      if (matches && freshStep && matchedStep === null) {
+        matchedStep = step;
+      }
     }
+  } catch {
+    return { valid: false };
   }
-  return { valid: false };
+  return matchedStep !== null ? { valid: true, step: matchedStep } : { valid: false };
 }
 
 export function buildOtpAuthUri(accountLabel: string, secretBase32: string, issuer = TOTP_ISSUER): string {
