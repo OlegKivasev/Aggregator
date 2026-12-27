@@ -36,6 +36,9 @@ export function projectedHeader(view) {
 
 export function openRepairHeader(view, stage) {
   const { card, data } = projectedHeader(view);
+  const isFullAdmin = view?.orderPermissions
+    ? Boolean(view.orderPermissions.isFullAdmin)
+    : Boolean(!window.aggregatorAuthState?.user || window.aggregatorAuthState.user.isAdmin);
   const draft = structuredClone(view.headerDraft ?? { patch: {}, names: {} });
   const { patch, names } = draft;
   const dialog = document.createElement("dialog");
@@ -161,12 +164,16 @@ export function openRepairHeader(view, stage) {
     return input;
   };
 
-  field("number", "Номер", card.number, "text", { required: true, maxLength: 11 });
-  field("date", "Дата документа", card.date, "datetime-local", { required: true, step: 1 });
+  field("number", "Номер", card.number, "text", { required: true, maxLength: 11, readOnly: !isFullAdmin });
+  field("date", "Дата документа", card.date, "datetime-local", { required: true, step: 1, readOnly: !isFullAdmin });
   lookup("kindId", "Вид заказа", data.header?.kind);
   lookup("customerId", "Покупатель", data.customer);
   lookup("contractId", "Договор", data.contract || data.header?.contractName);
-  lookup("organizationId", "Организация", data.header?.organization);
+  if (isFullAdmin) {
+    lookup("organizationId", "Организация", data.header?.organization);
+  } else {
+    field("organizationId", "Организация", data.header?.organization, "text", { readOnly: true });
+  }
   field("phone", "Телефон", card.contactPhone, "tel", { maxLength: 50 });
   field("vin", "VIN", data.vin, "text", { maxLength: 17 });
   lookup("responsibleId", "Ответственный", card.responsibleFio);
@@ -174,8 +181,8 @@ export function openRepairHeader(view, stage) {
   field("keySlot", "Ячейка для ключей", data.keySlot, "number", { min: 0, max: 999999, required: true });
   field("cashPayment", "Оплата наличными", data.cashPayment, "checkbox");
   field("startedAt", "Старт", data.header?.startedAt, "datetime-local", { step: 1 });
-  field("finishedAt", "Финиш", data.header?.finishedAt, "datetime-local", { step: 1 });
-  field("paidAt", "Оплата", data.header?.paidAt, "datetime-local", { step: 1 });
+  field("finishedAt", "Финиш", data.header?.finishedAt, "datetime-local", { step: 1, readOnly: !isFullAdmin });
+  field("paidAt", "Оплата", data.header?.paidAt, "datetime-local", { step: 1, readOnly: !isFullAdmin });
   const syncOwner = () => {
     const changed = Boolean(patch.customerId || patch.contractId);
     inputs.phone.disabled = Boolean(patch.customerId);
@@ -192,6 +199,11 @@ export function openRepairHeader(view, stage) {
   syncOwner();
 
   const certs = form.querySelector(".rh-certs");
+  if (!isFullAdmin) {
+    certs.hidden = true;
+    const timingNote = form.querySelector(".rh-note");
+    if (timingNote) timingNote.hidden = true;
+  }
   const applied = node("div", undefined, certs);
   const rows = draft.certificates ?? [];
   let certsChanged = false;
@@ -220,7 +232,7 @@ export function openRepairHeader(view, stage) {
   });
   certs.prepend(addCert.parentElement);
   drawCertificates();
-  if (!draft.certificates && data.header?.certificateCount) {
+  if (isFullAdmin && !draft.certificates && data.header?.certificateCount) {
     addCert.disabled = true;
     applied.textContent = "Загружаем сертификаты…";
     fetchOptions("applied", "", controller.signal).then((items) => {
@@ -233,7 +245,10 @@ export function openRepairHeader(view, stage) {
 
   form.onsubmit = (event) => {
     event.preventDefault();
-    for (const key of ["customerId", "contractId", "kindId", "organizationId", "responsibleId"]) {
+    const lookupKeys = isFullAdmin
+      ? ["customerId", "contractId", "kindId", "organizationId", "responsibleId"]
+      : ["customerId", "contractId", "kindId", "responsibleId"];
+    for (const key of lookupKeys) {
       if (inputs[key].value !== (names[key] ?? initial[key]) || (key === "contractId" && patch.customerId && !patch.contractId)) {
         error.textContent = "Выберите значение из списка 1С.";
         inputs[key].focus();
@@ -244,8 +259,11 @@ export function openRepairHeader(view, stage) {
       if (value === saved) delete patch[key];
       else patch[key] = value;
     };
-    set("number", inputs.number.value.trim(), view.card.number);
-    for (const key of ["date", "startedAt", "finishedAt", "paidAt"]) {
+    if (isFullAdmin) {
+      set("number", inputs.number.value.trim(), view.card.number);
+    }
+    const dateKeys = isFullAdmin ? ["date", "startedAt", "finishedAt", "paidAt"] : ["startedAt"];
+    for (const key of dateKeys) {
       const value = inputs[key].value;
       set(key, value.length === 16 ? value + ":00" : value, key === "date" ? view.card.date : view.data.header?.[key] || "");
     }
@@ -267,7 +285,7 @@ export function openRepairHeader(view, stage) {
     }
     if ("phone" in patch) patch.previousPhone = oldPhone;
     if ("phone" in patch || "vin" in patch) patch.expectedCustomerId = view.data.customerId;
-    if (certsChanged) {
+    if (isFullAdmin && certsChanged) {
       draft.certificates = rows;
       patch.certificates = rows.map(({ id, amount }) => ({ id, amount }));
     }

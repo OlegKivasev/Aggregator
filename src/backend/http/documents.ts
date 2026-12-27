@@ -7,6 +7,10 @@ import { NomenclatureError, parseUuid } from "../nomenclature/contract.ts";
 import { documentInput } from "../repairs/documents.ts";
 import { isRepairParticipant, normalizeRepairOwner } from "../repairs/repair-card.ts";
 import { defaultRepairStatusTargets } from "../repairs/repair-status-contract.ts";
+import {
+  resolveUserOrderPermissions,
+  toEmployeeRestrictionsPayload,
+} from "../auth/order-restrictions.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
@@ -43,9 +47,30 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
     const check = () => {
       const user = readUser?.();
       const status = job.operation === "states" || job.operation === "setState" || job.operation === "batchSetState";
+      const orderPerms = resolveUserOrderPermissions(user);
+      const allowedRepairsOperation = (() => {
+        if (!user || user.isAdmin) return true;
+        if (!user.permissions.includes("repairs")) return false;
+        if (job.operation === "relatedDocs") return true;
+        if (status) return user.remoteReadOnly !== true && user.canChangeRepairStatus === true;
+        if (job.operation === "lookup") return orderPerms.canEditOrders || orderPerms.canCreatePayments;
+        if (job.operation === "create") return orderPerms.canCreateOrders;
+        if (job.operation === "paymentPrepare" || job.operation === "paymentBalance") {
+          if ("documentId" in job && job.documentId) {
+            return true;
+          }
+          return orderPerms.canCreatePayments;
+        }
+        if (job.operation === "paymentSave") {
+          return orderPerms.canCreatePayments;
+        }
+        if (job.operation === "relatedAction") {
+          return orderPerms.canEditOrders;
+        }
+        return false;
+      })();
       if (readUser && (!user || user.id !== initial?.id || user.oneCUser?.id !== initial?.oneCUser?.id
-        || !user.isAdmin && !(purchasing ? user.permissions.includes("purchasing")
-          : status && user.permissions.includes("repairs") && user.canChangeRepairStatus))) {
+        || !user.isAdmin && !(purchasing ? user.permissions.includes("purchasing") : allowedRepairsOperation))) {
         throw new RequestBodyError(403, "Нет права на эту операцию.");
       }
       if (user && (status || job.operation === "save" || job.operation === "create" || job.operation === "batchAction" || job.operation === "relatedAction" || job.operation === "priceSave" || job.operation === "paymentSave" || job.operation === "receiptFileDelete") && !user.oneCUser)
@@ -53,6 +78,38 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
       return user;
     };
     const user = check();
+    const orderPerms = !purchasing ? resolveUserOrderPermissions(user) : null;
+    if (!purchasing && orderPerms && !orderPerms.isAdmin) {
+      if (job.operation === "relatedAction" && "command" in job && "targets" in job && Array.isArray(job.targets)) {
+        if (job.command === "unpost" && orderPerms.forbidUnpost) {
+          throw new RequestBodyError(403, "Отмена проведения документов запрещена настройками должности.");
+        }
+        if (job.command === "toggleDeletionMark" && orderPerms.forbidDeletionMark) {
+          throw new RequestBodyError(403, "Пометка документов на удаление запрещена настройками должности.");
+        }
+        for (const target of job.targets) {
+          const kind = "kind" in target && typeof target.kind === "string" ? target.kind : "";
+          if ((kind === "receipt" || kind === "priceSetting" || kind === "supplierOrder")
+            && !user?.permissions.includes("purchasing")) {
+            throw new RequestBodyError(403, "Нет доступа к изменению складских и закупочных документов.");
+          }
+          if ((kind === "cashReceipt" || kind === "bankReceipt") && orderPerms.forbidEditCreatedPayments) {
+            throw new RequestBodyError(403, "Изменение созданных поступлений в кассу и на счёт запрещено настройками должности.");
+          }
+        }
+      }
+      if (job.operation === "paymentSave" && "documentId" in job && job.documentId && orderPerms.forbidEditCreatedPayments) {
+        throw new RequestBodyError(403, "Редактирование уже созданных поступлений в кассу и на счёт запрещено настройками должности.");
+      }
+      if ((job.operation === "setState" || job.operation === "batchSetState") && orderPerms.forbidEditCompletedOrders) {
+        if ("archive" in job && job.archive) {
+          throw new RequestBodyError(403, "Изменение завершённых и отменённых заказов запрещено настройками должности.");
+        }
+        if ("targets" in job && Array.isArray(job.targets) && job.targets.some((t) => "archive" in t && t.archive)) {
+          throw new RequestBodyError(403, "Изменение завершённых и отменённых заказов запрещено настройками должности.");
+        }
+      }
+    }
     const allowedStatusSet = !purchasing ? allowedStatusSetForUser(user) : null;
     if (!purchasing && allowedStatusSet && job.operation === "batchSetState" && "completionVariant" in job) {
       const targetName = ("stateName" in job && typeof job.stateName === "string") ? job.stateName : "";
@@ -162,8 +219,53 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
         }
       }
     }
-    const result = await service.loadOrderEdit({ ...job, action: "documents", actionId: randomUUID(),
-      userId: user?.oneCUser?.id ?? "", userName: user?.oneCUser?.name ?? "" }, controller.signal);
+    if (!purchasing && user && !user.isAdmin && !user.showAllOpenRepairs) {
+      if (job.operation === "relatedDocs" && "documentId" in job && typeof job.documentId === "string") {
+        const woReadable = repository.hasDocument(job.documentId)
+          ? repository.readableIds([job.documentId], {
+            allOpen: false,
+            responsibleFio: normalizeRepairOwner(user.fio),
+            statuses: user.repairSettings || user.positionId ? new Set(user.repairSettings?.statuses ?? []) : undefined,
+          }, false).has(job.documentId)
+          : null;
+        if (woReadable === false) {
+          throw new RequestBodyError(403, "Нет доступа к выбранному заказ-наряду.");
+        }
+      }
+      if (job.operation === "paymentPrepare" && "baseDocumentId" in job && job.baseDocumentId) {
+        if (repository.hasDocument(job.baseDocumentId)
+          && !repository.readableIds([job.baseDocumentId], {
+            allOpen: false,
+            responsibleFio: normalizeRepairOwner(user.fio),
+            statuses: user.repairSettings || user.positionId ? new Set(user.repairSettings?.statuses ?? []) : undefined,
+          }, false).has(job.baseDocumentId)) {
+          throw new RequestBodyError(403, "Нет доступа к заказу-основанию.");
+        }
+      }
+      if (job.operation === "relatedAction" && "targets" in job && Array.isArray(job.targets)) {
+        for (const target of job.targets) {
+          if ("kind" in target && (target.kind === "workOrder" || target.kind === "customerOrder") && repository.hasDocument(target.id)) {
+            const readable = repository.readableIds([target.id], {
+              allOpen: false,
+              responsibleFio: normalizeRepairOwner(user.fio),
+              statuses: user.repairSettings || user.positionId ? new Set(user.repairSettings?.statuses ?? []) : undefined,
+            }, false).has(target.id);
+            if (!readable) {
+              throw new RequestBodyError(403, "Нет доступа к одному из выбранных заказов.");
+            }
+          }
+        }
+      }
+    }
+    const empRestrictionsPayload = !purchasing && orderPerms ? toEmployeeRestrictionsPayload(orderPerms) : undefined;
+    const result = await service.loadOrderEdit({
+      ...job,
+      action: "documents",
+      actionId: randomUUID(),
+      userId: user?.oneCUser?.id ?? "",
+      userName: user?.oneCUser?.name ?? "",
+      ...(empRestrictionsPayload ? { employeeRestrictions: empRestrictionsPayload } : {}),
+    }, controller.signal);
     if (response.destroyed) return;
     check();
     if (result.view !== "documents") throw new RequestBodyError(503, "Получен другой документ.");
@@ -195,9 +297,31 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
       serveJson(response, 200, { ...result, items: filteredItems });
       return;
     }
+    if (
+      !purchasing
+      && orderPerms
+      && !orderPerms.isAdmin
+      && orderPerms.forbidEditCreatedPayments
+      && (result.operation === "paymentPrepare" || result.operation === "paymentSave")
+      && !("error" in result)
+      && "paymentDoc" in result
+      && result.paymentDoc
+      && "documentId" in result
+      && result.documentId
+    ) {
+      serveJson(response, 200, {
+        ...result,
+        paymentDoc: {
+          ...result.paymentDoc,
+          editable: false,
+        },
+      });
+      return;
+    }
     if ("error" in result && result.error) serveJson(response, 409, { message: result.error });
     else serveJson(response, 200, result);
   } catch (error) {
+    if (!request.complete) request.resume();
     if (!response.destroyed) {
       if (error instanceof RequestBodyError || error instanceof NomenclatureError)
         serveJson(response, error.statusCode, { message: error.message });

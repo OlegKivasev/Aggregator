@@ -652,6 +652,15 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       const banner = node("div", feedback.text, "dg-ro-banner");
       banner.dataset.tone = feedback.tone;
       frag.append(banner);
+    } else if (documentId && !model.editable && !model.deletionMark) {
+      const roBanner = node(
+        "div",
+        "Созданный документ поступления открыт только для просмотра (редактирование запрещено настройками должности).",
+        "dg-ro-banner",
+      );
+      roBanner.dataset.tone = "info";
+      roBanner.dataset.payReadonlyBanner = "true";
+      frag.append(roBanner);
     }
 
     // 4. Header (.dg-doc-header with 3 semantic groups + collapsible Доп. реквизиты)

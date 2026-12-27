@@ -24,6 +24,13 @@ import {
   type RepairDraftFieldSettings,
   type RepairGoodsColumnSettings,
 } from "../auth/user-position-store.ts";
+import {
+  evaluateOrderDocumentLock,
+  findForbiddenEmployeeHeaderKey,
+  resolveUserOrderPermissions,
+  toEmployeeRestrictionsPayload,
+  toPublicOrderPermissions,
+} from "../auth/order-restrictions.ts";
 import type { SqliteRepairRepository } from "../repairs/sqlite-repair-repository.ts";
 import { RepairRefreshError, refreshFailure } from "../repairs/repair-refresh-service.ts";
 import { parseIncomingRequest } from "../nomenclature/incoming-contract.ts";
@@ -53,13 +60,31 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
 const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("customers");
-const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(user?.oneCUser && (user.isAdmin || user.canChangeRepairStatus === true));
+const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(
+  user?.oneCUser && (user.isAdmin || (user.remoteReadOnly !== true && user.canChangeRepairStatus === true)),
+);
 const resolveAllowedStatusTargets = (user: AuthenticatedUser | undefined): string[] | null => {
   if (!canChangeRepairStatus(user)) return [];
   if (user?.isAdmin) return null;
   const configured = user?.repairSettings?.allowedStatusTargets;
   if (Array.isArray(configured)) return [...configured];
   return [...defaultRepairStatusTargets];
+};
+const isHeaderStatusAllowedForUser = (user: AuthenticatedUser | undefined, statusName: string): boolean => {
+  if (!user || user.isAdmin) return true;
+  if (!canChangeRepairStatus(user)) return false;
+  const targets = resolveAllowedStatusTargets(user);
+  if (targets === null) return true;
+  const allowed = new Set(targets.map((s) => s.trim().toLocaleLowerCase("ru-RU")).filter(Boolean));
+  const norm = statusName.trim().toLocaleLowerCase("ru-RU");
+  if (norm && allowed.has(norm)) return true;
+  if (/^заверш[её]н/iu.test(norm)) {
+    return allowed.has("завершен") || allowed.has("завершён") || allowed.has("завершен успешно") || allowed.has("завершён успешно");
+  }
+  if (/^отмен[её]н/iu.test(norm)) {
+    return allowed.has("отменен") || allowed.has("отменён") || allowed.has("завершен") || allowed.has("завершён");
+  }
+  return false;
 };
 const responseStatusTargets = (user: AuthenticatedUser | undefined, repository: SqliteRepairRepository): string[] | undefined => {
   if (!canChangeRepairStatus(user)) return undefined;
@@ -68,8 +93,8 @@ const responseStatusTargets = (user: AuthenticatedUser | undefined, repository: 
   const directory = repository.statuses().filter((status) => !/^(?:заверш[её]н|отмен[её]н)/iu.test(status.trim()));
   return directory.length > 0 ? directory : [...defaultRepairStatusTargets];
 };
-const canEditPermanentOrders = (user?: AuthenticatedUser) => !user || user.isAdmin;
-const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || user.canAddOrderDrafts === true;
+const canEditPermanentOrders = (user?: AuthenticatedUser) => resolveUserOrderPermissions(user).canEditOrders;
+const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || (user.remoteReadOnly !== true && user.canAddOrderDrafts === true);
 const canViewRepairsArchive = (user?: AuthenticatedUser) => !user || user.isAdmin || user.repairSettings?.canViewArchive !== false;
 const resolveGoodsColumns = (user?: AuthenticatedUser): RepairGoodsColumnSettings => {
   if (!user || user.isAdmin) return DEFAULT_REPAIR_GOODS_COLUMNS;
@@ -201,7 +226,7 @@ export async function serveRepairs(
   const statuses = positionRepairStatuses(user);
   const access = repairAccess(user, statuses);
   const ownerId = user?.id ?? "shared";
-  const filterKey = JSON.stringify(statuses);
+  const filterKey = JSON.stringify([statuses, user?.repairSettings?.orderRestrictions ?? null, user?.remoteReadOnly ?? false]);
   // 1C may answer after an administrator has changed this user's position or access.
   const currentOrderUser = () => {
     if (!readCurrentUser) return user;
@@ -210,7 +235,7 @@ export async function serveRepairs(
     if (!current || current.id !== ownerId
       || !current.isAdmin && !current.permissions.includes("repairs")
       || currentAccess.allOpen !== access.allOpen || currentAccess.responsibleFio !== access.responsibleFio
-      || JSON.stringify(positionRepairStatuses(current)) !== filterKey) {
+      || JSON.stringify([positionRepairStatuses(current), current.repairSettings?.orderRestrictions ?? null, current.remoteReadOnly ?? false]) !== filterKey) {
       throw new RepairRefreshError(403, "Доступ к заказ-наряду изменился.");
     }
     return current;
@@ -246,16 +271,83 @@ export async function serveRepairs(
     }
     return current;
   };
+  const ensureOrderAccessForMutation = async (
+    current: AuthenticatedUser | undefined,
+    documentId: string,
+    signal: AbortSignal,
+    checkEditLock = true,
+  ): Promise<void> => {
+    if (!current || current.isAdmin) return;
+    const orderPerms = resolveUserOrderPermissions(current);
+    const cachedStatus = repository.statusOf(documentId);
+    if (cachedStatus !== null) {
+      if (!repository.readableIds([documentId], repairAccess(current), false).has(documentId)) {
+        throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
+      }
+      if (checkEditLock) {
+        const docLock = evaluateOrderDocumentLock(orderPerms, cachedStatus, false);
+        if (docLock.locked) {
+          throw new RepairRefreshError(403, docLock.message ?? "Редактирование заказа запрещено.");
+        }
+      }
+      return;
+    }
+    const allowedStatuses = positionRepairStatuses(current);
+    const statusSet = allowedStatuses && allowedStatuses.length > 0 ? new Set(allowedStatuses) : undefined;
+    const needsLockCheck = checkEditLock && (orderPerms.forbidEditCompletedOrders || orderPerms.lockedStatuses.length > 0);
+    if (!isRestrictedRepairUser(current) && !statusSet && canViewRepairsArchive(current) && !needsLockCheck) return;
+    const checkOrder = await nomenclature.loadOrderEdit({ action: "getOrder", documentId }, signal);
+    if (checkOrder.view !== "getOrder" || !checkOrder.found || !checkOrder.card) {
+      throw new RepairRefreshError(404, "Заказ не найден в 1С.");
+    }
+    const checkOwner = typeof checkOrder.card.responsibleFio === "string" ? checkOrder.card.responsibleFio : undefined;
+    const checkPerformers = [
+      ...(Array.isArray(checkOrder.card.goodsPerformers) ? checkOrder.card.goodsPerformers.filter((v): v is string => typeof v === "string") : []),
+      ...(checkOrder.details?.goods ?? []).map((row) => row.performer).filter((v): v is string => typeof v === "string" && v.length > 0),
+    ];
+    const checkStatusText = typeof checkOrder.card.status === "string" ? checkOrder.card.status : "";
+    const archivedOrder = checkOrder.documentType === "workOrder" && Boolean(checkStatusText) && !isOpenRepair(checkStatusText);
+    if (archivedOrder && !canViewRepairsArchive(current)) {
+      throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+    }
+    if (!isOwnedByRepairUser(current, checkOwner, checkPerformers)
+      || (!archivedOrder && statusSet && checkStatusText && !statusSet.has(checkStatusText))) {
+      throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
+    }
+    if (checkEditLock) {
+      const docLock = evaluateOrderDocumentLock(orderPerms, checkStatusText, archivedOrder);
+      if (docLock.locked) {
+        throw new RepairRefreshError(403, docLock.message ?? "Редактирование заказа запрещено.");
+      }
+    }
+  };
   try {
     if (headerOptionsRoute) {
-      if (!currentRepairsPermissionUser()?.isAdmin) throw new RepairRefreshError(403, "Реквизиты доступны только администратору.");
+      const current = currentRepairsPermissionUser();
+      const orderPerms = resolveUserOrderPermissions(current);
+      const lookup = parseHeaderLookup(headerOptionsRoute[1], url.searchParams);
+      if (!orderPerms.isAdmin) {
+        if (lookup.field === "organizationId" || lookup.field === "certificates" || lookup.field === "applied") {
+          throw new RepairRefreshError(403, "Изменение организации и сертификатов доступно только администратору.");
+        }
+        if (lookup.field === "priceTypeId") {
+          if (!orderPerms.canEditOrders || orderPerms.forbidGoodsPriceEdit) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет изменять вид цен товаров.");
+          }
+        } else if (!orderPerms.canEditOrders || !orderPerms.canEditOrderHeader) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет изменять реквизиты шапки заказ-наряда.");
+        }
+      }
       const abort = new AbortController();
       const stop = () => abort.abort();
       response.once("close", stop);
       try {
-        const result = await nomenclature.loadOrderEdit(parseHeaderLookup(headerOptionsRoute[1], url.searchParams), abort.signal);
+        await ensureOrderAccessForMutation(current, lookup.documentId, abort.signal);
         if (response.destroyed) return true;
-        if (!currentRepairsPermissionUser()?.isAdmin) throw new RepairRefreshError(403, "Недостаточно прав.");
+        const result = await nomenclature.loadOrderEdit(lookup, abort.signal);
+        if (response.destroyed) return true;
+        const refreshedPerms = resolveUserOrderPermissions(currentRepairsPermissionUser());
+        if (!refreshedPerms.isAdmin && !refreshedPerms.canEditOrders) throw new RepairRefreshError(403, "Недостаточно прав.");
         if (result.view !== "headerOptions") throw new RepairRefreshError(503, "Не удалось получить справочник 1С.");
         serveJson(response, 200, { items: result.items });
       } finally { response.removeListener("close", stop); }
@@ -280,12 +372,14 @@ export async function serveRepairs(
             ? result.items.filter((item) => statusSet.has(item.status))
             : result.items;
         response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="list"`);
+        const orderPerms = resolveUserOrderPermissions(current);
         serveJson(response, 200, {
           ...result,
           items: visibleItems,
           ...(result.totalCount !== undefined ? { totalCount: visibleItems.length } : {}),
-          canEditPermanent: canEditPermanentOrders(current),
+          canEditPermanent: orderPerms.canEditOrders,
           canEditDrafts: canEditOrderDrafts(current),
+          orderPermissions: toPublicOrderPermissions(orderPerms),
           ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
           hasOneCUser: !current || Boolean(current.oneCUser),
           canOpenCustomers: canReadCustomers(current),
@@ -341,20 +435,29 @@ export async function serveRepairs(
             : (result.drafts ?? []);
           const projected = projectDetailsAndDrafts(scoped ? scoped.details : result.details, scopedDrafts, current?.repairVisibility, goodsColumns);
           const statusTargets = responseStatusTargets(current, repository);
+          const orderPerms = resolveUserOrderPermissions(current);
+          const docLock = evaluateOrderDocumentLock(orderPerms, cardStatus, isArchived);
+          const effectiveCanEditPermanent = orderPerms.canEditOrders && !docLock.locked;
+          const effectiveCanEditDrafts = canEditOrderDrafts(current) && !docLock.locked;
+          const effectiveCanChangeStatus = canChangeRepairStatus(current)
+            && Boolean(statusTargets?.length)
+            && !(docLock.locked && docLock.reason === "completed");
           serveJson(response, 200, {
             documentType: result.documentType,
             ...(isArchived ? { isArchived: true } : {}),
             ...(scoped ? { ownGoodsScope: scoped.ownGoodsScope } : {}),
-            canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length),
+            canChangeStatus: effectiveCanChangeStatus,
             ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
             statusSource: "oneC",
-            canEditHeader: !!current?.isAdmin,
+            canEditHeader: orderPerms.canEditOrderHeader && effectiveCanEditPermanent,
             card: result.card,
             details: projected.details,
             drafts: projected.drafts,
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
-            canEditPermanent: canEditPermanentOrders(current),
-            canEditDrafts: canEditOrderDrafts(current),
+            canEditPermanent: effectiveCanEditPermanent,
+            canEditDrafts: effectiveCanEditDrafts,
+            orderPermissions: toPublicOrderPermissions(orderPerms),
+            ...(docLock.locked && docLock.message ? { orderEditLockReason: docLock.message } : {}),
             ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
             hasOneCUser: !current || Boolean(current.oneCUser),
             canOpenCustomers: canReadCustomers(current),
@@ -414,8 +517,12 @@ export async function serveRepairs(
         throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
       }
       const current = currentRepairsPermissionUser();
-      if (!canEditPermanentOrders(current)) {
-        throw new RepairRefreshError(403, "Создавать новые работы в 1С может только администратор.");
+      const orderPerms = resolveUserOrderPermissions(current);
+      if (!orderPerms.canEditOrders) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет создавать новые работы в 1С.");
+      }
+      if (!orderPerms.allowWorkPriceEdit) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет создавать работы или указывать цену на услуги.");
       }
       const body = parseCreateWorkBody(await readJsonBody(request, 16 * 1024));
       if (response.destroyed) return true;
@@ -424,6 +531,7 @@ export async function serveRepairs(
       const stop = () => abort.abort();
       response.once("close", stop);
       try {
+        const empRestrictions = toEmployeeRestrictionsPayload(orderPerms);
         const result = await nomenclature.loadOrderEdit({
           action: "createWork",
           actionId: randomUUID(),
@@ -431,6 +539,7 @@ export async function serveRepairs(
           price: body.price,
           userId: current?.oneCUser?.id ?? null,
           userName: current?.oneCUser?.name ?? current?.fio ?? "Администратор",
+          ...(empRestrictions ? { employeeRestrictions: empRestrictions } : {}),
         }, abort.signal);
         if (response.destroyed) return true;
         if (result.view !== "createWork") throw new NomenclatureError(503, "stock_failed", "Не удалось создать работу в 1С.");
@@ -495,6 +604,7 @@ export async function serveRepairs(
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
           }
         }
+        const draftEmpRestrictions = toEmployeeRestrictionsPayload(resolveUserOrderPermissions(current));
         const result = await nomenclature.loadOrderEdit({
           action: "saveDrafts",
           actionId: randomUUID(),
@@ -504,6 +614,7 @@ export async function serveRepairs(
           add: body.add,
           update: body.update,
           remove: body.remove,
+          ...(draftEmpRestrictions ? { employeeRestrictions: draftEmpRestrictions } : {}),
         }, abort.signal);
         if (response.destroyed) return true;
         const refreshedUser = currentRepairsPermissionUser();
@@ -531,20 +642,59 @@ export async function serveRepairs(
       }
       const documentId = parseUuid(applyAdminRoute[1]);
       const current = currentRepairsPermissionUser();
-      if (!canEditPermanentOrders(current)) {
-        throw new RepairRefreshError(403, "Подтверждать черновики и проводить позиции в заказ может только администратор.");
+      const orderPerms = resolveUserOrderPermissions(current);
+      if (!orderPerms.canEditOrders) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет редактировать и проводить заказы.");
       }
       if (current && !current.oneCUser) {
-        throw new RepairRefreshError(409, "Для администратора укажите пользователя 1С в настройках.");
+        throw new RepairRefreshError(409, "Для работы с заказами укажите пользователя 1С в настройках.");
       }
       const body = parseAdminApplyBody(await readJsonBody(request, 128 * 1024));
-      if (body.header && !currentRepairsPermissionUser()?.isAdmin) throw new RepairRefreshError(403, "Изменять реквизиты может только администратор.");
+      if (!orderPerms.isAdmin) {
+        if (body.header) {
+          if (!orderPerms.canEditOrderHeader) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет изменять реквизиты шапки заказ-наряда.");
+          }
+          const forbiddenHeaderKey = findForbiddenEmployeeHeaderKey(body.header as Record<string, unknown>);
+          if (forbiddenHeaderKey) {
+            throw new RepairRefreshError(403, "Изменение номера, даты, организации, НДС и сертификатов доступно только администратору.");
+          }
+          if (body.header.status !== undefined && !isHeaderStatusAllowedForUser(current, body.header.status)) {
+            throw new RepairRefreshError(403, `Ваша должность не позволяет устанавливать статус «${body.header.status}».`);
+          }
+        }
+        for (const item of body.addItems ?? []) {
+          if (item.temporaryName && !orderPerms.allowTemporaryGoodsPriceEdit) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет добавлять временные товары.");
+          }
+          if (!orderPerms.allowManualDiscounts && ((item.discountPercent ?? 0) > 0 || (item.discountAmount ?? 0) > 0)) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет применять ручные скидки.");
+          }
+          if (item.vatRateId !== undefined) {
+            throw new RepairRefreshError(403, "Изменение ставки НДС доступно только администратору.");
+          }
+        }
+        for (const item of body.updateItems ?? []) {
+          if (item.itemType === "work" && item.price !== undefined && !orderPerms.allowWorkPriceEdit) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет изменять цену на работы и услуги.");
+          }
+          if (!orderPerms.allowManualDiscounts && (item.discountPercent !== undefined || item.discountAmount !== undefined)) {
+            throw new RepairRefreshError(403, "Ваша должность не позволяет изменять ручные скидки.");
+          }
+          if (item.vatRateId !== undefined) {
+            throw new RepairRefreshError(403, "Изменение ставки НДС доступно только администратору.");
+          }
+        }
+      }
       if (response.destroyed) return true;
       const started = performance.now();
       const abort = new AbortController();
       const stop = () => abort.abort();
       response.once("close", stop);
       try {
+        await ensureOrderAccessForMutation(current, documentId, abort.signal);
+        if (response.destroyed) return true;
+        const empRestrictions = toEmployeeRestrictionsPayload(orderPerms);
         const result = await nomenclature.loadOrderEdit({
           action: "applyAdminChanges",
           actionId: randomUUID(),
@@ -560,6 +710,7 @@ export async function serveRepairs(
           rejectDraftIds: body.rejectDraftIds,
           linkDrafts: body.linkDrafts,
           ...(body.batterySerials ? { batterySerials: body.batterySerials } : {}),
+          ...(empRestrictions ? { employeeRestrictions: empRestrictions } : {}),
         }, abort.signal);
         if (response.destroyed) return true;
         const refreshedUser = currentRepairsPermissionUser();
@@ -575,7 +726,7 @@ export async function serveRepairs(
           } else if (body.header?.status && !isOpenRepair(body.header.status)) {
             repository.remove(documentId);
           }
-          const projected = projectDetailsAndDrafts(result.details, result.drafts, refreshedUser?.repairVisibility);
+          const projected = projectDetailsAndDrafts(result.details, result.drafts, refreshedUser?.repairVisibility, resolveGoodsColumns(refreshedUser));
           serveJson(response, 200, {
             documentId: result.documentId,
             posted: result.posted,
@@ -598,16 +749,22 @@ export async function serveRepairs(
       }
       const documentId = parseUuid(resolvePricesRoute[1]);
       const current = currentRepairsPermissionUser();
-      if (!canEditPermanentOrders(current)) {
-        throw new RepairRefreshError(403, "Вставка позиций с пересчётом цен доступна только администратору.");
+      const orderPerms = resolveUserOrderPermissions(current);
+      if (!orderPerms.canEditOrders) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет пересчитывать цены в заказе.");
       }
       const body = parseResolvePricesBody(await readJsonBody(request, 32 * 1024));
+      if (!orderPerms.isAdmin && body.priceTypeId && orderPerms.forbidGoodsPriceEdit) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет устанавливать цены по выбранному виду цен.");
+      }
       if (response.destroyed) return true;
       const started = performance.now();
       const abort = new AbortController();
       const stop = () => abort.abort();
       response.once("close", stop);
       try {
+        await ensureOrderAccessForMutation(current, documentId, abort.signal);
+        if (response.destroyed) return true;
         const result = await nomenclature.loadOrderEdit({
           action: "resolvePrices",
           documentId,
@@ -630,7 +787,7 @@ export async function serveRepairs(
       const documentId = parseUuid(scanBarcodeRoute[1]);
       const current = currentRepairsPermissionUser();
       if (!canEditPermanentOrders(current)) {
-        throw new RepairRefreshError(403, "Добавление товаров сканированием штрихкода доступно только администратору.");
+        throw new RepairRefreshError(403, "Ваша должность не позволяет добавлять товары сканированием штрихкода.");
       }
       const body = parseScanBarcodeBody(await readJsonBody(request, 8 * 1024));
       if (response.destroyed) return true;
@@ -639,6 +796,8 @@ export async function serveRepairs(
       const stop = () => abort.abort();
       response.once("close", stop);
       try {
+        await ensureOrderAccessForMutation(current, documentId, abort.signal);
+        if (response.destroyed) return true;
         const result = await nomenclature.loadOrderEdit({
           action: "scanBarcode",
           documentId,
@@ -651,9 +810,10 @@ export async function serveRepairs(
         if (!result.ok) {
           serveJson(response, 400, { message: result.error });
         } else {
+          const refreshedGoodsColumns = resolveGoodsColumns(refreshedUser);
           serveJson(response, 200, {
             barcode: result.barcode,
-            items: result.items.map((item) => catalogItemForUser(item, refreshedUser?.repairVisibility)),
+            items: result.items.map((item) => catalogItemForUser(item, refreshedUser?.repairVisibility, refreshedGoodsColumns)),
           });
         }
       } finally { response.removeListener("close", stop); }
@@ -719,11 +879,15 @@ export async function serveRepairs(
           }
           const goodsColumns = resolveGoodsColumns(current);
           const statusTargets = responseStatusTargets(current, repository);
+          const orderPerms = resolveUserOrderPermissions(current);
+          const docLock = evaluateOrderDocumentLock(orderPerms, result.document.status, true);
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
-            canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length),
+            canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length) && !(docLock.locked && docLock.reason === "completed"),
             ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
+            orderPermissions: toPublicOrderPermissions(orderPerms),
+            ...(docLock.locked && docLock.message ? { orderEditLockReason: docLock.message } : {}),
             canOpenCustomers: canReadCustomers(current),
             canOpenProductCards: canReadProductCards(current),
           });
@@ -1130,6 +1294,14 @@ export async function serveRepairs(
             const refreshStatusTargets = responseStatusTargets(current, repository);
             const goodsColumns = resolveGoodsColumns(current);
             const refreshOwner = refresh.repairs?.[0]?.responsibleFio;
+            const refreshStatusText = refresh.repairs?.[0]?.status ?? "";
+            const orderPerms = resolveUserOrderPermissions(current);
+            const docLock = evaluateOrderDocumentLock(orderPerms, refreshStatusText, false);
+            const effectiveCanEditPermanent = orderPerms.canEditOrders && !docLock.locked;
+            const effectiveCanEditDrafts = canEditOrderDrafts(current) && !docLock.locked;
+            const effectiveCanChangeStatus = canChangeRepairStatus(current)
+              && Boolean(refreshStatusTargets?.length)
+              && !(docLock.locked && docLock.reason === "completed");
             const scoped = refresh.details && isGoodsPerformerOnlyView(current, refreshOwner)
               ? filterRepairDetailsForGoodsPerformer(refresh.details, normalizeRepairOwner(current!.fio), refreshOwner ?? "")
               : null;
@@ -1139,12 +1311,14 @@ export async function serveRepairs(
                 ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
                 canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
-                ...(current?.isAdmin ? { canEditHeader: true } : {}),
-                canEditPermanent: canEditPermanentOrders(current),
-                canEditDrafts: canEditOrderDrafts(current),
+                ...(current && orderPerms.canEditOrderHeader && effectiveCanEditPermanent ? { canEditHeader: true } : {}),
+                canEditPermanent: effectiveCanEditPermanent,
+                canEditDrafts: effectiveCanEditDrafts,
+                ...(current ? { orderPermissions: toPublicOrderPermissions(orderPerms) } : {}),
+                ...(docLock.locked && docLock.message ? { orderEditLockReason: docLock.message } : {}),
                 ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
                 hasOneCUser: !current || Boolean(current.oneCUser),
-                ...(canChangeRepairStatus(current) && refreshStatusTargets?.length
+                ...(effectiveCanChangeStatus && refreshStatusTargets?.length
                   ? { canChangeStatus: true, allowedStatusTargets: refreshStatusTargets, statusSource: "oneC" }
                   : {}) }
               : refresh });
@@ -1182,16 +1356,19 @@ export async function serveRepairs(
       const repairView = settings ? { showStatus: settings.showStatus, showAssignee: settings.showAssignee }
         : statuses !== undefined && !access.allOpen ? { showStatus: false, showAssignee: false } : undefined;
       const listStatusTargets = responseStatusTargets(user, repository);
+      const listOrderPerms = resolveUserOrderPermissions(user);
       serveJson(response, 200, { repairs, ...(unverified.length ? { unverified } : {}), ...(access.allOpen ? { allOpen: true } : {}),
         ...(canChangeRepairStatus(user) && listStatusTargets?.length ? { canChangeStatus: true, allowedStatusTargets: listStatusTargets } : {}),
-        ...(canEditPermanentOrders(user) ? { canEditPermanent: true } : {}),
+        ...(listOrderPerms.canEditOrders ? { canEditPermanent: true } : {}),
         ...(canEditOrderDrafts(user) ? { canEditDrafts: true, draftFields: resolveDraftFields(user) } : {}),
+        ...(user ? { orderPermissions: toPublicOrderPermissions(listOrderPerms) } : {}),
         ...(!user || user.oneCUser ? { hasOneCUser: true } : {}),
         ...(canReadCustomers(user) ? { canOpenCustomers: true } : {}),
         ...(!canViewRepairsArchive(user) ? { canViewArchive: false } : {}),
         ...(repairView ? { repairView } : {}) });
     }
   } catch (error) {
+    if (!request.complete) request.resume();
     if (!response.destroyed) {
       if (error instanceof RepairRefreshError || error instanceof NomenclatureError) {
         serveJson(response, error.statusCode, { message: error.message });

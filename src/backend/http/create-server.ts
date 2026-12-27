@@ -204,6 +204,23 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   return null;
 }
 
+function isAllowedRemoteReadOnlyRequest(url: URL, method = "GET"): boolean {
+  const upper = method.toUpperCase();
+  if (upper === "GET" || upper === "HEAD" || upper === "OPTIONS") return true;
+  const { pathname } = url;
+  if (upper === "POST") {
+    return pathname === "/api/search/local-stock"
+      || pathname === "/api/nomenclature/replacements/stock-analogs"
+      || pathname === "/api/applicability/search"
+      || pathname === "/api/nomenclature/lookups"
+      || pathname === "/api/document-locks/release";
+  }
+  if (upper === "DELETE") {
+    return /^\/api\/nomenclature\/lookups\/[^/]+$/.test(pathname);
+  }
+  return false;
+}
+
 function authorizePricingFeature(
   user: AuthenticatedUser | null,
   url: URL,
@@ -425,6 +442,15 @@ export function createAggregatorServer({
       if (apiRequest && !integrationRequest && !publicThemeRead) {
         authenticatedUser = auth.authorize(request, response, requiredPermission(url, request.method));
         if (!authenticatedUser && auth.enabled) return;
+        if (auth.enabled && authenticatedUser && !authenticatedUser.isAdmin && authenticatedUser.remoteReadOnly
+          && !isAllowedRemoteReadOnlyRequest(url, request.method)) {
+          if (!request.complete) request.resume();
+          serveJson(response, 403, {
+            code: "remote_read_only",
+            message: "С внешнего (домашнего) IP-адреса разрешён только просмотр. Изменение данных доступно только с рабочего компьютера.",
+          });
+          return;
+        }
         if (auth.enabled && !authorizePricingFeature(authenticatedUser, url, request.method, response)) return;
       }
     }

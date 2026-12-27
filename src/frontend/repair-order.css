@@ -2538,6 +2538,21 @@ html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-l
   color: #1e3a5f;
 }
 
+.repair-order-restriction-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  margin: 10px 16px 0;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .repairs-own-goods-pill {
   display: inline-flex;
   align-items: center;

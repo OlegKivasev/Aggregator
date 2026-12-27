@@ -1,8 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-14";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-9";
+import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-15";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-10";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -91,6 +91,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     showAssignee: false,
     canChangeStatus: false,
     canViewArchive: true,
+    orderPermissions: null,
     repairs: null,
     failed: false,
     unverified: new Set(),
@@ -713,8 +714,13 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const archiveMoneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
   const failureMessage = "Произошёл сбой обновления заказ-нарядов. Достоверность данных не подтверждена. Обратитесь в магазин.";
   const createButton = document.getElementById("create-order");
+  const canCreateOrdersForUser = () => Boolean(
+    authUser?.isAdmin
+    || view.orderPermissions?.canCreateOrders
+    || (!authUser?.remoteReadOnly && authUser?.repairSettings?.orderRestrictions?.canEditOrders),
+  );
   const syncCreate = () => {
-    createButton.hidden = !authUser?.isAdmin || view.mode === "archive";
+    createButton.hidden = !canCreateOrdersForUser() || view.mode === "archive";
     createButton.textContent = view.mode === "orders" ? "Создать заказ покупателя" : "Создать заказ-наряд";
   };
   createButton.onclick = () => {
@@ -833,12 +839,16 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     rows.replaceChildren(row);
   };
 
-  const setScope = (view, { extendedStatuses = false, showStatus = false, showAssignee = false, canChangeStatus = false, canViewArchive } = {}) => {
+  const setScope = (view, { extendedStatuses = false, showStatus = false, showAssignee = false, canChangeStatus = false, canViewArchive, orderPermissions = null } = {}) => {
     view.extendedStatuses = extendedStatuses;
     view.canChangeStatus = canChangeStatus;
+    view.orderPermissions = orderPermissions && typeof orderPermissions === "object" ? orderPermissions : null;
+    syncCreate();
     if (typeof canViewArchive === "boolean") {
       view.canViewArchive = canViewArchive;
       syncArchiveAccess();
+    } else {
+      pcJournal?.sync();
     }
     if (view.showStatus === showStatus && view.showAssignee === showAssignee) return;
     view.showStatus = showStatus;
@@ -1024,7 +1034,8 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     return { repairs, unverified: payload.unverified ?? [], extendedStatuses: allOpen || Boolean(payload.repairView),
       showStatus: payload.repairView?.showStatus ?? allOpen, showAssignee: payload.repairView?.showAssignee ?? allOpen,
       canChangeStatus: payload.canChangeStatus === true,
-      canViewArchive: payload.canViewArchive !== false };
+      canViewArchive: payload.canViewArchive !== false,
+      orderPermissions: payload.orderPermissions && typeof payload.orderPermissions === "object" ? payload.orderPermissions : null };
   };
 
   const dateCell = (isoDate) => {
@@ -1984,6 +1995,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       }
     },
     getAuthUser: () => authUser,
+    getOrderPermissions: () => view.orderPermissions,
     getCanChangeStatus: () => Boolean(view.canChangeStatus || authUser?.isAdmin),
     getCanViewArchive: () => view.canViewArchive !== false,
     getArchiveFilters: () => ({

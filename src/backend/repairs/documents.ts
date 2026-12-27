@@ -2,6 +2,7 @@ import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/cont
 import { parseStockDetails } from "../nomenclature/stock-details.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 import { parseBatteryDocumentContext, parseBatterySerialSlotsInput } from "../batteries/batteries-contract.ts";
+import type { EmployeeOrderRestrictionsPayload } from "../auth/order-restrictions.ts";
 
 function fail(message = "Некорректные данные документа."): never {
   throw new NomenclatureError(400, "invalid_document", message);
@@ -333,7 +334,22 @@ export function documentInput(body: unknown, purchasing: boolean) {
   }
   return fail();
 }
-export type DocumentJob = { action: "documents"; actionId: string; userId: string; userName: string } & ReturnType<typeof documentInput>;
+export type DocumentJob = {
+  action: "documents";
+  actionId: string;
+  userId: string;
+  userName: string;
+  employeeRestrictions?: EmployeeOrderRestrictionsPayload;
+} & (
+  | ReturnType<typeof documentInput>
+  | {
+    operation: "receiptFileUpload";
+    documentId: string;
+    fileName: string;
+    description: string;
+    dataBase64: string;
+  }
+);
 
 export function documentResult(value: unknown) {
   const data = objectFields(value, [

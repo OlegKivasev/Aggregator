@@ -38,6 +38,7 @@ export function canQuickEditNomenclature() {
   const auth = window.aggregatorAuthState;
   if (auth?.enabled) {
     if (auth.user?.isAdmin) return true;
+    if (auth.user?.remoteReadOnly) return false;
     const perms = Array.isArray(auth.user?.permissions) ? auth.user.permissions : [];
     return perms.includes("nomenclature") && !auth.user?.hideArticle && !auth.user?.hideBrand;
   }

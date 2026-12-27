@@ -53,6 +53,10 @@ export function buildPcOrderHeader({
   const wrap = node("div", undefined, "dg-doc-header dg-ro-header");
   const header = data.header || {};
   const canEdit = Boolean(editable && isWorkOrder);
+  const isFullAdmin = view?.orderPermissions
+    ? Boolean(view.orderPermissions.isFullAdmin)
+    : Boolean(!window.aggregatorAuthState?.user || window.aggregatorAuthState.user.isAdmin);
+  const canEditAdminOnly = Boolean(canEdit && isFullAdmin);
   const controller = new AbortController();
   let destroyed = false;
 
@@ -171,15 +175,16 @@ export function buildPcOrderHeader({
     return f;
   };
 
-  const makePicker = (fieldKey, initialText, { placeholder = "Выбрать из 1С…", historyScope = "", canHistory = false } = {}) => {
+  const makePicker = (fieldKey, initialText, { placeholder = "Выбрать из 1С…", historyScope = "", canHistory = false, editableOverride = canEdit } = {}) => {
+    const pickerEditable = Boolean(editableOverride);
     const box = node("div", undefined, "dg-ro-picker");
     const inputRow = node("div", undefined, "dg-ro-picker__row");
     const input = node("input", undefined, "dg-input dg-ro-picker__input");
     input.type = "text";
     input.autocomplete = "off";
     input.value = initialText || "";
-    input.placeholder = canEdit ? placeholder : "—";
-    input.readOnly = !canEdit;
+    input.placeholder = pickerEditable ? placeholder : "—";
+    input.readOnly = !pickerEditable;
     input.dataset.roField = fieldKey;
     inputRow.append(input);
 
@@ -197,7 +202,7 @@ export function buildPcOrderHeader({
     list.hidden = true;
     box.append(inputRow, list);
 
-    if (canEdit) {
+    if (pickerEditable) {
       const openSearch = (query, delay = 0) => {
         activeListCloser?.();
         const req = new AbortController();
@@ -358,8 +363,8 @@ export function buildPcOrderHeader({
   numInp.type = "text";
   numInp.maxLength = 11;
   numInp.value = card.number || "";
-  numInp.readOnly = !canEdit;
-  if (canEdit) {
+  numInp.readOnly = !canEditAdminOnly;
+  if (canEditAdminOnly) {
     numInp.addEventListener("change", () => {
       const v = numInp.value.trim();
       if (v) patchField("number", v);
@@ -370,8 +375,8 @@ export function buildPcOrderHeader({
   dateInp.type = "datetime-local";
   dateInp.step = "1";
   dateInp.value = formatDateTimeInput(card.date);
-  dateInp.readOnly = !canEdit;
-  if (canEdit) {
+  dateInp.readOnly = !canEditAdminOnly;
+  if (canEditAdminOnly) {
     dateInp.addEventListener("change", () => {
       const v = normalizeDateTimeOut(dateInp.value);
       if (v) patchField("date", v);
@@ -545,22 +550,31 @@ export function buildPcOrderHeader({
     });
   } else {
     const stagedStatus = view.headerDraft?.patch?.status || curStatus;
-    const baseStatuses = STATUS_TARGETS.includes(curStatus)
-      ? [...STATUS_TARGETS]
-      : (curStatus && !isTerminalStatus(curStatus) ? [curStatus, ...STATUS_TARGETS] : [...STATUS_TARGETS]);
+    const allowedTargets = !isFullAdmin && Array.isArray(view?.allowedStatusTargets) && view.allowedStatusTargets.length
+      ? view.allowedStatusTargets
+      : STATUS_TARGETS;
+    const baseStatuses = allowedTargets.includes(curStatus)
+      ? [...allowedTargets]
+      : (curStatus && !isTerminalStatus(curStatus) ? [curStatus, ...allowedTargets] : [...allowedTargets]);
     if (stagedStatus && !isTerminalStatus(stagedStatus) && !baseStatuses.includes(stagedStatus)) baseStatuses.unshift(stagedStatus);
+    const isLegalDoc = Boolean(card.counterpartyName || data.isLegalEntity);
+    const enforceLegalFlow = !isFullAdmin && view?.orderPermissions?.enforce1CStatusFlow !== false && isLegalDoc;
+    const canCompleteSuccessNow = !enforceLegalFlow
+      || (curStatus || "").trim().toLocaleLowerCase("ru-RU") === "готов к отправке";
     const buildEditableOptions = (extraNames = []) => {
       const names = [...baseStatuses];
-      for (const nm of extraNames) {
-        if (nm && !isTerminalStatus(nm) && !names.includes(nm)) names.push(nm);
+      if (isFullAdmin || !Array.isArray(view?.allowedStatusTargets)) {
+        for (const nm of extraNames) {
+          if (nm && !isTerminalStatus(nm) && !names.includes(nm)) names.push(nm);
+        }
       }
       const opts = names.map((s) => ({ value: s, label: s }));
       if ((canEdit && canCompleteViaOneC) || isArchived) {
-        opts.push(
-          { group: "Завершение" },
-          { value: COMPLETE_SUCCESS_VAL, label: "Завершен успешно" },
-          { value: COMPLETE_CANCEL_VAL, label: "Отменен", danger: true },
-        );
+        opts.push({ group: "Завершение" });
+        if (canCompleteSuccessNow || isArchived) {
+          opts.push({ value: COMPLETE_SUCCESS_VAL, label: "Завершен успешно" });
+        }
+        opts.push({ value: COMPLETE_CANCEL_VAL, label: "Отменен", danger: true });
       }
       return opts;
     };
@@ -662,17 +676,17 @@ export function buildPcOrderHeader({
   );
 
   const extraGroups = node("div", undefined, "dg-doc-header-groups dg-ro-extra-groups");
-  const orgPicker = makePicker("organizationId", header.organization || "");
+  const orgPicker = makePicker("organizationId", header.organization || "", { editableOverride: canEditAdminOnly });
   const whPicker = makePicker("warehouseId", header.warehouse || "");
   const kindPicker = makePicker("kindId", header.kind || "");
 
-  const makeDt = (key, val) => {
+  const makeDt = (key, val, dtEditable = canEdit) => {
     const i = node("input", undefined, "dg-input dg-num-input");
     i.type = "datetime-local";
     i.step = "1";
     i.value = formatDateTimeInput(val);
-    i.readOnly = !canEdit;
-    if (canEdit) i.addEventListener("change", () => patchField(key, normalizeDateTimeOut(i.value)));
+    i.readOnly = !dtEditable;
+    if (dtEditable) i.addEventListener("change", () => patchField(key, normalizeDateTimeOut(i.value)));
     return i;
   };
 
@@ -698,7 +712,7 @@ export function buildPcOrderHeader({
     : "Нет";
   const certBadge = node("span", certText, "dg-ro-cert-text");
   certWrap.append(certBadge);
-  if (canEdit && typeof onOpenCertificates === "function") {
+  if (canEditAdminOnly && typeof onOpenCertificates === "function") {
     const certBtn = node("button", "Настроить…", "dg-btn dg-btn--outline dg-btn--xs");
     certBtn.type = "button";
     certBtn.onclick = () => onOpenCertificates();
@@ -724,9 +738,9 @@ export function buildPcOrderHeader({
   const timingGroup = createDocHeaderGroup({
     title: "Сроки и оплата",
     fields: [
-      makeField("Старт", makeDt("startedAt", header.startedAt)),
-      makeField("Финиш", makeDt("finishedAt", header.finishedAt)),
-      makeField("Оплата (дата)", makeDt("paidAt", header.paidAt), "dg-field--span2"),
+      makeField("Старт", makeDt("startedAt", header.startedAt, canEdit)),
+      makeField("Финиш", makeDt("finishedAt", header.finishedAt, canEditAdminOnly)),
+      makeField("Оплата (дата)", makeDt("paidAt", header.paidAt, canEditAdminOnly), "dg-field--span2"),
     ],
   });
   const workshopGroup = createDocHeaderGroup({
@@ -746,10 +760,10 @@ export function buildPcOrderHeader({
     getState: () => ({
       vat: Boolean(data.vat),
       vatIncluded: Boolean(data.vatIncluded),
-      editable: canEdit,
+      editable: canEditAdminOnly,
     }),
     onChange: (vat, vatIncluded) => {
-      if (!canEdit) return;
+      if (!canEditAdminOnly) return;
       const draft = structuredClone(view.headerDraft ?? { patch: {}, names: {} });
       if (vat === Boolean(view.data.vat) && vatIncluded === Boolean(view.data.vatIncluded)) {
         delete draft.patch.vat;

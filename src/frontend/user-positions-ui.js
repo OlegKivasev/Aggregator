@@ -10,6 +10,23 @@ import {
 const positionsUrl = "/api/users/positions";
 const nameOrder = new Intl.Collator("ru-RU");
 const defaultRepairStatusTargets = ["В работе", "Готов к проверке", "Готов к отправке"];
+const defaultLockedOrderStatuses = ["Готов к проверке", "Готов к отправке"];
+const defaultOrderRestrictions = Object.freeze({
+  canEditOrders: false,
+  canCreatePayments: true,
+  canEditOrderHeader: true,
+  forbidGoodsPriceEdit: true,
+  allowWorkPriceEdit: true,
+  allowTemporaryGoodsPriceEdit: true,
+  allowManualDiscounts: true,
+  forbidUnpost: true,
+  forbidDeletionMark: true,
+  forbidEditCreatedPayments: true,
+  forbidEditCompletedOrders: true,
+  lockedStatuses: defaultLockedOrderStatuses,
+  enforce1CStatusFlow: true,
+  enforceCustomerRestrictions: true,
+});
 
 export function setupUserPositions(messageFor) {
   const dialog = document.querySelector("#user-positions-dialog");
@@ -34,6 +51,8 @@ export function setupUserPositions(messageFor) {
   const noSectionsShowAllBtn = form.querySelector("#user-position-no-sections-show-all");
   const pricingBadge = form.querySelector("#user-position-badge-pricing");
   const repairsBadge = form.querySelector("#user-position-badge-repairs");
+  const repairsCustomBadge = form.querySelector("#user-position-repairs-custom");
+  const repairsPresetButtons = [...form.querySelectorAll("[data-repairs-preset]")];
   const pricingCustomBadge = form.querySelector("#user-position-pricing-custom");
   const pricingPresetButtons = [...form.querySelectorAll("[data-pricing-preset]")];
   const orderRow = form.querySelector("#user-position-order-row");
@@ -92,6 +111,27 @@ export function setupUserPositions(messageFor) {
   const allowedStatusAll = form.querySelector("#user-position-allowed-statuses-all");
   const allowedStatusNone = form.querySelector("#user-position-allowed-statuses-none");
 
+  const orderCanEditOrders = form.elements.namedItem("orderCanEditOrders");
+  const orderCanCreatePayments = form.elements.namedItem("orderCanCreatePayments");
+  const orderCanEditHeader = form.elements.namedItem("orderCanEditHeader");
+  const orderForbidGoodsPriceEdit = form.elements.namedItem("orderForbidGoodsPriceEdit");
+  const orderAllowWorkPriceEdit = form.elements.namedItem("orderAllowWorkPriceEdit");
+  const orderAllowTemporaryGoodsPriceEdit = form.elements.namedItem("orderAllowTemporaryGoodsPriceEdit");
+  const orderAllowManualDiscounts = form.elements.namedItem("orderAllowManualDiscounts");
+  const orderForbidUnpost = form.elements.namedItem("orderForbidUnpost");
+  const orderForbidDeletionMark = form.elements.namedItem("orderForbidDeletionMark");
+  const orderForbidEditCreatedPayments = form.elements.namedItem("orderForbidEditCreatedPayments");
+  const orderForbidEditCompletedOrders = form.elements.namedItem("orderForbidEditCompletedOrders");
+  const orderEnforce1CStatusFlow = form.elements.namedItem("orderEnforce1CStatusFlow");
+  const orderEnforceCustomerRestrictions = form.elements.namedItem("orderEnforceCustomerRestrictions");
+  const orderOpsBox = form.querySelector("#user-position-order-ops-box");
+  const orderPricesBox = form.querySelector("#user-position-order-prices-box");
+  const lockedStatusBox = form.querySelector("#user-position-locked-statuses-box");
+  const lockedStatusChoices = form.querySelector("#user-position-locked-statuses");
+  const lockedStatusNote = form.querySelector("#user-position-locked-status-note");
+  const lockedStatusDefaultsBtn = form.querySelector("#user-position-locked-statuses-defaults");
+  const lockedStatusNoneBtn = form.querySelector("#user-position-locked-statuses-none");
+
   let positions = [];
   let users = [];
   let editing;
@@ -101,6 +141,7 @@ export function setupUserPositions(messageFor) {
   let statuses = [];
   let selectedStatuses = new Set();
   let selectedAllowedStatusTargets = new Set();
+  let selectedLockedStatuses = new Set(defaultLockedOrderStatuses);
   let statusMessage = "";
   let statusRequest;
 
@@ -282,8 +323,199 @@ export function setupUserPositions(messageFor) {
     return `Скрыто столбцов: ${hiddenLabels.length}`;
   }
 
+  function normalizeOrderRestrictions(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    return {
+      canEditOrders: src.canEditOrders === true,
+      canCreatePayments: src.canCreatePayments !== false,
+      canEditOrderHeader: src.canEditOrderHeader !== false,
+      forbidGoodsPriceEdit: src.forbidGoodsPriceEdit !== false,
+      allowWorkPriceEdit: src.allowWorkPriceEdit !== false,
+      allowTemporaryGoodsPriceEdit: src.allowTemporaryGoodsPriceEdit !== false,
+      allowManualDiscounts: src.allowManualDiscounts !== false,
+      forbidUnpost: src.forbidUnpost !== false,
+      forbidDeletionMark: src.forbidDeletionMark !== false,
+      forbidEditCreatedPayments: src.forbidEditCreatedPayments !== false,
+      forbidEditCompletedOrders: src.forbidEditCompletedOrders !== false,
+      lockedStatuses: Array.isArray(src.lockedStatuses)
+        ? [...src.lockedStatuses]
+        : (raw ? [] : [...defaultLockedOrderStatuses]),
+      enforce1CStatusFlow: src.enforce1CStatusFlow !== false,
+      enforceCustomerRestrictions: src.enforceCustomerRestrictions !== false,
+    };
+  }
+
+  function applyOrderRestrictionsForm(raw) {
+    const r = normalizeOrderRestrictions(raw);
+    if (orderCanEditOrders) orderCanEditOrders.checked = r.canEditOrders;
+    if (orderCanCreatePayments) orderCanCreatePayments.checked = r.canCreatePayments;
+    if (orderCanEditHeader) orderCanEditHeader.checked = r.canEditOrderHeader;
+    if (orderForbidGoodsPriceEdit) orderForbidGoodsPriceEdit.checked = r.forbidGoodsPriceEdit;
+    if (orderAllowWorkPriceEdit) orderAllowWorkPriceEdit.checked = r.allowWorkPriceEdit;
+    if (orderAllowTemporaryGoodsPriceEdit) orderAllowTemporaryGoodsPriceEdit.checked = r.allowTemporaryGoodsPriceEdit;
+    if (orderAllowManualDiscounts) orderAllowManualDiscounts.checked = r.allowManualDiscounts;
+    if (orderForbidUnpost) orderForbidUnpost.checked = r.forbidUnpost;
+    if (orderForbidDeletionMark) orderForbidDeletionMark.checked = r.forbidDeletionMark;
+    if (orderForbidEditCreatedPayments) orderForbidEditCreatedPayments.checked = r.forbidEditCreatedPayments;
+    if (orderForbidEditCompletedOrders) orderForbidEditCompletedOrders.checked = r.forbidEditCompletedOrders;
+    if (orderEnforce1CStatusFlow) orderEnforce1CStatusFlow.checked = r.enforce1CStatusFlow;
+    if (orderEnforceCustomerRestrictions) orderEnforceCustomerRestrictions.checked = r.enforceCustomerRestrictions;
+    selectedLockedStatuses = new Set(r.lockedStatuses);
+    renderLockedStatuses();
+    syncOrderRestrictionsControls();
+  }
+
+  function readOrderRestrictionsForm() {
+    return {
+      canEditOrders: Boolean(orderCanEditOrders?.checked),
+      canCreatePayments: Boolean(orderCanCreatePayments?.checked),
+      canEditOrderHeader: Boolean(orderCanEditHeader?.checked),
+      forbidGoodsPriceEdit: Boolean(orderForbidGoodsPriceEdit?.checked),
+      allowWorkPriceEdit: Boolean(orderAllowWorkPriceEdit?.checked),
+      allowTemporaryGoodsPriceEdit: Boolean(orderAllowTemporaryGoodsPriceEdit?.checked),
+      allowManualDiscounts: Boolean(orderAllowManualDiscounts?.checked),
+      forbidUnpost: Boolean(orderForbidUnpost?.checked),
+      forbidDeletionMark: Boolean(orderForbidDeletionMark?.checked),
+      forbidEditCreatedPayments: Boolean(orderForbidEditCreatedPayments?.checked),
+      forbidEditCompletedOrders: Boolean(orderForbidEditCompletedOrders?.checked),
+      lockedStatuses: [...selectedLockedStatuses],
+      enforce1CStatusFlow: Boolean(orderEnforce1CStatusFlow?.checked),
+      enforceCustomerRestrictions: Boolean(orderEnforceCustomerRestrictions?.checked),
+    };
+  }
+
+  function getRepairsPresetId() {
+    const r = readOrderRestrictionsForm();
+    if (!r.canEditOrders && canAddOrderDrafts?.checked) {
+      return "mechanic_drafts";
+    }
+    if (
+      r.canEditOrders
+      && r.forbidGoodsPriceEdit
+      && r.allowWorkPriceEdit
+      && r.allowTemporaryGoodsPriceEdit
+      && r.allowManualDiscounts
+      && r.forbidUnpost
+      && r.forbidDeletionMark
+      && r.forbidEditCreatedPayments
+      && r.forbidEditCompletedOrders
+      && r.enforce1CStatusFlow
+      && r.enforceCustomerRestrictions
+    ) {
+      return "store_employee";
+    }
+    if (
+      r.canEditOrders
+      && !r.forbidGoodsPriceEdit
+      && !r.forbidUnpost
+      && !r.forbidDeletionMark
+      && !r.forbidEditCreatedPayments
+    ) {
+      return "extended_orders";
+    }
+    return "custom";
+  }
+
+  function syncOrderRestrictionsControls() {
+    const directOrders = Boolean(orderCanEditOrders?.checked);
+    orderOpsBox?.classList.toggle("is-disabled", !directOrders);
+    orderPricesBox?.classList.toggle("is-disabled", !directOrders);
+    for (const input of [
+      orderCanCreatePayments,
+      orderCanEditHeader,
+      orderForbidGoodsPriceEdit,
+      orderAllowWorkPriceEdit,
+      orderAllowTemporaryGoodsPriceEdit,
+      orderAllowManualDiscounts,
+    ]) {
+      if (input) input.disabled = !directOrders || saving;
+    }
+    for (const input of [
+      orderForbidUnpost,
+      orderForbidDeletionMark,
+      orderForbidEditCreatedPayments,
+      orderForbidEditCompletedOrders,
+      orderEnforce1CStatusFlow,
+      orderEnforceCustomerRestrictions,
+    ]) {
+      if (input) input.disabled = saving;
+    }
+    if (lockedStatusDefaultsBtn) lockedStatusDefaultsBtn.disabled = saving;
+    if (lockedStatusNoneBtn) lockedStatusNoneBtn.disabled = saving;
+    if (lockedStatusChoices) {
+      for (const input of lockedStatusChoices.querySelectorAll("input[type=checkbox]")) {
+        input.disabled = saving;
+      }
+    }
+    if (lockedStatusNote) {
+      if (statusMessage && !statuses.length) {
+        lockedStatusNote.textContent = statusMessage;
+      } else if (selectedLockedStatuses.size === 0) {
+        lockedStatusNote.textContent = "Статусы не выбраны: редактирование незавершённых нарядов не блокируется по статусу.";
+      } else {
+        lockedStatusNote.textContent = `Редактирование запрещено в статусах (${selectedLockedStatuses.size}): ${[...selectedLockedStatuses].join(", ")}.`;
+      }
+    }
+    const presetId = getRepairsPresetId();
+    for (const btn of repairsPresetButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.repairsPreset === presetId));
+    }
+    if (repairsCustomBadge) {
+      repairsCustomBadge.hidden = presetId !== "custom" || (!directOrders && !canAddOrderDrafts?.checked);
+    }
+  }
+
+  function renderLockedStatuses() {
+    if (!lockedStatusChoices) return;
+    const basePool = statuses.length ? statuses : defaultLockedOrderStatuses;
+    const available = [...new Set([...basePool, ...selectedLockedStatuses])]
+      .filter((s) => !/^(?:заверш[её]н|отмен[её]н)/iu.test(s.trim()))
+      .sort(nameOrder.compare);
+    lockedStatusChoices.replaceChildren(...available.map((status) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.dataset.lockedOrderStatus = status;
+      input.checked = selectedLockedStatuses.has(status);
+      input.disabled = saving;
+      input.addEventListener("change", () => {
+        if (input.checked) selectedLockedStatuses.add(status);
+        else selectedLockedStatuses.delete(status);
+        syncOrderRestrictionsControls();
+        syncRepairsBadge();
+      });
+      label.append(input, document.createTextNode(status));
+      return label;
+    }));
+    syncOrderRestrictionsControls();
+  }
+
+  function formatOrderRestrictionsSummary(raw) {
+    if (!raw || typeof raw !== "object" || !raw.canEditOrders) return "";
+    const flags = [];
+    if (raw.forbidGoodsPriceEdit !== false) flags.push("без изм. цен товаров");
+    if (raw.forbidUnpost !== false) flags.push("без отмены пров.");
+    if (raw.forbidDeletionMark !== false) flags.push("без удаления");
+    if (raw.forbidEditCompletedOrders !== false) flags.push("завершённые закр.");
+    if (Array.isArray(raw.lockedStatuses) && raw.lockedStatuses.length > 0) {
+      flags.push(`закр. статусов: ${raw.lockedStatuses.length}`);
+    }
+    return flags.length ? `Работа с заказами (${flags.join(", ")})` : "Работа с заказами (полная)";
+  }
+
   function syncRepairsBadge() {
     if (!repairsBadge) return;
+    const directOrders = Boolean(orderCanEditOrders?.checked);
+    if (directOrders) {
+      const preset = getRepairsPresetId();
+      repairsBadge.textContent = preset === "store_employee"
+        ? "Магазин (1С)"
+        : preset === "extended_orders"
+          ? "Полные заказы"
+          : "Заказы (огр.)";
+      repairsBadge.dataset.tone = "accent";
+      return;
+    }
     const hiddenGoodsCols = goodsColumnInputs.some(({ input }) => input && !input.checked);
     const count = [
       showAllOpenRepairs.checked,
@@ -449,6 +681,7 @@ export function setupUserPositions(messageFor) {
     canAddOrderDrafts.checked = item?.canAddOrderDrafts ?? false;
     applyDraftFieldsForm(item?.repairSettings?.draftFields ?? defaultDraftFields);
     applyGoodsColumnsForm(item?.repairSettings?.goodsColumns);
+    applyOrderRestrictionsForm(item?.repairSettings?.orderRestrictions ?? defaultOrderRestrictions);
     showStatus.checked = item?.repairSettings?.showStatus ?? showAllOpenRepairs.checked;
     showAssignee.checked = item?.repairSettings?.showAssignee ?? showAllOpenRepairs.checked;
     selectedStatuses = new Set(item?.repairSettings?.statuses);
@@ -505,6 +738,7 @@ export function setupUserPositions(messageFor) {
     if (!form.hidden) {
       renderStatuses();
       renderAllowedStatusTargets();
+      renderLockedStatuses();
     }
   }
 
@@ -538,7 +772,9 @@ export function setupUserPositions(messageFor) {
           ? item.repairSettings.allowedStatusTargets.length
           : null;
         const hiddenColsSummary = formatGoodsColumnsSummary(item.repairSettings?.goodsColumns);
+        const orderRestrictionsSummary = formatOrderRestrictionsSummary(item.repairSettings?.orderRestrictions);
         const repairsText = [
+          orderRestrictionsSummary,
           item.showAllOpenRepairs && "Все ответственные",
           item.canChangeRepairStatus && (allowedStatusCount !== null ? `Смена статуса (${allowedStatusCount})` : "Смена статуса"),
           item.canAddOrderDrafts && formatDraftFieldsSummary(item.repairSettings?.draftFields),
@@ -625,6 +861,7 @@ export function setupUserPositions(messageFor) {
         syncAllowedStatusControls();
         syncDraftFieldControls();
         syncGoodsColumnsControls();
+        syncOrderRestrictionsControls();
       }
     }
   }
@@ -703,6 +940,104 @@ export function setupUserPositions(messageFor) {
 
   canAddOrderDrafts?.addEventListener("change", () => {
     syncDraftFieldControls();
+    syncOrderRestrictionsControls();
+    syncRepairsBadge();
+  });
+
+  for (const button of repairsPresetButtons) {
+    button.addEventListener("click", () => {
+      if (saving) return;
+      const preset = button.dataset.repairsPreset;
+      if (preset === "mechanic_drafts") {
+        canAddOrderDrafts.checked = true;
+        syncDraftFieldControls();
+        applyOrderRestrictionsForm({ ...defaultOrderRestrictions, canEditOrders: false });
+      } else if (preset === "store_employee") {
+        showAllOpenRepairs.checked = true;
+        if (canViewArchive) canViewArchive.checked = true;
+        showStatus.checked = true;
+        showAssignee.checked = true;
+        canChangeRepairStatus.checked = true;
+        if (selectedAllowedStatusTargets.size === 0) {
+          for (const s of ["В работе", "Готов к проверке", "Завершен успешно"]) selectedAllowedStatusTargets.add(s);
+          renderAllowedStatusTargets();
+        } else {
+          syncAllowedStatusControls();
+        }
+        canAddOrderDrafts.checked = false;
+        syncDraftFieldControls();
+        applyOrderRestrictionsForm({
+          ...defaultOrderRestrictions,
+          canEditOrders: true,
+          lockedStatuses: [...defaultLockedOrderStatuses],
+        });
+      } else if (preset === "extended_orders") {
+        showAllOpenRepairs.checked = true;
+        if (canViewArchive) canViewArchive.checked = true;
+        showStatus.checked = true;
+        showAssignee.checked = true;
+        canChangeRepairStatus.checked = true;
+        if (selectedAllowedStatusTargets.size === 0) {
+          for (const s of [...defaultRepairStatusTargets, "Завершен успешно", "Отменен"]) selectedAllowedStatusTargets.add(s);
+          renderAllowedStatusTargets();
+        } else {
+          syncAllowedStatusControls();
+        }
+        canAddOrderDrafts.checked = false;
+        syncDraftFieldControls();
+        applyOrderRestrictionsForm({
+          canEditOrders: true,
+          canCreatePayments: true,
+          canEditOrderHeader: true,
+          forbidGoodsPriceEdit: false,
+          allowWorkPriceEdit: true,
+          allowTemporaryGoodsPriceEdit: true,
+          allowManualDiscounts: true,
+          forbidUnpost: false,
+          forbidDeletionMark: false,
+          forbidEditCreatedPayments: false,
+          forbidEditCompletedOrders: true,
+          lockedStatuses: [],
+          enforce1CStatusFlow: false,
+          enforceCustomerRestrictions: true,
+        });
+      }
+      syncRepairsBadge();
+    });
+  }
+
+  for (const input of [
+    orderCanEditOrders,
+    orderCanCreatePayments,
+    orderCanEditHeader,
+    orderForbidGoodsPriceEdit,
+    orderAllowWorkPriceEdit,
+    orderAllowTemporaryGoodsPriceEdit,
+    orderAllowManualDiscounts,
+    orderForbidUnpost,
+    orderForbidDeletionMark,
+    orderForbidEditCreatedPayments,
+    orderForbidEditCompletedOrders,
+    orderEnforce1CStatusFlow,
+    orderEnforceCustomerRestrictions,
+  ]) {
+    input?.addEventListener("change", () => {
+      syncOrderRestrictionsControls();
+      syncRepairsBadge();
+    });
+  }
+
+  lockedStatusDefaultsBtn?.addEventListener("click", () => {
+    if (saving) return;
+    selectedLockedStatuses = new Set(defaultLockedOrderStatuses);
+    renderLockedStatuses();
+    syncRepairsBadge();
+  });
+
+  lockedStatusNoneBtn?.addEventListener("click", () => {
+    if (saving) return;
+    selectedLockedStatuses.clear();
+    renderLockedStatuses();
     syncRepairsBadge();
   });
 
@@ -772,6 +1107,7 @@ export function setupUserPositions(messageFor) {
         allowedStatusTargets: canChangeRepairStatus.checked ? [...selectedAllowedStatusTargets] : [],
         draftFields: canAddOrderDrafts.checked ? readDraftFieldsForm() : defaultDraftFields,
         goodsColumns: readGoodsColumnsForm(),
+        orderRestrictions: readOrderRestrictionsForm(),
       },
       pricingSettings: readPricingForm(),
     });

@@ -1504,11 +1504,20 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       }
       onlyMethod("GET", "PATCH");
       await serveProductCard(response, service, parseProductCardRequest(productRoute[1], url.searchParams), (result) => {
-        if (readCurrentUser) {
-          const current = readCurrentUser();
-          if (!current || current.id !== owner || !current.isAdmin && !current.permissions.includes("nomenclature")) {
-            throw new NomenclatureError(403, "forbidden", "Доступ к номенклатуре изменился.");
-          }
+        const current = readCurrentUser ? readCurrentUser() : user;
+        if (readCurrentUser && (!current || current.id !== owner || !current.isAdmin && !current.permissions.includes("nomenclature"))) {
+          throw new NomenclatureError(403, "forbidden", "Доступ к номенклатуре изменился.");
+        }
+        if (current && !current.isAdmin && current.remoteReadOnly
+          && (result.view === "card" || result.view === "preview") && result.data) {
+          return {
+            ...result,
+            data: {
+              ...result.data,
+              canEditProduct: false,
+              canEditReplacements: false,
+            },
+          };
         }
         return result;
       });

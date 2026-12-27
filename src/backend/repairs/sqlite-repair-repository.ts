@@ -12,6 +12,7 @@ export class SqliteRepairRepository {
   private readonly allStatusesStatement: StatementSync;
   private readonly selectedStatusesStatement: StatementSync;
   private readonly readableStatement: StatementSync;
+  private readonly statusOfStatement: StatementSync;
 
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -158,6 +159,7 @@ export class SqliteRepairRepository {
       this.inProgressStatement = prepareList("WHERE status = 'В работе' AND unposted = 0");
       this.allStatusesStatement = prepareList("");
       this.selectedStatusesStatement = prepareList("WHERE status IN (SELECT value FROM json_each(:statuses))");
+      this.statusOfStatement = this.database.prepare("SELECT status FROM repair_cards WHERE document_id = ?");
     } catch (error) {
       this.database.close();
       throw error;
@@ -184,6 +186,11 @@ export class SqliteRepairRepository {
 
   hasDocument(documentId: string): boolean {
     return Boolean(this.database.prepare("SELECT 1 FROM repair_cards WHERE document_id = ?").get(documentId));
+  }
+
+  statusOf(documentId: string): string | null {
+    const row = this.statusOfStatement.get(documentId);
+    return typeof row?.status === "string" ? row.status : null;
   }
 
   private parseStoredPerformers(raw: unknown): string[] | undefined {

@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-6";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-8";
 import { getPricingAccess } from "./pricing-access.js";
 
 const authScreen = document.querySelector("#auth-screen");
@@ -17,6 +17,7 @@ const passwordInput = document.querySelector("#auth-password");
 const loginButton = document.querySelector("#auth-login-button");
 const loginFeedback = document.querySelector("#auth-login-feedback");
 const authToolbar = document.querySelector("#auth-toolbar");
+const remoteBadge = document.querySelector("#auth-remote-badge");
 const userBadge = document.querySelector("#auth-user-badge");
 const logoutButton = document.querySelector("#auth-logout-button");
 const settingsDrawer = document.querySelector("#settings-drawer");
@@ -114,7 +115,21 @@ const AUTH_EVENT_META = {
   totp_reset: { label: "Перевыпущен Google Authenticator", badge: "2FA обновл", tone: "info", itemClass: "auth-history-item--security" },
   totp_disabled: { label: "Отключён Google Authenticator", badge: "2FA выкл", tone: "warn", itemClass: "auth-history-item--security" },
   auto_logout_schedule_updated: { label: "Изменено расписание автовыхода", badge: "Расписание", tone: "info", itemClass: "auth-history-item--security" },
+  ip_restrictions_updated: { label: "Изменены ограничения по IP", badge: "IP-доступ", tone: "info", itemClass: "auth-history-item--security" },
 };
+
+const PERMISSION_LABELS = {
+  markup: "Проценка",
+  applicability: "Применимость",
+  repairs: "Заказ-наряды",
+  nomenclature: "Номенклатура",
+  purchasing: "Закупки",
+  sales: "Продажи",
+  customers: "Покупатели",
+  personnel: "Персонал",
+};
+const DEFAULT_REMOTE_IP_PERMISSIONS = ["markup", "nomenclature"];
+let currentAdminRequestIp = "";
 
 const formatUserPresence = (user, nowMs = Date.now()) => {
   const seenDate = typeof user?.lastSeenAt === "string" && user.lastSeenAt ? new Date(user.lastSeenAt) : null;
@@ -318,6 +333,16 @@ const applyAccess = (user) => {
   if (historySection && !pricingAccess.canViewOrderHistory) historySection.hidden = true;
   document.body.classList.toggle("pricing-no-cart", !pricingAccess.canUseCart);
   document.body.classList.toggle("pricing-no-garage", !pricingAccess.canUseGarage);
+  document.body.classList.toggle("remote-read-only", Boolean(!user?.isAdmin && user?.remoteReadOnly));
+  if (remoteBadge) {
+    const showRemote = Boolean(isAuthenticated && !user?.isAdmin && (user?.remoteReadOnly || user?.ipRestricted));
+    remoteBadge.hidden = !showRemote;
+    if (showRemote) {
+      remoteBadge.textContent = user?.remoteReadOnly
+        ? "Домашний доступ · только просмотр"
+        : "Удалённый доступ по IP";
+    }
+  }
   const historyToggle = document.querySelector("#history-toggle");
   if (historyToggle) historyToggle.hidden = !pricingAccess.canViewOrderHistory;
   const notifTrigger = document.querySelector("#order-notifications-trigger");
@@ -465,6 +490,15 @@ const renderUsers = (users) => {
         chip.textContent = `Автовыход: ${user.autoLogoutTime}`;
         securityChips.append(chip);
       }
+      if (!user.isAdmin && user.ipRestrictions?.enabled) {
+        const chip = document.createElement("span");
+        chip.className = "users-list__chip users-list__chip--ip";
+        const ipCount = Array.isArray(user.ipRestrictions.allowedIps) ? user.ipRestrictions.allowedIps.length : 0;
+        const remoteCount = Array.isArray(user.ipRestrictions.remotePermissions) ? user.ipRestrictions.remotePermissions.length : 0;
+        const remoteLabel = user.ipRestrictions.remoteReadOnly !== false ? "дома: только просмотр" : `дома: ${remoteCount} разд.`;
+        chip.textContent = `IP-доступ (${ipCount} IP · ${remoteLabel})`;
+        securityChips.append(chip);
+      }
     };
     updateSecurityChips();
     info.append(titleRow, positionSummary, oneCSummary, permissions, securityChips);
@@ -496,10 +530,33 @@ const renderUsers = (users) => {
       <fieldset class="supplier-options__list"><legend>Доступные формы</legend></fieldset>
       <div class="users-security-card" data-user-security-card>
         <button type="button" class="users-security-card__header" data-user-security-toggle aria-expanded="false">
-          <span class="users-security-card__title">Безопасность, 2FA и автовыход</span>
+          <span class="users-security-card__title">${user.isAdmin ? "Безопасность, 2FA и автовыход" : "Безопасность, доступ по IP, 2FA и автовыход"}</span>
           <span class="users-security-card__status" data-user-totp-status></span>
         </button>
         <div class="users-security-card__body" data-user-security-body hidden>
+          ${user.isAdmin ? "" : `
+          <div class="users-ip-access-box" data-user-ip-box>
+            <label class="users-ip-access-box__toggle">
+              <input type="checkbox" name="ipRestrictionsEnabled">
+              <span>Ограничить полный доступ рабочими IP-адресами</span>
+            </label>
+            <p class="settings-drawer__hint users-ip-access-box__hint">На рабочих IP доступны все выданные сотруднику разделы (включая «Заказ-наряды»). С домашнего компьютера открываются только отмеченные ниже разделы без возможности менять данные.</p>
+            <div class="users-ip-access-box__details" data-user-ip-details hidden>
+              <label class="field users-ip-access-box__field">
+                <span>Рабочие IP-адреса или подсети CIDR (через запятую или с новой строки)</span>
+                <textarea name="ipAllowedIps" rows="2" placeholder="Например: 85.113.10.25 или 192.168.1.0/24"></textarea>
+              </label>
+              <div class="users-ip-access-box__suggestions" data-user-ip-suggestions></div>
+              <label class="users-ip-access-box__toggle users-ip-access-box__readonly">
+                <input type="checkbox" name="ipRemoteReadOnly" checked>
+                <span>Вне рабочих IP (дома) — только просмотр (запретить изменение любых данных)</span>
+              </label>
+              <div class="users-ip-access-box__perms-wrap">
+                <span class="users-ip-access-box__perms-title">Разделы, доступные вне рабочих IP (дома):</span>
+                <div class="users-ip-access-box__perms" data-user-ip-remote-perms></div>
+              </div>
+            </div>
+          </div>`}
           <div class="users-auto-logout-row">
             <label class="users-auto-logout-row__toggle">
               <input type="checkbox" name="autoLogoutEnabled">
@@ -560,9 +617,96 @@ const renderUsers = (users) => {
     const totpDisableBtn = form.querySelector("[data-user-totp-disable]");
     const authHistoryBtn = form.querySelector("[data-user-auth-history]");
     const logoutAllBtn = form.querySelector("[data-user-logout-all]");
+    const ipEnabledInput = form.elements.namedItem("ipRestrictionsEnabled");
+    const ipAllowedTextarea = form.elements.namedItem("ipAllowedIps");
+    const ipRemoteReadOnlyInput = form.elements.namedItem("ipRemoteReadOnly");
+    const ipDetailsBox = form.querySelector("[data-user-ip-details]");
+    const ipSuggestionsBox = form.querySelector("[data-user-ip-suggestions]");
+    const ipRemotePermsBox = form.querySelector("[data-user-ip-remote-perms]");
+
+    const appendIpToken = (ipValue) => {
+      if (!ipAllowedTextarea || !ipValue) return;
+      const existing = ipAllowedTextarea.value
+        .split(/[\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!existing.includes(ipValue)) {
+        existing.push(ipValue);
+        ipAllowedTextarea.value = existing.join("\n");
+      }
+      renderIpSuggestionButtons();
+    };
+
+    const renderIpSuggestionButtons = () => {
+      if (!ipSuggestionsBox || !ipAllowedTextarea) return;
+      ipSuggestionsBox.replaceChildren();
+      const entered = new Set(
+        ipAllowedTextarea.value.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean),
+      );
+      const candidates = [];
+      if (currentAdminRequestIp && currentAdminRequestIp !== "unknown") {
+        candidates.push({ ip: currentAdminRequestIp, label: `+ Текущий IP (${currentAdminRequestIp})` });
+      }
+      if (Array.isArray(user.recentIps)) {
+        for (const ip of user.recentIps) {
+          if (!ip || ip === currentAdminRequestIp) continue;
+          candidates.push({ ip, label: `+ Вход сотрудника (${ip})` });
+        }
+      }
+      for (const cand of candidates) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-light users-ip-suggest-btn";
+        const already = entered.has(cand.ip);
+        btn.disabled = already;
+        btn.textContent = already ? `✓ ${cand.ip}` : cand.label;
+        btn.addEventListener("click", () => appendIpToken(cand.ip));
+        ipSuggestionsBox.append(btn);
+      }
+      ipSuggestionsBox.hidden = candidates.length === 0;
+    };
+
+    const syncIpRestrictionsControls = () => {
+      if (user.isAdmin || !ipEnabledInput || !ipAllowedTextarea || !ipRemoteReadOnlyInput || !ipRemotePermsBox) return;
+      const cfg = user.ipRestrictions;
+      const enabled = Boolean(cfg?.enabled);
+      ipEnabledInput.checked = enabled;
+      ipAllowedTextarea.value = Array.isArray(cfg?.allowedIps) ? cfg.allowedIps.join("\n") : "";
+      ipRemoteReadOnlyInput.checked = cfg ? cfg.remoteReadOnly !== false : true;
+      if (ipDetailsBox) ipDetailsBox.hidden = !enabled;
+      const remoteSet = new Set(
+        Array.isArray(cfg?.remotePermissions) ? cfg.remotePermissions : DEFAULT_REMOTE_IP_PERMISSIONS,
+      );
+      ipRemotePermsBox.replaceChildren();
+      for (const source of permissionInputs) {
+        const permVal = source.value;
+        const lbl = document.createElement("label");
+        lbl.className = "users-ip-perm-option";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = permVal;
+        cb.checked = remoteSet.has(permVal);
+        const txt = document.createElement("span");
+        txt.textContent = PERMISSION_LABELS[permVal] || source.closest("label")?.textContent || permVal;
+        lbl.append(cb, txt);
+        ipRemotePermsBox.append(lbl);
+      }
+      renderIpSuggestionButtons();
+    };
+    syncIpRestrictionsControls();
+    ipEnabledInput?.addEventListener("change", () => {
+      if (ipDetailsBox) ipDetailsBox.hidden = !ipEnabledInput.checked;
+      if (ipEnabledInput.checked) renderIpSuggestionButtons();
+    });
+    ipAllowedTextarea?.addEventListener("input", renderIpSuggestionButtons);
+
     const syncTotpUi = () => {
       const enabled = Boolean(user.totpEnabled);
-      totpStatusEl.textContent = enabled ? "2FA: Включена" : "2FA: Выключена";
+      const ipActive = !user.isAdmin && Boolean(user.ipRestrictions?.enabled);
+      totpStatusEl.textContent = [
+        enabled ? "2FA: Вкл" : "2FA: Выкл",
+        ipActive ? "IP: Вкл" : "",
+      ].filter(Boolean).join(" · ");
       totpStatusEl.dataset.enabled = enabled ? "true" : "false";
       totpSetupBtn.textContent = enabled ? "Перевыпустить QR-код" : "Настроить Google Authenticator";
       totpDisableBtn.hidden = !enabled;
@@ -690,6 +834,18 @@ const renderUsers = (users) => {
           positionId: positionInput.value || null,
           permissions: [...fieldset.querySelectorAll("input:checked")].map((input) => input.value),
           autoLogoutTime: autoLogoutEnabledInput.checked ? (autoLogoutTimeInput.value || "00:00") : null,
+          ...(!user.isAdmin && ipEnabledInput ? {
+            ipRestrictions: ipEnabledInput.checked
+              ? {
+                enabled: true,
+                allowedIps: (ipAllowedTextarea?.value || "").split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean),
+                remoteReadOnly: Boolean(ipRemoteReadOnlyInput?.checked),
+                remotePermissions: ipRemotePermsBox
+                  ? [...ipRemotePermsBox.querySelectorAll("input:checked")].map((el) => el.value)
+                  : [...DEFAULT_REMOTE_IP_PERMISSIONS],
+              }
+              : null,
+          } : {}),
         };
         if (oneCUserSelect) {
           const selectedOption = oneCUserSelect.selectedOptions[0];
@@ -714,6 +870,7 @@ const renderUsers = (users) => {
         user.oneCUser = payload.user.oneCUser;
         user.totpEnabled = payload.user.totpEnabled;
         user.autoLogoutTime = payload.user.autoLogoutTime;
+        user.ipRestrictions = payload.user.ipRestrictions ?? null;
         user.lastSeenAt = payload.user.lastSeenAt;
         user.online = payload.user.online;
         fio.textContent = user.fio;
@@ -727,6 +884,7 @@ const renderUsers = (users) => {
         positionsUi.updateSummary(positionSummary, user.positionId);
         updateOneCSummary();
         syncAutoLogoutControls();
+        syncIpRestrictionsControls();
         syncTotpUi();
         passwordInput.value = "";
         hidePassword();
@@ -875,6 +1033,9 @@ const loadUsers = async ({ presenceOnly = false } = {}) => {
   if (!response.ok) throw new Error(await messageFor(response, "Не удалось загрузить пользователей."));
   const payload = await response.json();
   if (!Array.isArray(payload?.users)) throw new Error("Некорректный список пользователей.");
+  if (typeof payload.currentRequestIp === "string") {
+    currentAdminRequestIp = payload.currentRequestIp;
+  }
   lastUsersPresenceRefreshAt = Date.now();
   if (presenceOnly && userPresenceBindings.size === payload.users.length
     && payload.users.every((item) => userPresenceBindings.has(item.id))) {

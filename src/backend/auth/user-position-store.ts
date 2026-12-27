@@ -62,6 +62,40 @@ export function hasHiddenGoodsColumns(columns?: RepairGoodsColumnSettings): bool
     .some((key) => columns[key] === false);
 }
 
+export interface RepairOrderRestrictionsSettings {
+  canEditOrders: boolean;
+  canCreatePayments: boolean;
+  canEditOrderHeader: boolean;
+  forbidGoodsPriceEdit: boolean;
+  allowWorkPriceEdit: boolean;
+  allowTemporaryGoodsPriceEdit: boolean;
+  allowManualDiscounts: boolean;
+  forbidUnpost: boolean;
+  forbidDeletionMark: boolean;
+  forbidEditCreatedPayments: boolean;
+  forbidEditCompletedOrders: boolean;
+  lockedStatuses: string[];
+  enforce1CStatusFlow: boolean;
+  enforceCustomerRestrictions: boolean;
+}
+
+export const DEFAULT_REPAIR_ORDER_RESTRICTIONS: RepairOrderRestrictionsSettings = {
+  canEditOrders: false,
+  canCreatePayments: true,
+  canEditOrderHeader: true,
+  forbidGoodsPriceEdit: true,
+  allowWorkPriceEdit: true,
+  allowTemporaryGoodsPriceEdit: true,
+  allowManualDiscounts: true,
+  forbidUnpost: true,
+  forbidDeletionMark: true,
+  forbidEditCreatedPayments: true,
+  forbidEditCompletedOrders: true,
+  lockedStatuses: ["Готов к проверке", "Готов к отправке"],
+  enforce1CStatusFlow: true,
+  enforceCustomerRestrictions: true,
+};
+
 export interface RepairPositionSettings {
   statuses: string[];
   showStatus: boolean;
@@ -70,6 +104,7 @@ export interface RepairPositionSettings {
   allowedStatusTargets?: string[];
   draftFields?: RepairDraftFieldSettings;
   goodsColumns?: RepairGoodsColumnSettings;
+  orderRestrictions?: RepairOrderRestrictionsSettings;
 }
 
 export interface PricingPositionSettings {
@@ -169,8 +204,53 @@ function parseGoodsColumns(value: unknown): RepairGoodsColumnSettings {
   };
 }
 
+function parseOrderRestrictions(value: unknown): RepairOrderRestrictionsSettings {
+  const raw = positionPayload(value);
+  const readBool = (key: Exclude<keyof RepairOrderRestrictionsSettings, "lockedStatuses">): boolean => {
+    const entry = raw[key];
+    if (entry === undefined) return DEFAULT_REPAIR_ORDER_RESTRICTIONS[key];
+    if (typeof entry !== "boolean") {
+      throw new RequestBodyError(400, "Укажите корректные ограничения для работы с заказами.");
+    }
+    return entry;
+  };
+  let lockedStatuses = [...DEFAULT_REPAIR_ORDER_RESTRICTIONS.lockedStatuses];
+  if (raw.lockedStatuses !== undefined) {
+    try {
+      lockedStatuses = parseRepairStatuses(raw.lockedStatuses);
+    } catch {
+      throw new RequestBodyError(400, "Проверьте статусы, в которых запрещено изменение заказ-нарядов.");
+    }
+  }
+  return {
+    canEditOrders: readBool("canEditOrders"),
+    canCreatePayments: readBool("canCreatePayments"),
+    canEditOrderHeader: readBool("canEditOrderHeader"),
+    forbidGoodsPriceEdit: readBool("forbidGoodsPriceEdit"),
+    allowWorkPriceEdit: readBool("allowWorkPriceEdit"),
+    allowTemporaryGoodsPriceEdit: readBool("allowTemporaryGoodsPriceEdit"),
+    allowManualDiscounts: readBool("allowManualDiscounts"),
+    forbidUnpost: readBool("forbidUnpost"),
+    forbidDeletionMark: readBool("forbidDeletionMark"),
+    forbidEditCreatedPayments: readBool("forbidEditCreatedPayments"),
+    forbidEditCompletedOrders: readBool("forbidEditCompletedOrders"),
+    lockedStatuses,
+    enforce1CStatusFlow: readBool("enforce1CStatusFlow"),
+    enforceCustomerRestrictions: readBool("enforceCustomerRestrictions"),
+  };
+}
+
 function parseRepairSettings(value: unknown): RepairPositionSettings {
-  const { statuses, showStatus, showAssignee, canViewArchive, allowedStatusTargets, draftFields, goodsColumns } = positionPayload(value);
+  const {
+    statuses,
+    showStatus,
+    showAssignee,
+    canViewArchive,
+    allowedStatusTargets,
+    draftFields,
+    goodsColumns,
+    orderRestrictions,
+  } = positionPayload(value);
   if (typeof showStatus !== "boolean" || typeof showAssignee !== "boolean") {
     throw new RequestBodyError(400, "Укажите видимость статуса и исполнителя заказ-наряда.");
   }
@@ -179,6 +259,7 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
   }
   const parsedDraftFields = draftFields !== undefined ? parseDraftFields(draftFields) : undefined;
   const parsedGoodsColumns = goodsColumns !== undefined ? parseGoodsColumns(goodsColumns) : undefined;
+  const parsedOrderRestrictions = orderRestrictions !== undefined ? parseOrderRestrictions(orderRestrictions) : undefined;
   try {
     return {
       statuses: parseRepairStatuses(statuses),
@@ -188,6 +269,7 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
       ...(allowedStatusTargets !== undefined ? { allowedStatusTargets: parseRepairStatuses(allowedStatusTargets) } : {}),
       ...(parsedDraftFields !== undefined ? { draftFields: parsedDraftFields } : {}),
       ...(parsedGoodsColumns !== undefined ? { goodsColumns: parsedGoodsColumns } : {}),
+      ...(parsedOrderRestrictions !== undefined ? { orderRestrictions: parsedOrderRestrictions } : {}),
     };
   } catch {
     throw new RequestBodyError(400, "Проверьте выбранные статусы заказ-нарядов.");

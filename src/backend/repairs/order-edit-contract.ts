@@ -5,6 +5,7 @@ import { rmkResult, type RmkJob } from "../sales/rmk-contract.ts";
 import { parseRepairCard, RepairValidationError, type RepairCard } from "./repair-card.ts";
 import { parseRepairDetails, repairDetailsForUser, repairProductForUser, type RepairDetails } from "./repair-details.ts";
 import type { RepairGoodsColumnSettings, RepairVisibility } from "../auth/user-position-store.ts";
+import type { EmployeeOrderRestrictionsPayload } from "../auth/order-restrictions.ts";
 import { parseBatterySerialSlotsInput, type BatterySerialSlotInput } from "../batteries/batteries-contract.ts";
 
 export type OrderItemType = "goods" | "work";
@@ -270,6 +271,7 @@ export type OrderEditRequest =
     price?: number;
     userId: string | null;
     userName: string;
+    employeeRestrictions?: EmployeeOrderRestrictionsPayload;
   }
   | {
     action: "saveDrafts";
@@ -280,6 +282,7 @@ export type OrderEditRequest =
     add?: OrderDraftAddInput[];
     update?: OrderDraftUpdateInput[];
     remove?: string[];
+    employeeRestrictions?: EmployeeOrderRestrictionsPayload;
   }
   | {
     action: "applyAdminChanges";
@@ -296,6 +299,7 @@ export type OrderEditRequest =
     rejectDraftIds?: string[];
     linkDrafts?: AdminLinkDraftInput[];
     batterySerials?: BatterySerialSlotInput[];
+    employeeRestrictions?: EmployeeOrderRestrictionsPayload;
   }
   | {
     action: "resolvePrices";

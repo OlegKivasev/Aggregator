@@ -30,7 +30,7 @@ function canCreateNewOrder() {
   const auth = window.aggregatorAuthState;
   if (!auth || !auth.enabled) return true;
   const user = auth.user;
-  if (!user) return false;
+  if (!user || user.remoteReadOnly) return false;
   return Boolean(user.isAdmin || (Array.isArray(user.permissions) && user.permissions.includes("purchasing")));
 }
 

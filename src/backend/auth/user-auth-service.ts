@@ -28,6 +28,14 @@ import {
   type RepairPositionSettings,
   type RepairVisibility,
 } from "./user-position-store.ts";
+import {
+  expandIpv6Groups,
+  extractRequestClientIp,
+  matchesAllowedIps,
+  parseStoredIpRestrictions,
+  parseUserIpRestrictions,
+  type UserIpRestrictions,
+} from "./ip-access.ts";
 
 const scryptParams = { N: 16_384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
 const dummySalt = randomBytes(16);
@@ -44,6 +52,7 @@ function scryptAsync(password: string, salt: Buffer, keylen: number): Promise<Bu
 
 export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers"] as const;
 export type UserPermission = typeof userPermissions[number];
+export const defaultRemoteIpPermissions: readonly UserPermission[] = ["markup", "nomenclature"];
 
 export type AuthEventType =
   | "login_success"
@@ -57,7 +66,8 @@ export type AuthEventType =
   | "totp_enabled"
   | "totp_reset"
   | "totp_disabled"
-  | "auto_logout_schedule_updated";
+  | "auto_logout_schedule_updated"
+  | "ip_restrictions_updated";
 
 export interface AuthHistoryEntry {
   id: number;
@@ -86,14 +96,27 @@ export interface AuthenticatedUser {
   oneCUser?: { id: string; name: string };
   totpEnabled?: boolean;
   autoLogoutTime?: string | null;
+  ipRestrictions?: UserIpRestrictions<UserPermission> | null;
+  ipRestricted?: boolean;
+  remoteReadOnly?: boolean;
+  recentIps?: string[];
   lastSeenAt?: string | null;
   online?: boolean;
 }
 
 export function resolvePricingAccess(user: AuthenticatedUser | null | undefined): PricingPositionSettings {
   if (!user || user.isAdmin) return FULL_PRICING_SETTINGS;
-  const settings = user.pricingSettings;
-  if (!settings) return DEFAULT_EMPLOYEE_PRICING_SETTINGS;
+  const settings = user.pricingSettings ?? DEFAULT_EMPLOYEE_PRICING_SETTINGS;
+  if (user.remoteReadOnly === true) {
+    return {
+      canUseCart: false,
+      canOrder: false,
+      canViewOrderHistory: false,
+      canViewOrderNotifications: false,
+      canUseSearchHistory: settings.canUseSearchHistory === true,
+      canUseGarage: false,
+    };
+  }
   const canUseCart = settings.canUseCart === true;
   return {
     canUseCart,
@@ -111,6 +134,7 @@ export interface UserInput {
   positionId?: string | null;
   oneCUser?: { id: string; name: string } | null;
   autoLogoutTime?: string | null;
+  ipRestrictions?: UserIpRestrictions<UserPermission> | null;
 }
 
 interface StoredUser extends AuthenticatedUser {
@@ -183,46 +207,6 @@ interface RateLimitBucket {
   resetAt: number;
 }
 
-function isLoopbackAddress(address: string | undefined): boolean {
-  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
-}
-
-function expandIpv6Groups(address: string): string[] | null {
-  let working = address.toLowerCase();
-  const lastColon = working.lastIndexOf(":");
-  if (lastColon !== -1 && working.slice(lastColon + 1).includes(".")) {
-    const ipv4Part = working.slice(lastColon + 1);
-    if (isIP(ipv4Part) !== 4) return null;
-    const octets = ipv4Part.split(".").map((n) => Number(n));
-    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
-    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
-    working = `${working.slice(0, lastColon)}:${hi}:${lo}`;
-  }
-  const halves = working.split("::");
-  if (halves.length > 2) return null;
-  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
-  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
-  if ((halves.length === 2 && missing < 1) || (halves.length === 1 && left.length !== 8)) return null;
-  const groups = [...left, ...Array.from({ length: missing }, () => "0"), ...right];
-  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
-  return groups.map((g) => g.padStart(4, "0"));
-}
-
-function normalizeIpAddress(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 64) return null;
-  const mappedMatch = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(trimmed);
-  const candidate = mappedMatch ? mappedMatch[1]! : trimmed;
-  const version = isIP(candidate);
-  if (version === 4) return candidate;
-  if (version === 6) {
-    const groups = expandIpv6Groups(candidate);
-    return groups ? groups.join(":") : candidate.toLowerCase();
-  }
-  return null;
-}
-
 function rateLimitIpKey(canonicalIp: string): string {
   if (isIP(canonicalIp) === 6) {
     const groups = expandIpv6Groups(canonicalIp);
@@ -232,20 +216,7 @@ function rateLimitIpKey(canonicalIp: string): string {
 }
 
 function clientIp(request: IncomingMessage): string {
-  const rawRemote = request.socket?.remoteAddress ?? "unknown";
-  if (isLoopbackAddress(rawRemote)) {
-    const forwarded = request.headers["x-forwarded-for"];
-    const raw = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
-    if (typeof raw === "string" && raw.trim()) {
-      const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
-      const last = parts.at(-1);
-      if (last) {
-        const normalizedForwarded = normalizeIpAddress(last);
-        if (normalizedForwarded) return normalizedForwarded;
-      }
-    }
-  }
-  return normalizeIpAddress(rawRemote) ?? rawRemote;
+  return extractRequestClientIp(request);
 }
 
 function totpSecretHashHex(secretBase32: string): string {
@@ -355,6 +326,8 @@ function userAccessFingerprint(user: AuthenticatedUser): string {
       user.canAddOrderDrafts ?? false,
       user.repairSettings ?? null,
       user.pricingSettings ?? null,
+      user.ipRestricted ?? false,
+      user.remoteReadOnly ?? false,
     ]))
     .digest("hex")
     .slice(0, 16);
@@ -488,6 +461,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
   const autoLogoutTime = typeof row.auto_logout_time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.auto_logout_time)
     ? row.auto_logout_time
     : null;
+  const ipRestrictions = parseStoredIpRestrictions(row.ip_restrictions, userPermissions, defaultRemoteIpPermissions);
   return {
     id: row.id,
     fio: row.fio,
@@ -505,6 +479,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
     ...(oneCUser ? { oneCUser } : {}),
     totpEnabled,
     autoLogoutTime,
+    ...(ipRestrictions ? { ipRestrictions } : {}),
     lastSeenMs: typeof row.last_seen_at === "number" && Number.isFinite(row.last_seen_at) ? row.last_seen_at : null,
     passwordHash: row.password_hash,
     passwordSalt: row.password_salt,
@@ -539,6 +514,35 @@ function publicUser(user: StoredUser): AuthenticatedUser {
     ...visible
   } = user;
   return visible;
+}
+
+function publicSessionUser(user: StoredUser, requestIp: string): AuthenticatedUser {
+  const visible = publicUser(user);
+  if (visible.isAdmin) return visible;
+  const policy = visible.ipRestrictions;
+  const { ipRestrictions, recentIps, ...sanitized } = visible;
+  if (!policy?.enabled) return sanitized;
+  if (matchesAllowedIps(requestIp, policy.allowedIps)) {
+    return { ...sanitized, ipRestricted: false, remoteReadOnly: false };
+  }
+  const remoteAllowed = new Set(policy.remotePermissions);
+  const remoteReadOnly = policy.remoteReadOnly !== false;
+  return {
+    ...sanitized,
+    permissions: sanitized.permissions.filter((perm) => remoteAllowed.has(perm)),
+    ipRestricted: true,
+    remoteReadOnly,
+    ...(remoteReadOnly && sanitized.pricingSettings ? {
+      pricingSettings: {
+        canUseCart: false,
+        canOrder: false,
+        canViewOrderHistory: false,
+        canViewOrderNotifications: false,
+        canUseSearchHistory: false,
+        canUseGarage: false,
+      },
+    } : {}),
+  };
 }
 
 export class UserAuthService {
@@ -654,6 +658,7 @@ export class UserAuthService {
     if (!userColumns.has("totp_last_failed_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_last_failed_at INTEGER");
     if (!userColumns.has("auto_logout_time")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN auto_logout_time TEXT");
     if (!userColumns.has("last_auto_logout_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN last_auto_logout_at INTEGER");
+    if (!userColumns.has("ip_restrictions")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN ip_restrictions TEXT");
     const sessionColumns = new Set(this.database.prepare("PRAGMA table_info(aggregator_sessions)").all().map((column) => column.name));
     if (!sessionColumns.has("created_at_ms")) {
       this.database.exec("ALTER TABLE aggregator_sessions ADD COLUMN created_at_ms INTEGER");
@@ -716,7 +721,7 @@ export class UserAuthService {
       u.position_id, u.onec_user_id, u.onec_user_name, u.last_seen_at,
       u.totp_secret, u.totp_secret_hash, u.totp_enabled, u.totp_pending_secret, u.totp_pending_expires_at, u.totp_pending_attempts,
       u.totp_last_step, u.totp_failed_attempts, u.totp_locked_until, u.totp_last_failed_at,
-      u.auto_logout_time, u.last_auto_logout_at,
+      u.auto_logout_time, u.last_auto_logout_at, u.ip_restrictions,
       p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
@@ -969,7 +974,7 @@ export class UserAuthService {
           setSessionCookie(response, token);
         }
       }
-      return { user: publicUser(user), token, tokenHash };
+      return { user: publicSessionUser(user, clientIp(request)), token, tokenHash };
     }
     return null;
   }
@@ -1378,12 +1383,12 @@ export class UserAuthService {
           }
           this.clearAccountLoginFailures(ip, accountKey);
           this.issueSession(user, request, response, "Вход с Google Authenticator (2FA)", user.totpSecretHash);
-          serveJson(response, 200, { user: publicUser(user) });
+          serveJson(response, 200, { user: publicSessionUser(user, ip) });
           return true;
         }
         this.clearAccountLoginFailures(ip, accountKey);
         this.issueSession(user, request, response, "Вход по паролю");
-        serveJson(response, 200, { user: publicUser(user) });
+        serveJson(response, 200, { user: publicSessionUser(user, ip) });
       } catch (error) {
         serveJson(response, error instanceof RequestBodyError ? error.statusCode : 400, { message: error instanceof RequestBodyError ? error.message : "Неверный запрос авторизации." });
       }
@@ -1498,7 +1503,7 @@ export class UserAuthService {
         this.totpChallenges.delete(challengeToken);
         this.clearAccountLoginFailures(ip, accountKey);
         this.issueSession(user, request, response, "Вход с Google Authenticator (2FA)", user.totpSecretHash);
-        serveJson(response, 200, { user: publicUser(user) });
+        serveJson(response, 200, { user: publicSessionUser(user, ip) });
       } catch (error) {
         serveJson(response, error instanceof RequestBodyError ? error.statusCode : 400, { message: error instanceof RequestBodyError ? error.message : "Неверный запрос подтверждения 2FA." });
       }
@@ -1657,7 +1662,11 @@ export class UserAuthService {
             serveJson(response, 200, { ok: true });
           }
         } else if (request.method === "GET") {
-          serveJson(response, 200, { users: this.listUsers(true), positions: this.positions.list() });
+          serveJson(response, 200, {
+            users: this.listUsers(true),
+            positions: this.positions.list(),
+            currentRequestIp: clientIp(request),
+          });
         } else if (request.method === "POST") {
           const payload = await readRequiredJsonBody(request);
           const input = this.parseUserInput(payload, true);
@@ -1712,11 +1721,13 @@ export class UserAuthService {
   private parseUserInput(payload: unknown, passwordRequired: boolean): UserInput {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "User object is required");
     const value = payload as Record<string, unknown>;
+    const ipRestrictions = parseUserIpRestrictions(value.ipRestrictions, userPermissions, defaultRemoteIpPermissions);
     return {
       fio: validateFio(value.fio), password: validatePassword(value.password, passwordRequired), permissions: parsePermissions(value.permissions),
       positionId: value.positionId == null ? value.positionId : parsePositionId(value.positionId),
       oneCUser: parseOneCUser(value.oneCUser),
       autoLogoutTime: parseAutoLogoutTime(value.autoLogoutTime),
+      ...(ipRestrictions !== undefined ? { ipRestrictions } : {}),
     };
   }
 
@@ -1877,7 +1888,7 @@ export class UserAuthService {
     } else if (category === "logouts") {
       clauses.push("event_type IN ('logout', 'auto_logout', 'force_logout')");
     } else if (category === "security") {
-      clauses.push("event_type IN ('totp_enabled', 'totp_reset', 'totp_disabled', 'auto_logout_schedule_updated', 'force_logout')");
+      clauses.push("event_type IN ('totp_enabled', 'totp_reset', 'totp_disabled', 'auto_logout_schedule_updated', 'ip_restrictions_updated', 'force_logout')");
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const totalRow = this.database.prepare(`SELECT COUNT(*) AS total FROM aggregator_auth_events ${where}`).get(...params) as { total?: number } | undefined;
@@ -1899,6 +1910,30 @@ export class UserAuthService {
     return { events, total, hasMore: offset + events.length < total };
   }
 
+  private listRecentLoginIpsByUser(): Map<string, string[]> {
+    const map = new Map<string, string[]>();
+    const rows = this.database
+      .prepare(`SELECT user_id, ip, MAX(created_at) AS last_at
+        FROM aggregator_auth_events
+        WHERE user_id IS NOT NULL AND ip IS NOT NULL AND ip != '' AND ip != 'unknown'
+          AND success = 1 AND event_type IN ('login_success', 'login_2fa_required')
+        GROUP BY user_id, ip
+        ORDER BY last_at DESC`)
+      .all();
+    for (const row of rows) {
+      if (typeof row.user_id !== "string" || typeof row.ip !== "string") continue;
+      let list = map.get(row.user_id);
+      if (!list) {
+        list = [];
+        map.set(row.user_id, list);
+      }
+      if (list.length < 5 && !list.includes(row.ip)) {
+        list.push(row.ip);
+      }
+    }
+    return map;
+  }
+
   private listUsers(includePresence = false): AuthenticatedUser[] {
     if (includePresence) this.runScheduledAutoLogouts();
     const now = includePresence ? this.now() : 0;
@@ -1909,9 +1944,13 @@ export class UserAuthService {
           .filter((id): id is string => typeof id === "string"),
       )
       : undefined;
+    const recentIpsByUser = includePresence ? this.listRecentLoginIpsByUser() : undefined;
     return this.listStatement.all().map((row) => {
       const user = storedUser(row as Record<string, unknown>);
-      return includePresence ? this.userWithPresence(user, now, activeSessionUsers) : publicUser(user);
+      if (!includePresence) return publicUser(user);
+      const withPresence = this.userWithPresence(user, now, activeSessionUsers);
+      const recentIps = recentIpsByUser?.get(user.id);
+      return recentIps && recentIps.length > 0 ? { ...withPresence, recentIps } : withPresence;
     });
   }
 
@@ -1947,8 +1986,9 @@ export class UserAuthService {
     const now = this.now();
     const autoLogoutTime = input.autoLogoutTime ?? null;
     const lastAutoLogoutAt = autoLogoutTime ? mostRecentDailyCutoffMs(autoLogoutTime, now) : null;
-    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name, auto_logout_time, last_auto_logout_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date(now).toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null, autoLogoutTime, lastAutoLogoutAt);
+    const ipRestrictionsJson = input.ipRestrictions ? JSON.stringify(input.ipRestrictions) : null;
+    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name, auto_logout_time, last_auto_logout_at, ip_restrictions) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date(now).toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null, autoLogoutTime, lastAutoLogoutAt, ipRestrictionsJson);
     if (autoLogoutTime) {
       this.autoLogoutSchedules.set(id, { fio: input.fio, time: autoLogoutTime, lastCutoffMs: lastAutoLogoutAt });
     }
@@ -1970,18 +2010,25 @@ export class UserAuthService {
     const nextLastAutoLogoutAt = autoLogoutChanged
       ? (nextAutoLogoutTime ? mostRecentDailyCutoffMs(nextAutoLogoutTime, now) : null)
       : existing.lastAutoLogoutAt;
+    const ipRestrictionsProvided = input.ipRestrictions !== undefined && !existing.isAdmin;
+    const nextIpRestrictions = ipRestrictionsProvided ? (input.ipRestrictions ?? null) : (existing.ipRestrictions ?? null);
+    const prevIpJson = existing.ipRestrictions ? JSON.stringify(existing.ipRestrictions) : null;
+    const nextIpJson = nextIpRestrictions ? JSON.stringify(nextIpRestrictions) : null;
+    const ipRestrictionsChanged = ipRestrictionsProvided && prevIpJson !== nextIpJson;
     this.database.prepare(`UPDATE aggregator_users SET fio = ?, fio_key = ?, password_hash = ?, password_salt = ?, permissions = ?,
       position_id = CASE WHEN ? THEN ? ELSE position_id END,
       onec_user_id = CASE WHEN ? THEN ? ELSE onec_user_id END,
       onec_user_name = CASE WHEN ? THEN ? ELSE onec_user_name END,
       auto_logout_time = CASE WHEN ? THEN ? ELSE auto_logout_time END,
-      last_auto_logout_at = CASE WHEN ? THEN ? ELSE last_auto_logout_at END WHERE id = ?`)
+      last_auto_logout_at = CASE WHEN ? THEN ? ELSE last_auto_logout_at END,
+      ip_restrictions = CASE WHEN ? THEN ? ELSE ip_restrictions END WHERE id = ?`)
       .run(input.fio, fioKey(input.fio), credentials.hash, credentials.salt, JSON.stringify(input.permissions),
         Number(input.positionId !== undefined), input.positionId ?? null,
         Number(input.oneCUser !== undefined), input.oneCUser?.id ?? null,
         Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null,
         Number(autoLogoutProvided), nextAutoLogoutTime,
-        Number(autoLogoutChanged), nextLastAutoLogoutAt, id);
+        Number(autoLogoutChanged), nextLastAutoLogoutAt,
+        Number(ipRestrictionsProvided), nextIpJson, id);
     if (nextAutoLogoutTime) {
       this.autoLogoutSchedules.set(id, { fio: input.fio, time: nextAutoLogoutTime, lastCutoffMs: nextLastAutoLogoutAt });
     } else {
@@ -1998,6 +2045,20 @@ export class UserAuthService {
         details: nextAutoLogoutTime
           ? `Ежедневный автовыход в ${nextAutoLogoutTime} (Самара, UTC+4)${admin ? ` · ${admin.fio}` : ""}`
           : `Автовыход по расписанию отключён${admin ? ` · ${admin.fio}` : ""}`,
+        now,
+      });
+    }
+    if (ipRestrictionsChanged) {
+      this.recordAuthEvent({
+        userId: id,
+        fio: input.fio,
+        eventType: "ip_restrictions_updated",
+        success: true,
+        ip: request ? clientIp(request) : null,
+        userAgent: requestUserAgent(request),
+        details: nextIpRestrictions?.enabled
+          ? `Ограничение по IP включено (${nextIpRestrictions.allowedIps.join(", ")}${nextIpRestrictions.remoteReadOnly ? "; удалённо: только просмотр" : ""})${admin ? ` · ${admin.fio}` : ""}`
+          : `Ограничение по IP отключено${admin ? ` · ${admin.fio}` : ""}`,
         now,
       });
     }

@@ -1347,11 +1347,20 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         let tdPrice = null;
         let tdSum = null;
 
+        const authUserForOrder = window.aggregatorAuthState?.user;
+        const isFullAdminForOrder = !authUserForOrder || Boolean(authUserForOrder.isAdmin);
+        const ordRestrForCreate = authUserForOrder?.repairSettings?.orderRestrictions;
+        const allowPriceCellEdit = isFullAdminForOrder
+          ? true
+          : (activeLinesTab === "works"
+            ? ordRestrForCreate?.allowWorkPriceEdit !== false
+            : ordRestrForCreate?.forbidGoodsPriceEdit === false);
+
         const paintNums = () => {
           if (tdQty && activeCell?.td !== tdQty) tdQty.textContent = qtyFmt.format(Number(rowObj.quantity) || 0);
           if (tdPrice && activeCell?.td !== tdPrice) {
             tdPrice.textContent = money.format(Number(rowObj.price) || 0);
-            tdPrice.classList.toggle("dg-cell-required", !(Number(rowObj.price) > 0));
+            tdPrice.classList.toggle("dg-cell-required", allowPriceCellEdit && !(Number(rowObj.price) > 0));
           }
           if (tdSum && activeCell?.td !== tdSum) {
             const s = amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0));
@@ -1459,7 +1468,9 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
                   if (typeof item.stock === "number") rowObj.stock = item.stock;
                   if (tdArt) tdArt.textContent = rowObj.article || "—";
                   if (tdStock) tdStock.textContent = typeof rowObj.stock === "number" ? qtyFmt.format(rowObj.stock) : "—";
-                  if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
+                  if (!allowPriceCellEdit) {
+                    rowObj.price = typeof item.price === "number" && item.price > 0 ? item.price : 0;
+                  } else if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
                     rowObj.price = item.price;
                   }
                   finish();
@@ -1493,9 +1504,11 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
             bindNumCell(tdQty, () => Number(rowObj.quantity) || 1, (v) => { rowObj.quantity = v > 0 ? v : 1; }, "any", "0.001");
             tr.append(tdQty);
           } else if (col.key === "price") {
-            tdPrice = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
-            tdPrice.dataset.dgEditCell = "price";
-            bindNumCell(tdPrice, () => Number(rowObj.price) || 0, (v) => { rowObj.price = amount(v); }, "0.01", "0");
+            tdPrice = node("td", undefined, allowPriceCellEdit ? "dg-ed-num dg-align-right dg-cell-editable" : "dg-ed-num dg-align-right");
+            if (allowPriceCellEdit) {
+              tdPrice.dataset.dgEditCell = "price";
+              bindNumCell(tdPrice, () => Number(rowObj.price) || 0, (v) => { rowObj.price = amount(v); }, "0.01", "0");
+            }
             tr.append(tdPrice);
           } else if (col.key === "stock") {
             tdStock = node("td", typeof rowObj.stock === "number" ? qtyFmt.format(rowObj.stock) : "—", "dg-align-center dg-num");
@@ -1514,18 +1527,20 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
             tdChk.append(chk);
             tr.append(tdChk);
           } else if (col.key === "sum" || col.key === "total") {
-            tdSum = node("td", undefined, "dg-ed-sum dg-align-right dg-num dg-cell-editable");
-            tdSum.dataset.dgEditCell = "sum";
-            bindNumCell(
-              tdSum,
-              () => amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0)),
-              (v) => {
-                const q = Number(rowObj.quantity) || 1;
-                rowObj.price = amount(v / q);
-              },
-              "0.01",
-              "0",
-            );
+            tdSum = node("td", undefined, allowPriceCellEdit ? "dg-ed-sum dg-align-right dg-num dg-cell-editable" : "dg-ed-sum dg-align-right dg-num");
+            if (allowPriceCellEdit) {
+              tdSum.dataset.dgEditCell = "sum";
+              bindNumCell(
+                tdSum,
+                () => amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0)),
+                (v) => {
+                  const q = Number(rowObj.quantity) || 1;
+                  rowObj.price = amount(v / q);
+                },
+                "0.01",
+                "0",
+              );
+            }
             tr.append(tdSum);
           } else if (col.key === "performer") {
             const tdPerf = node("td", undefined, "repair-order-performer-col dg-cell-editable");
@@ -6127,7 +6142,7 @@ export function bootstrapReceipts(section) {
       } else if (it.kind === "customerOrder") {
         window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
       } else if (it.kind === "cashReceipt" || it.kind === "bankReceipt") {
-        void import("./payment-documents-ui.js?v=pay-6").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
+        void import("./payment-documents-ui.js?v=pay-7").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
       }
     };
 
@@ -6263,6 +6278,28 @@ export function bootstrapReceipts(section) {
       }
     };
 
+    const resolveRelatedDocPerms = () => {
+      const authUser = window.aggregatorAuthState?.user;
+      const isFullAdmin = !authUser || Boolean(authUser.isAdmin);
+      const hasPurchasingPerm = isFullAdmin || Boolean(!authUser?.remoteReadOnly && authUser?.permissions?.includes("purchasing"));
+      const ordRestr = authUser?.repairSettings?.orderRestrictions;
+      const canDirectOrd = isFullAdmin || Boolean(!authUser?.remoteReadOnly && ordRestr?.canEditOrders);
+      const canMutateKind = (kind) => {
+        if (isFullAdmin) return true;
+        if (purchasing) return hasPurchasingPerm;
+        if (kind === "receipt" || kind === "priceSetting" || kind === "supplierOrder") return hasPurchasingPerm;
+        if (kind === "cashReceipt" || kind === "bankReceipt") return canDirectOrd && ordRestr?.forbidEditCreatedPayments === false;
+        if (kind === "workOrder" || kind === "customerOrder") return canDirectOrd;
+        return false;
+      };
+      return {
+        allowPost: isFullAdmin || (purchasing ? hasPurchasingPerm : canDirectOrd),
+        allowUnpost: isFullAdmin || (purchasing ? hasPurchasingPerm : (canDirectOrd && ordRestr?.forbidUnpost === false)),
+        allowDeleteMark: isFullAdmin || (purchasing ? hasPurchasingPerm : (canDirectOrd && ordRestr?.forbidDeletionMark === false)),
+        canMutateKind,
+      };
+    };
+
     const openRelCtx = (event, it, cellEl) => {
       event.preventDefault();
       event.stopPropagation();
@@ -6275,38 +6312,49 @@ export function bootstrapReceipts(section) {
       const picked = relItems.filter(x => relSelected.has(x.id));
       const multi = picked.length;
       const suf = multi > 1 ? ` (${multi})` : "";
-      const canPost = picked.some(x => !x.posted && !x.deletionMark);
-      const canUnpost = picked.some(x => x.posted);
+      const relPerms = resolveRelatedDocPerms();
+      const allKindsMutable = picked.length > 0 && picked.every((x) => relPerms.canMutateKind(x.kind));
+      const canPost = allKindsMutable && picked.some(x => !x.posted && !x.deletionMark);
+      const canUnpost = allKindsMutable && picked.some(x => x.posted);
       const allDel = picked.every(x => x.deletionMark);
       const copyVal = (cellEl?.textContent || it.title || "").trim();
+
+      const actionItems = [];
+      if (relPerms.allowPost) {
+        actionItems.push({
+          label: `Провести${suf}`,
+          icon: ["M3.5 8.5 6.5 11.5 12.5 5"],
+          disabled: !canPost || relBusy,
+          run: () => { void runRelAction("post", picked); },
+        });
+      }
+      if (relPerms.allowUnpost) {
+        actionItems.push({
+          label: `Отмена проведения${suf}`,
+          icon: ["M4 4l8 8", "M12 4l-8 8"],
+          disabled: !canUnpost || relBusy,
+          run: () => { void runRelAction("unpost", picked); },
+        });
+      }
+      if (relPerms.allowDeleteMark) {
+        actionItems.push({
+          label: `${allDel ? "Снять пометку на удаление" : "Пометить на удаление"}${suf}`,
+          kbd: "Del",
+          icon: ["M3.5 5h9", "M5.5 5V3.5h5V5", "M5 5v7.5h6V5"],
+          danger: !allDel,
+          disabled: !allKindsMutable || relBusy,
+          run: () => { void runRelAction("toggleDeletionMark", picked); },
+        });
+      }
 
       const menuItems = [
         ...(multi === 1 && it.openable ? [{
           label: "Открыть",
           icon: ["M4 3h8v10H4Z", "M6.5 6.5h3", "M6.5 9h3"],
           run: () => openRelItem(it),
-        }, { divider: true }] : []),
-        {
-          label: `Провести${suf}`,
-          icon: ["M3.5 8.5 6.5 11.5 12.5 5"],
-          disabled: !canPost || relBusy,
-          run: () => { void runRelAction("post", picked); },
-        },
-        {
-          label: `Отмена проведения${suf}`,
-          icon: ["M4 4l8 8", "M12 4l-8 8"],
-          disabled: !canUnpost || relBusy,
-          run: () => { void runRelAction("unpost", picked); },
-        },
-        {
-          label: `${allDel ? "Снять пометку на удаление" : "Пометить на удаление"}${suf}`,
-          kbd: "Del",
-          icon: ["M3.5 5h9", "M5.5 5V3.5h5V5", "M5 5v7.5h6V5"],
-          danger: !allDel,
-          disabled: relBusy,
-          run: () => { void runRelAction("toggleDeletionMark", picked); },
-        },
-        { divider: true },
+        }, ...(actionItems.length ? [{ divider: true }] : [])] : []),
+        ...actionItems,
+        ...(actionItems.length || (multi === 1 && it.openable) ? [{ divider: true }] : []),
         {
           label: "Скопировать значение",
           icon: ["M5.5 5.5h7v8h-7Z", "M3.5 10.5v-7h7"],
@@ -6336,8 +6384,10 @@ export function bootstrapReceipts(section) {
         return;
       }
       if (e.key === "Delete" && relSelected.size > 0 && !relBusy) {
-        e.preventDefault();
+        const relPerms = resolveRelatedDocPerms();
         const picked = relItems.filter(x => relSelected.has(x.id));
+        if (!relPerms.allowDeleteMark || !picked.length || !picked.every((x) => relPerms.canMutateKind(x.kind))) return;
+        e.preventDefault();
         void runRelAction("toggleDeletionMark", picked);
       } else if (e.key === "Enter" && relSelected.size === 1) {
         const it = relItems.find(x => relSelected.has(x.id));

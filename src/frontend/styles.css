@@ -11568,3 +11568,195 @@ dialog.supplier-note-dialog.nomenclature-oem-import-dialog[open] {
     justify-content: flex-end;
   }
 }
+
+
+/* ============================================================
+   Employee IP Restrictions, Remote Read-Only & Order Lock UI
+   ============================================================ */
+.auth-toolbar__remote-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #f5c27a;
+  background: #fff8eb;
+  color: #9a5306;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.auth-toolbar__remote-badge[hidden] {
+  display: none !important;
+}
+
+.users-list__chip--ip {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.users-ip-access-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #dbe4ef;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.users-ip-access-box__toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.users-ip-access-box__toggle input[type="checkbox"] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  accent-color: var(--accent, #ff4b13);
+}
+
+.users-ip-access-box__hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.users-ip-access-box__details {
+  display: grid;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.users-ip-access-box__details[hidden] {
+  display: none !important;
+}
+
+.users-ip-access-box__field {
+  margin: 0;
+}
+
+.users-ip-access-box__field textarea {
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.users-ip-access-box__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.users-ip-access-box__suggestions[hidden] {
+  display: none !important;
+}
+
+.users-ip-suggest-btn {
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 7px;
+}
+
+.users-ip-access-box__perms-wrap {
+  display: grid;
+  gap: 6px;
+}
+
+.users-ip-access-box__perms-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.users-ip-access-box__perms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px 10px;
+}
+
+.users-ip-perm-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.users-ip-perm-option input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent, #ff4b13);
+}
+
+.pos-toggle--divider.is-disabled {
+  opacity: 0.62;
+}
+
+.repair-order-lock-reason-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 9px 12px;
+  border: 1px solid #f2cf8d;
+  border-radius: 9px;
+  background: #fff9eb;
+  color: #8a4b08;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.repair-order-lock-reason-banner[hidden] {
+  display: none !important;
+}
+
+body.remote-read-only #nomenclature-create-open,
+body.remote-read-only #nomenclature-create-product,
+body.remote-read-only #nomenclature-oil-import-open,
+body.remote-read-only #nomenclature-oem-import-open,
+body.remote-read-only #nomenclature-brand-flow-open,
+body.remote-read-only [data-product-add-supplier-order],
+body.remote-read-only .nomenclature-stock-add-order,
+body.remote-read-only #applicability-result-delete-button {
+  display: none !important;
+}
+
+@media (max-width: 767px) {
+  .users-ip-access-box__field textarea,
+  #user-positions-dialog input[type="text"],
+  #user-positions-dialog input[type="search"],
+  #user-positions-dialog textarea {
+    font-size: 16px !important;
+  }
+  .auth-toolbar__remote-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+}

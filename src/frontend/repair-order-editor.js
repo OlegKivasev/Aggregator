@@ -182,6 +182,7 @@ export function createOrderEditorController({
   canEditDrafts = false,
   draftFields = null,
   hasOneCUser = false,
+  orderPermissions = null,
   initialDrafts = [],
   getBatterySerials = () => null,
   getCommittedRows = () => ({ goods: [], work: [] }),
@@ -200,8 +201,17 @@ export function createOrderEditorController({
   let goodsPerformerFeatureEnabled = !grossProfitExcluded && typeof requireGoodsPerformer === "boolean";
   let goodsPerformerRequired = !grossProfitExcluded && requireGoodsPerformer === true;
   const isAdmin = canEditPermanent === true;
+  const isFullAdmin = orderPermissions ? Boolean(orderPermissions.isFullAdmin) : isAdmin;
   const isMechanic = !isAdmin && canEditDrafts === true;
   const canEdit = isAdmin || isMechanic;
+  const forbidGoodsPriceEdit = !isFullAdmin && orderPermissions?.forbidGoodsPriceEdit !== false;
+  const allowWorkPriceEdit = isFullAdmin || orderPermissions?.allowWorkPriceEdit !== false;
+  const allowTemporaryGoods = isFullAdmin || orderPermissions?.allowTemporaryGoodsPriceEdit !== false;
+  const allowManualDiscounts = isFullAdmin || orderPermissions?.allowManualDiscounts !== false;
+  const canCreateCatalogNomenclature = isFullAdmin || Boolean(
+    !window.aggregatorAuthState?.user?.remoteReadOnly
+    && window.aggregatorAuthState?.user?.permissions?.includes("nomenclature"),
+  );
   const mechFields = {
     price: draftFields?.price !== false,
     quantity: draftFields?.quantity !== false,
@@ -211,6 +221,26 @@ export function createOrderEditorController({
     performer: draftFields?.performer !== false,
   };
   const canEditField = (field) => isAdmin || (isMechanic && mechFields[field] === true);
+  const canEditDirectPriceFor = (itemType, isTemporary = false) => {
+    if (!isAdmin) return canEditField("price");
+    if (itemType === "work") return allowWorkPriceEdit;
+    if (isTemporary) return allowTemporaryGoods;
+    return !forbidGoodsPriceEdit;
+  };
+  const canEditDirectTotalFor = (itemType, isTemporary = false) => {
+    if (!isAdmin) return canEditField("total");
+    return canEditDirectPriceFor(itemType, isTemporary);
+  };
+  const maxManualDiscountPct = () => {
+    if (isFullAdmin) return 100;
+    const isLegal = Boolean(taxSettings?.isLegalEntity === true);
+    const patch = getHeaderChanges?.();
+    const cash = !isLegal && Boolean(patch && "cashPayment" in patch ? patch.cashPayment : taxSettings?.cashPayment);
+    const rawMax = cash
+      ? (typeof orderPermissions?.maxCashDiscountPercent === "number" ? orderPermissions.maxCashDiscountPercent : 20)
+      : (typeof orderPermissions?.maxCardDiscountPercent === "number" ? orderPermissions.maxCardDiscountPercent : 23);
+    return Math.max(0, Math.min(100, rawMax));
+  };
   const WORK_CARD_MARKUP_FACTOR = 1.05;
   const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
   const isWorkCardMarkupEnabled = () => {
@@ -1229,7 +1259,7 @@ export function createOrderEditorController({
         if (!res.ok || !Array.isArray(payload?.items)) throw new Error(payload?.message || "Ошибка поиска");
         if (!payload.items.length) {
           list.replaceChildren(el("div", "Ничего не найдено в базе 1С.", "order-composer__status"));
-          if (draft.itemType === "goods") {
+          if (draft.itemType === "goods" && canCreateCatalogNomenclature) {
             const createAction = createPickerCreateProductAction({
               query: q,
               trigger: input,
@@ -1260,7 +1290,7 @@ export function createOrderEditorController({
           btn.addEventListener("click", () => linkDraftToProduct(draft, item, true));
           frag.append(btn);
         }
-        if (draft.itemType === "goods") {
+        if (draft.itemType === "goods" && canCreateCatalogNomenclature) {
           const createAction = createPickerCreateProductAction({
             query: q,
             trigger: input,
@@ -1355,7 +1385,7 @@ export function createOrderEditorController({
 
     const renderDropdown = () => {
       const q = row.query.trim();
-      const allowEmptyAdminMenu = isPc && isAdmin;
+      const allowEmptyAdminMenu = isPc && isAdmin && (row.itemType === "work" ? allowWorkPriceEdit : canCreateCatalogNomenclature);
       const shouldShow = open && (loading || errorMsg || results.length > 0 || q.length >= 2 || allowEmptyAdminMenu);
       dropdown.hidden = !shouldShow;
       input.setAttribute("aria-expanded", String(shouldShow));
@@ -1419,7 +1449,7 @@ export function createOrderEditorController({
           footerWrap.append(customBtn);
         } else if (isAdmin) {
           if (row.itemType === "goods") {
-            if ((!onPickCatalog || typeof onPickTemporary === "function") && q.length >= 2 && q.length <= 150) {
+            if (allowTemporaryGoods && (!onPickCatalog || typeof onPickTemporary === "function") && q.length >= 2 && q.length <= 150) {
               const temporary = el(
                 "button",
                 undefined,
@@ -1445,17 +1475,19 @@ export function createOrderEditorController({
               };
               footerWrap.append(temporary);
             }
-            const createAction = createPickerCreateProductAction({
-              query: q,
-              trigger: input,
-              onBeforeOpen: () => {
-                open = false;
-                renderDropdown();
-              },
-              onPick: (created) => handlePickCatalog(created),
-            });
-            if (createAction) footerWrap.append(createAction);
-          } else {
+            if (canCreateCatalogNomenclature) {
+              const createAction = createPickerCreateProductAction({
+                query: q,
+                trigger: input,
+                onBeforeOpen: () => {
+                  open = false;
+                  renderDropdown();
+                },
+                onPick: (created) => handlePickCatalog(created),
+              });
+              if (createAction) footerWrap.append(createAction);
+            }
+          } else if (allowWorkPriceEdit) {
             const createBtn = el("button", undefined, isPc ? "dg-picker-create-btn" : "order-composer__custom-btn");
             createBtn.type = "button";
             createBtn.append(
@@ -2292,9 +2324,9 @@ export function createOrderEditorController({
       }
 
       const isWorkRow = row.itemType === "work";
-      const canEditPrice = canEditField("price");
+      const canEditPrice = canEditDirectPriceFor(row.itemType, Boolean(row.temporary));
       const canEditQty = canEditField("quantity");
-      const canEditTotal = isAdmin ? isWorkRow : canEditField("total");
+      const canEditTotal = isAdmin ? (isWorkRow && allowWorkPriceEdit) : canEditField("total");
       let priceInputRef = null;
       let priceDisplaySpan = null;
       let totalInputRef = null;
@@ -2414,7 +2446,7 @@ export function createOrderEditorController({
                   focusPending: false,
                 }),
                 onPickCatalog: (item) => applyCatalogItemToRow(row, item),
-                onPickTemporary: row.itemType === "goods" ? (tempName) => {
+                onPickTemporary: (row.itemType === "goods" && allowTemporaryGoods) ? (tempName) => {
                   clearFeedback();
                   row.temporary = true;
                   row.noWriteOff = true;
@@ -2812,7 +2844,7 @@ export function createOrderEditorController({
             vatCell.textContent = info.name || missingDash;
           };
           paintPcVatRate();
-          if (pcInline && isAdmin && !row.editingSearch) {
+          if (pcInline && isFullAdmin && !row.editingSearch) {
             attachPcVatRateCellEditor(vatCell, {
               tr,
               getCurrentVat: getNewRowVat,
@@ -2832,7 +2864,7 @@ export function createOrderEditorController({
           tr.append(buildCell(col, index, taxSpan));
         } else if (col.key === "discount") {
           if (pcInline) {
-            if (row.editingSearch || !isAdmin || isWorkRow || row.noAccounting) {
+            if (row.editingSearch || !isAdmin || !allowManualDiscounts || isWorkRow || row.noAccounting) {
               const discParts = [];
               if (row.discountPercent > 0) discParts.push(`${numberFmt.format(row.discountPercent)}%`);
               if (row.discountAmount > 0) discParts.push(tableMoneyFmt.format(row.discountAmount));
@@ -2887,7 +2919,7 @@ export function createOrderEditorController({
               });
               tr.append(discCell);
             }
-          } else if (isAdmin && !isWorkRow && !row.editingSearch && !row.noAccounting) {
+          } else if (isAdmin && allowManualDiscounts && !isWorkRow && !row.editingSearch && !row.noAccounting) {
             const discBox = buildDiscountInputs({
               getGross: () => Math.round(row.quantity * row.price * 100) / 100,
               getPct: () => Number(row.discountPercent) || 0,
@@ -3158,9 +3190,9 @@ export function createOrderEditorController({
         }
       };
 
-      const canEditDraftPrice = canEditField("price");
+      const canEditDraftPrice = isAdmin ? canEditDirectPriceFor(draft.itemType, false) : canEditField("price");
       const canEditDraftQty = canEditField("quantity");
-      const canEditDraftTotal = isAdmin ? isWorkDraft : canEditField("total");
+      const canEditDraftTotal = isAdmin ? (isWorkDraft && allowWorkPriceEdit) : canEditField("total");
       let draftPriceInputRef = null;
       let draftPriceSpanRef = null;
       let draftTotalInputRef = null;
@@ -3335,27 +3367,31 @@ export function createOrderEditorController({
           if (isAdmin) {
             const actions = el("div", undefined, "order-inline-row__actions");
             if (!existsInBase && draftAction !== "delete") {
-              const createBtn = el("button", draft.itemType === "work" ? "Создать работу" : "Создать товар", "order-edit-btn order-edit-btn--primary order-edit-btn--sm");
-              createBtn.type = "button";
-              createBtn.addEventListener("click", () => {
-                if (draft.itemType === "work") {
-                  openLinkPickerRowId = null;
-                  openWorkCreateTarget = { kind: "draft", rowId: draft.id };
-                  notify();
-                } else {
-                  openCreateNomenclatureDialog({
-                    initialName: draft.name,
-                    initialArticle: draft.article || "",
-                    trigger: createBtn,
-                    onCreated(product) {
-                      linkDraftToProduct(draft, product, true);
-                    },
-                    onOpenExisting(existing) {
-                      linkDraftToProduct(draft, existing, true);
-                    },
-                  });
-                }
-              });
+              const canCreateMissingDraft = draft.itemType === "work" ? allowWorkPriceEdit : canCreateCatalogNomenclature;
+              if (canCreateMissingDraft) {
+                const createBtn = el("button", draft.itemType === "work" ? "Создать работу" : "Создать товар", "order-edit-btn order-edit-btn--primary order-edit-btn--sm");
+                createBtn.type = "button";
+                createBtn.addEventListener("click", () => {
+                  if (draft.itemType === "work") {
+                    openLinkPickerRowId = null;
+                    openWorkCreateTarget = { kind: "draft", rowId: draft.id };
+                    notify();
+                  } else {
+                    openCreateNomenclatureDialog({
+                      initialName: draft.name,
+                      initialArticle: draft.article || "",
+                      trigger: createBtn,
+                      onCreated(product) {
+                        linkDraftToProduct(draft, product, true);
+                      },
+                      onOpenExisting(existing) {
+                        linkDraftToProduct(draft, existing, true);
+                      },
+                    });
+                  }
+                });
+                actions.append(createBtn);
+              }
               const pickBtn = el("button", "Подобрать из базы", "order-edit-btn order-edit-btn--secondary order-edit-btn--sm");
               pickBtn.type = "button";
               pickBtn.addEventListener("click", () => {
@@ -3363,7 +3399,7 @@ export function createOrderEditorController({
                 openLinkPickerRowId = openLinkPickerRowId === draft.id ? null : draft.id;
                 notify();
               });
-              actions.append(createBtn, pickBtn);
+              actions.append(pickBtn);
             } else {
               const approveLabel = isApprove
                 ? "Убрать из проведения"
@@ -4063,7 +4099,7 @@ export function createOrderEditorController({
       notify();
     });
 
-    actions.append(actualBtn, originalBtn, cancelBtn);
+    actions.append(actualBtn, ...(!forbidGoodsPriceEdit ? [originalBtn] : []), cancelBtn);
     box.append(info, actions);
     return box;
   };
@@ -4156,12 +4192,13 @@ export function createOrderEditorController({
   // --- Discounts (per-row & document-level for goods, matching 1C) ---
   const buildDiscountInputs = ({ getGross, getPct, getAmt, onChange, pctAttr, amtAttr }) => {
     const wrap = el("div", undefined, "order-discount-inputs");
+    const maxPct = maxManualDiscountPct();
 
     const pctWrap = el("label", undefined, "order-discount-inputs__field");
     const pctInput = el("input", undefined, "order-edit-input order-edit-input--disc-pct");
     pctInput.type = "number";
     pctInput.min = "0";
-    pctInput.max = "100";
+    pctInput.max = String(maxPct);
     pctInput.step = "0.01";
     pctInput.placeholder = "0";
     pctInput.setAttribute("aria-label", "Скидка, %");
@@ -4181,8 +4218,9 @@ export function createOrderEditorController({
     amtWrap.append(amtInput, el("span", "₽", "order-discount-inputs__unit"));
 
     const applyPct = (normalize) => {
+      const capPct = maxManualDiscountPct();
       const raw = pctInput.value.trim();
-      const pct = raw === "" ? 0 : Math.min(100, parseNonNegativeMoney(raw, getPct()));
+      const pct = raw === "" ? 0 : Math.min(capPct, parseNonNegativeMoney(raw, getPct()));
       const gross = Math.max(0, getGross());
       const amt = Math.round(gross * pct) / 100;
       if (normalize) pctInput.value = pct > 0 ? String(pct) : "";
@@ -4191,9 +4229,11 @@ export function createOrderEditorController({
     };
 
     const applyAmt = (normalize) => {
+      const capPct = maxManualDiscountPct();
       const raw = amtInput.value.trim();
       const gross = Math.max(0, getGross());
-      const amt = raw === "" ? 0 : Math.min(gross, parseNonNegativeMoney(raw, getAmt()));
+      const maxAmt = Math.round(gross * capPct) / 100;
+      const amt = raw === "" ? 0 : Math.min(maxAmt, parseNonNegativeMoney(raw, getAmt()));
       const pct = gross > 0 ? Math.round((amt / gross) * 10000) / 100 : 0;
       if (normalize) amtInput.value = amt > 0 ? String(amt) : "";
       pctInput.value = pct > 0 ? String(pct) : "";
@@ -4309,8 +4349,8 @@ export function createOrderEditorController({
   };
 
   const applyTotalDiscountPercent = (rawPct) => {
-    if (!isAdmin) return;
-    const pct = Math.max(0, Math.min(100, Math.round(rawPct * 100) / 100));
+    if (!isAdmin || !allowManualDiscounts) return;
+    const pct = Math.max(0, Math.min(maxManualDiscountPct(), Math.round(rawPct * 100) / 100));
     clearFeedback();
     const committedGoods = getCommittedRows().goods || [];
     for (let fullIndex = 0; fullIndex < committedGoods.length; fullIndex += 1) {
@@ -4337,7 +4377,7 @@ export function createOrderEditorController({
   };
 
   const applyTotalDiscountAmount = (rawAmt) => {
-    if (!isAdmin) return;
+    if (!isAdmin || !allowManualDiscounts) return;
     clearFeedback();
     const committedGoods = getCommittedRows().goods || [];
     const targets = [];
@@ -4366,7 +4406,8 @@ export function createOrderEditorController({
     }
     if (!targets.length || totalGrossMinor <= 0) return;
 
-    const targetMinor = Math.min(totalGrossMinor, Math.max(0, Math.round(rawAmt * 100)));
+    const maxAllowedMinor = Math.round((totalGrossMinor * maxManualDiscountPct()) / 100);
+    const targetMinor = Math.min(maxAllowedMinor, Math.max(0, Math.round(rawAmt * 100)));
     let distributedMinor = 0;
     let largestIdx = 0;
     const shares = targets.map((t, idx) => {
@@ -4400,7 +4441,7 @@ export function createOrderEditorController({
   };
 
   const buildDiscountBar = (panelItemType, liveSummary) => {
-    if (!isAdmin || panelItemType !== "goods") return null;
+    if (!isAdmin || !allowManualDiscounts || panelItemType !== "goods") return null;
     const summary = liveSummary ?? computeGoodsDiscountSummary();
     if (summary.discountableCount === 0) return null;
 
@@ -4414,7 +4455,7 @@ export function createOrderEditorController({
     const pctInput = el("input", undefined, "order-edit-input order-edit-input--disc-total-pct");
     pctInput.type = "number";
     pctInput.min = "0";
-    pctInput.max = "100";
+    pctInput.max = String(maxManualDiscountPct());
     pctInput.step = "0.01";
     pctInput.placeholder = "0";
     pctInput.dataset.orderTotalDiscountPct = "true";
@@ -4781,6 +4822,8 @@ export function createOrderEditorController({
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
     const isEffTemporary = Boolean(patch?.temporary || ((row.temporary || row.isTemporary) && !(patch && patch.changedProduct)));
     const isEffNoAccounting = Boolean(patch ? patch.noAccounting : row.noAccounting);
+    const canEditCommittedPrice = canEditDirectPriceFor(panelItemType, isEffTemporary);
+    const canEditCommittedTotal = canEditDirectTotalFor(panelItemType, isEffTemporary);
     if (isEffTemporary && !isEffNoAccounting && !isDeleting) tr.classList.add("is-temporary");
     if (isDeleting) tr.classList.add("is-removing");
     else if (isEditing) tr.classList.add("is-editing");
@@ -5072,7 +5115,7 @@ export function createOrderEditorController({
               pruneUnchangedCommittedPatch(key);
               notify();
             },
-            onPickTemporary: panelItemType === "goods" ? (tempName) => {
+            onPickTemporary: (panelItemType === "goods" && allowTemporaryGoods) ? (tempName) => {
               clearFeedback();
               const p = ensureCommittedPatch(panelItemType, row, fullIndex, key);
               p.productId = "";
@@ -5190,7 +5233,7 @@ export function createOrderEditorController({
             }
           };
           paintPcPrice();
-          if (canEditField("price") && !isDeleting) {
+          if (canEditCommittedPrice && !isDeleting) {
             attachPcNumericCellEditor(priceCell, {
               cellKey: "price",
               tr,
@@ -5249,7 +5292,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(priceCell);
-        } else if (isEditing && canEditField("price")) {
+        } else if (isEditing && canEditCommittedPrice) {
           const isBlue = !patch?.changedProduct && row.priceFromSupplierOrder === true;
           const priceInput = el(
             "input",
@@ -5396,7 +5439,7 @@ export function createOrderEditorController({
           };
           paintPcSum();
           const rowNoAcc = Boolean(patch?.noAccounting ?? row.noAccounting);
-          if (canEditField("total") && !isDeleting && !rowNoAcc) {
+          if (canEditCommittedTotal && !isDeleting && !rowNoAcc) {
             attachPcNumericCellEditor(sumCell, {
               cellKey: isVatActive ? "sum" : "total",
               tr,
@@ -5457,7 +5500,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(sumCell);
-        } else if (!isVatActive && isEditing && (isAdmin ? isWorkRow : canEditField("total")) && !Boolean(patch?.noAccounting ?? row.noAccounting)) {
+        } else if (!isVatActive && isEditing && (isAdmin ? (isWorkRow && allowWorkPriceEdit) : canEditField("total")) && !Boolean(patch?.noAccounting ?? row.noAccounting)) {
           const sumInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
           sumInput.type = "number";
           sumInput.min = "0";
@@ -5501,7 +5544,7 @@ export function createOrderEditorController({
           vatCell.textContent = info.name || missingDash;
         };
         paintPcVatRate();
-        if (pcInline && isAdmin && !isDeleting) {
+        if (pcInline && isFullAdmin && !isDeleting) {
           attachPcVatRateCellEditor(vatCell, {
             tr,
             getCurrentVat: getEffVat,
@@ -5538,7 +5581,7 @@ export function createOrderEditorController({
             discCell.textContent = parts.length ? parts.join(" / ") : missingDash;
           };
           paintPcDiscount();
-          if (isAdmin && !isWorkRow && !isDeleting) {
+          if (isAdmin && allowManualDiscounts && !isWorkRow && !isDeleting) {
             attachPcDiscountCellEditor(discCell, {
               tr,
               getGross: () => Math.round(getEffQty() * getEffPrice() * 100) / 100,
@@ -5571,7 +5614,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(discCell);
-        } else if (isAdmin && isEditing && !isWorkRow) {
+        } else if (isAdmin && allowManualDiscounts && isEditing && !isWorkRow) {
           const discBox = buildDiscountInputs({
             getGross: () => {
               const p = stagedCommittedUpdates.get(key);
@@ -5602,7 +5645,7 @@ export function createOrderEditorController({
           if (dPct > 0) parts.push(`${numberFmt.format(dPct)}%`);
           if (dAmt > 0) parts.push(tableMoneyFmt.format(dAmt));
           const text = parts.length ? parts.join(" / ") : missingDash;
-          if (isAdmin && !isWorkRow && !isDeleting) {
+          if (isAdmin && allowManualDiscounts && !isWorkRow && !isDeleting) {
             const discBtn = el("button", text, "order-discount-cell-trigger");
             discBtn.type = "button";
             discBtn.dataset.orderCommittedDiscountBtn = key;
@@ -5631,7 +5674,7 @@ export function createOrderEditorController({
           };
           paintPcTotal();
           const rowNoAcc = Boolean(patch?.noAccounting ?? row.noAccounting);
-          if (canEditField("total") && !isDeleting && !rowNoAcc) {
+          if (canEditCommittedTotal && !isDeleting && !rowNoAcc) {
             attachPcNumericCellEditor(totalCell, {
               cellKey: "total",
               tr,
@@ -5703,7 +5746,7 @@ export function createOrderEditorController({
             });
           }
           tr.append(totalCell);
-        } else if (isEditing && (isAdmin ? isWorkRow : canEditField("total")) && !Boolean(patch?.noAccounting ?? row.noAccounting)) {
+        } else if (isEditing && (isAdmin ? (isWorkRow && allowWorkPriceEdit) : canEditField("total")) && !Boolean(patch?.noAccounting ?? row.noAccounting)) {
           const totalInput = el("input", undefined, "order-edit-input order-edit-input--price order-edit-input--total");
           totalInput.type = "number";
           totalInput.min = "0";

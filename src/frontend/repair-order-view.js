@@ -1,14 +1,14 @@
 import { stateButton, openRelatedDocsForDocument } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-6";
-import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-1";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-6";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-7";
+import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-2";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-7";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-2";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-20";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-21";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import {
@@ -302,6 +302,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       <div class="repair-order-details" hidden>
         <div class="dg-ro-header-host" hidden></div>
         <dl class="repair-order-facts"></dl>
+        <div class="repair-order-restriction-banner" role="status" hidden></div>
         <div class="repair-order-own-goods-banner" role="note" hidden></div>
         <div class="repair-order-body dg-doc-section">
           <div class="dg-ro-tabs-host" hidden></div>
@@ -340,6 +341,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const footerLedger = dialog.querySelector(".repair-order-footer__ledger");
   const lockHost = dialog.querySelector(".repair-order-lock-host");
   const batteryHost = dialog.querySelector(".repair-order-battery-host");
+  const restrictionBanner = dialog.querySelector(".repair-order-restriction-banner");
   const ownGoodsBanner = dialog.querySelector(".repair-order-own-goods-banner");
   const pcToolbarHost = dialog.querySelector(".dg-ro-toolbar-host");
   const pcBanner = dialog.querySelector(".dg-ro-banner");
@@ -1078,6 +1080,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
     const ed = view?.editor;
     if (!ed?.canEdit) {
+      if (view?.orderEditLockReason) {
+        pcBanner.hidden = false;
+        pcBanner.dataset.tone = "warn";
+        pcBanner.textContent = view.orderEditLockReason;
+        return;
+      }
       pcBanner.hidden = true;
       pcBanner.replaceChildren();
       return;
@@ -1265,7 +1273,18 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
     // Status is edited directly inside the unified PC document header ("Состояние"),
     // so no separate "Изменить статус" button is shown in the PC command toolbar.
-    left.append(backBtn, postIcon, titleEl, ...(statusPill ? [statusPill] : []), ...(paymentPill ? [paymentPill] : []), baseWrap, relatedBtn);
+    const canCreatePay = view.orderPermissions
+      ? Boolean(view.orderPermissions.canCreatePayments)
+      : Boolean(ed?.isAdmin || window.aggregatorAuthState?.user?.isAdmin);
+    left.append(
+      backBtn,
+      postIcon,
+      titleEl,
+      ...(statusPill ? [statusPill] : []),
+      ...(paymentPill ? [paymentPill] : []),
+      ...(canCreatePay ? [baseWrap] : []),
+      relatedBtn,
+    );
 
     if (ed?.isAdmin) {
       const hasUndistributed = view.documentType !== "order" && (ed.getUndistributedGoods?.().length || 0) > 0;
@@ -2024,6 +2043,18 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
   };
 
+  const hasBatchActionsForPanel = (view, panelItemType, isOrder) => {
+    const ed = view?.editor;
+    if (!ed?.isAdmin) return false;
+    const isFullAdmin = view.orderPermissions ? Boolean(view.orderPermissions.isFullAdmin) : true;
+    if (isFullAdmin) return true;
+    const performers = ed.getPerformers?.() ?? [];
+    if (!isOrder && performers.length > 0) return true;
+    return panelItemType === "work"
+      ? view.orderPermissions?.allowWorkPriceEdit !== false
+      : view.orderPermissions?.forbidGoodsPriceEdit === false;
+  };
+
   const buildPanelBatchBar = ({ view, panelItemType, rows, isOrder, tableHost, checkedSet, onCancel }) => {
     const editor = view.editor;
     if (!editor?.isAdmin) return null;
@@ -2044,6 +2075,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       if (Array.isArray(view.data?.vatRates) && view.data.vatRates.length > 0) return view.data.vatRates;
       return Array.isArray(cachedFallbackVatRates) ? cachedFallbackVatRates : [];
     };
+    const isFullAdmin = view.orderPermissions ? Boolean(view.orderPermissions.isFullAdmin) : true;
+    const canBatchSetPrice = isFullAdmin || (panelItemType === "work"
+      ? view.orderPermissions?.allowWorkPriceEdit !== false
+      : view.orderPermissions?.forbidGoodsPriceEdit === false);
     const actions = [];
     if (!isOrder && performers.length > 0) {
       actions.push({
@@ -2051,8 +2086,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         label: panelItemType === "work" ? "Назначить исполнителя" : "Назначить механика",
       });
     }
-    actions.push({ value: "setVatRate", label: "Установить ставку НДС" });
-    actions.push({ value: "setPriceByType", label: "Установить цены по виду" });
+    if (isFullAdmin) {
+      actions.push({ value: "setVatRate", label: "Установить ставку НДС" });
+    }
+    if (canBatchSetPrice) {
+      actions.push({ value: "setPriceByType", label: "Установить цены по виду" });
+    }
     if (!actions.length) return null;
     if (!actions.some((a) => a.value === st.action)) {
       st.action = actions[0].value;
@@ -2267,7 +2306,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const panelKey = isOrder ? "order" : "goods";
     const goodsCols = view.goodsColumns && typeof view.goodsColumns === "object" ? view.goodsColumns : null;
     const showGoodsCol = (key) => goodsCols?.[key] !== false;
-    const canBatchGoods = Boolean(pcMode && editor?.isAdmin);
+    const canBatchGoods = Boolean(pcMode && hasBatchActionsForPanel(view, "goods", isOrder));
     if (!view.batchCheckedGoods) view.batchCheckedGoods = new Set();
     const batchActive = Boolean(canBatchGoods && view.batchEditGoods);
     let batchBarCtrl = null;
@@ -2719,7 +2758,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const hasHours = workRows.some((row) => row.hours !== 1);
     const hasMultiplier = workRows.some((row) => row.multiplier !== 1);
     const hasEditable = Boolean(editor?.hasEditableRows("work"));
-    const canBatchWork = Boolean(pcMode && editor?.isAdmin);
+    const canBatchWork = Boolean(pcMode && hasBatchActionsForPanel(view, "work", false));
     if (!view.batchCheckedWork) view.batchCheckedWork = new Set();
     const batchActive = Boolean(canBatchWork && view.batchEditWork);
     let batchBarCtrl = null;
@@ -3714,9 +3753,25 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const u = window.aggregatorAuthState?.user;
     if (!u) return true;
     if (u.isAdmin) return true;
+    if (u.remoteReadOnly === true) return false;
+    if (u.repairSettings?.orderRestrictions?.canEditOrders === true) return true;
     if (u.canAddOrderDrafts === true) return true;
     if (u.canChangeRepairStatus === true && Boolean(u.oneCUser)) return true;
     return false;
+  };
+
+  const paintRestrictionBanner = (view) => {
+    if (!restrictionBanner) return;
+    const reason = !isPcTab() && typeof view?.orderEditLockReason === "string"
+      ? view.orderEditLockReason.trim()
+      : "";
+    if (!reason) {
+      restrictionBanner.hidden = true;
+      restrictionBanner.replaceChildren();
+      return;
+    }
+    restrictionBanner.textContent = reason;
+    restrictionBanner.hidden = false;
   };
 
   const paintOwnGoodsBanner = (view) => {
@@ -3782,6 +3837,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       goodsColumns = null,
       ownGoodsScope = null,
       hasOneCUser = false,
+      orderPermissions = null,
+      orderEditLockReason = "",
       drafts = data.drafts ?? [],
     } = options;
     view.editor?.destroy();
@@ -3790,6 +3847,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.data = data;
     view.goodsColumns = goodsColumns && typeof goodsColumns === "object" ? goodsColumns : null;
     view.ownGoodsScope = ownGoodsScope && typeof ownGoodsScope === "object" ? ownGoodsScope : null;
+    view.orderPermissions = orderPermissions && typeof orderPermissions === "object" ? orderPermissions : null;
+    view.orderEditLockReason = typeof orderEditLockReason === "string" ? orderEditLockReason : "";
     view.canModifyOrder = Boolean(canEditPermanent || canEditDrafts || canChangeStatus);
     if (!view.canModifyOrder && view.lockSession) {
       view.lockSession.release();
@@ -3853,6 +3912,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       canEditDrafts,
       draftFields,
       hasOneCUser,
+      orderPermissions: view.orderPermissions,
       initialDrafts: drafts,
       getBatterySerials: () => view.batteryBanner,
       getCommittedRows: () => ({
@@ -3953,6 +4013,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     });
     if (current === view) {
       paintLockBanner(view);
+      paintRestrictionBanner(view);
       paintOwnGoodsBanner(view);
       syncViewBatteryBanner();
       paintHeader(view);
@@ -4049,6 +4110,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         goodsColumns: refresh.goodsColumns ?? null,
         ownGoodsScope: refresh.ownGoodsScope ?? null,
         hasOneCUser: refresh.hasOneCUser === true,
+        orderPermissions: refresh.orderPermissions ?? null,
+        orderEditLockReason: typeof refresh.orderEditLockReason === "string" ? refresh.orderEditLockReason : "",
         drafts: refresh.details.drafts ?? [],
       });
     } catch (error) {
@@ -4139,6 +4202,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         goodsColumns: payload.goodsColumns ?? null,
         ownGoodsScope: payload.ownGoodsScope ?? null,
         hasOneCUser: payload.hasOneCUser === true,
+        orderPermissions: payload.orderPermissions ?? null,
+        orderEditLockReason: typeof payload.orderEditLockReason === "string" ? payload.orderEditLockReason : "",
         drafts: payload.drafts ?? [],
       });
     } catch (error) {
@@ -4187,6 +4252,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     saveBar.hidden = true;
     lockHost.replaceChildren();
     lockHost.hidden = true;
+    if (restrictionBanner) {
+      restrictionBanner.replaceChildren();
+      restrictionBanner.hidden = true;
+    }
     if (ownGoodsBanner) {
       ownGoodsBanner.replaceChildren();
       ownGoodsBanner.hidden = true;
@@ -4255,6 +4324,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     delete statusFeedback.dataset.tone;
     if (view.data) {
       paintLockBanner(view);
+      paintRestrictionBanner(view);
       paintOwnGoodsBanner(view);
       if (view.batteryBanner) {
         batteryHost.replaceChildren(view.batteryBanner.element);

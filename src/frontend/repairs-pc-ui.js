@@ -31,7 +31,7 @@ import {
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
 } from "./onec-ui-kit.js?v=dg-kit-29";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-6";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-7";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
 const ACTIVE_COL_PREFS_PREFIX = "autoservice.repairsActiveCols.v1";
@@ -248,6 +248,7 @@ export function createRepairsPcJournal({
   getSearchValue,
   setSearchValue,
   getAuthUser,
+  getOrderPermissions,
   getCanChangeStatus,
   getCanViewArchive,
   getArchiveFilters,
@@ -658,6 +659,35 @@ export function createRepairsPcJournal({
     archResetBtn.disabled = cnt === 0;
   };
 
+  const resolveOrderPerms = () => {
+    const p = getOrderPermissions?.();
+    if (p && typeof p === "object") return p;
+    const u = getAuthUser?.();
+    if (!u) return null;
+    if (u.isAdmin) {
+      return {
+        isFullAdmin: true,
+        canEditOrders: true,
+        canCreateOrders: true,
+        canCreatePayments: true,
+        forbidUnpost: false,
+        forbidDeletionMark: false,
+      };
+    }
+    const r = u.repairSettings?.orderRestrictions;
+    if (!u.remoteReadOnly && r?.canEditOrders) {
+      return {
+        isFullAdmin: false,
+        canEditOrders: true,
+        canCreateOrders: true,
+        canCreatePayments: r.canCreatePayments !== false,
+        forbidUnpost: r.forbidUnpost !== false,
+        forbidDeletionMark: r.forbidDeletionMark !== false,
+      };
+    }
+    return null;
+  };
+
   const syncToolbarUi = () => {
     const canArchive = getCanViewArchive ? Boolean(getCanViewArchive()) : true;
     modeArchiveBtn.hidden = !canArchive;
@@ -667,7 +697,8 @@ export function createRepairsPcJournal({
     modeActiveBtn.setAttribute("aria-pressed", String(!isArch));
     modeArchiveBtn.setAttribute("aria-pressed", String(isArch));
     const user = getAuthUser?.();
-    createBtn.hidden = !user?.isAdmin || isArch;
+    const ordPerms = resolveOrderPerms();
+    createBtn.hidden = !(user?.isAdmin || ordPerms?.canCreateOrders) || isArch;
     searchCtrl.input.placeholder = isArch
       ? "Поиск по архиву (авто, клиент, номер)…"
       : "Покупатель, авто, номер, статус, ответственный…";
@@ -976,39 +1007,48 @@ export function createRepairsPcJournal({
         },
       );
     }
-    if (isAdmin) {
+    const ordPerms = resolveOrderPerms();
+    const canDirectOrders = isAdmin || Boolean(ordPerms?.canEditOrders);
+    const canUnpost = isAdmin || (canDirectOrders && !ordPerms?.forbidUnpost);
+    const canDeleteMark = isAdmin || (canDirectOrders && !ordPerms?.forbidDeletionMark);
+    const canCreatePay = isAdmin || Boolean(ordPerms?.canCreatePayments);
+    if (canDirectOrders || canUnpost || canDeleteMark) {
+      items.push({ divider: true });
+      if (canDirectOrders) {
+        items.push({ label: `Провести${suffix}`, icon: ICONS.check, disabled: batchBusy, run: () => void runBatchDocAction("post", targets) });
+      }
+      if (canUnpost) {
+        items.push({ label: `Отмена проведения${suffix}`, icon: ICONS.close, disabled: batchBusy, run: () => void runBatchDocAction("unpost", targets) });
+      }
+      if (canDeleteMark) {
+        items.push({ label: `Пометить на удаление${suffix}`, icon: ICONS.trash, kbd: "Del", danger: true, disabled: batchBusy, run: () => void runBatchDocAction("toggleDeletionMark", targets) });
+      }
+    }
+    if (!isArch && canCreatePay) {
       items.push(
         { divider: true },
-        { label: `Провести${suffix}`, icon: ICONS.check, disabled: batchBusy, run: () => void runBatchDocAction("post", targets) },
-        { label: `Отмена проведения${suffix}`, icon: ICONS.close, disabled: batchBusy, run: () => void runBatchDocAction("unpost", targets) },
-        { label: `Пометить на удаление${suffix}`, icon: ICONS.trash, kbd: "Del", danger: true, disabled: batchBusy, run: () => void runBatchDocAction("toggleDeletionMark", targets) },
+        {
+          label: "Создать на основании",
+          icon: ICONS.plus,
+          disabled: !single || batchBusy,
+          submenuName: "create-based-on",
+          dataAttr: { ctxMenuAction: "createBasedOn" },
+          children: [
+            {
+              label: "Поступление в кассу",
+              icon: ["M2 4.5h12v7H2Z", "M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z", "M4 6.5v3", "M12 6.5v3"],
+              dataAttr: { ctxBaseAction: "cashReceipt" },
+              run: () => { void startCashReceiptFromOrder(item.documentId); },
+            },
+            {
+              label: "Поступление на счёт",
+              icon: ["M2 4.5h12v7H2Z", "M2 7h12", "M4.5 9.5h3"],
+              dataAttr: { ctxBaseAction: "bankReceipt" },
+              run: () => { void startBankReceiptFromOrder(item.documentId); },
+            },
+          ],
+        },
       );
-      if (!isArch) {
-        items.push(
-          { divider: true },
-          {
-            label: "Создать на основании",
-            icon: ICONS.plus,
-            disabled: !single || batchBusy,
-            submenuName: "create-based-on",
-            dataAttr: { ctxMenuAction: "createBasedOn" },
-            children: [
-              {
-                label: "Поступление в кассу",
-                icon: ["M2 4.5h12v7H2Z", "M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z", "M4 6.5v3", "M12 6.5v3"],
-                dataAttr: { ctxBaseAction: "cashReceipt" },
-                run: () => { void startCashReceiptFromOrder(item.documentId); },
-              },
-              {
-                label: "Поступление на счёт",
-                icon: ["M2 4.5h12v7H2Z", "M2 7h12", "M4.5 9.5h3"],
-                dataAttr: { ctxBaseAction: "bankReceipt" },
-                run: () => { void startBankReceiptFromOrder(item.documentId); },
-              },
-            ],
-          },
-        );
-      }
     }
     ctxCtrl.open(event, items);
   };
@@ -1570,7 +1610,9 @@ export function createRepairsPcJournal({
       return true;
     },
     onDelete: () => {
-      if (!getAuthUser?.()?.isAdmin || selectedIds.size === 0) return false;
+      const ordPerms = resolveOrderPerms();
+      const canDel = Boolean(getAuthUser?.()?.isAdmin) || (Boolean(ordPerms?.canEditOrders) && !ordPerms?.forbidDeletionMark);
+      if (!canDel || selectedIds.size === 0) return false;
       const targets = currentRowList().filter((r) => selectedIds.has(r.documentId));
       if (!targets.length) return false;
       void runBatchDocAction("toggleDeletionMark", targets);
