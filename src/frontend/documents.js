@@ -6281,9 +6281,9 @@ export function bootstrapReceipts(section) {
     const resolveRelatedDocPerms = () => {
       const authUser = window.aggregatorAuthState?.user;
       const isFullAdmin = !authUser || Boolean(authUser.isAdmin);
-      const hasPurchasingPerm = isFullAdmin || Boolean(!authUser?.remoteReadOnly && authUser?.permissions?.includes("purchasing"));
+      const hasPurchasingPerm = isFullAdmin || Boolean(!authUser?.readOnly && authUser?.permissions?.includes("purchasing"));
       const ordRestr = authUser?.repairSettings?.orderRestrictions;
-      const canDirectOrd = isFullAdmin || Boolean(!authUser?.remoteReadOnly && ordRestr?.canEditOrders);
+      const canDirectOrd = isFullAdmin || Boolean(!authUser?.readOnly && ordRestr?.canEditOrders);
       const canMutateKind = (kind) => {
         if (isFullAdmin) return true;
         if (purchasing) return hasPurchasingPerm;

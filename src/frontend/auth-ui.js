@@ -17,7 +17,6 @@ const passwordInput = document.querySelector("#auth-password");
 const loginButton = document.querySelector("#auth-login-button");
 const loginFeedback = document.querySelector("#auth-login-feedback");
 const authToolbar = document.querySelector("#auth-toolbar");
-const remoteBadge = document.querySelector("#auth-remote-badge");
 const userBadge = document.querySelector("#auth-user-badge");
 const logoutButton = document.querySelector("#auth-logout-button");
 const settingsDrawer = document.querySelector("#settings-drawer");
@@ -333,16 +332,7 @@ const applyAccess = (user) => {
   if (historySection && !pricingAccess.canViewOrderHistory) historySection.hidden = true;
   document.body.classList.toggle("pricing-no-cart", !pricingAccess.canUseCart);
   document.body.classList.toggle("pricing-no-garage", !pricingAccess.canUseGarage);
-  document.body.classList.toggle("remote-read-only", Boolean(!user?.isAdmin && user?.remoteReadOnly));
-  if (remoteBadge) {
-    const showRemote = Boolean(isAuthenticated && !user?.isAdmin && (user?.remoteReadOnly || user?.ipRestricted));
-    remoteBadge.hidden = !showRemote;
-    if (showRemote) {
-      remoteBadge.textContent = user?.remoteReadOnly
-        ? "Домашний доступ · только просмотр"
-        : "Удалённый доступ по IP";
-    }
-  }
+  document.body.classList.toggle("view-only-session", Boolean(!user?.isAdmin && user?.readOnly));
   const historyToggle = document.querySelector("#history-toggle");
   if (historyToggle) historyToggle.hidden = !pricingAccess.canViewOrderHistory;
   const notifTrigger = document.querySelector("#order-notifications-trigger");

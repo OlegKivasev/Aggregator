@@ -90,7 +90,7 @@ export function resolveUserOrderPermissions(user?: AuthenticatedUser | null): Re
   }
 
   const configured: RepairOrderRestrictionsSettings | undefined = user.repairSettings?.orderRestrictions;
-  const readOnly = user.remoteReadOnly === true;
+  const readOnly = user.readOnly === true;
   const canEditOrders = !readOnly && configured?.canEditOrders === true;
   const canCreatePayments = canEditOrders && configured?.canCreatePayments !== false;
   const canEditOrderHeader = canEditOrders && configured?.canEditOrderHeader !== false;

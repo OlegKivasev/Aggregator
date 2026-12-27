@@ -8,7 +8,7 @@ import { isProductCardHidScanArmed, productCardButton, openProductCard } from ".
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
 import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
-import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-21";
+import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-22";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
 import {
@@ -3753,7 +3753,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const u = window.aggregatorAuthState?.user;
     if (!u) return true;
     if (u.isAdmin) return true;
-    if (u.remoteReadOnly === true) return false;
+    if (u.readOnly === true) return false;
     if (u.repairSettings?.orderRestrictions?.canEditOrders === true) return true;
     if (u.canAddOrderDrafts === true) return true;
     if (u.canChangeRepairStatus === true && Boolean(u.oneCUser)) return true;

@@ -52,7 +52,7 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
         if (!user || user.isAdmin) return true;
         if (!user.permissions.includes("repairs")) return false;
         if (job.operation === "relatedDocs") return true;
-        if (status) return user.remoteReadOnly !== true && user.canChangeRepairStatus === true;
+        if (status) return user.readOnly !== true && user.canChangeRepairStatus === true;
         if (job.operation === "lookup") return orderPerms.canEditOrders || orderPerms.canCreatePayments;
         if (job.operation === "create") return orderPerms.canCreateOrders;
         if (job.operation === "paymentPrepare" || job.operation === "paymentBalance") {

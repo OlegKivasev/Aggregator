@@ -209,7 +209,7 @@ export function createOrderEditorController({
   const allowTemporaryGoods = isFullAdmin || orderPermissions?.allowTemporaryGoodsPriceEdit !== false;
   const allowManualDiscounts = isFullAdmin || orderPermissions?.allowManualDiscounts !== false;
   const canCreateCatalogNomenclature = isFullAdmin || Boolean(
-    !window.aggregatorAuthState?.user?.remoteReadOnly
+    !window.aggregatorAuthState?.user?.readOnly
     && window.aggregatorAuthState?.user?.permissions?.includes("nomenclature"),
   );
   const mechFields = {

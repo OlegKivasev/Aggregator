@@ -1508,7 +1508,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         if (readCurrentUser && (!current || current.id !== owner || !current.isAdmin && !current.permissions.includes("nomenclature"))) {
           throw new NomenclatureError(403, "forbidden", "Доступ к номенклатуре изменился.");
         }
-        if (current && !current.isAdmin && current.remoteReadOnly
+        if (current && !current.isAdmin && current.readOnly
           && (result.view === "card" || result.view === "preview") && result.data) {
           return {
             ...result,

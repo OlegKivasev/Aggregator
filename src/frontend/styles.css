@@ -11737,14 +11737,14 @@ dialog.supplier-note-dialog.nomenclature-oem-import-dialog[open] {
   display: none !important;
 }
 
-body.remote-read-only #nomenclature-create-open,
-body.remote-read-only #nomenclature-create-product,
-body.remote-read-only #nomenclature-oil-import-open,
-body.remote-read-only #nomenclature-oem-import-open,
-body.remote-read-only #nomenclature-brand-flow-open,
-body.remote-read-only [data-product-add-supplier-order],
-body.remote-read-only .nomenclature-stock-add-order,
-body.remote-read-only #applicability-result-delete-button {
+body.view-only-session #nomenclature-create-open,
+body.view-only-session #nomenclature-create-product,
+body.view-only-session #nomenclature-oil-import-open,
+body.view-only-session #nomenclature-oem-import-open,
+body.view-only-session #nomenclature-brand-flow-open,
+body.view-only-session [data-product-add-supplier-order],
+body.view-only-session .nomenclature-stock-add-order,
+body.view-only-session #applicability-result-delete-button {
   display: none !important;
 }
 
@@ -11754,9 +11754,5 @@ body.remote-read-only #applicability-result-delete-button {
   #user-positions-dialog input[type="search"],
   #user-positions-dialog textarea {
     font-size: 16px !important;
-  }
-  .auth-toolbar__remote-badge {
-    font-size: 11px;
-    padding: 3px 8px;
   }
 }

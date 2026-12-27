@@ -223,12 +223,13 @@ test("flexible IP restrictions switch store employee between full workplace mode
     const listedEmp = usersDirectory.users.find((u) => u.id === createdUser.id);
     assert.ok(Array.isArray(listedEmp.recentIps) && listedEmp.recentIps.includes("10.20.30.55"));
 
-    // 1. On workplace IP: full assigned permissions (including repairs) & mutations allowed
+    // 1. On workplace IP: full assigned permissions (including repairs) & mutations allowed; zero IP fields in session payload
     const workSession = await (await request("/api/auth/session", { headers: workHeaders })).json();
     assert.deepEqual(workSession.user.permissions, ["markup", "nomenclature", "repairs"]);
-    assert.equal(workSession.user.ipRestricted, false);
-    assert.equal(workSession.user.remoteReadOnly, false);
-    assert.equal("ipRestrictions" in workSession.user, false, "internal IP allowlist must not leak to session payload");
+    assert.equal("ipRestrictions" in workSession.user, false);
+    assert.equal("ipRestricted" in workSession.user, false);
+    assert.equal("remoteReadOnly" in workSession.user, false);
+    assert.equal("readOnly" in workSession.user, false);
     assert.equal(workSession.user.pricingSettings.canUseCart, true);
     assert.equal(workSession.user.pricingSettings.canUseGarage, true);
 
@@ -255,8 +256,10 @@ test("flexible IP restrictions switch store employee between full workplace mode
 
     const homeSession = await (await request("/api/auth/session", { headers: homeHeaders })).json();
     assert.deepEqual(homeSession.user.permissions, ["markup", "nomenclature"]);
-    assert.equal(homeSession.user.ipRestricted, true);
-    assert.equal(homeSession.user.remoteReadOnly, true);
+    assert.equal("ipRestrictions" in homeSession.user, false);
+    assert.equal("ipRestricted" in homeSession.user, false);
+    assert.equal("remoteReadOnly" in homeSession.user, false);
+    assert.equal(homeSession.user.readOnly, true);
     assert.equal(homeSession.user.pricingSettings.canUseCart, false);
     assert.equal(homeSession.user.pricingSettings.canUseGarage, false);
     assert.equal(homeSession.user.pricingSettings.canViewOrderHistory, false);
@@ -327,7 +330,7 @@ test("flexible IP restrictions switch store employee between full workplace mode
     assert.equal(homeCardBody.canEditProduct, false);
     assert.equal(homeCardBody.canEditReplacements, false);
 
-    // Every mutation endpoint from home IP fails closed with 403 remote_read_only
+    // Every mutation endpoint from home IP fails closed with neutral 403 forbidden (never mentioning IP or home access)
     for (const [path, method, payload] of [
       ["/api/garage/vehicles", "POST", { name: "Домашний авто" }],
       ["/api/cart/items", "POST", { item: {} }],
@@ -337,7 +340,8 @@ test("flexible IP restrictions switch store employee between full workplace mode
       const res = await request(path, { method, ...json(payload, homeHeaders) });
       assert.equal(res.status, 403, `Expected 403 on ${method} ${path} from home IP`);
       const errBody = await res.json();
-      assert.equal(errBody.code, "remote_read_only");
+      assert.equal(errBody.code, "forbidden");
+      assert.doesNotMatch(errBody.message, /IP|домашн|внешн|рабоч/i);
     }
   });
 });

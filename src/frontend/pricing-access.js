@@ -76,7 +76,7 @@ export function getPricingAccess(user = typeof window !== "undefined" ? window.a
     return { ...SEARCH_ONLY_PRICING_SETTINGS };
   }
   const normalized = normalizePricingSettings(user.pricingSettings);
-  if (user.remoteReadOnly === true) {
+  if (user.readOnly === true) {
     return {
       ...SEARCH_ONLY_PRICING_SETTINGS,
       canUseSearchHistory: normalized.canUseSearchHistory,

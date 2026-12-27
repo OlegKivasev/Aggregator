@@ -396,7 +396,7 @@ test("store employee order restrictions, locked statuses, and workplace vs home 
 
     await workPage.goto(origin);
     await workPage.waitForFunction(() => window.aggregatorAuthState?.ready);
-    assert.equal(await workPage.locator("#auth-remote-badge").isHidden(), true);
+    assert.equal(await workPage.locator("#auth-remote-badge").count(), 0);
 
     // Switch to «Заказ-наряды»
     await workPage.evaluate(() => {
@@ -464,8 +464,10 @@ test("store employee order restrictions, locked statuses, and workplace vs home 
     await homePage.goto(origin);
     await homePage.waitForFunction(() => window.aggregatorAuthState?.ready);
 
-    // Remote read-only badge is visible, «Заказ-наряды» tab is completely hidden, «Проценка» & «Номенклатура» tabs are visible, «Создать товар» is hidden
-    await homePage.locator("#auth-remote-badge").waitFor({ state: "visible" });
+    // Zero auxiliary badges or IP/home labels anywhere on the page; «Заказ-наряды» tab is hidden, «Проценка» & «Номенклатура» open without create/edit buttons
+    assert.equal(await homePage.locator("#auth-remote-badge").count(), 0);
+    const toolbarText = await homePage.locator("#auth-toolbar").textContent();
+    assert.doesNotMatch(toolbarText, /домашн|удалён|только просмотр|IP/i);
     assert.equal(await homePage.locator("#repairs-function-tab").isHidden(), true);
     assert.equal(await homePage.locator("#markup-function-tab").isHidden(), false);
     assert.equal(await homePage.locator("#nomenclature-function-tab").isHidden(), false);

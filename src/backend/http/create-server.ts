@@ -442,12 +442,12 @@ export function createAggregatorServer({
       if (apiRequest && !integrationRequest && !publicThemeRead) {
         authenticatedUser = auth.authorize(request, response, requiredPermission(url, request.method));
         if (!authenticatedUser && auth.enabled) return;
-        if (auth.enabled && authenticatedUser && !authenticatedUser.isAdmin && authenticatedUser.remoteReadOnly
+        if (auth.enabled && authenticatedUser && !authenticatedUser.isAdmin && authenticatedUser.readOnly
           && !isAllowedRemoteReadOnlyRequest(url, request.method)) {
           if (!request.complete) request.resume();
           serveJson(response, 403, {
-            code: "remote_read_only",
-            message: "С внешнего (домашнего) IP-адреса разрешён только просмотр. Изменение данных доступно только с рабочего компьютера.",
+            code: "forbidden",
+            message: "Недостаточно прав для изменения данных.",
           });
           return;
         }

@@ -97,8 +97,7 @@ export interface AuthenticatedUser {
   totpEnabled?: boolean;
   autoLogoutTime?: string | null;
   ipRestrictions?: UserIpRestrictions<UserPermission> | null;
-  ipRestricted?: boolean;
-  remoteReadOnly?: boolean;
+  readOnly?: boolean;
   recentIps?: string[];
   lastSeenAt?: string | null;
   online?: boolean;
@@ -107,7 +106,7 @@ export interface AuthenticatedUser {
 export function resolvePricingAccess(user: AuthenticatedUser | null | undefined): PricingPositionSettings {
   if (!user || user.isAdmin) return FULL_PRICING_SETTINGS;
   const settings = user.pricingSettings ?? DEFAULT_EMPLOYEE_PRICING_SETTINGS;
-  if (user.remoteReadOnly === true) {
+  if (user.readOnly === true) {
     return {
       canUseCart: false,
       canOrder: false,
@@ -326,8 +325,7 @@ function userAccessFingerprint(user: AuthenticatedUser): string {
       user.canAddOrderDrafts ?? false,
       user.repairSettings ?? null,
       user.pricingSettings ?? null,
-      user.ipRestricted ?? false,
-      user.remoteReadOnly ?? false,
+      user.readOnly ?? false,
     ]))
     .digest("hex")
     .slice(0, 16);
@@ -523,16 +521,15 @@ function publicSessionUser(user: StoredUser, requestIp: string): AuthenticatedUs
   const { ipRestrictions, recentIps, ...sanitized } = visible;
   if (!policy?.enabled) return sanitized;
   if (matchesAllowedIps(requestIp, policy.allowedIps)) {
-    return { ...sanitized, ipRestricted: false, remoteReadOnly: false };
+    return sanitized;
   }
   const remoteAllowed = new Set(policy.remotePermissions);
-  const remoteReadOnly = policy.remoteReadOnly !== false;
+  const readOnly = policy.remoteReadOnly !== false;
   return {
     ...sanitized,
     permissions: sanitized.permissions.filter((perm) => remoteAllowed.has(perm)),
-    ipRestricted: true,
-    remoteReadOnly,
-    ...(remoteReadOnly && sanitized.pricingSettings ? {
+    ...(readOnly ? { readOnly: true } : {}),
+    ...(readOnly && sanitized.pricingSettings ? {
       pricingSettings: {
         canUseCart: false,
         canOrder: false,

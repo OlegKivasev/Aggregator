@@ -675,7 +675,7 @@ export function createRepairsPcJournal({
       };
     }
     const r = u.repairSettings?.orderRestrictions;
-    if (!u.remoteReadOnly && r?.canEditOrders) {
+    if (!u.readOnly && r?.canEditOrders) {
       return {
         isFullAdmin: false,
         canEditOrders: true,

@@ -61,7 +61,7 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
 const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("customers");
 const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(
-  user?.oneCUser && (user.isAdmin || (user.remoteReadOnly !== true && user.canChangeRepairStatus === true)),
+  user?.oneCUser && (user.isAdmin || (user.readOnly !== true && user.canChangeRepairStatus === true)),
 );
 const resolveAllowedStatusTargets = (user: AuthenticatedUser | undefined): string[] | null => {
   if (!canChangeRepairStatus(user)) return [];
@@ -94,7 +94,7 @@ const responseStatusTargets = (user: AuthenticatedUser | undefined, repository: 
   return directory.length > 0 ? directory : [...defaultRepairStatusTargets];
 };
 const canEditPermanentOrders = (user?: AuthenticatedUser) => resolveUserOrderPermissions(user).canEditOrders;
-const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || (user.remoteReadOnly !== true && user.canAddOrderDrafts === true);
+const canEditOrderDrafts = (user?: AuthenticatedUser) => !user || user.isAdmin || (user.readOnly !== true && user.canAddOrderDrafts === true);
 const canViewRepairsArchive = (user?: AuthenticatedUser) => !user || user.isAdmin || user.repairSettings?.canViewArchive !== false;
 const resolveGoodsColumns = (user?: AuthenticatedUser): RepairGoodsColumnSettings => {
   if (!user || user.isAdmin) return DEFAULT_REPAIR_GOODS_COLUMNS;
@@ -226,7 +226,7 @@ export async function serveRepairs(
   const statuses = positionRepairStatuses(user);
   const access = repairAccess(user, statuses);
   const ownerId = user?.id ?? "shared";
-  const filterKey = JSON.stringify([statuses, user?.repairSettings?.orderRestrictions ?? null, user?.remoteReadOnly ?? false]);
+  const filterKey = JSON.stringify([statuses, user?.repairSettings?.orderRestrictions ?? null, user?.readOnly ?? false]);
   // 1C may answer after an administrator has changed this user's position or access.
   const currentOrderUser = () => {
     if (!readCurrentUser) return user;
@@ -235,7 +235,7 @@ export async function serveRepairs(
     if (!current || current.id !== ownerId
       || !current.isAdmin && !current.permissions.includes("repairs")
       || currentAccess.allOpen !== access.allOpen || currentAccess.responsibleFio !== access.responsibleFio
-      || JSON.stringify([positionRepairStatuses(current), current.repairSettings?.orderRestrictions ?? null, current.remoteReadOnly ?? false]) !== filterKey) {
+      || JSON.stringify([positionRepairStatuses(current), current.repairSettings?.orderRestrictions ?? null, current.readOnly ?? false]) !== filterKey) {
       throw new RepairRefreshError(403, "Доступ к заказ-наряду изменился.");
     }
     return current;

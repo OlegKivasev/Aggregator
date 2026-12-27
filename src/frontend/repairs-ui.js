@@ -1,8 +1,8 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-15";
-import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-10";
+import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-16";
+import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-11";
 import {
   createCustomerDocumentDialog,
   createRepairHistoryDialog,
@@ -717,7 +717,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const canCreateOrdersForUser = () => Boolean(
     authUser?.isAdmin
     || view.orderPermissions?.canCreateOrders
-    || (!authUser?.remoteReadOnly && authUser?.repairSettings?.orderRestrictions?.canEditOrders),
+    || (!authUser?.readOnly && authUser?.repairSettings?.orderRestrictions?.canEditOrders),
   );
   const syncCreate = () => {
     createButton.hidden = !canCreateOrdersForUser() || view.mode === "archive";
