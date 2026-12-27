@@ -33,6 +33,7 @@ const userCreateCancelButtons = [...document.querySelectorAll("[data-user-create
 const userFioInput = document.querySelector("#user-fio");
 const userPasswordInput = document.querySelector("#user-password");
 const userPositionInput = document.querySelector("#user-position");
+const userAutoRmkShiftInput = document.querySelector("#user-auto-rmk-shift");
 const permissionInputs = [...document.querySelectorAll("#user-permissions input[type=checkbox]")];
 const userTotpDialog = document.querySelector("#user-totp-dialog");
 const userTotpSubtitle = document.querySelector("#user-totp-subtitle");
@@ -488,6 +489,12 @@ const renderUsers = (users) => {
         chip.textContent = `Автовыход: ${user.autoLogoutTime}`;
         securityChips.append(chip);
       }
+      if (user.autoRmkShift) {
+        const chip = document.createElement("span");
+        chip.className = "users-list__chip users-list__chip--2fa";
+        chip.textContent = "Автосмена РМК";
+        securityChips.append(chip);
+      }
       if (!user.isAdmin && user.ipRestrictions?.enabled) {
         const chip = document.createElement("span");
         chip.className = "users-list__chip users-list__chip--ip";
@@ -564,6 +571,10 @@ const renderUsers = (users) => {
             <button class="btn btn-light users-auto-logout-row__preset" type="button" data-auto-logout-midnight title="Установить выход в полночь (00:00)">00:00</button>
             <span class="users-auto-logout-row__tz">Самара, со всех устройств</span>
           </div>
+          <label class="users-ip-access-box__toggle users-auto-rmk-shift-toggle">
+            <input type="checkbox" name="autoRmkShift">
+            <span>Автосмена РМК: при входе открывать кассу и спрашивать смену, при выходе и автовыходе закрывать смену</span>
+          </label>
           <div class="users-security-card__actions">
             <button class="btn btn-light" type="button" data-user-totp-setup></button>
             <button class="btn btn-light" type="button" data-user-totp-disable hidden>Отключить 2FA</button>
@@ -586,6 +597,7 @@ const renderUsers = (users) => {
     const autoLogoutEnabledInput = form.elements.namedItem("autoLogoutEnabled");
     const autoLogoutTimeInput = form.elements.namedItem("autoLogoutTime");
     const autoLogoutMidnightBtn = form.querySelector("[data-auto-logout-midnight]");
+    const autoRmkShiftInput = form.elements.namedItem("autoRmkShift");
     const securityToggleBtn = form.querySelector("[data-user-security-toggle]");
     const securityBodyEl = form.querySelector("[data-user-security-body]");
     securityToggleBtn?.addEventListener("click", () => {
@@ -597,6 +609,7 @@ const renderUsers = (users) => {
       autoLogoutEnabledInput.checked = Boolean(user.autoLogoutTime);
       autoLogoutTimeInput.value = user.autoLogoutTime || "00:00";
       autoLogoutTimeInput.disabled = !autoLogoutEnabledInput.checked;
+      if (autoRmkShiftInput) autoRmkShiftInput.checked = Boolean(user.autoRmkShift);
     };
     syncAutoLogoutControls();
     autoLogoutEnabledInput.addEventListener("change", () => {
@@ -832,6 +845,7 @@ const renderUsers = (users) => {
           positionId: positionInput.value || null,
           permissions: [...fieldset.querySelectorAll("input:checked")].map((input) => input.value),
           autoLogoutTime: autoLogoutEnabledInput.checked ? (autoLogoutTimeInput.value || "00:00") : null,
+          autoRmkShift: Boolean(autoRmkShiftInput?.checked),
           ...(!user.isAdmin && ipEnabledInput ? {
             ipRestrictions: ipEnabledInput.checked
               ? {
@@ -868,6 +882,7 @@ const renderUsers = (users) => {
         user.oneCUser = payload.user.oneCUser;
         user.totpEnabled = payload.user.totpEnabled;
         user.autoLogoutTime = payload.user.autoLogoutTime;
+        user.autoRmkShift = Boolean(payload.user.autoRmkShift);
         user.ipRestrictions = payload.user.ipRestrictions ?? null;
         user.lastSeenAt = payload.user.lastSeenAt;
         user.online = payload.user.online;
@@ -1160,6 +1175,7 @@ userCreateForm?.addEventListener("submit", async (event) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fio: userFioInput.value, password: userPasswordInput.value, permissions,
+        autoRmkShift: Boolean(userAutoRmkShiftInput?.checked),
         ...(userPositionInput.value ? { positionId: userPositionInput.value } : {}) }),
       signal: AbortSignal.timeout(15_000),
     });
@@ -1596,6 +1612,7 @@ const bootstrap = async () => {
       if (payload.user.id) window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, payload.user.id);
     } catch { /* Ignore storage restrictions. */ }
     const canOpenRmkOnLogin = justLoggedIn
+      && Boolean(payload.user.autoRmkShift)
       && Boolean(payload.user.isAdmin || payload.user.permissions?.includes("sales"))
       && Boolean(payload.user.isAdmin || !payload.user.readOnly);
     document.body.classList.remove("auth-required");

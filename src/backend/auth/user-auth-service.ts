@@ -119,6 +119,7 @@ export interface AuthenticatedUser {
   oneCUser?: { id: string; name: string };
   totpEnabled?: boolean;
   autoLogoutTime?: string | null;
+  autoRmkShift?: boolean;
   ipRestrictions?: UserIpRestrictions<UserPermission> | null;
   readOnly?: boolean;
   recentIps?: string[];
@@ -146,6 +147,7 @@ export interface UserInput {
   positionId?: string | null;
   oneCUser?: { id: string; name: string } | null;
   autoLogoutTime?: string | null;
+  autoRmkShift?: boolean;
   ipRestrictions?: UserIpRestrictions<UserPermission> | null;
 }
 
@@ -472,6 +474,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
   const autoLogoutTime = typeof row.auto_logout_time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.auto_logout_time)
     ? row.auto_logout_time
     : null;
+  const autoRmkShift = row.auto_rmk_shift === 1;
   const ipRestrictions = parseStoredIpRestrictions(row.ip_restrictions, userPermissions, defaultRemoteIpPermissions);
   return {
     id: row.id,
@@ -490,6 +493,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
     ...(oneCUser ? { oneCUser } : {}),
     totpEnabled,
     autoLogoutTime,
+    autoRmkShift,
     ...(ipRestrictions ? { ipRestrictions } : {}),
     lastSeenMs: typeof row.last_seen_at === "number" && Number.isFinite(row.last_seen_at) ? row.last_seen_at : null,
     passwordHash: row.password_hash,
@@ -670,6 +674,7 @@ export class UserAuthService {
     if (!userColumns.has("totp_last_failed_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_last_failed_at INTEGER");
     if (!userColumns.has("auto_logout_time")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN auto_logout_time TEXT");
     if (!userColumns.has("last_auto_logout_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN last_auto_logout_at INTEGER");
+    if (!userColumns.has("auto_rmk_shift")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN auto_rmk_shift INTEGER NOT NULL DEFAULT 0");
     if (!userColumns.has("ip_restrictions")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN ip_restrictions TEXT");
     const sessionColumns = new Set(this.database.prepare("PRAGMA table_info(aggregator_sessions)").all().map((column) => column.name));
     if (!sessionColumns.has("created_at_ms")) {
@@ -733,7 +738,7 @@ export class UserAuthService {
       u.position_id, u.onec_user_id, u.onec_user_name, u.last_seen_at,
       u.totp_secret, u.totp_secret_hash, u.totp_enabled, u.totp_pending_secret, u.totp_pending_expires_at, u.totp_pending_attempts,
       u.totp_last_step, u.totp_failed_attempts, u.totp_locked_until, u.totp_last_failed_at,
-      u.auto_logout_time, u.last_auto_logout_at, u.ip_restrictions,
+      u.auto_logout_time, u.last_auto_logout_at, u.auto_rmk_shift, u.ip_restrictions,
       p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
@@ -869,6 +874,7 @@ export class UserAuthService {
   }
 
   private canAutoCloseShiftForUser(user: StoredUser, now: number): boolean {
+    if (!user.autoRmkShift) return false;
     if ((!user.isAdmin && !user.permissions.includes("sales")) || !user.oneCUser?.id) return false;
     if (user.isAdmin || !user.ipRestrictions?.enabled) return true;
     if (user.ipRestrictions.remotePermissions.includes("sales") && user.ipRestrictions.remoteReadOnly === false) {
@@ -1619,7 +1625,7 @@ export class UserAuthService {
       if (this.beforeManualLogoutListener && activeUsersForLogout.size > 0) {
         for (const user of activeUsersForLogout.values()) {
           const effective = publicSessionUser(user, reqIp);
-          const canCloseRmkShift = canUseRmkInSession(effective);
+          const canCloseRmkShift = Boolean(user.autoRmkShift) && canUseRmkInSession(effective);
           if (!canCloseRmkShift) continue;
           try {
             await this.beforeManualLogoutListener({
@@ -1842,11 +1848,15 @@ export class UserAuthService {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "User object is required");
     const value = payload as Record<string, unknown>;
     const ipRestrictions = parseUserIpRestrictions(value.ipRestrictions, userPermissions, defaultRemoteIpPermissions);
+    if (value.autoRmkShift !== undefined && typeof value.autoRmkShift !== "boolean") {
+      throw new RequestBodyError(400, "autoRmkShift must be a boolean");
+    }
     return {
       fio: validateFio(value.fio), password: validatePassword(value.password, passwordRequired), permissions: parsePermissions(value.permissions),
       positionId: value.positionId == null ? value.positionId : parsePositionId(value.positionId),
       oneCUser: parseOneCUser(value.oneCUser),
       autoLogoutTime: parseAutoLogoutTime(value.autoLogoutTime),
+      ...(value.autoRmkShift !== undefined ? { autoRmkShift: value.autoRmkShift } : {}),
       ...(ipRestrictions !== undefined ? { ipRestrictions } : {}),
     };
   }
@@ -2106,9 +2116,10 @@ export class UserAuthService {
     const now = this.now();
     const autoLogoutTime = input.autoLogoutTime ?? null;
     const lastAutoLogoutAt = autoLogoutTime ? mostRecentDailyCutoffMs(autoLogoutTime, now) : null;
+    const autoRmkShift = input.autoRmkShift === true ? 1 : 0;
     const ipRestrictionsJson = input.ipRestrictions ? JSON.stringify(input.ipRestrictions) : null;
-    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name, auto_logout_time, last_auto_logout_at, ip_restrictions) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date(now).toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null, autoLogoutTime, lastAutoLogoutAt, ipRestrictionsJson);
+    this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name, auto_logout_time, last_auto_logout_at, auto_rmk_shift, ip_restrictions) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date(now).toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null, autoLogoutTime, lastAutoLogoutAt, autoRmkShift, ipRestrictionsJson);
     if (autoLogoutTime) {
       this.autoLogoutSchedules.set(id, { fio: input.fio, time: autoLogoutTime, lastCutoffMs: lastAutoLogoutAt });
     }
@@ -2135,12 +2146,15 @@ export class UserAuthService {
     const prevIpJson = existing.ipRestrictions ? JSON.stringify(existing.ipRestrictions) : null;
     const nextIpJson = nextIpRestrictions ? JSON.stringify(nextIpRestrictions) : null;
     const ipRestrictionsChanged = ipRestrictionsProvided && prevIpJson !== nextIpJson;
+    const autoRmkShiftProvided = input.autoRmkShift !== undefined;
+    const nextAutoRmkShift = autoRmkShiftProvided ? Number(Boolean(input.autoRmkShift)) : Number(Boolean(existing.autoRmkShift));
     this.database.prepare(`UPDATE aggregator_users SET fio = ?, fio_key = ?, password_hash = ?, password_salt = ?, permissions = ?,
       position_id = CASE WHEN ? THEN ? ELSE position_id END,
       onec_user_id = CASE WHEN ? THEN ? ELSE onec_user_id END,
       onec_user_name = CASE WHEN ? THEN ? ELSE onec_user_name END,
       auto_logout_time = CASE WHEN ? THEN ? ELSE auto_logout_time END,
       last_auto_logout_at = CASE WHEN ? THEN ? ELSE last_auto_logout_at END,
+      auto_rmk_shift = CASE WHEN ? THEN ? ELSE auto_rmk_shift END,
       ip_restrictions = CASE WHEN ? THEN ? ELSE ip_restrictions END WHERE id = ?`)
       .run(input.fio, fioKey(input.fio), credentials.hash, credentials.salt, JSON.stringify(input.permissions),
         Number(input.positionId !== undefined), input.positionId ?? null,
@@ -2148,6 +2162,7 @@ export class UserAuthService {
         Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null,
         Number(autoLogoutProvided), nextAutoLogoutTime,
         Number(autoLogoutChanged), nextLastAutoLogoutAt,
+        Number(autoRmkShiftProvided), nextAutoRmkShift,
         Number(ipRestrictionsProvided), nextIpJson, id);
     if (nextAutoLogoutTime) {
       this.autoLogoutSchedules.set(id, { fio: input.fio, time: nextAutoLogoutTime, lastCutoffMs: nextLastAutoLogoutAt });

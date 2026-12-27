@@ -84,10 +84,26 @@ test("Pinned RMK tab before Home, login defaults to RMK with open-shift prompt (
         permissions: ["markup", "sales", "nomenclature"],
         oneCUser: { id: oneCUserId, name: "Кассир 1С" },
         autoLogoutTime: "12:00",
+        autoRmkShift: true,
       }),
     });
     assert.equal(createCashierRes.status, 201);
     const { user: cashierUser } = await createCashierRes.json();
+
+    const createManualCashierRes = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        fio: "Кассир Без Автосмены",
+        password: "manual-cashier-pass-123",
+        permissions: ["markup", "sales", "nomenclature"],
+        oneCUser: { id: randomUUID(), name: "Менеджер 1С" },
+        autoLogoutTime: "12:00",
+      }),
+    });
+    assert.equal(createManualCashierRes.status, 201);
+    const { user: manualCashierUser } = await createManualCashierRes.json();
+    assert.equal(manualCashierUser.autoRmkShift, false);
 
     const createMechanicRes = await fetch(`${baseUrl}/api/users`, {
       method: "POST",
@@ -351,6 +367,7 @@ test("Pinned RMK tab before Home, login defaults to RMK with open-shift prompt (
         permissions: ["markup", "sales", "nomenclature"],
         oneCUser: { id: randomUUID(), name: "Кассир IP 1С" },
         autoLogoutTime: "12:00",
+        autoRmkShift: true,
         ipRestrictions: {
           enabled: true,
           allowedIps: ["10.20.30.40"],
@@ -402,6 +419,58 @@ test("Pinned RMK tab before Home, login defaults to RMK with open-shift prompt (
     await workPage.locator("#dw-rmk-tab").waitFor({ state: "visible" });
     await workPage.locator("#rmk-function").waitFor({ state: "visible" });
     await workCtx.close();
+
+    // 1d. Cashier with sales permission + 1C user, but autoRmkShift = false:
+    // sees pinned RMK tab, does NOT get open-shift prompt on login, and manual logout does NOT close open shift!
+    const manualCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const manualPage = await manualCtx.newPage();
+    manualPage.setDefaultTimeout(10_000);
+    await setupRoutes(manualPage);
+    manualPage.on("pageerror", (err) => errors.push(err.message));
+    await manualPage.goto(baseUrl);
+    await manualPage.locator("#auth-fio").fill("Кассир Без Автосмены");
+    await manualPage.locator("#auth-password").fill("manual-cashier-pass-123");
+    await manualPage.locator("#auth-login-button").click();
+    await manualPage.waitForFunction(() => window.aggregatorAuthState?.user?.fio === "Кассир Без Автосмены");
+    await manualPage.locator("#dw-rmk-tab").waitFor({ state: "visible" });
+    await manualPage.waitForTimeout(300);
+    assert.equal(await manualPage.locator("dialog.dg-confirm-dialog[open]").count(), 0, "autoRmkShift=false must NOT prompt to open shift");
+    const closeOpsBeforeManualNoAuto = rmkOperations.filter((op) => op.operation === "closeShift").length;
+    await manualPage.locator("#auth-logout-button").click();
+    await manualPage.locator("#auth-screen").waitFor({ state: "visible" });
+    assert.equal(shiftOpen, true, "Manual logout with autoRmkShift=false must NOT close open shift");
+    assert.equal(rmkOperations.filter((op) => op.operation === "closeShift").length, closeOpsBeforeManualNoAuto);
+    await manualCtx.close();
+
+    // 1e. Admin UI: toggle autoRmkShift checkbox on a user and verify chip + persistence
+    const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const adminPage = await adminCtx.newPage();
+    adminPage.setDefaultTimeout(10_000);
+    await setupRoutes(adminPage);
+    adminPage.on("pageerror", (err) => errors.push(err.message));
+    await adminPage.goto(baseUrl);
+    await adminPage.locator("#auth-fio").fill("Администратор");
+    await adminPage.locator("#auth-password").fill("admin-pass-123");
+    await adminPage.locator("#auth-login-button").click();
+    await adminPage.waitForFunction(() => window.aggregatorAuthState?.user?.isAdmin === true);
+    await adminPage.locator("#settings-toggle").click();
+    await adminPage.locator("#settings-tab-users").click();
+    const manualRow = adminPage.locator(".users-list__row").filter({
+      has: adminPage.locator("summary strong", { hasText: "Кассир Без Автосмены" }),
+    });
+    await manualRow.locator("summary").click();
+    await manualRow.locator("[data-user-security-toggle]").click();
+    const autoShiftCheckbox = manualRow.locator('input[name="autoRmkShift"]');
+    assert.equal(await autoShiftCheckbox.isChecked(), false);
+    await autoShiftCheckbox.check();
+    await manualRow.locator('button[type="submit"]').click();
+    await manualRow.locator('.auth-feedback[data-state="success"]').waitFor();
+    assert.match(await manualRow.locator("summary").first().textContent(), /Автосмена РМК/);
+    await autoShiftCheckbox.uncheck();
+    await manualRow.locator('button[type="submit"]').click();
+    await manualRow.locator('.auth-feedback[data-state="success"]').waitFor();
+    assert.doesNotMatch(await manualRow.locator("summary").first().textContent(), /Автосмена РМК/);
+    await adminCtx.close();
 
     // 2. Verify mechanic without sales permission does NOT see #dw-rmk-tab and is NOT redirected to RMK
     const mechCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
