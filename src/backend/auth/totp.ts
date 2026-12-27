@@ -1,5 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { BarcodeFormat, EncodeHintType, QRCodeWriter } from "@zxing/library";
+import { renderQrCodeSvg } from "./qr-svg.ts";
+
+export { renderQrCodeSvg };
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BASE32_LOOKUP = new Map<string, number>(
@@ -8,7 +10,7 @@ const BASE32_LOOKUP = new Map<string, number>(
 
 export const TOTP_PERIOD_SECONDS = 30;
 export const TOTP_DIGITS = 6;
-export const TOTP_ISSUER = "Автосервис Агрегатор";
+export const TOTP_ISSUER = "Autoservice";
 
 export function encodeBase32(bytes: Buffer): string {
   let bits = 0;
@@ -103,41 +105,15 @@ export function verifyTotpCode(
 }
 
 export function buildOtpAuthUri(accountLabel: string, secretBase32: string, issuer = TOTP_ISSUER): string {
-  const cleanAccount = accountLabel.replace(/[:\r\n]+/g, " ").trim() || "Пользователь";
+  const cleanAccount = accountLabel.replace(/[:\r\n]+/g, " ").trim().slice(0, 64) || "User";
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(cleanAccount)}`;
   const params = new URLSearchParams({
     secret: secretBase32,
     issuer,
-    algorithm: "SHA1",
-    digits: String(TOTP_DIGITS),
-    period: String(TOTP_PERIOD_SECONDS),
   });
   return `otpauth://totp/${label}?${params.toString()}`;
 }
 
 export function formatTotpSecretForDisplay(secretBase32: string): string {
   return secretBase32.replace(/(.{4})(?=.)/g, "$1 ");
-}
-
-export function renderQrCodeSvg(content: string): string {
-  const writer = new QRCodeWriter();
-  const hints = new Map<EncodeHintType, unknown>();
-  hints.set(EncodeHintType.MARGIN, 2);
-  const matrix = writer.encode(content, BarcodeFormat.QR_CODE, 0, 0, hints);
-  const width = matrix.getWidth();
-  const height = matrix.getHeight();
-  const pathParts: string[] = [];
-  for (let y = 0; y < height; y += 1) {
-    let runStart = -1;
-    for (let x = 0; x <= width; x += 1) {
-      const dark = x < width && matrix.get(x, y);
-      if (dark && runStart < 0) {
-        runStart = x;
-      } else if (!dark && runStart >= 0) {
-        pathParts.push(`M${runStart} ${y}h${x - runStart}v1h-${x - runStart}z`);
-        runStart = -1;
-      }
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges" role="img" aria-label="QR-код для Google Authenticator"><rect width="${width}" height="${height}" fill="#ffffff"/><path d="${pathParts.join("")}" fill="#0f172a"/></svg>`;
 }

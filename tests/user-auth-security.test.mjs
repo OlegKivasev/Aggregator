@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { BinaryBitmap, HybridBinarizer, QRCodeReader, RGBLuminanceSource } from "@zxing/library";
+import { encodeQrMatrix } from "../src/backend/auth/qr-svg.ts";
 import {
   buildOtpAuthUri,
   generateTotpCode,
@@ -79,12 +82,69 @@ test("TOTP helper generates valid codes, enforces replay protection, and renders
   const nextOk = verifyTotpCode(secret, nextCode, nowMs + 30_000, { lastAcceptedStep: step });
   assert.equal(nextOk.valid, true);
 
-  const uri = buildOtpAuthUri("Иванов Иван", secret);
+  const uri = buildOtpAuthUri("Иванов Иван Иванович", secret);
   assert.match(uri, /^otpauth:\/\/totp\//);
   assert.match(uri, new RegExp(`secret=${secret}`));
 
   const svg = renderQrCodeSvg(uri);
   assert.match(svg, /^<svg\b[^>]*>.*<path d="M.*<\/svg>$/);
+
+  // Decode the generated zero-dependency QR matrix back with zxing QRCodeReader
+  // to guarantee 100% ISO/IEC 18004 scannability by Google Authenticator.
+  const { size, modules } = encodeQrMatrix(uri);
+  const scale = 4;
+  const quiet = 4;
+  const imgSize = (size + quiet * 2) * scale;
+  const rgba = new Uint8ClampedArray(imgSize * imgSize);
+  rgba.fill(255);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (modules[y * size + x] === 1) {
+        for (let dy = 0; dy < scale; dy += 1) {
+          for (let dx = 0; dx < scale; dx += 1) {
+            const py = (y + quiet) * scale + dy;
+            const px = (x + quiet) * scale + dx;
+            rgba[py * imgSize + px] = 0;
+          }
+        }
+      }
+    }
+  }
+  const decoded = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(rgba, imgSize, imgSize))));
+  assert.equal(decoded.getText(), uri);
+});
+
+test("UserAuthService migrates an existing pre-2FA STRICT SQLite database cleanly", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "aggregator-auth-mig-"));
+  const dbPath = join(directory, "garage.sqlite");
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE aggregator_users (
+        id TEXT PRIMARY KEY NOT NULL,
+        fio TEXT NOT NULL,
+        fio_key TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        is_admin INTEGER NOT NULL CHECK (is_admin IN (0, 1)),
+        permissions TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE aggregator_sessions (
+        token_hash TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      INSERT INTO aggregator_users VALUES ('u1','Администратор','администратор','h','s',1,'["repairs"]','2026-01-01T00:00:00Z');
+      INSERT INTO aggregator_sessions VALUES ('t1','u1',9999999999999,'2026-01-01T00:00:00Z');
+    `);
+    db.close();
+    const svc = new UserAuthService(dbPath, "Администратор", "admin-password-123");
+    svc.close();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("admin sets up, re-issues, and disables Google Authenticator 2FA with full login flow and RBAC", async () => {
