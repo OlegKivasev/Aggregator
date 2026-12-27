@@ -68,7 +68,7 @@ const messageFor = async (response, fallback) => {
 const positionsUi = setupUserPositions(messageFor);
 
 const accessLabel = (user) => user.isAdmin ? "Администратор" : user.permissions.map((permission) => ({
-  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи", customers: "Покупатели", personnel: "Персонал",
+  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи / РМК (Касса)", customers: "Покупатели", personnel: "Персонал",
 }[permission] ?? permission)).join(", ") || "Нет доступа";
 
 const SHORT_MONTHS_RU = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
@@ -124,7 +124,7 @@ const PERMISSION_LABELS = {
   repairs: "Заказ-наряды",
   nomenclature: "Номенклатура",
   purchasing: "Закупки",
-  sales: "Продажи",
+  sales: "Продажи / РМК (Касса)",
   customers: "Покупатели",
   personnel: "Персонал",
 };
@@ -538,7 +538,7 @@ const renderUsers = (users) => {
               <input type="checkbox" name="ipRestrictionsEnabled">
               <span>Ограничить полный доступ рабочими IP-адресами</span>
             </label>
-            <p class="settings-drawer__hint users-ip-access-box__hint">На рабочих IP доступны все выданные сотруднику разделы (включая «Заказ-наряды»). Вне рабочих IP открываются отмеченные ниже разделы; в «Проценке» работает весь настроенный в должности функционал (корзина, заказы поставщикам, история заказов, уведомления, гараж).</p>
+            <p class="settings-drawer__hint users-ip-access-box__hint">На рабочих IP доступны все выданные сотруднику разделы (включая «Заказ-наряды» и «РМК (Касса)»). Вне рабочих IP открываются только отмеченные ниже разделы — если «Продажи / РМК (Касса)» не отмечена, касса РМК скрыта и смена не открывается; в «Проценке» работает весь настроенный в должности функционал (корзина, заказы поставщикам, история заказов, уведомления, гараж).</p>
             <div class="users-ip-access-box__details" data-user-ip-details hidden>
               <label class="field users-ip-access-box__field">
                 <span>Рабочие IP-адреса или подсети CIDR (через запятую или с новой строки)</span>
@@ -1422,11 +1422,18 @@ userAuthHistoryDialog?.addEventListener("keydown", (event) => {
 });
 
 logoutButton?.addEventListener("click", async () => {
+  if (logoutButton.disabled) return;
+  logoutButton.disabled = true;
+  const originalLabel = logoutButton.textContent;
+  logoutButton.textContent = "Выход…";
   stopPresenceHeartbeat();
-  purgeCrossAccountBrowserState({ suppressPagehideSave: true });
-  await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-  purgeCrossAccountBrowserState({ suppressPagehideSave: true });
-  window.location.reload();
+  try {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+  } finally {
+    purgeCrossAccountBrowserState({ suppressPagehideSave: true });
+    logoutButton.textContent = originalLabel;
+    window.location.reload();
+  }
 });
 
 let pendingTotpChallengeToken = null;

@@ -79,6 +79,17 @@ export interface AutoLogoutEvent {
   isAdmin: boolean;
   permissions: UserPermission[];
   oneCUser: { id: string; name: string } | null;
+  canCloseRmkShift: boolean;
+}
+
+export interface ManualLogoutEvent {
+  userId: string;
+  fio: string;
+  ip: string;
+  isAdmin: boolean;
+  permissions: UserPermission[];
+  oneCUser: { id: string; name: string } | null;
+  canCloseRmkShift: boolean;
 }
 
 export interface AuthHistoryEntry {
@@ -534,6 +545,14 @@ function publicSessionUser(user: StoredUser, requestIp: string): AuthenticatedUs
   };
 }
 
+function canUseRmkInSession(sessionUser: AuthenticatedUser): boolean {
+  return Boolean(
+    (sessionUser.isAdmin || sessionUser.permissions.includes("sales"))
+    && (sessionUser.isAdmin || !sessionUser.readOnly)
+    && sessionUser.oneCUser?.id,
+  );
+}
+
 export class UserAuthService {
   readonly enabled: boolean;
   private readonly database: DatabaseSync;
@@ -569,7 +588,9 @@ export class UserAuthService {
   private readonly totpChallenges = new Map<string, TotpChallenge>();
   private readonly inFlightLoginsByAccount = new Map<string, number>();
   private readonly autoLogoutSchedules = new Map<string, AutoLogoutScheduleEntry>();
+  private readonly rmkActiveUsers = new Set<string>();
   private autoLogoutListener: ((event: AutoLogoutEvent) => void | Promise<void>) | null = null;
+  private beforeManualLogoutListener: ((event: ManualLogoutEvent) => void | Promise<void>) | null = null;
   private readonly pendingAutoLogoutEvents: AutoLogoutEvent[] = [];
   private readonly lastSeenInMemory = new Map<string, number>();
   private readonly lastSeenPersistedAt = new Map<string, number>();
@@ -788,6 +809,10 @@ export class UserAuthService {
     }
   }
 
+  setBeforeManualLogoutListener(listener: ((event: ManualLogoutEvent) => void | Promise<void>) | null): void {
+    this.beforeManualLogoutListener = listener;
+  }
+
   recordAutoShiftCloseEvent(params: {
     userId: string;
     fio: string;
@@ -808,7 +833,9 @@ export class UserAuthService {
     if (this.closed) return;
     this.closed = true;
     this.autoLogoutListener = null;
+    this.beforeManualLogoutListener = null;
     this.pendingAutoLogoutEvents.length = 0;
+    this.rmkActiveUsers.clear();
     if (this.autoLogoutTimer !== null) {
       clearInterval(this.autoLogoutTimer);
       this.autoLogoutTimer = null;
@@ -841,6 +868,21 @@ export class UserAuthService {
     }
   }
 
+  private canAutoCloseShiftForUser(user: StoredUser, now: number): boolean {
+    if ((!user.isAdmin && !user.permissions.includes("sales")) || !user.oneCUser?.id) return false;
+    if (user.isAdmin || !user.ipRestrictions?.enabled) return true;
+    if (user.ipRestrictions.remotePermissions.includes("sales") && user.ipRestrictions.remoteReadOnly === false) {
+      return true;
+    }
+    if (this.rmkActiveUsers.has(user.id)) return true;
+    const recentLogin = this.database
+      .prepare(
+        "SELECT ip FROM aggregator_auth_events WHERE user_id = ? AND event_type = 'login_success' AND success = 1 AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT 1",
+      )
+      .get(user.id, now - dayMs) as { ip?: unknown } | undefined;
+    return typeof recentLogin?.ip === "string" && matchesAllowedIps(recentLogin.ip, user.ipRestrictions.allowedIps);
+  }
+
   private enforceAutoLogoutEntry(userId: string, entry: AutoLogoutScheduleEntry, now: number): number {
     const cutoffMs = mostRecentDailyCutoffMs(entry.time, now);
     if (entry.lastCutoffMs !== null && entry.lastCutoffMs >= cutoffMs) return 0;
@@ -863,6 +905,8 @@ export class UserAuthService {
       const row = this.findByIdStatement.get(userId) as Record<string, unknown> | undefined;
       if (row) {
         const user = storedUser(row);
+        const canCloseRmkShift = this.canAutoCloseShiftForUser(user, now);
+        this.rmkActiveUsers.delete(user.id);
         const event: AutoLogoutEvent = {
           userId: user.id,
           fio: user.fio,
@@ -872,6 +916,7 @@ export class UserAuthService {
           isAdmin: user.isAdmin,
           permissions: user.permissions,
           oneCUser: user.oneCUser ?? null,
+          canCloseRmkShift,
         };
         if (this.autoLogoutListener) {
           const listener = this.autoLogoutListener;
@@ -1013,7 +1058,11 @@ export class UserAuthService {
           setSessionCookie(response, token);
         }
       }
-      return { user: publicSessionUser(user, clientIp(request)), token, tokenHash };
+      const sessionUser = publicSessionUser(user, clientIp(request));
+      if (canUseRmkInSession(sessionUser)) {
+        this.rmkActiveUsers.add(user.id);
+      }
+      return { user: sessionUser, token, tokenHash };
     }
     return null;
   }
@@ -1550,18 +1599,50 @@ export class UserAuthService {
     }
     if (url.pathname === "/api/auth/logout" && request.method === "POST") {
       const tokens = cookieValues(request);
+      const reqIp = clientIp(request);
+      const now = this.now();
+      const tokenHashes: string[] = [];
+      const activeUsersForLogout = new Map<string, StoredUser>();
       const loggedOutUserIds = new Set<string>();
       for (const token of tokens) {
         const tokenHash = sessionTokenHash(token);
+        tokenHashes.push(tokenHash);
         const session = this.findSessionStatement.get(tokenHash) as Record<string, unknown> | undefined;
-        this.deleteSessionStatement.run(tokenHash);
         if (session && typeof session.user_id === "string") {
           loggedOutUserIds.add(session.user_id);
+          if (typeof session.expires_at === "number" && session.expires_at > now && !activeUsersForLogout.has(session.user_id)) {
+            const row = this.findByIdStatement.get(session.user_id) as Record<string, unknown> | undefined;
+            if (row) activeUsersForLogout.set(session.user_id, storedUser(row));
+          }
         }
       }
+      if (this.beforeManualLogoutListener && activeUsersForLogout.size > 0) {
+        for (const user of activeUsersForLogout.values()) {
+          const effective = publicSessionUser(user, reqIp);
+          const canCloseRmkShift = canUseRmkInSession(effective);
+          if (!canCloseRmkShift) continue;
+          try {
+            await this.beforeManualLogoutListener({
+              userId: user.id,
+              fio: user.fio,
+              ip: reqIp,
+              isAdmin: effective.isAdmin,
+              permissions: effective.permissions,
+              oneCUser: effective.oneCUser ?? null,
+              canCloseRmkShift,
+            });
+          } catch {
+            // Never block manual logout on transient 1C/shift close failures.
+          }
+        }
+      }
+      for (const tokenHash of tokenHashes) {
+        this.deleteSessionStatement.run(tokenHash);
+      }
       if (loggedOutUserIds.size > 0) {
-        const now = this.now();
+        const afterNow = this.now();
         for (const userId of loggedOutUserIds) {
+          this.rmkActiveUsers.delete(userId);
           const row = this.findByIdStatement.get(userId) as Record<string, unknown> | undefined;
           const fio = row && typeof row.fio === "string" ? row.fio : "Пользователь";
           this.recordAuthEvent({
@@ -1569,12 +1650,12 @@ export class UserAuthService {
             fio,
             eventType: "logout",
             success: true,
-            ip: clientIp(request),
+            ip: reqIp,
             userAgent: requestUserAgent(request),
             details: "Выход вручную",
-            now,
+            now: afterNow,
           });
-          if (!this.countActiveUserSessionsStatement.get(userId, now)) {
+          if (!this.countActiveUserSessionsStatement.get(userId, afterNow)) {
             this.loggedOutUsers.add(userId);
           }
         }

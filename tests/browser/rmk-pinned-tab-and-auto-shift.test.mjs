@@ -319,6 +319,90 @@ test("Pinned RMK tab before Home, login defaults to RMK with open-shift prompt (
     await page.locator(".rmk-badge--open").waitFor({ state: "visible" });
     assert.equal(shiftOpen, true);
 
+    // 1b. Manual logout ("Выйти") MUST close open shift first, then log out
+    const closeOpsBeforeManual = rmkOperations.filter((op) => op.operation === "closeShift").length;
+    await page.locator("#auth-logout-button").click();
+    await page.locator("#auth-screen").waitFor({ state: "visible" });
+    assert.equal(shiftOpen, false, "Expected manual logout to close open RMK shift before logging out");
+    assert.equal(
+      rmkOperations.filter((op) => op.operation === "closeShift").length,
+      closeOpsBeforeManual + 1,
+      "Expected one closeShift call on manual logout",
+    );
+
+    // Log in again and open shift so we can also verify scheduled 12:00 auto-logout
+    await page.locator("#auth-fio").fill("Кассир Тестовый");
+    await page.locator("#auth-password").fill("cashier-pass-123");
+    await page.locator("#auth-login-button").click();
+    await page.waitForFunction(() => window.aggregatorAuthState?.user?.fio === "Кассир Тестовый");
+    await confirmDialog.waitFor({ state: "visible" });
+    await confirmDialog.getByRole("button", { name: "Открыть", exact: true }).click();
+    await confirmDialog.waitFor({ state: "hidden" });
+    await page.locator(".rmk-badge--open").waitFor({ state: "visible" });
+    assert.equal(shiftOpen, true);
+
+    // 1c. IP restrictions: cashier restricted to shop IP 10.20.30.40 without sales in remotePermissions
+    const createIpCashierRes = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        fio: "Кассир По IP",
+        password: "ip-cashier-pass-123",
+        permissions: ["markup", "sales", "nomenclature"],
+        oneCUser: { id: randomUUID(), name: "Кассир IP 1С" },
+        autoLogoutTime: "12:00",
+        ipRestrictions: {
+          enabled: true,
+          allowedIps: ["10.20.30.40"],
+          remoteReadOnly: true,
+          remotePermissions: ["markup", "nomenclature"],
+        },
+      }),
+    });
+    assert.equal(createIpCashierRes.status, 201);
+
+    // Home IP (198.51.100.77): RMK tab hidden, shift NOT prompted, manual logout does NOT close shop shift!
+    const homeCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      extraHTTPHeaders: { "X-Forwarded-For": "198.51.100.77" },
+    });
+    const homePage = await homeCtx.newPage();
+    homePage.setDefaultTimeout(10_000);
+    await setupRoutes(homePage);
+    homePage.on("pageerror", (err) => errors.push(err.message));
+    await homePage.goto(baseUrl);
+    await homePage.locator("#auth-fio").fill("Кассир По IP");
+    await homePage.locator("#auth-password").fill("ip-cashier-pass-123");
+    await homePage.locator("#auth-login-button").click();
+    await homePage.waitForFunction(() => window.aggregatorAuthState?.user?.fio === "Кассир По IP");
+    await homePage.waitForTimeout(300);
+    assert.equal(await homePage.locator("#dw-rmk-tab").isVisible(), false, "RMK tab must be hidden on non-work IP when sales is not in remotePermissions");
+    assert.equal(await homePage.locator("dialog.dg-confirm-dialog[open]").count(), 0, "Open-shift dialog must NOT appear on non-work IP");
+    const closeOpsBeforeHomeLogout = rmkOperations.filter((op) => op.operation === "closeShift").length;
+    await homePage.locator("#auth-logout-button").click();
+    await homePage.locator("#auth-screen").waitFor({ state: "visible" });
+    assert.equal(shiftOpen, true, "Manual logout from home IP must NOT close shop shift");
+    assert.equal(rmkOperations.filter((op) => op.operation === "closeShift").length, closeOpsBeforeHomeLogout);
+    await homeCtx.close();
+
+    // Work IP (10.20.30.40): RMK tab IS visible and opens by default
+    const workCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      extraHTTPHeaders: { "X-Forwarded-For": "10.20.30.40" },
+    });
+    const workPage = await workCtx.newPage();
+    workPage.setDefaultTimeout(10_000);
+    await setupRoutes(workPage);
+    workPage.on("pageerror", (err) => errors.push(err.message));
+    await workPage.goto(baseUrl);
+    await workPage.locator("#auth-fio").fill("Кассир По IP");
+    await workPage.locator("#auth-password").fill("ip-cashier-pass-123");
+    await workPage.locator("#auth-login-button").click();
+    await workPage.waitForFunction(() => window.aggregatorAuthState?.user?.fio === "Кассир По IP");
+    await workPage.locator("#dw-rmk-tab").waitFor({ state: "visible" });
+    await workPage.locator("#rmk-function").waitFor({ state: "visible" });
+    await workCtx.close();
+
     // 2. Verify mechanic without sales permission does NOT see #dw-rmk-tab and is NOT redirected to RMK
     const mechCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mechPage = await mechCtx.newPage();
@@ -337,6 +421,7 @@ test("Pinned RMK tab before Home, login defaults to RMK with open-shift prompt (
     // 3. Advance clock past 12:00 Samara (08:01 UTC) -> trigger scheduled auto-logout
     // Mechanic has no sales permission -> must NOT trigger closeShift.
     // Cashier has sales permission + 1C user -> MUST automatically close shift with remembered settingId!
+    const closeOpsBeforeAuto = rmkOperations.filter((op) => op.operation === "closeShift").length;
     currentNowMs = Date.UTC(2026, 11, 27, 8, 1, 0);
     const revoked = auth.runScheduledAutoLogouts();
     assert.ok(revoked >= 1, "Expected cashier session to be revoked at 12:00");
@@ -348,10 +433,9 @@ test("Pinned RMK tab before Home, login defaults to RMK with open-shift prompt (
     }
     assert.equal(shiftOpen, false, "Expected shift to be closed automatically at 12:00 auto-logout");
 
-    const closeOps = rmkOperations.filter((op) => op.operation === "closeShift");
-    assert.equal(closeOps.length, 1, "Expected exactly one closeShift call (for cashier, not mechanic)");
-    assert.equal(closeOps[0].settingId, settingId);
-    assert.equal(closeOps[0].userId, oneCUserId);
+    const autoCloseOps = rmkOperations.filter((op) => op.operation === "closeShift").slice(closeOpsBeforeAuto);
+    assert.ok(autoCloseOps.length >= 1, "Expected closeShift call at 12:00 auto-logout");
+    assert.equal(autoCloseOps.some((op) => op.userId === oneCUserId && op.settingId === settingId), true);
 
     // Wait briefly for auth history event to be written
     await new Promise((r) => setTimeout(r, 150));

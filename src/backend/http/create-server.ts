@@ -60,7 +60,7 @@ import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
 import { serveSalesCertificates } from "./sales-certificates.ts";
 import { serveBatteries } from "./batteries.ts";
-import { autoCloseRmkShiftOnLogout, serveSalesRmk } from "./sales-rmk.ts";
+import { autoCloseRmkShiftOnLogout, closeRmkShiftOnManualLogout, serveSalesRmk } from "./sales-rmk.ts";
 import { DocumentLockManager } from "../documents/document-lock-manager.ts";
 import { serveDocumentLocks } from "./document-locks.ts";
 import { serveCustomers } from "./customers.ts";
@@ -434,6 +434,15 @@ export function createAggregatorServer({
       signal: shutdownController.signal,
       recordEvent: (entry) => auth.recordAutoShiftCloseEvent(entry),
       onError: (error) => reportError({ operation: "rmk-auto-close-shift", category: classifyOperationalError(error) }),
+    });
+  });
+  auth?.setBeforeManualLogoutListener(async (event) => {
+    await closeRmkShiftOnManualLogout({
+      event,
+      service: nomenclature,
+      signal: shutdownController.signal,
+      recordEvent: (entry) => auth.recordAutoShiftCloseEvent(entry),
+      onError: (error) => reportError({ operation: "rmk-manual-logout-close-shift", category: classifyOperationalError(error) }),
     });
   });
 
@@ -1348,6 +1357,7 @@ export function createAggregatorServer({
   server.once("close", () => {
     shutdownController.abort();
     auth?.setAutoLogoutListener(null);
+    auth?.setBeforeManualLogoutListener(null);
     garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); auth?.close();
   });
   return server;
